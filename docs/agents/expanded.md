@@ -78,7 +78,7 @@ x
 ### Verification Before Using Syntax
 
 Before using ANY Beamtalk syntax, verify it exists in at least one of:
-1. **Language spec:** [docs/beamtalk-language-features.md](../beamtalk-language-features.md)
+1. **Language spec:** [docs/beamtalk-language-features.md](../beamtalk-language-features.md), the index of `docs/guide-*.md`
 2. **Examples:** `examples/*.bt`
 3. **Tests:** `stdlib/bootstrap-test/*.btscript`, `tests/repl-protocol/cases/*.btscript`
 4. **Parser tests:** `crates/beamtalk-core/src/source_analysis/parser/`
@@ -672,7 +672,7 @@ A class method runs in the caller's process, and so does a block passed into it.
 
 To keep such a resource, create it in an Actor's `initialize`. The `class-method-process-resource` lint reports constructors that create one, helpers of the same package included. In a build without `--optimize` a warning is logged when a constructor leaves a link, a monitor or an ETS table with the caller (`beamtalk_constructor_check`); the process that a `startLink` answers may be linked.
 
-See [Passing Blocks Through Class Methods](../beamtalk-language-features.md#passing-blocks-through-class-methods). For state a class method needs, use an Actor, `AtomicCounter`, `Ets` or `PersistentTerm`; see the [CHANGELOG](../../CHANGELOG.md) migration table.
+See [Passing Blocks Through Class Methods](../guide-actors.md#passing-blocks-through-class-methods). For state a class method needs, use an Actor, `AtomicCounter`, `Ets` or `PersistentTerm`; see the [CHANGELOG](../../CHANGELOG.md) migration table.
 
 ### Code Generation — Document API Only
 

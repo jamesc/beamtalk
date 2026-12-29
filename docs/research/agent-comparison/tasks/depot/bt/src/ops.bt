@@ -1,0 +1,29 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// The commands of `./ops`, run in the depot's own node.
+typed Object subclass: Ops
+
+  class stock -> Stock => (Stock named: #stock) unwrap
+
+  class reservations -> Reservations =>
+    (Reservations named: #reservations) unwrap
+
+  class main: args :: List(String) -> Nil =>
+    Console printLine: (self answer: args)
+    nil
+
+  class answer: args :: List(String) -> String =>
+    args asArray match: [
+      #["receive", item, n] -> (self stock receive: item amount: n asInteger) printString;
+      #["shelf", item] -> (self stock onShelf: item) printString;
+      #["available", item] -> (self stock available: item) printString;
+      #["items"] -> self stock items join: "\n";
+      #["reserve", customer, item, n, ms] ->
+        (self reservations reserve: item amount: n asInteger for: customer within: ms asInteger
+        ) printString;
+      #["cancel", id] -> (self reservations cancel: id asInteger) asString;
+      #["collect", id] -> (self reservations collect: id asInteger) asString;
+      #["reservations"] -> (self reservations list collect: [:r | r line]) join: "\n";
+      _ -> "unknown command"
+    ]

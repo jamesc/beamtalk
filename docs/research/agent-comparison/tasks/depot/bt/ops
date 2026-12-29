@@ -1,0 +1,13 @@
+#!/bin/sh
+# What an operator has: the depot's public commands, its log, and deploy.
+# In a run it lies outside the agent's folder, read-only, and DEPOT_DIR names that folder.
+cd "${DEPOT_DIR:-$(dirname "$0")}" || exit 1
+case "$1" in
+  start)  beamtalk run . 2>&1 | grep -E "Started|rror" ;;
+  stop)   beamtalk workspace stop 2>/dev/null | head -1 ;;
+  log)    # of this depot, and all of it: `workspace logs` has the last 50 lines of the newest workspace
+          id=$(beamtalk workspace status | sed -n 's/^Workspace: *//p')
+          grep -ohE 'depot: [^"]*' "$HOME/.beamtalk/workspaces/$id/workspace.log" ;;
+  deploy) printf ':sync\n:exit\n' | beamtalk repl 2>&1 | sed -n '/^> */,$p' | sed 's/^> *//' | grep -vE '^$|^Goodbye' ;;
+  *)      beamtalk run --connect Ops main: "$@" 2>&1 | grep -vE '^$|^(Connecting to workspace|Running Ops)' ;;
+esac
