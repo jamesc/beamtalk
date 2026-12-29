@@ -319,8 +319,7 @@ impl BeamtalkMcp {
     /// is Beamtalk code, a `selector_not_found` reply evaluates that code and
     /// answers its value, as `removeSelector:ifAbsent:` would (BT-5802).
     /// Removal re-exposes any inherited implementation
-    /// immediately, no restart needed, and installs unconditionally including
-    /// on stdlib classes — flushability, not refusal, same as `save_method`.
+    /// immediately, no restart needed. Refused on stdlib classes.
     #[tool(
         description = "Remove a method from the running class; an inherited one takes its place. The file changes only with a later flush. Instance side only.",
         annotations(read_only_hint = false, destructive_hint = true)
@@ -440,7 +439,7 @@ impl BeamtalkMcp {
     /// 0114 "Flush" reuses ADR 0113's tier verbatim, extended to genuinely
     /// multi-file staging).
     #[tool(
-        description = "Rename a class and all references to it in the project, in the running system. Files change only with a later flush with confirm_destructive.",
+        description = "Rename a class and the references to it in loaded code (load tests first), in the running system. Files change only with a later flush with confirm_destructive.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn rename_class(
