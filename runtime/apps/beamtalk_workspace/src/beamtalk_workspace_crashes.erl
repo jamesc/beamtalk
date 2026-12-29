@@ -103,8 +103,10 @@ list() ->
     end.
 
 -doc """
-Send `Subscriber` the message `beamtalk_crashes_changed` when the list has changed, as long as it
-lives. To subscribe again changes nothing.
+Send `Subscriber` the message `beamtalk_crashes_changed` when the list has changed. To subscribe
+again changes nothing. The subscription ends with the subscriber, but also, without a word to it,
+when this process restarts or the connection to the subscriber's node is lost, and one made while
+this process is down is lost. So a client subscribes again whenever it reads the list.
 """.
 -spec subscribe(pid()) -> ok.
 subscribe(Subscriber) when is_pid(Subscriber) ->

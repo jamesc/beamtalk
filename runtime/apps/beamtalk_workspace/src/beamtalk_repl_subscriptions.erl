@@ -317,7 +317,8 @@ unsubscribe_object(ActorPid, Subscriber) when is_pid(ActorPid), is_pid(Subscribe
 -doc """
 Tell `Subscriber` when an actor has crashed (BT-7386): it gets the message
 `beamtalk_crashes_changed`, at most about once a second, and reads the list again with
-`beamtalk_repl_ops:crashes/0`. It ends with the subscriber. Only for the IDE's front, so it is
+`beamtalk_repl_ops:crashes/0`, and subscribes again then: `beamtalk_workspace_crashes:subscribe/1`
+says when a subscription is lost. Only for the IDE's front, so it is
 not one of `streams/0`, which a client of the REPL's protocol can ask for.
 """.
 -spec subscribe_crashes(pid()) -> ok.
