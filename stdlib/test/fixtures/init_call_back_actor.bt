@@ -6,8 +6,9 @@
 
 Actor subclass: InitCallBackActor
   state: parent = nil
-  // Who makes the call: the actor itself (`#direct`), another actor for it (`#relay`), or
-  // the `terminate:` of a start that failed (`#terminate`).
+  // Who makes the call: the actor itself (`#direct`), another actor for it (`#relay`),
+  // the `terminate:` of a start that failed (`#terminate`), or the actor itself once `log`
+  // has `#callBack` (`#whenAsked`), so that only a restart calls (BT-7442).
   state: how = #direct
   state: log = nil
   state: outcome = nil
@@ -18,6 +19,8 @@ Actor subclass: InitCallBackActor
   initialize =>
     self.how == #direct ifTrue: [self.outcome := self.parent ping]
     self.how == #relay ifTrue: [self.outcome := InitCallRelay spawn relayPingTo: self.parent]
+    (self.how == #whenAsked and: [self.log includesKey: #callBack])
+      ifTrue: [self.outcome := self.parent ping]
     self.how == #terminate ifTrue: [self error: "no start"]
     self.how == #continue ifTrue: [self continueWith: #callLater]
     nil

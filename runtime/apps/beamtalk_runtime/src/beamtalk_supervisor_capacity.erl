@@ -423,8 +423,8 @@ wrap_uncapped_child_spec(#{start := {M, F, A}} = Spec) ->
 
 -doc """
 Rewrite a capped pool's `simple_one_for_one` child template so starts go
-through `checked_dynamic_start/1..4`. Uncapped pools (`none`) keep their
-template as is. Wraps any template MFA generically — worker
+through `checked_dynamic_start/1..4`. With `none` the spec is answered
+as is; `wrap_uncapped_child_spec/1` is for an uncapped pool. Wraps any template MFA generically — worker
 (`start_dynamic_child/2,3,4`) or nested-supervisor
 (`start_dynamic_supervisor_child/2,3,4`) — since OTP appends the start's
 extra args after the single `Params` static arg either way.

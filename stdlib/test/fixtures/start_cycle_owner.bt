@@ -25,6 +25,13 @@ Actor subclass: StartCycleOwner
   superviseHow: how =>
     Result tryDo: [InitCallBackSup spawnWith: #{#parent => self, #how => how}]
 
+  // The child calls back once `log` has `#callBack`.
+  startIn: pool log: log name: name =>
+    pool startChild: #{#parent => self, #how => #whenAsked, #log => log} name: name
+
+  superviseWithLog: log =>
+    InitCallBackSup spawnWith: #{#parent => self, #how => #whenAsked, #log => log}
+
   // Why a `spawn` in this actor failed.
   spawnError: aClass =>
     [

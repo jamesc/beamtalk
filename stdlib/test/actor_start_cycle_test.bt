@@ -78,19 +78,19 @@ TestCase subclass: ActorStartCycleTest
   // Nobody waits for a restart but the supervisor, although it repeats the start.
   testRestartedChildMayCallTheEarlierCaller =>
     #(#infinity, 5) do: [:max |
+      log := Ets new: #bt7442Restart type: #set
       pool := InitCallBackPool spawnWith: max
-      child := (self.owner startIn: pool how: #continue name: #bt7442_child) unwrap
-      self waitUntil: [child outcome notNil]
-      self assert: child outcome equals: #pong
+      child := (self.owner startIn: pool log: log name: #bt7442_child) unwrap
+      self assert: child outcome equals: nil
+      log at: #callBack put: true
       child kill
       self waitUntil: [
         found := InitCallBackActor named: #bt7442_child
         found isOk and: [found unwrap pid /= child pid]
       ]
-      again := (InitCallBackActor named: #bt7442_child) unwrap
-      self waitUntil: [again outcome notNil]
-      self assert: again outcome equals: #pong
+      self assert: (InitCallBackActor named: #bt7442_child) unwrap outcome equals: #pong
       pool stop
+      log delete
     ]
 
   // === A supervisor with a fixed set of children ===
@@ -105,15 +105,22 @@ TestCase subclass: ActorStartCycleTest
     self assert: child outcome equals: #pong
     sup stop
 
-  // The start of the supervisor is over: a restart may call its starter.
+  // The start of the supervisor is over, so its starter waits no more.
   testRestartInASupervisorMayCallTheStarter =>
-    sup := InitCallBackSup spawnWith: #{#parent => self.owner}
-    first :: InitCallBackActor := (sup childWithId: #first) unwrap
-    first kill
-    self waitUntil: [(sup childWithId: #first) isOk]
+    log := Ets new: #bt7442Restart type: #set
+    sup := self.owner superviseWithLog: log
     child :: InitCallBackActor := (sup childWithId: #second) unwrap
-    self assert: child outcome equals: #pong
+    self assert: child outcome equals: nil
+    log at: #callBack put: true
+    child kill
+    self waitUntil: [
+      found := sup childWithId: #second
+      found isOk and: [found unwrap pid /= child pid]
+    ]
+    again :: InitCallBackActor := (sup childWithId: #second) unwrap
+    self assert: again outcome equals: #pong
     sup stop
+    log delete
 
   testSupervisorInAPool =>
     pool := InitCallBackSupPool spawn
