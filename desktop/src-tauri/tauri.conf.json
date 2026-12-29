@@ -13,10 +13,10 @@
         "label": "picker",
         "title": "Beamtalk",
         "url": "index.html",
-        "width": 600,
-        "height": 460,
-        "minWidth": 420,
-        "minHeight": 320,
+        "width": 720,
+        "height": 480,
+        "minWidth": 520,
+        "minHeight": 360,
         "resizable": true
       }
     ],

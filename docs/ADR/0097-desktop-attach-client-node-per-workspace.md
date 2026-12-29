@@ -650,6 +650,12 @@ last project it shows the list or, with no project at all, how to get one.
   restart of a workspace that nobody asked for.
 - `beamtalk ide --app` names a project, which takes the last one's place. If the
   last one is being opened already, both open.
+- **A project that the person stopped by hand** (*Stop* in the list) isn't started
+  again because the app opens; else *Stop* and *Quit* would undo each other. The app
+  shows the list, with that project first and picked, one Enter away. If another
+  project's window was still open then, that one was in use later and is the last. The
+  mark is in the app's own memory, and any later use of the project ends it. Tests:
+  the mark and what ends it, which project is the last, and its place in the list.
 - Projects that were taken off the list, or whose workspace was deleted, don't
   count.
 - A click on the Dock's icon (macOS) and a second start of the app bring the
@@ -746,11 +752,12 @@ over that window.
   opened in it at once, why a failure ends there and is not tried again, and why the key
   works on every page of the IDE, the old screens included.
 - **Starting the app starts a program.** A project runs again because the app was
-  opened, even one that the person stopped by hand, with the code that is in its folder
+  opened, though not one that the person stopped by hand, with the code that is in its folder
   now, and it runs until somebody stops it. It is only ever the project they chose last
   here, and the list shows what runs and for how long. `beamtalk ide --app` or *Remove
   from the list* avoid it.
-- **The list only looks like a part of the IDE.** It has square corners and doesn't move
+- **The list only looks like a part of the IDE.** It has square corners
+  except on macOS, and doesn't move
   with the IDE's window (moving that puts the list away). On Wayland an app can't place
   its windows, so there it appears where the system puts it. Over a macOS window in full
   screen it opens as an ordinary window. Its size and place are not remembered.

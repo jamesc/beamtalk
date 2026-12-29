@@ -46,6 +46,11 @@ pub struct AppState {
     pub starting: InFlight,
     /// Said once the app quits: ends what is `starting`.
     pub quitting: Cancel,
+    /// What a person asked for and is being done with a project: the app doesn't
+    /// end meanwhile ([`crate::list_window`]).
+    pub work: InFlight,
+    /// Questions and dialogs on the screen.
+    pub asking: InFlight,
     /// The app's own IDE, resolved once at startup. What a project opens with
     /// is up to [`crate::ide`].
     pub launcher: Launcher,
@@ -79,6 +84,8 @@ impl AppState {
             stops_in_flight: InFlight::default(),
             starting: InFlight::default(),
             quitting: Cancel::default(),
+            work: InFlight::default(),
+            asking: InFlight::default(),
             launcher,
             declined: Mutex::default(),
             versions: Mutex::default(),
@@ -112,7 +119,7 @@ impl AppState {
     }
 }
 
-/// A count of starts or stops in progress, which [`InFlight::wait_idle`] can
+/// A count of what is in progress, which [`InFlight::wait_idle`] can
 /// wait to reach zero.
 #[derive(Debug, Default)]
 pub struct InFlight {
@@ -125,6 +132,11 @@ impl InFlight {
     pub fn begin(&self) -> InFlightGuard<'_> {
         *self.count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
         InFlightGuard(self)
+    }
+
+    /// Whether nothing is in progress.
+    pub fn is_idle(&self) -> bool {
+        self.wait_idle(Duration::ZERO)
     }
 
     /// Wait until none is in progress, or `timeout` passes. Returns
@@ -146,7 +158,7 @@ impl InFlight {
     }
 }
 
-/// Ends one counted start or stop on drop; see [`InFlight::begin`].
+/// Ends one of what is counted on drop; see [`InFlight::begin`].
 #[derive(Debug)]
 pub struct InFlightGuard<'a>(&'a InFlight);
 

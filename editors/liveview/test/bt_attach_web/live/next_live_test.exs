@@ -332,7 +332,9 @@ defmodule BtAttachWeb.NextLiveTest do
       ])
 
       view = open(conn, "/next")
-      assert has_element?(view, ".project", "bank")
+      assert has_element?(view, "strong.project", "bank")
+      # The app's list, which the app shows for this address and nothing else.
+      assert has_element?(view, ~s|a.in-app[href="beamtalk-app:projects"]|, "bank")
       assert has_element?(view, ".empty", "No file of bank is loaded yet")
 
       # The stub evaluates nothing, so the loaded classes come from here.
@@ -425,7 +427,7 @@ defmodule BtAttachWeb.NextLiveTest do
     test "a workspace without a project opens on the first class there is", %{conn: conn} do
       Stub.set_project(nil)
       view = open(conn, "/next")
-      assert has_element?(view, ".project", "Beamtalk")
+      assert has_element?(view, "strong.project", "Beamtalk")
       assert has_element?(view, "h1", "Counter")
     end
 

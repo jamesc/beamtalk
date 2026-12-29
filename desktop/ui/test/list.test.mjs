@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
   acts,
+  firstButtons,
+  helpButtons,
   helps,
   oneByOne,
   projectList,
@@ -13,6 +16,7 @@ import {
   sections,
   side,
   stillHolds,
+  told,
   when,
 } from "../list.js";
 import { page } from "./dom.mjs";
@@ -144,13 +148,15 @@ test("a failure goes when its project starts, stops, opens or closes", () => {
 });
 
 // The list on a page, with the ways to use it.
-function shown(projects) {
+function shown(projects, more = {}) {
   const { field, box } = page();
   const asked = [];
   const list = projectList({
     field,
     box,
     act: (name, project) => asked.push(`${name} ${project.id}`),
+    away: () => asked.push("away"),
+    ...more,
   });
   list.show(projects);
   const texts = (selector) => box.querySelectorAll(selector).map((e) => e.textContent);
@@ -195,6 +201,22 @@ test("arrows pick, Enter opens, a click too", () => {
   page.click("s2");
   assert.deepEqual(page.asked, ["open counter", "open s2"]);
   assert.equal(page.focused(), page.field);
+});
+
+test("one that is offered stands first and is picked, until it runs", () => {
+  const page = shown(some());
+  page.list.offer("s4");
+  page.list.show(some());
+  assert.deepEqual(page.texts("li.group"), ["Last open", "Running", "Recent"]);
+  assert.equal(page.names(), "s4 factory counter s1 s2 s3");
+  assert.equal(page.picked(), "s4");
+  page.key("Enter");
+  assert.deepEqual(page.asked, ["open s4"]);
+  page.type("factory");
+  assert.equal(page.names(), "factory");
+  page.type("");
+  page.list.show([...some().filter(({ id }) => id !== "s4"), running("s4")]);
+  assert.equal(page.names(), "factory counter s4 s1 s2 s3");
 });
 
 test("typing searches and picks the first that fits", () => {
@@ -315,6 +337,59 @@ test("the list has no keys while a question is open", () => {
   document.body.focus();
   page.key("Enter");
   assert.deepEqual(page.asked, []);
+});
+
+test("Escape first clears what is there, and then puts the list away", () => {
+  const page = shown(some());
+  page.type("count");
+  page.key("ArrowRight", {});
+  page.key("Escape");
+  assert.equal(page.field.value, "");
+  assert.deepEqual([page.acts(), page.asked], [[], []]);
+  page.key("Escape");
+  assert.deepEqual(page.asked, ["away"]);
+});
+
+test("the keys do nothing while something else stands in the list's place", () => {
+  let off = true;
+  const page = shown([running("a")], { off: () => off });
+  document.body.focus();
+  page.key("Enter");
+  assert.equal(page.focused(), document.body);
+  assert.deepEqual(page.asked, []);
+  off = false;
+  page.key("Enter");
+  assert.deepEqual(page.asked, ["open a"]);
+});
+
+test("what failed is said about the project by its name", () => {
+  const say = (message) => told({ name: "shop", failure: { message } });
+  assert.deepEqual(say("Did not open: it runs Beamtalk 0.11.0."), {
+    title: "shop did not open",
+    why: "It runs Beamtalk 0.11.0.",
+  });
+  assert.deepEqual(say("Did not open in the browser: no: port"), {
+    title: "shop did not open in the browser",
+    why: "No: port",
+  });
+  assert.deepEqual(say("Beamtalk is missing."), {
+    title: "shop did not open",
+    why: "Beamtalk is missing.",
+  });
+});
+
+test("the ways to a first project do what the list's own buttons do", () => {
+  page();
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const inTheList = [...html.matchAll(/data-does="(\w+)"/g)].map(([, does]) => does);
+  assert.deepEqual(firstButtons().map(({ dataset }) => dataset.does), inTheList);
+});
+
+test("what may help first stands out, the rest are links", () => {
+  shown([]);
+  const project = stopped("a", 1, { failure: { helps: ["browser", "restart", "log"] } });
+  const drawn = helpButtons(project, ["btn go"]).map((b) => [b.className, b.dataset.act]);
+  assert.deepEqual(drawn, [["btn go", "browser"], ["link", "log"]]);
 });
 
 test("a row stays the same element while nothing about it changes", () => {
