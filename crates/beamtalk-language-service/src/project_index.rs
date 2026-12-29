@@ -1207,6 +1207,16 @@ impl ProjectIndex {
             .any(|(root, _)| file.starts_with(root.join("stubs")))
     }
 
+    /// Whether `file` is a test source of a known workspace root, see
+    /// [`beamtalk_core::CompilerOptions::is_test_source`]. `false` before any
+    /// root is registered, as for [`Self::is_stub_file`].
+    #[must_use]
+    pub fn is_test_file(&self, file: &Utf8Path) -> bool {
+        self.root_packages
+            .iter()
+            .any(|(root, _)| beamtalk_core::ffi_type_specs::is_project_test_file(root, file))
+    }
+
     /// Sets the real package name for each known workspace root.
     ///
     /// Replaces the entire root->package map — call once at startup with

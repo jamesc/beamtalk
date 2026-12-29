@@ -723,6 +723,7 @@ mod tests {
             superclass: None,
             is_sealed: false,
             is_abstract: false,
+            is_internal: false,
             doc_comment: None,
             methods: Vec::new(),
             class_methods: Vec::new(),
@@ -844,12 +845,14 @@ mod tests {
             superclass: None,
             is_sealed: false,
             is_abstract: false,
+            is_internal: false,
             doc_comment: None,
             methods: vec![MethodInfo {
                 signature: "parentMethod".into(),
                 doc_comment: None,
                 line_number: None,
                 is_sealed: false,
+                is_internal: false,
             }],
             class_methods: vec![],
             source_file: None,
@@ -860,6 +863,7 @@ mod tests {
             superclass: Some("Parent".into()),
             is_sealed: false,
             is_abstract: false,
+            is_internal: false,
             doc_comment: None,
             methods: vec![],
             class_methods: vec![],
@@ -942,6 +946,41 @@ mod tests {
         let base_page = fs::read_to_string(out_dir.join("Base.html")).unwrap();
         assert!(base_page.contains("badge-abstract"));
         assert!(!base_page.contains("badge-sealed"));
+    }
+
+    /// BT-7390: internal classes and methods stay documented, marked as such (ADR 0071).
+    #[test]
+    fn test_generate_docs_internal_badges_bt_7390() {
+        let temp = TempDir::new().unwrap();
+        let src_dir = Utf8PathBuf::from_path_buf(temp.path().join("src")).unwrap();
+        let out_dir = Utf8PathBuf::from_path_buf(temp.path().join("out")).unwrap();
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::write(
+            src_dir.join("Helper.bt"),
+            "internal Object subclass: Helper\n  name => nil\n",
+        )
+        .unwrap();
+        fs::write(
+            src_dir.join("Tool.bt"),
+            "Object subclass: Tool\n  internal step => nil\n  run => nil\n",
+        )
+        .unwrap();
+
+        run(src_dir.as_str(), out_dir.as_str()).unwrap();
+
+        let badges = |page: &str| {
+            fs::read_to_string(out_dir.join(page))
+                .unwrap()
+                .matches("badge-internal")
+                .count()
+        };
+        assert_eq!(badges("Helper.html"), 1, "the class");
+        assert_eq!(
+            badges("Tool.html"),
+            1,
+            "`step`, neither the class nor `run`"
+        );
+        assert_eq!(badges("index.html"), 1, "`Helper`, not `Tool`");
     }
 
     #[test]

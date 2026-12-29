@@ -513,6 +513,41 @@
         }
       }
     },
+    "project-tests": {
+      "op": "project-tests",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "broken": [],
+          "classes": [
+            {
+              "abstract": false,
+              "comment": "Checks the counter.",
+              "line": 4,
+              "methods": [
+                {
+                  "class_side": false,
+                  "line": 6,
+                  "selector": "testIncrement"
+                }
+              ],
+              "name": "CounterTest",
+              "source_file": "/proj/test/counter_test.bt",
+              "source_origin": "project",
+              "superclass": "TestCase",
+              "tests": [
+                "testIncrement"
+              ]
+            }
+          ],
+          "state": "ready"
+        }
+      }
+    },
     "load-project": {
       "op": "load-project",
       "response": {

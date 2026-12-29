@@ -448,7 +448,7 @@ tbody tr:hover { background: var(--sidebar-bg); }
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
-.badge-sealed { background: var(--inline-code-bg); color: var(--fg-muted); }
+.badge-sealed, .badge-internal { background: var(--inline-code-bg); color: var(--fg-muted); }
 .badge-abstract { background: var(--badge-abstract-bg); color: var(--badge-abstract-fg); }
 
 /* --- Methods --- */
