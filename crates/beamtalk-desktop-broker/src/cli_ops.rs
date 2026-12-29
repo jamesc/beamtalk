@@ -109,11 +109,18 @@ fn resolve_cli_path_with(
         .ok_or(BrokerError::CliNotFound)
 }
 
+/// What `--idle-timeout` gets for a workspace that is to run until a person
+/// stops it, in seconds: 136 years. Every release since 0.9 has that option.
+const UNTIL_STOPPED: u32 = u32::MAX;
+
 /// The arguments that start the workspace `id` of the project in whose folder
-/// they are run. The id is named only if a person chose it: a CLI from before
+/// they are run, until a person stops it. The id is named only if a person chose it: a CLI from before
 /// `--workspace` still starts all others.
 fn start_workspace_args(id: &str, project: &Path) -> Vec<String> {
-    let mut args = vec!["workspace".to_string(), "start".to_string()];
+    let mut args = ["workspace", "start", "--idle-timeout"]
+        .map(str::to_string)
+        .to_vec();
+    args.push(UNTIL_STOPPED.to_string());
     if beamtalk_workspace::generate_workspace_id(project).is_ok_and(|own| own != id) {
         args.extend(["--workspace".to_string(), id.to_string()]);
     }
@@ -130,7 +137,8 @@ pub struct Cli<'a> {
 
 impl Cli<'_> {
     /// Start the workspace `id` of the project in the folder `project`, or do
-    /// nothing if it runs. It goes on after the app.
+    /// nothing if it runs. It goes on after the app, until it is stopped: the
+    /// list shows what runs, and a project may work without being looked at.
     ///
     /// # Errors
     ///
@@ -319,11 +327,18 @@ mod tests {
         let own = beamtalk_workspace::generate_workspace_id(project.path()).unwrap();
         assert_eq!(
             start_workspace_args(&own, project.path()),
-            ["workspace", "start"]
+            ["workspace", "start", "--idle-timeout", "4294967295"]
         );
         assert_eq!(
             start_workspace_args("staging", project.path()),
-            ["workspace", "start", "--workspace", "staging"]
+            [
+                "workspace",
+                "start",
+                "--idle-timeout",
+                "4294967295",
+                "--workspace",
+                "staging"
+            ]
         );
     }
 
@@ -381,7 +396,9 @@ mod tests {
         let at = folder.path().canonicalize().unwrap().display().to_string();
         assert_eq!(
             std::fs::read_to_string(dir.path().join("ran")).unwrap(),
-            format!("{at} new --app -- shop\n{at} workspace start --workspace staging\n")
+            format!(
+                "{at} new --app -- shop\n{at} workspace start --idle-timeout 4294967295 --workspace staging\n"
+            )
         );
     }
 

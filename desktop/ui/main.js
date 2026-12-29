@@ -104,7 +104,13 @@ function show(view, before) {
   wasEmpty = empty;
   draw();
   const { wanted } = view;
-  if (wanted) run(wanted, "opening", () => open(wanted));
+  if (!wanted) return;
+  // Such as the question before it stops.
+  if (busy.has(wanted) && busy.get(wanted) !== "opening") {
+    say("The project can't be opened while it is busy. Pick it in the list when that is done.");
+  } else {
+    run(wanted, "opening", () => open(wanted));
+  }
 }
 
 // Do something with the project `id`, one thing at a time; `what` it is stands

@@ -19,6 +19,10 @@ use beamtalk_desktop_broker::readiness::FailureReason;
 use beamtalk_desktop_broker::search_path;
 
 /// A row of the list. `ui/list.js` draws it, and says what it needs of it.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a fact of its own that the page reads by name"
+)]
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkspaceView {
     pub id: String,
@@ -33,6 +37,10 @@ pub struct WorkspaceView {
     pub version: Option<VersionView>,
     /// When it was last open, in seconds since 1970.
     pub last_open: Option<u64>,
+    /// While it runs: since when, in seconds since 1970.
+    pub started: Option<u64>,
+    /// Whether it stopped because nobody used it.
+    pub stopped_idle: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -138,6 +146,8 @@ pub fn workspace_views(
                 open: open(&summary.id),
                 version: version(summary).filter(|_| summary.alive),
                 last_open: last_open(summary),
+                started: summary.started.filter(|_| summary.alive),
+                stopped_idle: summary.stopped_idle,
                 id: summary.id.clone(),
                 name,
             }
@@ -292,6 +302,8 @@ mod list_tests {
                 alive: true,
                 version: None,
                 last_active: None,
+                started: None,
+                stopped_idle: false,
             })
             .collect();
         let home = Path::new("/Users/ada");

@@ -58,8 +58,12 @@ fn main() {
     // comment for why).
     let logging_guard = logging::init_logging();
 
-    let mut builder =
-        tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+    let wanted = projects::Wanted::default();
+    projects::wanted_by(&wanted, &std::env::args().collect::<Vec<_>>());
+    let mut builder = tauri::Builder::default()
+        // Before the plugin: a second launch may ask while this one sets up.
+        .manage(wanted)
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             // Second launch: focus the existing picker rather than starting
             // a second broker (ADR 0097 / BT-2984 spike: "the broker/
             // coordinator process itself should be single-instance").
@@ -67,7 +71,7 @@ fn main() {
                 let _ = window.set_focus();
                 let _ = window.unminimize();
             }
-            projects::wanted_by(&app.state::<AppState>(), &argv);
+            projects::wanted_by(&app.state::<projects::Wanted>(), &argv);
             let _ = app.emit("open-the-wanted", ());
         }));
 
@@ -124,7 +128,6 @@ fn main() {
                 Ok(file) => state = state.remembering(file),
                 Err(err) => tracing::warn!(%err, "when projects were last open is not kept"),
             }
-            projects::wanted_by(&state, &std::env::args().collect::<Vec<_>>());
             app.manage(state);
             // Asks the login shell: ready before the first attach, usually.
             let handle = app.handle().clone();

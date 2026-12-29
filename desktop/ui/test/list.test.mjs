@@ -4,7 +4,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { acts, helps, oneByOne, projectList, sections, side, stillHolds, when } from "../list.js";
+import {
+  acts,
+  helps,
+  oneByOne,
+  projectList,
+  ranFor,
+  sections,
+  side,
+  stillHolds,
+  when,
+} from "../list.js";
 import { page } from "./dom.mjs";
 
 const NOW = new Date(2026, 11, 28, 9, 0); // a Monday
@@ -70,6 +80,22 @@ test("a row ends with what matters now", () => {
   assert.equal(side(running("a", { open: true, lost: true })), "connection lost");
   assert.equal(side(stopped("a", 1), NOW), "yesterday");
   assert.equal(side(stopped("a", 1, { busy: "starting" }), NOW), "starting…");
+});
+
+test("one that runs for long, or that stopped by itself, says so", () => {
+  const before = (hours) => NOW / 1000 - hours * 60 * 60;
+  assert.deepEqual(
+    [0, 0.9, 1, 23.9, 24, 47, 72].map((hours) => ranFor(before(hours), NOW)),
+    ["", "", "1 h", "23 h", "1 day", "1 day", "3 days"],
+  );
+  assert.equal(ranFor(null, NOW), "");
+  const forgotten = running("a", { started: before(72) });
+  assert.equal(side(forgotten, NOW), "3 days · 0.12.0");
+  assert.equal(side({ ...forgotten, open: true }, NOW), "open · 3 days · 0.12.0");
+  assert.equal(
+    side(stopped("a", 1, { stopped_idle: true }), NOW),
+    "stopped when idle · yesterday",
+  );
 });
 
 test("the three opened last are shown, and more when asked or searched", () => {
