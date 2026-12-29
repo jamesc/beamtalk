@@ -115,9 +115,6 @@ fn a_slow_start_says_what_it_waits_for_at_a_terminal() {
     let mut create = CommandBuilder::new(cli_common::beamtalk_binary());
     create.args(["workspace", "create", &slow.name, "--background"]);
     create.cwd(slow.project());
-    for (key, value) in std::env::vars_os().filter(|(key, _)| key != "RUST_LOG") {
-        create.env(key, value);
-    }
     for (key, value) in slow.env() {
         create.env(key, value);
     }

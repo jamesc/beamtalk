@@ -52,6 +52,7 @@ use camino::Utf8Path;
 use std::collections::HashSet;
 use tracing::{debug, warn};
 
+use crate::commands::git_exec::redact_url_credentials;
 use crate::commands::util::write_atomic;
 
 use super::DiscoveredDep;
@@ -135,7 +136,9 @@ fn describe_difference(recorded: &[DepGraphEntry], current: &[DepGraphEntry]) ->
             Some(previous) if previous.source != entry.source => {
                 return format!(
                     "dependency '{}' changed source: was '{}', now '{}'",
-                    entry.name, previous.source, entry.source
+                    entry.name,
+                    redact_url_credentials(&previous.source),
+                    redact_url_credentials(&entry.source)
                 );
             }
             Some(previous) if previous.via != entry.via => {
@@ -213,6 +216,21 @@ mod tests {
         }];
 
         assert!(describe_difference(&recorded, &current).contains("different dependencies"));
+    }
+
+    #[test]
+    fn test_describe_difference_hides_url_credentials() {
+        let was = [entry("a", "git: https://me:s3cret@host/a.git (tag: v1)")];
+        let now = [entry("a", "git: https://t0ken@host/a.git (tag: v2)")];
+        let message = describe_difference(&was, &now);
+        assert!(
+            message.contains("https://***@host/a.git (tag: v1)"),
+            "{message}"
+        );
+        assert!(
+            !message.contains("s3cret") && !message.contains("t0ken"),
+            "{message}"
+        );
     }
 
     #[test]

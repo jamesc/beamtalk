@@ -14,7 +14,7 @@ use ecow::EcoString;
 use miette::{Context, IntoDiagnostic, Result};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use tracing::{debug, info, warn};
+use tracing::{debug, info, trace, warn};
 
 use super::surface_key::SurfaceKeys;
 use crate::commands::util::content_hash_of;
@@ -337,7 +337,7 @@ pub(crate) fn detect_changes(
                 // overwritten since (a disk error, a killed copy, a
                 // quarantine) or one with no recorded hash is rebuilt.
                 if beam_output_is_intact(&previous_hashes, source_file, &beam_file) {
-                    debug!(file = %source_file, "Up-to-date (content hash unchanged)");
+                    trace!(file = %source_file, "Up-to-date (content hash unchanged)");
                     unchanged_files.push(source_file.clone());
                 } else {
                     changed_files.push(source_file.clone());
