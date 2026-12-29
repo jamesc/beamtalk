@@ -353,7 +353,7 @@ pub fn help_request_for(args: &str) -> HelpRequest {
     if tokens.first() == Some(&"Erlang") && tokens.len() > 1 {
         return HelpRequest::Erlang {
             module: tokens[1].to_string(),
-            function: tokens.get(2).map(|f| (*f).to_string()),
+            function: tokens.get(2).map(|f| f.trim_start_matches('#').to_string()),
         };
     }
     let (receiver, selector) = match tokens.as_slice() {

@@ -352,6 +352,9 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     ~H"""
     <.folding entry={@entry} lines={@lines}><.doc text={@text} try rows={@rows} /></.folding>
     <.cut :if={@cut?} />
+    <.link :if={@entry[:object]} patch={@entry.object} class="link small more">
+      Open the String
+    </.link>
     """
   end
 
@@ -363,7 +366,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
 
     ~H"""
     <.folding entry={@entry} lines={@lines}>
-      <p class="given mono value lined" phx-no-format><span class="mute" aria-hidden="true">→ </span><span class="string-lines">{@text}</span></p>
+      <p class="given mono value lined" phx-no-format><span class="mute" aria-hidden="true">→ </span><span class="string-lines"><.link :if={@entry[:object]} patch={@entry.object} class="link">{@text}</.link><span :if={!@entry[:object]}>{@text}</span></span></p>
     </.folding>
     <.cut :if={@cut?} />
     """

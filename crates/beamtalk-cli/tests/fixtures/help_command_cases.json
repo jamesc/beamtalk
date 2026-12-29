@@ -10,6 +10,7 @@
     { "args": "Integer + more", "expression": "Beamtalk help: Integer selector: #+" },
     { "args": "Erlang", "expression": "Beamtalk help: Erlang" },
     { "args": "Erlang lists", "module": "lists" },
-    { "args": "Erlang lists reverse", "module": "lists", "function": "reverse" }
+    { "args": "Erlang lists reverse", "module": "lists", "function": "reverse" },
+    { "args": "Erlang lists #reverse", "module": "lists", "function": "reverse" }
   ]
 }

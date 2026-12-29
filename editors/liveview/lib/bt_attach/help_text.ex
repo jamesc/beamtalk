@@ -47,7 +47,7 @@ defmodule BtAttach.HelpText do
   defp expression(["Erlang", module]), do: ~s(Beamtalk erlangHelp: "#{module}")
 
   defp expression(["Erlang", module, function | _]),
-    do: ~s(Beamtalk erlangHelp: "#{module}" selector: ##{function})
+    do: ~s(Beamtalk erlangHelp: "#{module}" selector: ##{bare(function)})
 
   defp expression([class, "class"]), do: "Beamtalk help: #{class} class"
   defp expression([class, "class", selector | _]), do: method("#{class} class", selector)
@@ -55,7 +55,9 @@ defmodule BtAttach.HelpText do
   defp expression([class, selector | _]), do: method(class, selector)
 
   defp method(class, selector),
-    do: "Beamtalk help: #{class} selector: ##{String.trim_leading(selector, "#")}"
+    do: "Beamtalk help: #{class} selector: ##{bare(selector)}"
+
+  defp bare(selector), do: String.trim_leading(selector, "#")
 
   @doc "Whether what the statement `code` answers is a help text."
   @spec asks?(String.t()) :: boolean()

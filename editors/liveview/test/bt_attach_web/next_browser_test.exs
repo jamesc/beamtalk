@@ -184,20 +184,34 @@ defmodule BtAttachWeb.NextBrowserTest do
         const look = () => {
           const text = document.querySelector(".string-lines")
           if (!text) return setTimeout(look, 50)
-          const range = document.createRange()
-          range.selectNodeContents(text)
-          getSelection().removeAllRanges()
-          getSelection().addRange(range)
-          const clipboardData = new DataTransfer()
-          text.dispatchEvent(
-            new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }),
-          )
-          resolve([text.textContent, clipboardData.getData("text/plain")])
+          const copy = (from, to) => {
+            const range = document.createRange()
+            range.setStart(from, 0)
+            range.setEnd(to, to.childNodes.length)
+            getSelection().removeAllRanges()
+            getSelection().addRange(range)
+            const clipboardData = new DataTransfer()
+            text.dispatchEvent(
+              new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }),
+            )
+            return clipboardData.getData("text/plain")
+          }
+          const entry = text.closest(".entry")
+          resolve([
+            text.textContent,
+            copy(text, text),
+            // With the arrow, as a triple click has it, and with the code: the browser's.
+            copy(text.closest("p"), text.closest(".folding")),
+            copy(entry, entry),
+          ])
         }
         look()
       })
       """,
-      fn found -> assert found == [~s("say ""a""\nb"), ~S("say ""a""\nb")] end
+      fn found ->
+        written = ~S("say ""a""\nb")
+        assert found == [~s("say ""a""\nb"), written, written, ""]
+      end
     )
   end
 

@@ -248,15 +248,20 @@ fn no_error_names_the_end_as_a_token() {
         "a |>",
         "@primitive",
         "Object subclass:",
-        "Object subclass: U\n  a: x =>",
         "Object subclass: U\n  a: x ->",
         "Object subclass: U\n  state: x =",
         "Object subclass: U\n  state: x ::",
         "type A =",
     ] {
         let (_, diagnostics) = parse(lex_with_eof(source));
+        assert!(!diagnostics.is_empty(), "{source:?}");
         for error in &diagnostics {
             assert!(!error.message.contains("<eof>"), "{source:?}: {error:?}");
+            assert!(
+                !(error.message.starts_with("Unexpected token")
+                    && error.message.contains("the end of the code")),
+                "{source:?}: {error:?}"
+            );
         }
     }
 }

@@ -1780,6 +1780,14 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, ".entry:nth-child(3) .value a")
       refute has_element?(view, ".entry:nth-child(4) .value a")
 
+      # Also when it is shown with its lines, or as help.
+      Stub.put_bindings([{"s", {:beamtalk_string, "a\nb"}}])
+      Stub.put_eval_result({:ok, {:beamtalk_string, "a\nb"}, "", []})
+      run_code(view, "s := text\ns := Beamtalk help: Counter\ntext copy")
+      assert has_element?(view, ~s|.entry:nth-child(5) .string-lines a[href="/next/objects/s"]|)
+      assert has_element?(view, ~s|.entry:nth-child(6) a.more[href="/next/objects/s"]|)
+      refute has_element?(view, ".entry:nth-child(7) .string-lines a")
+
       # Statements that ran as one: the value is the last one's.
       assert Work.object(1.5, "n := 1.5") == "/next/objects/n"
       assert Work.object(2, "n := 1. m := 2") == nil
