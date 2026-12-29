@@ -43,6 +43,12 @@ instead*. Nothing happens until you click.
 - **The agent doesn't get what you run**, unless you want that. Point at an entry and click
   *Ask about this*: its code and its result go along with your next question. A line above
   the box says so, and the cross there leaves it out.
+- ***Ask about this* is also at a class, a method and a change** (the speech bubble). Only the
+  name goes along, and the agent looks up the rest. If you select text on the page or in the
+  list, a button comes up beside it: that text goes along, 4,000 characters of it at most, with
+  the place it is from. ⌘J or Ctrl+J does it from the keyboard, and takes what is open on
+  the page if nothing is selected. Up to 5 things go along with a question. What you have
+  written stays in the box.
 - **You and the agent have sessions of your own.** A name you give a value is unknown to the
   agent, and the other way round. Open a step that ran code and click *Run it here* to
   run the same in yours. Classes, methods and actors are the same for both.

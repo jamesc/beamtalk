@@ -682,6 +682,78 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> evaluate(fits, &assert([25, 25, _, true, true] = &1))
     end
 
+    test "a selected text goes along, by the button and by the key", %{conn: conn} do
+      select = """
+      (() => {
+        const code = document.querySelector("#open-method .bt-code")
+        // Out of view, there is no button.
+        code.scrollIntoView({ block: "center" })
+        getSelection().selectAllChildren(code)
+      })()
+      """
+
+      conn
+      |> visit(@method)
+      |> assert_has(".phx-connected #open-method .bt-code .ln")
+      # A half-written line of code stays where it is.
+      |> evaluate(
+        "document.getElementById('work-cm').cmView.dispatch({changes: {from: 0, insert: '1 + '}})"
+      )
+      |> refute_has("#ask-selected:not([hidden])")
+      |> evaluate(select)
+      |> click("#ask-selected:not([hidden])")
+      |> assert_has(".goes-along .from", text: "Collection » collect:")
+      |> refute_has("#ask-selected:not([hidden])")
+      |> evaluate(
+        "[document.getElementById('work-src').value, document.activeElement.id]",
+        &assert(&1 == ["1 + ", "agent-in"])
+      )
+      |> click(".goes-along [title='Leave it out']")
+      |> refute_has(".goes-along")
+      |> evaluate("document.activeElement.blur(); " <> select)
+      |> press("body", "Control+j")
+      |> assert_has(".goes-along .from", text: "Collection » collect:")
+      # With nothing selected, the key takes the method that is open.
+      |> press("body", "Control+j")
+      |> assert_has(".goes-along li:nth-child(2) .what", text: "Collection » collect:")
+      |> type("#agent-in", "say")
+      |> press("#agent-in", "Enter")
+      |> assert_has(".question .quoted", text: "Selected from Collection » collect:")
+    end
+
+    @tag browser_context_opts: [viewport: %{width: 390, height: 800}, has_touch: true]
+    test "on a phone the button stands clear of the selection, and in the window", %{conn: conn} do
+      conn
+      |> visit(@method)
+      |> assert_has(".phx-connected #open-method .bt-code .ln")
+      |> evaluate("""
+      (() => {
+        const line = document.querySelector("#open-method .bt-code .ln")
+        line.scrollIntoView({ block: "center" })
+        getSelection().selectAllChildren(line)
+      })()
+      """)
+      |> assert_has("#ask-selected:not([hidden])")
+      |> evaluate(
+        """
+        (() => {
+          const button = document.getElementById("ask-selected").getBoundingClientRect()
+          const text = getSelection().getRangeAt(0).getBoundingClientRect()
+          return button.left >= 0 && button.right <= innerWidth && button.bottom <= innerHeight &&
+            (button.top >= text.bottom || button.bottom <= text.top)
+        })()
+        """,
+        &assert/1
+      )
+      |> click("#ask-selected")
+      |> assert_has(".goes-along .from", text: "Collection » collect:")
+      # However long the text is, the cross that leaves it out is in the window.
+      |> evaluate(
+        "document.querySelector('.goes-along button').getBoundingClientRect().right <= innerWidth",
+        &assert/1
+      )
+    end
+
     test "pictures are pasted and dropped, and go with a message without a word", %{conn: conn} do
       # A paste with text in it is text: what copies it adds a picture of it sometimes.
       give = fn event, text ->

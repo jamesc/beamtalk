@@ -40,6 +40,21 @@ defmodule BtAttachWeb.Live.Next.Components do
     """
   end
 
+  @doc "The bubble of a button that asks the agent about something."
+  def bubble(assigns) do
+    ~H"""
+    <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16">
+      <path
+        d="M3 2.7h10a1.3 1.3 0 0 1 1.3 1.3v5.6a1.3 1.3 0 0 1-1.3 1.3H7.6L4.6 13.6v-2.7H3a1.3 1.3 0 0 1-1.3-1.3V4A1.3 1.3 0 0 1 3 2.7Z"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.4"
+        stroke-linejoin="round"
+      />
+    </svg>
+    """
+  end
+
   attr :lines, :list, required: true, doc: "`SourceLines.split/2` lines"
   attr :label, :string, default: nil
 

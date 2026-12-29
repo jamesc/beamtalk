@@ -31,6 +31,7 @@
 //   NextFind          — arrow keys in `/next`'s "Go to anything"
 //   WorkLog           — keeps the end of a list in `/next`'s panel in view
 //   AgentBox          — the box a question to the agent is written in
+//   AskAbout          — "Ask about this" for selected text, and its key
 //
 // The Workspace dock and method editor (later Phase 1 issues) build on these.
 
@@ -47,6 +48,7 @@ import { NextPage } from "./next_page"
 import { NextFind } from "./next_find"
 import { WorkLog } from "./work_log"
 import { AgentBox } from "./agent_box"
+import { AskAbout } from "./ask_about"
 
 export const Hooks = {
   CmEditor,
@@ -62,4 +64,5 @@ export const Hooks = {
   NextFind,
   WorkLog,
   AgentBox,
+  AskAbout,
 }
