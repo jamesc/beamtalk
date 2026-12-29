@@ -546,6 +546,10 @@ Object subclass: Actor
   /// too, or its arguments and reply show in the sys log. A subclass's list
   /// adds to its superclass's. Defaults to `#()`.
   ///
+  /// Once a class of the project declares a secret, the IDE's Inspector no
+  /// longer shows the text of the error that ended an actor, only its kind,
+  /// the method and the line: the text could quote the secret.
+  ///
   /// ## Examples
   /// ```beamtalk
   /// Actor secretState                  // => #()
