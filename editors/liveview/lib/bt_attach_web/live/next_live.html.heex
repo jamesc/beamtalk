@@ -66,6 +66,12 @@
       Connect again
     </button>
   </div>
+  <ProjectApplication.banner
+    :if={@attached and @application}
+    application={@application}
+    error={@application_error}
+    owner={@role == :owner}
+  />
 
   <p :if={@back} class="banner calm" role="status">
     <span>{@back}</span>

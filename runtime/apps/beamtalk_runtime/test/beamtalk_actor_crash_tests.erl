@@ -234,7 +234,9 @@ a_project_with_secrets_shows_no_reason() ->
 the_kind_of_error_is_a_class_that_is_known() ->
     Made = fun(Name) ->
         maps:put(
-            ?BT_CLASS_TAG_KEY, Name, beamtalk_exception_handler:wrap(beamtalk_error:new(boom, 'Fuse'))
+            ?BT_CLASS_TAG_KEY,
+            Name,
+            beamtalk_exception_handler:wrap(beamtalk_error:new(boom, 'Fuse'))
         )
     end,
     Reasons = [Made('zqxv-kind-marker'), {Made('zqxv-kind-marker'), []}],

@@ -66,6 +66,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               run_tests_result: nil,
               load_tests_result: nil,
               load_project_result: nil,
+              application: nil,
+              start_application_result: nil,
               # BT-2598: seeded `reload_file` result (nil = derive class from path)
               # so a test can drive the revert reload error path.
               reload_file_result: nil,
@@ -655,6 +657,16 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   def project, do: get(:project)
 
+  # BT-7373: how the application is; `start_application` answers as scripted.
+  def application, do: get(:application)
+
+  def start_application do
+    record({:start_application})
+    started = get(:start_application_result)
+    with {:ok, application} <- started, do: put(:application, application)
+    started
+  end
+
   # The project `my_app` with one dependency, which needs another, and the library.
   def packages do
     {:ok,
@@ -699,6 +711,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   @doc "Test helper: set the workspace's project, or `nil` for none."
   def set_project(project), do: put(:project, project)
+  def set_application(application), do: put(:application, application)
+  def set_start_application(result), do: put(:start_application_result, result)
 
   @doc "Test helper: set the simulated `autoflush` flag."
   def set_autoflush(flag) when is_boolean(flag), do: put(:autoflush, flag)

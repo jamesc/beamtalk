@@ -41,6 +41,8 @@ pub struct WorkspaceView {
     pub started: Option<u64>,
     /// Whether it stopped because nobody used it.
     pub stopped_idle: bool,
+    /// While it runs, but the project's application doesn't: why, as far as known.
+    pub no_application: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -152,6 +154,7 @@ pub fn workspace_views(
                 last_open: last_open(summary),
                 started: summary.started.filter(|_| summary.alive),
                 stopped_idle: summary.stopped_idle,
+                no_application: summary.no_application.clone().filter(|_| summary.alive),
                 id: summary.id.clone(),
                 name: summary.name(),
             }
@@ -311,6 +314,7 @@ mod list_tests {
                 last_active: None,
                 started: None,
                 stopped_idle: false,
+                no_application: None,
             })
             .collect();
         let home = Path::new("/Users/ada");
