@@ -1963,12 +1963,24 @@ defmodule BtAttach.WorkspaceRpcTest do
 
       for reply <- [
             {:value, %{@info | "application" => none}},
-            {:value, Map.delete(@info, "application")},
-            {:badrpc, :mock_scripted}
+            {:value, Map.delete(@info, "application")}
           ] do
         mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, reply))
         assert Workspace.application() == nil
       end
+
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:badrpc, :mock_scripted}))
+      assert Workspace.application() == {:error, {:unreachable, :mock_scripted}}
+    end
+
+    test "application/0 answers for a needed package without an application, too" do
+      failed = %{@info["application"] | "name" => nil}
+
+      mock_rpc(
+        decode_ok({:beamtalk_repl_ops, :request}, {:value, %{@info | "application" => failed}})
+      )
+
+      assert %{state: "failed", name: nil, reason: "BANK_DB is not set"} = Workspace.application()
     end
 
     test "start_application/0 answers how the application is then" do

@@ -2439,16 +2439,20 @@ defmodule BtAttach.Workspace do
   `"stopped"`, `"failed"` or `"not_started"`), its `name`, the `reason` in a line and the
   whole `report` if it doesn't run, and the environment variables that the report says are
   `missing`; and the name its `workspace` was opened by, if that isn't the project's own.
-  `nil` for a project without one, or when the workspace does not say.
+  It has no `name` if only a package that the project needs didn't start. `nil` for a
+  project without one, or from a workspace too old to say.
   """
-  @spec application() :: map() | nil
+  @spec application() :: map() | nil | {:error, term()}
   def application do
     case info() do
       {:ok, %{application: %{} = application, workspace_id: id}} ->
         Map.put(application, :workspace, chosen_name(id))
 
-      _other ->
+      {:ok, _none} ->
         nil
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -2586,11 +2590,11 @@ defmodule BtAttach.Workspace do
     }
   end
 
-  defp normalize_application(%{"state" => state, "name" => name} = application)
-       when is_binary(state) and is_binary(name) do
+  defp normalize_application(%{"state" => state} = application)
+       when is_binary(state) and state != "none" do
     %{
       state: state,
-      name: name,
+      name: application["name"],
       reason: application["reason"],
       report: application["report"],
       missing: application["missing"] || []

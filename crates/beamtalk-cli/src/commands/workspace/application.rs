@@ -27,9 +27,11 @@ use super::storage::workspace_dir;
 
 /// Whether the CLI itself sets the variable `name` for the node: how it boots,
 /// where its files are and which epmd it asks. Another value would part them.
+/// `beamtalk_workspace_application:is_for_the_node/1` names no such variable as
+/// missing; `tests/conformance/workspace_env_conformance.json` holds both to it.
 fn is_for_the_node(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
-    is_node_boot_var(name.as_ref()) || upper == "BEAMTALK_HOME" || upper.starts_with("ERL_")
+    is_node_boot_var(upper.as_ref()) || upper == "BEAMTALK_HOME" || upper.starts_with("ERL_")
 }
 
 /// The options of every command that opens a project in a workspace.
@@ -412,6 +414,22 @@ mod tests {
             "Set A_B, C_D in this shell, then: beamtalk workspace start --workspace front \
              --env A_B --env C_D"
         );
+    }
+
+    #[test]
+    fn what_is_for_the_node_matches_the_conformance_fixture() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/conformance/workspace_env_conformance.json");
+        let fixture: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for (key, expected) in [("for_the_node", true), ("of_the_project", false)] {
+            let names = fixture[key].as_array().unwrap();
+            assert!(!names.is_empty());
+            for name in names {
+                let name = name.as_str().unwrap();
+                assert_eq!(is_for_the_node(name), expected, "{name}");
+            }
+        }
     }
 
     #[test]

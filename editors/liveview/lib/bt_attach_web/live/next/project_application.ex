@@ -18,14 +18,21 @@ defmodule BtAttachWeb.Live.Next.ProjectApplication do
 
   def init_assigns, do: %{application: nil, application_error: nil}
 
-  @doc "Read how it is. `nil` stands for one that runs, too: there is nothing to say."
+  @doc "Read how it is. If that can't be told now, what is known stays."
   def load(socket) do
-    case Facade.dispatch(:application, %{}, RequestContext.build(socket)) do
-      %{state: "running"} -> assign(socket, application: nil, application_error: nil)
-      %{state: _} = application -> assign(socket, :application, application)
-      _none -> assign(socket, application: nil, application_error: nil)
+    case read(socket) do
+      {:error, _reason} -> socket
+      application -> show(socket, application)
     end
   end
+
+  defp read(socket), do: Facade.dispatch(:application, %{}, RequestContext.build(socket))
+
+  # `nil` stands for one that runs, too: there is nothing to say.
+  defp show(socket, %{state: state} = application) when state != "running",
+    do: assign(socket, :application, application)
+
+  defp show(socket, _none), do: assign(socket, application: nil, application_error: nil)
 
   @doc "Start it. That may take long, so the page doesn't wait for it."
   def start(%{assigns: %{application: %{state: state} = application}} = socket)
@@ -33,7 +40,10 @@ defmodule BtAttachWeb.Live.Next.ProjectApplication do
     ctx = RequestContext.build(socket)
 
     socket
-    |> assign(application: %{application | state: "starting"}, application_error: nil)
+    |> assign(
+      application: Map.merge(application, %{state: "starting", before: application}),
+      application_error: nil
+    )
     |> start_async(:start_application, fn ->
       Facade.dispatch(:start_application, %{}, ctx)
     end)
@@ -42,14 +52,17 @@ defmodule BtAttachWeb.Live.Next.ProjectApplication do
   def start(socket), do: socket
 
   @doc "The answer to `start/1`."
-  def started(socket, {:ok, {:ok, _application}}), do: load(socket)
-  def started(socket, {:ok, error}), do: socket |> load() |> failed(Code.error_text(error))
+  def started(socket, {:ok, {:ok, application}}), do: socket |> show(application) |> load()
+  def started(socket, {:ok, error}), do: failed(socket, Code.error_text(error))
+  def started(socket, {:exit, _reason}), do: failed(socket, "The request ended unexpectedly.")
 
-  def started(socket, {:exit, _reason}),
-    do: socket |> load() |> failed("The request ended unexpectedly.")
-
-  defp failed(%{assigns: %{application: nil}} = socket, _why), do: socket
-  defp failed(socket, why), do: assign(socket, :application_error, why)
+  # The start may go on although its answer never came, so it is read once more.
+  defp failed(%{assigns: %{application: application}} = socket, why) do
+    case load(assign(socket, :application, application[:before] || application)) do
+      %{assigns: %{application: nil}} = socket -> socket
+      socket -> assign(socket, :application_error, why)
+    end
+  end
 
   attr :application, :map, required: true
   attr :error, :string, required: true, doc: "why the request itself failed, if it did"
@@ -58,13 +71,14 @@ defmodule BtAttachWeb.Live.Next.ProjectApplication do
   # A narrow window has the first sentence and the button only, and the rest below "More".
   def banner(assigns) do
     {first, rest} = why(assigns.application)
+    starting = assigns.application.state == "starting"
 
     assigns =
       assign(assigns,
         first: first,
         rest: rest,
-        hint: assigns.owner and assigns.application.missing != [],
-        report: more?(assigns.application)
+        hint: not starting and assigns.owner and assigns.application.missing != [],
+        report: not starting and more?(assigns.application)
       )
 
     ~H"""

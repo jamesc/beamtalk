@@ -601,8 +601,10 @@ defmodule BtAttachWeb.NextLiveTest do
     test "while it starts there is no button, and a new failure stands there after it", %{
       conn: conn
     } do
-      Stub.set_application(%{@failed | state: "starting", reason: nil, missing: []})
+      Stub.set_application(%{@failed | state: "starting"})
       view = open(conn, "/next")
+      refute has_element?(view, ".banner details")
+      refute has_element?(view, ".banner code")
       assert has_element?(view, ".banner", "The application is starting…")
       refute has_element?(view, ".banner button")
 
@@ -639,6 +641,19 @@ defmodule BtAttachWeb.NextLiveTest do
       render_async(view)
       assert has_element?(view, ".banner .bad")
       assert has_element?(view, ".banner button", "Try again")
+
+      # Nor can it be told how it is: what is known stays.
+      Stub.set_application({:error, {:unreachable, :timeout}})
+      view |> element(".banner button", "Try again") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".banner .bad")
+      assert has_element?(view, ".banner", "BANK_DB is not set")
+      assert has_element?(view, ".banner button", "Try again")
+    end
+
+    test "a needed package that did not start is said for a project without one", %{conn: conn} do
+      Stub.set_application(%{@failed | name: nil})
+      assert has_element?(open(conn, "/next"), ".banner button", "Try again")
     end
 
     test "one that was not to start, or ended, can be started", %{conn: conn} do
