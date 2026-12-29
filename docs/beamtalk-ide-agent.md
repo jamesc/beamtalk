@@ -266,7 +266,7 @@ everything you can: write and delete files, start programs, use the network. So:
   later without another question, whenever something calls it.
 - What it reads (code, live values, the Transcript) goes to Anthropic, under the terms
   of your Claude account. Keep real secrets out of the program, or
-  [declare them secret](beamtalk-language-features.md#secret-state-and-selectors-bt-4567).
+  [declare them secret](guide-actors.md#secret-state-and-selectors-bt-4567).
 - Text in your program or its data can mislead it.
 
 ## Files that hold keys

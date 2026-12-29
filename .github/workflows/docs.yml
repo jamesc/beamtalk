@@ -9,6 +9,7 @@ on:
     paths:
       - 'stdlib/src/**'
       - 'docs/beamtalk-*.md'
+      - 'docs/guide-*.md'
       - 'docs/known-limitations.md'
       - 'docs/repl-protocol.md'
       - 'docs/cli-*.md'

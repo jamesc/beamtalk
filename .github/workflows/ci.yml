@@ -7,8 +7,8 @@ name: CI
 # earlier one): its fixtures and chapters feed the MCP example corpus that
 # `just build` generates (build-corpus, BT-4614) and test-integration-b's
 # test-learn step (BT-3927), so a learning-guide-only change must still run
-# CI. docs/beamtalk-language-features.md is put back too: its code blocks also
-# feed the corpus (BT-4554). build-corpus's docs_corpus_sources_trigger_full_ci
+# CI. The language guide (docs/beamtalk-language-features.md, its index, and
+# docs/guide-*.md) is put back too: its code blocks also feed the corpus (BT-4554). build-corpus's docs_corpus_sources_trigger_full_ci
 # test enforces both. The other published pages with Beamtalk blocks (README.md,
 # docs/beamtalk-tooling.md, -agent-native-development.md, -native-erlang.md,
 # -syntax-rationale.md, -packages.md, -upgrading.md, docs/known-limitations.md) are put back
@@ -37,6 +37,7 @@ on:
       - '!docs/**'
       - 'docs/learning/**'
       - 'docs/beamtalk-language-features.md'
+      - 'docs/guide-*.md'
       - 'docs/beamtalk-tooling.md'
       - 'docs/beamtalk-agent-native-development.md'
       - 'docs/beamtalk-native-erlang.md'

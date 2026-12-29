@@ -11,7 +11,7 @@ An ADR is what somebody reads in a year to learn why. Report only; the author me
 - Every section of `docs/ADR/TEMPLATE.md` is there and says something, or says why it doesn't apply.
 - `docs/ADR/README.md` has its row, with the same number, title and status.
 - **Look up every claim about the code:** files, functions, counts, how it behaves today.
-- **Check each example** against `docs/beamtalk-language-features.md` and code in `stdlib/` or
+- **Check each example** against `docs/guide-*.md` (index: `docs/beamtalk-language-features.md`) and code in `stdlib/` or
   `examples/`. A wrong example does more harm than none.
 - The parts fit: what the decision says, the plan carries out, and the consequences follow from it.
 
