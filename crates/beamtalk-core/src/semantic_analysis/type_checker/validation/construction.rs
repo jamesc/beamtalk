@@ -5,7 +5,9 @@
 //!
 //! **DDD Context:** Semantic Analysis
 
-use crate::ast::{ConstructorSelectors, Expression, Literal, SlotKind};
+use crate::ast::{
+    ConstructorSelectors, Expression, Literal, MapPatternKey, MapPatternPair, SlotKind,
+};
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::string_utils::edit_distance;
@@ -423,6 +425,41 @@ impl TypeChecker {
                     owner_package,
                     &package,
                     *span,
+                ));
+            }
+        }
+    }
+
+    /// ADR 0071 (E0404): a map pattern reads the fields of a Value, so a key of
+    /// one that is matched against `position` may not name a field that another
+    /// package declares `internal`. One finding per key, also for a union.
+    pub(in super::super) fn check_map_pattern_names_internal_field(
+        &mut self,
+        pairs: &[MapPatternPair],
+        position: &InferredType,
+        hierarchy: &ClassHierarchy,
+    ) {
+        let Some(package) = self.current_package.clone() else {
+            return;
+        };
+        let members = match position {
+            InferredType::Union { members, .. } => members.as_slice(),
+            single => std::slice::from_ref(single),
+        };
+        for pair in pairs {
+            let MapPatternKey::Symbol(field) = &pair.key else {
+                continue;
+            };
+            let internal = members.iter().find_map(|member| {
+                hierarchy.field_internal_elsewhere(member.selector_class()?, field, &package)
+            });
+            if let Some((owner, owner_package)) = internal {
+                self.diagnostics.push(internal_field_diagnostic(
+                    field,
+                    owner,
+                    owner_package,
+                    &package,
+                    pair.span,
                 ));
             }
         }

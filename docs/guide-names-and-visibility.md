@@ -216,7 +216,7 @@ Only the package that declares the field can name it. Another package gets an er
 
 - the methods that Beamtalk generates for the field: the getter `nodes`, the copier `withNodes:`, and the constructor `name:nodes:` that takes every field (`E0403`)
 - `self.nodes` in a subclass (`E0404`)
-- the key `#nodes` in `Template new: #{...}`, or in the `spawnWith: #{...}` of an actor (`E0404`)
+- the key `#nodes` in `Template new: #{...}`, or in the `spawnWith: #{...}` of an actor, or in a map pattern: `#{#nodes => n} := aTemplate` (`E0404`)
 - a subclass that declares a field with the same name (`E0404`)
 
 A field that is public in a class stays public in its subclasses: declaring it again as `internal` is an error in every package.

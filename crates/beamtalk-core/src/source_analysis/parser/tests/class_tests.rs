@@ -2195,6 +2195,35 @@ fn internal_and_late_stay_variables_in_a_method_body() {
         assert!(class.state.is_empty(), "{source}");
         let bodies: Vec<_> = class.methods.iter().map(|m| m.body.len()).collect();
         assert_eq!(bodies, [2, 1, 1], "{source}");
+
+        let source = format!(
+            "Foo >> a: {word} => {word} state: 3
+Foo >> b: {word} =>
+  q := 5
+  {word} field: q"
+        );
+        let module = parse_ok(&source);
+        assert!(module.expressions.is_empty(), "{source}");
+        let bodies: Vec<_> = module
+            .method_definitions
+            .iter()
+            .map(|m| m.method.body.len())
+            .collect();
+        assert_eq!(bodies, [1, 2], "{source}");
+
+        let source = format!(
+            "Protocol define: Bar
+  a: {word} =>
+    {word} state: 3
+  b: {word} => {word} field: 3"
+        );
+        let module = parse_ok(&source);
+        let bodies: Vec<_> = module.protocols[0]
+            .provided_methods
+            .iter()
+            .map(|m| m.body.len())
+            .collect();
+        assert_eq!(bodies, [1, 1], "{source}");
     }
 }
 

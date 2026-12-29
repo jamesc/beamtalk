@@ -486,14 +486,14 @@ impl Parser {
     /// the method body that is parsed. `internal` and `late` are contextual, so
     /// in a statement `internal state: x` is a send to a variable: the
     /// declaration has to start a line, and not be indented deeper than the
-    /// method's own header.
+    /// method's own header. No declaration follows a standalone method.
     fn is_at_slot_modifier_line(&self) -> bool {
         self.is_at_slot_modifier()
-            && (!self.in_class_body
-                || self
-                    .current_token()
-                    .indentation_after_newline()
-                    .is_some_and(|col| col <= self.current_method_header_indent.unwrap_or(2)))
+            && (self.in_class_body || self.in_protocol_body)
+            && self
+                .current_token()
+                .indentation_after_newline()
+                .is_some_and(|col| col <= self.current_method_header_indent.unwrap_or(2))
     }
 
     /// Whether the current token starts a line that is the next member of the

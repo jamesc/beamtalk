@@ -531,6 +531,7 @@ typed Value subclass: Template
 | `t nodes`, `t withNodes: x`, `Template name: "x" nodes: #()` | E0403. The generated methods of an internal field are internal methods, and every rule about those applies: completion, `:help`, W0401, incremental builds |
 | `self.nodes`, read or written, in a subclass, or in a live patch `Template >> selector` | E0404 |
 | `Template new: #{#nodes => x}`, `Machine spawnWith: #{#gears => x}` and the other `spawn…With:…` messages | E0404 at the key. A map that isn't a literal is not checked |
+| `#{#nodes => n} := t`, `t match: [#{#nodes => n} -> …]` | E0404 at the key: a map pattern reads the fields of a value |
 | a subclass that declares a field `nodes` of its own | E0404. Both would be one entry in the object's map, and whoever wrote the subclass can't know that the name is taken |
 
 The other way round, a public field can't become internal in a subclass, in any package: the superclass and its constructor name it already.

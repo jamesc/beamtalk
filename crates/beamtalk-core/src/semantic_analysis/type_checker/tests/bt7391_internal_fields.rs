@@ -177,6 +177,33 @@ fn an_internal_field_is_named_by_no_key_and_no_self_access_from_outside() {
 }
 
 #[test]
+fn a_map_pattern_names_no_internal_field_from_outside() {
+    let message = |line: usize| {
+        format!("{line}: Field 'nodes' is internal to package 'lib' and cannot be used from 'app'")
+    };
+    let source = "Object subclass: Use
+  class a: t :: Template =>
+    #{#nodes => n} := t
+    n
+  class b: t :: Template | Integer =>
+    t match: [#{#nodes => n} -> n; _ -> nil]
+  class c: l :: List(Template) =>
+    l match: [#(#{#nodes => n}) -> n; _ -> nil]
+  class d: t :: Template =>
+    #{#name => s} := t
+    s
+  class e: d :: Dictionary(Symbol, Object) =>
+    #{#nodes => n} := d
+    n
+";
+    assert_eq!(findings("lib", source), [""; 0], "in the package itself");
+    assert_eq!(
+        findings("app", source),
+        [message(3), message(6), message(8)]
+    );
+}
+
+#[test]
 fn an_internal_field_without_a_default_blocks_construction_from_outside() {
     let message = |line: usize, class: &str, selector: &str| {
         format!(
