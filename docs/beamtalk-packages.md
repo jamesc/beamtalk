@@ -827,7 +827,7 @@ Where the compiler does not know which package a class is from, such as at the p
 
 Beamtalk prevents silent class name shadowing. A running system has one class per name, so two packages defining the same name would silently replace one another at runtime, whether or not any code uses the name. All of these are checked **eagerly** (BT-5800), so `beamtalk build`, `check` and `test`, the REPL's `load_project` and the language server report them with the same text:
 
-1. **Cross-package collisions:** Two packages in the resolved dependency graph defining the same class name is an error, including a dependency and one of its own dependencies. The error names both packages and the declaring files; remove one dependency, or have the package author rename the class:
+1. **Cross-package collisions:** Two packages in the resolved dependency graph defining the same class name is an error, including a dependency and one of its own dependencies. The error names both packages and the declaring files; remove one dependency, have the package author rename the class, or [rename it in a copy of your own](#when-two-packages-have-a-class-of-the-same-name):
 
    ```text
    error: Class 'Parser' is defined by more than one package in the dependency graph:
@@ -845,6 +845,30 @@ Beamtalk prevents silent class name shadowing. A running system has one class pe
    ```
 
 Every error of these checks is reported together, so one build shows all of them.
+
+### When Two Packages Have a Class of the Same Name
+
+You need both `json` and `utils`, and both have a `Parser`. You can settle that in your own project, without waiting for an author:
+
+1. **Copy one of the packages** next to your project, for example `json` to `../json-renamed`. A git fork works too.
+2. **Rename the class in the copy**, in every place that uses it: `Parser` becomes `JsonParser`. Leave the package's name in its `beamtalk.toml` as it is.
+3. **Check the copy on its own:** run `beamtalk check` in it. A use you missed is an ``Unresolved class `Parser` `` warning there. In your project the build doesn't show it, and that code would get the `Parser` of `utils`.
+4. **Put the copy in the package's place** in your project's `beamtalk.toml`:
+
+   ```toml
+   [dependencies]
+   json = "0.3.0"
+   utils = "0.2.0"
+
+   [overrides]
+   json = { path = "../json-renamed" }
+   ```
+
+Your project now has `JsonParser` and `Parser`. This also works for a package that only another package brings in.
+
+**If another package in the graph uses the renamed class,** it needs the same change: a copy of it with the new name, and a line of its own under `[overrides]`. Check that copy on its own as well, with `json` in its `[dependencies]` pointing at your renamed copy.
+
+The copy doesn't follow new versions of the package, and `[overrides]` counts only in the project being built ([Overriding a Version](#overriding-a-version)). So this is a way out until the author renames the class, not for a package you publish.
 
 ## Which Version Is Used
 

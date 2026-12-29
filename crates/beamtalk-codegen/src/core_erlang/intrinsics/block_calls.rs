@@ -1227,6 +1227,7 @@ impl CoreErlangGenerator {
         let error_base = self.fresh_temp_var("Err");
         let error_sel = self.fresh_temp_var("Err");
         let error_hint = self.fresh_temp_var("Err");
+        let raise = self.raise_at_send(&error_hint);
         docvec![
             super::super::errors::BeamtalkErrorChain::new(
                 "stateful_block_dispatch",
@@ -1242,7 +1243,7 @@ impl CoreErlangGenerator {
                 ],
                 Document::Str(" ")
             ),
-            form::call("beamtalk_error", "raise", [leaf::var(error_hint)]),
+            raise,
         ]
     }
 

@@ -672,7 +672,11 @@ run.
 * `senders`: `sites`, the methods of the classes that are not loaded that send `selector`, as
   `nav-query` has them.
 * `tests-of`: `tests`, the test classes whose methods name `class`, each `{class, loaded, tests}`,
-  loaded or not.
+  loaded or not, and `names`, the classes that `class` names itself when it is in a test file.
+* `load`: `load`, the load that `load-tests` with `background` started, or the last one: `{run, of,
+  state, done, total, stopping}`, with `of` the `class` it was started for or `null`, `state` one of `starting`, `compiling`, `loading`, `finished`, `stopped`
+  and `failed`, and `done` of `total` the files that are compiled, or loaded. After the end it has
+  `result`, the value of `load-tests`, or `error`. `null` when there was none.
 * `class`: `class`, a row as for `classes` with the `definition`, the whole `comment` and the `source`
   of each method; `null` for a class that is loaded or in no test file.
 
@@ -683,7 +687,8 @@ run.
   "value": {
     "state": "ready",
     "broken": [],
-    "tests": [{"class": "CounterTest", "loaded": false, "tests": ["testIncrement"]}]
+    "tests": [{"class": "CounterTest", "loaded": false, "tests": ["testIncrement"]}],
+    "names": []
   },
   "status": ["done"]
 }
@@ -709,6 +714,16 @@ the `:change` capability (Owner-only) at the facade.
 ```json
 {"op": "load-tests", "id": "msg-053"}
 ```
+
+With `"class": "CounterTest"` only that test class is loaded, with what it needs: its superclasses in
+`test/`, the classes there that these name, and the files that have more than classes. It takes a
+moment where all tests of a big project take a minute.
+
+With `"background": true` and a `run` id the load belongs to the workspace: the request answers at
+once with `load` (as `project-tests` with the kind `load` does, which tells how far it is), and the
+load goes on when the client is gone. While one is under way, that one is answered and no second
+one starts. `cancel-tests` with its `run` stops it after the file it is at: what is loaded stays, and
+the next load takes up the rest.
 
 **Response:**
 ```json
@@ -1058,7 +1073,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `test-all` | — | `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `list-tests` | — | — | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `project-tests` | `kind` | `selector`, `class` | `workspace` | `read` | `beamtalk_repl_ops_test_files` |
-| `load-tests` | — | `run` | `compiler` | `change` | `beamtalk_repl_ops_dev` |
+| `load-tests` | — | `run`, `background`, `class` | `compiler` | `change` | `beamtalk_repl_ops_dev` |
 | `cancel-tests` | `run` | — | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `load-source` | `source` | — | `compiler` | `change` | `beamtalk_repl_ops_load` |
 | `load-project` | — | `path`, `include_tests`, `force`, `package_name`, `run` | `compiler` | `change` | `beamtalk_repl_ops_load` |

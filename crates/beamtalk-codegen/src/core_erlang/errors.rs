@@ -257,15 +257,18 @@ impl CoreErlangGenerator {
     /// pattern, not four and the text. It never returns, so it is usable as a
     /// `case` clause body. A raw `badmatch` / `case_clause` still means
     /// `internal_error`; this kind is `RuntimeError`.
+    ///
+    /// It has the line of the `match:` or the destructuring on the call itself (BT-7386).
     pub(super) fn pattern_mismatch_raise_doc(
+        &self,
         value_var: &str,
         selector: &'static str,
     ) -> Document<'static> {
-        form::call(
+        self.annotate_current_send_call(form::call(
             "beamtalk_error",
             "raise_pattern_mismatch",
             [leaf::atom(selector), leaf::var(value_var.to_string())],
-        )
+        ))
     }
 }
 
