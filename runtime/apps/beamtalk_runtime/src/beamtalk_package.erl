@@ -25,8 +25,8 @@ files).
 - Enumerate loaded packages (`all/0`)
 - Look up package info by name (`named/1`)
 - Reverse-lookup: which package owns a class? (`package_name/1`)
-- List classes within a package (`classes/1`)
-- List dependencies of a package (`dependencies/1`)
+- List classes within a package (`classes/1`, `classes_if_loaded/1`)
+- List dependencies of a package (`dependencies/1`, `dependencies_if_loaded/1`)
 - Find the OTP application hosting a package (`find_app_for_package/1`) —
   exported so other package-discovery consumers (e.g.
   `beamtalk_repl_ops_browse_aliases:browse_type_aliases/0`) share this logic
@@ -42,9 +42,11 @@ See also: docs/ADR/0070-package-namespaces-and-dependencies.md Section 8
     named/1,
     package_name/1,
     classes/1,
+    classes_if_loaded/1,
     declared_modules/1,
     class_entry_module/1,
     dependencies/1,
+    dependencies_if_loaded/1,
     find_app_for_package/1,
     declared_native_modules/0,
     native_modules_of_app/1,
@@ -126,32 +128,7 @@ named({beamtalk_string, Name}) when is_binary(Name) ->
     %% BT-4173: a tagged String unwraps to the same name bytes.
     named(Name);
 named(Name) when is_binary(Name) ->
-    case find_app_for_package(Name) of
-        {ok, AppName} ->
-            build_package_info(AppName, Name);
-        error ->
-            LoadedPkgs = all(),
-            Hint =
-                case LoadedPkgs of
-                    [] ->
-                        <<"No packages are currently loaded.">>;
-                    _ ->
-                        %% BT-4173: all/0 answers Strings — unwrap for joining.
-                        RawPkgs = [P || {beamtalk_string, P} <- LoadedPkgs],
-                        PkgList = lists:join(<<", ">>, RawPkgs),
-                        iolist_to_binary([
-                            <<"Loaded packages: ">>,
-                            PkgList
-                        ])
-                end,
-            Error0 = beamtalk_error:new(package_not_found, 'Package', 'named:'),
-            Error1 = beamtalk_error:with_message(
-                Error0,
-                <<"Package not found: ", Name/binary>>
-            ),
-            Error2 = beamtalk_error:with_hint(Error1, Hint),
-            beamtalk_error:raise(Error2)
-    end.
+    build_package_info(loaded_app(Name, 'named:'), Name).
 
 -doc """
 Returns the package name (binary) for a given class name.
@@ -181,7 +158,7 @@ package_name(ClassName) when is_atom(ClassName) ->
 Returns the list of class names (atoms) belonging to a package.
 
 Reads from the `.app` environment `{classes, [...]}` metadata.
-Returns an empty list if the package is not found.
+Raises `package_not_found`, as `named/1` does, if no such package is loaded.
 """.
 -spec classes(binary() | beamtalk_string:t() | atom()) -> [atom()].
 classes(Name) when is_atom(Name) ->
@@ -189,21 +166,24 @@ classes(Name) when is_atom(Name) ->
 classes({beamtalk_string, Name}) when is_binary(Name) ->
     classes(Name);
 classes(Name) when is_binary(Name) ->
+    declared_classes(loaded_app(Name, 'classes:')).
+
+-doc "As `classes/1`, but the empty list for a package that is not loaded.".
+-spec classes_if_loaded(binary()) -> [atom()].
+classes_if_loaded(Name) ->
     case find_app_for_package(Name) of
-        {ok, AppName} ->
-            declared_classes(AppName);
-        error ->
-            []
+        {ok, AppName} -> declared_classes(AppName);
+        error -> []
     end.
 
 -doc """
-Returns the list of dependency package names (binaries) for a package.
+Returns the list of dependency package names (Strings) for a package.
 
 Reads the OTP application dependency list and filters to only those
 applications that are themselves Beamtalk packages (have a non-empty
 `classes` env, or — when `classes` is absent/empty — a non-empty
 `type_aliases` env).
-Returns an empty list if the package is not found.
+Raises `package_not_found`, as `named/1` does, if no such package is loaded.
 """.
 -spec dependencies(binary() | beamtalk_string:t() | atom()) -> [beamtalk_string:t()].
 dependencies(Name) when is_atom(Name) ->
@@ -211,25 +191,14 @@ dependencies(Name) when is_atom(Name) ->
 dependencies({beamtalk_string, Name}) when is_binary(Name) ->
     dependencies(Name);
 dependencies(Name) when is_binary(Name) ->
+    app_dependencies(loaded_app(Name, 'dependencies:')).
+
+-doc "As `dependencies/1`, but the empty list for a package that is not loaded.".
+-spec dependencies_if_loaded(binary()) -> [beamtalk_string:t()].
+dependencies_if_loaded(Name) ->
     case find_app_for_package(Name) of
-        {ok, AppName} ->
-            case application:get_key(AppName, applications) of
-                {ok, DepApps} ->
-                    lists:filtermap(
-                        fun(DepApp) ->
-                            case package_name_for_app(DepApp) of
-                                undefined -> false;
-                                %% BT-4173: dependency names are Strings.
-                                N -> {true, beamtalk_primitive:string_from_binary(N)}
-                            end
-                        end,
-                        DepApps
-                    );
-                undefined ->
-                    []
-            end;
-        error ->
-            []
+        {ok, AppName} -> app_dependencies(AppName);
+        error -> []
     end.
 
 -doc """
@@ -249,6 +218,63 @@ packageNameFor(ClassName) ->
 %%% ============================================================================
 %%% Internal Helpers
 %%% ============================================================================
+
+-doc """
+The OTP application of the package `Name`. Raises `package_not_found` for the
+message `Selector` of `Package` if it is not loaded.
+""".
+-spec loaded_app(binary(), atom()) -> atom().
+loaded_app(Name, Selector) ->
+    case find_app_for_package(Name) of
+        {ok, AppName} ->
+            AppName;
+        error ->
+            Error0 = beamtalk_error:new(package_not_found, 'Package', Selector),
+            Error1 = beamtalk_error:with_message(
+                Error0, <<"Package not found: ", Name/binary>>
+            ),
+            Hint = iolist_to_binary([class_hint(Name), loaded_packages_hint()]),
+            beamtalk_error:raise(beamtalk_error:with_hint(Error1, Hint))
+    end.
+
+%% For a class that was given where its package is asked for.
+-spec class_hint(binary()) -> iodata().
+class_hint(Name) ->
+    case beamtalk_text:to_existing_atom(Name) of
+        {ok, ClassName} ->
+            case package_name(ClassName) of
+                nil -> [];
+                Package -> [Name, <<" is a class of the package ">>, Package, <<". ">>]
+            end;
+        error ->
+            []
+    end.
+
+-spec loaded_packages_hint() -> iodata().
+loaded_packages_hint() ->
+    %% BT-4173: all/0 answers Strings — unwrap for joining.
+    case [P || {beamtalk_string, P} <- all()] of
+        [] -> <<"No packages are currently loaded.">>;
+        Packages -> [<<"Loaded packages: ">>, lists:join(<<", ">>, Packages)]
+    end.
+
+-spec app_dependencies(atom()) -> [beamtalk_string:t()].
+app_dependencies(AppName) ->
+    case application:get_key(AppName, applications) of
+        {ok, DepApps} ->
+            lists:filtermap(
+                fun(DepApp) ->
+                    case package_name_for_app(DepApp) of
+                        undefined -> false;
+                        %% BT-4173: dependency names are Strings.
+                        N -> {true, beamtalk_primitive:string_from_binary(N)}
+                    end
+                end,
+                DepApps
+            );
+        undefined ->
+            []
+    end.
 
 -doc """
 Extract the package name from the first entry in a class list.
@@ -485,7 +511,7 @@ build_package_info(AppName, PkgName) ->
             _ -> <<"unknown">>
         end,
     ClassNames = declared_classes(AppName),
-    Deps = dependencies(PkgName),
+    Deps = app_dependencies(AppName),
     Source =
         case application:get_key(AppName, description) of
             {ok, Desc} when is_list(Desc) -> unicode:characters_to_binary(Desc);
@@ -493,7 +519,7 @@ build_package_info(AppName, PkgName) ->
             _ -> <<"">>
         end,
     %% BT-4173: name/version/source are Strings (`Deps` already tagged by
-    %% dependencies/1); class names stay symbols.
+    %% app_dependencies/1); class names stay symbols.
     S = fun beamtalk_primitive:string_from_binary/1,
     Metadata = package_metadata(AppName),
     Text = fun(Key) ->

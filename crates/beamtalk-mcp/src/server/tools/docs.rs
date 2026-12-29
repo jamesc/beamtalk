@@ -572,14 +572,7 @@ impl BeamtalkMcp {
 
         check_response!(response, "Failed to get package classes");
 
-        let text = response.value_json_string();
-        if text.is_empty() || text == "#()" || text == "nil" {
-            return timer.ok_text(format!(
-                "No classes found in package '{pkg}' (package may not be loaded)"
-            ));
-        }
-
-        timer.ok_text(text)
+        timer.ok_text(response.value_json_string())
     }
 
     /// Discover supported REPL operations and protocol version.

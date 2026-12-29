@@ -58,7 +58,8 @@ sealed typed Value subclass: Package native: beamtalk_package
 
   /// Return a List of class names (Symbols) belonging to the given package.
   ///
-  /// Returns an empty List if the package is not found.
+  /// Raises `package_not_found`, as `Package named:` does, if the package is not
+  /// loaded. `Package all` answers the names of those that are.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -69,7 +70,8 @@ sealed typed Value subclass: Package native: beamtalk_package
 
   /// Return a List of dependency package names (Strings) for the given package.
   ///
-  /// Returns an empty List if the package is not found.
+  /// Raises `package_not_found`, as `Package named:` does, if the package is not
+  /// loaded. `Package all` answers the names of those that are.
   ///
   /// ## Examples
   /// ```beamtalk
