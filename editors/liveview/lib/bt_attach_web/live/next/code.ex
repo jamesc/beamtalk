@@ -323,7 +323,9 @@ defmodule BtAttachWeb.Live.Next.Code do
     if origin(row) == "project" do
       case Facade.dispatch(:project_tests, %{kind: :tests_of, class: class}, ctx) do
         {:value, %{"state" => state, "tests" => tests, "names" => names}} ->
-          %{state: state, by: for(test <- tests, do: test["class"]), of: tested(rows, names)}
+          # Two test files can have a class of the same name.
+          by = tests |> Enum.map(& &1["class"]) |> Enum.uniq()
+          %{state: state, by: by, of: tested(rows, names)}
 
         _not_read ->
           %{state: "failed", by: [], of: []}

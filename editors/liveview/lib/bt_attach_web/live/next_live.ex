@@ -245,7 +245,7 @@ defmodule BtAttachWeb.NextLive do
      |> read()
      |> Home.keep()
      |> Code.leave_note()
-     |> Tests.keep()
+     |> Tests.leave()
      |> Changes.leave()}
   end
 

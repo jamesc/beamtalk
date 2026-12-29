@@ -4063,6 +4063,23 @@ defmodule BtAttachWeb.NextLiveTest do
       refute ran?()
     end
 
+    test "that question waits when another page is open", %{conn: conn} do
+      not_loaded()
+      Stub.hold_test_load()
+      view = open(conn, "/next/tests")
+      view |> element(@all) |> render_click()
+      render_patch(view, "/next/transcript")
+      app_runs()
+      now_loaded()
+      Stub.hold_test_load(false)
+      load_goes_on(view)
+      render_patch(view, "/next/tests")
+      assert has_element?(view, "#ask-tests")
+      view |> element("#ask-tests button[phx-click=keep_tests]") |> render_click()
+      refute has_element?(view, "#ask-tests")
+      refute ran?()
+    end
+
     test "an open page shows the load of another one, and what it asks for comes after it",
          %{conn: conn} do
       not_loaded()
@@ -4090,6 +4107,10 @@ defmodule BtAttachWeb.NextLiveTest do
       Stub.put_test_files([class, class], "ready")
       view = open(conn, "/next/tests")
       assert has_element?(view, ".title", "1 not loaded yet.")
+      # Finding two elements for one would raise.
+      view = open(conn, "/next/code/Counter")
+      assert view |> element("#run-UnloadedTest") |> render()
+      assert has_element?(view, ".sec h2", ~r/Tests\s+not loaded yet/)
     end
 
     test "a load that broke off says why, and what is missing", %{conn: conn} do

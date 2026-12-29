@@ -41,7 +41,8 @@ defmodule BtAttachWeb.Live.Next.Tests do
       # The last result of each class, by name; nil for a failure of no class.
       test_runs: %{},
       # Whether to run them although the application runs: `%{of: _, running: names}`,
-      # or `running: :unknown`.
+      # or `running: :unknown`. With `after_load: true` it came when a load had ended, maybe
+      # while another page was open, and so waits there until it is answered.
       test_ask: nil,
       # Whether the answer to that was yes. It holds for a run after a load, too.
       test_sure: false,
@@ -70,15 +71,19 @@ defmodule BtAttachWeb.Live.Next.Tests do
   the application of the project runs in the same system, or when that is not known.
   """
   def start(%{assigns: %{role: :owner}} = socket, of),
-    do: socket |> assign(:test_sure, false) |> unless_running(of, &go/2)
+    do: socket |> assign(:test_sure, false) |> unless_running(of, false, &go/2)
 
   # Is refused, and says so.
   def start(socket, of), do: go(socket, of)
 
-  defp unless_running(socket, of, then) do
+  defp unless_running(socket, of, after_load, then) do
     case application(socket) do
-      [] -> then.(socket, of)
-      running -> {:noreply, assign(socket, :test_ask, %{of: of, running: running})}
+      [] ->
+        then.(socket, of)
+
+      running ->
+        ask = %{of: of, running: running, after_load: after_load}
+        {:noreply, assign(socket, :test_ask, ask)}
     end
   end
 
@@ -88,7 +93,12 @@ defmodule BtAttachWeb.Live.Next.Tests do
 
   def start_asked(socket), do: {:noreply, socket}
 
+  @doc "Don't run what the question on the page is about."
   def keep(socket), do: assign(socket, :test_ask, nil)
+
+  @doc "Another page is turned to: the question goes, unless it came after a load."
+  def leave(%{assigns: %{test_ask: %{after_load: true}}} = socket), do: socket
+  def leave(socket), do: keep(socket)
 
   # The supervisors that run and are not Beamtalk's own, those that no other one of
   # them holds. Read for every run, as the application may have been started since.
@@ -195,7 +205,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
 
   # The load can have taken a while, and the application may have been started since.
   defp run_loaded(%{assigns: %{test_sure: true}} = socket, of), do: run(socket, of)
-  defp run_loaded(socket, of), do: unless_running(socket, of, &run/2)
+  defp run_loaded(socket, of), do: unless_running(socket, of, true, &run/2)
 
   @doc "Take over what `TestRunner` was answered, once a run has ended."
   def finish(%{assigns: %{test_results: nil}} = socket), do: socket
