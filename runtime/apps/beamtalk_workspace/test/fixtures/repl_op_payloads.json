@@ -148,6 +148,45 @@
         ]
       }
     },
+    "command": {
+      "op": "command",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "command": ":test",
+          "kind": "run",
+          "requests": [
+            {
+              "include_tests": true,
+              "op": "load-project"
+            },
+            {
+              "code": "Workspace test: Cart",
+              "op": "eval"
+            }
+          ]
+        }
+      }
+    },
+    "command/usage": {
+      "op": "command",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "command": ":sync",
+          "kind": "usage",
+          "message": ":sync takes no arguments — it syncs the project from beamtalk.toml"
+        }
+      }
+    },
     "complete": {
       "op": "complete",
       "response": {

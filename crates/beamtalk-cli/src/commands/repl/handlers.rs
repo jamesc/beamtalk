@@ -16,6 +16,8 @@ use super::{
     eval_and_display, flush_and_display, refactor_and_display,
 };
 use beamtalk_process::{errln, outln};
+use beamtalk_repl_protocol::{CommandAnswer, CommandRequest};
+
 /// Result of handling a single REPL command line.
 ///
 /// Returned by [`handle_repl_command`] to tell the main loop what to do next.
@@ -43,17 +45,14 @@ pub(super) enum CommandResult {
 enum CommandAction<'a> {
     Exit,
     Help,
-    HelpTopic(&'a str),
-    Clear,
+    /// `:help <topic>`, `:test`, `:sync`, `:bindings` and `:clear`: the
+    /// workspace says what they mean (BT-7358).
+    Workspace,
     JoinUsage,
     Join(&'a str),
     RawMfa(&'a str),
-    Bindings,
-    Sync,
-    SyncArgsError,
     UnloadUsage,
     Unload(&'a str),
-    Test(&'a str),
     ShowCodegenUsage,
     ShowCodegen(&'a str),
     Interrupt,
@@ -87,14 +86,14 @@ fn classify_command(line: &str) -> Option<CommandAction<'_>> {
         return bare.then_some(CommandAction::Exit);
     }
     if commands::HELP.is_form(word) {
-        return Some(if bare {
+        return Some(if commands::HELP.arg(line).unwrap_or("").is_empty() {
             CommandAction::Help
         } else {
-            CommandAction::HelpTopic(commands::HELP.arg(line)?)
+            CommandAction::Workspace
         });
     }
-    if commands::CLEAR.is_form(word) {
-        return bare.then_some(CommandAction::Clear);
+    if commands::CLEAR.is_form(word) || commands::BINDINGS.is_form(word) {
+        return bare.then_some(CommandAction::Workspace);
     }
     if commands::JOIN.is_form(word) {
         return Some(if bare {
@@ -110,28 +109,14 @@ fn classify_command(line: &str) -> Option<CommandAction<'_>> {
             CommandAction::RawMfa(commands::RAW_MFA.arg(line)?)
         });
     }
-    if commands::BINDINGS.is_form(word) {
-        return bare.then_some(CommandAction::Bindings);
-    }
-    if commands::SYNC.is_form(word) {
-        return Some(if bare {
-            CommandAction::Sync
-        } else {
-            CommandAction::SyncArgsError
-        });
+    if commands::SYNC.is_form(word) || commands::TEST.is_form(word) {
+        return Some(CommandAction::Workspace);
     }
     if commands::UNLOAD.is_form(word) {
         return Some(if bare {
             CommandAction::UnloadUsage
         } else {
             CommandAction::Unload(commands::UNLOAD.arg(line)?)
-        });
-    }
-    if commands::TEST.is_form(word) {
-        return Some(if bare {
-            CommandAction::Test("")
-        } else {
-            CommandAction::Test(commands::TEST.arg(line)?)
         });
     }
     if commands::SHOW_CODEGEN.is_form(word) {
@@ -224,16 +209,10 @@ pub(super) fn handle_repl_command(line: &str, client: &mut ReplClient) -> Comman
     match action {
         CommandAction::Exit => return CommandResult::Exit,
         CommandAction::Help => print_help(),
-        CommandAction::HelpTopic(args) => handle_help_topic(args, client),
-        CommandAction::Clear => handle_clear(client),
+        CommandAction::Workspace => handle_workspace_command(line, client),
         CommandAction::JoinUsage => errln!("{JOIN_USAGE}"),
         CommandAction::Join(id) => handle_join(id, client),
         CommandAction::RawMfa(arg) => handle_raw_mfa(arg, client),
-        CommandAction::Bindings => handle_bindings(client),
-        CommandAction::Sync => handle_sync(client),
-        CommandAction::SyncArgsError => {
-            errln!(":sync takes no arguments — it syncs the project from beamtalk.toml");
-        }
         CommandAction::UnloadUsage => errln!("Usage: :unload <ClassName>"),
         CommandAction::Unload(class_name) => {
             if class_name.is_empty() {
@@ -244,14 +223,6 @@ pub(super) fn handle_repl_command(line: &str, client: &mut ReplClient) -> Comman
                     Err(e) => errln!("Error: {e}"),
                 }
             }
-        }
-        CommandAction::Test(class_name) => {
-            let expr = if class_name.is_empty() {
-                "Workspace test".to_string()
-            } else {
-                format!("Workspace test: {class_name}")
-            };
-            sync_tests_then_run(client, &expr);
         }
         CommandAction::ShowCodegenUsage => errln!("Usage: :show-codegen <expression>"),
         CommandAction::ShowCodegen(code) => handle_show_codegen(code, client),
@@ -499,35 +470,61 @@ fn is_affirmative(answer: std::io::Result<Option<String>>) -> bool {
     )
 }
 
-/// Handle `:help <topic>` -- look up docs for a class or method.
-///
-/// `args` is the already-extracted, trimmed argument (extraction
-/// happens once in `classify_command`, driven by `commands::HELP`'s
-/// registered aliases — `:help`, `:h`, and `:? ` all reach this, closing a
-/// gap where `:? <Class>` would otherwise not dispatch help despite
-/// tab-completing as if it did).
-///
-/// Routes through `Beamtalk help: ClassName` evaluation rather
-/// than the deprecated `docs` protocol op (which has been removed).
-/// Prints via Transcript (BT-4167) so multi-line docs stay readable
-/// instead of showing as a quoted, escaped eval value.
-fn handle_help_topic(args: &str, client: &mut ReplClient) {
-    if args.is_empty() {
-        print_help();
+/// A command whose meaning the workspace knows (`command` op, BT-7358): send
+/// the requests it answers with, and show each as the command always has.
+fn handle_workspace_command(line: &str, client: &mut ReplClient) {
+    let response = match client.command(line) {
+        Ok(response) => response,
+        Err(e) => return errln!("Error: {e}"),
+    };
+    if response.is_error() {
+        if response.error_kind() == Some("unknown_op") {
+            let word = line.split_whitespace().next().unwrap_or(line);
+            errln!("{word} needs a newer workspace. {RESTART_WORKSPACE}");
+        } else if let Some(msg) = response.error_message() {
+            errln!("{}", display::format_error(msg));
+        }
         return;
     }
-
-    // One parser, shared with the repl-protocol harness (BT-6184).
-    let expr = match beamtalk_cli::repl_meta_commands::help_request_for(args) {
-        beamtalk_cli::repl_meta_commands::HelpRequest::Erlang { module, function } => {
-            handle_erlang_help(&module, function.as_deref(), client);
-            return;
-        }
-        beamtalk_cli::repl_meta_commands::HelpRequest::Eval(help_expr) => {
-            beamtalk_cli::repl_meta_commands::print_via_transcript(&help_expr)
+    let answer = response
+        .value
+        .and_then(|value| serde_json::from_value::<CommandAnswer>(value).ok());
+    let (command, requests) = match answer {
+        Some(CommandAnswer::Run { command, requests }) => (command, requests),
+        Some(CommandAnswer::Usage { message }) => return errln!("{message}"),
+        Some(CommandAnswer::Other) | None => {
+            return errln!("Unknown command: {line} (type :help for a list of commands)");
         }
     };
+    for request in requests {
+        match request {
+            CommandRequest::LoadProject { include_tests } => sync(client, include_tests),
+            CommandRequest::ErlangHelp { module, function } => {
+                handle_erlang_help(&module, function.as_deref(), client);
+            }
+            CommandRequest::Eval { code } => match command.as_str() {
+                ":help" => show_help(&code, client),
+                ":bindings" => show_bindings(&code, client),
+                ":clear" => clear_bindings(&code, client),
+                _ => eval_and_display(client, &code),
+            },
+            CommandRequest::Unknown => {
+                return errln!(
+                    "{command} needs a newer `beamtalk`: this workspace runs a later version."
+                );
+            }
+        }
+    }
+}
 
+const RESTART_WORKSPACE: &str = "This one was started by an older Beamtalk: leave with :exit, stop it with `beamtalk workspace stop`, and start `beamtalk repl` again.";
+
+/// Show the documentation that `help_expr` answers (`:help <topic>`).
+///
+/// Prints via Transcript (BT-4167) so multi-line docs stay readable
+/// instead of showing as a quoted, escaped eval value.
+fn show_help(help_expr: &str, client: &mut ReplClient) {
+    let expr = beamtalk_cli::repl_meta_commands::print_via_transcript(help_expr);
     match client.eval(&expr) {
         Ok(response) => {
             if response.is_error() {
@@ -615,11 +612,8 @@ fn handle_join(id: &str, client: &mut ReplClient) {
 }
 
 /// Handle `:clear` -- clear the current session's local bindings.
-///
-/// ADR 0081 Phase 6: the `clear` op was removed; this evaluates
-/// `Session current clear`.
-fn handle_clear(client: &mut ReplClient) {
-    match client.clear_bindings() {
+fn clear_bindings(code: &str, client: &mut ReplClient) {
+    match client.eval_quietly(code) {
         Ok(response) if response.is_error() => {
             if let Some(msg) = response.error_message() {
                 errln!("{}", display::format_error(msg));
@@ -632,12 +626,10 @@ fn handle_clear(client: &mut ReplClient) {
 
 /// Handle `:bindings` -- display the current session's local binding names.
 ///
-/// ADR 0081 Phase 6: the `bindings` op was removed; this evaluates
-/// `Session current bindings keys`, whose result `value` is a list of
-/// binding-name symbols. Workspace bindings are a separate layer
-/// (`Workspace bindings keys`).
-fn handle_bindings(client: &mut ReplClient) {
-    match client.get_bindings() {
+/// The `value` of `code` is a list of binding-name symbols. Workspace bindings
+/// are a separate layer (`Workspace bindings keys`).
+fn show_bindings(code: &str, client: &mut ReplClient) {
+    match client.eval_quietly(code) {
         Ok(response) => {
             if response.is_error() {
                 if let Some(msg) = response.error_message() {
@@ -662,13 +654,14 @@ fn handle_bindings(client: &mut ReplClient) {
     }
 }
 
-/// Handle `:sync` -- sync the workspace with the project on disk.
+/// Sync the workspace with the project on disk (`:sync`, and first in `:test`).
 ///
 /// Sends a `load-project` op to the backend, which finds `beamtalk.toml` in
 /// the current directory, scans `src/` and `native/`, and incrementally
-/// compiles changed files.
-fn handle_sync(client: &mut ReplClient) {
-    match client.load_project(".") {
+/// compiles changed files. With `tests` those of `test/` too, and only what went
+/// wrong is shown: the tests run regardless, since some may still pass.
+fn sync(client: &mut ReplClient, tests: bool) {
+    match client.load_project(".", tests) {
         Ok(response) => {
             display_sync_diagnostics(&response);
 
@@ -679,7 +672,7 @@ fn handle_sync(client: &mut ReplClient) {
                 {
                     errln!("{}", display::format_error(msg));
                 }
-            } else {
+            } else if !tests {
                 // Display summary and classes only on success
                 if let Some(ref summary) = response.summary {
                     outln!("{summary}");
@@ -691,6 +684,10 @@ fn handle_sync(client: &mut ReplClient) {
                 }
             }
         }
+        Err(e) if tests => errln!(
+            "{}",
+            color::paint(color::YELLOW, &format!("Sync warning: {e}"))
+        ),
         Err(e) => errln!("Error: {e}"),
     }
 }
@@ -737,30 +734,6 @@ fn display_sync_diagnostics(response: &ReplResponse) {
     for w in response.warning_entries() {
         errln!("{}", format_warning_entry(&w, mode, WarningStyle::Prefixed));
     }
-}
-
-/// Sync the project with tests included, then run a test expression.
-///
-/// Loads `src/` + `test/` via `load-project` (incremental, mtime-based), displays
-/// any sync errors/warnings, then runs the test regardless — some tests may still
-/// pass even when other files fail to compile.
-fn sync_tests_then_run(client: &mut ReplClient, test_expr: &str) {
-    match client.load_project_opts(".", true) {
-        Ok(response) => {
-            display_sync_diagnostics(&response);
-            if response.is_error()
-                && response.errors.is_empty()
-                && let Some(msg) = response.error_message()
-            {
-                errln!("{}", display::format_error(msg));
-            }
-        }
-        Err(e) => errln!(
-            "{}",
-            color::paint(color::YELLOW, &format!("Sync warning: {e}"))
-        ),
-    }
-    eval_and_display(client, test_expr);
 }
 
 /// Handle `:show-codegen <expr>` -- display generated Core Erlang.
@@ -926,9 +899,121 @@ mod tests {
             .expect("connect")
         }
 
+        /// A workspace that answers `command` from the fixture that the real one
+        /// is tested with, and hands every other request to `handler`.
+        fn spawn_command_server(
+            handler: impl Fn(serde_json::Value, &mut tungstenite::WebSocket<std::net::TcpStream>)
+            + Send
+            + Sync
+            + 'static,
+        ) -> u16 {
+            let fixture: serde_json::Value = serde_json::from_str(include_str!(
+                "../../../../../runtime/apps/beamtalk_workspace/test/fixtures/repl_commands.json"
+            ))
+            .unwrap();
+            spawn_auth_ok_server(move |req, ws| {
+                if req["op"] == "command" {
+                    let case = fixture["cases"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|case| case["line"] == req["line"]);
+                    let reply = match case {
+                        Some(case) => {
+                            serde_json::json!({"status": ["done"], "value": case["answer"]})
+                        }
+                        None => {
+                            serde_json::json!({"status": ["done", "error"], "error": "no such case"})
+                        }
+                    };
+                    let _ = ws.send(Message::Text(reply.to_string().into()));
+                } else {
+                    handler(req, ws);
+                }
+            })
+        }
+
+        /// What the terminal sends for `line`, without the message ids.
+        fn requests_for(line: &str) -> Vec<serde_json::Value> {
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let writer = Arc::clone(&seen);
+            let port = spawn_command_server(move |mut req, ws| {
+                req.as_object_mut().unwrap().remove("id");
+                writer.lock().unwrap().push(req);
+                let _ = ws.send(Message::Text(
+                    serde_json::json!({"status": ["done"]}).to_string().into(),
+                ));
+            });
+            assert_eq!(
+                handle_repl_command(line, &mut connect_to(port)),
+                CommandResult::Handled
+            );
+            let sent = seen.lock().unwrap().clone();
+            sent
+        }
+
+        /// BT-7358: the ops these commands sent before the workspace was asked
+        /// what they mean.
+        #[test]
+        fn commands_of_the_workspace_send_the_same_ops() {
+            let eval = |code: &str| serde_json::json!({"op": "eval", "code": code});
+            let sync = |tests: bool| serde_json::json!({"op": "load-project", "path": ".", "include_tests": tests});
+            let erlang =
+                serde_json::json!({"op": "erlang-help", "module": "lists", "function": "reverse"});
+            for (line, expected) in [
+                (":clear", vec![eval("Session current clear")]),
+                (":bindings", vec![eval("Session current bindings keys")]),
+                (":sync", vec![sync(false)]),
+                (":sync now", vec![]),
+                (":test", vec![sync(true), eval("Workspace test")]),
+                (
+                    ":help Counter class spawn",
+                    vec![eval(
+                        "Transcript show: (Beamtalk help: Counter class selector: #spawn). nil",
+                    )],
+                ),
+                (":help Erlang lists reverse", vec![erlang]),
+            ] {
+                assert_eq!(requests_for(line), expected, "{line}");
+            }
+        }
+
+        /// A workspace from before the `command` op is asked nothing more, and
+        /// the commands that do not need it go on.
+        #[test]
+        fn an_older_workspace_is_sent_nothing_after_command() {
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let writer = Arc::clone(&seen);
+            let mut client = connect_to(spawn_auth_ok_server(move |req, ws| {
+                let op = req["op"].as_str().unwrap().to_string();
+                let reply = if op == "command" {
+                    serde_json::json!({
+                        "status": ["done", "error"],
+                        "error": "Unknown operation: command",
+                        "error_kind": "unknown_op"
+                    })
+                } else {
+                    serde_json::json!({"status": ["done"]})
+                };
+                writer.lock().unwrap().push(op);
+                let _ = ws.send(Message::Text(reply.to_string().into()));
+            }));
+            for line in [":test", ":help Counter", ":changes"] {
+                assert_eq!(
+                    handle_repl_command(line, &mut client),
+                    CommandResult::Handled
+                );
+            }
+            assert_eq!(
+                *seen.lock().unwrap(),
+                ["command", "command", "eval"],
+                "only `:changes` sends more"
+            );
+        }
+
         #[test]
         fn clear_command_sends_session_clear_eval() {
-            let port = spawn_auth_ok_server(|req, ws| {
+            let port = spawn_command_server(|req, ws| {
                 if req.get("op").and_then(|v| v.as_str()) == Some("eval")
                     && req.get("code").and_then(|v| v.as_str()) == Some("Session current clear")
                 {
@@ -946,7 +1031,7 @@ mod tests {
 
         #[test]
         fn bindings_command_handles_empty_list() {
-            let port = spawn_auth_ok_server(|req, ws| {
+            let port = spawn_command_server(|req, ws| {
                 if req.get("op").and_then(|v| v.as_str()) == Some("eval") {
                     let _ = ws.send(Message::Text(
                         serde_json::json!({"status": ["done"], "value": []})
@@ -964,7 +1049,7 @@ mod tests {
 
         #[test]
         fn bindings_command_handles_populated_list() {
-            let port = spawn_auth_ok_server(|req, ws| {
+            let port = spawn_command_server(|req, ws| {
                 if req.get("op").and_then(|v| v.as_str()) == Some("eval") {
                     let _ = ws.send(Message::Text(
                         serde_json::json!({"status": ["done"], "value": ["x", "y"]})
@@ -982,7 +1067,7 @@ mod tests {
 
         #[test]
         fn bindings_command_surfaces_server_error() {
-            let port = spawn_auth_ok_server(|req, ws| {
+            let port = spawn_command_server(|req, ws| {
                 if req.get("op").and_then(|v| v.as_str()) == Some("eval") {
                     let _ = ws.send(Message::Text(
                         serde_json::json!({"status": ["done", "error"], "error": "boom"})
@@ -1000,7 +1085,7 @@ mod tests {
 
         #[test]
         fn sync_command_displays_summary_and_classes_on_success() {
-            let port = spawn_auth_ok_server(|req, ws| {
+            let port = spawn_command_server(|req, ws| {
                 if req.get("op").and_then(|v| v.as_str()) == Some("load-project") {
                     let _ = ws.send(Message::Text(
                         serde_json::json!({
@@ -1096,7 +1181,7 @@ mod tests {
 
         #[test]
         fn help_topic_command_evaluates_beamtalk_help() {
-            let port = spawn_auth_ok_server(|req, ws| {
+            let port = spawn_command_server(|req, ws| {
                 if req.get("op").and_then(|v| v.as_str()) == Some("eval")
                     && req.get("code").and_then(|v| v.as_str())
                         == Some("Transcript show: (Beamtalk help: Counter). nil")
@@ -1121,7 +1206,7 @@ mod tests {
         fn help_class_side_forms_evaluate_metaclass_help() {
             let seen = Arc::new(Mutex::new(Vec::<String>::new()));
             let seen_writer = Arc::clone(&seen);
-            let port = spawn_auth_ok_server(move |req, ws| {
+            let port = spawn_command_server(move |req, ws| {
                 if req.get("op").and_then(|v| v.as_str()) == Some("eval")
                     && let Some(code) = req.get("code").and_then(|v| v.as_str())
                 {
@@ -1432,8 +1517,8 @@ mod tests {
     #[test]
     fn classify_command_extracts_arg_for_short_alias() {
         assert_eq!(
-            classify_command(":t Counter"),
-            Some(CommandAction::Test("Counter"))
+            classify_command(":sc 1 + 1"),
+            Some(CommandAction::ShowCodegen("1 + 1"))
         );
     }
 

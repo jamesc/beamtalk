@@ -1,0 +1,446 @@
+{
+  "comment": "The `:` commands (BT-7358). `commands` is the table that the terminal (`REPL_COMMAND_TABLE`, crates/beamtalk-cli/src/commands/repl/commands.rs) and the workspace (`beamtalk_repl_commands`) each have, in this order; `kind` is the workspace's. `cases` is what the workspace answers to a line. Erlang: `beamtalk_repl_commands_tests`. Rust: `repl/commands.rs` and `repl/handlers.rs`.",
+  "commands": [
+    {
+      "name": ":help",
+      "aliases": [
+        ":h",
+        ":?"
+      ],
+      "help": "Show help, or `:help <Class>` / `:help <Class> <selector>` for docs",
+      "kind": "run"
+    },
+    {
+      "name": ":exit",
+      "aliases": [
+        ":quit",
+        ":q"
+      ],
+      "help": "Exit the REPL",
+      "kind": "client"
+    },
+    {
+      "name": ":clear",
+      "aliases": [],
+      "help": "Clear the current session's local bindings",
+      "kind": "run"
+    },
+    {
+      "name": ":join",
+      "aliases": [],
+      "help": "Join another shell's session, sharing its bindings and eval queue: `:join <session-id>` (ids: `beamtalk workspace status`)",
+      "kind": "client"
+    },
+    {
+      "name": ":raw-mfa",
+      "aliases": [],
+      "help": "Show every stack frame with its raw module:function/arity for this session: `:raw-mfa [on|off]`",
+      "kind": "client"
+    },
+    {
+      "name": ":bindings",
+      "aliases": [
+        ":b"
+      ],
+      "help": "List the current session's local binding names",
+      "kind": "run"
+    },
+    {
+      "name": ":sync",
+      "aliases": [
+        ":s"
+      ],
+      "help": "Sync the workspace with the project on disk (takes no arguments)",
+      "kind": "run"
+    },
+    {
+      "name": ":unload",
+      "aliases": [],
+      "help": "Unload a class from the workspace: `:unload <ClassName>`",
+      "kind": "unsupported"
+    },
+    {
+      "name": ":test",
+      "aliases": [
+        ":t"
+      ],
+      "help": "Run tests, optionally scoped to one class: `:test [<ClassName>]`",
+      "kind": "run"
+    },
+    {
+      "name": ":show-codegen",
+      "aliases": [
+        ":sc"
+      ],
+      "help": "Show generated Core Erlang for an expression: `:show-codegen <expr>`",
+      "kind": "unsupported"
+    },
+    {
+      "name": ":interrupt",
+      "aliases": [
+        ":int"
+      ],
+      "help": "Cancel a running evaluation",
+      "kind": "client"
+    },
+    {
+      "name": ":flush",
+      "aliases": [],
+      "help": "Write pending ChangeLog entries to disk: `:flush [<Class>|#kind|#selector|<Class>>>#selector|#{#file => \"path\"}]`",
+      "kind": "unsupported"
+    },
+    {
+      "name": ":changes",
+      "aliases": [],
+      "help": "Show the workspace ChangeLog",
+      "kind": "unsupported"
+    },
+    {
+      "name": ":dirty",
+      "aliases": [],
+      "help": "Show per-class dirty (uncommitted) selectors",
+      "kind": "unsupported"
+    },
+    {
+      "name": ":recheck",
+      "aliases": [],
+      "help": "Re-check the whole live image: `:recheck image`",
+      "kind": "unsupported"
+    },
+    {
+      "name": ":remove-method",
+      "aliases": [],
+      "help": "Remove a method from a class: `:remove-method <Class> <selector>`",
+      "kind": "unsupported"
+    },
+    {
+      "name": ":remove-class",
+      "aliases": [],
+      "help": "Remove a class from the running system (prompts for confirmation): `:remove-class <Class>`",
+      "kind": "unsupported"
+    },
+    {
+      "name": ":flush-destructive",
+      "aliases": [],
+      "help": "Flush pending destructive (class-removal) ChangeLog entries to disk, deleting files (prompts for confirmation): `:flush-destructive [<Class>|#kind|#selector|<Class>>>#selector|#{#file => \"path\"}]`",
+      "kind": "unsupported"
+    },
+    {
+      "name": ":rename-class",
+      "aliases": [],
+      "help": "Rename a class in the running system (prompts for confirmation): `:rename-class <Class> <NewName>`",
+      "kind": "unsupported"
+    },
+    {
+      "name": ":rename-method",
+      "aliases": [],
+      "help": "Rename a method on a class (prompts for confirmation): `:rename-method <Class> <selector> <newSelector>`",
+      "kind": "unsupported"
+    }
+  ],
+  "cases": [
+    {
+      "line": ":help Counter",
+      "answer": {
+        "kind": "run",
+        "command": ":help",
+        "requests": [
+          {
+            "op": "eval",
+            "code": "Beamtalk help: Counter"
+          }
+        ]
+      }
+    },
+    {
+      "line": ":help Counter increment",
+      "answer": {
+        "kind": "run",
+        "command": ":help",
+        "requests": [
+          {
+            "op": "eval",
+            "code": "Beamtalk help: Counter selector: #increment"
+          }
+        ]
+      }
+    },
+    {
+      "line": ":help Counter #increment",
+      "answer": {
+        "kind": "run",
+        "command": ":help",
+        "requests": [
+          {
+            "op": "eval",
+            "code": "Beamtalk help: Counter selector: #increment"
+          }
+        ]
+      }
+    },
+    {
+      "line": ":help Counter  class",
+      "answer": {
+        "kind": "run",
+        "command": ":help",
+        "requests": [
+          {
+            "op": "eval",
+            "code": "Beamtalk help: Counter class"
+          }
+        ]
+      }
+    },
+    {
+      "line": ":help Counter class spawn",
+      "answer": {
+        "kind": "run",
+        "command": ":help",
+        "requests": [
+          {
+            "op": "eval",
+            "code": "Beamtalk help: Counter class selector: #spawn"
+          }
+        ]
+      }
+    },
+    {
+      "line": ":help Counter class at:put:",
+      "answer": {
+        "kind": "run",
+        "command": ":help",
+        "requests": [
+          {
+            "op": "eval",
+            "code": "Beamtalk help: Counter class selector: #at:put:"
+          }
+        ]
+      }
+    },
+    {
+      "line": ":help Integer + more",
+      "answer": {
+        "kind": "run",
+        "command": ":help",
+        "requests": [
+          {
+            "op": "eval",
+            "code": "Beamtalk help: Integer selector: #+"
+          }
+        ]
+      }
+    },
+    {
+      "line": ":help Erlang",
+      "answer": {
+        "kind": "run",
+        "command": ":help",
+        "requests": [
+          {
+            "op": "eval",
+            "code": "Beamtalk help: Erlang"
+          }
+        ]
+      }
+    },
+    {
+      "line": ":help Erlang lists",
+      "answer": {
+        "kind": "run",
+        "command": ":help",
+        "requests": [
+          {
+            "op": "erlang-help",
+            "module": "lists"
+          }
+        ]
+      }
+    },
+    {
+      "line": ":help Erlang lists reverse",
+      "answer": {
+        "kind": "run",
+        "command": ":help",
+        "requests": [
+          {
+            "op": "erlang-help",
+            "module": "lists",
+            "function": "reverse"
+          }
+        ]
+      }
+    },
+    {
+      "line": ":help Erlang lists #reverse",
+      "answer": {
+        "kind": "run",
+        "command": ":help",
+        "requests": [
+          {
+            "op": "erlang-help",
+            "module": "lists",
+            "function": "reverse"
+          }
+        ]
+      }
+    },
+    {
+      "line": ":h Counter",
+      "answer": {
+        "kind": "run",
+        "command": ":help",
+        "requests": [
+          {
+            "op": "eval",
+            "code": "Beamtalk help: Counter"
+          }
+        ]
+      }
+    },
+    {
+      "line": ":? Counter",
+      "answer": {
+        "kind": "run",
+        "command": ":help",
+        "requests": [
+          {
+            "op": "eval",
+            "code": "Beamtalk help: Counter"
+          }
+        ]
+      }
+    },
+    {
+      "line": ":test",
+      "answer": {
+        "kind": "run",
+        "command": ":test",
+        "requests": [
+          {
+            "op": "load-project",
+            "include_tests": true
+          },
+          {
+            "op": "eval",
+            "code": "Workspace test"
+          }
+        ]
+      }
+    },
+    {
+      "line": ":t  CounterTest ",
+      "answer": {
+        "kind": "run",
+        "command": ":test",
+        "requests": [
+          {
+            "op": "load-project",
+            "include_tests": true
+          },
+          {
+            "op": "eval",
+            "code": "Workspace test: CounterTest"
+          }
+        ]
+      }
+    },
+    {
+      "line": ":sync",
+      "answer": {
+        "kind": "run",
+        "command": ":sync",
+        "requests": [
+          {
+            "op": "load-project",
+            "include_tests": false
+          }
+        ]
+      }
+    },
+    {
+      "line": ":sync now",
+      "answer": {
+        "kind": "usage",
+        "command": ":sync",
+        "message": ":sync takes no arguments — it syncs the project from beamtalk.toml"
+      }
+    },
+    {
+      "line": ":bindings",
+      "answer": {
+        "kind": "run",
+        "command": ":bindings",
+        "requests": [
+          {
+            "op": "eval",
+            "code": "Session current bindings keys"
+          }
+        ]
+      }
+    },
+    {
+      "line": ":b",
+      "answer": {
+        "kind": "run",
+        "command": ":bindings",
+        "requests": [
+          {
+            "op": "eval",
+            "code": "Session current bindings keys"
+          }
+        ]
+      }
+    },
+    {
+      "line": ":bindings x",
+      "answer": {
+        "kind": "usage",
+        "command": ":bindings",
+        "message": ":bindings takes no arguments"
+      }
+    },
+    {
+      "line": ":clear",
+      "answer": {
+        "kind": "run",
+        "command": ":clear",
+        "requests": [
+          {
+            "op": "eval",
+            "code": "Session current clear"
+          }
+        ]
+      }
+    },
+    {
+      "line": ":quit",
+      "answer": {
+        "kind": "client",
+        "command": ":exit"
+      }
+    },
+    {
+      "line": ":remove-class Counter",
+      "answer": {
+        "kind": "unsupported",
+        "command": ":remove-class"
+      }
+    },
+    {
+      "line": ":tset",
+      "answer": {
+        "kind": "unknown",
+        "command": ":tset",
+        "nearest": ":test"
+      }
+    },
+    {
+      "line": ":xyzzy",
+      "answer": {
+        "kind": "unknown",
+        "command": ":xyzzy",
+        "nearest": null
+      }
+    }
+  ]
+}

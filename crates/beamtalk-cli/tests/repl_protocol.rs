@@ -41,7 +41,9 @@ use beamtalk_cli::assertion_pattern::{has_wildcard_underscore, matches_pattern};
 use beamtalk_cli::repl_startup;
 use beamtalk_core::source_analysis::{entry_line, is_input_complete, leaves_string_open};
 use beamtalk_core::unparse::escape_string_literal;
-use beamtalk_repl_protocol::{ReplResponse, RequestBuilder, Warning, handshake};
+use beamtalk_repl_protocol::{
+    CommandAnswer, CommandRequest, ReplResponse, RequestBuilder, Warning, handshake,
+};
 use serial_test::serial;
 use std::env;
 use std::fmt::Write as _;
@@ -1212,7 +1214,7 @@ impl ReplClient {
 
     /// Clear REPL bindings between tests.
     fn clear_bindings(&mut self) -> Result<(), String> {
-        self.clear_and_report().map(|_| ())
+        self.clear_and_report(":clear").map(|_| ())
     }
 
     /// Load a Beamtalk file (for actor/class definitions).
@@ -1272,6 +1274,38 @@ impl ReplClient {
         }
 
         Ok(response.value_string())
+    }
+
+    /// The requests the workspace gives for a `:` line (`command` op, BT-7358),
+    /// which the real REPL sends too.
+    fn command_requests(&mut self, line: &str) -> Result<Vec<CommandRequest>, String> {
+        let response = self.send_op(&RequestBuilder::command(line))?;
+        if let Some(message) = response.error_message() {
+            return Err(message.to_string());
+        }
+        match serde_json::from_value(response.value.unwrap_or_default()) {
+            Ok(CommandAnswer::Run { requests, .. }) => Ok(requests),
+            other => Err(format!("`{line}` asks for nothing to send: {other:?}")),
+        }
+    }
+
+    /// What `line` evaluates, which is the last of its requests.
+    fn command_code(&mut self, line: &str) -> Result<String, String> {
+        match self.command_requests(line)?.pop() {
+            Some(CommandRequest::Eval { code }) => Ok(code),
+            other => Err(format!("`{line}` evaluates nothing: {other:?}")),
+        }
+    }
+
+    /// `:help <topic>`: the text, without the Transcript the REPL prints it by.
+    fn help(&mut self, line: &str) -> Result<String, String> {
+        match self.command_requests(line)?.pop() {
+            Some(CommandRequest::ErlangHelp { module, function }) => {
+                self.get_erlang_help(&module, function.as_deref())
+            }
+            Some(CommandRequest::Eval { code }) => self.eval_to_string(&code),
+            other => Err(format!("`{line}` is no help: {other:?}")),
+        }
     }
 
     /// Send a docs/erlang-help request and parse the response.
@@ -1334,11 +1368,9 @@ impl ReplClient {
     ///
     /// ADR 0081 Phase 6: the `clear` op was removed; this evaluates
     /// `Session current clear` (mirrors the `:clear` CLI command).
-    fn clear_and_report(&mut self) -> Result<String, String> {
-        let response = self.send_op(&RequestBuilder::eval_with_trace(
-            "Session current clear",
-            false,
-        ))?;
+    fn clear_and_report(&mut self, line: &str) -> Result<String, String> {
+        let code = self.command_code(line)?;
+        let response = self.send_op(&RequestBuilder::eval(&code))?;
         if response.is_error() {
             return Err(response
                 .error_message()
@@ -1357,14 +1389,11 @@ impl ReplClient {
 
     /// Get the session's local binding names as a sorted, newline-joined string.
     ///
-    /// ADR 0081 Phase 6: the `bindings` op was removed; this evaluates
-    /// `Session current bindings keys` (mirrors the `:bindings` CLI command),
-    /// whose result `value` is a list of binding-name symbols.
-    fn get_bindings(&mut self) -> Result<String, String> {
-        let response = self.send_op(&RequestBuilder::eval_with_trace(
-            "Session current bindings keys",
-            false,
-        ))?;
+    /// The result `value` of what `:bindings` evaluates is a list of
+    /// binding-name symbols.
+    fn get_bindings(&mut self, line: &str) -> Result<String, String> {
+        let code = self.command_code(line)?;
+        let response = self.send_op(&RequestBuilder::eval(&code))?;
         let names = response
             .value
             .and_then(|v| v.as_array().cloned())
@@ -1717,30 +1746,15 @@ fn run_test_file_opts(
         let eval_result = if case.expression.starts_with(":help ")
             || case.expression.starts_with(":h ")
         {
-            let args = case
-                .expression
-                .strip_prefix(":help ")
-                .or_else(|| case.expression.strip_prefix(":h "))
-                .unwrap()
-                .trim();
-            // BT-6184: the CLI's own parser, so the harness runs exactly the
-            // expression `:help` sends (class side, aliases, Transcript text).
-            match beamtalk_cli::repl_meta_commands::help_request_for(args) {
-                beamtalk_cli::repl_meta_commands::HelpRequest::Erlang { module, function } => {
-                    client.get_erlang_help(&module, function.as_deref())
-                }
-                beamtalk_cli::repl_meta_commands::HelpRequest::Eval(help_expr) => {
-                    client.eval_to_string(&help_expr)
-                }
-            }
+            client.help(&case.expression)
         } else if case.expression == ":raw-mfa" || case.expression.starts_with(":raw-mfa ") {
             client.set_raw_mfa(case.expression.strip_prefix(":raw-mfa").unwrap())
         } else if case.expression == ":error-frames" {
             client.error_frames()
         } else if case.expression == ":clear" {
-            client.clear_and_report()
+            client.clear_and_report(":clear")
         } else if case.expression == ":bindings" {
-            client.get_bindings()
+            client.get_bindings(":bindings")
         } else if case.expression == ":actors" {
             client.get_actors()
         } else if case.expression == ":sessions" {
@@ -1788,18 +1802,11 @@ fn run_test_file_opts(
                 .trim();
             // :reload Counter → Counter reload
             client.eval(&format!("{class_name} reload"))
-        } else if case.expression == ":test" || case.expression == ":t" {
-            // :test → Workspace test
-            client.eval("Workspace test")
-        } else if case.expression.starts_with(":test ") || case.expression.starts_with(":t ") {
-            let class_name = case
-                .expression
-                .strip_prefix(":test ")
-                .or_else(|| case.expression.strip_prefix(":t "))
-                .unwrap()
-                .trim();
-            // :test CounterTest → Workspace test: CounterTest
-            client.eval(&format!("Workspace test: {class_name}"))
+        } else if matches!(case.expression.split(' ').next(), Some(":test" | ":t")) {
+            // Only the tests: a case loads its own files.
+            client
+                .command_code(&case.expression)
+                .and_then(|code| client.eval(&code))
         } else if case.expression.starts_with(":inspect ") {
             let arg = case.expression.strip_prefix(":inspect ").unwrap().trim();
             if arg.starts_with('<') {
