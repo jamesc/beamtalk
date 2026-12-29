@@ -3925,12 +3925,29 @@ defmodule BtAttachWeb.NextLiveTest do
       refute page_text(view) =~ "counted yet"
     end
 
+    test "the page of a class shows its first tests, that of a test its tests first",
+         %{conn: conn} do
+      names = for n <- 1..9, do: "Small#{n}Test"
+      own = [{"helper", "helper => 1", [], []} | @tests_of_counter]
+      Stub.put_test_files(for name <- names, do: Stub.test_file_class(name, own))
+      view = open(conn, "/next/code/Counter")
+      assert has_element?(view, ".sec h2", ~r/Tests\s+not loaded yet/)
+      assert has_element?(view, "#tests-of-Counter summary", "All 9")
+      refute has_element?(view, "#tests-of-Counter .test", "Small8Test")
+      assert has_element?(view, "#tests-of-Counter .test", "Small9Test")
+
+      view = open(conn, "/next/code/Small1Test")
+      assert has_element?(view, ".sec", ~r/^\s*Tests\s+testUp\s*testDown\s*$/)
+      assert has_element?(view, ".sec", ~r/^\s*Methods\s+helper\s*$/)
+    end
+
     test "a class leads to its tests, a test to what it tests, and it runs from there",
          %{conn: conn} do
       not_loaded()
       app_runs()
       view = open(conn, "/next/code/Counter")
-      assert has_element?(view, ".test", ~r/UnloadedTest\s+not loaded/)
+      assert has_element?(view, ".sec h2", ~r/Tests\s+not loaded yet/)
+      refute has_element?(view, ".test", "not loaded")
       results([{"UnloadedTest", "testUp", "pass"}])
       view |> element("#run-UnloadedTest") |> render_click()
       refute {:start_loading_tests, "UnloadedTest"} in Stub.calls()

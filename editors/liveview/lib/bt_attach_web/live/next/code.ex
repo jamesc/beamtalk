@@ -27,6 +27,7 @@ defmodule BtAttachWeb.Live.Next.Code do
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.Next.TestFiles
+  alias BtAttachWeb.Live.Next.Tests
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.Warnings
 
@@ -215,12 +216,13 @@ defmodule BtAttachWeb.Live.Next.Code do
   @doc "Show `class`, with the method `{side, selector}` open when given."
   def show_class(socket, class, method \\ nil) do
     ctx = RequestContext.build(socket)
+    rows = socket.assigns.rows
     same? = match?(%{name: ^class}, socket.assigns.page)
 
     case Facade.dispatch(:browse_class_definition, %{class: class}, ctx) do
       {:value, definition} when is_map(definition) ->
         socket
-        |> assign(:page, page(socket.assigns.rows, class, definition, sections(class, ctx), ctx))
+        |> assign(:page, page(rows, class, definition, loaded_sections(class, rows, ctx), ctx))
         |> shown(class, method, same?)
 
       {:error, reason} = error when elem(reason, 1) == :class_not_found ->
@@ -247,7 +249,8 @@ defmodule BtAttachWeb.Live.Next.Code do
   defp show_file_class(socket, class, method, same?, unknown, ctx) do
     case Facade.dispatch(:project_tests, %{kind: :class, class: class}, ctx) do
       {:value, %{"class" => %{"methods" => _} = row}} ->
-        page = page(socket.assigns.rows, class, row, file_sections(row), ctx)
+        rows = socket.assigns.rows
+        page = page(rows, class, row, file_sections(row, rows, class), ctx)
 
         socket
         |> assign(:page, Map.put(page, :unloaded, row))
@@ -265,13 +268,14 @@ defmodule BtAttachWeb.Live.Next.Code do
   end
 
   # What a file tells of a class: its methods, without the headings between them.
-  defp file_sections(%{"methods" => methods}) do
+  defp file_sections(%{"methods" => methods}, rows, class) do
     for {title, class_side} <- [{"Methods", false}, {"Class side", true}],
         [_ | _] = own <- [Enum.filter(methods, &(&1["class_side"] == class_side))] do
       side = if class_side, do: "class", else: "instance"
       own = for m <- own, do: %{selector: m["selector"], side: side}
       %{title: title, from: nil, methods: own}
     end
+    |> tests_first(rows, class)
   end
 
   defp file_method(%{"methods" => methods}, side, selector),
@@ -366,13 +370,13 @@ defmodule BtAttachWeb.Live.Next.Code do
   # the protocols the workspace derives. The headings come from the file and the
   # protocols from the running class, so a method that runs but is not on disk
   # yet is listed after the headings, and one that no longer runs is left out.
-  defp sections(class, ctx) do
+  defp loaded_sections(class, rows, ctx) do
     running = protocol_sections(class, "instance", ctx) ++ protocol_sections(class, "class", ctx)
     methods = Enum.flat_map(running, & &1.methods)
 
     case headings(class, ctx) do
       [] ->
-        running
+        tests_first(running, rows, class)
 
       headings ->
         under = for h <- headings, m <- h.methods, into: MapSet.new(), do: m
@@ -384,6 +388,24 @@ defmodule BtAttachWeb.Live.Next.Code do
         |> Enum.reject(&(&1.methods == []))
     end
   end
+
+  # In a test class what is run stands before what helps it.
+  defp tests_first(sections, rows, class) do
+    if Tests.test_class?(rows, class) do
+      tests = for s <- sections, m <- s.methods, test?(m), do: m
+      others = for s <- sections, do: %{s | methods: Enum.reject(s.methods, &test?/1)}
+
+      Enum.reject(
+        [%{title: "Tests", from: nil, methods: tests} | others],
+        &(&1.methods == [])
+      )
+    else
+      sections
+    end
+  end
+
+  defp test?(%{selector: selector, side: side}),
+    do: side == "instance" and String.starts_with?(selector, "test")
 
   @doc """
   The messages an instance of `class` understands, as `{class, selectors}` groups:
@@ -445,8 +467,8 @@ defmodule BtAttachWeb.Live.Next.Code do
   # A superclass can be in a test file that is not loaded either.
   defp sections(rows, class, ctx) do
     case Enum.find(rows, &(name(&1) == class and TestFiles.unloaded?(&1))) do
-      nil -> sections(class, ctx)
-      row -> file_sections(row)
+      nil -> loaded_sections(class, rows, ctx)
+      row -> file_sections(row, rows, class)
     end
   end
 

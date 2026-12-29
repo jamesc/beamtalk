@@ -429,8 +429,9 @@ defmodule BtAttachWeb.Live.Next.Tests do
   end
 
   defp count(rows), do: rows |> classes() |> length()
-  defp left_text(all, all), do: "not loaded yet."
-  defp left_text(left, _all), do: "#{left} not loaded yet."
+  defp left_text(left, all), do: left_note(left, all) <> "."
+  defp left_note(all, all), do: "not loaded yet"
+  defp left_note(left, _all), do: "#{left} not loaded yet"
 
   # Nothing to run, and nothing was.
   defp none?(%{rows: rows, test_runs: runs}), do: classes(rows) == [] and runs == %{}
@@ -678,12 +679,15 @@ defmodule BtAttachWeb.Live.Next.Tests do
   """
   def section(%{page: %{tests: %{by: by, of: of} = tests}} = assigns) do
     test? = test_class?(assigns.state.rows, assigns.page.name)
+    unloaded = not_loaded(assigns.state.rows)
 
     assigns =
       assign(assigns,
         test?: test?,
         of: if(test?, do: of, else: []),
-        by: Enum.split(by, 12),
+        by: Enum.split(by, 8),
+        count: length(by),
+        left: Enum.count(by, &(&1 in unloaded)),
         # What was run or loaded last from here.
         last:
           [assigns.state.test_of, assigns.state.test_load["of"]]
@@ -701,7 +705,9 @@ defmodule BtAttachWeb.Live.Next.Tests do
       </div>
     </div>
     <div :if={elem(@by, 0) != [] or not @test?} class="sec">
-      <h2>Tests</h2>
+      <h2>
+        Tests <span :if={@left > 0} class="note small">{left_note(@left, @count)}</span>
+      </h2>
       <div>
         <.question :if={@asked} of={@asked} state={@state} back={"#" <> button(@asked)} />
         <.runs classes={elem(@by, 0)} state={@state} />
@@ -710,7 +716,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
           id={"tests-of-#{@page.name}"}
           phx-mounted={JS.ignore_attributes(["open"])}
         >
-          <summary>{length(elem(@by, 1))} more</summary>
+          <summary>All {@count}</summary>
           <.runs classes={elem(@by, 1)} state={@state} />
         </details>
         <.failures :for={class <- @last} of={class} state={@state} />
@@ -725,12 +731,13 @@ defmodule BtAttachWeb.Live.Next.Tests do
 
   attr :classes, :list, required: true
   attr :state, :map, required: true
-  attr :said, :boolean, default: false, doc: "whether the page says so when none is loaded"
+  attr :mark, :boolean, default: false, doc: "whether those that are not loaded say so"
 
   # Test classes, each with its button and what came of it.
   defp runs(assigns) do
-    left = not_loaded(assigns.state.rows)
-    left = if assigns.said and length(left) == length(assigns.classes), do: [], else: left
+    # Where none is loaded, the page says it once.
+    left = if assigns.mark, do: not_loaded(assigns.state.rows), else: []
+    left = if length(left) == length(assigns.classes), do: [], else: left
     assigns = assign(assigns, left: MapSet.new(left))
 
     ~H"""
@@ -786,7 +793,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
         <span class="mono">{relative_path(file)}</span>
         has an error, so something in it may be missing here.
       </p>
-      <.runs classes={classes(@state.rows)} state={@state} said />
+      <.runs classes={classes(@state.rows)} state={@state} mark />
     </section>
     """
   end
