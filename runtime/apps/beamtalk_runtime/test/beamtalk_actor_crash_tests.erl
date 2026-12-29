@@ -55,6 +55,7 @@ crash_test_() ->
         fun an_actor_with_secrets_shows_no_reason/0,
         fun an_error_of_another_actor_with_secrets_shows_no_reason/0,
         fun a_value_with_a_secret_field_is_not_shown/0,
+        fun a_later_declaration_hides_earlier_values/0,
         fun the_kind_of_error_is_a_class_that_is_known/0,
         fun its_supervisor_and_name_are_known/0
     ]}.
@@ -227,6 +228,42 @@ a_project_with_secrets_shows_no_reason() ->
         )
     end),
     ?assertMatch(#{reason := <<"blown">>}, crash_of(fuse(), blow, [])).
+
+%% An entry can be from a time when its class declared less, also one whose text was hidden
+%% for another reason.
+a_later_declaration_hides_earlier_values() ->
+    Shown = fun(Class, Reason, Slot) ->
+        Crash = #{
+            class => Class, reason => Reason, held => [{Slot, <<"3">>}, {<<"other">>, <<"4">>}]
+        },
+        [#{reason := Now, held := Held}] = beamtalk_actor_crash:hide_declared([Crash]),
+        {Now, Held}
+    end,
+    Other = {<<"other">>, <<"4">>},
+    Hidden = <<"[redacted]">>,
+    ?assertEqual(
+        {<<"blown">>, [{<<"amps">>, <<"3">>}, Other]},
+        Shown(<<"FuseActor">>, <<"blown">>, <<"amps">>)
+    ),
+    with_vault(fun() ->
+        {[Slot | _], _Selectors} = 'bt@secret_vault_actor':'__beamtalk_secrets'(),
+        Name = atom_to_binary(Slot),
+        [
+            ?assertEqual(
+                {hidden, [{Name, Hidden}, Other]}, Shown(<<"SecretVaultActor">>, Reason, Name)
+            )
+         || Reason <- [<<"blown">>, hidden]
+        ],
+        %% Another class declared it.
+        ?assertEqual(
+            {hidden, [{<<"amps">>, <<"3">>}, Other]}, Shown(<<"FuseActor">>, hidden, <<"amps">>)
+        )
+    end),
+    %% Nobody can say what a class that isn't there declared.
+    ?assertEqual(
+        {hidden, [{<<"amps">>, Hidden}, {<<"other">>, Hidden}]},
+        Shown(<<"Bt7386NoSuchClass">>, hidden, <<"amps">>)
+    ).
 
 %%% Reasons that no Beamtalk code makes
 

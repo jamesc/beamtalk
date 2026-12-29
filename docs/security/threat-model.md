@@ -160,8 +160,9 @@ to be read after the actor has ended.
   module is loaded (`beamtalk_actor_redaction:may_name_secrets/2`). The kind of error and the
   place stay. It is left out, too, if a class in the error isn't known here, a process of
   another node, the request of a failed call or the arguments in a stack are in it, or it is too
-  big to look through. A declaration made later also hides the texts from before it, with what
-  those actors held. The kind of error is only ever the name of a class that is known here; a
+  big to look through. A declaration made later also hides the texts from before it, and the
+  slots that it names of the actors listed. Of a class that is no longer there all slots are
+  hidden. The kind of error is only ever the name of a class that is known here; a
   program can name a class from data (`ClassBuilder`), or a native module make up a stack.
 - **What is left.** In a project that declares nothing secret, an error can quote an argument, a
   key that wasn't found, or a secret that the code read from a file or the environment. A secret

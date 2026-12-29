@@ -81,7 +81,6 @@ children_count_test() ->
     %% BT-5952: workspace_edit_executor added.
     %% BT-7286: eval_module_pool added.
     %% BT-7371: workspace_lent_names added.
-    %% BT-7372: workspace_turns added.
     %% BT-7386: workspace_crashes added.
     ?assertEqual(21, length(ChildSpecs)).
 
