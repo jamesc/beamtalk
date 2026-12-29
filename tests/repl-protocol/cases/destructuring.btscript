@@ -242,3 +242,45 @@ w
 
 w
 // => 20
+
+// ===========================================================================
+// WHAT A MAP PATTERN MATCHES, AND A KEY WHOSE VALUE IS `_` (BT-7403)
+// ===========================================================================
+
+:clear
+// => ok
+
+// A key whose value is `_` is checked like one with a name
+#{#a => _} := 5
+// => ERROR: expected a Dictionary
+
+#{"a" => _} := 5
+// => ERROR: expected a Dictionary
+
+onlyB := #{#b => 1}
+// => #{#b => 1}
+
+#{#a => _, #b => q} := onlyB
+// => ERROR: key not found: a
+
+#{#b => _} := onlyB
+// => #{#b => 1}
+
+#{} := 5
+// => ERROR: expected a Dictionary
+
+// The inside of an Array is not a map
+#{#data => inside} := #[1]
+// => ERROR: expected a Dictionary
+
+#[1] match: [#{} -> #m; _ -> 0]
+// => 0
+
+(Set withAll: #(1)) match: [#{} -> #m; _ -> 0]
+// => 0
+
+#{"head" => #[1]} match: [#{"head" => #{}} -> #m; _ -> 0]
+// => 0
+
+onlyB match: [#{} -> #m; _ -> 0]
+// => #m

@@ -20,6 +20,8 @@
 //! - [`is_non_tagged_map_class`]: the classes a class-tag guard must never
 //!   target (`dispatch_codegen::typed_tagged_target`);
 //! - [`reserved_tuple_tags`]: the tuple tags the `Tuple` test excludes;
+//! - [`builtin_collections`]: the collections that a map pattern must not
+//!   look into (BT-7403);
 //! - [`builtin_send_route`]: the guard and module of a typed send's guarded
 //!   direct call to a built-in receiver with a given selector (BT-4294,
 //!   BT-4390), or why there is none;
@@ -117,6 +119,14 @@ pub(in crate::core_erlang) struct ReservedTupleTag {
     pub(in crate::core_erlang) size: u32,
 }
 
+/// A collection whose value is a tagged map with the runtime's own contents.
+#[derive(Debug)]
+pub(in crate::core_erlang) struct BuiltinCollection {
+    pub(in crate::core_erlang) class: &'static str,
+    /// Its keys beside the class tag.
+    pub(in crate::core_erlang) fields: &'static [&'static str],
+}
+
 /// Every fixture row, in fixture order.
 pub(in crate::core_erlang) fn rows() -> &'static [RoutingRow] {
     table::ROUTING_ROWS
@@ -162,6 +172,12 @@ pub(in crate::core_erlang) fn non_tagged_map_classes() -> impl Iterator<Item = &
 /// The reserved tuple tags, in fixture order.
 pub(in crate::core_erlang) fn reserved_tuple_tags() -> &'static [ReservedTupleTag] {
     table::RESERVED_TUPLE_TAGS
+}
+
+/// The collections whose value is a tagged map that the runtime keeps for
+/// itself (`beamtalk_tagged_map:is_builtin_collection/1`), in fixture order.
+pub(in crate::core_erlang) fn builtin_collections() -> &'static [BuiltinCollection] {
+    table::BUILTIN_COLLECTIONS
 }
 
 /// Selectors `beamtalk_message_dispatch:send/3` rewrites before it classifies

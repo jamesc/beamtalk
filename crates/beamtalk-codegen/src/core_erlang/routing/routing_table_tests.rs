@@ -106,7 +106,7 @@ fn render(fixture: &Value) -> String {
          //! by `routing_table_tests.rs` (BT-4292). Do not edit: change the fixture and\n\
          //! run `ROUTING_TABLE_BLESS=1 cargo test -p beamtalk-codegen --lib routing_table`.\n\
          \n\
-         use super::{Guard, Representation, ReservedTupleTag, RoutingRow};\n\
+         use super::{BuiltinCollection, Guard, Representation, ReservedTupleTag, RoutingRow};\n\
          \n\
          #[rustfmt::skip]\n\
          pub(super) static ROUTING_ROWS: &[RoutingRow] = &[\n",
@@ -143,6 +143,24 @@ fn render(fixture: &Value) -> String {
             out,
             "    ReservedTupleTag {{ tag: {:?}, size: {size} }},",
             str_field(tag, "tag")
+        )
+        .expect("write to String");
+    }
+    out.push_str(
+        "];\n\
+         \n\
+         #[rustfmt::skip]\n\
+         pub(super) static BUILTIN_COLLECTIONS: &[BuiltinCollection] = &[\n",
+    );
+    for collection in fixture["builtin_collection_fields"]
+        .as_array()
+        .expect("fixture `builtin_collection_fields` list")
+    {
+        writeln!(
+            out,
+            "    BuiltinCollection {{ class: {:?}, fields: {} }},",
+            str_field(collection, "class"),
+            str_slice(&str_list(collection, "fields"))
         )
         .expect("write to String");
     }

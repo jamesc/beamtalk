@@ -1012,7 +1012,7 @@ impl CoreErlangGenerator {
         nested_tuple_guards: Vec<Document<'static>>,
     ) -> Result<Document<'static>> {
         let tuple_guard =
-            super::type_tests::pattern_tuple_guard(match_var, &arm.pattern, nested_tuple_guards);
+            super::type_tests::pattern_shape_guard(match_var, &arm.pattern, nested_tuple_guards);
         let user_guard = match &arm.guard {
             Some(guard) => Some(self.generate_guard_expression(guard)?),
             None => None,
@@ -1078,9 +1078,11 @@ impl CoreErlangGenerator {
     /// that could match a reserved tagged tuple (an actor reference, a
     /// `String`, a supervisor handle) to a fresh variable and
     /// pushing its `not is_record(V, Tag, N)` guard onto `guards` (BT-5855).
+    /// A nested map pattern that needs a guard is treated the same
+    /// (`type_tests::map_pattern_guard`, BT-7403).
     /// The caller `and`s `guards` into the clause guard (see
-    /// `type_tests::pattern_tuple_guard`); the whole-pattern tuple guard
-    /// stays [`top_level_tuple_arm_guard`](super::type_tests::top_level_tuple_arm_guard)'s.
+    /// `type_tests::pattern_shape_guard`); the whole-pattern guard
+    /// stays [`own_pattern_guard`](super::type_tests::own_pattern_guard)'s.
     pub(in crate::core_erlang) fn generate_pattern_guarded(
         &mut self,
         pattern: &Pattern,
@@ -1178,10 +1180,23 @@ impl CoreErlangGenerator {
                 // `#{#k => v}` compiles to `~{ 'k' := V }~`   (symbol key → atom)
                 // `#{"k" => v}` compiles to `~{ <binary literal for "k"> := V }~` (string key → binary)
                 // `:=` is the Core Erlang match-binding form.
+                // BT-7403: name a nested map whose clause needs a guard.
+                let alias = if root {
+                    Document::Nil
+                } else {
+                    let alias = self.fresh_temp_var("Map");
+                    match super::type_tests::map_pattern_guard(&alias, pairs) {
+                        Some(guard) => {
+                            guards.push(guard);
+                            docvec![leaf::var(alias), " = "]
+                        }
+                        None => Document::Nil,
+                    }
+                };
                 if pairs.is_empty() {
-                    return Ok(Document::Str("~{}~"));
+                    return Ok(docvec![alias, "~{}~"]);
                 }
-                let mut parts: Vec<Document<'static>> = vec![Document::Str("~{ ")];
+                let mut parts: Vec<Document<'static>> = vec![alias, Document::Str("~{ ")];
                 for (i, pair) in pairs.iter().enumerate() {
                     if i > 0 {
                         parts.push(Document::Str(", "));

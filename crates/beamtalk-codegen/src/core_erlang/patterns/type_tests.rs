@@ -18,7 +18,7 @@ use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
-use beamtalk_core::ast::{Identifier, Literal, MatchArm, Pattern};
+use beamtalk_core::ast::{Identifier, Literal, MapPatternKey, MapPatternPair, MatchArm, Pattern};
 
 /// The head of the `String` representation, the `{'beamtalk_string', Bytes}`
 /// tuple ([`Guard::StringTag`], BT-4173): shared by the `case` renderer
@@ -323,16 +323,91 @@ pub(super) fn nested_tuple_needs_guard(pattern: &Pattern) -> bool {
     reservable_tuple_size(pattern).is_some()
 }
 
-/// The clause guard of a native arm pattern: the whole-pattern tuple guard
-/// ([`top_level_tuple_arm_guard`]) `and`ed with the guards of every tuple
+/// The clause guard that a map pattern needs over `subject`, a map, so that
+/// it doesn't match a value that is a map only inside (BT-7403), or `None`
+/// when it needs none:
+///
+/// - `#{}` names no key, so it matches a `Dictionary` alone: a map with
+///   neither class key.
+/// - a pattern whose keys an `Array`, `Set` or `Bag` holds inside
+///   ([`routing::builtin_collections`]) must not match that collection. A
+///   `Value` with such a field still matches. Other keys need no guard, so
+///   nearly every map pattern has none.
+pub(super) fn map_pattern_guard(
+    subject: &str,
+    pairs: &[MapPatternPair],
+) -> Option<Document<'static>> {
+    if pairs.is_empty() {
+        let subject = || leaf::var(subject.to_string());
+        let lacks = |key: &'static str| {
+            let has_key = form::call("erlang", "is_map_key", [leaf::atom(key), subject()]);
+            form::call("erlang", "not", [has_key])
+        };
+        return Some(and_all(
+            lacks(sentinel_tags::CLASS_TAG),
+            vec![lacks(sentinel_tags::CLASS_MOD)],
+        ));
+    }
+    map_keys_guard(subject, pairs.iter().map(|pair| &pair.key))
+}
+
+/// [`map_pattern_guard`] for a pattern with the given keys, at least one.
+pub(super) fn map_keys_guard<'k>(
+    subject: &str,
+    keys: impl IntoIterator<Item = &'k MapPatternKey>,
+) -> Option<Document<'static>> {
+    let keys: Vec<&MapPatternKey> = keys.into_iter().collect();
+    let subject = || leaf::var(subject.to_string());
+    let not_the_collection = |class: &'static str| {
+        let tag = || leaf::atom(sentinel_tags::CLASS_TAG);
+        let other_class = form::call(
+            "erlang",
+            "=/=",
+            [
+                form::call("erlang", "map_get", [tag(), subject()]),
+                leaf::atom(class),
+            ],
+        );
+        form::case_of(
+            form::call("erlang", "is_map_key", [tag(), subject()]),
+            [
+                form::clause([true_doc()], None, other_class, form::Layout::Flat),
+                form::clause([false_doc()], None, true_doc(), form::Layout::Flat),
+            ],
+            form::Layout::Flat,
+        )
+    };
+    routing::builtin_collections()
+        .iter()
+        .filter(|collection| {
+            keys.iter().all(|key| {
+                matches!(key, MapPatternKey::Symbol(key)
+                    if collection.fields.contains(&key.as_str()))
+            })
+        })
+        .map(|collection| not_the_collection(collection.class))
+        .reduce(|acc, doc| form::call("erlang", "and", [acc, doc]))
+}
+
+/// The guard of a pattern over `subject`, leaving out what stands inside it:
+/// [`top_level_tuple_arm_guard`] or [`map_pattern_guard`].
+pub(super) fn own_pattern_guard(subject: &str, pattern: &Pattern) -> Option<Document<'static>> {
+    match pattern {
+        Pattern::Map { pairs, .. } => map_pattern_guard(subject, pairs),
+        _ => top_level_tuple_arm_guard(subject, pattern),
+    }
+}
+
+/// The clause guard of a native arm pattern: the whole-pattern guard
+/// ([`own_pattern_guard`]) `and`ed with the guards of every tuple and map
 /// pattern nested inside it (`nested`, collected by
 /// `generate_pattern_guarded`, BT-5855), or `None` when there are none.
-pub(super) fn pattern_tuple_guard(
+pub(super) fn pattern_shape_guard(
     match_var: &str,
     pattern: &Pattern,
     nested: Vec<Document<'static>>,
 ) -> Option<Document<'static>> {
-    let mut all: Vec<Document<'static>> = top_level_tuple_arm_guard(match_var, pattern)
+    let mut all: Vec<Document<'static>> = own_pattern_guard(match_var, pattern)
         .into_iter()
         .chain(nested)
         .collect();
@@ -344,7 +419,7 @@ pub(super) fn pattern_tuple_guard(
 }
 
 /// The `when` guard of a native `match:` arm: the tuple guard of
-/// [`pattern_tuple_guard`] `and`ed with the arm's own `when:` guard,
+/// [`pattern_shape_guard`] `and`ed with the arm's own `when:` guard,
 /// `'true'` when neither applies. `guard_doc` is the arm guard, already
 /// lowered in the arm's scope.
 pub(super) fn native_arm_guard_doc(
@@ -502,7 +577,7 @@ impl CoreErlangGenerator {
 
         let mut nested = Vec::new();
         let outer_doc = self.generate_pattern_guarded(outer, &mut nested)?;
-        let tuple_guard = pattern_tuple_guard(match_var, outer, nested);
+        let tuple_guard = pattern_shape_guard(match_var, outer, nested);
 
         let mut inner = match guard_doc {
             Some(guard_doc) => Self::guarded_success_doc(guard_doc, body_doc, &rest_doc),
