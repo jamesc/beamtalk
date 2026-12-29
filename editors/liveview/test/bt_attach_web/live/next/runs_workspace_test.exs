@@ -14,7 +14,13 @@ defmodule BtAttachWeb.Live.Next.RunsWorkspaceTest do
   @moduletag :workspace
 
   @marker "s3cret-marker-7376"
-  @run %{"code" => "'#{@marker}'", "rest" => [], "value" => @marker, "object" => nil}
+  @run %{
+    "code" => "'#{@marker}'",
+    "rest" => [],
+    "lines" => false,
+    "value" => @marker,
+    "object" => nil
+  }
   @ctx %{user: nil, role: :owner}
   @server :beamtalk_workspace_kept_runs
 

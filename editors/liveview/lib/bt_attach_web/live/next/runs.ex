@@ -41,13 +41,13 @@ defmodule BtAttachWeb.Live.Next.Runs do
   @max_bytes 2_097_152
 
   # What of a run is kept: texts, or `nil`.
-  @texts ~w(code value error output warnings form help object)
+  @texts ~w(code value error output warnings object)
 
   @typedoc """
-  A run as texts. `form` is `"help"` with the text in `help`, `"lines"` or `nil`, and
-  `object` the address of what it answered. `rest` are the statements that did not run.
+  A run as texts. `lines` is whether `value` is a String to show line by line, and `object`
+  the address of what it answered. `rest` are the statements that did not run.
   """
-  @type run :: %{String.t() => String.t() | nil | [String.t()]}
+  @type run :: %{String.t() => String.t() | nil | boolean() | [String.t()]}
 
   @doc "Keep `run` as the latest one. One that is too long leaves a note in its place."
   @spec keep(run(), map()) :: :ok
@@ -63,7 +63,12 @@ defmodule BtAttachWeb.Live.Next.Runs do
 
   defp too_long,
     do:
-      Jason.encode!(%{"code" => "", "rest" => [], "error" => "This run was too long to be kept."})
+      Jason.encode!(%{
+        "code" => "",
+        "rest" => [],
+        "lines" => false,
+        "error" => "This run was too long to be kept."
+      })
 
   @doc "The runs that are kept, the oldest first."
   @spec kept(map()) :: [run()]
@@ -71,7 +76,8 @@ defmodule BtAttachWeb.Live.Next.Runs do
     # `length/1` in the guard refuses a list without a proper end.
     with key when is_binary(key) <- key(path()),
          {:ok, all} when length(all) >= 0 <- Facade.dispatch(:kept_runs, %{}, ctx) do
-      all |> latest() |> Enum.flat_map(&open(&1, key))
+      # No two are the same as they are encrypted, unless somebody repeated one.
+      all |> latest() |> Enum.uniq() |> Enum.flat_map(&open(&1, key))
     else
       _ -> []
     end
@@ -184,11 +190,11 @@ defmodule BtAttachWeb.Live.Next.Runs do
        ) do
     with json when is_binary(json) <-
            :crypto.crypto_one_time_aead(:aes_256_gcm, key, iv, sealed, @form, tag, false),
-         {:ok, %{"code" => code, "rest" => rest} = run}
-         when is_binary(code) and is_list(rest) <- Jason.decode(json),
+         {:ok, %{"code" => code, "rest" => rest, "lines" => lines} = run}
+         when is_binary(code) and is_list(rest) and is_boolean(lines) <- Jason.decode(json),
          true <- Enum.all?(@texts, &(run[&1] == nil or is_binary(run[&1]))),
          true <- Enum.all?(rest, &is_binary/1) do
-      [Map.take(run, ["rest" | @texts])]
+      [Map.take(run, ["rest", "lines" | @texts])]
     else
       _ -> []
     end

@@ -35,7 +35,11 @@ defmodule BtAttachWeb.Live.Next.Texts do
 
   # The mark a file can begin with, and a line's end in a file from Windows, say nothing.
   defp visible(text) do
-    text = text |> String.replace_prefix("\uFEFF", "") |> String.replace("\r\n", "\n")
+    text =
+      text
+      |> String.replace_invalid()
+      |> String.replace_prefix("\uFEFF", "")
+      |> String.replace("\r\n", "\n")
 
     # Two of those characters belong to an emoji, after its sign or before a keycap.
     ~r/(?<=\p{So})\x{FE0F}|\x{FE0F}(?=\x{20E3})|(?<=[\p{So}\p{Sk}\x{FE0F}])\x{200D}(?=\p{So})/u

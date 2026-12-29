@@ -21,8 +21,7 @@ defmodule BtAttachWeb.Live.Next.RunsTest do
     "error" => nil,
     "output" => @marker,
     "warnings" => nil,
-    "form" => nil,
-    "help" => nil,
+    "lines" => false,
     "object" => "/next/objects/x"
   }
   @ctx %{user: nil, role: :owner}
@@ -121,11 +120,12 @@ defmodule BtAttachWeb.Live.Next.RunsTest do
           do: Runs.seal(Jason.encode!(run), key)
 
     broken = [start <> <<bxor(last, 1)>>, "short", "", nil, Runs.seal("{", key)]
-    Stub.set_kept_runs(broken ++ odd ++ [sealed])
+    # One that is repeated counts once.
+    Stub.set_kept_runs(broken ++ odd ++ [sealed, sealed])
     assert Runs.kept(@ctx) == [@run]
   end
 
-  test "an answer that isn't a list, or a much too long one, does no harm" do
+  test "an answer that isn't a list, or a much too long one, does no harm", %{key_file: file} do
     Runs.keep(@run, @ctx)
     [sealed] = sealed()
 
@@ -134,7 +134,8 @@ defmodule BtAttachWeb.Live.Next.RunsTest do
       assert Runs.kept(@ctx) == []
     end
 
-    Stub.set_kept_runs(List.duplicate(sealed, 5_000))
+    key = File.read!(file)
+    Stub.set_kept_runs(for _ <- 1..5_000, do: Runs.seal(Jason.encode!(@run), key))
     assert length(Runs.kept(@ctx)) == 200
 
     # Two of them are more than all that is kept.

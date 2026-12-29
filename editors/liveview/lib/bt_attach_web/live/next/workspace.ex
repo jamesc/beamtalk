@@ -202,16 +202,9 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     end
   end
 
-  # The code is kept whole, because it can be edited again.
+  # The code is kept whole, because it can be edited again. A documentation is kept as the
+  # String it is, not laid out: many of them would hold up the page that begins with them.
   defp texts(entry) do
-    {form, help} =
-      case entry[:form] do
-        {:help, text} -> {"help", cut_text(text)}
-        :lines -> {"lines", nil}
-        # What a command answers has its text in `value`.
-        _ -> {nil, nil}
-      end
-
     %{
       "code" => entry.code,
       "rest" => entry.rest,
@@ -219,8 +212,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       "error" => cut_text(entry[:error]),
       "output" => cut_text(entry[:output]),
       "warnings" => cut_text(entry[:warnings]),
-      "form" => form,
-      "help" => help,
+      "lines" => entry[:form] == :lines or match?({:help, _}, entry[:form]),
       "object" => entry[:object]
     }
   end
@@ -237,7 +229,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       error: run["error"],
       output: run["output"],
       warnings: run["warnings"],
-      form: kept_form(run),
+      form: if(run["lines"] and run["value"] != nil, do: :lines),
       object: if(there?, do: object),
       gone: if(object != nil, do: gone(name(run["code"]), there?))
     }
@@ -248,10 +240,6 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   defp gone(nil, false), do: "gone"
   defp gone(name, true), do: "#{name} is gone, the actor still runs"
   defp gone(name, false), do: "#{name} is gone"
-
-  defp kept_form(%{"form" => "help", "help" => text}) when is_binary(text), do: {:help, text}
-  defp kept_form(%{"form" => "lines", "value" => value}) when is_binary(value), do: :lines
-  defp kept_form(_run), do: nil
 
   # As much as is shown. The line after it has the page say that there was more.
   defp cut_text(nil), do: nil
@@ -285,9 +273,12 @@ defmodule BtAttachWeb.Live.Next.Workspace do
 
   # The name that `code` gives to what it answers, or that it only reads.
   defp name(code) do
-    # A full stop with more behind it may start another statement, whose value this is.
-    case Regex.run(~r/\A\s*([a-z]\w*)\s*(?::=(?:(?!\.\s+\S).)*)?\.?\s*\z/s, code) do
-      [_, name] when name not in ~w(true false nil self super) -> name
+    with [_, name | given] when name not in ~w(true false nil self super) <-
+           Regex.run(~r/\A([a-z]\w*)\s*(?:\.|:=(.*))?\z/s, String.trim(code)),
+         # A full stop with more behind it may start another statement, whose value this is.
+         false <- Enum.any?(given, &(&1 =~ ~r/\.\s+\S/)) do
+      name
+    else
       _ -> nil
     end
   end
@@ -468,7 +459,6 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     <.link :if={@entry[:object]} patch={@entry.object} class="link small more">
       Open the String
     </.link>
-    <p :if={@entry[:gone]} class="note mute small">{@entry.gone}</p>
     """
   end
 

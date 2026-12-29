@@ -325,7 +325,8 @@ for its owner only (`0600`; on Windows with the rights of its directory).
   then, and was before this.
 - *Deleting, repeating or reordering.* Code in the node can do that to the encrypted runs.
   It can't make or change one without the key. The front takes no more than the limits
-  below, and runs nothing of it.
+  below and each run once, runs nothing of it, and lays nothing out: a documentation that
+  was answered comes back as plain text.
 - *A secret that was printed or typed.* It is kept like everything else. Declared secret
   fields are replaced before a result is shown, and so before it is kept.
 - *A workspace that hangs.* The page waits for it, 3 s at most, when a run is kept, listed
@@ -353,7 +354,8 @@ so its texts are not trusted.
   few other things, such as the title of a link; *As written* shows the text with all of it.
 - *How long it takes.* A small text can be made that takes minutes or gigabytes to lay out.
   So this is done in a process with a limit on both (`BtAttach.DocFormat`), as it is for
-  a long comment in code. A text that goes over it is shown as it is written.
+  a long comment in code. A text that goes over it is shown as it is written. The limit is
+  for one text: a class with very many hostile comments can still hold up its page.
 
 ## Residual risks (accepted)
 

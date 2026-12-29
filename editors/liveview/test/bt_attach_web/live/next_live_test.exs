@@ -2309,6 +2309,12 @@ defmodule BtAttachWeb.NextLiveTest do
       # Statements that ran as one: the value is the last one's.
       assert Work.object(1.5, "n := 1.5") == "/next/objects/n"
       assert Work.object(2, "n := 1. m := 2") == nil
+      assert Work.object(2, " n .\n") == "/next/objects/n"
+      assert Work.object(2, "n := m foo: 1.5.\n") == "/next/objects/n"
+      # Soon, too, however long the code is.
+      long = "n := " <> String.duplicate(" ", 1_000_000) <> ". m"
+      {micros, nil} = :timer.tc(fn -> Work.object(2, long) end)
+      assert micros < 1_000_000
     end
 
     test "what is run is listed with its value, or the error", %{conn: conn} do
@@ -2667,12 +2673,32 @@ defmodule BtAttachWeb.NextLiveTest do
     end
 
     @tag :tmp_dir
+    test "a documentation comes back as the text it is", %{conn: conn, tmp_dir: home} do
+      one_person(home)
+      Stub.put_eval_result({:ok, {:beamtalk_string, "# Counter\nCounts"}, "", []})
+      view = open(conn, "/next")
+      run_code(view, "Beamtalk help: Counter")
+      assert has_element?(view, ".entry .doc")
+      again = open(conn, "/next")
+      assert has_element?(again, ".entry .string-lines", "Counts")
+      refute has_element?(again, ".entry .doc")
+    end
+
+    @tag :tmp_dir
     test "the page opens whatever the workspace says that still runs", %{
       conn: conn,
       tmp_dir: home
     } do
       one_person(home)
-      run = %{"code" => "x spawn", "rest" => [], "value" => "Actor(X)", "object" => "0.1.0"}
+
+      run = %{
+        "code" => "x spawn",
+        "rest" => [],
+        "lines" => false,
+        "value" => "Actor(X)",
+        "object" => "0.1.0"
+      }
+
       BtAttachWeb.Live.Next.Runs.keep(run, %{role: :owner})
       Stub.put_actors([%{} | :bad])
       assert conn |> open("/next") |> has_element?(".entry", "Actor(X)")
