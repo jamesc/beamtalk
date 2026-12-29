@@ -150,6 +150,10 @@ def answer(content, session, config, model):
     question = " ".join(block["text"] for block in blocks if block["type"] == "text")
     pictures = [block["source"] for block in blocks if block["type"] == "image"]
     seen = [f"{p['media_type']} {hashlib.md5(base64.b64decode(p['data'])).hexdigest()}" for p in pictures]
+    # What the IDE sends along of the project's own text is not what was asked.
+    if question.startswith("> The project's file"):
+        guide, _, question = question.partition("\n\n")
+        record("guide.json", guide)
     word, _, rest = question.partition(" ")
     init = {
         "type": "system",

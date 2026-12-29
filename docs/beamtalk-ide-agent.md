@@ -159,6 +159,38 @@ effort = "high"
 For one start there are `BT_IDE_AGENT_MODEL` and `BT_IDE_AGENT_EFFORT`. The settings you
 made for Claude Code in the terminal don't count here: the IDE doesn't read them.
 
+## The project's AGENTS.md
+
+If the project's folder has an `AGENTS.md`, or without one a `CLAUDE.md`, the agent gets it.
+It says how to work in this project: its style, its commands, what is where. The page symbol
+in the box shows it. Click it to read what goes along, or to switch it off. The IDE remembers
+that for this project.
+
+- **It goes along with your first question, not with each.** It goes again when it has
+  changed, when you switch it back on, when you open an older conversation, after Claude Code
+  has summed the conversation up, and after a turn that failed or was stopped, because then
+  the IDE can't be sure that the agent has it. The question says *With AGENTS.md* each time.
+- **If you change it during a conversation,** the new text goes with your next question, and
+  the list says so. If you switch it off or delete it, the agent is told that it no longer
+  applies. It still knows what it has read; for a clean start take a new conversation.
+  The symbol shows the file as it was when you opened the page or clicked into the box. If it
+  changes after that, the question says that the new text went along.
+- **It counts in the agent's memory,** and so in the ring: about 1,000 tokens for each 4 KB.
+  At most 40 KB go along, counted with the mark before each line. If it is longer, the symbol turns amber and the agent is told to
+  read the rest itself.
+- **`@docs/style.md` in it brings in that file, too,** and so on: 20 files at most,
+  and the first 100 names. Files outside the project and [files with
+  keys](#what-to-know-about-safety) are left out, also behind a link. The symbol says so. An
+  `@name` that is no file and doesn't end in `.md` is taken for a name and not mentioned.
+- **It can't allow anything.** The file may be somebody else's. The agent is told that it
+  comes from the project and not from you. What the agent may do, and what you are asked,
+  is decided by the IDE, which doesn't take it from any text. In *Auto* you are not asked
+  before a change, so look at the `AGENTS.md` of a project you don't know first, or switch
+  it off.
+
+Only the file in the project's own folder counts, not one in a folder below or above it, and
+not your own `~/.claude/CLAUDE.md`.
+
 ## Your own servers: Linear and GitHub
 
 If your Claude Code in the terminal can use Linear or GitHub, the agent in the IDE can,

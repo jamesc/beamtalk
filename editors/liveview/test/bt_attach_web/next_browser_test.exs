@@ -10,6 +10,8 @@ defmodule BtAttachWeb.NextBrowserTest do
   """
   use PhoenixTest.Playwright.Case, async: false
 
+  alias BtAttach.Agent.Guide
+
   @moduletag :workspace
   @moduletag :playwright
 
@@ -447,9 +449,50 @@ defmodule BtAttachWeb.NextBrowserTest do
       File.cp!(Path.expand("../support/agent/claude", __DIR__), claude)
 
       start_supervised!({BtAttach.Agent.Runtime, find: &BtAttach.AgentSetup.find/0})
-      start_supervised!({BtAttach.Agent.Conversation, claude: fn -> {:ok, claude} end})
+      choices = Path.join(dir, "guides.json")
+
+      opts = [
+        claude: fn -> {:ok, claude} end,
+        guide: fn -> Guide.read(dir, choices, []) end,
+        switch_guide: &Guide.remember(dir, &1, choices)
+      ]
+
+      start_supervised!({BtAttach.Agent.Conversation, opts})
       Application.put_env(:bt_attach, :agent, "claude")
       on_exit(fn -> Application.delete_env(:bt_attach, :agent) end)
+    end
+
+    @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
+    test "the project's text for agents is read and switched off in the box", context do
+      path = Path.join(context.tmp_dir, "AGENTS.md")
+      File.write!(path, String.duplicate("Use tabs. ", 2_000))
+
+      context.conn
+      |> visit("/next?page=closed")
+      |> to_agent()
+      |> type("#agent-in", "say one")
+      |> press("#agent-in", "Enter")
+      |> assert_has(".question", text: "With AGENTS.md")
+      # What it says now, and not when the page was opened.
+      |> tap(fn _ -> File.write!(path, "Use spaces. " <> String.duplicate("a ", 9_000)) end)
+      |> click("#agent-guide summary")
+      |> assert_has("#agent-guide[open] .guide-text", text: "Use spaces.")
+      |> evaluate(
+        """
+        (() => {
+          const { left, right, top } = document.querySelector("#agent-guide .pop").getBoundingClientRect()
+          return left >= 0 && right <= innerWidth && top >= 0
+        })()
+        """,
+        &assert/1
+      )
+      |> click("#agent-guide .seg button", "Off")
+      |> assert_has("#agent-guide.off[open]")
+      |> press("body", "Escape")
+      |> refute_has("#agent-guide[open]")
+      |> type("#agent-in", "say two")
+      |> press("#agent-in", "Enter")
+      |> assert_has(".question", text: "no longer applies")
     end
 
     # The box is shown once the server has answered. Text typed before that goes nowhere.

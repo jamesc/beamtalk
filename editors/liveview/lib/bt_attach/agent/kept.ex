@@ -241,7 +241,7 @@ defmodule BtAttach.Agent.Kept do
          true <- Enum.all?(fields, &is_binary(given[to_string(&1)])) do
       entry = Map.new([{:kind, kind} | Enum.map(fields, &{&1, given[to_string(&1)]})])
       # Not the pictures themselves: they are kept in no file of the front.
-      entry = if kind == :question, do: Map.put(entry, :pictures, count(given)), else: entry
+      entry = if kind == :question, do: question(entry, given), else: entry
       [if(kind == :step, do: step(entry, given), else: entry)]
     else
       _ -> []
@@ -260,6 +260,21 @@ defmodule BtAttach.Agent.Kept do
         is_binary(text),
         into: entry,
         do: {name, text}
+  end
+
+  defp question(entry, given) do
+    entry = Map.put(entry, :pictures, count(given))
+
+    case given do
+      %{"guide" => name, "guide_gone" => true} when is_binary(name) ->
+        Map.merge(entry, %{guide: name, guide_gone: true})
+
+      %{"guide" => name} when is_binary(name) ->
+        Map.put(entry, :guide, name)
+
+      _ ->
+        entry
+    end
   end
 
   defp count(%{"pictures" => count}) when is_integer(count) and count > 0, do: count

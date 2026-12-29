@@ -75,6 +75,8 @@ defmodule BtAttach.Application do
         default: default,
         choice_file: BtAttach.Agent.Choice.path(),
         servers: &BtAttach.Agent.Servers.configured/0,
+        guide: &BtAttach.Agent.Guide.configured/0,
+        switch_guide: &BtAttach.Agent.Guide.switch/1,
         kept: &BtAttach.Agent.Kept.dir/0
       ]
 

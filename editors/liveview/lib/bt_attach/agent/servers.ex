@@ -232,6 +232,14 @@ defmodule BtAttach.Agent.Servers do
     end
   end
 
+  @doc """
+  A text of the project that goes along with a question, so that it can't bring in one of
+  their resources either: its `@linear:…` becomes `@ linear:…`.
+  """
+  @spec bring_in_nothing(t(), String.t()) :: String.t()
+  def bring_in_nothing(servers, text),
+    do: if(brings_in?(servers, text), do: String.replace(text, "@", "@ "), else: text)
+
   @doc "`value`, a text or a message, without the keys of these servers."
   @spec hide(t(), term()) :: term()
   def hide(servers, value) do

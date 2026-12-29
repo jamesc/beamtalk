@@ -69,30 +69,100 @@ defmodule BtAttach.Agent.ClosedFiles do
   folder, so a pattern with a folder in it can't tell.
   """
   @spec closed_name?(String.t(), term()) :: boolean()
-  def closed_name?(name, more \\ Application.get_env(:bt_attach, :agent_deny_read)) do
-    more = if is_list(more), do: Enum.filter(more, &usable?/1), else: []
+  def closed_name?(name, more \\ Application.get_env(:bt_attach, :agent_deny_read)),
+    do: name_closed?(name, patterns(more).names)
 
-    Enum.reduce(@patterns ++ more, false, fn
-      "!" <> pattern, closed -> closed and not matches?(name, pattern)
-      pattern, closed -> closed or matches?(name, pattern)
+  defp name_closed?(name, patterns) do
+    name = String.normalize(name, :nfc)
+
+    Enum.reduce(patterns, false, fn
+      {:open, regex}, closed -> closed and not (name =~ regex)
+      {:close, regex}, closed -> closed or name =~ regex
     end)
   end
 
-  # `**/` and `/` in front only say where the file can be. macOS can give a name with its
-  # accents apart.
-  defp matches?(name, pattern) do
+  @typedoc "What is closed, ready to be compared with many files."
+  @opaque patterns :: %{names: [{:open | :close, Regex.t()}], ways: [{atom(), Regex.t()}]}
+
+  @doc "The patterns for `closed_path?/3`, with those of the person."
+  @spec patterns(term()) :: patterns()
+  def patterns(more \\ Application.get_env(:bt_attach, :agent_deny_read)) do
+    more = if is_list(more), do: Enum.filter(more, &usable?/1), else: []
+
+    names =
+      Enum.flat_map(@patterns ++ more, fn
+        "!" <> pattern -> compiled(:open, pattern)
+        pattern -> compiled(:close, pattern)
+      end)
+
+    %{names: names, ways: Enum.flat_map(more, &way/1)}
+  end
+
+  # From the home folder, from the top of the disk, or in the project.
+  defp way("~/" <> pattern), do: compiled(:whole, "**/" <> pattern)
+  defp way("//" <> pattern), do: compiled(:whole, pattern)
+  defp way(pattern), do: compiled(:end, pattern)
+
+  @doc """
+  Whether the file `path` of the project at `root` is closed, by its own name or by that of a
+  folder it is in. When a pattern can be read in two ways, it closes in both.
+  """
+  @spec closed_path?(Path.t(), Path.t(), patterns()) :: boolean()
+  def closed_path?(root, path, patterns) do
+    parts = Path.split(path)
+
+    # Of the file and of each folder on the way: the name, and all the ends of its path.
+    Enum.any?(1..length(parts), fn length ->
+      way = Enum.take(parts, length)
+      name_closed?(List.last(way), patterns.names) or way_closed?(root, way, patterns.ways)
+    end)
+  end
+
+  # Only a pattern of the person can have a folder in it, and it can only close.
+  defp way_closed?(_root, _way, []), do: false
+
+  defp way_closed?(root, way, patterns) do
+    ends =
+      for from <- 0..(length(way) - 1),
+          do: way |> Enum.drop(from) |> Enum.join("/") |> String.normalize(:nfc)
+
+    whole =
+      [root | way] |> Enum.join("/") |> String.trim_leading("/") |> String.normalize(:nfc)
+
+    Enum.any?(patterns, fn
+      {:whole, regex} -> whole =~ regex
+      {:end, regex} -> Enum.any?(ends, &(&1 =~ regex))
+    end)
+  end
+
+  # In a path of the project `**/` in front only says where the file can be, and so does `/`.
+  # `./` and a `/` at the end say nothing.
+  # macOS can give a name with its accents apart.
+  defp compiled(kind, pattern) do
     glob =
-      ~r/\\.|\[[!^]?\]?(?:\[:\w+:\]|\\.|[^\]\\])*\]|./su
-      |> Regex.scan(String.replace(pattern, ~r/\A(\*\*)?\//, "") |> String.normalize(:nfc))
+      ~r/(?<![^\/])\*\*\/|\\.|\[[!^]?\]?(?:\[:\w+:\]|\\.|[^\]\\])*\]|./su
+      |> Regex.scan(plain(kind, pattern))
       |> Enum.map_join(fn [part] -> glob(part) end)
 
     case Regex.compile("\\A" <> glob <> "\\z", "isu") do
-      {:ok, regex} -> String.normalize(name, :nfc) =~ regex
+      {:ok, regex} -> [{kind, regex}]
       # A range such as `[z-a]`, which has nothing in it, or a `[:name:]` that there isn't.
-      {:error, _} -> false
+      {:error, _} -> []
     end
   end
 
+  defp plain(:whole, pattern), do: simple(pattern)
+  defp plain(_kind, pattern), do: String.replace_prefix(simple(pattern), "**/", "")
+
+  defp simple(pattern) do
+    pattern
+    |> String.replace(~r/(?<![^\/])(\.?\/)+/, "")
+    |> String.replace(~r/(?<![^\/])(\*\*\/)+/, "**/")
+    |> String.replace(~r/(?<=.)\/+\z/s, "")
+    |> String.normalize(:nfc)
+  end
+
+  defp glob("**/"), do: "(?:.*/)?"
   defp glob("*"), do: ".*"
   defp glob("?"), do: "."
   defp glob("\\" <> text) when text != "", do: Regex.escape(text)

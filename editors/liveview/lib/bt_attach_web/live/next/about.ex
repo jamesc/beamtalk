@@ -16,6 +16,7 @@ defmodule BtAttachWeb.Live.Next.About do
 
   import BtAttachWeb.Live.Next.Components, only: [bubble: 1, cross: 1]
 
+  alias BtAttach.Agent.Quoted
   alias BtAttachWeb.Live.Next.Agent
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Workspace
@@ -107,20 +108,11 @@ defmodule BtAttachWeb.Live.Next.About do
   # ── In front of the question ────────────────────────────────────────────────
 
   @doc """
-  What goes along, as quoted lines in front of a question. `quoted/2` finds them again.
-
-  Every line needs its `>`: what follows an `@` on another line is a file that Claude Code
-  brings in by itself, and a result or a selected text can have been written by anyone. So a
-  line ends wherever anything could take it to end.
+  What goes along, as quoted lines in front of a question (`BtAttach.Agent.Quoted`).
+  `quoted/2` finds them again.
   """
   @spec quotes([t()]) :: String.t()
-  def quotes([]), do: ""
-
-  def quotes(about) do
-    for(one <- about, line <- one |> told() |> lines(), do: "> #{line}\n")
-    |> Enum.join()
-    |> Kernel.<>("\n")
-  end
+  def quotes(about), do: about |> Enum.map(&told/1) |> Quoted.block()
 
   defp told(%{kind: :class, name: name}), do: "About the class #{name}"
   defp told(%{kind: :method, name: name}), do: "About the method #{name}"
@@ -131,7 +123,7 @@ defmodule BtAttachWeb.Live.Next.About do
   # Without a colon after the place, which would read as part of a selector.
   defp told(%{kind: :text} = one) do
     text = one.text <> if(one.cut?, do: " …", else: "")
-    Enum.join(["Selected from #{one.name}" | Enum.map(lines(text), &"> #{&1}")], "\n")
+    Enum.join(["Selected from #{one.name}" | Enum.map(Quoted.lines(text), &"> #{&1}")], "\n")
   end
 
   defp told(run) do
@@ -142,8 +134,6 @@ defmodule BtAttachWeb.Live.Next.About do
 
     Enum.join([clip(run.code) | given], "\n")
   end
-
-  defp lines(text), do: String.split(text, ~r/\R/u)
 
   defp clip(text) do
     {text, cut?} = Workspace.shown(text)
@@ -156,13 +146,12 @@ defmodule BtAttachWeb.Live.Next.About do
   @doc "What went along with a message, and what the person wrote."
   @spec quoted(String.t(), non_neg_integer()) :: {String.t(), String.t()}
   def quoted(text, pictures) do
-    {quoted, rest} =
-      text |> String.split("\n") |> Enum.split_while(&String.starts_with?(&1, "> "))
+    {quoted, rest} = Quoted.split(text)
 
     # With nothing after them they are what the person wrote, unless pictures are the question.
     case quoted != [] and Enum.drop_while(rest, &(&1 == "")) do
       rest when is_list(rest) and (rest != [] or pictures > 0) ->
-        {Enum.map_join(quoted, "\n", &String.slice(&1, 2..-1//1)), Enum.join(rest, "\n")}
+        {Enum.join(quoted, "\n"), Enum.join(rest, "\n")}
 
       _ ->
         {"", text}
@@ -172,12 +161,19 @@ defmodule BtAttachWeb.Live.Next.About do
   @doc "What `quoted/2` found, in parts: the selected texts, without their marks, and the rest."
   @spec parts(String.t()) :: [{boolean(), String.t()}]
   def parts(quoted) do
-    quoted
-    |> String.split("\n")
-    |> Enum.chunk_by(&String.starts_with?(&1, "> "))
-    |> Enum.map(fn
-      ["> " <> _ | _] = lines -> {true, Enum.map_join(lines, "\n", &binary_slice(&1, 2..-1//1))}
-      lines -> {false, Enum.join(lines, "\n")}
+    # Only behind the line that says where it is from: a run can print such lines, too.
+    {lines, _in?} =
+      quoted
+      |> String.split("\n")
+      |> Enum.map_reduce(false, fn
+        "> " <> text, true -> {{true, text}, true}
+        line, _in? -> {{false, line}, String.starts_with?(line, "Selected from ")}
+      end)
+
+    lines
+    |> Enum.chunk_by(&elem(&1, 0))
+    |> Enum.map(fn [{text?, _} | _] = lines ->
+      {text?, Enum.map_join(lines, "\n", &elem(&1, 1))}
     end)
   end
 

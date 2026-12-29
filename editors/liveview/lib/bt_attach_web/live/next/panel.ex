@@ -138,6 +138,9 @@ defmodule BtAttachWeb.Live.Next.Panel do
             <strong>Run</strong>
             evaluates Beamtalk. <strong>Ask</strong>
             goes to Claude Code on your account; its edits are under Changes, to keep or undo.
+            <span :if={@agent.guide && @agent.guide.on && !@agent.guide.problem}>
+              This project’s {@agent.guide.name} goes along.
+            </span>
           </p>
           <%= for block <- @blocks do %>
             <.block

@@ -195,6 +195,35 @@ does. Confirm is consent, not a sandbox:
   a stand-in for the model's service, which recorded what was sent. It rests on Claude Code,
   which can change it.
 
+**The project's `AGENTS.md`** (or `CLAUDE.md`; `BtAttach.Agent.Guide`, BT-7346) reaches the
+model with the first question and without one to the person. Whoever writes the project
+writes it. So:
+
+- **It can ask for anything and allow nothing.** The command line, the tools, the mode, the
+  questions, the person's servers and `save` come from the front, which doesn't look at the
+  text. What is left is what any text the agent reads can do: talk it into something that the
+  person then allows, or that *Auto* does without asking. Quoted lines and a sentence that say
+  where it is from make that less likely, not impossible.
+- **It can't be used to send files away.** The front reads it and what it names with `@`, so
+  Claude Code's own rules don't apply; `Guide` has its own. The real path, after every link,
+  has to be a regular file in the real project. Neither the name, nor the real path, nor what
+  a link on the way names, nor a folder on any of them may be closed to the agent
+  (`ClosedFiles.closed_path?`) or in `.git`. A name with characters that don't show is
+  refused: a file system may leave them out, or they may make a sentence of it. Each line is quoted, so that Claude Code
+  brings in no file for an `@` in it, and an `@server:` of the person's own servers is broken
+  up. Words such as `ultrathink`, with which a person changes how Claude Code works, do
+  nothing in a quoted line (tried with 2.1.358). Someone who can swap a file for a link at that moment already runs as the person.
+- **It can't stop the front.** 40 KB as sent, 20 files, five steps from the first, 100 names
+  in all of them, and a limit for the length of a path and the links on it. After 1.5
+  seconds the look is given up, and nothing goes along.
+- **It is seen.** The box shows that it is used, and the text, with characters that don't show
+  spelled out. The front looks when a page opens and when the person goes into the box, and
+  reads it once more as the question is sent. What changed in between goes along without
+  having been shown; the question says so. It can be switched off, which is remembered per
+  project in `~/.beamtalk/ide-agent-guides.json`. If that can't be read, it is off everywhere
+  and the file is left as it is; if it can't be written, *Off* holds until the front ends, and
+  the panel says so.
+
 **The person's own MCP servers** (`mcp` in `ide.toml`, [Amendment 1](../ADR/0169-agent-centred-ide.md#amendment-1-the-persons-own-mcp-servers-2026-12-28-bt-7343)).
 Without them the agent reads the project and its own program. With Linear or GitHub it
 reads what others wrote, and a stranger's issue can instruct an agent that can run code.
