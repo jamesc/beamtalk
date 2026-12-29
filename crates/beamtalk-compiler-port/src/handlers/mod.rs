@@ -23,6 +23,7 @@ mod method_span;
 mod min_beamtalk;
 mod module_name;
 mod project_aliases;
+mod source_outline;
 mod source_queries;
 mod unaffected_files;
 
@@ -48,6 +49,7 @@ pub(crate) use method_span::{
 pub(crate) use min_beamtalk::handle_check_min_beamtalk;
 pub(crate) use module_name::handle_module_name_for_path;
 pub(crate) use project_aliases::handle_project_alias_declarations;
+pub(crate) use source_outline::handle_outline_source;
 pub(crate) use source_queries::{
     handle_find_all_sends_in_source, handle_find_announce_sites_in_source,
     handle_find_ffi_sites_in_source, handle_find_field_readers_in_source,

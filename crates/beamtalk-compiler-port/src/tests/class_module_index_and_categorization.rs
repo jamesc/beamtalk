@@ -356,6 +356,99 @@ fn module_name_for_path_rejects_unknown_root_kind() {
     assert_ne!(map_get(m, "status"), Some(&atom("ok")), "{response:?}");
 }
 
+// --- outline_source tests (BT-7374) ---
+
+fn outline(source: &str) -> (bool, Vec<Map>) {
+    let answer = handle_outline_source(&Map::from([
+        (atom("command"), atom("outline_source")),
+        (atom("source"), binary(source)),
+    ]));
+    let Term::Map(m) = answer else {
+        panic!("Expected map response, got: {answer:?}");
+    };
+    assert_eq!(map_get(&m, "status"), Some(&atom("ok")), "{m:?}");
+    let complete = map_get(&m, "complete").and_then(term_to_bool).unwrap();
+    (complete, maps(&m, "classes"))
+}
+
+fn maps(of: &Map, key: &str) -> Vec<Map> {
+    let Some(Term::List(list)) = map_get(of, key) else {
+        panic!("missing {key}: {of:?}");
+    };
+    list.elements
+        .iter()
+        .map(|t| match t {
+            Term::Map(m) => m.clone(),
+            _ => panic!("not a map: {t:?}"),
+        })
+        .collect()
+}
+
+fn text(of: &Map, key: &str) -> String {
+    map_get(of, key).and_then(term_to_string).unwrap()
+}
+
+fn number(of: &Map, key: &str) -> usize {
+    map_get(of, key).and_then(term_to_usize).unwrap()
+}
+
+#[test]
+fn outline_source_has_the_classes_and_methods_of_the_file() {
+    let source = "// A file.\n\n/// Checks the counter.\nTestCase subclass: CounterTest\n  field: \
+                  counter = nil\n\n  /// It counts.\n  testUp =>\n    c := Counter new\n    c up; up\n\n  \
+                  class help -> Printer => Printer new\n\nabstract Object subclass: Helper\n";
+    let (complete, classes) = outline(source);
+    assert!(complete);
+    assert_eq!(classes.len(), 2);
+
+    let test = &classes[0];
+    assert_eq!(text(test, "name"), "CounterTest");
+    assert_eq!(text(test, "superclass"), "TestCase");
+    assert_eq!(number(test, "line"), 4);
+    assert_eq!(text(test, "comment").trim(), "Checks the counter.");
+    assert_eq!(
+        text(test, "definition"),
+        "TestCase subclass: CounterTest\n  field: counter = nil"
+    );
+    assert_eq!(
+        map_get(test, "references"),
+        Some(&Term::from(List::from(vec![
+            binary("Counter"),
+            binary("Printer")
+        ])))
+    );
+
+    let methods = maps(test, "methods");
+    let up = &methods[0];
+    assert_eq!(text(up, "selector"), "testUp");
+    assert_eq!(number(up, "line"), 8);
+    assert_eq!(
+        text(up, "source"),
+        "  /// It counts.\n  testUp =>\n    c := Counter new\n    c up; up\n"
+    );
+    let sends: Vec<_> = maps(up, "sends")
+        .iter()
+        .map(|send| (text(send, "selector"), number(send, "line")))
+        .collect();
+    assert_eq!(
+        sends,
+        [("new".into(), 9), ("up".into(), 10), ("up".into(), 10)]
+    );
+    assert_eq!(map_get(&methods[1], "class_side"), Some(&atom("true")));
+
+    assert_eq!(map_get(&classes[1], "abstract"), Some(&atom("true")));
+    assert_eq!(text(&classes[1], "comment"), "");
+}
+
+/// What is there still counts, and the answer says that it may not be all.
+#[test]
+fn outline_source_says_when_the_file_has_an_error() {
+    let (complete, classes) =
+        outline("TestCase subclass: BrokenTest\n  testOne => 1\n  testTwo => (1 +\n");
+    assert!(!complete);
+    assert_eq!(text(&classes[0], "name"), "BrokenTest");
+}
+
 // --- scan_source_dependencies tests (BT-4861) ---
 
 fn scan_source_dependencies(source: &str) -> Map {
