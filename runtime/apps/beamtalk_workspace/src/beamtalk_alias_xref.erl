@@ -15,7 +15,7 @@ Alias-name → dependent-class index (ADR 0108 hot-reload re-check trigger).
 answers "which classes send selector S", built from `method_xref` entries
 baked into a class's compiled module at BEAM-compile time. A `::` annotation
 naming a type alias is not a message send, so `beamtalk_xref:senders_of/1`
-has nothing to look up for it (the same gap ADR 0107's `trigger_leaf_change/1`
+has nothing to look up for it (the same gap ADR 0107's `trigger_leaf_change/2`
 hit for leaf-status changes — see `beamtalk_recheck.erl`'s moduledoc). Unlike
 that trigger, which has no natural lookup key and falls back to sweeping
 every live class's source, **the alias name is a natural key**: this module

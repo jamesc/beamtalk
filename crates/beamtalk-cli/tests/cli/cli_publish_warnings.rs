@@ -139,3 +139,26 @@ fn the_overrides_of_the_package_are_mentioned() {
     let said = warnings(&registry, &clone, "0.1.5", &rest);
     assert!(said.contains("do not get its entries for: http."), "{said}");
 }
+
+/// BT-7384: the tag is there and the registry doesn't have the version.
+#[test]
+fn resume_shows_the_entry_of_a_release_that_is_already_tagged() {
+    let (registry, clone) = linear();
+    warnings(&registry, &clone, "0.1.5", MIN);
+    git(&clone, &["tag", "v0.1.5"]);
+    let publish = |args: &[&str]| {
+        let mut command = beamtalk();
+        command.current_dir(&clone).arg("publish").args(args);
+        command.output().expect("run beamtalk")
+    };
+    let out = publish(&[]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("beamtalk publish --resume"), "{said}");
+    assert!(!said.contains("partial failure"), "{said}");
+    let out = publish(&["--resume", "--dry-run"]);
+    let shown = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{out:?}");
+    assert!(shown.contains("no tag would be made"), "{shown}");
+    assert!(shown.contains("version = \"0.1.5\""), "{shown}");
+}
