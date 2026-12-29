@@ -85,16 +85,11 @@ defmodule BtAttach.Agent.Lent do
   def lend(owner, lent) do
     # In a process that can be ended: the timeout of a remote call doesn't hold while the
     # connection takes no more bytes.
-    {pid, ref} = spawn_monitor(fn -> exit({:lent, lend_now(owner, lent)}) end)
+    task = Task.async(fn -> lend_now(owner, lent) end)
 
-    receive do
-      {:DOWN, ^ref, :process, _, {:lent, result}} -> result
-      {:DOWN, ^ref, :process, _, _} -> {:error, "The object could not be lent."}
-    after
-      @wait_ms ->
-        Process.demonitor(ref, [:flush])
-        Process.exit(pid, :kill)
-        {:error, ErrorMessage.render(:timeout)}
+    case Task.yield(task, @wait_ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} -> result
+      _ -> {:error, ErrorMessage.render(:timeout)}
     end
   end
 
@@ -104,6 +99,9 @@ defmodule BtAttach.Agent.Lent do
     if :erlang.external_size(pairs) > @most_bytes,
       do: {:error, "The object is too big. Point at a part of it."},
       else: dispatch(owner, pairs)
+  catch
+    # Without what it came with, which can have the objects in it.
+    _, _ -> {:error, "The object could not be lent."}
   end
 
   defp dispatch(owner, pairs) do
