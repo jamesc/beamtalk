@@ -93,16 +93,20 @@ error: Class name 'Scope' is exported by multiple dependencies
 So `liquid` and `ofs` each go on writing `Scope`, and a project that uses both writes nothing unless it uses that name itself:
 
 ```beamtalk
-// before: does not build, although neither Scope is named
+// before (today): does not build, although no Scope is named
 Object subclass: Page
-  class render: text :: String => (Template parse: text) render: #{}
-  class check: path :: String => Ofs loadFile: path
+  class render: text :: String with: data :: Dictionary =>
+    (Liquid parse: text) unwrap render: data
 ```
 ```beamtalk
-// after (proposed): the same source builds. Where a Scope is meant:
+// after (proposed): the same source builds. Where a Scope is meant, it says which:
 Object subclass: Page
-  class describe: s :: ofs@Scope -> String => s name
+  class render: text :: String with: data :: Dictionary =>
+    (Liquid parse: text) unwrap render: data
+  class countStages: s :: ofs@Scope -> Integer => s allStages size
 ```
+
+The second one ran in the trial with the real `liquid` and `ofs`, every name in the three packages written in full.
 
 **`package@Class` is accepted wherever a class name is**, as ADR 0070 §4 says. Annotations (`x :: ofs@Scope`), type patterns and `>>` still refuse it *(today)*.
 

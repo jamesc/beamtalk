@@ -85,6 +85,8 @@ A script rewrote 180 classes and 4230 uses of them in five packages to full name
 
 `exdura` used the published `http` with short names, so both kinds were in one system. It also names its supervisor in `beamtalk.toml`; with the short name there the build stopped with "Cannot find compiled module for supervisor class", so the manifest has to go through the same rule as the source.
 
+**The case that started this.** A project with the rewritten `liquid`, `ofs` and `yaml` and the class `Page` of the ADR (`liquid@Liquid` for `Liquid`): `Page render:with:` answers `Result ok: "Hello Ada"`, and `Page countStages: ofs@Scope new` answers 0.
+
 ### Measurements
 
 A package with a value, its superclass and an actor, built with `--optimize`, in two copies that differ only in the names. Receivers come through an untyped method, so that sends are dynamic. Best of five loops of 300 000 (20 000 for the actor), in ns per iteration, loop included. The two copies in turns:
