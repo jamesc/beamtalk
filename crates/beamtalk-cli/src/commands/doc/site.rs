@@ -1160,7 +1160,7 @@ fn landing_card_meta(output_file: &str) -> (&'static str, &'static str) {
         ),
         "language-features.html" => (
             "🔤",
-            "Syntax, semantics, and worked examples for the message-based programming model.",
+            "The language guide: one page per subject, from classes and messages to running systems.",
         ),
         "principles.html" => (
             "🧭",
@@ -1212,7 +1212,53 @@ fn landing_card_meta(output_file: &str) -> (&'static str, &'static str) {
             "⏱",
             "Performance characteristics and baseline benchmark numbers.",
         ),
-        _ => ("📄", ""),
+        guide => ("📄", guide_page_desc(guide)),
+    }
+}
+
+/// What a page of the language guide is about, for the docs index; empty for any other page.
+fn guide_page_desc(output_file: &str) -> &'static str {
+    match output_file {
+        "guide-classes-and-values.html" => {
+            "The kinds of class, fields, class-side methods, extensions and doc comments."
+        }
+        "guide-messages.html" => "Sending messages, cascades, pipelines, precedence and operators.",
+        "guide-blocks-and-control-flow.html" => {
+            "Closures, conditionals, loops, and variables changed inside a block."
+        }
+        "guide-text-and-numbers.html" => {
+            "Strings, characters, UTF-8, binaries and number literals."
+        }
+        "guide-collections.html" => {
+            "Lists, tuples, intervals, bags, queues, streams, shared tables and JSON."
+        }
+        "guide-pattern-matching.html" => "match:, destructuring, optional keys and values by path.",
+        "guide-types.html" => {
+            "Annotations, typed classes, late slots and what the checker reports."
+        }
+        "guide-generics-protocols-traits.html" => {
+            "Type parameters, structural protocols, shared behaviour."
+        }
+        "guide-unions-and-shapes.html" => "Union types, narrowing, named aliases and shape types.",
+        "guide-actors.html" => "Definition, messages, timeouts, names and what an actor may send.",
+        "guide-servers-and-timers.html" => {
+            "Server, handleInfo:, timers, monitors and deferred replies."
+        }
+        "guide-supervision.html" => "Supervisors, restart policy, child specs and the live tree.",
+        "guide-erlang.html" => "The FFI, its type stubs and collection element types.",
+        "guide-live-code.html" => {
+            "Loading, live patching, saving edits, re-checking and shape versions."
+        }
+        "guide-workspace-and-reflection.html" => {
+            "Beamtalk, Workspace, Program, code queries and sessions."
+        }
+        "guide-observability.html" => "Tracing, telemetry events and announcements.",
+        "guide-distribution.html" => "Node, remote actors, cluster names and the security model.",
+        "guide-names-and-visibility.html" => {
+            "How classes load, namespaces, protected names and internal."
+        }
+        "guide-tests-and-warnings.html" => "TestCase, @expect and compiler pragmas.",
+        _ => "",
     }
 }
 
@@ -1307,8 +1353,12 @@ pub(super) fn write_site_landing_page(
         );
     }
 
-    // Prose docs cards
-    for &(_, file, title) in prose_pages {
+    // Prose docs cards. The language guide has one card, its index page's:
+    // a card per `guide-*` page would bury the other documents.
+    for &(_, file, title) in prose_pages
+        .iter()
+        .filter(|(_, file, _)| !file.starts_with("guide-"))
+    {
         let (_, desc) = landing_card_meta(file);
         let _ = writeln!(
             html,
