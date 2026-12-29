@@ -161,6 +161,8 @@ pub mod release;
 pub mod remote;
 pub mod repl;
 pub mod run;
+pub(crate) mod runtime_version;
+pub(crate) mod slow_start;
 pub mod test;
 pub mod test_docs;
 pub mod test_metamorphic;

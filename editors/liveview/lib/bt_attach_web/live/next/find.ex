@@ -22,10 +22,10 @@ defmodule BtAttachWeb.Live.Next.Find do
 
   @doc "Open the search. The index is read now, so a class made a moment ago is in it."
   def open(socket) do
-    socket = Code.with_others(socket)
+    socket = Code.retry_others(socket)
 
     others =
-      for row <- Code.other_rows(socket.assigns.others),
+      for row <- socket.assigns.others |> Code.other_rows() |> Enum.uniq_by(& &1.to),
           do: %{label: row.name, note: row.kind, to: row.to}
 
     {index, error} =

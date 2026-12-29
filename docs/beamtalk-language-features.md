@@ -4807,7 +4807,7 @@ the class and the selector, and the actor carries on with its state:
   wrong number of arguments or a wrong type gets the same diagnostic. If it
   doesn't know the receiver's type, it says nothing.
 - `worker perform: name!` is a cast of `name`.
-- A class with its own `doesNotUnderstand:args:` gets the message there. An
+- A class that has or inherits a `doesNotUnderstand:args:` gets the message there. An
   error raised in it crashes the actor.
 - An unknown message sent *inside* the method crashes the actor, like any other
   error there. So does an unknown step of `continueWith:`.
