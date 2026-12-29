@@ -53,6 +53,9 @@
 #   APPLE_TEAM_ID                 Apple Developer Team ID
 # (Env var names match what `cargo tauri build` reads automatically —
 # https://v2.tauri.app/distribute/sign/macos/.)
+# With APPLE_CERTIFICATE set, the other five are needed too: before anything is
+# uploaded, scripts/ci/verify-macos-notarization.sh fails a macOS leg whose
+# packaged app is not signed by that team, notarized and stapled.
 #
 # Verification status: every leg (Linux x86_64, macOS arm64, macOS x86_64,
 # Windows x86_64) has been run end to end via workflow_dispatch and builds,
@@ -408,6 +411,17 @@ jobs:
       - name: Package artifacts
         id: package
         run: scripts/ci/package-desktop-release.sh "${{ steps.version.outputs.version }}" "${{ matrix.platform }}"
+
+      # Before any upload: with a certificate but a missing notarization
+      # credential, `cargo tauri build` only warns, and the app would ship
+      # blocked by Gatekeeper. Without a certificate the build is ad-hoc signed
+      # on purpose (see the header), so there is nothing to check.
+      - name: Verify signature and notarization
+        if: runner.os == 'macOS' && steps.apple_cert.outputs.configured == 'true'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          NAME: beamtalk-desktop-${{ steps.version.outputs.version }}-${{ matrix.platform }}
+        run: scripts/ci/verify-macos-notarization.sh "${APPLE_TEAM_ID}" "${NAME}.dmg" "${NAME}.app.zip"
 
       # Values come via `env:`, not interpolated straight into the script
       # body — GitHub Actions' `${{ }}` substitution is a literal text

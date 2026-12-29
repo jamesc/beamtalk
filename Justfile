@@ -1065,6 +1065,7 @@ lint-repo: \
     test-sign-macos-nested-binaries \
     test-threading-mode-histogram \
     test-uat-dispatch-payload \
+    test-verify-macos-notarization \
     test-version-ahead \
     test-vs-elixir-nightly \
     test-vscode-marketplace \
@@ -1230,6 +1231,11 @@ test-install-script:
 # beam*.smp only (stubbed `file`/`codesign`, so it runs on Linux).
 test-sign-macos-nested-binaries:
     @{{py}} -I scripts/ci/just_recipes.py unix-only test-sign-macos-nested-binaries bash scripts/ci/test-sign-macos-nested-binaries.sh
+
+# Test: verify-macos-notarization.sh passes only a signed, notarized and stapled
+# app (stubbed Apple tools, so it runs on Linux).
+test-verify-macos-notarization:
+    @{{py}} -I scripts/ci/just_recipes.py unix-only test-verify-macos-notarization bash scripts/ci/test-verify-macos-notarization.sh
 
 # Test (BT-4925): the `test-install` class-beam guard passes on a populated
 # ebin dir every time (no `find | grep -q` SIGPIPE under pipefail) and fails
