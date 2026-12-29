@@ -11,9 +11,10 @@
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
-use tauri::WebviewWindow;
+use tauri::{Manager, UserAttentionType, WebviewWindow};
 
 use crate::commands::locked;
+use crate::list_window;
 
 /// How the title of such a page begins (`agent_waits.js` of the IDE).
 const WAITS: &str = "● Waiting for you · ";
@@ -54,15 +55,16 @@ fn show(window: &WebviewWindow, waits: bool) {
     let Some(count) = WAITS_NOW.set(window.label(), waits) else {
         return;
     };
-    // The Dock has one sign for the app: how many windows wait. It is there until they are
-    // answered or looked at, makes no sound and needs no permission.
-    #[cfg(target_os = "macos")]
-    let shown = window.set_badge_count((count > 0).then_some(i64::try_from(count).unwrap_or(1)));
-    // The taskbar has one for each window. The system takes it away with the focus, too.
-    #[cfg(not(target_os = "macos"))]
-    let shown = {
-        let _ = count;
-        window.request_user_attention(waits.then_some(tauri::UserAttentionType::Informational))
+    let shown = if cfg!(target_os = "macos") {
+        // The Dock has one sign for the app: how many windows wait. It is there until they are
+        // answered or looked at, makes no sound and needs no permission. A window that is gone
+        // can't set it any more, and that of the list never goes.
+        let count = (count > 0).then_some(i64::try_from(count).unwrap_or(1));
+        let list = window.app_handle().get_webview_window(list_window::LABEL);
+        list.as_ref().unwrap_or(window).set_badge_count(count)
+    } else {
+        // The taskbar has one for each window. The system takes it away with the focus, too.
+        window.request_user_attention(waits.then_some(UserAttentionType::Informational))
     };
     if let Err(err) = shown {
         tracing::warn!(%err, "the sign of a waiting agent could not be changed");

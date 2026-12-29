@@ -12,7 +12,9 @@ export const AgentWaits = {
   mounted() {
     this.stop = new AbortController()
     const { signal } = this.stop
-    this.look = () => this.show(this.el.dataset.waits === "true" && !document.hasFocus())
+    // Without the server nobody knows whether it still waits.
+    this.look = () =>
+      this.show(!this.lost && this.el.dataset.waits === "true" && !document.hasFocus())
     window.addEventListener("focus", this.look, { signal })
     window.addEventListener("blur", this.look, { signal })
     this.look()
@@ -20,11 +22,12 @@ export const AgentWaits = {
   updated() {
     this.look()
   },
-  // Without the server nobody knows whether it still waits.
   disconnected() {
-    this.show(false)
+    this.lost = true
+    this.look()
   },
   reconnected() {
+    this.lost = false
     this.look()
   },
   destroyed() {
