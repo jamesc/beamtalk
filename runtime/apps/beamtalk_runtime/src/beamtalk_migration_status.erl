@@ -81,6 +81,11 @@ or one whose runtime does not know the question all give the plain error.
 """.
 -spec timeout_error(pid() | {atom(), node()}, atom()) -> #beamtalk_error{}.
 timeout_error(Dest, Selector) ->
+    timeout_error(Dest, Selector, unknown).
+
+-doc "`timeout_error/2` for a caller that knows the class of the actor, for the message.".
+-spec timeout_error(pid() | {atom(), node()}, atom(), atom()) -> #beamtalk_error{}.
+timeout_error(Dest, Selector, SentTo) ->
     FromMigration =
         case get(?STATUS_KEY) of
             {upgrading, _} -> true;
@@ -127,7 +132,7 @@ timeout_error(Dest, Selector) ->
         none when FromMigration ->
             explained(
                 Selector,
-                unknown,
+                {unknown, SentTo},
                 [
                     <<"The actor did not respond within the timeout period">>
                     | from_migration_text(true)
@@ -135,7 +140,7 @@ timeout_error(Dest, Selector) ->
                 #{cause => sent_from_migration, actor => Dest}
             );
         none ->
-            beamtalk_error:actor_timeout(Selector)
+            beamtalk_error:actor_timeout(SentTo, Selector, Dest)
     end.
 
 -doc """
@@ -352,6 +357,15 @@ from_migration_text(true) ->
         >>
     ].
 
--spec explained(atom(), atom(), iodata(), map()) -> #beamtalk_error{}.
-explained(Selector, Class, Hint, Details) ->
-    beamtalk_error:timeout(Class, Selector, unicode:characters_to_binary(Hint), Details).
+%% `{unknown, SentTo}`: the actor did not say its class, the caller did.
+-spec explained(atom(), atom() | {unknown, atom()}, iodata(), map()) -> #beamtalk_error{}.
+explained(Selector, Class, Hint, #{actor := Dest} = Details) ->
+    {Recorded, Named} =
+        case Class of
+            {unknown, _} -> Class;
+            _ -> {Class, Class}
+        end,
+    Error = beamtalk_error:timeout(
+        Recorded, Selector, unicode:characters_to_binary(Hint), Details
+    ),
+    beamtalk_error:slow_actor(Error, Named, Dest, <<>>).

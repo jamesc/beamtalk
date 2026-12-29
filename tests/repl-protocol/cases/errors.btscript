@@ -61,11 +61,11 @@ undefinedVar + 5
 
 // Wrong number of block arguments (too few)
 [:x :y | x + y] value: 5
-// => ERROR: Wrong number of arguments: block expects 2 but was called with 1
+// => ERROR: This block takes 2 arguments, but got 1.
 
 // Wrong number of block arguments (too many)
 [:x | x + 1] value: 5 value: 10
-// => ERROR: Wrong number of arguments: block expects 1 but was called with 2
+// => ERROR: This block takes 1 argument, but got 2.
 
 // ===========================================================================
 // NEAR-MISS SYNTAX ERRORS

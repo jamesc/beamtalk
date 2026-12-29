@@ -825,6 +825,7 @@ fn resolve_types_and_blocks(
     name_resolver.define_known_vars(known_vars, module.span);
     name_resolver.attribute_provisions(&result.class_hierarchy, module);
     name_resolver.resolve_module(module);
+    name_resolver.name_sends_to_self(&result.class_hierarchy);
     result.diagnostics.extend(name_resolver.take_diagnostics());
 
     // Extract the root scope from NameResolver to pass to Analyser.

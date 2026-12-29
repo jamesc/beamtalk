@@ -1043,3 +1043,34 @@ raised(Fun) ->
     catch
         error:Wrapped -> Wrapped
     end.
+
+%% BT-7377: what is shown of a slow actor and of a block with the wrong number of arguments.
+%% The general hint stays in the record only.
+slow_actor_and_block_arity_test_() ->
+    Pid = pid_to_list(self()),
+    Identity = list_to_binary(string:trim(Pid, both, "<>")),
+    Shown = fun beamtalk_error:format/1,
+    [
+        ?_assertEqual(
+            <<"This Account did not answer slow in time (", Identity/binary,
+                "). It may be busy, or waiting for another actor.">>,
+            Shown(beamtalk_error:actor_timeout('Account', slow, self()))
+        ),
+        ?_assertEqual(
+            <<"This actor did not answer slow in time. It may be busy, or waiting for another actor.">>,
+            Shown(beamtalk_error:actor_timeout(slow))
+        ),
+        ?_assertMatch(
+            #beamtalk_error{kind = timeout, class = unknown, hint = {beamtalk_string, _}},
+            beamtalk_error:actor_timeout('Account', slow, self())
+        )
+        | [
+            ?_assertEqual(Text, Shown(beamtalk_error:block_arity(Expected, Actual)))
+         || {Expected, Actual, Text} <- [
+                {0, 1, <<"This block takes no arguments, but got 1.">>},
+                {1, 0, <<"This block takes 1 argument, but got none.">>},
+                {1, 2, <<"This block takes 1 argument, but got 2.">>},
+                {2, 1, <<"This block takes 2 arguments, but got 1.">>}
+            ]
+        ]
+    ].

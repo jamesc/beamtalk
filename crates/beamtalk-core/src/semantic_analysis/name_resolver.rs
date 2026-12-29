@@ -87,12 +87,26 @@ pub struct NameResolver {
     /// BT-4665: names of module-level bindings hidden from method bodies while
     /// methods are resolved; used to tailor the `Undefined variable` hint.
     hidden_module_names: HashSet<String>,
+    /// The class of the method being resolved, and whether it is a class method.
+    method_of: Option<(EcoString, bool)>,
+    /// The undefined names in methods that [`Self::name_sends_to_self`] looks at.
+    undefined_in_methods: Vec<UndefinedInMethod>,
     /// What each variable name resolves to, when [`resolve_variable_names`]
     /// asks for it; `None` in an ordinary diagnostics run.
     occurrences: Option<Vec<NameOccurrence>>,
     /// `(class, selector)` to protocol, for the instance methods that are
     /// flattened provisions; see [`Self::attribute_provisions`].
     provisions: HashMap<(EcoString, EcoString), EcoString>,
+}
+
+/// An undefined name in a method.
+#[derive(Debug)]
+struct UndefinedInMethod {
+    /// The index of its error in [`NameResolver::diagnostics`].
+    diagnostic: usize,
+    name: EcoString,
+    class: EcoString,
+    class_side: bool,
 }
 
 impl NameResolver {
@@ -104,6 +118,8 @@ impl NameResolver {
             diagnostics: Vec::new(),
             builder_class_method_depth: 0,
             hidden_module_names: HashSet::new(),
+            method_of: None,
+            undefined_in_methods: Vec::new(),
             occurrences: None,
             provisions: HashMap::new(),
         }
@@ -205,7 +221,12 @@ impl NameResolver {
         // `resolve_super` relies on.
         for standalone in &module.method_definitions {
             self.scope.push();
+            self.method_of = Some((
+                standalone.class_name.name.clone(),
+                standalone.is_class_method,
+            ));
             self.resolve_method(&standalone.method);
+            self.method_of = None;
             self.scope.pop();
         }
 
@@ -232,6 +253,31 @@ impl NameResolver {
     /// spans lie in the protocol's file.
     pub fn attribute_provisions(&mut self, hierarchy: &ClassHierarchy, module: &Module) {
         self.provisions = super::provided_methods(hierarchy, module);
+    }
+
+    /// Says for an undefined name in a method that `self` answers it, when it does: the
+    /// usual mistake is a forgotten `self` (BT-7377). Call it after
+    /// [`Self::resolve_module`].
+    pub fn name_sends_to_self(&mut self, hierarchy: &ClassHierarchy) {
+        for undefined in std::mem::take(&mut self.undefined_in_methods) {
+            let UndefinedInMethod {
+                diagnostic,
+                name,
+                class,
+                class_side,
+            } = undefined;
+            let answered = if class_side {
+                hierarchy.resolves_class_selector(&class, &name)
+            } else {
+                hierarchy.resolves_selector(&class, &name)
+            };
+            if answered {
+                let diagnostic = &mut self.diagnostics[diagnostic];
+                diagnostic.message =
+                    format!("Nothing is called {name} here. Did you mean self {name}?").into();
+                diagnostic.hint = None;
+            }
+        }
     }
 
     /// Pre-defines known variables (for REPL context).
@@ -263,6 +309,7 @@ impl NameResolver {
         }
 
         // Resolve instance methods
+        self.method_of = Some((class.name.name.clone(), false));
         for method in &class.methods {
             let diagnostics_before = self.diagnostics.len();
             self.resolve_method(method);
@@ -275,9 +322,11 @@ impl NameResolver {
         }
 
         // Resolve class methods
+        self.method_of = Some((class.name.name.clone(), true));
         for method in &class.class_methods {
             self.resolve_method(method);
         }
+        self.method_of = None;
 
         self.scope.pop(); // Exit class scope
     }
@@ -413,6 +462,14 @@ impl NameResolver {
                                 id.name
                             )
                         } else {
+                            if let Some((class, class_side)) = &self.method_of {
+                                self.undefined_in_methods.push(UndefinedInMethod {
+                                    diagnostic: self.diagnostics.len(),
+                                    name: id.name.clone(),
+                                    class: class.clone(),
+                                    class_side: *class_side,
+                                });
+                            }
                             format!(
                                 "Check the spelling of `{}`, or assign it with `:=` before use",
                                 id.name
@@ -943,11 +1000,13 @@ impl NameResolver {
         let Expression::Identifier(id) = expr else {
             return;
         };
-        if let Some(diag) = self.diagnostics[diagnostics_before..]
-            .iter_mut()
-            .find(|d| d.span == id.span && d.message.starts_with("Undefined variable"))
-        {
-            diag.hint = Some(
+        if let Some(at) = (diagnostics_before..self.diagnostics.len()).find(|&at| {
+            let d = &self.diagnostics[at];
+            d.span == id.span && d.message.starts_with("Undefined variable")
+        }) {
+            // This hint is nearer than "self" would be.
+            self.undefined_in_methods.retain(|u| u.diagnostic != at);
+            self.diagnostics[at].hint = Some(
                 format!(
                     "A unary message must stay on the same line as its receiver — \
                      if `{name}` was meant to be sent to the expression on the line \

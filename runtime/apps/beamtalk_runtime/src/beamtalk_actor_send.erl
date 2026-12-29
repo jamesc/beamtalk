@@ -431,7 +431,7 @@ raise_call_exit(Reason, Stack, Selector, Dest, Class, NoProc) ->
             {no_such_process, Name} = NoProc,
             beamtalk_exception_handler:reraise(no_such_process_error_record(Name, Selector));
         timeout ->
-            raise_timeout(Dest, Selector);
+            raise_timeout(Dest, Selector, Class);
         {unreachable, _Why} ->
             raise_node_down(
                 beamtalk_call_failure:unreachable_node(Reason, dest_node(Dest)), Selector
@@ -810,11 +810,11 @@ Raise a structured timeout error as an Erlang exception.
 Used by sync_send/3 when gen_server:call exceeds the timeout (default 5000ms).
 A timeout means the actor didn't respond in time, NOT that it's dead —
 it may be slow, overloaded, or deadlocked, or a reload may have left it suspended,
-which the error then says (`beamtalk_migration_status:timeout_error/2`).
+which the error then says (`beamtalk_migration_status:timeout_error/3`).
 """.
--spec raise_timeout(pid() | {atom(), node()}, atom()) -> no_return().
-raise_timeout(Dest, Selector) ->
-    Error = beamtalk_migration_status:timeout_error(Dest, Selector),
+-spec raise_timeout(pid() | {atom(), node()}, atom(), atom()) -> no_return().
+raise_timeout(Dest, Selector, Class) ->
+    Error = beamtalk_migration_status:timeout_error(Dest, Selector, Class),
     beamtalk_exception_handler:reraise(Error).
 
 -doc """

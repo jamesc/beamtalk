@@ -465,17 +465,12 @@ Any other `badarg` keeps its generic message.
 wrap_raw({badarity, {Fun, Args}}, _Context) when is_function(Fun), is_list(Args) ->
     {arity, Expected} = erlang:fun_info(Fun, arity),
     Actual = length(Args),
-    Message = beamtalk_error:chars_to_binary(
-        io_lib:format(
-            "Wrong number of arguments: block expects ~B but was called with ~B",
-            [Expected, Actual]
-        )
-    ),
-    Hint =
-        <<"Check that your block has the right number of parameters (e.g., [:x | ...] for 1 argument)">>,
-    wrap_classified(arity_mismatch, 'Block', undefined, Message, Hint, #{
-        expected_args => Expected, actual_args => Actual, reason => {badarity, {Fun, Args}}
-    });
+    Error = beamtalk_error:block_arity(Expected, Actual),
+    wrap(
+        beamtalk_error:with_details(Error, #{
+            expected_args => Expected, actual_args => Actual, reason => {badarity, {Fun, Args}}
+        })
+    );
 %%% --- Bucket A: user-input errors ----------------------------------------
 wrap_raw(badarith, Context) ->
     {Sel, Cls} = breadcrumb(Context),

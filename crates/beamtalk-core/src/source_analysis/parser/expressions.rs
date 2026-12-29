@@ -1467,6 +1467,11 @@ impl Parser {
                 Expression::Error { message, span }
             }
 
+            // The header of a method outside a class is no message.
+            TokenKind::Keyword(_) if self.in_method_body || !self.is_at_method_definition() => {
+                self.parse_message_without_receiver()
+            }
+
             // Unexpected token - consume it to avoid getting stuck, unless it
             // is the `]` of an open block, which its loop stops at (BT-7098).
             _ => {
@@ -1486,6 +1491,74 @@ impl Parser {
                 Expression::Error { message, span }
             }
         }
+    }
+
+    /// A keyword message where an expression starts: `deposit: 3` for
+    /// `self deposit: 3` (BT-7377). Takes the whole message, so it is one mistake.
+    fn parse_message_without_receiver(&mut self) -> Expression {
+        /// A longer message is suggested by its name alone.
+        const SHOWN_CHARS: usize = 40;
+
+        let start = self.current;
+        let first = self.current_token().span();
+        let at = self.diagnostics.len();
+        // The code from here to the end of each token, as `advance` takes the tokens away.
+        let mut code = String::new();
+        let mut code_to = Vec::new();
+        let mut last_end = first.start();
+        for token in &self.tokens[start..] {
+            let again = !code_to.is_empty();
+            if matches!(token.kind(), TokenKind::Eof) || (again && token.has_leading_newline()) {
+                break;
+            }
+            if token.span().start() > last_end {
+                code.push(' ');
+            }
+            last_end = token.span().end();
+            code.push_str(&token.kind().to_string());
+            if code.chars().count() > SHOWN_CHARS {
+                break;
+            }
+            code_to.push(code.len());
+        }
+        let mut selector = EcoString::new();
+        while let TokenKind::Keyword(keyword) = self.current_kind() {
+            if self.current != start && self.current_token().has_leading_newline() {
+                break;
+            }
+            selector.push_str(keyword);
+            self.advance();
+            // Without its argument there is nothing more to take.
+            if self.current_token().has_leading_newline()
+                || matches!(
+                    self.current_kind(),
+                    TokenKind::Eof
+                        | TokenKind::Keyword(_)
+                        | TokenKind::Period
+                        | TokenKind::Semicolon
+                        | TokenKind::RightParen
+                        | TokenKind::RightBracket
+                        | TokenKind::RightBrace
+                )
+            {
+                break;
+            }
+            self.parse_binary_message();
+        }
+        let span = first.merge(self.tokens[self.current - 1].span());
+
+        let advice = if self.in_method_body {
+            let sent = code_to
+                .get(self.current - start - 1)
+                .map_or(selector.as_str(), |&end| &code[..end]);
+            format!("Did you mean self {sent}?")
+        } else {
+            "Put the object in front of it.".to_string()
+        };
+        let message: EcoString = format!("{selector} has no receiver. {advice}").into();
+        self.diagnostics
+            .insert(at, Diagnostic::error(message.clone(), first));
+        Expression::Error { message, span }
     }
 
     /// Parses a literal value.

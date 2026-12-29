@@ -890,8 +890,8 @@ impl CoreErlangGenerator {
     /// arity, in the REPL or a method (`block_literal_of_other_arity`):
     /// its arguments are evaluated
     /// and applied to a stand-in `fun` of the block's own arity, so the send
-    /// raises the same structured `badarity` error (`Wrong number of
-    /// arguments: block expects N but was called with M`) as any other block
+    /// raises the same structured `badarity` error (`This block takes
+    /// N arguments, but got M.`) as any other block
     /// called with the wrong number of arguments. The block itself is never
     /// compiled: its body cannot run.
     ///

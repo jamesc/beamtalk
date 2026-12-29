@@ -361,7 +361,7 @@ decode_error_badarity_test() ->
     ),
     ?assertMatch({fail, testBadArity, Msg, _} when is_binary(Msg), Result),
     {fail, _, Msg, _} = Result,
-    ?assertNotEqual(nomatch, binary:match(Msg, <<"Wrong number of arguments: block expects">>)).
+    ?assertNotEqual(nomatch, binary:match(Msg, <<"This block takes ">>)).
 
 decode_error_badfun_test() ->
     Result = beamtalk_test_case:run_test_method(

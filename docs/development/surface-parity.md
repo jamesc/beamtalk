@@ -1366,8 +1366,8 @@ reports the same message at the same span. No operation is surface-specific.
   inlined over the bindings map or a method's locals or state, at the REPL
   input root as in a REPL arm, and in value-type and actor methods
   (`block_literal_arity_matches`, the one rule core and codegen read). It
-  raises the run-time `arity_mismatch` error any block raises (`Wrong number
-  of arguments: block expects N but was called with M`) and its body never
+  raises the run-time `arity_mismatch` error any block raises (`This block takes
+  N arguments, but got M.`) and its body never
   runs. REPL-visible, wrong to right only: at the input root such a send used
   to answer silently (the extra argument ignored, or the missing parameter
   read from the workspace binding of the same name) and keep its write; it

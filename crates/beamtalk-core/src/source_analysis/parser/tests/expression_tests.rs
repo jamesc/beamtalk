@@ -2417,3 +2417,39 @@ fn equality_operator_set_matches_precedence_ten_bucket() {
     assert!(binary_binding_power("~=").is_none());
     assert!(!is_equality_operator("~="));
 }
+
+/// BT-7377: a keyword message without a receiver is one mistake, said once.
+#[test]
+fn a_keyword_message_without_a_receiver_says_so() {
+    let said = |source: &str| -> Vec<String> {
+        let (_, diagnostics) = parse(lex_with_eof(source));
+        diagnostics.iter().map(|d| d.message.to_string()).collect()
+    };
+    let in_method = |body: &str| said(&format!("Object subclass: Foo\n  bar =>\n    {body}\n"));
+    assert_eq!(
+        said("deposit: 3"),
+        ["deposit: has no receiver. Put the object in front of it."]
+    );
+    assert_eq!(
+        in_method("deposit: 3"),
+        ["deposit: has no receiver. Did you mean self deposit: 3?"]
+    );
+    assert_eq!(
+        in_method("x := at: #a put: (1 + 2)"),
+        ["at:put: has no receiver. Did you mean self at: #a put: (1 + 2)?"]
+    );
+    // Without its argument, and one too long to show.
+    assert_eq!(
+        in_method("[deposit:]"),
+        ["deposit: has no receiver. Did you mean self deposit:?"]
+    );
+    assert_eq!(
+        in_method("say: \"a text that is much longer than what fits here\""),
+        ["say: has no receiver. Did you mean self say:?"]
+    );
+    // The header of a method outside a class.
+    assert!(said("deposit: x => x")[0].starts_with("Unexpected token"));
+    // What follows it is read as usual.
+    assert_eq!(in_method("deposit: 3.\n    1 + 2").len(), 1);
+    assert_eq!(in_method("deposit: 3\n\n  baz => 1").len(), 1);
+}

@@ -76,10 +76,10 @@ true and: [:p | x := 24. true]
 
 // Nor when the variable it assigns is its own.
 true ifTrue: [:p | fresh := 24. fresh]
-// => ERROR: wrong number of arguments
+// => ERROR: This block takes 1 argument, but got none.
 
 nil ifNil: [:p | fresh := 24. fresh]
-// => ERROR: Wrong number of arguments
+// => ERROR: This block takes 1 argument, but got none.
 
 [:p | x := 24] ensure: [nil]
 // => ERROR: ensure: expects its receiver to be a block with 0 parameters, but got 1

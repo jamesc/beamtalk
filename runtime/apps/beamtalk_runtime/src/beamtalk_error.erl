@@ -49,6 +49,9 @@ See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
     timeout/3,
     timeout/4,
     actor_timeout/1,
+    actor_timeout/3,
+    slow_actor/4,
+    block_arity/2,
     actor_dead/2,
     actor_dead/3,
     stale_handle/3,
@@ -79,6 +82,17 @@ See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
 -define(DNU_HINT, <<"Check spelling or use 'respondsTo:' to verify method exists">>).
 %% The hint of `actor_dead/2`.
 -define(ACTOR_DEAD_HINT, <<"Use 'isAlive' to check, or use monitors for lifecycle events">>).
+
+%% The hint of `actor_timeout/3`.
+-define(ACTOR_TIMEOUT_HINT, <<
+    "Actor did not respond within the timeout period. "
+    "The actor may be slow, overloaded, or deadlocked"
+>>).
+%% The hint of `block_arity/2`.
+-define(BLOCK_ARITY_HINT, <<
+    "Check that your block has the right number of parameters "
+    "(e.g., [:x | ...] for 1 argument)"
+>>).
 
 %% Type definition for the internal error record.
 -type error() :: #beamtalk_error{}.
@@ -419,6 +433,8 @@ without_general_hint(Hint) ->
     case render_text(Hint) of
         ?DNU_HINT -> undefined;
         ?ACTOR_DEAD_HINT -> undefined;
+        ?ACTOR_TIMEOUT_HINT -> undefined;
+        ?BLOCK_ARITY_HINT -> undefined;
         _ -> Hint
     end.
 
@@ -1274,16 +1290,55 @@ timeout(Class, Selector, Hint) ->
 timeout(Class, Selector, Hint, Details) ->
     as_unanswered(with_details(new(timeout, Class, Selector, Hint), Details)).
 
--doc "The `timeout` error for an actor that did not answer a send in time.".
+-doc "`actor_timeout/3` when nothing is known of the actor.".
 -spec actor_timeout(atom()) -> #beamtalk_error{}.
 actor_timeout(Selector) ->
-    timeout(
-        unknown,
-        Selector,
-        <<
-            "Actor did not respond within the timeout period. "
-            "The actor may be slow, overloaded, or deadlocked"
-        >>
+    actor_timeout(unknown, Selector, undefined).
+
+-doc """
+The `timeout` error for an actor that did not answer the send of `Selector` in time:
+`This Account did not answer slow in time (0.1668.0). It may be busy, or waiting for another
+actor.` `Class` and `Receiver` are as in `actor_dead/3`; `Receiver` may be `undefined`.
+""".
+-spec actor_timeout(atom(), atom(), pid() | {atom(), node()} | undefined) -> #beamtalk_error{}.
+actor_timeout(Class, Selector, Receiver) ->
+    %% The record says `unknown`, as before: a program may compare it.
+    Error = timeout(unknown, Selector, ?ACTOR_TIMEOUT_HINT),
+    slow_actor(Error, Class, Receiver, <<" It may be busy, or waiting for another actor.">>).
+
+-doc "`Error`, a `timeout`, with the message that names the slow actor, and `More` after it.".
+-spec slow_actor(
+    #beamtalk_error{}, atom(), pid() | {atom(), node()} | undefined, binary()
+) -> #beamtalk_error{}.
+slow_actor(#beamtalk_error{selector = Selector} = Error, Class, Receiver, More) ->
+    Which =
+        case Receiver of
+            undefined -> "";
+            _ -> [" (", actor_identity(Receiver), ")"]
+        end,
+    Message = [
+        [actor_words(Class), " did not answer ", atom_to_binary(Selector), " in time"],
+        [Which, ".", More]
+    ],
+    with_message(Error, chars_to_binary(Message)).
+
+-doc "The `arity_mismatch` error for a block of `Expected` parameters that got `Actual` arguments.".
+-spec block_arity(non_neg_integer(), non_neg_integer()) -> #beamtalk_error{}.
+block_arity(Expected, Actual) ->
+    Takes =
+        case Expected of
+            0 -> <<"no arguments">>;
+            1 -> <<"1 argument">>;
+            _ -> [integer_to_binary(Expected), <<" arguments">>]
+        end,
+    Got =
+        case Actual of
+            0 -> <<"none">>;
+            _ -> integer_to_binary(Actual)
+        end,
+    with_message(
+        new(arity_mismatch, 'Block', undefined, ?BLOCK_ARITY_HINT),
+        iolist_to_binary([<<"This block takes ">>, Takes, <<", but got ">>, Got, <<".">>])
     ).
 
 -doc "An `actor_dead` error with the shared lifecycle hint.".
@@ -1298,14 +1353,16 @@ is the class of the actor, `unknown` when the caller can't tell.
 """.
 -spec actor_dead(atom(), atom(), pid() | {atom(), node()}) -> #beamtalk_error{}.
 actor_dead(Class, Selector, Receiver) ->
-    Identity =
-        case Receiver of
-            {Name, Node} -> beamtalk_primitive:identity_inner({registered, Name, Node});
-            Pid -> beamtalk_primitive:identity_inner(Pid)
-        end,
     %% The record says `unknown`, as before: a program may compare it.
-    Message = chars_to_binary([actor_words(Class), " has ended (", Identity, ")."]),
+    Message = chars_to_binary([
+        actor_words(Class), " has ended (", actor_identity(Receiver), ")."
+    ]),
     with_message(actor_dead(unknown, Selector), Message).
+
+%% What the print string of the actor has in its parentheses.
+-spec actor_identity(pid() | {atom(), node()}) -> iodata().
+actor_identity({Name, Node}) -> beamtalk_primitive:identity_inner({registered, Name, Node});
+actor_identity(Pid) -> beamtalk_primitive:identity_inner(Pid).
 
 -doc "A `stale_handle` error; `Hint` names what the handle pointed at.".
 -spec stale_handle(atom(), atom(), binary()) -> #beamtalk_error{}.
