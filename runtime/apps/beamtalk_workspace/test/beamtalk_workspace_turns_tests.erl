@@ -36,6 +36,7 @@ turns_test_() ->
                 {"nor one of a connection that may save", fun with_save/1},
                 {"the question is still there after a restart of the log", fun after_a_restart/1},
                 {"one question is undone and nothing else", fun undo_one_question/1},
+                {"a class defined by evaluating is told by question", fun defined_by_evaluating/1},
                 {"an entry of before has no question", fun an_older_entry/1}
             ]
         ]
@@ -110,6 +111,11 @@ entries(Shell) ->
 open_turns(#{shell := Shell}) ->
     {value, #{<<"open_turns">> := Open}} = request([read], Shell, <<"changes">>, #{}),
     Open.
+
+%% The classes that were defined for each question without an entry.
+defined(#{shell := Shell}) ->
+    {value, #{<<"defined_classes">> := Defined}} = request([read], Shell, <<"changes">>, #{}),
+    Defined.
 
 %%% Tests
 
@@ -210,6 +216,22 @@ two_keys(Ctx) ->
     ?assertEqual([<<"q2">>], open_turns(Ctx)),
     send(?OTHER_KEY, Ctx, <<"save-method">>, edit(<<"m3">>, <<"30">>)),
     ?assertEqual([<<"q1">>, <<"q2">>, <<"q2">>], turns(Ctx)).
+
+%% Only the first definition is no entry. One that has gone since is told no more.
+defined_by_evaluating(Ctx) ->
+    Define = code(<<"Object subclass: HoldEvaluated\n  v => 1">>),
+    send(?KEY, Ctx, <<"eval">>, code(<<"Object subclass: HoldBefore\n  v => 1">>)),
+    ?assertEqual(#{}, defined(Ctx)),
+    open(?KEY, <<"q1">>),
+    send(?KEY, Ctx, <<"eval">>, Define),
+    ?assertEqual([], turns(Ctx)),
+    ?assertEqual(#{<<"q1">> => [<<"HoldEvaluated">>]}, defined(Ctx)),
+    open(?KEY, <<"q2">>),
+    send(?KEY, Ctx, <<"eval">>, code(<<"Object subclass: HoldEvaluated\n  v => 2">>)),
+    ?assertEqual([<<"q2">>], turns(Ctx)),
+    ?assertEqual(#{<<"q1">> => [<<"HoldEvaluated">>]}, defined(Ctx)),
+    send(?KEY, Ctx, <<"remove-class">>, #{class => <<"HoldEvaluated">>}),
+    ?assertEqual(#{}, defined(Ctx)).
 
 older_call(Ctx) ->
     Began = os:system_time(millisecond) - 1,

@@ -36,6 +36,7 @@ defmodule BtAttach.Agent.Kept do
     text: [:text],
     error: [:text],
     note: [:text],
+    changed: [:turn],
     step: [:tool, :label, :what, :use, :result]
   }
   @states %{"ok" => :ok, "failed" => :failed, "refused" => :refused}
@@ -120,7 +121,7 @@ defmodule BtAttach.Agent.Kept do
          {:ok, rest} <- Jason.encode(entries),
          :ok <- private(dir),
          :ok <- AtomicFile.write(file(dir, head.id), [first, "\n", rest], mode: 0o600) do
-      dir |> list() |> Enum.drop(@max_kept) |> Enum.each(&File.rm(file(dir, &1.id)))
+      dir |> list() |> Enum.drop(@max_kept) |> Enum.each(&delete(dir, &1.id))
     else
       # A reason that is no atom has the text in it, which has no place in the log.
       {:error, reason} ->
@@ -148,14 +149,103 @@ defmodule BtAttach.Agent.Kept do
          {:ok, text} <- File.read(file),
          [_, rest] <- String.split(text, "\n", parts: 2),
          {:ok, entries} when is_list(entries) <- Jason.decode(rest) do
-      {:ok, head, Enum.flat_map(entries, &entry/1)}
+      {:ok, head, entries |> Enum.flat_map(&entry/1) |> with_ends()}
     else
       _ -> :error
     end
   end
 
+  # The IDE ended in the middle of these, or they are still being answered.
+  defp with_ends(entries) do
+    ended = for %{kind: :changed, turn: turn} <- entries, into: MapSet.new(), do: turn
+
+    entries
+    |> Enum.chunk_while(
+      [],
+      fn
+        %{kind: :question} = entry, [] -> {:cont, [entry]}
+        %{kind: :question} = entry, before -> {:cont, Enum.reverse(before), [entry]}
+        entry, before -> {:cont, [entry | before]}
+      end,
+      &{:cont, Enum.reverse(&1), []}
+    )
+    |> then(&Enum.zip(&1, Enum.drop(&1, 1) ++ [[]]))
+    |> Enum.flat_map(fn
+      {[%{kind: :question, turn: turn, began: began} | _] = said, next} ->
+        # What was made after the next question began is not made for this one.
+        until = with [%{began: until} | _] <- next, do: until, else: (_ -> nil)
+        changed = %{kind: :changed, turn: turn, began: began, ended: until}
+        if turn in ended, do: said, else: said ++ [changed]
+
+      {said, _next} ->
+        said
+    end)
+  end
+
+  @doc """
+  The questions with these ids (`turn`), of any kept conversation: the text, and the id of the
+  conversation.
+  """
+  @spec questions(Path.t() | nil, [String.t()]) :: %{
+          String.t() => %{id: String.t(), text: String.t()}
+        }
+  def questions(nil, _turns), do: %{}
+  def questions(_dir, []), do: %{}
+
+  def questions(dir, turns) do
+    for file <- dir |> Path.join("*.json") |> Path.wildcard(),
+        {:ok, text} <- [File.read(file)],
+        Enum.any?(turns, &String.contains?(text, &1)),
+        id = Path.basename(file, ".json"),
+        {:ok, _head, entries} <- [load(dir, id)],
+        %{kind: :question, turn: turn, text: asked} <- entries,
+        turn in turns,
+        into: %{},
+        do: {turn, %{id: id, text: asked}}
+  end
+
+  @doc """
+  Leave a note for a conversation that isn't open here. Whoever goes on with it gets it
+  (`take_notes/2`): the file itself belongs to the front that has it open.
+  """
+  @spec leave_note(Path.t(), String.t(), map()) :: :ok | {:error, term()}
+  def leave_note(dir, id, note) do
+    file = notes(dir, id)
+
+    with {:ok, line} <- Jason.encode(note),
+         :ok <- File.write(file, [line, "\n"], [:append]),
+         do: File.chmod(file, 0o600)
+  end
+
+  @doc "The notes that were left for it, which are then gone."
+  @spec take_notes(Path.t() | nil, String.t() | nil) :: [map()]
+  def take_notes(dir, id) when dir == nil or id == nil, do: []
+
+  def take_notes(dir, id) do
+    file = notes(dir, id)
+
+    # Moved first: only one front gets them, and none that comes in between is lost.
+    taken = file <> "." <> new_id()
+
+    with :ok <- File.rename(file, taken),
+         {:ok, text} <- File.read(taken) do
+      File.rm(taken)
+
+      for line <- String.split(text, "\n", trim: true),
+          {:ok, given} <- [Jason.decode(line)],
+          note <- entry(given),
+          do: note
+    else
+      _ -> []
+    end
+  end
+
+  defp notes(dir, id), do: Path.join(dir, id <> ".notes")
+
   @spec delete(Path.t() | nil, String.t()) :: :ok | {:error, File.posix()}
   def delete(dir, id) do
+    if dir != nil and id?(id), do: File.rm(notes(dir, id))
+
     case (dir != nil and id?(id)) && File.rm(file(dir, id)) do
       {:error, reason} when reason != :enoent -> {:error, reason}
       _ -> :ok
@@ -256,7 +346,22 @@ defmodule BtAttach.Agent.Kept do
       entry = Map.new([{:kind, kind} | Enum.map(fields, &{&1, given[to_string(&1)]})])
       # Not the pictures themselves: they are kept in no file of the front.
       entry = if kind == :question, do: question(entry, given), else: entry
-      [if(kind == :step, do: step(entry, given), else: entry)]
+
+      [
+        case kind do
+          :step ->
+            step(entry, given)
+
+          :note ->
+            with_text(entry, given, :tell)
+
+          :changed ->
+            Map.merge(entry, %{began: number(given["began"]), ended: number(given["ended"])})
+
+          _ ->
+            entry
+        end
+      ]
     else
       _ -> []
     end
@@ -277,7 +382,8 @@ defmodule BtAttach.Agent.Kept do
   end
 
   defp question(entry, given) do
-    entry = Map.put(entry, :pictures, count(given))
+    entry = entry |> Map.put(:pictures, count(given)) |> with_text(given, :turn)
+    entry = if entry[:turn], do: Map.put(entry, :began, number(given["began"])), else: entry
 
     case given do
       %{"guide" => name, "guide_gone" => true} when is_binary(name) ->
@@ -290,6 +396,13 @@ defmodule BtAttach.Agent.Kept do
         entry
     end
   end
+
+  defp with_text(entry, given, name) do
+    text = given[to_string(name)]
+    if is_binary(text), do: Map.put(entry, name, text), else: entry
+  end
+
+  defp number(value), do: if(is_integer(value), do: value)
 
   defp count(%{"pictures" => count}) when is_integer(count) and count > 0, do: count
   defp count(_given), do: 0

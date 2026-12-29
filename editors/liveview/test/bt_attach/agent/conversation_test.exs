@@ -63,11 +63,17 @@ defmodule BtAttach.Agent.ConversationTest do
   # The snapshots until `done?` accepts one.
   defp until(done?) do
     receive do
-      {:agent, snapshot} -> if done?.(snapshot), do: snapshot, else: until(done?)
+      {:agent, snapshot} ->
+        snapshot = without_ends(snapshot)
+        if done?.(snapshot), do: snapshot, else: until(done?)
     after
       40_000 -> flunk("the agent did not get there")
     end
   end
+
+  # Without the end of each question, which has a test of its own.
+  defp without_ends(snapshot),
+    do: %{snapshot | entries: Enum.reject(snapshot.entries, &(&1.kind == :changed))}
 
   defp answer(server, prompt) do
     assert :ok = Conversation.ask(server, prompt)
@@ -114,7 +120,7 @@ defmodule BtAttach.Agent.ConversationTest do
     assert length(entries) == 4
     assert started(dir)["pid"] == pid
 
-    assert Conversation.snapshot(server).entries == entries
+    assert without_ends(Conversation.snapshot(server)).entries == entries
     assert Conversation.ask(server, "  ") == {:error, :empty}
   end
 
@@ -555,6 +561,146 @@ defmodule BtAttach.Agent.ConversationTest do
     assert %{entries: entries} = answer(server, "mcp flush {}")
     assert %{state: :failed, result: result} = Enum.find(entries, &(&1[:label] == "flush"))
     assert result =~ "needs save access"
+  end
+
+  describe "what was changed for a question (BT-7372)" do
+    setup %{server: server} do
+      :ok = Conversation.set_mode(server, :auto)
+      class = "AgentTurn#{System.unique_integer([:positive])}"
+      session = Workspace.start_session("agent-test-#{System.unique_integer([:positive])}")
+      made = "Object subclass: #{class}\n  class one => 1\n  class two => 2"
+      {:ok, _, _, _} = Workspace.eval(session, made)
+
+      on_exit(fn ->
+        Workspace.eval(session, "#{class} removeFromSystem")
+        Workspace.close_session(session)
+      end)
+
+      {:ok, class: class, session: session}
+    end
+
+    defp edit(class, name, value),
+      do: ~s(#{class} class compile: ##{name} source: "#{name} => #{value}")
+
+    defp try_out(class, name, value),
+      do: ~s(#{class} class tryCompile: ##{name} source: "#{name} => #{value}")
+
+    defp evaluates(code), do: "mcp evaluate " <> Jason.encode!(%{code: code})
+
+    defp turn(server) do
+      server
+      |> Conversation.snapshot()
+      |> Map.fetch!(:entries)
+      |> Enum.filter(&(&1.kind == :question))
+      |> List.last()
+      |> Map.fetch!(:turn)
+    end
+
+    defp turns do
+      {:ok, _rows, _cut, turns} = Workspace.changes_and_turns()
+      turns
+    end
+
+    defp names(turn), do: turns().of |> Map.get(turn, []) |> Enum.map(& &1.name) |> Enum.sort()
+
+    test "one question is undone, and nothing of the others or of the person", context do
+      %{server: server, class: class, session: session} = context
+      answer(server, evaluates(edit(class, "one", 10)))
+      first = turn(server)
+      # The same program goes on with the next question.
+      answer(server, evaluates(edit(class, "two", 20)))
+      second = turn(server)
+      {:ok, _, _, _} = Workspace.eval(session, edit(class, "three", 30))
+
+      assert names(first) == ["#{class} class » one"]
+      assert names(second) == ["#{class} class » two"]
+      assert turns().open == []
+
+      {:ok, seqs} = BtAttach.Agent.Turns.undoing(turns(), first)
+      assert {:ok, 1, []} = Workspace.revert_entries(seqs)
+      values = "\#(#{class} one, #{class} two, #{class} three)"
+      assert {:ok, [1, 20, 30], _, _} = Workspace.eval(session, values)
+      assert [%{state: :undone}] = turns().of[first]
+    end
+
+    # `Turns` says before the click what the workspace leaves then, by the same rules.
+    test "what stays is known before", %{server: server, class: class, session: session} do
+      alias BtAttach.Agent.Turns
+      mine = &({:ok, _, _, _} = Workspace.eval(session, &1))
+      agents = &answer(server, evaluates(&1))
+      one = edit(class, "one", 10)
+      two = edit(class, "two", 20)
+      both = one <> ". " <> two
+      whole = "Object subclass: #{class}\n  class one => 100\n  class two => 200"
+
+      cases = [
+        {"nothing since", both, fn -> :ok end, []},
+        {"the person's edit", both, fn -> mine.(edit(class, "one", 11)) end, [:person]},
+        {"another question", both, fn -> agents.(edit(class, "two", 21)) end, [:agent]},
+        {"another method", one, fn -> mine.(edit(class, "two", 21)) end, []},
+        {"a try", both, fn -> mine.(try_out(class, "one", 11)) end, [:try]},
+        {"a whole class", whole, fn -> mine.(edit(class, "three", 3)) end, [:person]}
+      ]
+
+      for {name, changes, since, stays} <- cases do
+        agents.(changes)
+        turn = turn(server)
+        since.()
+        targets = turns().of[turn]
+        assert targets |> Enum.map(& &1.since) |> Enum.reject(&is_nil/1) == stays, name
+
+        {:ok, seqs} = Turns.undoing(turns(), turn)
+        {:ok, _count, left} = Workspace.revert_entries(seqs)
+        predicted = for %{since: since} = t when since != nil <- targets, do: t.selector
+        assert left |> Enum.map(& &1.selector) |> Enum.uniq() == predicted, name
+        by = %{person: "human", agent: "agent", try: nil}
+        assert left |> Enum.map(& &1[:edited_by]) |> Enum.uniq() == Enum.map(stays, &by[&1]), name
+
+        # The next case starts from the class as it was.
+        Workspace.eval(
+          session,
+          "Workspace changes revertAll: (Workspace changes select: [:e | e className =:= ##{class}])"
+        )
+      end
+    end
+
+    test "a class that is defined by evaluating is told, but only for its question",
+         %{server: server, class: class, session: session} do
+      new = class <> "New"
+      on_exit(fn -> Workspace.eval(session, "#{new} removeFromSystem") end)
+      answer(server, evaluates("Object subclass: #{new}\n  class one => 1"))
+      turn = turn(server)
+      assert names(turn) == []
+      assert turns().defined[turn] == [new]
+      answer(server, evaluates(edit(class, "one", 10)))
+      refute is_map_key(turns().defined, turn(server))
+    end
+
+    test "a change that comes after the answer, from a process it started, is its, too",
+         %{server: server, class: class} do
+      later = "Timer after: 700 do: [#{edit(class, "one", 11)}]"
+      answer(server, evaluates(later))
+      turn = turn(server)
+      answer(server, "something else")
+      wait_until(fn -> names(turn) == ["#{class} class » one"] end)
+      assert names(turn(server)) == []
+    end
+
+    test "what was changed before a stop is its, and the question is open no longer",
+         %{server: server, class: class} do
+      code = "#{edit(class, "one", 12)}. Timer sleep: 60000"
+      :ok = Conversation.ask(server, evaluates(code))
+      until(&(&1.status == :running))
+      turn = turn(server)
+      wait_until(fn -> names(turn) != [] end, 400)
+      assert turn in turns().open
+      assert {:error, :working} = BtAttach.Agent.Turns.undoing(turns(), turn)
+
+      :ok = Conversation.stop(server)
+      until(&(&1.status == :idle))
+      wait_until(fn -> turn not in turns().open end)
+      assert names(turn) == ["#{class} class » one"]
+    end
   end
 
   describe "in Ask" do

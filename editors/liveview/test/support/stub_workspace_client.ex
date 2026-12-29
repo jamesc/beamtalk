@@ -589,6 +589,21 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     {:ok, rows, get(:changes_truncated) == true}
   end
 
+  @doc "`change_history/0` with what `set_turns/1` was given (BT-7372)."
+  def changes_and_turns do
+    with {:ok, rows, cut} <- change_history() do
+      undone? = Enum.any?(calls(), &match?({:revert_entries, _}, &1))
+      {turns, later} = get(:turns) || {BtAttach.Agent.Turns.none(), nil}
+      {:ok, rows, cut, if(undone? and later != nil, do: later, else: turns)}
+    end
+  end
+
+  @doc """
+  Test helper: what was changed for each question to an agent, and what that is once
+  `revert_entries/1` was called.
+  """
+  def set_turns(turns, later \\ nil), do: put(:turns, {turns, later})
+
   @doc "Test helper: make `change_history/0` report the workspace cut the list (BT-5791)."
   def set_changes_truncated(truncated) when is_boolean(truncated),
     do: put(:changes_truncated, truncated)

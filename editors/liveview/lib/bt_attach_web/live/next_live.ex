@@ -25,6 +25,7 @@ defmodule BtAttachWeb.NextLive do
   import BtAttachWeb.Live.Next.Components
   import BtAttachWeb.Live.ShellComponents, only: [logout: 1]
 
+  alias BtAttach.Agent.Turns
   alias BtAttach.Facade
   alias BtAttach.Workspace
   alias BtAttachWeb.Live.FacadeError
@@ -649,6 +650,10 @@ defmodule BtAttachWeb.NextLive do
   end
 
   def handle_event("undo", %{"key" => key}, socket), do: {:noreply, Changes.undo(socket, key)}
+
+  def handle_event("undo_turn", %{"turn" => turn}, socket) when is_binary(turn),
+    do: {:noreply, Changes.undo_shown(socket, turn)}
+
   def handle_event("undo_agent", _params, socket), do: {:noreply, Changes.undo_agent(socket)}
 
   def handle_event("show_file", %{"path" => path}, socket) when is_binary(path),

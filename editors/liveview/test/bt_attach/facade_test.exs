@@ -17,6 +17,7 @@ defmodule BtAttach.FacadeTest do
     def inspect_value(term), do: record({:inspect, term}) && {:ok, %{a: 1}}
     def list_bindings(pid), do: record({:bindings, pid}) && [{"x", 1}]
     def change_history, do: record({:changes}) && {:ok, [], false}
+    def changes_and_turns, do: record({:changes_and_turns}) && {:ok, [], false, %{}}
 
     # BT-5199: the wire `kill`, `actors` and `sessions` operations.
     def kill_actor(term), do: record({:kill, term}) && :ok

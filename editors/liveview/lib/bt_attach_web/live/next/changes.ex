@@ -10,8 +10,11 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
   import Phoenix.Component, only: [assign: 2, assign: 3, update: 3]
 
+  alias BtAttach.Agent.Conversation
+  alias BtAttach.Agent.Turns
   alias BtAttach.Facade
   alias BtAttach.Workspace
+  alias BtAttachWeb.Live.Next.About
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Files
   alias BtAttachWeb.Live.Next.Paths
@@ -35,6 +38,10 @@ defmodule BtAttachWeb.Live.Next.Changes do
     %{
       changes: [],
       changes_cut: false,
+      # What was changed for each question to an agent (`BtAttach.Agent.Turns`), and the
+      # texts of those questions that are known.
+      turns: Turns.none(),
+      asked: %{},
       changes_error: nil,
       # Callers that a change left behind, as `findings/1`.
       findings: [],
@@ -57,16 +64,82 @@ defmodule BtAttachWeb.Live.Next.Changes do
   # ── What is not on disk ─────────────────────────────────────────────────────
 
   def load(socket) do
-    case Facade.dispatch(:changes, %{}, RequestContext.build(socket)) do
-      {:ok, rows, cut} when is_list(rows) ->
-        assign(socket,
+    case Facade.dispatch(:changes, %{turns: true}, RequestContext.build(socket)) do
+      {:ok, rows, cut, turns} when is_list(rows) ->
+        socket
+        |> assign(
+          turns: turns,
           changes: rows |> Enum.map(&change/1) |> with_applied(),
           changes_cut: cut == true,
           changes_error: nil
         )
+        |> name_questions()
 
       other ->
         assign(socket, changes_error: Code.error_text(other))
+    end
+  end
+
+  # Only for whom the agent works, as a question is nobody else's business.
+  defp name_questions(%{assigns: %{agent: %{}, view: :changes} = assigns} = socket) do
+    turns = Enum.flat_map(assigns.changes, & &1.turns) ++ List.wrap(assigns.params["turn"])
+    new = Enum.uniq(turns) -- Map.keys(assigns.asked)
+    if new == [], do: socket, else: update(socket, :asked, &Map.merge(&1, questions(new)))
+  end
+
+  defp name_questions(socket), do: socket
+
+  defp questions(turns) do
+    for {turn, text} <- Conversation.questions(turns), into: %{}, do: {turn, in_short(text)}
+  catch
+    # The conversation restarts on its own.
+    :exit, _ -> %{}
+  end
+
+  # What the person wrote, on one line.
+  defp in_short(text) do
+    {_quoted, text} = About.quoted(text, 1)
+    text = text |> String.split() |> Enum.join(" ")
+
+    cond do
+      text == "" -> "a picture"
+      String.length(text) > 80 -> String.slice(text, 0, 80) <> "…"
+      true -> text
+    end
+  end
+
+  @doc "The changes to show: all, or those that were made for one question."
+  def shown(changes, nil), do: changes
+  def shown(changes, turn), do: Enum.filter(changes, &(turn in &1.turns))
+
+  @doc "Which question the changes are shown of, or nil."
+  def of_turn(%{"turn" => turn}) when is_binary(turn), do: turn
+  def of_turn(_params), do: nil
+
+  @doc "What `Turns` says in part of a line, as a line of its own."
+  def sentence(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest <> "."
+
+  @doc "What was changed for the question the page shows (`of_turn/1`)."
+  def targets(turns, turn), do: Map.get(turns.of, turn, [])
+
+  @doc "The same in words, with what undoing would leave."
+  def said_of(turns, turn) do
+    targets = targets(turns, turn)
+
+    [
+      Turns.said(targets) || "nothing in the list",
+      Turns.stays(targets),
+      turns |> Turns.defined(turn) |> Turns.defines(targets)
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join("; ")
+  end
+
+  @doc "A question in words. One of another IDE, or of a conversation that is deleted, has none."
+  def question(asked, turn) do
+    case asked do
+      %{^turn => text} -> "“#{text}”"
+      _ -> "a question in another conversation"
     end
   end
 
@@ -167,6 +240,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
       side: Map.get(row, :side),
       savable: row.flushable,
       agent_seqs: Map.get(row, :agent_seqs, []),
+      # The questions to an agent that it was made for.
+      turns: Map.get(row, :turns, []),
       # Set when a later try of the method runs in place of this change.
       hidden_with: hidden_with,
       holds_autoflush: Map.get(row, :holds_autoflush, false)
@@ -410,6 +485,67 @@ defmodule BtAttachWeb.Live.Next.Changes do
     case agent_seqs(changes, cut) do
       [] -> socket
       seqs -> undo_entries(socket, seqs, "The agent's changes are undone.")
+    end
+  end
+
+  @doc """
+  Take back what was changed for one question to an agent and nobody saved. Its conversation
+  shows what became of it, and the agent is told with the next question. Returns the reason,
+  or nil, and the page.
+  """
+  def undo_turn(socket, turn) do
+    ctx = RequestContext.build(socket)
+
+    # Read again, as the page may show less than there is now.
+    with {:ok, _rows, false, before} <- Facade.dispatch(:changes, %{turns: true}, ctx),
+         {:ok, seqs} <- Turns.undoing(before, turn),
+         {:ok, _count, left} <- revert(seqs, ctx),
+         {:ok, _rows, _cut, later} <- Facade.dispatch(:changes, %{turns: true}, ctx) do
+      undone = Turns.gone(before, later, turn)
+      left = left ++ Turns.saved(before, turn) ++ Turns.only_defined(later, turn)
+      if undone != [] or left != [], do: note(turn, undone, left)
+
+      socket =
+        socket
+        |> assign(
+          saved: nil,
+          save_error: nil,
+          undone: if(undone != [], do: "Undone: #{Enum.map_join(undone, ", ", & &1.name)}."),
+          left: Enum.map(left, &Workspace.left_text/1)
+        )
+        |> Code.load_rows()
+        |> load()
+
+      {nil, socket}
+    else
+      {:ok, _rows, _cut, _turns} -> {not_undone({:error, :cut}), socket}
+      other -> {not_undone(other), socket}
+    end
+  end
+
+  defp revert([], _ctx), do: {:ok, 0, []}
+  defp revert(seqs, ctx), do: Facade.dispatch(:revert_entries, %{seqs: seqs}, ctx)
+
+  defp not_undone({:error, :working}), do: "The agent still works on this. Stop it first."
+
+  defp not_undone({:error, :cut}),
+    do:
+      "There are too many changes to know all that belong to this question. Undo them one by one."
+
+  defp not_undone(other), do: Code.error_text(other)
+
+  defp note(turn, undone, left) do
+    {text, told} = Turns.undone(questions([turn])[turn], undone, left, &Workspace.left_text/2)
+    Conversation.undone(turn, text, told)
+  catch
+    :exit, _ -> :ok
+  end
+
+  @doc "`undo_turn/2` on the page of the changes."
+  def undo_shown(socket, turn) do
+    case undo_turn(socket, turn) do
+      {nil, socket} -> socket
+      {error, socket} -> assign(socket, saved: nil, undone: nil, left: [], save_error: error)
     end
   end
 

@@ -370,7 +370,8 @@ examples() ->
                     #{
                         <<"class">> => <<"Counter">>,
                         <<"selector">> => <<"increment">>,
-                        <<"reason">> => <<"it was edited after that">>
+                        <<"reason">> => <<"it was edited after that">>,
+                        <<"edited_by">> => <<"human">>
                     }
                 ]
             }}},
@@ -441,6 +442,7 @@ examples() ->
                 ],
                 <<"truncated">> => false,
                 <<"open_turns">> => [<<"5f2c">>],
+                <<"defined_classes">> => #{<<"5f2c">> => [<<"Greeter">>]},
                 <<"pending_truncated">> => false,
                 <<"dirty">> => #{<<"Counter">> => [<<"increment">>]}
             }}},
