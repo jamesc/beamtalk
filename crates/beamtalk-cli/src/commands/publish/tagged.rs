@@ -99,18 +99,14 @@ pub(super) fn in_index(
     })
 }
 
-/// The newest clone set aside at `index.kept-N` beside `index_root` that holds
-/// an entry of the version which the registry didn't have.
-fn kept_clone_with(
-    index_root: &Utf8Path,
-    location: &RegistryLocation,
-    name: &str,
-    version: &str,
-) -> Option<(Utf8PathBuf, InIndex)> {
-    if matches!(location, RegistryLocation::LocalDir(_)) {
+/// The newest clone set aside at `index.kept-N` beside the index that holds an
+/// entry of this release which the registry didn't have.
+fn kept_clone_with(target: &Target) -> Option<(Utf8PathBuf, InIndex)> {
+    if matches!(target.location, RegistryLocation::LocalDir(_)) {
         return None;
     }
-    let mut kept: Vec<(u32, Utf8PathBuf)> = index_root
+    let mut kept: Vec<(u32, Utf8PathBuf)> = target
+        .index_root
         .parent()?
         .read_dir_utf8()
         .ok()?
@@ -124,7 +120,8 @@ fn kept_clone_with(
     kept.into_iter()
         .filter(|(_, clone)| registry::is_own_repository(clone))
         .find_map(|(_, clone)| {
-            let found = in_index(&clone, location, name, version).ok()?;
+            let found = in_index(&clone, &target.location, target.name(), target.version()).ok()?;
+            ensure_entry_is_of_this_release(target, &clone).ok()?;
             matches!(found, InIndex::Uncommitted | InIndex::Unpushed).then_some((clone, found))
         })
 }
@@ -147,11 +144,12 @@ pub(super) fn explain(
 
     let left_behind = match in_index {
         InIndex::Uncommitted | InIndex::Unpushed => Some((target.index_root.clone(), in_index)),
-        InIndex::Absent | InIndex::Published => {
-            kept_clone_with(&target.index_root, &target.location, name, version)
-        }
+        InIndex::Absent | InIndex::Published => kept_clone_with(target),
     };
     if let Some((clone, state)) = left_behind {
+        if let Err(other) = ensure_entry_is_of_this_release(target, &clone) {
+            return miette::miette!("{known}\n\n  {other}");
+        }
         let (what, commit_step) = if state == InIndex::Uncommitted {
             let commands = commit_entry_commands(name, version);
             ("not committed", format!("\n    {commands}"))
@@ -265,7 +263,7 @@ pub fn resume(env: &Env, dry_run: bool) -> Result<()> {
         }
         target.write_and_record_entry(env, &tagged.package, git_identity, &content)?;
     } else {
-        ensure_entry_is_of_this_release(&target)?;
+        ensure_entry_is_of_this_release(&target, &target.index_root)?;
         if dry_run {
             let steps = if in_index == InIndex::Uncommitted {
                 "commit and push"
@@ -298,11 +296,13 @@ pub fn resume(env: &Env, dry_run: bool) -> Result<()> {
     Ok(())
 }
 
-/// Refuse to push an entry left in the clone that is of another repository or
-/// tag, such as one published from a fork.
-fn ensure_entry_is_of_this_release(target: &Target) -> Result<()> {
-    let left = target
-        .existing_entry
+/// Refuse an entry left in `clone` that is of another repository or tag, such as
+/// one published from a fork.
+fn ensure_entry_is_of_this_release(target: &Target, clone: &Utf8Path) -> Result<()> {
+    let entry = registry::read_entry_checked(clone, target.name())
+        .ok()
+        .flatten();
+    let left = entry
         .as_ref()
         .and_then(|entry| entry.find_version(target.version()));
     if let Some(left) = left
@@ -313,7 +313,7 @@ fn ensure_entry_is_of_this_release(target: &Target) -> Result<()> {
              '{}' in {}.\n\n  \
              Correct it or take it out of the clone, then run 'beamtalk publish --resume' again.",
             target.version(),
-            target.entry_path(),
+            clone,
             left.tag,
             left.git,
             target.tag,
@@ -687,16 +687,28 @@ mod tests {
         assert_eq!(in_registry(&fixture), None);
     }
 
-    /// An entry left in the shared clone from another repository isn't pushed.
+    /// An entry left in the shared clone from another repository isn't pushed,
+    /// and nobody is told to push it.
     #[test]
     #[serial(cwd)]
     fn resume_does_not_push_an_entry_of_another_repository() {
         let fixture = setup("yaml", "0.1.0", None);
         tag_and_push(&fixture);
-        write_entry_from(&fixture, "https://example.test/fork");
+        let index = write_entry_from(&fixture, "https://example.test/fork");
+        let msg = said(&fixture);
+        assert!(msg.contains("https://example.test/fork"), "{msg}");
+        assert!(!msg.contains("git push"), "{msg}");
+        assert!(!msg.contains("partial failure"), "{msg}");
         let msg = flat_err(&resume_in(&fixture, false).unwrap_err());
         assert!(msg.contains("https://example.test/fork"), "{msg}");
         assert_eq!(in_registry(&fixture), None);
+
+        // The same in a clone that was set aside: it has nothing of this release.
+        commit_entry(&index);
+        push_to_registry(&fixture, "packages/json.toml", "name = \"json\"\n");
+        let msg = said(&fixture);
+        assert!(index.with_file_name("index.kept-1").is_dir());
+        assert!(msg.contains("There are two ways"), "{msg}");
     }
 
     /// Without a tag, an entry left in the clone is of no release.

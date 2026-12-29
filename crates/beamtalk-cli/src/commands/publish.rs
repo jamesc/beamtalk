@@ -29,7 +29,6 @@
 //! see `deps::registry::resolve_registry_location`), so publishing and
 //! consuming a package always agree on which index is authoritative.
 
-use crate::commands::dir_lock::DirLock;
 use beamtalk_cli::env::Env;
 use beamtalk_process::{errln, out, outln};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -182,16 +181,7 @@ impl Target {
         new_content: &str,
     ) -> Result<()> {
         let entry_path = self.entry_path();
-        // The lock is held until the entry is pushed.
-        let _lock = write_entry_from_current(
-            env,
-            &self.location,
-            &self.project_root,
-            &package.name,
-            &entry_path,
-            |existing| self.render_entry(package, existing),
-        )
-        .wrap_err_with(|| {
+        let help = || {
             // A first release needs the whole file: a lone `[[versions]]` block
             // has no `name`.
             let first_release = self.existing_entry.is_none();
@@ -207,7 +197,22 @@ impl Target {
                 first_release,
                 &addition,
             )
-        })?;
+        };
+        // Held until the entry is pushed.
+        let _lock =
+            registry::lock_index(env, &self.location, &self.project_root).wrap_err_with(help)?;
+        if self.in_index()? != InIndex::Absent {
+            miette::bail!(
+                "Another process wrote the entry of version '{}' to '{entry_path}' meanwhile.\n\n  \
+                 Run 'beamtalk publish --resume': it finishes the release if anything is left \
+                 to do.",
+                package.version
+            );
+        }
+        write_entry_from_current(&self.index_root, &package.name, &entry_path, |existing| {
+            self.render_entry(package, existing)
+        })
+        .wrap_err_with(help)?;
         record_entry(
             env,
             &self.location,
@@ -762,28 +767,19 @@ fn record_entry(
 
 /// Write the index entry, rendered from what the clone holds now: the tag push
 /// took a while, and another process may have refreshed the shared clone
-/// meanwhile, so an entry rendered earlier could lose a release. Returns the
-/// lock that keeps the clone still.
+/// meanwhile, so an entry rendered earlier could lose a release. The caller
+/// holds the lock that keeps the clone still.
 fn write_entry_from_current(
-    env: &Env,
-    location: &RegistryLocation,
-    project_root: &Utf8Path,
+    index_root: &Utf8Path,
     name: &str,
     entry_path: &Utf8Path,
     render: impl Fn(Option<&RegistryEntry>) -> Result<String>,
-) -> Result<Option<DirLock>> {
-    let lock = registry::lock_index(env, location, project_root)?;
-    // `entry_path` is `<index>/packages/<name>.toml`.
-    let index_root = entry_path
-        .parent()
-        .and_then(Utf8Path::parent)
-        .ok_or_else(|| miette::miette!("No index directory above '{entry_path}'"))?;
+) -> Result<()> {
     let current = registry::read_entry_checked(index_root, name).map_err(|e| {
         let (registry::IndexReadError::Corrupt(e) | registry::IndexReadError::Other(e)) = e;
         e
     })?;
-    write_index_entry(entry_path, &render(current.as_ref())?)?;
-    Ok(lock)
+    write_index_entry(entry_path, &render(current.as_ref())?)
 }
 
 fn write_index_entry(entry_path: &Utf8Path, content: &str) -> Result<()> {
@@ -923,8 +919,6 @@ mod tests {
     pub(super) struct TestFixture {
         _registry_cache: IsolatedRegistryCache,
         // Kept alive for the duration of the test — dropping deletes the tempdir.
-        // Only the tests that install a hook in it read it, and those are Unix-only.
-        #[cfg_attr(not(unix), allow(dead_code))]
         origin_bare: TempDir,
         // Read back by `index_dir()` — not just kept alive, hence no
         // leading underscore.
@@ -1585,6 +1579,20 @@ mod tests {
         assert!(entry.contains("0.1.0"), "{entry}");
     }
 
+    /// Another process records the same version while `publish` is running.
+    #[cfg(unix)]
+    #[test]
+    #[serial(cwd)]
+    fn test_publish_does_not_add_a_version_that_arrives_while_it_runs() {
+        let (_fixture, result) = publish_as_an_entry_arrives(
+            "name = \"greeting\"\n\n[[versions]]\nversion = \"0.1.0\"\n\
+             git = \"https://example.com/greeting\"\n",
+        );
+        let msg = flat_err(&result.unwrap_err());
+        assert!(msg.starts_with("Another process wrote the entry"), "{msg}");
+        assert!(msg.contains("beamtalk publish --resume"), "{msg}");
+    }
+
     /// A failure after the tag push says that the tag is live and what to add.
     #[cfg(unix)]
     #[test]
@@ -1804,7 +1812,7 @@ mod tests {
         // was `git add`-ed, but `git commit` never landed.
         let index_dir = fixture.index_dir();
         let entry_path = index_dir.join("packages/yaml.toml");
-        let origin_url = "https://example.test/yaml";
+        let origin_url = file_url(fixture.origin_bare.path());
         std::fs::write(
             &entry_path,
             format!(
@@ -1845,7 +1853,7 @@ mod tests {
 
         let index_dir = fixture.index_dir();
         let entry_path = index_dir.join("packages/yaml.toml");
-        let origin_url = "https://example.test/yaml";
+        let origin_url = file_url(fixture.origin_bare.path());
         std::fs::write(
             &entry_path,
             format!(
