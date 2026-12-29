@@ -764,6 +764,42 @@ over that window.
 - On macOS, a person used to closing the list to quit now has an app that stays in the
   Dock until ⌘Q.
 
+## Amendment 2026-12-29: a sign while an agent waits (BT-7346)
+
+**Status:** Accepted (2026-12-28, with the issue).
+
+An agent in the IDE asks before it changes the program. Whoever is in another window by
+then does not see the question. The app can show a sign: on the Dock in macOS, on the
+taskbar elsewhere. Only the page knows that a question waits, and the page has no access to
+the app's commands (Amendment BT-7349, §3).
+
+**The page changes its title, and the app reads it.** While the page is in the background
+and a question waits, its title begins with `● Waiting for you · `. That is useful in a
+browser's tab, too. Tauri tells the app when a page's title changes, on all three systems
+(`desktop/src-tauri/src/waits.rs`).
+
+- **The page asks for nothing and gets nothing,** not even a refused address as for the list.
+  A page can do that only when somebody clicks, and here nobody does.
+- **The app compares with one form,** the beginning of the title. The IDE takes the dot out of
+  every name that it puts into a title, so that no class or project can look like it. A test
+  of the app compares its text with the IDE's.
+- **The worst that a wrong title can do** is to show the sign of its own window, or to miss
+  it. It opens nothing, brings no window forward, and its text is shown nowhere else in the
+  app.
+- **It goes** when the question is answered, when the window gets the focus, when the
+  connection to the server is lost, when the page loads anew, and with the window.
+- **macOS:** the number of windows that wait, on the app's icon in the Dock. **Windows and
+  Linux:** the window's button on the taskbar asks for attention; some Linux desktops show
+  nothing. There is no sound and no notification, so the system asks for no permission.
+
+### Alternatives
+
+- **A refused address,** as for the list: a page can't open one without a click, and one that
+  it goes to by itself disturbs its connection to the server.
+- **The app asks the front:** a second way into the front for one bit, with a key to keep.
+- **The system's notifications:** they need a permission and interrupt. They can come later if
+  the sign is too quiet.
+
 ## References
 - Related issues: BT-2982 (Epic), BT-2983–BT-2989 (see Implementation Tracking above), BT-7348 and BT-7349 (amendments)
 - Related ADRs:

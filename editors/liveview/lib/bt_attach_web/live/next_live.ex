@@ -318,7 +318,8 @@ defmodule BtAttachWeb.NextLive do
         replace: true
       )
 
-  defp title(socket, title), do: assign(socket, :page_title, title)
+  # No name looks like the sign of a waiting agent, which begins with a dot (`agent_waits.js`).
+  defp title(socket, title), do: assign(socket, :page_title, String.replace(title, "●", ""))
 
   # ── Events ──────────────────────────────────────────────────────────────────
 
