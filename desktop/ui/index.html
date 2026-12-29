@@ -6,43 +6,42 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <header hidden>
-      <input
-        class="field"
-        id="find"
-        type="text"
-        placeholder="Find a project"
-        aria-label="Find a project"
-        autocomplete="off"
-        autocapitalize="off"
-        spellcheck="false"
-      />
-      <button class="btn" id="folder" type="button">
-        Open a folder… <kbd id="folder-key"></kbd>
-      </button>
-    </header>
-    <main>
-      <p class="note bad" id="says" role="alert" hidden></p>
-      <p class="note mute" id="missing" hidden></p>
-      <ul class="rows" id="rows" hidden></ul>
-      <div class="none" id="none" hidden>
-        <h1>No projects yet</h1>
-        <p>
-          Open the folder of a Beamtalk project. The app starts it and shows its
-          code and its live objects.
-        </p>
-        <div class="acts">
-          <button class="btn go" id="folder-first" type="button">
-            Open a folder…
-          </button>
-          <button class="btn" id="new" type="button">New project…</button>
-        </div>
-        <p class="mute">
-          A program that you start with <code>beamtalk run .</code> appears here
-          by itself.
-        </p>
-      </div>
+    <div class="bar">
+      <button class="now" id="now" type="button" aria-expanded="false" aria-controls="panel"></button>
+    </div>
+    <main id="message">
+      <p class="bad" data-says></p>
+      <h1 id="message-title"></h1>
+      <p id="message-text"></p>
+      <div class="acts" id="message-acts"></div>
+      <p class="mute" id="message-hint"></p>
+      <p class="mute" data-missing></p>
     </main>
+    <section id="panel" aria-label="Projects">
+      <header>
+        <input
+          class="field"
+          id="find"
+          type="text"
+          placeholder="Go to a project"
+          aria-label="Go to a project"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+        />
+      </header>
+      <div class="scroll">
+        <p class="note bad" data-says role="alert"></p>
+        <p class="note mute" data-missing></p>
+        <ul class="rows" id="rows"></ul>
+      </div>
+      <footer>
+        <button class="link" data-does="folder" type="button">
+          Open a folder… <kbd id="folder-key"></kbd>
+        </button>
+        <button class="link" data-does="new" type="button">New project…</button>
+      </footer>
+    </section>
     <dialog id="ask" aria-labelledby="ask-title" aria-describedby="ask-text">
       <h1 id="ask-title"></h1>
       <p id="ask-text"></p>

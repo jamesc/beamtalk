@@ -26,6 +26,7 @@ const LABELS = {
   folder: "Show the folder",
   hide: "Remove from the list",
   browser: "Open in the browser",
+  retry: "Try again",
   restart: "Stop and start again",
   log: "Show the log",
 };
@@ -97,6 +98,33 @@ export function helps(project) {
   );
 }
 
+// What failed, as the page about it alone says it: "Did not open: it runs …" of
+// `shop` is "shop did not open", and the reason below.
+export function told({ name, failure }) {
+  const [, what, why] = failure.message.match(/^Did (not [^:]+): (.*)$/s) ?? [];
+  if (!why) return { title: `${name} did not open`, why: failure.message };
+  return { title: `${name} did ${what}`, why: why[0].toUpperCase() + why.slice(1) };
+}
+
+// The buttons that may help, drawn as `looks` in turn and then as links.
+export function helpButtons(project, looks) {
+  return helps(project).map((help, i) => button(looks[i] ?? "link", LABELS[help], help));
+}
+
+// The ways to a first project, for a page without one. What a button `does` is
+// named as in `index.html`.
+export function firstButtons() {
+  return [
+    ["btn go", "folder", "Open a folder…"],
+    ["btn", "new", "New project…"],
+  ].map(([look, does, text]) => {
+    const element = el("button", look, text);
+    element.type = "button";
+    element.dataset.does = does;
+    return element;
+  });
+}
+
 // Whether a failure still says something about its project: not once that has
 // started, stopped, opened or closed since. The first look notes how it is.
 export function stillHolds(failed, { running, open }) {
@@ -107,18 +135,22 @@ export function stillHolds(failed, { running, open }) {
 
 // The projects that fit `query`: those that run, and the others, the one that
 // was open last first. `more` counts the ones left out while the list is folded.
-export function sections(projects, query, folded) {
+// The stopped project `offered` stands before all while nothing is searched.
+export function sections(projects, query, folded, offered = null) {
   const text = query.trim().toLowerCase();
   const fits = ({ name, path, id, shows_id }) =>
     [name, path, shows_id && id]
       .filter(Boolean)
       .some((part) => part.toLowerCase().includes(text));
-  const found = projects.filter(fits);
+  const isFirst = ({ id, running }) => !text && id === offered && !running;
+  const first = projects.filter(isFirst);
+  const found = projects.filter((project) => fits(project) && !isFirst(project));
   const stopped = found
     .filter((project) => !project.running)
     .sort((a, b) => (b.last_open ?? 0) - (a.last_open ?? 0));
   const shown = folded && !text ? stopped.slice(0, RECENT) : stopped;
   return {
+    first,
     running: found.filter((project) => project.running),
     stopped: shown,
     title: text ? "Stopped" : "Recent",
@@ -178,9 +210,7 @@ function drawRow(project) {
     const more = el("div", "more");
     more.append(el("p", "bad", project.failure.message));
     const row = el("div", "acts");
-    helps(project).forEach((help, i) =>
-      row.append(button(i === 0 ? "btn" : "link", LABELS[help], help)),
-    );
+    row.append(...helpButtons(project, ["btn"]));
     if (row.children.length > 0) more.append(row);
     li.append(more);
   }
@@ -197,9 +227,11 @@ function drawRow(project) {
 
 // Show projects in `box`, a list, with `field` as their search. `act(name,
 // project)` is called for what is asked for: "open" or a name in `LABELS`.
-// Answers `show(projects)`, which draws them, and `reset()`, which empties the
-// search.
-export function projectList({ field, box, act }) {
+// `away()` is called for Escape when there is nothing left to clear, and `off()`
+// says whether the keys are not for the list now. Answers `show(projects)`, which
+// draws them, `offer(id)`, which puts a stopped project first and picks it, and
+// `reset()`, which empties the search.
+export function projectList({ field, box, act, away = () => {}, off = () => false }) {
   const said = el("div", "sr");
   said.setAttribute("role", "status");
   box.after(said);
@@ -207,6 +239,7 @@ export function projectList({ field, box, act }) {
   let projects = [];
   let folded = true;
   let picked = null;
+  let offered = null;
   let actsShown = false;
   // Rows by id, with what they were drawn from: one that is as before stays the
   // same element, so that a click on it arrives while others change.
@@ -216,10 +249,11 @@ export function projectList({ field, box, act }) {
   const project = (id) => projects.find((one) => one.id === id);
 
   function draw() {
-    const { running, stopped, title, more } = sections(
+    const { first, running, stopped, title, more } = sections(
       projects,
       field.value,
       folded,
+      offered,
     );
     const next = new Map();
     const item = (one) => {
@@ -230,6 +264,9 @@ export function projectList({ field, box, act }) {
       return li;
     };
     const items = [];
+    if (first.length > 0) {
+      items.push(el("li", "group", "Last open"), ...first.map(item));
+    }
     if (running.length > 0) {
       items.push(el("li", "group", "Running"), ...running.map(item));
     }
@@ -300,7 +337,7 @@ export function projectList({ field, box, act }) {
 
   function onKey(event) {
     if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (document.querySelector("dialog[open]")) return;
+    if (off() || document.querySelector("dialog[open]")) return;
     // After a click on what failed, nothing has the focus.
     const inField = event.target === field || event.target === document.body;
     const at = buttons().indexOf(event.target);
@@ -326,8 +363,10 @@ export function projectList({ field, box, act }) {
     } else if (event.key === "Escape") {
       field.focus();
       if (at < 0) {
+        const clear = !field.value && !actsShown;
         reset();
         showActs(false);
+        if (clear) away();
       }
     } else {
       return;
@@ -375,6 +414,10 @@ export function projectList({ field, box, act }) {
     show(next) {
       projects = next;
       draw();
+    },
+    offer(id) {
+      offered = id;
+      picked = id ?? picked;
     },
     reset,
   };

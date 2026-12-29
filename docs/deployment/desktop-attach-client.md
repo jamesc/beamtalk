@@ -1,7 +1,7 @@
 # The Beamtalk desktop app (attach client)
 
-A native app that lists your Beamtalk projects and opens each in a window of its
-own: start one, or open one that runs already. It shows the same LiveView IDE that
+A native app that opens your Beamtalk projects, each in a window of its own: it
+starts with the one you opened last, and a list leads to the others. It shows the same LiveView IDE that
 `editors/liveview` serves, without a `localhost:4000` URL to remember or a
 terminal to keep open. Design: [ADR
 0097](../ADR/0097-desktop-attach-client-node-per-workspace.md). Source:
@@ -99,7 +99,18 @@ got onto your Mac:
 
 ## The list of projects
 
-The app's first window lists the projects of `~/.beamtalk/workspaces/`, also
+The app opens the project that you opened last in it, and starts that if it is
+stopped. Until its window is there, a small one says *Opening …*; you can open the
+list there and pick another project. `beamtalk ide --app` opens the project of its
+folder instead. A project that you stopped in the list isn't started again: the app
+shows the list, with that project first, and Enter opens it.
+
+Over an open project you get the list with **⌘P**, or *File → Projects…*; elsewhere
+**Ctrl+P**. In the old screens, which print a value with that key, it is ⇧⌘P or
+Ctrl+Shift+P. The same key, Escape or a click into the project puts it away. Over a
+project that fills the whole screen on macOS, the list opens as a window of its own.
+
+It lists the projects of `~/.beamtalk/workspaces/`, also
 those that you started in a terminal (`beamtalk run .`, `beamtalk repl`,
 `beamtalk workspace start`):
 
@@ -124,12 +135,15 @@ what else you can do with the picked one, and **←** hides it:
 **Open a folder…** (⌘O, elsewhere Ctrl+O) opens a project that is not in the
 list. A folder without a `beamtalk.toml` is no project, and the app says so.
 
-With no project at all, the window offers that and **New project…**, which makes
+With no project at all, the app's window offers that and **New project…**, which makes
 one like `beamtalk new --app` and opens it.
 
-If a project does not open, its row says why and offers what may help: *Open in
-the browser* (with the IDE of your installed Beamtalk, as `beamtalk ide` does),
-*Stop and start again* and *Show the log*.
+If a project does not open, the app says why and offers what may help. It doesn't
+try again by itself. If that is the project it started with, the reason stands in the
+app's window, where the list with the others is too. If the IDE failed, *Try again*
+starts only that; *Stop and start again* also stops the project. If the versions
+don't fit, *Open in the browser* takes the IDE of your installed Beamtalk, as
+`beamtalk ide` does. Exit codes and the like are in the log (*Show the log*).
 
 ### How long a project runs
 
@@ -182,9 +196,8 @@ project's folder. In the window:
 
 - **Back and forward**: ⌘[ and ⌘] on macOS, Alt+← and Alt+→ elsewhere. In an
   editor these keys do what they do there.
-- **⌘W closes the window** on macOS. In the old screens it closes the tab, and
-  ⇧⌘W the window. In the list of workspaces only ⇧⌘W works, as closing the list
-  quits the app.
+- **⌘W closes the window** on macOS, also that of the list. In the old screens it
+  closes the tab, and ⇧⌘W the window.
 - **Links that lead out of the IDE** open in your browser.
 - **Size and place** of each window are kept for the next time, unless the app is
   killed.
@@ -207,7 +220,7 @@ A workspace of a version that doesn't say which it is gets the IDE of your
 installed Beamtalk. The project opens with the IDE that the app brings with it if
 you don't want the download, if none is published for that version (a build from
 source, a nightly other than the one you have installed, Windows), or if the version is older than 0.11.0. The list marks such a
-project. If the two can't work together, the app refuses and the row says why.
+project. If the two can't work together, the app refuses and the app says why.
 *Stop and start again* helps if you updated Beamtalk since the project started,
 else *Open in the browser*. The app itself also speaks one version of the
 protocol: a project with another one needs another version of the app, which on
@@ -217,8 +230,12 @@ Opening a project that is open already focuses its existing window rather
 than opening a second one; attaching is otherwise idempotent per workspace.
 
 **Closing its window** ends that workspace's `bt_attach` process; the workspace
-goes on running. **Quitting** does this for every open one, whether you quit with
-⌘Q or by closing the list, and it also ends the IDEs that *Open in the browser*
+goes on running. Closing the list only puts it away.
+
+**Quitting** ends these processes for all open projects. On macOS, ⌘Q quits the app;
+without a window it stays in the Dock, and a click there opens the last project
+again. On Linux and Windows the app ends with its last window. Quitting also ends the
+IDEs that *Open in the browser*
 started, also what is only just starting. If the [coding agent](../beamtalk-ide-agent.md) is in the
 middle of a turn, the app asks first, because closing stops it. It doesn't ask
 when the system ends the app (logging out, *Quit* in the Dock's menu). If the
