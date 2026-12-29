@@ -16,6 +16,8 @@ use beamtalk_cli::repl_startup::{ApplicationStart, BeamPaths};
 use beamtalk_workspace::application::{Application, ApplicationState};
 use beamtalk_workspace::starts::{self, StartRecord};
 
+use super::other_build::{OtherBuild, claim_project, lock_project};
+use crate::commands::dir_lock::DirLock;
 use miette::{IntoDiagnostic, Result, miette};
 use serde::Serialize;
 
@@ -278,6 +280,8 @@ pub struct ProjectStart<'a> {
     project_path: &'a Path,
     workspace_id: String,
     record: Option<StartRecord>,
+    /// Of the project ([`lock_project`]), once it is taken.
+    project_lock: Option<DirLock>,
 }
 
 impl<'a> ProjectStart<'a> {
@@ -315,7 +319,24 @@ impl<'a> ProjectStart<'a> {
             project_path,
             workspace_id,
             record,
+            project_lock: None,
         })
+    }
+
+    /// Call it before compiling the project: `Some` if its workspace runs and is of
+    /// another build. Use that one then, and don't compile. Otherwise no other command
+    /// starts a workspace of the project until this start is over (BT-7416).
+    ///
+    /// Waits for a start in progress.
+    ///
+    /// # Errors
+    /// Another workspace of the project runs and is of another build, or a running one
+    /// doesn't say what it is.
+    pub(crate) fn claim_project(&mut self) -> Result<Option<OtherBuild>> {
+        let (lock, other) =
+            claim_project(self.env, self.paths, self.project_path, &self.workspace_id)?;
+        self.project_lock = lock;
+        Ok(other)
     }
 
     /// Go on to start the node, with the workspace's lock held.
@@ -388,6 +409,12 @@ pub fn get_or_start_workspace(
     //   node already running (written by the first caller), and returns it directly.
     //
     // The lock is released when `_lock` is dropped at end of scope (including error paths).
+    //
+    // First comes the lock of the project, so a workspace of any name waits for a command
+    // that compiles the project (BT-7416).
+    if start.project_lock.is_none() {
+        start.project_lock = lock_project(env, paths, project_path)?;
+    }
     let _lock = acquire_workspace_lock(env, paths, &workspace_id)?;
 
     start.claim()?;
@@ -412,7 +439,7 @@ pub fn get_or_start_workspace(
         cleanup_stale_node_info(paths, &workspace_id)?;
     }
 
-    // BT-7352: a node of another version would refuse this command.
+    // BT-7352: what this command starts is of its own build.
     require_matching_runtime(env, beam_paths)?;
 
     // BT-5396 / BT-5398: a node of this name may still hold its epmd
@@ -1359,17 +1386,28 @@ pub fn workspace_status(
 }
 
 /// Find a workspace by matching its stored `project_path` to the given path.
-///
-/// Scans all workspaces and compares canonicalized paths. Returns the first
-/// matching workspace ID, or `None` if no match is found.
+/// Returns the first of [`workspaces_of_project`].
 pub(super) fn find_workspace_by_project_path(
     paths: &BeamtalkPaths,
     project_path: &Path,
 ) -> Result<Option<String>> {
+    Ok(workspaces_of_project(paths, project_path)?
+        .into_iter()
+        .next())
+}
+
+/// The IDs of the workspaces whose stored `project_path` is the given path.
+///
+/// Scans all workspaces and compares canonicalized paths.
+pub(super) fn workspaces_of_project(
+    paths: &BeamtalkPaths,
+    project_path: &Path,
+) -> Result<Vec<String>> {
     let workspaces_dir = workspaces_base_dir(paths)?;
 
+    let mut found = Vec::new();
     if !workspaces_dir.exists() {
-        return Ok(None);
+        return Ok(found);
     }
 
     let target_canon = beamtalk_core::paths::canonicalize(project_path).ok();
@@ -1416,11 +1454,11 @@ pub(super) fn find_workspace_by_project_path(
         };
 
         if matches {
-            return Ok(Some(ws_id));
+            found.push(ws_id);
         }
     }
 
-    Ok(None)
+    Ok(found)
 }
 
 /// Resolve a user-provided name or auto-generated ID to a workspace ID.

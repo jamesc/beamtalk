@@ -540,7 +540,7 @@ fn wait_for_node_ready(
     Ok(node_info)
 }
 
-/// The started node is of another version, so it refuses this command, now and later.
+/// The started node is of another version, and stays so.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 #[error("{0}")]
 struct OtherVersion(String);
@@ -746,10 +746,17 @@ fn wait_for_tcp_ready(
             cookie,
             Some(Duration::from_millis(READINESS_READ_TIMEOUT_MS)),
         ) {
-            Ok(mut client) => match client.send_raw(&request) {
-                Ok(_) => return Ok(()),
-                Err(e) => last_ws_err = Some(format!("health request failed: {e}")),
-            },
+            Ok(mut client) => {
+                // What this command starts must be of its own build, though it
+                // may use a workspace of another one that runs (BT-7416).
+                if let Some(mismatch) = client.started_other_build() {
+                    return Err(miette::Report::new(OtherVersion(mismatch)));
+                }
+                match client.send_raw(&request) {
+                    Ok(_) => return Ok(()),
+                    Err(e) => last_ws_err = Some(format!("health request failed: {e}")),
+                }
+            }
             Err(e) => {
                 let error = e.to_string();
                 if let Some(versions) = handshake::version_mismatch(&error) {
@@ -1558,5 +1565,19 @@ mod tests {
         assert!(error.contains("0.0.0-stale"), "{error}");
         assert!(!error.contains("workspace stop"), "{error}");
         assert_eq!(refused.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    /// BT-7416: a command uses a workspace of another build, but starts none.
+    #[test]
+    fn wait_for_tcp_ready_refuses_a_started_node_of_another_build() {
+        use beamtalk_repl_protocol::test_versions::{OTHER_BUILD, other_build_versions};
+        let home = crate::commands::test_support::TestHome::new();
+        let port = crate::commands::test_support::spawn_auth_ok_server_of(
+            Some(other_build_versions()),
+            |_, _| {},
+        );
+        let error = wait_for(home.paths(), port).expect_err("the node is of another build");
+        assert!(error.is::<OtherVersion>(), "{error}");
+        assert!(error.to_string().contains(OTHER_BUILD), "{error}");
     }
 }

@@ -513,6 +513,9 @@ fn run_connected(
 
     errln!("Connecting to workspace {workspace_id} (port {port})...");
     let mut client = connect_with_retries(&paths.workspaces_base_dir()?, &host, port, &cookie)?;
+    if let Some(note) = client.other_build_note("this command") {
+        errln!("{note}");
+    }
 
     errln!("Running {class_name}>>{selector} (connected)...\n");
 
@@ -711,8 +714,9 @@ fn run_package_as_otp_application(
         layout,
         paths: beam_paths,
     } = repl_startup::discover_beam_paths()?;
-    let start =
+    let mut start =
         workspace::ProjectStart::begin(env, paths, project_root.as_std_path(), None, &beam_paths)?;
+    refuse_other_build(&mut start, &pkg.name)?;
 
     // Service mode builds as `beamtalk build` does (a development build unless
     // `--optimize`). `--optimize` is part of the build provenance stamp, so a
@@ -803,6 +807,23 @@ fn run_package_as_otp_application(
 
     info!("OTP service started");
     Ok(())
+}
+
+/// Claim the project to build it and start its service. Fails if its workspace runs
+/// and is of another build (BT-7416): building is of no use to it, and would replace
+/// the code that it loads from.
+fn refuse_other_build(start: &mut workspace::ProjectStart<'_>, app_name: &str) -> Result<()> {
+    let Some(other) = start.claim_project()? else {
+        return Ok(());
+    };
+    miette::bail!(
+        "{app_name} was not built or started: the workspace {} of this project is of another \
+         build.\n{}\n\
+         Stop it with `beamtalk workspace stop`, then run `beamtalk run .` again; \
+         or use it as it is with `beamtalk repl`.",
+        other.workspace_id,
+        other.versions()
+    )
 }
 
 /// Report a service whose node ended during start-up, and take over its exit

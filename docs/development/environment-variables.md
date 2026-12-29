@@ -173,6 +173,7 @@ Only affect test, coverage, bless and benchmark runs. None changes shipped behav
 | `BT_DESKTOP_BROKER_LIVE_DEAD_WORKSPACE` | Ignored live-front tests: id of a workspace whose node is stopped. |
 | `BEAMTALK_LIB` | `spikes/eep48-doc-chunks/run.sh`: lib directory of an installed runtime to use instead of a local build. |
 | `BEAMTALK_BLESS_OP_TABLE_DOC` | Rewrites the generated op-table doc instead of failing. |
+| `BEAMTALK_BLESS_PROTOCOL_CONTRACT` | Records a compatible change of the REPL protocol in the contract of its number (`just bless-protocol-contract`). |
 | `ADR0131_BLESS` | Rewrites the ADR 0131 phase-0 summary table. |
 | `ADR0131_MEASURE_BLESS` | Rewrites the ADR 0131 statement-measure table. |
 | `ADR0131_MEASURE_ONLY` | Restricts the statement-measure run to named entries. |

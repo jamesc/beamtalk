@@ -56,7 +56,8 @@ pub struct ConnectSpec {
     pub cookie: String,
     /// Surface tag sent in the `auth` frame (`repl`, `shutdown`).
     pub client: &'static str,
-    /// Check the node's `describe` versions after auth (the version lock).
+    /// Check the node's `describe` versions after auth: its protocol must be
+    /// this client's.
     pub verify_versions: bool,
     /// The `resume` id is a strict `join` of a live session.
     pub join: bool,
@@ -70,6 +71,8 @@ pub struct ConnectSpec {
 struct Established {
     conn: Arc<Connection>,
     session: Option<String>,
+    /// The node's Beamtalk version, if it was asked.
+    workspace_version: Option<String>,
 }
 
 fn read_text_error(e: ws_client::ReadError) -> String {
@@ -158,16 +161,25 @@ async fn establish(
             strict_ids: false,
         },
     );
-    // Client side of the version lock (BT-4327): a node predating the server
-    // gate ignores the new `auth` fields, so verify its `describe` versions
-    // before issuing any work. Pushes that arrive first stay in the queue.
-    if spec.verify_versions
-        && let Err(e) = verify_versions(&conn, deadline).await
-    {
-        conn.close().await;
-        return Err(e);
-    }
-    Ok(Established { conn, session })
+    // A node predating the server's version gate ignores the `auth` fields, so
+    // verify its `describe` versions before issuing any work (BT-4327). Pushes
+    // that arrive first stay in the queue.
+    let workspace_version = if spec.verify_versions {
+        match verify_versions(&conn, deadline).await {
+            Ok(version) => Some(version),
+            Err(e) => {
+                conn.close().await;
+                return Err(e);
+            }
+        }
+    } else {
+        None
+    };
+    Ok(Established {
+        conn,
+        session,
+        workspace_version,
+    })
 }
 
 async fn authenticate(
@@ -198,7 +210,7 @@ async fn authenticate(
     .await
 }
 
-async fn verify_versions(conn: &Arc<Connection>, deadline: Duration) -> Result<(), String> {
+async fn verify_versions(conn: &Arc<Connection>, deadline: Duration) -> Result<String, String> {
     let timeouts = CallTimeouts {
         write: deadline,
         reply: deadline,
@@ -225,6 +237,7 @@ async fn verify_versions(conn: &Arc<Connection>, deadline: Duration) -> Result<(
 struct Shared {
     conn: Mutex<Arc<Connection>>,
     session: Mutex<Option<String>>,
+    workspace_version: Mutex<Option<String>>,
     spec: ConnectSpec,
     /// The port reconnects dial (it starts as `spec.port`).
     port: std::sync::atomic::AtomicU16,
@@ -278,6 +291,10 @@ impl Shared {
             .session
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = fresh.session;
+        *self
+            .workspace_version
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = fresh.workspace_version;
         old.close().await;
         Ok(resumed)
     }
@@ -365,6 +382,7 @@ impl Blocking {
         let shared = Arc::new(Shared {
             conn: Mutex::new(first.conn),
             session: Mutex::new(first.session),
+            workspace_version: Mutex::new(first.workspace_version),
             port: std::sync::atomic::AtomicU16::new(spec.port),
             spec,
             frames,
@@ -388,6 +406,17 @@ impl Blocking {
     #[must_use]
     pub fn session_id(&self) -> Option<String> {
         self.shared.session()
+    }
+
+    /// The Beamtalk version of the workspace this is connected to (it can be
+    /// another one after a reconnect). `None` if it was not asked.
+    #[must_use]
+    pub fn workspace_version(&self) -> Option<String> {
+        self.shared
+            .workspace_version
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Let a reconnect after a transport failure make up to `attempts` tries,

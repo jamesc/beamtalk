@@ -58,6 +58,8 @@ pub(crate) mod lifecycle;
 mod node_state;
 /// Start the workspace node as a process that is not a descendant of the CLI.
 mod orphan;
+/// A workspace that runs already and is of another build.
+mod other_build;
 /// Workspace node startup sequence.
 mod process;
 /// Workspace shutdown orchestration: graceful TCP shutdown, force-kill, exit polling.
@@ -74,6 +76,7 @@ pub use lifecycle::{
 };
 pub use node_state::{is_node_running, unresponsive_node_error};
 pub use orphan::run_spawn_orphan;
+pub(crate) use other_build::claim_project_to_compile;
 pub use shutdown::stop_workspace;
 pub use startup_report::{Ending, StartupEnded};
 pub use storage::{get_node_info, get_workspace_metadata, read_workspace_cookie, workspace_exists};
