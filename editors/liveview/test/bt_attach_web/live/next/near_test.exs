@@ -31,7 +31,7 @@ defmodule BtAttachWeb.Live.Next.NearTest do
 
     # The variable that is assigned keeps its name: the next statement uses it.
     assert offers("cnt:= b cnt\ncnt + 1", "cnt", ["count"]) == [
-             {"count", "cnt:= b count\ncount + 1"}
+             {"count", "cnt:= b count\ncnt + 1"}
            ]
 
     assert offers("x cnt: 1", "cnt", ["count"]) == []

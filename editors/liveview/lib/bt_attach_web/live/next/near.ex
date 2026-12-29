@@ -45,10 +45,17 @@ defmodule BtAttachWeb.Live.Next.Near do
   defp words(name), do: Regex.scan(~r/[^:]+:?/, name) |> List.flatten()
 
   defp replaced(code, from, to) do
-    # Not a part of a longer name, nor `x:` of `x:=`, nor a variable that is assigned: the
-    # statements after it still use its name.
+    # Not a part of a longer name, nor `x:` of `x:=`.
+    name = Regex.escape(from)
     ends = if String.ends_with?(from, ":"), do: "(?!=)", else: "(?![\\w:]|\\s*:=)"
-    word = Regex.compile!("(?<![\\w])" <> Regex.escape(from) <> ends, "u")
+
+    # A variable of this name keeps it: then only what stands after a receiver is the message.
+    starts =
+      if Regex.match?(~r/(?<!\w)#{name}\s*:=/u, code),
+        do: "(?<=[\\w)\\]}\"][ \\t])",
+        else: "(?<!\\w)"
+
+    word = Regex.compile!(starts <> name <> ends, "u")
 
     if Regex.match?(word, code),
       do: {:cont, Regex.replace(word, code, fn _ -> to end)},

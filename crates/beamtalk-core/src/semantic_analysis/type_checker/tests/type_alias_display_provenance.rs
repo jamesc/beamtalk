@@ -26,7 +26,7 @@ fn singleton_comparison_against_alias_names_alias_and_suggests_correction() {
     // declared type is `RestartStrategy`, so the diagnostic must render
     // `RestartStrategy (#temporary | #transient | #permanent)`, not the bare
     // expansion — and, since the union is closed, a "did you mean" typo
-    // suggestion (mirroring `validation/`'s `closest_state_slot`).
+    // suggestion (`near_names`).
     let source = r"
 type RestartStrategy = #temporary | #transient | #permanent
 
