@@ -84,10 +84,21 @@ instead*. Nothing happens until you click.
 
 - **Enter sends**, Shift+Enter makes a new line. While the agent works, the
   square button stops it.
-- **You can write on while it works.** The message stands above the box as *Next* and goes
-  out when the turn has ended. Until then the pencil puts it back into the box, and the
-  cross takes it back. If you stop the agent, or a turn fails, it is *Not sent*: send it
-  with the arrow, change it, or take it back. To say something at once, stop the agent first.
+- **You can write on while it works.** The agent reads your message at its next step, when the
+  command that runs now has ended. Until then it stands above the box as *Not read yet*.
+  - **It answers no open question,** whatever it says. Answer that with its buttons. Until
+    then your message is *Read after your answer*. The agent may ask for the same again when it has
+    read a "yes" there, and that needs a button, too.
+  - **To send it when the agent is done,** press Alt+Enter, or click the small arrow beside the
+    round one. It is then *Next*, and the arrow in its line sends it at once after all. A command of
+    Claude Code (`/compact`) always waits.
+  - **The pencil puts it back into the box,** and the cross takes it back, as long as the agent hasn't
+    read it.
+  - **If you stop the agent, or a turn fails,** it is *Not sent*: send it with the arrow, change it,
+    or take it back.
+  - **It belongs to the turn that runs.** What you allowed for the turn stays allowed. If you have
+    chosen another model or effort in the meantime, or switched `AGENTS.md` on or off, messages
+    wait for the end of the turn, so that your choice holds for them.
 - **If you are elsewhere when it asks something,** the title of the page begins with *● Waiting
   for you*, so the browser's tab shows it. The desktop app also shows a sign on the Dock or
   the taskbar. It makes no sound, and goes when you come back or have answered.
@@ -125,7 +136,9 @@ instead*. Nothing happens until you click.
   *You have edited 1 of them since, it stays*. After it the reasons are listed; what is saved
   already stays too (then Git can bring back the file). Stop
   the agent first if it still works on the question. The conversation keeps what was undone,
-  and the agent is told with your next question. This also works in an older conversation
+  and the agent is told with your next question, not with a message that it reads while it works.
+  What it changed after such a message belongs to the question it was working on, so *Undo* takes
+  back both. This also works in an older conversation
   and after the IDE was restarted, as long as the changes are in the list. When the project
   is restarted, changes that aren't saved are gone, and the line says so.
 - **"1 more change by an agent then"** means that a change was made in this time of which the
@@ -162,7 +175,8 @@ If the code is long, you have to open all of it before you can allow it. A quest
 waits as long as you like. Switching to Auto also allows what is being asked at that
 moment, except for [your own servers](#your-own-servers-linear-and-github).
 
-A turn ends after 30 minutes of work; waiting for you doesn't count. Set another limit
+A turn ends after 30 minutes of work; waiting for you doesn't count, and the time starts
+over when the agent reads a message of yours. Set another limit
 with `turn_minutes = "60"` under `[agent]`, or with `BT_IDE_AGENT_TURN_MINUTES`.
 
 ## Model and effort

@@ -20,7 +20,7 @@ use crate::server::{BeamtalkMcp, InternalErr, ToolTimer};
 impl BeamtalkMcp {
     /// Run lint checks on a `.bt` source file or directory.
     #[tool(
-        description = "Run style and redundancy lint checks on a .bt source file or directory. Returns structured diagnostics with file, line, message, and severity, plus lint_failures/live_recheck_failures gate counts. Use path=. for the current directory; set warnings_as_errors=true to fail where `beamtalk lint --warnings-as-errors` (REPL load-project parity) does.",
+        description = "Check .bt files for style, redundancy and type problems. Reads files, not the workspace.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn lint(
@@ -55,9 +55,7 @@ impl BeamtalkMcp {
 
     /// Return aggregated diagnostic counts for a Beamtalk package without per-diagnostic detail.
     #[tool(
-        description = "Return a diagnostic summary (counts by category and severity) for a Beamtalk package or file. \
-                        Also includes type-coverage statistics. Use this to monitor typing progress \
-                        without parsing full lint output. Works offline — no REPL connection needed.",
+        description = "Count the diagnostics of .bt files by category and severity, and how much is typed. Reads files, not the workspace.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn diagnostic_summary(

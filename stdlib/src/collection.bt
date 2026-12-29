@@ -172,6 +172,22 @@ abstract typed Value subclass: Collection(E)
     // resolves class-side and returns the receiver's collection type.
     self species withAll: result
 
+  /// Map each element to a List with `block`, and answer all of them as one List.
+  ///
+  /// The answer is a `List` for every receiver, unlike `collect:`, because the
+  /// results need not fit the receiver's class: an Interval holds no arbitrary
+  /// elements, a Set would drop equal ones, and a Dictionary has one value per
+  /// key. As in `collect:`, the block gets a Dictionary's values. Send `asArray`
+  /// or `asSet` to the answer for another class.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (1 to: 3) flatMap: [:i | #(i, i)]            // => #(1, 1, 2, 2, 3, 3)
+  /// #[1, 2] flatMap: [:x | #(x, x * 10)]         // => #(1, 10, 2, 20)
+  /// #{#a => 1} flatMap: [:v | #(v, v + 1)]       // => #(1, 2)
+  /// ```
+  flatMap: block :: Block(E, List(R)) -> List(R) => self asList flatMap: block
+
   /// Like `collect:`, but evaluates `block` for every element concurrently
   /// (one spawned process per element, via `Parallel all:` — BT-2974)
   /// instead of sequentially.

@@ -301,7 +301,7 @@ A block that assigns an outer local and is stored, returned or passed to any oth
 self myCustomLoop: [:x | count := count + x]
 ```
 
-See [Blocks and Control Flow](guide-blocks-and-control-flow.md#control-flow-and-mutations) for full specification.
+See [Blocks and Control Flow](guide-blocks-and-control-flow.md#changing-variables-in-a-block) for full specification.
 
 ### Class Definition: Message Send → Syntax
 

@@ -49,17 +49,46 @@ defmodule BtAttach.Agent.Backend do
   @doc "Send a question with its pictures; `step/1` follows the answer."
   @spec ask(t(), String.t(), [BtAttach.Agent.Picture.t()]) :: :ok | {:error, map()}
   def ask(backend, prompt, pictures) do
-    # Bytes are a plain binary in Beamtalk, too.
-    pictures =
-      for %{data: data, kind: kind} <- pictures do
-        :beamtalk_class_dispatch.class_send(:AgentPicture, :"bytes:mediaType:", [
-          data,
-          to_beamtalk(kind)
-        ])
-      end
-
-    question = [to_beamtalk(""), to_beamtalk(prompt), pictures, to_beamtalk("IDE")]
+    question = [to_beamtalk(""), to_beamtalk(prompt), given(pictures), to_beamtalk("IDE")]
     result(patiently(backend, 15_000, :"startTurn:prompt:pictures:title:", question))
+  end
+
+  @doc "Whether this program takes a message in the middle of a turn, and says when it read it."
+  @spec steers?(t()) :: boolean()
+  def steers?(backend), do: patiently(backend, 15_000, :canSteer, [])
+
+  @doc """
+  Give the turn that runs another message. The reply has its id. The agent reads it at its
+  next step: `step/1` then gives a message of type `message_read` with that id, and the turn
+  does not end before. After an error nothing was sent.
+  """
+  @spec steer(t(), String.t(), [BtAttach.Agent.Picture.t()]) ::
+          {:ok, String.t()} | {:error, map()}
+  def steer(backend, text, pictures) do
+    arguments = [to_beamtalk(text), given(pictures)]
+
+    case patiently(backend, 15_000, :"steer:pictures:", arguments) do
+      %{"$beamtalk_class": :Result, isOk: true, okValue: id} -> {:ok, from_beamtalk(id)}
+      failed -> result(failed)
+    end
+  end
+
+  @doc """
+  Ask for such a message back. `step/1` says what came of it: `message_taken_back`, or
+  `message_read` if the agent was faster.
+  """
+  @spec take_back(t(), String.t()) :: :ok | {:error, map()}
+  def take_back(backend, id),
+    do: result(patiently(backend, 15_000, :"takeBack:", [to_beamtalk(id)]))
+
+  # Bytes are a plain binary in Beamtalk, too.
+  defp given(pictures) do
+    for %{data: data, kind: kind} <- pictures do
+      :beamtalk_class_dispatch.class_send(:AgentPicture, :"bytes:mediaType:", [
+        data,
+        to_beamtalk(kind)
+      ])
+    end
   end
 
   @doc "Wait up to a second for the next message: `:more`, or how the turn ended."

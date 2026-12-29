@@ -1,0 +1,27 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// FuseActor - BT-7386: an actor that ends with an error in several ways, so
+// beamtalk_actor_crash_tests can check what is shown of its crash.
+
+Actor subclass: FuseActor
+  state: amps = 3
+  state: label = "kitchen"
+  state: wires = #(1, 2)
+  state: held = nil
+
+  hold: value => self.held := value
+
+  blow => self error: "blown"
+
+  blowWith: text => self error: text
+
+  // The error is raised in a method of `Integer`, called from here.
+  divide => self.amps / 0
+
+  // The error is another actor's.
+  ask: other => other explode: "hunter2"
+
+  quit => self stopWith: #broken
+
+  leave => self stopWith: #shutdown

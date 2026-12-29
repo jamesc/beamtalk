@@ -82,8 +82,9 @@ children_count_test() ->
     %% BT-7286: eval_module_pool added.
     %% BT-7371: workspace_lent_names added.
     %% BT-7376: workspace_kept_runs added.
+    %% BT-7386: workspace_crashes added.
     %% BT-7374: workspace_test_index and workspace_test_load added.
-    ?assertEqual(23, length(ChildSpecs)).
+    ?assertEqual(24, length(ChildSpecs)).
 
 children_ids_test() ->
     {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
@@ -339,6 +340,8 @@ all_children_alive_test() ->
             beamtalk_workspace_lent_names,
             %% BT-7376: what a person ran in the IDE.
             beamtalk_workspace_kept_runs,
+            %% BT-7386: the actors that crashed last.
+            beamtalk_workspace_crashes,
             %% BT-7374: what is in the project's test files.
             beamtalk_workspace_test_index,
             %% BT-7374: the load of the tests that no page owns.
@@ -557,6 +560,7 @@ live_development_child_ids() ->
         beamtalk_workspace_turns,
         beamtalk_workspace_lent_names,
         beamtalk_workspace_kept_runs,
+        beamtalk_workspace_crashes,
         beamtalk_workspace_test_index,
         beamtalk_workspace_test_load
     ].

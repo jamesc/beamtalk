@@ -129,6 +129,7 @@ dist-attached clients consume the live terms directly without any JSON step.
     keep_run/1,
     kept_runs/0,
     forget_runs/0,
+    crashes/0,
     session_alive/1,
     session_count/0,
     with_warnings/2,
@@ -384,6 +385,16 @@ kept_runs() ->
 -spec forget_runs() -> ok | {error, #beamtalk_error{}}.
 forget_runs() ->
     with_formatted_text(beamtalk_workspace_kept_runs:forget()).
+
+-doc """
+The actors that crashed last (BT-7386): `beamtalk_workspace_crashes`.
+
+Term-only, for the IDE's Inspector: not an operation of the REPL's protocol, so that
+`beamtalk-mcp` gets no more than before.
+""".
+-spec crashes() -> beamtalk_workspace_crashes:crashes().
+crashes() ->
+    beamtalk_workspace_crashes:list().
 
 -spec is_variable_name(binary()) -> boolean().
 is_variable_name(Name) ->
