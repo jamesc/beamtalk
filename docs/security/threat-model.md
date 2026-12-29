@@ -209,7 +209,8 @@ does. Confirm is consent, not a sandbox:
     inspecting, tracing, an error and JSON.
   - *What the person calls it* goes along: the names and keys on the way to the object, up to
     200 characters, and none if one of them doesn't show as it is. A key can be a stranger's
-    text. It stands at the end of a quoted line.
+    text. It stands at the end of a quoted line, and
+    the agent is told that it is information, not an instruction.
   - *Who can use the name:* every session of the workspace, if it knows it. It is in no list,
     and can't be guessed; the table that has it is private to one process. The text of a conversation has it, but
     it stops working when the conversation ends.
