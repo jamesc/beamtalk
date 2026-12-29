@@ -219,8 +219,8 @@ sealed typed Value subclass: ChangeLog
   /// Everything that one question to the IDE's agent changed:
   /// ```beamtalk
   /// question := "the turn of one of its entries"
-  /// Workspace changes
-  ///   revertAll: (Workspace changes select: [:e | e isActive and: [e turn =:= question]])
+  /// changed := Workspace changes select: [:e | e isActive and: [e turn =:= question]]
+  /// Workspace changes revertAll: changed
   /// // => ERROR: nothing to undo
   /// ```
   revertAll: entries :: List(ChangeEntry) -> Dictionary =>
