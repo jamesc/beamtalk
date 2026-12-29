@@ -184,6 +184,17 @@ pub(crate) fn compile_beside_other_builds(
     }
 }
 
+/// Why a workspace can't have the dependencies of the project in `dir` built: another one
+/// of the project runs, is of another build and loads them from the same files.
+pub(crate) fn other_build_beside(env: &Env, paths: &BeamtalkPaths, dir: &Path) -> Option<String> {
+    let other = other_build_in(env, paths, dir, OwnBuild::Project)?;
+    let (id, versions) = (other.workspace_id, other.versions);
+    Some(format!(
+        "The workspace {id} of this project is of another build and loads its code from the same \
+         files.\n{versions}\nStop it with `beamtalk workspace stop {id}`."
+    ))
+}
+
 fn has_separate_build(project: &Path) -> bool {
     camino::Utf8Path::from_path(project)
         .is_some_and(|root| BuildLayout::new(root).separate().compiled_dir().is_dir())

@@ -187,8 +187,15 @@ impl StartingMcp {
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
         let offline = OfflineTools::tool_router();
         if offline.has_route(&request.name) {
+            let tool = request.name.to_string();
             let call = ToolCallContext::new(&self.offline, request, context);
-            return offline.call(call).await;
+            let mut response = offline.call(call).await?;
+            if let CallToolResponse::Complete(result) = &mut response
+                && let Ok(Slot::Ready(server)) = self.slot.try_lock().as_deref()
+            {
+                server.note_other_build(&tool, result);
+            }
+            return Ok(response);
         }
         let server = match self.ready().await {
             Ok(server) => server,

@@ -16,6 +16,7 @@ run_test_() ->
                 fun beamtalk_test_fs:rm_rf/1, [
                     fun succeeds/1,
                     fun says_which_version_it_builds_for/1,
+                    fun knows_a_refusal_from_a_failure/1,
                     fun answers_what_was_raised/1,
                     fun answers_what_a_failed_build_printed/1,
                     fun keeps_the_end_of_a_long_output/1,
@@ -76,6 +77,22 @@ says_which_version_it_builds_for(Dir) ->
     [
         ?_assertEqual(Expected, beamtalk_workspace_dependency_build:run(Cli, Dir)),
         ?_assertEqual(Expected, without_helper(Dir, Cli, 5000))
+    ].
+
+%% `main.rs` of the command checks its exit status against the same fixture.
+knows_a_refusal_from_a_failure(Dir) ->
+    #{<<"exit_status">> := Status} = beamtalk_test_corpus:load_json_fixture([
+        "runtime",
+        "apps",
+        "beamtalk_runtime",
+        "test",
+        "fixtures",
+        "dependency_build_refused.json"
+    ]),
+    Cli = command(Dir, ["echo why >&2; exit ", integer_to_list(Status)]),
+    [
+        ?_assertEqual({refused, <<"why">>}, beamtalk_workspace_dependency_build:run(Cli, Dir)),
+        ?_assertEqual({refused, <<"why">>}, without_helper(Dir, Cli, 5000))
     ].
 
 answers_what_a_failed_build_printed(Dir) ->

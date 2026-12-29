@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use beamtalk_workspace::pid_liveness::is_process_alive;
 
 /// Answer as an IDE that reaches its workspace does, until the test ends.
-fn serve_as_ide() -> u16 {
+pub(crate) fn serve_as_ide() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
@@ -39,7 +39,7 @@ fn serve_as_ide() -> u16 {
     port
 }
 
-fn write_script(path: &Path, body: &str) {
+pub(crate) fn write_script(path: &Path, body: &str) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -47,7 +47,7 @@ fn write_script(path: &Path, body: &str) {
 }
 
 /// Wait until `path` holds `text`, and return all it holds.
-fn wait_for(path: &Path, text: &str) -> String {
+pub(crate) fn wait_for(path: &Path, text: &str) -> String {
     let deadline = Instant::now() + Duration::from_mins(1);
     loop {
         let content = std::fs::read_to_string(path).unwrap_or_default();

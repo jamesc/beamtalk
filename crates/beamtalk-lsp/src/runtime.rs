@@ -306,6 +306,8 @@ struct RuntimeInner {
     ///
     /// [`connect_to`]: RuntimeClient::connect_to
     conn: Arc<Connection>,
+    /// The workspace's Beamtalk version.
+    workspace_version: String,
 }
 
 impl RuntimeClient {
@@ -414,7 +416,7 @@ impl RuntimeClient {
                 },
             })?;
 
-        // A node of another version is about to be stopped: say what goes with it.
+        // A node of another protocol is about to be stopped: say what goes with it.
         let refused = |e: String| RuntimeError::Connect {
             port,
             reason: match beamtalk_workspace::workspaces_base_dir() {
@@ -425,7 +427,7 @@ impl RuntimeClient {
         perform_auth_handshake(&mut ws, cookie, nonce)
             .await
             .map_err(refused)?;
-        verify_server_versions(&mut ws).await.map_err(refused)?;
+        let workspace_version = verify_server_versions(&mut ws).await.map_err(refused)?;
 
         info!(port, "LSP runtime client connected to workspace");
 
@@ -448,8 +450,17 @@ impl RuntimeClient {
             },
         );
         Ok(Self {
-            inner: Arc::new(RuntimeInner { conn }),
+            inner: Arc::new(RuntimeInner {
+                conn,
+                workspace_version,
+            }),
         })
+    }
+
+    /// The Beamtalk version of the workspace, which can be of another build
+    /// than this server (BT-7416).
+    pub(crate) fn workspace_version(&self) -> &str {
+        &self.inner.workspace_version
     }
 
     /// Send the request for an `executeCommand` call (`eval`, or `save-class`
@@ -771,9 +782,10 @@ async fn perform_auth_handshake(
     .map(|_session_id| ())
 }
 
-/// Client side of the version lock (BT-4327): refuse a stale node via
-/// [`handshake::verify_server_versions_via_describe`].
-async fn verify_server_versions(ws: &mut WsStream) -> Result<(), String> {
+/// Client side of the version lock (BT-4327, BT-7416): refuse a node of another
+/// protocol via [`handshake::verify_server_versions_via_describe`], or return
+/// the node's Beamtalk version.
+async fn verify_server_versions(ws: &mut WsStream) -> Result<String, String> {
     handshake::verify_server_versions_via_describe(
         ws,
         IO_TIMEOUT,
@@ -1554,6 +1566,17 @@ mod tests {
         let sinks = Sinks::new();
         let err = connect_err(&ws, &sinks).await;
         assert_connect_error(&err, ws.port, "version mismatch");
+    }
+
+    /// BT-7416: the same protocol is enough.
+    #[tokio::test]
+    async fn connect_to_accepts_a_node_of_another_build_and_keeps_its_version() {
+        use beamtalk_repl_protocol::test_support as fake;
+        let other: Responder =
+            Box::new(|request| vec![fake::describe_reply(request, &fake::other_build_versions())]);
+        let ws = fake::spawn(Handshake::Ok, "", other).await;
+        let client = connect_client(&ws, &Sinks::new()).await;
+        assert_eq!(client.workspace_version(), fake::OTHER_BUILD);
     }
 
     #[tokio::test]

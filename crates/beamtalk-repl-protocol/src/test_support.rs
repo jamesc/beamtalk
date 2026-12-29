@@ -120,7 +120,9 @@ pub fn text(value: &Value) -> Message {
     Message::Text(value.to_string().into())
 }
 
-pub use crate::test_versions::{matching_versions, stale_versions};
+pub use crate::test_versions::{
+    OTHER_BUILD, matching_versions, other_build_versions, stale_versions,
+};
 
 /// The text frame a node sends in reply to the `describe` `request`,
 /// carrying `versions` (BT-4329). Pass [`stale_versions`] to model a node

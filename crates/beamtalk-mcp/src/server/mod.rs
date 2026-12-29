@@ -33,6 +33,7 @@ use rmcp::{
 };
 
 use beamtalk_repl_protocol::format::{self as fmt, Diagnostic as FmtDiagnostic, OutputMode};
+use beamtalk_repl_protocol::handshake::{other_build_note, versions_of_note};
 
 use crate::client::ReplClient;
 
@@ -140,6 +141,8 @@ pub struct BeamtalkMcp {
     client: Arc<ReplClient>,
     /// The tools that need no workspace, and the path policy of all tools.
     offline: OfflineTools,
+    /// The version of the workspace that a call has told of, if it is another one.
+    told_version: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 /// The tools that work without a workspace: `lint`, `diagnostic_summary`,
@@ -298,6 +301,42 @@ impl BeamtalkMcp {
         Self {
             client,
             offline: OfflineTools { path_policy },
+            told_version: Arc::default(),
+        }
+    }
+
+    /// Say with the answer of `tool` that the workspace is of another build, if it is
+    /// (BT-7416): with the first answer, and with each that isn't the workspace's.
+    fn note_other_build(&self, tool: &str, result: &mut CallToolResult) {
+        let version = self.client.workspace_version();
+        let Some(note) = other_build_note(&version, "beamtalk-mcp") else {
+            return;
+        };
+        let offline = OfflineTools::tool_router();
+        if offline.has_route(tool) {
+            let versions = versions_of_note(&note);
+            let note = format!(
+                "Note: {versions} This answer is from beamtalk-mcp, not from the workspace."
+            );
+            result.content.push(ContentBlock::text(note.clone()));
+            // A client may show only this part of an answer that has it.
+            if let Some(serde_json::Value::Object(answer)) = &mut result.structured_content {
+                answer.insert("note".to_string(), note.into());
+            }
+            return;
+        }
+        let mut told = self
+            .told_version
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if told.as_ref() != Some(&version) {
+            // One of these may have answered before there was a connection.
+            let own: Vec<_> = offline.list_all().into_iter().map(|t| t.name).collect();
+            result.content.push(ContentBlock::text(format!(
+                "Note: {note} These tools answer from beamtalk-mcp: {}.",
+                own.join(", ")
+            )));
+            *told = Some(version);
         }
     }
 
@@ -527,8 +566,13 @@ impl ServerHandler for BeamtalkMcp {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
+        let tool = request.name.to_string();
         let call = ToolCallContext::new(self, request, context);
-        crate::client::in_tool_call(Self::tool_router().call(call)).await
+        let mut response = crate::client::in_tool_call(Self::tool_router().call(call)).await?;
+        if let CallToolResponse::Complete(result) = &mut response {
+            self.note_other_build(&tool, result);
+        }
+        Ok(response)
     }
 
     fn get_info(&self) -> ServerConfig {

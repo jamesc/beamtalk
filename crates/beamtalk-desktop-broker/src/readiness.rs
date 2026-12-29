@@ -235,7 +235,7 @@ pub fn advance(state: ReadinessState, outcome: ProbeOutcome) -> ReadinessState {
 /// Turn a [`ReadinessState::Ready`] whose workspace speaks a different protocol
 /// than `expected` into [`ReadinessState::Failed`] with
 /// [`FailureReason::ProtocolMismatch`] (BT-5033). Any other state passes
-/// through. Exact match, as `handshake::verify_server_versions` does for the
+/// through. The numbers must be equal, as `handshake::verify_server_versions` does for the
 /// REPL, MCP and LSP: a workspace whose report lacks `protocol_version`
 /// (`"unknown"`) predates the lock and is refused too.
 ///

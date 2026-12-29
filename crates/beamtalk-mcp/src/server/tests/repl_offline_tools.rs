@@ -531,6 +531,64 @@ async fn connect_refuses_node_with_stale_toolchain_version() {
     assert!(err.contains("beamtalk workspace stop"), "got: {err}");
 }
 
+/// BT-7416: a node of another build is used. The first answer tells of it, and
+/// each answer that comes from this program's own compiler or library.
+#[tokio::test]
+async fn a_node_of_another_build_is_told_with_the_first_and_with_each_own_answer() {
+    let responder: beamtalk_repl_protocol::test_support::Responder = Box::new(|request| {
+        if request["op"] == "describe" {
+            return vec![describe_reply(request, &other_build_versions())];
+        }
+        let reply = serde_json::json!({"id": request["id"], "status": ["done"], "value": "7"});
+        vec![tokio_tungstenite::tungstenite::Message::Text(
+            reply.to_string().into(),
+        )]
+    });
+    let fake = spawn_ws(HandshakeMode::Ok, "fake-session", responder).await;
+    let client = crate::client::ReplClient::connect(fake.port, "test-cookie", None)
+        .await
+        .expect("the same protocol is enough");
+    let mcp = BeamtalkMcp::new(Arc::new(client), PathPolicy::Unconfined);
+    let (client, server) = serve(mcp).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("A.bt"), "Object subclass: A\n").unwrap();
+    let path = dir.path().to_str().unwrap();
+    let call = async |tool: &'static str, arguments: serde_json::Value| {
+        let arguments = arguments.as_object().unwrap().clone();
+        client
+            .call_tool(CallToolRequestParams::new(tool).with_arguments(arguments))
+            .await
+            .unwrap()
+    };
+    let note = "Workspace runs Beamtalk 0.0.1-other, beamtalk-mcp is ";
+
+    let evaluated = call_text(&call("evaluate", serde_json::json!({"code": "3 + 4"})).await);
+    assert!(evaluated.starts_with("7\nNote: "), "{evaluated}");
+    assert!(evaluated.contains(note), "{evaluated}");
+    let again = call("evaluate", serde_json::json!({"code": "3 + 4"})).await;
+    assert_eq!(call_text(&again), "7");
+
+    for (tool, arguments) in [
+        ("lint", serde_json::json!({"path": path})),
+        ("diagnostic_summary", serde_json::json!({"path": path})),
+        ("search_classes", serde_json::json!({"query": "http"})),
+        ("search_examples", serde_json::json!({"query": "http"})),
+    ] {
+        let result = call(tool, arguments).await;
+        let text = call_text(&result);
+        assert!(
+            text.contains("This answer is from beamtalk-mcp"),
+            "{tool}: {text}"
+        );
+        assert!(text.contains(note), "{tool}: {text}");
+        if let Some(structured) = result.structured_content {
+            assert!(structured["note"].as_str().unwrap().contains(note));
+        }
+    }
+    server.abort();
+}
+
 #[tokio::test]
 async fn reconnect_fails_when_restarted_node_has_stale_versions() {
     // BT-4329: the node restarts on the same port with a different

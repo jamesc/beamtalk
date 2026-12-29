@@ -11,8 +11,11 @@
 #![cfg(target_os = "linux")] // macOS doesn't run a binary that was changed
 
 use crate::cli_common;
+use crate::cli_ide::{serve_as_ide, wait_for, write_script};
+use crate::cli_mcp_start::McpClient;
 
-use std::io::{BufRead, BufReader};
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
@@ -34,21 +37,23 @@ fn other_version(newer: bool) -> String {
     numbers + rest
 }
 
-/// A copy of `beamtalk` in `dir` that says it is `version`.
-fn binary_of_version(dir: &Path, version: &str) -> PathBuf {
-    let mut bytes = std::fs::read(cli_common::beamtalk_binary()).unwrap();
+/// A copy of the program `name` in `dir` that says it is `version`.
+fn binary_of_version(dir: &Path, name: &str, version: &str) -> PathBuf {
+    let original = beamtalk_workspace::resolve_sibling_binary(name).expect("run `cargo build`");
+    let mut bytes = std::fs::read(&original).unwrap();
     let own = beamtalk_version().as_bytes();
     assert_eq!(own.len(), version.len());
     let found: Vec<usize> = memchr_all(&bytes, own);
-    assert!(!found.is_empty(), "the binary holds its version");
+    assert!(
+        !found.is_empty(),
+        "{name} is of another build: run `cargo build`"
+    );
     for at in found {
         bytes[at..at + own.len()].copy_from_slice(version.as_bytes());
     }
-    let path = dir.join(format!("beamtalk-{version}"));
+    let path = dir.join(format!("{name}-{version}"));
     std::fs::write(&path, bytes).unwrap();
-    let mode = std::fs::metadata(cli_common::beamtalk_binary())
-        .unwrap()
-        .permissions();
+    let mode = std::fs::metadata(&original).unwrap().permissions();
     std::fs::set_permissions(&path, mode).unwrap();
     path
 }
@@ -106,13 +111,20 @@ impl Setup {
         self.dir.path().join("probe")
     }
 
-    fn command(&self, exe: &Path, args: &[&str]) -> Command {
+    /// Where the workspaces are, and the runtime that the copies don't find beside them.
+    fn env(&self) -> [(&'static str, OsString); 2] {
         let runtime = cli_common::project_root().join("runtime");
+        [
+            ("BEAMTALK_HOME", self.dir.path().join("home").into()),
+            ("BEAMTALK_RUNTIME_DIR", runtime.into()),
+        ]
+    }
+
+    fn command(&self, exe: &Path, args: &[&str]) -> Command {
         let mut cmd = Command::new(exe);
         cmd.envs(cli_common::test_env())
             .env_remove("RUST_LOG")
-            .env("BEAMTALK_HOME", self.dir.path().join("home"))
-            .env("BEAMTALK_RUNTIME_DIR", runtime)
+            .envs(self.env())
             .current_dir(self.project())
             .args(args);
         cmd
@@ -142,6 +154,38 @@ impl Setup {
         let _ = child.wait();
         read.unwrap();
         line
+    }
+
+    /// What `beamtalk ide` writes until the IDE, a stand-in, is there.
+    fn output_of_ide(&self, exe: &Path) -> String {
+        let ide = self.dir.path().join("ide");
+        let port = serve_as_ide();
+        write_script(
+            &ide.join("bin/server"),
+            &format!(
+                "echo {port} > \"$BT_ATTACH_PORT_FILE.new\"\n\
+                 mv \"$BT_ATTACH_PORT_FILE.new\" \"$BT_ATTACH_PORT_FILE\"\n\
+                 exec sleep 100"
+            ),
+        );
+        let output = self.dir.path().join("ide-output");
+        let file = std::fs::File::create(&output).unwrap();
+        let mut child = self
+            .command(exe, &["ide", "--no-browser", "--ide-dir"])
+            .arg(&ide)
+            .stdin(Stdio::null())
+            .stderr(file.try_clone().unwrap())
+            .stdout(file)
+            .spawn()
+            .unwrap();
+        let said = wait_for(&output, "Press Ctrl+C");
+        let interrupt = Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(interrupt.success());
+        child.wait().unwrap();
+        said
     }
 
     fn status(&self) -> String {
@@ -182,7 +226,7 @@ fn a_command_of_another_build_uses_the_running_workspace_and_changes_nothing() {
     assert!(running.contains("running"), "{running}");
     let built = cli_common::tree_snapshot(&setup.project().join("_build"), &[]);
     for version in [other_version(true), other_version(false)] {
-        let other = binary_of_version(setup.dir.path(), &version);
+        let other = binary_of_version(setup.dir.path(), "beamtalk", &version);
         // A build would compile this. `:sync` has the workspace compile it.
         let later = format!("Object subclass: Later\n\n  class seenBy => \"{version}\"\n");
         cli_common::write_files(&setup.project(), &[("src/Later.bt", &later)]);
@@ -233,6 +277,12 @@ fn a_command_of_another_build_uses_the_running_workspace_and_changes_nothing() {
 
         let line = setup.first_line_of_transcript(&other);
         assert!(line.starts_with(&note("this command")), "{line}");
+
+        let ide = setup.output_of_ide(&other);
+        assert!(
+            text(ide.as_bytes()).contains(&note("this command")),
+            "{ide}"
+        );
 
         // It would replace the files that the workspace loads its code from.
         for (args, why) in [
@@ -292,7 +342,7 @@ fn a_command_that_compiles_for_itself_leaves_the_code_of_the_workspace_alone() {
     );
 
     let version = other_version(true);
-    let other = binary_of_version(setup.dir.path(), &version);
+    let other = binary_of_version(setup.dir.path(), "beamtalk", &version);
     for (args, answer) in [
         (&["test"][..], "1 passed"),
         (&["build"], ""),
@@ -322,18 +372,30 @@ fn a_command_that_compiles_for_itself_leaves_the_code_of_the_workspace_alone() {
     }
     assert!(build_dir.join("separate/dev/ebin").is_dir());
 
-    // What the workspace runs for a `:sync`, after `beamtalk` was replaced.
-    let refused = setup
-        .command(&other, &["deps", "build"])
-        .env("BEAMTALK_BUILD_FOR_VERSION", beamtalk_version())
-        .output()
-        .unwrap();
-    let said = text(&refused.stderr);
-    assert!(!refused.status.success(), "{said}");
-    assert!(
-        said.contains(beamtalk_version()) && said.contains(&version),
-        "{said}"
-    );
+    // What a workspace runs for a `:sync`: this one after `beamtalk` was replaced, and one
+    // of the other build beside it.
+    let refusal: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../runtime/apps/beamtalk_runtime/test/fixtures/dependency_build_refused.json"
+    ))
+    .unwrap();
+    for (for_version, advice) in [
+        (beamtalk_version(), "stop the workspace and start it again"),
+        (version.as_str(), "Stop it with `beamtalk workspace stop"),
+    ] {
+        let refused = setup
+            .command(&other, &["deps", "build"])
+            .env("BEAMTALK_BUILD_FOR_VERSION", for_version)
+            .output()
+            .unwrap();
+        let said = text(&refused.stderr);
+        let status = refused.status.code().map(i64::from);
+        assert_eq!(status, refusal["exit_status"].as_i64(), "{said}");
+        assert!(said.contains(advice), "{said}");
+        assert!(
+            said.contains(beamtalk_version()) && said.contains(&version),
+            "{said}"
+        );
+    }
 
     let connected = setup.run(&other, &["run", "Hello", "run", "--connect"], "");
     assert_eq!(text(&connected.stdout), "from the workspace");
@@ -347,4 +409,107 @@ fn a_command_that_compiles_for_itself_leaves_the_code_of_the_workspace_alone() {
         compiled() != built,
         "the workspace's own build goes to its folder"
     );
+}
+
+#[test]
+fn the_mcp_server_of_another_build_says_which_answers_are_its_own() {
+    let setup = Setup::new();
+    for version in [other_version(true), other_version(false)] {
+        let mcp = binary_of_version(setup.dir.path(), "beamtalk-mcp", &version);
+        let note = format!(
+            "Workspace runs Beamtalk {}, beamtalk-mcp is {version}.",
+            beamtalk_version()
+        );
+        let project = setup.project();
+        let mut client =
+            McpClient::spawn_binary(&mcp, &project, setup.dir.path(), &[], &setup.env());
+        client.initialize("another build");
+        let first = client.evaluate("3 + 4");
+        assert!(first.starts_with('7') && first.contains(&note), "{first}");
+        assert_eq!(client.evaluate("3 + 5"), "8");
+
+        client.send(
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"lint","arguments":{}}}"#,
+        );
+        let lint = client.reply(2, Duration::from_mins(1))["result"].take();
+        let said = lint["structuredContent"]["note"].as_str().unwrap_or("");
+        assert!(said.contains("This answer is from beamtalk-mcp"), "{lint}");
+        assert!(said.contains(&note), "{lint}");
+        client.close_and_expect_eof(Duration::from_secs(30));
+    }
+}
+
+/// One message of the language server protocol.
+fn lsp_message(body: &serde_json::Value) -> String {
+    let body = body.to_string();
+    format!("Content-Length: {}\r\n\r\n{body}", body.len())
+}
+
+/// The next message that a language server writes.
+fn read_lsp_message(from: &mut impl BufRead) -> serde_json::Value {
+    let mut length = 0;
+    loop {
+        let mut line = String::new();
+        assert!(from.read_line(&mut line).unwrap() > 0, "the server ended");
+        match line.trim().strip_prefix("Content-Length: ") {
+            Some(bytes) => length = bytes.parse().unwrap(),
+            None if line.trim().is_empty() => break,
+            None => {}
+        }
+    }
+    let mut body = vec![0; length];
+    from.read_exact(&mut body).unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
+#[test]
+fn the_language_server_of_another_build_works_and_says_so_once() {
+    let setup = Setup::new();
+    let version = other_version(true);
+    let exe = binary_of_version(setup.dir.path(), "beamtalk-lsp", &version);
+    let mut server = setup
+        .command(&exe, &[])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let root = format!("file://{}", setup.project().display());
+    let initialize = serde_json::json!({"processId": null, "rootUri": root, "capabilities": {},
+        "workspaceFolders": [{"uri": root, "name": "probe"}]});
+    let recheck = serde_json::json!({"command": "beamtalk.recheckImage", "arguments": []});
+    let note = format!(
+        "Workspace runs Beamtalk {}, the editor's language server is {version}.",
+        beamtalk_version()
+    );
+    let mut to = server.stdin.take().unwrap();
+    let mut from = BufReader::new(server.stdout.take().unwrap());
+    let mut shown = 0;
+    for (id, method, params) in [
+        (1, "initialize", initialize),
+        (2, "workspace/executeCommand", recheck.clone()),
+        (3, "workspace/executeCommand", recheck),
+    ] {
+        let request =
+            serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        to.write_all(lsp_message(&request).as_bytes()).unwrap();
+        loop {
+            let message = read_lsp_message(&mut from);
+            if message["method"] == "window/showMessage" {
+                assert!(message.to_string().contains(&note), "{message}");
+                shown += 1;
+            } else if message["id"] == id && message.get("method").is_none() {
+                assert!(message.get("error").is_none(), "{message}");
+                break;
+            }
+        }
+        if id == 1 {
+            let ready =
+                serde_json::json!({"jsonrpc": "2.0", "method": "initialized", "params": {}});
+            to.write_all(lsp_message(&ready).as_bytes()).unwrap();
+        }
+    }
+    assert_eq!(shown, 1);
+    server.kill().unwrap();
+    server.wait().unwrap();
 }

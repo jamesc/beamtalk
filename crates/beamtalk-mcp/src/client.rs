@@ -155,6 +155,8 @@ pub struct ReplClient {
     /// Abort handle for the background keepalive task. Uses `std::sync::Mutex`
     /// (not tokio) so it can be aborted in the synchronous `Drop` impl.
     keepalive_abort: std::sync::Mutex<tokio::task::AbortHandle>,
+    /// The Beamtalk version of the workspace on the other side.
+    workspace_version: std::sync::Mutex<String>,
 }
 
 /// What `beamtalk-mcp`'s options ask of its connection to the workspace.
@@ -234,6 +236,14 @@ impl ReplClient {
         self.workspace_id.as_deref()
     }
 
+    /// The Beamtalk version of the workspace that this client is connected to.
+    pub fn workspace_version(&self) -> String {
+        match self.workspace_version.lock() {
+            Ok(version) => version.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
     /// Connect to a REPL server at the given port on localhost with cookie auth.
     /// This variant supports optional session resume by including a `resume` field
     /// in the auth handshake which the server understands.
@@ -262,7 +272,7 @@ impl ReplClient {
             })?;
 
         let nonce = expected_nonce(workspace_id.as_deref(), port)?;
-        let (session_id, request_jobs) = authenticate(
+        let (session_id, request_jobs, workspace_version) = authenticate(
             &mut ws,
             port,
             cookie,
@@ -287,6 +297,7 @@ impl ReplClient {
             workspace_id,
             terms,
             keepalive_abort: std::sync::Mutex::new(keepalive_abort),
+            workspace_version: std::sync::Mutex::new(workspace_version),
         })
     }
 
@@ -413,7 +424,7 @@ impl ReplClient {
             .clone();
         let nonce = expected_nonce(self.workspace_id.as_deref(), connect_port)?;
         // A restarted node may run a different toolchain — this re-verifies (BT-4327).
-        let (session_id, request_jobs) = authenticate(
+        let (session_id, request_jobs, workspace_version) = authenticate(
             &mut ws,
             connect_port,
             &cookie,
@@ -445,6 +456,10 @@ impl ReplClient {
             std::mem::replace(&mut *slot, Arc::clone(&conn))
         };
         old.close().await;
+        *self
+            .workspace_version
+            .lock()
+            .map_err(|_| "Internal version state unavailable".to_string())? = workspace_version;
         if connect_port != cached_port {
             self.port.store(connect_port, Ordering::Relaxed);
         }
@@ -1292,9 +1307,10 @@ fn spawn_keepalive(conn: Arc<Connection>) -> tokio::task::JoinHandle<()> {
     })
 }
 
-/// Authenticate on the workspace at `port` and check its versions. A node of
-/// another version is refused with the unsaved edits that stopping it would
-/// cost (BT-7095).
+/// Authenticate on the workspace at `port` and check its protocol. Returns the
+/// session, whether requests run as jobs, and the workspace's Beamtalk version.
+/// A refused node comes with the unsaved edits that stopping it would cost
+/// (BT-7095).
 async fn authenticate<S>(
     ws: &mut tokio_tungstenite::WebSocketStream<S>,
     port: u16,
@@ -1303,15 +1319,15 @@ async fn authenticate<S>(
     nonce: Option<&str>,
     request_jobs: bool,
     terms: &ConnectionTerms,
-) -> Result<(Option<String>, bool), String>
+) -> Result<(Option<String>, bool, String), String>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     let authenticated = async {
-        let granted =
+        let (session, request_jobs) =
             perform_auth_handshake(ws, cookie, resume, nonce, request_jobs, terms).await?;
-        verify_server_versions(ws).await?;
-        Ok(granted)
+        let version = verify_server_versions(ws).await?;
+        Ok((session, request_jobs, version))
     }
     .await;
     authenticated.map_err(|e| match beamtalk_workspace::workspaces_base_dir() {
@@ -1446,12 +1462,13 @@ pub async fn probe_workspace_identity(port: u16, nonce: &str, timeout: Duration)
     outcome
 }
 
-/// Client side of the version lock (BT-4327): refuse a stale node via
-/// [`handshake::verify_server_versions_via_describe`]. The error propagates
+/// Client side of the version lock (BT-4327, BT-7416): refuse a node of another
+/// protocol via [`handshake::verify_server_versions_via_describe`], or return
+/// the node's Beamtalk version. The error propagates
 /// to the tool caller — tools must not swallow it into an offline fallback.
 async fn verify_server_versions<S>(
     ws: &mut tokio_tungstenite::WebSocketStream<S>,
-) -> Result<(), String>
+) -> Result<String, String>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {

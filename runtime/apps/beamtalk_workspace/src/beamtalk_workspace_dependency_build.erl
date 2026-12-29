@@ -21,6 +21,11 @@ them under the project's build lock, as `beamtalk build` does.
 -define(BUILD_TIMEOUT_MS, 600000).
 %% The end of the build's output is where its error is.
 -define(MAX_BUILD_OUTPUT, 16384).
+%% The exit status of a command that can't build for this workspace. `main.rs` of the
+%% command has it too; the fixture `dependency_build_refused.json` checks both.
+-define(REFUSED, 78).
+
+-type result() :: {ok, [binary()]} | {error, binary()} | {refused, binary()}.
 
 -doc """
 Build the dependencies of the project at `ProjectPath` with the command `Cli`.
@@ -28,14 +33,15 @@ Build the dependencies of the project at `ProjectPath` with the command `Cli`.
 that is now used in a higher version because another one needs it, or in one that
 `[overrides]` sets against what another one needs.
 `{error, Output}` has the end of what the command printed, its stderr last, or why it
-has no answer. A build that takes too long is killed; without `beamtalk-exec` only its
+has no answer. `{refused, Why}`: the command can't build for this workspace, and `Why`
+says what to do. A build that takes too long is killed; without `beamtalk-exec` only its
 port is closed, and it ends when it next writes.
 """.
--spec run(file:filename(), file:filename()) -> {ok, [binary()]} | {error, binary()}.
+-spec run(file:filename(), file:filename()) -> result().
 run(Cli, ProjectPath) ->
     run(Cli, ProjectPath, ?BUILD_TIMEOUT_MS).
 
--spec run(file:filename(), file:filename(), timeout()) -> {ok, [binary()]} | {error, binary()}.
+-spec run(file:filename(), file:filename(), timeout()) -> result().
 run(Cli, ProjectPath, TimeoutMs) ->
     Options = #{
         dir => beamtalk_native_text:from_native(ProjectPath),
@@ -59,8 +65,8 @@ run(Cli, ProjectPath, TimeoutMs) ->
             {error, beamtalk_error:format_text("~ts could not be run: ~ts", [Cli, Reason])}
     end.
 
-%% A `beamtalk` that was replaced while this node runs refuses to build for it (BT-7416):
-%% this node loads only what its own version compiled.
+%% With its version a `beamtalk` that was replaced while this node runs refuses to build
+%% for it (BT-7416): this node loads only what its own version compiled.
 -spec environment() -> [{string(), binary()}].
 environment() ->
     [
@@ -71,8 +77,7 @@ environment() ->
 %% Without `beamtalk-exec` (a `beamtalk` that is installed or linked on its own)
 %% the build still runs, in a plain port. Its exit status is right on every
 %% platform; only on Windows can the output of a failed build be incomplete.
--spec run_in_port(file:filename(), file:filename(), timeout()) ->
-    {ok, [binary()]} | {error, binary()}.
+-spec run_in_port(file:filename(), file:filename(), timeout()) -> result().
 run_in_port(Cli, ProjectPath, TimeoutMs) ->
     try
         open_port({spawn_executable, Cli}, [
@@ -96,7 +101,7 @@ run_in_port(Cli, ProjectPath, TimeoutMs) ->
             {error, beamtalk_error:format_text("~ts could not be run: ~tp", [Cli, Reason])}
     end.
 
--spec await_build(port(), reference(), binary()) -> {ok, [binary()]} | {error, binary()}.
+-spec await_build(port(), reference(), binary()) -> result().
 await_build(Port, Timer, Output) ->
     receive
         {Port, {data, Data}} ->
@@ -141,7 +146,9 @@ version_notes(Output) ->
     ].
 
 %% What a failed build printed, or its exit status if it printed nothing.
--spec failed(integer(), binary()) -> {error, binary()}.
+-spec failed(integer(), binary()) -> {error | refused, binary()}.
+failed(?REFUSED, Output) ->
+    {refused, string:trim(printable(Output))};
 failed(Status, Output) ->
     case string:trim(printable(Output)) of
         <<>> -> {error, beamtalk_error:format_text("the build ended with status ~b", [Status])};
