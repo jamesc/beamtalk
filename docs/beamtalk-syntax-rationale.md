@@ -301,7 +301,7 @@ A block that assigns an outer local and is stored, returned or passed to any oth
 self myCustomLoop: [:x | count := count + x]
 ```
 
-See [beamtalk-language-features.md](beamtalk-language-features.md#control-flow-and-mutations) for full specification.
+See [Blocks and Control Flow](guide-blocks-and-control-flow.md#control-flow-and-mutations) for full specification.
 
 ### Class Definition: Message Send → Syntax
 
@@ -355,7 +355,7 @@ Type define: RestartStrategy as: #temporary | #transient | #permanent
 
 The keyword-message form has a real uniformity argument behind it: `subclass:` and `Protocol define:` are both keyword-message-shaped declarations (or, per the section above, *parsed as* keyword messages), so spelling a third declaration kind the same way is "discoverable by analogy" — learn one declaration shape, recognize all three.
 
-**Why a dedicated form was chosen instead — the analogy doesn't hold.** `subclass:`/`Protocol define:` describe *runtime-reflective objects*: a class is something you later send `new` or `methods` to; a protocol is something you send `requiredMethods` to. Both `Object` and `Protocol` are real receivers with a real metaclass tower behind them (ADR 0036). A type alias has none of this — it is **pure compile-time erasure** (see [Named Type Aliases](beamtalk-language-features.md#named-type-aliases-type-declarations-adr-0108)): `RestartStrategy` never becomes a BEAM module, is never a message receiver, and has no runtime representation to reflect on. Dressing its declaration as a send to a pseudo-class `Type` — which, unlike `Protocol`, is not a real registry surface — would be a **false affordance**: it invites `Type respondsTo: #define:`-style reasoning about an object that doesn't exist. Honesty of form outweighs the uniformity argument here, the same trade this document's [Class Definition](#class-definition-message-send--syntax) section already makes for `subclass:` itself (parsed syntax that merely *looks* like a send, chosen over inventing yet another shape).
+**Why a dedicated form was chosen instead — the analogy doesn't hold.** `subclass:`/`Protocol define:` describe *runtime-reflective objects*: a class is something you later send `new` or `methods` to; a protocol is something you send `requiredMethods` to. Both `Object` and `Protocol` are real receivers with a real metaclass tower behind them (ADR 0036). A type alias has none of this — it is **pure compile-time erasure** (see [Named Type Aliases](guide-unions-and-shapes.md#named-type-aliases-type-declarations-adr-0108)): `RestartStrategy` never becomes a BEAM module, is never a message receiver, and has no runtime representation to reflect on. Dressing its declaration as a send to a pseudo-class `Type` — which, unlike `Protocol`, is not a real registry surface — would be a **false affordance**: it invites `Type respondsTo: #define:`-style reasoning about an object that doesn't exist. Honesty of form outweighs the uniformity argument here, the same trade this document's [Class Definition](#class-definition-message-send--syntax) section already makes for `subclass:` itself (parsed syntax that merely *looks* like a send, chosen over inventing yet another shape).
 
 A dedicated `type` form also wins on the feature's own terms: the whole point of naming a union is to make repeating it *cheap* — `Type define: X as: ...` is three keywords longer for zero expressive gain, working against the ergonomics the feature exists to deliver. And every language a newcomer might arrive from spells an alias this way — Erlang `-type restart() :: ... .`, Gleam `type X = ...`, TypeScript `type X = ...`, Elixir `@type` — so `type Name = ...` is guessable cold, with no Beamtalk-specific lookup required.
 
@@ -522,7 +522,7 @@ result := agent analyze: data
 agent logEvent: data!       // ! sends via gen_server:cast
 ```
 
-Synchronous sends (`.`) use `gen_server:call`; async sends (`!`) use `gen_server:cast`. See [beamtalk-language-features.md](beamtalk-language-features.md#actor-message-passing) for full messaging semantics.
+Synchronous sends (`.`) use `gen_server:call`; async sends (`!`) use `gen_server:cast`. See [Actors](guide-actors.md#actor-message-passing) for full messaging semantics.
 
 ### Pattern Matching
 
@@ -532,11 +532,11 @@ status match: [#ok -> "success"; #error -> "failure"; _ -> "unknown"]
 42 match: [n -> n + 1]  // => 43
 ```
 
-Destructuring assignment is also supported: `{x, y} := expr` for tuples, `#[a, ...rest] := expr` for arrays. See [beamtalk-language-features.md](beamtalk-language-features.md#pattern-matching) for the full pattern matching specification.
+Destructuring assignment is also supported: `{x, y} := expr` for tuples, `#[a, ...rest] := expr` for arrays. See [Patterns and Destructuring](guide-pattern-matching.md#pattern-matching) for the full pattern matching specification.
 
 ### Supervision Trees
 
-Beamtalk provides declarative OTP supervision via `Supervisor subclass:` and `DynamicSupervisor subclass:` (ADR 0059). See [beamtalk-language-features.md](beamtalk-language-features.md#supervision-trees-adr-0059) for the full specification.
+Beamtalk provides declarative OTP supervision via `Supervisor subclass:` and `DynamicSupervisor subclass:` (ADR 0059). See [Supervision](guide-supervision.md#supervision-trees-adr-0059) for the full specification.
 
 ```
 Supervisor subclass: WebApp

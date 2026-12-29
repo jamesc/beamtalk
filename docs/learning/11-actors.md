@@ -352,7 +352,7 @@ TestCase subclass: Ch11SharedState
 
 Use an actor when the state is more than a number or needs behaviour, `Ets`
 for a cache, and a class method for a constant. See
-[Class-Side Methods](../beamtalk-language-features.md#class-side-methods-adr-0048).
+[Class-Side Methods](../guide-classes-and-values.md#class-side-methods-adr-0048).
 
 ## Messages to itself, later
 
@@ -391,7 +391,7 @@ The answer is a `Timer`. After `cancel` the message doesn't come any more.
 
 For work that repeats, let the method set the next one: the last line of `look`
 is `(self after: 1000) look`. See
-[Messages to Itself, Later](../beamtalk-language-features.md#messages-to-itself-later).
+[Messages to Itself, Later](../guide-servers-and-timers.md#messages-to-itself-later).
 
 ## When another actor ends
 
@@ -434,7 +434,7 @@ TestCase subclass: Ch11Watch
 `reason kind` tells how it ended: `#normal`, `#shutdown`, `#crashed`, `#killed`,
 `#gone` (it had ended before) or `#disconnected` (its node can't be reached).
 After a crash `reason error` is the exception. See
-[When Another Actor Ends](../beamtalk-language-features.md#when-another-actor-ends).
+[When Another Actor Ends](../guide-servers-and-timers.md#when-another-actor-ends).
 
 ## When the answer comes later
 
@@ -477,14 +477,14 @@ TestCase subclass: Ch11Ask
 
 There is no time limit unless you set one: keep what `ask:then:` answers, send
 yourself a message with `self after:`, and `cancel` there. See
-[When the Answer Comes Later](../beamtalk-language-features.md#when-the-answer-comes-later).
+[When the Answer Comes Later](../guide-servers-and-timers.md#when-the-answer-comes-later).
 
 ## Actor vs Server
 
 Most actors use `Actor subclass:`. If you need to receive raw Erlang messages
 (from sockets, ports and Erlang libraries), use `Server subclass:`
 instead. Server is an abstract subclass of Actor — migration is a one-word
-change. See the [Server documentation](../beamtalk-language-features.md#server--otp-interop-adr-0065)
+change. See the [Server documentation](../guide-servers-and-timers.md#server--otp-interop-adr-0065)
 for details.
 
 ## Key differences from Value classes

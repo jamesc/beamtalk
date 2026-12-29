@@ -34,7 +34,7 @@ These Smalltalk reflection features cannot be implemented on the BEAM VM ([ADR 0
 
 ### A Character Is an Integer Once Its Type Is Out of Sight
 
-At run time a `Character` is its Integer code point, with no tag. Only statically Character-typed forms (a literal such as `$a`, `Character value: 97`, and the other forms listed in [Character Methods](beamtalk-language-features.md#character-methods)) dispatch as `Character`. A Character stored in a local or REPL binding, read from a collection or `Dictionary`, or passed through a `:: Character` parameter, field or `-> Character` result dispatches as an `Integer`: `class` answers `Integer` and `printString` shows `97`, not `$a`. Use `Character value: x` to get the Character view back. This is a documented limit, not a bug; tagging Characters at run time is not planned.
+At run time a `Character` is its Integer code point, with no tag. Only statically Character-typed forms (a literal such as `$a`, `Character value: 97`, and the other forms listed in [Character Methods](guide-text-and-numbers.md#character-methods)) dispatch as `Character`. A Character stored in a local or REPL binding, read from a collection or `Dictionary`, or passed through a `:: Character` parameter, field or `-> Character` result dispatches as an `Integer`: `class` answers `Integer` and `printString` shows `97`, not `$a`. Use `Character value: x` to get the Character view back. This is a documented limit, not a bug; tagging Characters at run time is not planned.
 
 ### `on:do:`, `ensure:`, `whileTrue:` and `whileFalse:` on a Class of Your Own
 
