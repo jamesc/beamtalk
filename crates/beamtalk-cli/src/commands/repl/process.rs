@@ -20,6 +20,8 @@ use beamtalk_cli::repl_startup;
 
 use super::{MAX_CONNECT_RETRIES, RETRY_DELAY_MS, ReplClient};
 use crate::commands::cookie_env;
+use crate::commands::slow_start::SlowStart;
+use beamtalk_repl_protocol::handshake;
 
 /// Start the BEAM node with REPL backend.
 ///
@@ -72,6 +74,9 @@ pub(crate) fn start_beam_node(
             beam_paths.runtime_ebin.display()
         ));
     }
+
+    // BT-7352: a node of another version would refuse this command.
+    crate::commands::runtime_version::require_matching_runtime(env, &beam_paths)?;
 
     info!(
         "Starting BEAM node with REPL backend on port {}...",
@@ -263,7 +268,9 @@ fn connect_with_retries_and_delay(
         match ReplClient::connect(workspaces_root, host, port, cookie) {
             Ok(client) => return Ok(client),
             Err(e) => {
-                if attempt == max_retries {
+                // Another version stays one (BT-7352).
+                let refused = handshake::version_mismatch(&e.to_string()).is_some();
+                if refused || attempt == max_retries {
                     return Err(e);
                 }
                 std::thread::sleep(Duration::from_millis(retry_delay_ms));
@@ -317,9 +324,11 @@ fn read_port_within(child: &mut Child, cookie: &str, limit: Duration) -> Result<
     let stderr = drain_child_stderr(child);
 
     let deadline = Instant::now() + limit;
+    let mut slow = SlowStart::new();
     let mut said = LastLines::default();
     let ended = loop {
-        match stdout.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match stdout.recv_timeout(slow.quiet_for().map_or(left, |quiet| quiet.min(left))) {
             Ok(line) => {
                 if let Some(port_str) = line.strip_prefix("BEAMTALK_PORT:") {
                     let port = port_str
@@ -330,6 +339,9 @@ fn read_port_within(child: &mut Child, cookie: &str, limit: Duration) -> Result<
                     return Ok(port);
                 }
                 said.push(&line.replace(cookie, HIDDEN_COOKIE));
+            }
+            Err(RecvTimeoutError::Timeout) if Instant::now() < deadline => {
+                slow.waiting_for("the node to start its applications", None);
             }
             Err(RecvTimeoutError::Timeout) => break false,
             Err(RecvTimeoutError::Disconnected) => break true,
@@ -826,5 +838,22 @@ mod tests {
                 .contains("Failed to connect to REPL backend"),
             "got: {err}"
         );
+    }
+
+    /// BT-7352: another version stays one, so there is no second try.
+    #[test]
+    fn connect_with_retries_ends_at_the_first_version_mismatch() {
+        use crate::commands::test_support::{
+            OTHER_VERSION, empty_workspaces_root, spawn_counting_auth_error_server,
+        };
+
+        let (port, refused) = spawn_counting_auth_error_server(OTHER_VERSION);
+        let root = empty_workspaces_root();
+        let result = connect_with_retries_and_delay(&root, "127.0.0.1", port, "cookie", 5, 5);
+        let Err(err) = result else {
+            panic!("a node of another version refuses the connection");
+        };
+        assert!(err.to_string().contains("Version mismatch"), "got: {err}");
+        assert_eq!(refused.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }

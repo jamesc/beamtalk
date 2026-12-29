@@ -698,8 +698,8 @@ instances_waiting_test_() ->
                 ?assertEqual([Waiting#beamtalk_object.pid], maps:get(pids, Finding))
             end),
             %% A class that answers what it has no method for gets the message, so there is
-            %% nothing to warn about. An actor's dispatch runs no inherited
-            %% `doesNotUnderstand:args:`, so an heir is named. The cast shows what holds.
+            %% nothing to warn about, also if it inherits its `doesNotUnderstand:args:`
+            %% (BT-7345). The cast shows what holds.
             ?_test(begin
                 Load = fun(Source, State) ->
                     Path = filename:join(
@@ -737,9 +737,71 @@ instances_waiting_test_() ->
                     end
                  || {Class, Outcome} <- [
                         {'LoaderShapeProxy', {refresh, []}},
-                        {'LoaderShapeProxyHeir', {nil, [[refresh]]}}
+                        {'LoaderShapeProxyHeir', {refresh, []}}
                     ]
                 ]
+            end),
+            %% BT-7345: a reload of a superclass adds and removes its `doesNotUnderstand:args:`. A
+            %% running actor of a subclass, whose own module stays as it was, follows with its next
+            %% message and keeps its state.
+            ?_test(begin
+                Base = filename:join(
+                    beamtalk_test_fs:base_dir(),
+                    "loader_shape_dnu_" ++ beamtalk_test_unique:id()
+                ),
+                Load = fun(Name, Source, State) ->
+                    Path = Base ++ Name ++ ".bt",
+                    ok = file:write_file(Path, Source),
+                    {ok, _, Next} = beamtalk_repl_loader:handle_load(
+                        Path, State, beamtalk_repl_compiler:build_class_indexes()
+                    ),
+                    Next
+                end,
+                Without = [
+                    "Actor subclass: LoaderShapeDnu\n",
+                    "  state: seen = 0\n",
+                    "  seen => self.seen\n",
+                    "  later => (self after: 0) refresh\n"
+                ],
+                With = fun(Step) ->
+                    [
+                        Without,
+                        "  doesNotUnderstand: _selector args: _args =>\n",
+                        "    self.seen := self.seen + ",
+                        Step,
+                        "\n"
+                    ]
+                end,
+                State1 = Load("base", Without, state0()),
+                State2 = Load("heir", "LoaderShapeDnu subclass: LoaderShapeDnuHeir\n", State1),
+                Actor = beamtalk_class_dispatch:class_send('LoaderShapeDnuHeir', spawn, []),
+                Module = Actor#beamtalk_object.class_mod,
+                Md5 = Module:module_info(md5),
+                Send = fun(Selector) -> beamtalk_message_dispatch:send(Actor, Selector, []) end,
+                %% The send, the cast and the timer's message each count.
+                All = fun() ->
+                    _ = Send(refresh),
+                    ok = beamtalk_message_dispatch:cast(Actor, refresh, []),
+                    Before = Send(seen),
+                    _ = Send(later),
+                    beamtalk_test_wait:until(fun() -> Send(seen) > Before end),
+                    Send(seen)
+                end,
+                Nothing = fun(Seen) ->
+                    ?assertBtError(does_not_understand, Send(refresh)),
+                    ok = beamtalk_message_dispatch:cast(Actor, refresh, []),
+                    ?assertEqual(Seen, Send(seen))
+                end,
+                Nothing(0),
+                State3 = Load("base", With("1"), State2),
+                ?assertEqual(3, All()),
+                State4 = Load("base", With("10"), State3),
+                ?assertEqual(33, All()),
+                State5 = Load("base", Without, State4),
+                Nothing(33),
+                _ = Load("base", With("1"), State5),
+                ?assertEqual(36, All()),
+                ?assertEqual(Md5, Module:module_info(md5))
             end)
         ]}}.
 

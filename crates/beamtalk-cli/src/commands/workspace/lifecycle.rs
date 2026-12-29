@@ -17,6 +17,8 @@ use beamtalk_cli::repl_startup::BeamPaths;
 use miette::{IntoDiagnostic, Result, miette};
 use serde::Serialize;
 
+use crate::commands::runtime_version::require_matching_runtime;
+
 use super::epmd::{
     EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS, EPMD_CONFLICT_MAX_RETRIES,
     EPMD_CONFLICT_RETRY_INTERVAL_MS, is_epmd_name_conflict, wait_for_epmd_deregistration,
@@ -295,6 +297,12 @@ pub fn get_or_start_workspace(
     // The lock is released when `_lock` is dropped at end of scope (including error paths).
     let _lock = acquire_workspace_lock(env, paths, &workspace_id)?;
 
+    // A start that is refused (BT-7352, see below) leaves no new workspace behind:
+    // `workspace stop` in this project would find it instead of the running one.
+    if !workspace_exists(paths, &workspace_id)? {
+        require_matching_runtime(env, beam_paths)?;
+    }
+
     // Create workspace if it doesn't exist (under lock)
     create_workspace_impl(paths, &workspace_id, project_path)?;
 
@@ -314,6 +322,9 @@ pub fn get_or_start_workspace(
         errln!("Cleaning up orphaned workspace: {workspace_id}");
         cleanup_stale_node_info(paths, &workspace_id)?;
     }
+
+    // BT-7352: a node of another version would refuse this command.
+    require_matching_runtime(env, beam_paths)?;
 
     // BT-5396 / BT-5398: a node of this name may still hold its epmd
     // registration — one still exiting (a `stop` that just returned, a node

@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Its own override is nearer than the one it inherits (BT-7345).
+Bt7345Heir subclass: Bt7345Nearer
+
+  doesNotUnderstand: _selector args: _arguments =>
+    self.count := self.count + 100
+    #nearer

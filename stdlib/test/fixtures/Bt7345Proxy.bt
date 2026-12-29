@@ -1,0 +1,18 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Takes every message, and keeps what came (BT-7345).
+Actor subclass: Bt7345Proxy
+  state: seen = #()
+
+  seen => self.seen
+
+  unknownSoon => (self after: 0) soon: 7
+
+  unknownInside => self perform: #inside
+
+  /// Runs a block of the actor's own, which writes the state too.
+  doesNotUnderstand: selector args: arguments =>
+    selector =:= #refused ifTrue: [super doesNotUnderstand: selector args: arguments]
+    #(selector) do: [:each | self.seen := self.seen add: {each, arguments}]
+    #caught

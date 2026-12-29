@@ -273,6 +273,7 @@ impl ProtocolClient {
             identity,
         };
         let link = Blocking::connect(spec, resume).map_err(|e| {
+            let e = super::runtime_version::with_dist_advice(e);
             let e = handshake::with_unsaved_edits(e, &workspaces_root, cookie, port);
             miette!("{e}")
         })?;

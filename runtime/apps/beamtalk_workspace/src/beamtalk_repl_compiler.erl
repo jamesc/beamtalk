@@ -868,7 +868,8 @@ compile_file_with_warnings(Source, Path, StdlibMode, ModuleNameOverride, Indexes
     wrap_compiler_errors(
         fun() ->
             Compile = fun(Opts) -> compile_source(SourceBin, Opts, First) end,
-            case compile_in_own_module(Compile, Options, Replaces, Path) of
+            Ahead = with_module_ahead(First, Options, Replaces, Path),
+            case compile_in_own_module(Compile, Ahead, Replaces, Path) of
                 {ok,
                     #{
                         core_erlang := CoreErlang,
@@ -979,6 +980,26 @@ compile_in_own_module(Compile, Options, Replaces, Path) ->
         Other ->
             Other
     end.
+
+%% A file that was compiled ahead for another module than the usual one is asked for with that one
+%% at once, if it is still the right one.
+-spec with_module_ahead(
+    beamtalk_workspace_compile_first:compiled() | none, map(), [binary()], string() | undefined
+) -> map().
+with_module_ahead(none, Options, _Replaces, _Path) ->
+    Options;
+with_module_ahead(First, #{module_name := Usual} = Options, Replaces, Path) ->
+    case beamtalk_workspace_compile_first:target(First) of
+        {Module, [_ | _] = Defined} when Module =/= Usual ->
+            case beamtalk_repl_module_owner:module_for(Usual, Defined, Replaces, Path) of
+                Module -> Options#{module_name := Module};
+                _ -> Options
+            end;
+        _ ->
+            Options
+    end;
+with_module_ahead(_First, Options, _Replaces, _Path) ->
+    Options.
 
 in_module(Compile, Options, Usual, Classes, Replaces, Path, Compiled) ->
     Defined = beamtalk_repl_loader_support:class_keys(Classes),

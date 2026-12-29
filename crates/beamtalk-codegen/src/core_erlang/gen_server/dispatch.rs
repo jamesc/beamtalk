@@ -532,8 +532,9 @@ impl CoreErlangGenerator {
     ///    `super/5` and `call_foreign/3`. Only `{'compiled', ...}` is taken
     ///    here; a `{'value', ...}` verdict (BT-4260, for value-type
     ///    `dispatch/3` arms) is slow for an actor;
-    /// 1. otherwise the class hierarchy walk (`beamtalk_dispatch:super`)
-    /// 2. `doesNotUnderstand:args:` handler
+    /// 1. otherwise the class hierarchy walk (`beamtalk_dispatch:super`), which
+    ///    also runs an inherited `doesNotUnderstand:args:` (BT-7345)
+    /// 2. the class's own `doesNotUnderstand:args:`
     /// 3. `#beamtalk_error{}` fallback
     ///
     /// Every route binds `InheritedOutcome`, so the reply / DNU / raise
@@ -663,7 +664,9 @@ impl CoreErlangGenerator {
         ]
     }
 
-    /// Generates the `doesNotUnderstand:args:` check and `#beamtalk_error{}` fallback.
+    /// Generates the check for the class's own `doesNotUnderstand:args:` and the
+    /// `#beamtalk_error{}` fallback. An inherited one depends on the superclasses
+    /// loaded now, so `beamtalk_dispatch:super/5` has run it before this.
     fn generate_dnu_fallback(&self, class_name: &str) -> Document<'static> {
         let module_name = &self.module_name;
         let hint = "Check spelling or use 'respondsTo:' to verify method exists";

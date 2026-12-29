@@ -172,6 +172,19 @@ impl ClassHierarchy {
             .is_some_and(|info| Self::defines_dnu_override(info, &info.methods))
     }
 
+    /// Whether any class has a class method `selector`, or answers every
+    /// message to it with a `doesNotUnderstand:args:` of its class side.
+    /// Records a whole-hierarchy scan.
+    #[must_use]
+    pub fn any_class_answers(&self, selector: &str) -> bool {
+        self.classes.iter().any(|(name, info)| {
+            self.class_method_indexes
+                .get(name)
+                .is_some_and(|index| index.contains_key(selector))
+                || Self::defines_dnu_override(info, &info.class_methods)
+        })
+    }
+
     fn defines_dnu_override(info: &ClassInfo, methods: &[MethodInfo]) -> bool {
         info.name.as_str() != "ProtoObject"
             && methods.iter().any(|m| {
