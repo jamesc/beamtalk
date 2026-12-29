@@ -92,9 +92,9 @@ Loading a class again works while one of its constructors runs, also in a releas
 - **In a destructuring assignment and in a binary pattern, all three are a compile error.** Use `_` to ignore the value, or bind a variable and compare it. Only in a list pattern with a tail, `#(nil | t) := xs`, does `nil` still test for `nil`.
 - **`nil`, `true`, `false`, `self` and `super` can't be the name of a variable.** Choose another name. `[:self | …]` and fields with these names still work.
 
-## The IDE's start page
+## The IDE has new screens
 
-`/` leads to the new screens at `/next`. The old ones are at `/classic`. Change a script or a bookmark that uses the old screens at `/`.
+`/` leads to the new screens at `/next`, and those of 0.11 are gone. Change a script that uses them. [The IDE guide](deployment/remote-liveview-ide.md#the-screens) says what is where now, and what the new ones don't have: Erlang source, a class's definition and its sections are changed in the file, or a definition by evaluating it in the Workspace panel.
 
 ## Handlers for missing actors
 

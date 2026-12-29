@@ -66,10 +66,8 @@ identically however you installed it.
 ## The screens
 
 The IDE opens at `/next`: the start page, for example `http://localhost:4000`, leads
-there, as `beamtalk ide` does. The screen that was the start page up to 0.11 is at
-`/classic`. *Old screen* below the list of classes or objects goes there, and *New screen* comes back.
-Both work on the same workspace, with the same sign-in and roles. The old one gets bug
-fixes only and is to be removed later.
+there, as `beamtalk ide` does. The screens of 0.11 are gone. `/classic`, where they were
+while 0.12 was made, leads to `/next` too.
 
 It opens on the page of the project: where you were last (*Go on with*), that its
 application runs, how many tests there are and how the last run ended, its README, main class and `AGENTS.md` (*Begin reading*), how much is not
@@ -140,13 +138,13 @@ Every page has its own address, so back, reload and a copied link work.
 When the project stops answering, the page says so and tries again by itself: after two
 seconds, then less and less often, down to twice a minute. An edit you have open stays.
 
-**What only `/classic` has:**
+**What the screens of 0.11 had and these don't:**
 
-- editing native Erlang source;
-- editing a class's definition (its header and fields) in place: `/next` shows it, and
-  you can evaluate a changed one in the Workspace panel;
-- adding and renaming the sections of a class;
-- the processes of connected nodes, and the appearance settings.
+- editing native Erlang source: `/next` shows it; change the file and enter `:sync`;
+- editing a class's definition (its header and fields) in place: evaluate the changed one
+  in the Workspace panel, or change the file;
+- adding and renaming the sections of a class: change the file;
+- the processes of connected nodes, and the settings for themes and fonts.
 
 **Tell us what you think:** open an issue at
 [github.com/jamesc/beamtalk/issues](https://github.com/jamesc/beamtalk/issues) and say

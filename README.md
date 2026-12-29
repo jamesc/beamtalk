@@ -34,10 +34,10 @@ Transcript show: "Hello"; cr; show: "World"
 config := #{#host => "localhost", #port => 8080}
 ```
 
-…and a live, browser-based IDE attached to the running system — system browser,
-live method editing, and a workspace eval pane (the *[LiveView IDE](#liveview-ide)*):
+…and a live, browser-based IDE attached to the running system — its classes,
+live method editing, and a panel to run code in (the *[LiveView IDE](#liveview-ide)*):
 
-![The Beamtalk LiveView IDE — system browser, method editor, live bindings, and a workspace eval pane, all attached to a running workspace](docs/images/liveview-ide.png)
+![The Beamtalk LiveView IDE: the list of classes, a method, and the Workspace panel, all attached to a running workspace](docs/images/liveview-ide.png)
 
 ---
 
@@ -257,20 +257,18 @@ workspace** over Erlang distribution (the *Attach* topology) — Phoenix runs as
 its own BEAM node and calls the same workspace functions the REPL uses, so what
 you see in the browser is the live system, not a snapshot (pictured at the top).
 
-It opens with a page for browsing, trying things out and reviewing changes; see
-[what it can do](docs/deployment/remote-liveview-ide.md#the-screens). The cockpit in the
-picture is at `/classic` (*Old screen* at the top). What's in it:
+It opens with the page of your project. What's in it:
 
-- **System Browser** — a four-pane Smalltalk navigator (classes → protocols →
-  methods → source) over the live image, including stdlib and runtime classes.
-- **Method editor** — open any method as an editable tab with `CodeMirror` syntax
-  highlighting; *Compile* redefines it on the running system (live code reload),
-  with *Senders* / *Implementors* navigation and *Save All to Disk*.
-- **Workspace** — a *Do it / Print it / Inspect it* eval pane returning live
-  Erlang terms (not JSON), backed by a per-session workspace that persists state
-  across evals, plus a live **Transcript**.
-- **Bindings & Inspector** — workspace variables update live as you eval, and the
-  Inspector follows a reference through the object graph and can track a live actor.
+- **Code**: classes and methods of the running system, with the standard library and the
+  packages you use. Edit a method and it runs as soon as you accept it; see who sends and who
+  has a message.
+- **Inspector**: the actors that run, what each holds and how many messages wait; follow a
+  reference from object to object and send them messages.
+- **Changes**: what runs but is not on disk yet, to save or undo; and what is to be committed.
+- **Tests**: run one class or all of them, beside the code.
+- **The Workspace panel** beside every page runs code as a chat does and keeps your names.
+
+More in [the IDE guide](docs/deployment/remote-liveview-ide.md#the-screens).
 
 It ships on its **own release lane** — a self-contained release archive and a
 Docker image (`ghcr.io/jamesc/beamtalk-ide`) — separate from the toolchain bundle.
