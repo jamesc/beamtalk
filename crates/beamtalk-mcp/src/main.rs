@@ -288,13 +288,22 @@ async fn run(args: &Args) -> Result<(), Error> {
     let args = args.clone();
     let mcp_server = if args.start {
         // The start compiles the project, maybe for minutes. The client gets its
-        // answer to `initialize` before that (BT-7373).
-        server::StartingMcp::new(path_policy, move || {
-            let (args, debug) = (args.clone(), debug.clone());
-            Box::pin(async move { connect(&args, debug).await.map_err(|e| e.to_string()) })
-        })
+        // answer to `initialize` before that (BT-7373), but not before others can see
+        // the start: the client may leave at once and then stop the workspace.
+        let visible = Arc::new(tokio::sync::Notify::new());
+        let seen = Arc::clone(&visible);
+        let server = server::StartingMcp::new(path_policy, move || {
+            let (args, debug, visible) = (args.clone(), debug.clone(), Arc::clone(&visible));
+            Box::pin(async move {
+                let connected = connect(&args, debug, &visible).await;
+                visible.notify_one();
+                connected.map_err(|e| e.to_string())
+            })
+        });
+        let _ = tokio::time::timeout(START_VISIBLE_WITHIN, seen.notified()).await;
+        server
     } else {
-        let client = connect(&args, debug).await?;
+        let client = connect(&args, debug, &tokio::sync::Notify::new()).await?;
         server::StartingMcp::new(path_policy, move || {
             Box::pin(std::future::ready(Ok(Arc::clone(&client))))
         })
@@ -319,9 +328,19 @@ struct DebugSignal {
     reload_handle: reload::Handle<EnvFilter, tracing_subscriber::Registry>,
 }
 
-/// Find the workspace, or start it with `--start`, and connect to its REPL.
-async fn connect(args: &Args, debug: DebugSignal) -> Result<Arc<client::ReplClient>, Error> {
-    let (port, cookie, workspace_id) = resolve_port_and_cookie(args).await?;
+/// How long the client waits at most for the start to be recorded. That takes some ten
+/// milliseconds; a client gives `initialize` half a minute or more.
+const START_VISIBLE_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Find the workspace, or start it with `--start`, and connect to its REPL. Notifies
+/// `visible` once `beamtalk workspace list` and `stop` know of the workspace or its start.
+async fn connect(
+    args: &Args,
+    debug: DebugSignal,
+    visible: &tokio::sync::Notify,
+) -> Result<Arc<client::ReplClient>, Error> {
+    let (port, cookie, workspace_id) = resolve_port_and_cookie(args, visible).await?;
+    visible.notify_one();
     tracing::info!(port, workspace_id = ?workspace_id, "Connecting to beamtalk REPL");
 
     // Keep a copy of the workspace ID for the debug signal watcher.
@@ -365,7 +384,10 @@ async fn connect(args: &Args, debug: DebugSignal) -> Result<Arc<client::ReplClie
 ///
 /// The workspace ID is returned so the MCP client can re-read the port file
 /// on reconnect when the workspace restarts on a different port.
-async fn resolve_port_and_cookie(args: &Args) -> Result<(u16, String, Option<String>), Error> {
+async fn resolve_port_and_cookie(
+    args: &Args,
+    visible: &tokio::sync::Notify,
+) -> Result<(u16, String, Option<String>), Error> {
     // Explicit port takes priority (cookie from env or default Erlang cookie).
     // No workspace_id — port re-discovery is not possible with explicit ports.
     if let Some(port) = args.port {
@@ -392,7 +414,7 @@ async fn resolve_port_and_cookie(args: &Args) -> Result<(u16, String, Option<Str
             return Ok((port, cookie, Some(ws_id)));
         }
         if args.start {
-            return start_workspace(Some(id)).await;
+            return start_workspace(Some(id), visible).await;
         }
         return Err(format!(
             "Workspace {id:?} has no port/cookie files, so it is not running. \
@@ -423,7 +445,7 @@ async fn resolve_port_and_cookie(args: &Args) -> Result<(u16, String, Option<Str
         Err(e) => return Err(e.into()),
     }
     if args.start {
-        return start_workspace(None).await;
+        return start_workspace(None, visible).await;
     }
 
     Err("Could not find a running beamtalk REPL. \
@@ -455,6 +477,7 @@ fn beamtalk_launcher() -> std::path::PathBuf {
 /// instead of hanging. The cookie is then read from workspace storage.
 async fn start_workspace(
     workspace_id: Option<&str>,
+    visible: &tokio::sync::Notify,
 ) -> Result<(u16, String, Option<String>), Error> {
     let idle_timeout = beamtalk_workspace::idle_timeout_seconds_from_env();
 
@@ -480,8 +503,12 @@ async fn start_workspace(
         "--idle-timeout",
         &idle_timeout.to_string(),
     ]);
-    let started =
-        launch_workspace(command, std::time::Duration::from_secs(boot_timeout_secs)).await?;
+    let launched = launch_workspace(command, std::time::Duration::from_secs(boot_timeout_secs));
+    let before = starters();
+    let started = tokio::select! {
+        started = launched => started?,
+        never = notify_when_recorded(visible, &before) => match never {},
+    };
     let (port, started_id) = (started.port, started.workspace_id);
 
     // An explicit workspace id is used as given, else the one the start reported.
@@ -506,6 +533,34 @@ async fn start_workspace(
     errln!("Workspace ready on port {port}");
 
     Ok((port, cookie, Some(ws_id)))
+}
+
+/// The processes that start this project's workspace now.
+fn starters() -> Vec<u32> {
+    std::env::current_dir()
+        .ok()
+        .map(|cwd| beamtalk_project::discover_project_root(&cwd))
+        .and_then(|root| beamtalk_workspace::generate_workspace_id(&root).ok())
+        .and_then(|id| beamtalk_workspace::workspace_dir(&id).ok())
+        .map(|dir| beamtalk_workspace::starts::under_way(&dir))
+        .into_iter()
+        .flatten()
+        .map(|start| start.pid)
+        .collect()
+}
+
+/// Notify `visible` once a start is recorded that isn't one of `before`. Not looked up
+/// by the PID of our child: a wrapper script on PATH has another one than `beamtalk`.
+/// Never returns.
+async fn notify_when_recorded(
+    visible: &tokio::sync::Notify,
+    before: &[u32],
+) -> std::convert::Infallible {
+    while starters().iter().all(|pid| before.contains(pid)) {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    visible.notify_one();
+    std::future::pending().await
 }
 
 /// Run the `beamtalk workspace start --format json` command and return the
@@ -1065,7 +1120,7 @@ mod tests {
             interrupt_on_disconnect: false,
             turns: None,
         };
-        let result = resolve_port_and_cookie(&args).await;
+        let result = resolve_port_and_cookie(&args, &tokio::sync::Notify::new()).await;
         match std::env::var("BEAMTALK_COOKIE") {
             Ok(cookie) if !cookie.trim().is_empty() => {
                 let (port, got_cookie, workspace_id) =

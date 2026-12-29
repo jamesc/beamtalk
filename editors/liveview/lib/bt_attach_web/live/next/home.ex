@@ -17,6 +17,7 @@ defmodule BtAttachWeb.Live.Next.Home do
   alias BtAttachWeb.Live.Next.Changes
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.TestFiles
   alias BtAttachWeb.Live.RequestContext
 
   # The places that are gone back to. An object may not be there any more, and the other
@@ -46,7 +47,8 @@ defmodule BtAttachWeb.Live.Next.Home do
     class = if place in [:class, :method, :erlang], do: a.params["class"]
     last = %{path: a.path, title: a.page_title, class: class}
 
-    if last == a.last or a.path == nil or own?(a) or missing?(a) or last(last, a.rows) == nil do
+    # Stored although it is the same as before: another window may have stored one since.
+    if a.path == nil or own?(a) or missing?(a) or last(last, a.rows) == nil do
       socket
     else
       LastPage.store(last)
@@ -55,6 +57,13 @@ defmodule BtAttachWeb.Live.Next.Home do
   end
 
   def keep(socket), do: socket
+
+  @doc """
+  `keep/1` after the connection was lost: only for a page that was opened meanwhile. All
+  windows come back at about the same time, and not in the order in which they were used.
+  """
+  def keep_new(%{assigns: %{last: %{path: path}, path: path}} = socket), do: socket
+  def keep_new(socket), do: keep(socket)
 
   defp own?(%{place: :package, params: %{"name" => name}, project: project}),
     do: own?(project, name)
@@ -203,7 +212,12 @@ defmodule BtAttachWeb.Live.Next.Home do
   defp plain(name), do: name |> String.replace(["_", "-"], "") |> String.downcase()
 
   defp project_classes(rows) do
-    for row <- rows, Code.origin(row) == "project", row["is_test"] != true, do: row["name"]
+    for row <- rows,
+        Code.origin(row) == "project",
+        row["is_test"] != true,
+        # One that is only in a test file helps the tests.
+        not TestFiles.unloaded?(row),
+        do: row["name"]
   end
 
   defp changes(%{changes: changes, uncommitted: uncommitted}) do

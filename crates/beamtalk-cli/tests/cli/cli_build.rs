@@ -982,6 +982,13 @@ fn find_first_beam(root: &std::path::Path) -> Option<std::path::PathBuf> {
 /// A package `qualifier_consumer` that declares one path dependency
 /// (`qualifier_dep`) and whose `src/App.bt` references `{qualified}`.
 fn qualifier_project(qualified: &str) -> tempfile::TempDir {
+    qualifier_project_with_app(&format!(
+        "Object subclass: App\n  make => {qualified} new\n"
+    ))
+}
+
+/// [`qualifier_project`] with `source` as `src/App.bt`.
+fn qualifier_project_with_app(source: &str) -> tempfile::TempDir {
     let root = tempfile::tempdir().expect("create tempdir");
 
     let dep = root.path().join("qualifier_dep");
@@ -993,7 +1000,7 @@ fn qualifier_project(qualified: &str) -> tempfile::TempDir {
     .unwrap();
     std::fs::write(
         dep.join("src/Widget.bt"),
-        "Object subclass: Widget\n  size => 1\n",
+        "Value subclass: Widget\n  size -> Integer => 1\n",
     )
     .unwrap();
 
@@ -1006,12 +1013,50 @@ fn qualifier_project(qualified: &str) -> tempfile::TempDir {
          qualifier_dep = { path = \"../qualifier_dep\" }\n",
     )
     .unwrap();
+    std::fs::write(app.join("src/App.bt"), source).unwrap();
+    root
+}
+
+/// BT-7398: `pkg@Class` as a type, in an annotation and a type pattern.
+#[test]
+fn a_package_qualified_type_builds_runs_and_is_checked() {
+    let root = qualifier_project_with_app(
+        "Object subclass: App\n\n  \
+         class sizeOf: w :: qualifier_dep@Widget -> stdlib@Integer => w size\n\n  \
+         class kind: x :: Object -> String =>\n    \
+         x match: [\n      _ :: qualifier_dep@Widget -> \"widget\";\n      _ -> \"other\"\n    ]\n",
+    );
+    let app = root.path().join("app");
+    std::fs::create_dir_all(app.join("test")).unwrap();
     std::fs::write(
-        app.join("src/App.bt"),
-        format!("Object subclass: App\n  make => {qualified} new\n"),
+        app.join("test/app_test.bt"),
+        "TestCase subclass: AppTest\n\n  \
+         testTypes =>\n    \
+         w :: qualifier_dep@Widget := qualifier_dep@Widget new\n    \
+         self assert: (App sizeOf: w) equals: 1\n    \
+         self assert: (App kind: w) equals: \"widget\"\n    \
+         self assert: (App kind: 1) equals: \"other\"\n",
     )
     .unwrap();
-    root
+    cli_common::beamtalk()
+        .current_dir(&app)
+        .arg("test")
+        .assert()
+        .success()
+        .stdout(contains("1 passed"));
+
+    std::fs::write(
+        app.join("src/App.bt"),
+        "Object subclass: App\n  \
+         class sizeOf: w :: qualifier_dep@Gadget -> Integer => w size\n",
+    )
+    .unwrap();
+    cli_common::beamtalk()
+        .current_dir(&app)
+        .arg("check")
+        .assert()
+        .failure()
+        .stderr(contains("No class is called").and(contains("qualifier_dep@Gadget")));
 }
 
 #[test]

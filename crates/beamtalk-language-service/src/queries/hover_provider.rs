@@ -798,7 +798,7 @@ fn find_hover_in_pattern(pattern: &Pattern, offset: u32, type_map: &TypeMap) -> 
         Pattern::Type { binding, class, .. } => {
             if offset >= class.span.start() && offset < class.span.end() {
                 return Some(HoverInfo::new(
-                    format!("Type pattern: `{}`", class.name),
+                    format!("Type pattern: `{}`", class.qualified_name()),
                     class.span,
                 ));
             }
@@ -806,7 +806,8 @@ fn find_hover_in_pattern(pattern: &Pattern, offset: u32, type_map: &TypeMap) -> 
                 return Some(HoverInfo::new(
                     format!(
                         "Pattern variable: `{}` — Type: {}",
-                        binding.name, class.name
+                        binding.name,
+                        class.qualified_name()
                     ),
                     binding.span,
                 ));

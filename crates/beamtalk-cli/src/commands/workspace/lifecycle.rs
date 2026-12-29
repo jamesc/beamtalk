@@ -14,6 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use beamtalk_cli::repl_startup::{ApplicationStart, BeamPaths};
 use beamtalk_workspace::application::{Application, ApplicationState};
+use beamtalk_workspace::starts::{self, StartRecord};
 
 use miette::{IntoDiagnostic, Result, miette};
 use serde::Serialize;
@@ -31,9 +32,9 @@ use super::node_state::{
 use super::process::{is_starting, start_detached_node};
 use super::storage::{
     NodeInfo, WorkspaceMetadata, acquire_workspace_lock, cleanup_stale_node_info, generate_cookie,
-    get_node_info, get_workspace_metadata, read_port_file, save_workspace_cookie,
-    save_workspace_metadata, validate_workspace_name, workspace_dir, workspace_exists,
-    workspace_id_for, workspaces_base_dir,
+    get_node_info, get_workspace_metadata, is_unused, mark_unused, mark_used, read_port_file,
+    save_workspace_cookie, save_workspace_metadata, validate_workspace_name, workspace_dir,
+    workspace_exists, workspace_id_for, workspaces_base_dir,
 };
 
 /// Best-effort project-identity fingerprint for `project_path`:
@@ -263,25 +264,116 @@ pub fn create_workspace(
     // The lock is released when `_lock` is dropped at end of scope.
     let _lock = acquire_workspace_lock(env, paths, &workspace_id)?;
 
-    create_workspace_impl(paths, &workspace_id, project_path)
+    let metadata = create_workspace_impl(paths, &workspace_id, project_path)?;
+    mark_used(paths, &workspace_id)?;
+    Ok(metadata)
 }
 
-/// Get or start a workspace node for the current directory.
+/// A start of a project's workspace by this process. From [`begin`](Self::begin) on,
+/// `workspace list` shows the workspace as starting, and `workspace stop` ends the
+/// start (BT-7373). Over when dropped.
+pub struct ProjectStart<'a> {
+    env: &'a Env,
+    paths: &'a BeamtalkPaths,
+    project_path: &'a Path,
+    workspace_id: String,
+    record: Option<StartRecord>,
+}
+
+impl<'a> ProjectStart<'a> {
+    /// Record the start, and create the workspace if there is none. Call it before
+    /// anything that takes long, such as compiling the project.
+    pub fn begin(
+        env: &'a Env,
+        paths: &'a BeamtalkPaths,
+        project_path: &'a Path,
+        workspace_name: Option<&str>,
+        beam_paths: &BeamPaths,
+    ) -> Result<Self> {
+        let workspace_id = workspace_id_for(project_path, workspace_name)?;
+        // Without the lock if there is one: another start may hold it for minutes.
+        if get_workspace_metadata(paths, &workspace_id).is_err() {
+            let _lock = acquire_workspace_lock(env, paths, &workspace_id)?;
+            let is_new = !workspace_exists(paths, &workspace_id)?;
+            if is_new {
+                // A start that is refused (BT-7352) leaves no new workspace behind:
+                // `workspace stop` in this project would find it instead of the
+                // running one.
+                require_matching_runtime(env, beam_paths)?;
+            }
+            create_workspace_impl(paths, &workspace_id, project_path)?;
+            if is_new {
+                mark_unused(paths, &workspace_id)?;
+            }
+        }
+        let record = StartRecord::write(&workspace_dir(paths, &workspace_id)?)
+            .inspect_err(|e| errln!("warning: could not record the start of the workspace: {e}"))
+            .ok();
+        Ok(Self {
+            env,
+            paths,
+            project_path,
+            workspace_id,
+            record,
+        })
+    }
+
+    /// Go on to start the node, with the workspace's lock held.
+    fn claim(&mut self) -> Result<()> {
+        // `prune` may have removed the workspace just before the record was written.
+        if let Some(record) = &mut self.record
+            && !record.claim().into_diagnostic()?
+            && workspace_exists(self.paths, &self.workspace_id)?
+        {
+            return Err(miette!(
+                "The start of workspace '{}' was ended by `beamtalk workspace stop`",
+                self.workspace_id
+            ));
+        }
+        mark_used(self.paths, &self.workspace_id)
+    }
+
+    /// Remove the workspace if a start created it and none used it.
+    fn discard(&self) -> Result<()> {
+        // Another start uses it, and may hold the lock for minutes.
+        if start_under_way(self.paths, &self.workspace_id) {
+            return Ok(());
+        }
+        let _lock = acquire_workspace_lock(self.env, self.paths, &self.workspace_id)?;
+        if is_unused(self.paths, &self.workspace_id)
+            && probe_node_status(self.paths, &self.workspace_id).0 == WorkspaceStatus::Stopped
+        {
+            remove_stopped(self.paths, &self.workspace_id, false, false)?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for ProjectStart<'_> {
+    fn drop(&mut self) {
+        self.record = None;
+        if is_unused(self.paths, &self.workspace_id)
+            && let Err(e) = self.discard()
+        {
+            tracing::warn!(error = %e, "could not remove the workspace of a start that failed");
+        }
+    }
+}
+
+/// Get or start the workspace node of `start`.
 /// Returns (`NodeInfo`, bool) where bool indicates if a new node was started.
 ///
 /// `config.otp_app_name` is forwarded to [`start_detached_node`]: when `Some`, the named
 /// OTP application is started inside the workspace after class bootstrap completes,
 /// ensuring all project classes are registered before the supervisor's `init/1` runs.
 pub fn get_or_start_workspace(
-    env: &Env,
-    paths: &BeamtalkPaths,
-    project_path: &Path,
-    workspace_name: Option<&str>,
+    mut start: ProjectStart<'_>,
     beam_paths: &BeamPaths,
     extra_code_paths: &[PathBuf],
     config: &super::WorkspaceConfig<'_>,
 ) -> Result<(NodeInfo, bool, String)> {
-    let workspace_id = workspace_id_for(project_path, workspace_name)?;
+    let (env, paths, project_path) = (start.env, start.paths, start.project_path);
+    let workspace_id = start.workspace_id.clone();
 
     // Acquire exclusive lock covering the full check-is-running + start sequence.
     //
@@ -298,13 +390,9 @@ pub fn get_or_start_workspace(
     // The lock is released when `_lock` is dropped at end of scope (including error paths).
     let _lock = acquire_workspace_lock(env, paths, &workspace_id)?;
 
-    // A start that is refused (BT-7352, see below) leaves no new workspace behind:
-    // `workspace stop` in this project would find it instead of the running one.
-    if !workspace_exists(paths, &workspace_id)? {
-        require_matching_runtime(env, beam_paths)?;
-    }
+    start.claim()?;
 
-    // Create workspace if it doesn't exist (under lock)
+    // Create the workspace if it is gone again (under lock)
     create_workspace_impl(paths, &workspace_id, project_path)?;
 
     // Check if node is already running (under lock)
@@ -568,7 +656,8 @@ fn workspace_id_from_path(path: &Path) -> Option<String> {
 /// Returns `(Running, Some(NodeInfo))` if the node answers on its port;
 /// `(Unresponsive, Some(NodeInfo))` if it does not but its recorded process
 /// is still alive ([`recorded_process_alive`]), or `Starting` as long as its
-/// start may take ([`is_starting`]); `(Stale, None)` if a
+/// start may take ([`is_starting`]); `(Starting, None)` if it has no node yet but
+/// a process starts it ([`start_under_way`]); `(Stale, None)` if a
 /// `node.info` is left and its process is gone (it died without
 /// `workspace stop`, which removes the file); or `(Stopped, None)` when there
 /// is no readable `node.info`.
@@ -593,9 +682,15 @@ fn probe_node_status(
             };
             (status, Some(info))
         }
+        _ if start_under_way(paths, workspace_id) => (WorkspaceStatus::Starting, None),
         Ok(Some(_)) => (WorkspaceStatus::Stale, None),
         _ => (WorkspaceStatus::Stopped, None),
     }
+}
+
+/// Whether some process starts the workspace, which may have no node yet (BT-7373).
+fn start_under_way(paths: &BeamtalkPaths, workspace_id: &str) -> bool {
+    workspace_dir(paths, workspace_id).is_ok_and(|dir| !starts::under_way(&dir).is_empty())
 }
 
 /// Probe a release node's liveness from its bare port file — the only
@@ -1290,6 +1385,11 @@ pub(super) fn find_workspace_by_project_path(
         let Some(ws_id) = workspace_id_from_path(&path) else {
             continue;
         };
+
+        // Left by a first start that was killed: the project may have another one.
+        if is_unused(paths, &ws_id) && !start_under_way(paths, &ws_id) {
+            continue;
+        }
 
         let Ok(metadata) = get_workspace_metadata(paths, &ws_id) else {
             continue;

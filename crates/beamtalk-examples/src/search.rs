@@ -1,7 +1,9 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::category;
 use crate::corpus::{Corpus, CorpusEntry, bundled_corpus};
+use crate::terms::{Terms, shown};
 
 /// Maximum number of results that can be returned.
 const MAX_LIMIT: usize = 20;
@@ -21,15 +23,20 @@ pub fn search(query: &str, limit: Option<usize>) -> Vec<SearchResult<'static>> {
     search_in(bundled_corpus().corpus(), query, limit)
 }
 
+/// How much a term counts in the title, the tags, the category, the explanation and the
+/// source of an example.
+const WEIGHTS: [f64; 5] = [10.0, 8.0, 5.0, 2.0, 1.0];
+
+/// What the score of the toolchain's own tests is divided by.
+const TOOLCHAIN_TEST_DIVISOR: f64 = 3.0;
+
 /// Search a given corpus for entries matching the given query.
 ///
-/// The query is tokenized into keywords (split on whitespace, lowercased).
-/// Each keyword is matched against each field with weighted scoring:
-/// - title: ×10
-/// - tags: ×8
-/// - category: ×5
-/// - explanation: ×2
-/// - source: ×1
+/// The words of the query that say something ([`Terms`]) are looked for in each field, and
+/// count by the field (`WEIGHTS`) and by how few entries have them.
+///
+/// The score of the toolchain's own tests is divided ([`category::is_toolchain_test`]), so
+/// that an example written to be read comes first and a test only where there is none.
 ///
 /// Results are sorted by score descending and truncated to `limit` (max 20).
 pub fn search_in<'a>(
@@ -38,22 +45,40 @@ pub fn search_in<'a>(
     limit: Option<usize>,
 ) -> Vec<SearchResult<'a>> {
     let limit = limit.unwrap_or(5).min(MAX_LIMIT);
-
-    let keywords: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-
-    if keywords.is_empty() {
+    let terms = Terms::new(query);
+    if terms.is_empty() {
         return Vec::new();
     }
-
+    let hits: Vec<_> = corpus
+        .entries
+        .iter()
+        .map(|entry| {
+            [
+                terms.hits(&entry.title),
+                entry
+                    .tags
+                    .iter()
+                    .fold(0, |hits, tag| hits | terms.hits(tag)),
+                terms.hits(&entry.category),
+                terms.hits(&entry.explanation),
+                terms.hits(&entry.source),
+            ]
+        })
+        .collect();
     let mut results: Vec<SearchResult<'a>> = corpus
         .entries
         .iter()
-        .filter_map(|entry| {
-            let score = score_entry(entry, &keywords);
-            if score > 0 {
-                Some(SearchResult { entry, score })
+        .zip(terms.scores(&hits, WEIGHTS))
+        .filter(|(_, score)| *score > 0.0)
+        .map(|(entry, score)| {
+            let divisor = if category::is_toolchain_test(&entry.category) {
+                TOOLCHAIN_TEST_DIVISOR
             } else {
-                None
+                1.0
+            };
+            SearchResult {
+                entry,
+                score: shown(score / divisor),
             }
         })
         .collect();
@@ -67,36 +92,10 @@ pub fn search_in<'a>(
     results
 }
 
-/// Score a single entry against the query keywords.
-fn score_entry(entry: &CorpusEntry, keywords: &[String]) -> u32 {
-    let mut score = 0u32;
-    let title_lower = entry.title.to_lowercase();
-    let category_lower = entry.category.to_lowercase();
-    let explanation_lower = entry.explanation.to_lowercase();
-    let source_lower = entry.source.to_lowercase();
-
-    for keyword in keywords {
-        if title_lower.contains(keyword.as_str()) {
-            score += 10;
-        }
-        if entry
-            .tags
-            .iter()
-            .any(|tag| tag.to_lowercase().contains(keyword.as_str()))
-        {
-            score += 8;
-        }
-        if category_lower.contains(keyword.as_str()) {
-            score += 5;
-        }
-        if explanation_lower.contains(keyword.as_str()) {
-            score += 2;
-        }
-        if source_lower.contains(keyword.as_str()) {
-            score += 1;
-        }
-    }
-    score
+/// The entry with exactly this id.
+#[must_use]
+pub fn find_by_id<'a>(corpus: &'a Corpus, id: &str) -> Option<&'a CorpusEntry> {
+    corpus.entries.iter().find(|entry| entry.id == id)
 }
 
 #[cfg(test)]
@@ -150,6 +149,34 @@ mod tests {
         let corpus = test_corpus();
         let results = search_in(&corpus, "   ", None);
         assert!(results.is_empty());
+    }
+
+    #[test]
+    fn a_toolchain_test_comes_after_an_example_that_matches_as_well() {
+        let mut corpus = test_corpus();
+        let example = corpus.entries[1].clone();
+        for (id, category) in [
+            ("a-test", category::STDLIB_TESTS),
+            ("a-fixture", category::STDLIB_FIXTURES),
+        ] {
+            corpus.entries.push(CorpusEntry {
+                id: id.to_string(),
+                category: category.to_string(),
+                ..example.clone()
+            });
+        }
+        let ids: Vec<_> = search_in(&corpus, "counter", None)
+            .iter()
+            .map(|r| r.entry.id.as_str())
+            .collect();
+        assert_eq!(ids, ["actor-counter", "a-fixture", "a-test"]);
+    }
+
+    #[test]
+    fn find_by_id_takes_the_whole_id() {
+        let corpus = test_corpus();
+        assert!(find_by_id(&corpus, "actor-counter").is_some());
+        assert!(find_by_id(&corpus, "actor").is_none());
     }
 
     #[test]

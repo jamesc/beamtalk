@@ -5,7 +5,7 @@
 //!
 //! **DDD Context:** Semantic Analysis
 //!
-//! Validates two rules:
+//! Validates three rules:
 //!
 //! - **E0401 (cross-package internal reference):** Code in package A must not
 //!   reference an internal class from package B. Checked at all reference
@@ -19,9 +19,9 @@
 //! - **E0404 (internal field from another package):** Code outside package B
 //!   must not read, write or redeclare a field that B declares `internal`. This
 //!   module checks `self.field` in a subclass or a standalone method, and the
-//!   redeclaration; the type checker checks the construction sites. The
-//!   generated getter, `with…:` method and constructor of such a field are
-//!   internal methods (E0403).
+//!   redeclaration; the type checker checks the construction sites and map
+//!   patterns. The generated getter, `with…:` method and constructor of such a
+//!   field are internal methods (E0403).
 //!
 //! ADR 0108 Phase 5 extends E0402 to `internal type` aliases in two
 //! ways: a public class/protocol signature directly naming an internal alias
@@ -29,8 +29,8 @@
 //! whose expansion transitively reaches an internal class or alias is a leak
 //! at its own declaration — see [`check_alias_leaked_visibility`].
 
-use crate::ast::{Expression, MethodDefinition, Module, TypeAnnotation};
-use crate::ast_walker::{for_each_type_child, walk_expression};
+use crate::ast::{Expression, Identifier, MethodDefinition, Module, TypeAnnotation};
+use crate::ast_walker::{for_each_class_name_in_expr_types, for_each_type_child, walk_expression};
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
@@ -150,6 +150,8 @@ pub fn check_class_visibility(
         }
     }
 
+    check_other_declared_types_cross_package(module, current_pkg, hierarchy, diagnostics);
+
     check_standalone_method_visibility(
         module,
         current_pkg,
@@ -205,6 +207,58 @@ fn check_standalone_method_visibility(
                 diagnostics,
             );
         }
+    }
+}
+
+/// E0401 on what a file declares outside a class's own members: protocol and
+/// `declare native:` signatures, aliases, the type arguments of a superclass or a
+/// `uses:` line, and the provided methods of a protocol that no class here uses
+/// (a used one is checked in the class that has its copy).
+fn check_other_declared_types_cross_package(
+    module: &Module,
+    current_pkg: &str,
+    hierarchy: &ClassHierarchy,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let signatures = module
+        .protocols
+        .iter()
+        .flat_map(|p| p.method_signatures.iter().chain(&p.class_method_signatures))
+        .chain(
+            module
+                .native_declarations
+                .iter()
+                .flat_map(|n| &n.method_signatures),
+        );
+    for method in module.unused_protocol_provided_methods() {
+        for ty in method
+            .parameters
+            .iter()
+            .filter_map(|p| p.type_annotation.as_ref())
+            .chain(&method.return_type)
+        {
+            check_type_annotation_cross_package(ty, current_pkg, hierarchy, diagnostics);
+        }
+        for stmt in &method.body {
+            check_expression_cross_package(&stmt.expression, current_pkg, hierarchy, diagnostics);
+        }
+    }
+    for ty in signatures
+        .flat_map(|sig| {
+            sig.parameters
+                .iter()
+                .filter_map(|p| p.type_annotation.as_ref())
+                .chain(&sig.return_type)
+        })
+        .chain(module.type_aliases.iter().map(|alias| &alias.annotation))
+        .chain(module.classes.iter().flat_map(|class| {
+            class
+                .superclass_type_args
+                .iter()
+                .chain(class.uses.iter().flat_map(|u| &u.type_args))
+        }))
+    {
+        check_type_annotation_cross_package(ty, current_pkg, hierarchy, diagnostics);
     }
 }
 
@@ -684,6 +738,9 @@ fn check_expression_cross_package(
             );
         }
     });
+    for_each_class_name_in_expr_types(expr, &mut |name| {
+        check_type_name_cross_package(name, current_pkg, hierarchy, diagnostics);
+    });
 }
 
 /// Checks if a class name reference crosses a package boundary to an internal class.
@@ -742,6 +799,23 @@ fn check_qualified_cross_package_ref(
     // info.package == None: builtins or REPL classes — no package boundary to enforce
 }
 
+/// [`check_qualified_cross_package_ref`] for a class name written as a type.
+fn check_type_name_cross_package(
+    name: &Identifier,
+    current_pkg: &str,
+    hierarchy: &ClassHierarchy,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    check_qualified_cross_package_ref(
+        &name.name,
+        name.package_name(),
+        name.span,
+        current_pkg,
+        hierarchy,
+        diagnostics,
+    );
+}
+
 /// Recursively checks a type annotation for cross-package internal class references (E0401).
 fn check_type_annotation_cross_package(
     ty: &TypeAnnotation,
@@ -751,22 +825,16 @@ fn check_type_annotation_cross_package(
 ) {
     match ty {
         TypeAnnotation::Simple(id) => {
-            check_cross_package_ref(&id.name, id.span, current_pkg, hierarchy, diagnostics);
+            check_type_name_cross_package(id, current_pkg, hierarchy, diagnostics);
         }
         TypeAnnotation::Generic { base, .. } => {
-            check_cross_package_ref(&base.name, base.span, current_pkg, hierarchy, diagnostics);
+            check_type_name_cross_package(base, current_pkg, hierarchy, diagnostics);
             for_each_type_child(ty, &mut |child| {
                 check_type_annotation_cross_package(child, current_pkg, hierarchy, diagnostics);
             });
         }
         TypeAnnotation::ClassOf { class_name, .. } => {
-            check_cross_package_ref(
-                &class_name.name,
-                class_name.span,
-                current_pkg,
-                hierarchy,
-                diagnostics,
-            );
+            check_type_name_cross_package(class_name, current_pkg, hierarchy, diagnostics);
         }
         // Singleton, SelfType, and SelfClass reference no classes (and have no
         // children); the rest only nest further annotations.
@@ -1605,6 +1673,36 @@ mod tests {
         );
     }
 
+    /// Every place a file can name a class in, outside a class's own members.
+    #[test]
+    fn e0401_types_outside_classes() {
+        for source in [
+            "Protocol define: P\n  walk: s :: json@ParserState",
+            "Protocol define: P\n  size -> Integer\n  walk: s :: json@ParserState => nil",
+            "Protocol define: P\n  size -> Integer\n  walk -> json@ParserState => nil",
+            "Protocol define: P\n  size -> Integer\n  walk => json@ParserState new",
+            "declare native: walker\n\nwalk: s :: json@ParserState -> Integer",
+            "type Walk = json@ParserState | Nil",
+        ] {
+            let module = parse_bt(source);
+            let h = build_hierarchy_with_internal_class(&module, "ParserState", "json");
+            let mut diags = Vec::new();
+            check_class_visibility(
+                &module,
+                &h,
+                &AliasRegistry::new(),
+                Some("my_app"),
+                false,
+                &HashMap::new(),
+                &mut diags,
+            );
+            let internal = diags
+                .iter()
+                .filter(|d| d.message.contains("is internal to package"));
+            assert_eq!(internal.count(), 1, "{source}\n{diags:?}");
+        }
+    }
+
     /// BT-6365: stdlib classes carry package `stdlib`; an `internal` one is
     /// package-private to it, a public one stays usable from any package.
     #[test]
@@ -1725,6 +1823,45 @@ mod tests {
                 && d.message.contains("ParserState")),
             "Expected error for type annotation ref, got: {diags:?}"
         );
+    }
+
+    /// BT-7398: naming the package gives no access to its internal class, in
+    /// any place a type can be written.
+    #[test]
+    fn e0401_covers_every_type_position_with_or_without_the_package() {
+        for ty in ["ParserState", "json@ParserState"] {
+            for src in [
+                format!("Object subclass: Foo\n  bar: x :: {ty} => 1"),
+                format!("Object subclass: Foo\n  bar -> {ty} => nil"),
+                format!("Object subclass: Foo\n  field: x :: {ty} | Nil = nil"),
+                format!("Object subclass: Foo\n  bar: x =>\n    y :: {ty} := x\n    y"),
+                format!("Object subclass: Foo\n  bar => [:x :: {ty} | x]"),
+                format!("Object subclass: Foo\n  bar: x => x match: [_ :: {ty} -> 1; _ -> 2]"),
+                format!("Protocol define: P\n  bar: x :: {ty} -> Integer"),
+                format!("internal type States = List({ty})"),
+            ] {
+                let module = parse_bt(&src);
+                let h = build_hierarchy_with_internal_class(&module, "ParserState", "json");
+                let mut diags = Vec::new();
+                check_class_visibility(
+                    &module,
+                    &h,
+                    &AliasRegistry::new(),
+                    Some("my_app"),
+                    false,
+                    &HashMap::new(),
+                    &mut diags,
+                );
+                let messages: Vec<_> = diags.iter().map(|d| d.message.as_str()).collect();
+                assert_eq!(
+                    messages,
+                    [
+                        "Class 'ParserState' is internal to package 'json' and cannot be referenced from 'my_app'"
+                    ],
+                    "{src}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -2459,10 +2596,7 @@ mod tests {
     }
 
     fn bt1702_ident(name: &str) -> Identifier {
-        Identifier {
-            name: name.into(),
-            span: bt1702_span(),
-        }
+        Identifier::new(name, bt1702_span())
     }
 
     fn make_method(selector_name: &str, is_internal: bool) -> MethodDefinition {

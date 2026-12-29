@@ -127,7 +127,8 @@ defmodule BtAttach.Workspace do
   #     not keep the session busy.
   @rpc_timeout 10_000
   @rpc_interactive_timeout 5_000
-  # The conversation with the agent waits for it, and pages wait for the conversation.
+  # The conversation with the agent waits for it, and pages wait for the conversation. Also
+  # for what a page asks as it opens and can do without.
   @rpc_lend_timeout 3_000
   @rpc_long_timeout 60_000
   @rpc_eval_timeout 35_000
@@ -421,14 +422,16 @@ defmodule BtAttach.Workspace do
   it), `queue_depth`, the messages that wait for it, and `doing`, the function
   it is in, or `null` while it only waits for a message. Answers `{:ok, actors}` or `{:error, reason}`.
   """
-  def actors do
-    case dispatch_simple("actors", %{}) do
-      {:actors, actors} when is_list(actors) -> {:ok, actors}
-      {:error, reason} -> {:error, reason}
-      {:badrpc, reason} -> {:error, {:unreachable, reason}}
-      other -> {:error, {:unexpected_reply, other}}
-    end
-  end
+  def actors, do: actors_reply(dispatch_simple("actors", %{}))
+
+  @doc "`actors/0` for a page that can do without: it waits 3 s at most."
+  def actors_soon,
+    do: actors_reply(request_op("actors", %{}, self(), @rpc_lend_timeout))
+
+  defp actors_reply({:actors, actors}) when is_list(actors), do: {:ok, actors}
+  defp actors_reply({:error, reason}), do: {:error, reason}
+  defp actors_reply({:badrpc, reason}), do: {:error, {:unreachable, reason}}
+  defp actors_reply(other), do: {:error, {:unexpected_reply, other}}
 
   @doc """
   Check whether a workspace session pid is still alive (BT-2410 Wave 4).
@@ -1152,6 +1155,16 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
+  What is in the project's test files, whether they are loaded or not: the `project-tests` op
+  (BT-7374) with `params` as the op takes them. The answer has `"state"`: while it is `"reading"`,
+  what is missing may still be there.
+  """
+  @spec project_tests(map()) :: {:value, map()} | {:error, term()} | {:badrpc, term()}
+  def project_tests(%{"kind" => _} = params) do
+    with {:value, told} <- dispatch_browse("project-tests", params), do: {:value, nils_in(told)}
+  end
+
+  @doc """
   Run tests via the `test` / `test-all` ops (BT-2557) — the cockpit test-runner
   pane's execution path.
 
@@ -1226,6 +1239,25 @@ defmodule BtAttach.Workspace do
 
       other ->
         {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  @doc """
+  Start a load of the project's tests that belongs to the workspace (BT-7374): it goes on when
+  the page that asked for it is closed. `class` names the one test class to load, with what it
+  needs; `nil` loads all. Answers the load that runs now, which is another one when that was
+  there first, as `project_tests/1` has it for the kind `load`.
+  """
+  @spec start_loading_tests(String.t(), String.t() | nil) :: {:ok, map()} | {:error, term()}
+  def start_loading_tests(run, class)
+      when is_binary(run) and (is_binary(class) or is_nil(class)) do
+    params = maybe_put_param(%{"run" => run, "background" => true}, "class", class)
+
+    case dispatch_simple("load-tests", params) do
+      {:value, %{"load" => %{} = load}} -> {:ok, nils_in(load)}
+      {:error, reason} -> {:error, reason}
+      {:badrpc, reason} -> {:error, {:unreachable, reason}}
+      other -> {:error, {:unexpected_reply, other}}
     end
   end
 
@@ -1755,6 +1787,22 @@ defmodule BtAttach.Workspace do
       _ -> {:error, :noconnection}
     end
   end
+
+  @doc "Keep an encrypted run (`BtAttachWeb.Live.Next.Runs`, BT-7376)."
+  def keep_run(sealed) when is_binary(sealed),
+    do: runs(rpc(:beamtalk_repl_ops, :keep_run, [sealed], @rpc_lend_timeout))
+
+  @doc "The encrypted runs that are kept, the oldest first."
+  def kept_runs, do: runs(rpc(:beamtalk_repl_ops, :kept_runs, [], @rpc_lend_timeout))
+
+  @doc "Forget the runs that are kept."
+  def forget_runs, do: runs(rpc(:beamtalk_repl_ops, :forget_runs, [], @rpc_lend_timeout))
+
+  defp runs(:ok), do: :ok
+  defp runs({:ok, kept}) when is_list(kept), do: {:ok, kept}
+  defp runs({:error, reason}), do: {:error, reason}
+  defp runs({:badrpc, {:EXIT, {:undef, _stack}}}), do: {:error, :workspace_too_old}
+  defp runs(_other), do: {:error, :noconnection}
 
   @doc """
   List the current workspace bindings for `session_pid` as `{name, term}` pairs.
@@ -2742,6 +2790,11 @@ defmodule BtAttach.Workspace do
 
   defp null_to_nil(:null), do: nil
   defp null_to_nil(value), do: value
+
+  # The same for every value in an answer.
+  defp nils_in(%{} = map), do: Map.new(map, fn {key, value} -> {key, nils_in(value)} end)
+  defp nils_in(list) when is_list(list), do: Enum.map(list, &nils_in/1)
+  defp nils_in(value), do: null_to_nil(value)
 
   @doc """
   Current live snapshot of reload-induced findings (ADR 0105 Phase 1,

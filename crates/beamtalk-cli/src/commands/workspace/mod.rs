@@ -30,6 +30,7 @@
 //!     └── abc123/              # Workspace ID (hash of project path)
 //!         ├── cookie           # Erlang cookie (chmod 600)
 //!         ├── node.info        # Node name, port, PID
+//!         ├── starts/          # One record per start that is under way
 //!         └── metadata.json    # Project path, created_at
 //! ```
 //!
@@ -68,7 +69,8 @@ mod startup_report;
 pub mod storage;
 
 pub use lifecycle::{
-    create_workspace, get_or_start_workspace, list_workspaces, prune_workspaces, workspace_status,
+    ProjectStart, create_workspace, get_or_start_workspace, list_workspaces, prune_workspaces,
+    workspace_status,
 };
 pub use node_state::{is_node_running, unresponsive_node_error};
 pub use orphan::run_spawn_orphan;
@@ -1352,6 +1354,20 @@ mod tests {
         )
     }
 
+    /// [`get_or_start_workspace`] right after [`ProjectStart::begin`].
+    fn start_workspace(
+        env: &Env,
+        paths: &BeamtalkPaths,
+        project_path: &Path,
+        workspace_name: Option<&str>,
+        beam_paths: &beamtalk_cli::repl_startup::BeamPaths,
+        extra_code_paths: &[PathBuf],
+        config: &WorkspaceConfig<'_>,
+    ) -> miette::Result<(NodeInfo, bool, String)> {
+        let start = ProjectStart::begin(env, paths, project_path, workspace_name, beam_paths)?;
+        get_or_start_workspace(start, beam_paths, extra_code_paths, config)
+    }
+
     /// Retry wrapper for `get_or_start_workspace` on a fixed workspace ID.
     ///
     /// Delegates to `retry_with_cleanup` for the shared kill-pid +
@@ -1369,7 +1385,7 @@ mod tests {
             workspace_id,
             "get_or_start_workspace_with_retry",
             || {
-                get_or_start_workspace(
+                start_workspace(
                     env,
                     paths,
                     project_path,
@@ -1609,7 +1625,7 @@ mod tests {
         );
 
         // Step 2: Second call reconnects to existing node
-        let (info2, started2, id2) = get_or_start_workspace(
+        let (info2, started2, id2) = start_workspace(
             env,
             paths,
             &project_path,
@@ -1722,7 +1738,7 @@ mod tests {
                         pass_env: &[],
                     };
                     barrier.wait();
-                    get_or_start_workspace(
+                    start_workspace(
                         &env,
                         &paths,
                         &project_path,
@@ -2033,7 +2049,7 @@ mod tests {
         assert_workspace_status(paths, &tw.id, WorkspaceStatus::Stopped);
 
         // No pause, no retry wrapper: the uat repro is back-to-back commands.
-        let (second, started, _) = get_or_start_workspace(
+        let (second, started, _) = start_workspace(
             env,
             paths,
             &project_path,
@@ -2240,7 +2256,7 @@ mod tests {
             let home_paths = BeamtalkPaths::for_root(home_b.path());
             let paths = &home_paths;
             let started = std::time::Instant::now();
-            let err = get_or_start_workspace(
+            let err = start_workspace(
                 env,
                 paths,
                 &project_path,

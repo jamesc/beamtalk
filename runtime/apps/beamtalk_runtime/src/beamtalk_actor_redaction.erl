@@ -138,7 +138,15 @@ dictionary, which the report lists, holds the child class (BT-6798).
 -export([inherited_secrets/1]).
 -export([format_status/2, merge_secrets/3, redact_actor_state/1, redacted/0, secret_slots/1]).
 -export([
-    declares_secrets/1, redact_process_state/2, redact_start_failure/2, redact_supervisor_state/1
+    declares_secrets/1,
+    class_has_secrets/1,
+    module_has_secrets/1,
+    may_name_secrets/2,
+    project_may_have_secrets/0,
+    slots_to_show/1,
+    redact_process_state/2,
+    redact_start_failure/2,
+    redact_supervisor_state/1
 ]).
 -export([install_crash_report_filter/0, crash_report_filter/2]).
 
@@ -146,6 +154,12 @@ dictionary, which the report lists, holds the child class (BT-6798).
 
 %% BT-6762: listed in `class secretSelectors`, marks every plain message secret.
 -define(PLAIN_MESSAGE_SELECTOR, 'handleInfo:').
+
+%% How much of a crash's reason `may_name_secrets/2` looks through.
+-define(MAX_REASON_TERMS, 20_000).
+-define(BYTES_PER_TERM, 16).
+%% To print one takes far longer than its size says.
+-define(BIG_INTEGER, (1 bsl 256)).
 
 %% BT-4666: the logger primary filter that redacts `proc_lib` crash reports.
 -define(CRASH_FILTER_ID, beamtalk_actor_secrets).
@@ -192,6 +206,171 @@ declares_secrets(Module) ->
     catch
         _:_ -> true
     end.
+
+-doc """
+Whether the text of an error may quote a secret. `Class` is the actor that it ended, and
+`Reason` the raw reason.
+
+An error's text can come from any code that a secret was handed to, and a stack doesn't
+show who handed it on: a tail call leaves no frame, and a deep stack is cut. So this is
+yes as soon as any class outside the standard library declares secret slots, selectors or
+fields. It is also yes if
+
+- `Class`, the class of an error in `Reason`, or an actor module that it names declares any,
+  which counts for the standard library's, too;
+- the error may be from another node, whose classes aren't known here: the class or a module
+  that `Reason` names isn't, or it has a pid of another node;
+- `Reason` holds the request of a failed call or the arguments in a frame of a stack;
+- something can't be read, or `Reason` is too big to look through.
+
+For a view that shows less than the log (`beamtalk_actor_crash`, BT-7386); never raises.
+""".
+-spec may_name_secrets(atom(), term()) -> boolean().
+may_name_secrets(Class, Reason) ->
+    try
+        names_secret([Reason], ?MAX_REASON_TERMS) orelse
+            class_has_secrets(Class) orelse
+            project_has_secrets()
+    catch
+        _:_ -> true
+    end.
+
+%% An error on the class side names the metaclass.
+-spec instance_side(atom()) -> atom().
+instance_side(Class) ->
+    case string:split(atom_to_binary(Class), <<" class">>, trailing) of
+        [Name, <<>>] -> binary_to_existing_atom(Name);
+        _ -> Class
+    end.
+
+-doc """
+Whether a class of the project, or of a package it uses, declares anything secret, or that
+can't be told. Then the text of any error may quote a secret. Never raises.
+""".
+-spec project_may_have_secrets() -> boolean().
+project_may_have_secrets() ->
+    try
+        project_has_secrets()
+    catch
+        _:_ -> true
+    end.
+
+-doc """
+The slots that the class named `Name` has now and doesn't declare secret, for values of its
+actors that were read before. None if that can't be told, as for a class that is no longer
+there. A slot that has another name by now isn't one of them. Never raises.
+""".
+-spec slots_to_show(binary()) -> [atom()].
+slots_to_show(Name) ->
+    try
+        Class = binary_to_existing_atom(Name),
+        {ok, Module} = beamtalk_class_metadata:lookup_module(Class),
+        case has_unread_secrets(Class) of
+            true ->
+                [];
+            false ->
+                Secret = loaded_module_slots(Module),
+                Slots = beamtalk_behaviour_intrinsics:classAllFieldNamesByName(Class),
+                [Slot || Slot <- Slots, not lists:member(Slot, Secret)]
+        end
+    catch
+        _:_ -> []
+    end.
+
+-spec project_has_secrets() -> boolean().
+project_has_secrets() ->
+    beamtalk_class_metadata:foldl_modules(
+        fun({Class, Module}, Found) ->
+            Found orelse
+                (not beamtalk_module_name:is_stdlib_module(Module) andalso
+                    class_has_secrets(Class))
+        end,
+        false
+    ) orelse
+        %% An actor or a value of a class that was redefined or removed since is of the
+        %% module that it was made with.
+        lists:any(
+            fun(Module) ->
+                beamtalk_module_name:is_class_module(Module) andalso
+                    not beamtalk_module_name:is_stdlib_module(Module) andalso
+                    module_has_secrets(Module)
+            end,
+            %% Not `code:all_loaded/0`, which waits for the code server.
+            erlang:loaded()
+        ).
+
+-doc """
+Whether the class module `Module`, or the native module behind it, declares secret slots,
+selectors or fields. Raises if its metadata can't be read.
+""".
+-spec module_has_secrets(module()) -> boolean().
+module_has_secrets(Module) ->
+    has_secrets(Module) orelse
+        (case backing_module(Module) of
+            none -> false;
+            Native -> has_secrets(Native)
+        end) orelse
+        (case beamtalk_class_metadata:read_meta_detailed(Module) of
+            {ok, Meta} -> maps:get(secret_fields, Meta, []) =/= [];
+            none -> false
+        end).
+
+-doc """
+Whether `Class` declares secret slots, selectors or fields, or inherits them. Yes also if that
+can't be read. Raises if the class isn't known here.
+""".
+-spec class_has_secrets(atom()) -> boolean().
+class_has_secrets(Class) ->
+    {ok, Module} = beamtalk_class_metadata:lookup_module(Class),
+    %% A class made with `ClassBuilder` may have lists that the compiler never read.
+    has_unread_secrets(Class) orelse
+        module_has_secrets(Module) orelse
+        beamtalk_value_redaction:declares_secrets(Class).
+
+%% `false` for an atom that names no loaded module.
+-spec has_secrets(atom()) -> boolean().
+has_secrets(Module) ->
+    erlang:function_exported(Module, '__beamtalk_secrets', 0) andalso
+        Module:'__beamtalk_secrets'() =/= {[], []}.
+
+%% The terms still to look at, and how many more there may be.
+-spec names_secret([term()], integer()) -> boolean().
+names_secret([], _Left) ->
+    false;
+names_secret(_Terms, Left) when Left =< 0 ->
+    true;
+names_secret([Term | Rest], Left) when is_atom(Term) ->
+    has_secrets(Term) orelse
+        (beamtalk_module_name:is_class_module(Term) andalso
+            not erlang:module_loaded(Term)) orelse
+        names_secret(Rest, Left - 1);
+names_secret([[Head | Tail] | Rest], Left) ->
+    names_secret([Head, Tail | Rest], Left - 1);
+names_secret([{Behaviour, call, [_, _ | _]} | _], _Left) when
+    Behaviour =:= gen_server; Behaviour =:= gen_statem
+->
+    true;
+names_secret([{Module, Function, [_ | _], Location} | _], _Left) when
+    is_atom(Module), is_atom(Function), is_list(Location)
+->
+    true;
+names_secret([#beamtalk_error{class = Failed} = Error | Rest], Left) ->
+    %% The runtime says `unknown` where it has only a process, such as one that is gone.
+    (Failed =/= undefined andalso Failed =/= unknown andalso
+        class_has_secrets(instance_side(Failed))) orelse
+        names_secret([tuple_to_list(Error) | Rest], Left - 1);
+names_secret([Term | Rest], Left) when is_tuple(Term) ->
+    names_secret([tuple_to_list(Term) | Rest], Left - 1);
+names_secret([Term | Rest], Left) when is_map(Term) ->
+    map_size(Term) > Left orelse names_secret([maps:to_list(Term) | Rest], Left - 1);
+names_secret([Term | _], _Left) when is_integer(Term), abs(Term) >= ?BIG_INTEGER ->
+    true;
+names_secret([Term | Rest], Left) when is_bitstring(Term) ->
+    names_secret(Rest, Left - 1 - byte_size(Term) div ?BYTES_PER_TERM);
+names_secret([Term | Rest], Left) when is_pid(Term) ->
+    node(Term) =/= node() orelse names_secret(Rest, Left - 1);
+names_secret([_Leaf | Rest], Left) ->
+    names_secret(Rest, Left - 1).
 
 -doc """
 An actor's state map with its secret slots redacted, for Beamtalk's own views

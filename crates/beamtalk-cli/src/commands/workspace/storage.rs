@@ -361,6 +361,26 @@ fn read_node_record(path: &std::path::Path) -> Result<Option<NodeInfo>> {
 /// so far, for a CLI that is killed before it writes `node.info` (BT-6908).
 pub(super) const STARTING_FILE: &str = "starting";
 
+/// The file that says a start created the workspace and none has begun its node yet.
+/// Such a workspace goes with the last start that ends (BT-7373).
+const UNUSED_FILE: &str = "unused";
+
+/// Mark the workspace as created by a start that has no node yet.
+pub(super) fn mark_unused(paths: &BeamtalkPaths, workspace_id: &str) -> Result<()> {
+    let path = workspace_dir(paths, workspace_id)?.join(UNUSED_FILE);
+    write_private_atomic(&path, b"")
+}
+
+/// The workspace is somebody's, or gets a node: it stays.
+pub(super) fn mark_used(paths: &BeamtalkPaths, workspace_id: &str) -> Result<()> {
+    remove_file_if_exists(&workspace_dir(paths, workspace_id)?.join(UNUSED_FILE))
+}
+
+/// Whether [`mark_unused`] still holds.
+pub(super) fn is_unused(paths: &BeamtalkPaths, workspace_id: &str) -> bool {
+    workspace_dir(paths, workspace_id).is_ok_and(|dir| dir.join(UNUSED_FILE).exists())
+}
+
 /// Record what is known of a node that is starting. PID 0: not known yet.
 pub(super) fn save_starting_node(
     paths: &BeamtalkPaths,

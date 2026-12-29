@@ -560,10 +560,10 @@ fn instance_arg_rejected_for_class_typed_alias_parameter() {
     alias_registry.register_test_alias(AliasInfo {
         name: "ClassAlias".into(),
         params: vec![],
-        annotation: crate::ast::TypeAnnotation::Simple(crate::ast::Identifier {
-            name: "Class".into(),
-            span: crate::source_analysis::Span::new(0, 1),
-        }),
+        annotation: crate::ast::TypeAnnotation::Simple(crate::ast::Identifier::new(
+            "Class",
+            crate::source_analysis::Span::new(0, 1),
+        )),
         is_internal: false,
         package: None,
         span: crate::source_analysis::Span::new(0, 1),

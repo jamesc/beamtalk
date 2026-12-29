@@ -1524,12 +1524,7 @@ mod tests {
             })
             .collect();
         let parameters = (0..300)
-            .map(|i| {
-                crate::ast::ParameterDefinition::new(Identifier {
-                    name: format!("p{i}").into(),
-                    span,
-                })
-            })
+            .map(|i| crate::ast::ParameterDefinition::new(Identifier::new(format!("p{i}"), span)))
             .collect();
         let sig = ProtocolMethodSignature {
             selector: MessageSelector::Keyword(keywords),

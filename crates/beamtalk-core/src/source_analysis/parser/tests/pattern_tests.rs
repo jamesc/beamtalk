@@ -1570,3 +1570,15 @@ fn a_missing_brace_before_a_guard_is_reported_as_that() {
     assert_eq!(diags[0].message, "Expected '}' to close map pattern");
     assert!(matches!(first_map_value(&module), Pattern::Variable(_)));
 }
+
+#[test]
+fn a_type_pattern_can_name_the_package_of_its_class() {
+    let source = "m match: [s :: liq@Scope -> s; {_, t :: liq@Scope} -> t; _ -> 0]";
+    let module = parse_ok(source);
+    let mut names = Vec::new();
+    crate::ast_walker::for_each_class_name_in_types(&module, |name| {
+        names.push((name.qualified_name().to_string(), name.name.to_string()));
+    });
+    let scope = ("liq@Scope".to_string(), "Scope".to_string());
+    assert_eq!(names, [scope.clone(), scope]);
+}

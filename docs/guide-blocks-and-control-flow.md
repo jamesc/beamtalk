@@ -109,7 +109,7 @@ count                                 // => 10
 ```
 
 - **Answers:** the loops, `do:`, `eachWithIndex:`, `do:separatedBy:`, `keysAndValuesDo:` and `doWithKey:` answer `nil`. A conditional whose block doesn't run answers its receiver: `false ifTrue: [1]` is `false`, `5 ifNil: [1]` is `5`.
-- **`to:by:do:`** takes any number as the step, `to:by:` (which makes an [Interval](guide-collections.md#interval--arithmetic-sequences)) only an Integer, and raises `TypeError` otherwise. The start must be an Integer in both `to:do:` and `to:by:do:`: `1.5 to: 3 do: […]` raises `does_not_understand`. The block parameter is an `Integer` if the step is known to be one, else a `Number`.
+- **`to:by:do:`** takes any number as the step, `to:by:` (which makes an [Interval](guide-collections.md#intervals)) only an Integer, and raises `TypeError` otherwise. The start must be an Integer in both `to:do:` and `to:by:do:`: `1.5 to: 3 do: […]` raises `does_not_understand`. The block parameter is an `Integer` if the step is known to be one, else a `Number`.
 - **A condition must answer `true` or `false`.** A loop, and a method of `List`, `Array`, `String` or `Stream` that tests its block's answer (`select:`, `detect:`, `sort:`, …), raises `type_error` for anything else, and so does `Arbitrary filter:`. A conditional sends its message to the value, so `5 ifTrue: […]` is a `does_not_understand`, as it is in some other collections, such as `Set select:`.
 - **Write a loop condition in place.** A block in a variable works as a condition, as in `more := [queue hasNext]. more whileTrue: […]`. But it keeps the values its locals had, so `c := [x < 3]. c whileTrue: [x := x + 1]` never ends. The compiler warns about it.
 - **`repeat`**, `[true] whileTrue: […]` and `[false] whileFalse: […]` have the type `Never`, so a method that is declared `-> Integer` may end in `[… ifTrue: [^n]] repeat`.
@@ -148,7 +148,7 @@ t := Twice twice: [t + 1]        // => 1  // the block answers the value
 t                                // => 3  // a message from the table
 ```
 
-The same rule holds in all methods, in scripts and in the REPL. Reading a variable is allowed in every block, and so is `^`. A [match: arm](guide-pattern-matching.md#match-expression) may assign variables as a conditional may, but not in its guard.
+The same rule holds in all methods, in scripts and in the REPL. Reading a variable is allowed in every block, and so is `^`. A [match: arm](guide-pattern-matching.md#match) may assign variables as a conditional may, but not in its guard.
 
 | Compile error | Write instead |
 |---|---|
@@ -265,7 +265,7 @@ TestCase subclass: SumTest
 
 - **A field write is allowed** directly in the block of `ifTrue:`, `ifFalse:` (also with two blocks), a loop, `do:`, `collect:`, `inject:into:`, `on:do:`, `ensure:` and `[…] value`. A `do:`, `collect:` or `inject:into:` with the write may also be a statement in the block of an `ifTrue:` or `ifFalse:`.
 - **It is a compile error** in `ifNil:`, `and:`, `select:` and the other collection messages, `Result tryDo:`, a `match:` arm, a stored or passed block, and in a conditional or loop inside the block of a `do:` or a loop.
-- **Don't move the write into a helper method,** as the compiler's hint says. `self addToSum: 1` changes a copy, and the caller's field keeps its value, without an error.
+- **Don't move the write into a helper method,** although the compiler's hint suggests it. `self addToSum: 1` changes a copy, and the caller's field keeps its value, without an error.
 
 ### Blocks in an Actor
 

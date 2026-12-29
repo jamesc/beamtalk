@@ -59,9 +59,10 @@
 //! what it adds into source order.
 
 use crate::ast::{
-    BinarySegment, CascadeMessage, Expression, ExpressionStatement, MessageSelector,
+    BinarySegment, CascadeMessage, Expression, ExpressionStatement, Identifier, MessageSelector,
     MethodDefinition, Module, Pattern, StringSegment, TypeAnnotation,
 };
+use crate::method_source_walker::for_each_type_annotation_class_ref;
 use crate::source_analysis::Span;
 
 // ── Module-level iterators ────────────────────────────────────────────────────
@@ -114,6 +115,73 @@ where
     for expr in module.state_default_exprs() {
         f(expr);
     }
+}
+
+/// Calls `f` with every class name written as a type in `module`: in each
+/// annotation (`type` aliases, superclass and `uses:` type arguments, state,
+/// signatures of methods, protocols and `declare native:`, typed locals and
+/// block parameters) and in each type pattern. Nested types are included.
+///
+/// On a flattened module a provided method is visited once per using class as
+/// well; pass the module as written to see each name once.
+pub fn for_each_class_name_in_types(module: &Module, mut f: impl FnMut(&Identifier)) {
+    let f = &mut f;
+    for alias in &module.type_aliases {
+        for_each_type_annotation_class_ref(&alias.annotation, f);
+    }
+    for class in &module.classes {
+        for ty in class
+            .superclass_type_args
+            .iter()
+            .chain(class.uses.iter().flat_map(|u| &u.type_args))
+            .chain(
+                class
+                    .state
+                    .iter()
+                    .filter_map(|s| s.type_annotation.as_ref()),
+            )
+        {
+            for_each_type_annotation_class_ref(ty, f);
+        }
+    }
+    let signatures = module
+        .protocols
+        .iter()
+        .flat_map(|p| p.method_signatures.iter().chain(&p.class_method_signatures))
+        .chain(
+            module
+                .native_declarations
+                .iter()
+                .flat_map(|n| &n.method_signatures),
+        );
+    let methods = module
+        .all_methods()
+        .chain(module.unused_protocol_provided_methods());
+    for (parameters, return_type) in signatures
+        .map(|s| (&s.parameters, &s.return_type))
+        .chain(methods.map(|m| (&m.parameters, &m.return_type)))
+    {
+        for ty in parameters
+            .iter()
+            .filter_map(|p| p.type_annotation.as_ref())
+            .chain(return_type)
+        {
+            for_each_type_annotation_class_ref(ty, f);
+        }
+    }
+    for_each_root_expr(module, |expr| for_each_class_name_in_expr_types(expr, f));
+}
+
+/// The part of [`for_each_class_name_in_types`] inside one expression: typed
+/// locals, block parameters and type patterns.
+pub fn for_each_class_name_in_expr_types(expr: &Expression, f: &mut impl FnMut(&Identifier)) {
+    walk_expression_and_patterns(expr, &mut |node| match node {
+        WalkNode::Expr(e) => {
+            for_each_expr_type_annotation(e, &mut |ty| for_each_type_annotation_class_ref(ty, f));
+        }
+        WalkNode::Pattern(Pattern::Type { class, .. }) => f(class),
+        WalkNode::Pattern(_) => {}
+    });
 }
 
 // ── Expression walker ─────────────────────────────────────────────────────────
