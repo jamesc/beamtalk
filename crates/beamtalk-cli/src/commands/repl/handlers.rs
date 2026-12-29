@@ -492,10 +492,14 @@ fn handle_workspace_command(line: &str, client: &mut ReplClient) {
     let (command, requests) = match answer {
         Some(CommandAnswer::Run { command, requests }) => (command, requests),
         Some(CommandAnswer::Usage { message }) => return errln!("{message}"),
-        Some(CommandAnswer::Other) | None => {
-            return errln!("Unknown command: {line} (type :help for a list of commands)");
-        }
+        // The terminal asks only about commands that it knows, so this is a
+        // `kind` of a later workspace.
+        Some(CommandAnswer::Other) | None => return errln!("{}", newer_workspace(line)),
     };
+    // Before the first is sent, so that nothing is done by half.
+    if requests.contains(&CommandRequest::Unknown) {
+        return errln!("{}", newer_workspace(line));
+    }
     for request in requests {
         match request {
             CommandRequest::LoadProject { include_tests } => sync(client, include_tests),
@@ -508,13 +512,14 @@ fn handle_workspace_command(line: &str, client: &mut ReplClient) {
                 ":clear" => clear_bindings(&code, client),
                 _ => eval_and_display(client, &code),
             },
-            CommandRequest::Unknown => {
-                return errln!(
-                    "{command} needs a newer `beamtalk`: this workspace runs a later version."
-                );
-            }
+            CommandRequest::Unknown => {}
         }
     }
+}
+
+fn newer_workspace(line: &str) -> String {
+    let word = line.split_whitespace().next().unwrap_or(line);
+    format!("{word} needs a newer `beamtalk`: this workspace runs a later version.")
 }
 
 const RESTART_WORKSPACE: &str = "This one was started by an older Beamtalk: leave with :exit, stop it with `beamtalk workspace stop`, and start `beamtalk repl` again.";
@@ -738,8 +743,7 @@ fn display_sync_diagnostics(response: &ReplResponse) {
 
 /// Handle `:show-codegen <expr>` -- display generated Core Erlang.
 ///
-/// `code` is the already-extracted, trimmed argument (see
-/// `handle_help_topic`'s doc comment for why extraction moved out of here).
+/// `code` is the trimmed argument, which `classify_command` extracts.
 fn handle_show_codegen(code: &str, client: &mut ReplClient) {
     if code.is_empty() {
         errln!("Usage: :show-codegen <expression>");
@@ -974,6 +978,33 @@ mod tests {
                 (":help Erlang lists reverse", vec![erlang]),
             ] {
                 assert_eq!(requests_for(line), expected, "{line}");
+            }
+        }
+
+        /// Nothing of a command is done when a part of it is not known here.
+        #[test]
+        fn a_command_of_a_newer_workspace_is_not_done_by_half() {
+            for answer in [
+                serde_json::json!({"kind": "run", "command": ":test", "requests": [
+                    {"op": "load-project", "include_tests": true}, {"op": "later"}
+                ]}),
+                serde_json::json!({"kind": "ask", "command": ":test", "question": "Sure?"}),
+            ] {
+                let seen = Arc::new(Mutex::new(Vec::new()));
+                let writer = Arc::clone(&seen);
+                let port = spawn_auth_ok_server(move |req, ws| {
+                    writer.lock().unwrap().push(req["op"].clone());
+                    let _ = ws.send(Message::Text(
+                        serde_json::json!({"status": ["done"], "value": answer})
+                            .to_string()
+                            .into(),
+                    ));
+                });
+                assert_eq!(
+                    handle_repl_command(":test", &mut connect_to(port)),
+                    CommandResult::Handled
+                );
+                assert_eq!(*seen.lock().unwrap(), ["command"]);
             }
         }
 
