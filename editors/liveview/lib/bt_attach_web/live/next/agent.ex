@@ -186,7 +186,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
        ),
        do: socket |> not_asked() |> trouble("A picture is still being read. Send again.")
 
-  defp handle(socket, "ask", %{"prompt" => prompt}) when is_binary(prompt) do
+  defp handle(socket, "ask", %{"prompt" => prompt} = params) when is_binary(prompt) do
+    # The name of the button for it, which comes with the form.
+    at = if is_map_key(params, "after"), do: :after, else: :now
     pictures = Enum.map(socket.assigns.agent_pictures, &%{&1 | id: nil})
     nothing? = String.trim(prompt) == "" and pictures == []
     text = if nothing?, do: "", else: About.quotes(socket.assigns.agent_about) <> prompt
@@ -195,7 +197,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
     before = Enum.filter(socket.assigns.agent_objects, &String.contains?(prompt, &1.name))
     objects = before ++ About.objects(socket.assigns.agent_about)
 
-    case call(fn -> Conversation.ask(Conversation, text, pictures, objects) end) do
+    case call(fn -> Conversation.ask(Conversation, text, pictures, objects, at) end) do
       :ok ->
         socket
         |> assign(agent_about: [], agent_pictures: [], agent_objects: [])
@@ -272,7 +274,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   # Back into the box of this page, to change it. Another page may have been faster.
   defp handle(socket, "edit", %{"id" => id}) do
-    case call(fn -> Conversation.take_back(number(id)) end) do
+    case take_back(socket, id) do
       {:ok, text, pictures, objects} ->
         pictures
         |> Enum.reduce(
@@ -283,8 +285,8 @@ defmodule BtAttachWeb.Live.Next.Agent do
         |> push_event("agent_text", %{text: text})
         |> too_many_pictures()
 
-      {:error, :gone} ->
-        socket
+      {:error, why} ->
+        stays(socket, why)
 
       :gone ->
         gone(socket)
@@ -310,8 +312,13 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp handle(socket, "unpick", %{"id" => id}),
     do: update(socket, :agent_pictures, fn all -> Enum.reject(all, &(&1.id == id)) end)
 
-  defp handle(socket, "drop", %{"id" => id}),
-    do: done(socket, fn -> Conversation.take_back(number(id)) end)
+  defp handle(socket, "drop", %{"id" => id}) do
+    case take_back(socket, id) do
+      {:error, why} -> stays(socket, why)
+      :gone -> gone(socket)
+      _ -> socket
+    end
+  end
 
   defp handle(socket, "send", %{"id" => id}) do
     case call(fn -> Conversation.release(number(id)) end) do
@@ -380,6 +387,14 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   defp handle(socket, _event, _params), do: socket
 
+  # What a message can't be taken back for.
+  defp stays(socket, :read), do: trouble(socket, "The agent has already read this message.")
+
+  defp stays(socket, :slow),
+    do: trouble(socket, "Claude Code has not given this message back yet. Try again in a moment.")
+
+  defp stays(socket, :gone), do: socket
+
   defp list(socket) do
     case call(fn -> Conversation.older() end) do
       older when is_list(older) -> assign(socket, :agent_older, older)
@@ -433,6 +448,12 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   defp gone(socket), do: trouble(socket, "The agent doesn't answer. Try again in a moment.")
   defp trouble(socket, text), do: assign(socket, :agent_error, text)
+
+  # With a reload the connection ends at once, and this process only after the call.
+  defp take_back(socket, id) do
+    page = socket.transport_pid || self()
+    call(fn -> Conversation.take_back(Conversation, number(id), page) end)
+  end
 
   # The conversation restarts on its own; the page must not go down with it.
   defp call(fun) do
@@ -651,8 +672,8 @@ defmodule BtAttachWeb.Live.Next.Agent do
   def over_box(assigns) do
     ~H"""
     <.todo :if={@agent.todo != []} tasks={@agent.todo} working={@agent.status != :idle} />
-    <ul :if={@agent.waiting != []} class="next-up" aria-label="Messages not sent yet">
-      <.waiting :for={message <- @agent.waiting} message={message} />
+    <ul :if={@agent.waiting != []} class="next-up" aria-label="Messages the agent has not read yet">
+      <.waiting :for={message <- @agent.waiting} message={message} agent={@agent} />
     </ul>
     """
   end
@@ -666,6 +687,8 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   @doc "The box a question is written in."
   def box(assigns) do
+    assigns = assign(assigns, at_once: at_once?(assigns.agent))
+
     ~H"""
     <form id="agent-form" class="work-form ask-box" phx-submit="agent_ask" hidden={@hidden}>
       <ul :if={@pictures != []} class="pictures" aria-label="Pictures for this message">
@@ -758,15 +781,45 @@ defmodule BtAttachWeb.Live.Next.Agent do
           </svg>
         </button>
         <button
+          id="agent-send-after"
+          hidden={not @at_once}
+          type="submit"
+          name="after"
+          value="true"
+          class="icon later"
+          title="Send when the agent is done (Alt+Enter)"
+          aria-keyshortcuts="Alt+Enter"
+          aria-label="Send when the agent is done"
+        >
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+            <path
+              d="M3 2.5v4.5a2 2 0 0 0 2 2h6M8.3 6l3 3-3 3"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+        <button
           id="agent-send"
           type="submit"
           class={["round", @agent.status != :idle && "later"]}
           title={
-            if @agent.status == :idle,
-              do: "Send (Enter)",
-              else: "Send when the agent is done (Enter)"
+            cond do
+              @agent.status == :idle -> "Send (Enter)"
+              @at_once -> "Send now: the agent reads it at its next step (Enter)"
+              true -> "Send when the agent is done (Enter)"
+            end
           }
-          aria-label={if @agent.status == :idle, do: "Send", else: "Send when the agent is done"}
+          aria-label={
+            cond do
+              @agent.status == :idle -> "Send"
+              @at_once -> "Send now"
+              true -> "Send when the agent is done"
+            end
+          }
         >
           <.up />
         </button>
@@ -913,26 +966,46 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp word_for(:now), do: "Now"
   defp word_for(:open), do: "To do"
 
+  # Whether what is sent now reaches the turn that runs.
+  defp at_once?(agent), do: agent.status == :running and agent.steers
+
   attr :message, :map, required: true
+  attr :agent, :map, required: true
 
   # A message that waits, on one line.
   defp waiting(assigns) do
     {quoted, text} = About.quoted(assigns.message.text, assigns.message.pictures)
     assigns = assign(assigns, quoted: quoted, text: text)
 
+    # A command of Claude Code always waits for the end of the turn.
+    assigns =
+      assign(assigns,
+        to_send:
+          assigns.message.held or
+            (at_once?(assigns.agent) and not assigns.message.given and
+               not String.starts_with?(assigns.message.text, "/"))
+      )
+
     ~H"""
-    <li id={"agent-next-#{@message.id}"}>
-      <span class="mute">{if @message.held, do: "Not sent", else: "Next"}</span>
+    <li id={"agent-next-#{@message.id}"} aria-description={why_waiting(@message, @agent)}>
+      <span class="mute" title={why_waiting(@message, @agent)}>
+        {cond do
+          @message.held -> "Not sent"
+          @message.given and @agent.questions != [] -> "Read after your answer"
+          @message.given -> "Not read yet"
+          true -> "Next"
+        end}
+      </span>
       <span class="what" title={@text}>{@text}</span>
       <span :if={@quoted != ""} class="mute" title={@quoted}>+ context</span>
       <span :if={@message.pictures > 0} class="mute">+ {count(@message.pictures)}</span>
       <button
-        :if={@message.held}
+        :if={@to_send}
         type="button"
         class="icon"
         phx-click="agent_send"
         phx-value-id={@message.id}
-        title="Send"
+        title={if @message.held, do: "Send", else: "Send now"}
         aria-label="Send this message"
       >
         <.up />
@@ -960,6 +1033,14 @@ defmodule BtAttachWeb.Live.Next.Agent do
     </li>
     """
   end
+
+  defp why_waiting(%{held: true}, _agent), do: nil
+
+  defp why_waiting(%{given: true}, %{questions: [_ | _]}),
+    do: "The agent reads it once you have answered its question. It is not an answer to that"
+
+  defp why_waiting(%{given: true}, _agent), do: "The agent reads it at its next step"
+  defp why_waiting(_message, _agent), do: "It is sent when the agent is done"
 
   defp modes(used) do
     auto =

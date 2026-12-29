@@ -27,9 +27,13 @@ defmodule BtAttach.Agent.Conversation do
       kind, input}`. `kind` is `:code` if allowing the kind allows all code, else the
       tool, and `input` is all of what the tool would get;
     * `:waiting`: the messages written while the agent worked, oldest first: `%{id, text,
-      held, pictures}`, with the number of the pictures. Each is sent when the turn before
-      it has ended well. One that is `held` waits for the person: the turn was stopped or
-      failed after it was written;
+      held, given, pictures}`, with the number of the pictures. One that is `given` goes to
+      the turn that runs, and the agent reads it at its next step. It is then an entry, and
+      waits no more. Any other is sent when the turn before it has ended well. One that is
+      `held` waits for the person: the turn was stopped or failed after it was written;
+    * `:steers`: whether a message can go to the turn that runs. Not if Claude Code has said
+      that it takes none, nor after the person has chosen another model or effort, or switched
+      the guide, which counts from the next turn on;
     * `:guide`: the project's own text for agents, as it was at the last look, or nil
       (`BtAttach.Agent.Guide`). It goes along with the first question, and again when it has
       changed;
@@ -86,6 +90,8 @@ defmodule BtAttach.Agent.Conversation do
             # What this front has last read or written there (`Kept`).
             version: nil,
             worker: nil,
+            # Whether that program takes messages during a turn, or nil while it isn't known.
+            steers?: nil,
             mode: :ask,
             questions: [],
             waiting: [],
@@ -124,6 +130,8 @@ defmodule BtAttach.Agent.Conversation do
             # not be remembered. And whether the last look at it failed.
             guide_name: nil,
             guide_on: nil,
+            # Whether it was on when the turn began.
+            guided?: nil,
             guide_unsure?: false,
             sure?: true,
             opts: []
@@ -132,12 +140,22 @@ defmodule BtAttach.Agent.Conversation do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
   end
 
-  @doc """
-  Ask a question, with pictures or without. While the agent works it waits for the end of
-  the turn.
+  # For how long Claude Code may take to give a message back.
+  @back_ms 3_000
+  # Objects are lent within the call, and for each message that waits. Who gives up earlier
+  # sends again what was taken.
+  @patience_ms 20_000
 
-  Claude Code would take it in the middle of a turn, too, and read it after the tool that
-  runs. But then nobody could change it or take it back, or see when it was read.
+  @doc """
+  Ask a question, with pictures or without. While the agent works, it goes to the turn that
+  runs (`:now`), and the agent reads it at its next step; or, with `:after`, it waits for the
+  end of that turn. The second also holds for a command of Claude Code (`/…`), and where
+  `:steers` in the snapshot is `false`.
+
+  It is never an answer to an open permission question, whatever it says.
+
+  It belongs to the turn that it was given to, and so does all that the agent does then: what
+  was allowed for the turn stays allowed.
 
   `:brings_in` means that it would bring in a text of one of the person's servers with
   nobody asked (`BtAttach.Agent.Servers.brings_in?/2`).
@@ -146,7 +164,7 @@ defmodule BtAttach.Agent.Conversation do
   the agent when the message is sent, until this conversation ends. If that fails, nothing
   is sent, and `{:not_lent, sentence}` says why.
   """
-  @spec ask(GenServer.server(), String.t(), [Picture.t()], [Lent.t()]) ::
+  @spec ask(GenServer.server(), String.t(), [Picture.t()], [Lent.t()], :now | :after) ::
           :ok
           | {:error,
              :empty
@@ -155,24 +173,31 @@ defmodule BtAttach.Agent.Conversation do
              | :too_many_pictures
              | :brings_in
              | {:not_lent, String.t()}}
-  def ask(server \\ __MODULE__, prompt, pictures \\ [], objects \\ [])
-      when is_binary(prompt) and is_list(pictures) and is_list(objects),
-      do: GenServer.call(server, {:ask, String.trim(prompt), pictures, objects})
+  def ask(server \\ __MODULE__, prompt, pictures \\ [], objects \\ [], at \\ :now)
+      when is_binary(prompt) and is_list(pictures) and is_list(objects) and at in [:now, :after],
+      do: GenServer.call(server, {:ask, String.trim(prompt), pictures, objects, at}, @patience_ms)
 
-  @doc "Take a waiting message back. The reply has its text, its pictures and its objects."
-  @spec take_back(GenServer.server(), pos_integer()) ::
-          {:ok, String.t(), [Picture.t()], [Lent.t()]} | {:error, :gone}
-  def take_back(server \\ __MODULE__, id), do: GenServer.call(server, {:take_back, id})
+  @doc """
+  Take a waiting message back. The reply has its text, its pictures and its objects.
 
-  @doc "Send a held message after all: now, or when the turn that runs has ended."
+  Claude Code is asked for one that was given to it. `:read` means that the agent was faster,
+  and `:slow` that there is no answer yet. If it comes back after that, it is held, and so
+  it is if `page`, the process that shows the reply, has ended in the meantime.
+  """
+  @spec take_back(GenServer.server(), pos_integer(), pid()) ::
+          {:ok, String.t(), [Picture.t()], [Lent.t()]} | {:error, :gone | :read | :slow}
+  def take_back(server \\ __MODULE__, id, page \\ self()) when is_pid(page),
+    do: GenServer.call(server, {:take_back, id, page}, @patience_ms)
+
+  @doc "Send a message that waits: at once if that is possible, else after the turn that runs."
   @spec release(GenServer.server(), pos_integer()) :: :ok | {:error, :gone | :brings_in}
-  def release(server \\ __MODULE__, id), do: GenServer.call(server, {:release, id})
+  def release(server \\ __MODULE__, id), do: GenServer.call(server, {:release, id}, @patience_ms)
 
   @doc """
   Stop the agent and what it evaluates in the workspace. What waits is held, and not sent.
   """
   @spec stop(GenServer.server()) :: :ok
-  def stop(server \\ __MODULE__), do: GenServer.call(server, :stop)
+  def stop(server \\ __MODULE__), do: GenServer.call(server, :stop, @patience_ms)
 
   @doc """
   Answer an open question: allow this one call, or everything of its kind for the rest
@@ -252,8 +277,15 @@ defmodule BtAttach.Agent.Conversation do
           servers: [%{name: String.t(), address: String.t(), state: String.t()}],
           questions: [map()],
           waiting: [
-            %{id: pos_integer(), text: String.t(), held: boolean(), pictures: non_neg_integer()}
+            %{
+              id: pos_integer(),
+              text: String.t(),
+              held: boolean(),
+              given: boolean(),
+              pictures: non_neg_integer()
+            }
           ],
+          steers: boolean(),
           todo: [Todo.task()],
           memory: %{used: pos_integer(), room: pos_integer()} | nil,
           summing: boolean(),
@@ -288,12 +320,13 @@ defmodule BtAttach.Agent.Conversation do
 
   def handle_call(:working?, _from, state), do: {:reply, state.status != :idle, state}
 
-  def handle_call({:ask, "", [], _objects}, _from, state), do: {:reply, {:error, :empty}, state}
+  def handle_call({:ask, "", [], _objects, _at}, _from, state),
+    do: {:reply, {:error, :empty}, state}
 
-  def handle_call({:ask, prompt, _, _}, _from, state) when byte_size(prompt) > @max_prompt,
+  def handle_call({:ask, prompt, _, _, _}, _from, state) when byte_size(prompt) > @max_prompt,
     do: {:reply, {:error, :too_long}, state}
 
-  def handle_call({:ask, prompt, pictures, objects}, _from, state) do
+  def handle_call({:ask, prompt, pictures, objects, at}, _from, state) do
     servers = configured(state)
 
     cond do
@@ -304,8 +337,8 @@ defmodule BtAttach.Agent.Conversation do
         {:reply, {:error, :brings_in}, state}
 
       state.status == :idle ->
-        case lend(state, objects) do
-          {:ok, state} -> {:reply, :ok, publish(begin(state, prompt, pictures, servers))}
+        case lend(state, %{objects: objects, lent: nil}) do
+          {:ok, state, _owner} -> {:reply, :ok, publish(begin(state, prompt, pictures, servers))}
           {:error, sentence} -> {:reply, {:error, {:not_lent, sentence}}, state}
         end
 
@@ -313,21 +346,40 @@ defmodule BtAttach.Agent.Conversation do
         {:reply, {:error, :too_many}, state}
 
       true ->
-        message = %{id: state.next, text: prompt, held: false}
-        message = Map.merge(message, %{pictures: pictures, objects: objects})
+        # `now` is what the person wants, `sent` what became of it: `:giving` until the worker
+        # has said how Claude Code calls it, then that key. `back` is who wants it back, and
+        # `lent` the owner of the names of its objects, once it was given. `again`: the person
+        # sent it once more while the agent was being stopped.
+        message = %{id: state.next, text: prompt, pictures: pictures, objects: objects}
+        message = Map.merge(message, %{held: false, now: at == :now, sent: nil})
+        message = Map.merge(message, %{back: nil, lent: nil, again: false})
         state = %{state | waiting: state.waiting ++ [message], next: state.next + 1}
-        {:reply, :ok, publish(state)}
+
+        case give(state, message) do
+          {:ok, state} -> {:reply, :ok, publish(state)}
+          {:error, sentence} -> {:reply, {:error, {:not_lent, sentence}}, without(state, message)}
+        end
     end
   end
 
-  def handle_call({:take_back, id}, _from, state) do
-    case Enum.split_with(state.waiting, &(&1.id == id)) do
-      {[message], rest} ->
-        reply = {:ok, message.text, message.pictures, message.objects}
-        {:reply, reply, publish(%{state | waiting: rest})}
-
-      {[], _} ->
+  def handle_call({:take_back, id, page}, from, state) do
+    case Enum.find(state.waiting, &(&1.id == id)) do
+      nil ->
         {:reply, {:error, :gone}, state}
+
+      # Another page was faster.
+      %{back: {_, _, _}} ->
+        {:reply, {:error, :gone}, state}
+
+      # While the agent is being stopped, it is not known yet if it has read it.
+      %{sent: sent} = message when sent != nil ->
+        if sent != :giving and state.status == :running, do: ask_back(state, sent)
+        back = {from, page, Process.send_after(self(), {:slow, id}, @back_ms)}
+        # It counts what the person wanted last.
+        {:noreply, change(state, message, %{back: back, again: false})}
+
+      message ->
+        {:reply, itself(message), publish(not_lent(without(state, message), message))}
     end
   end
 
@@ -342,9 +394,10 @@ defmodule BtAttach.Agent.Conversation do
         {:reply, {:error, :brings_in}, state}
 
       true ->
-        waiting = Enum.map(state.waiting, &if(&1.id == id, do: %{&1 | held: false}, else: &1))
-        state = %{state | waiting: waiting}
-        {:reply, :ok, publish(if(state.status == :idle, do: next(state), else: state))}
+        again = message.sent != nil and state.status == :stopping
+        state = change(state, message, %{held: false, now: true, again: again})
+        state = if state.status == :idle, do: next(state), else: give_waiting(state)
+        {:reply, :ok, publish(state)}
     end
   end
 
@@ -537,6 +590,64 @@ defmodule BtAttach.Agent.Conversation do
   end
 
   @impl true
+  def handle_info({:agent_steers, pid, steers?}, %{worker: {pid, _, _}} = state),
+    do: {:noreply, publish(give_waiting(%{state | steers?: steers?}))}
+
+  # A part of the turn failed, and the agent went on with a message.
+  def handle_info({:agent_failed_before, pid, sentence}, %{worker: {pid, _, _}} = state),
+    do: {:noreply, publish(add(state, %{kind: :error, text: sentence}))}
+
+  def handle_info({:agent_given, pid, id, key}, %{worker: {pid, _, _}} = state) do
+    case Enum.find(state.waiting, &(&1.id == id and &1.sent == :giving)) do
+      nil ->
+        {:noreply, state}
+
+      message ->
+        if message.back, do: ask_back(state, key)
+        {:noreply, change(state, message, %{sent: key})}
+    end
+  end
+
+  # The turn is over, or this program can't. So it goes after the turn.
+  def handle_info({:agent_not_given, pid, id}, %{worker: {pid, _, _}} = state) do
+    case Enum.find(state.waiting, &(&1.id == id and &1.sent == :giving)) do
+      nil -> {:noreply, state}
+      message -> {:noreply, publish(returned(state, message, message.held))}
+    end
+  end
+
+  def handle_info(
+        {:agent_message, pid, %{"type" => type, "message_id" => key}},
+        %{worker: {pid, _, _}} = state
+      )
+      when type in ["message_read", "message_taken_back"] do
+    case {type, Enum.find(state.waiting, &(&1.sent == key))} do
+      {_, nil} ->
+        {:noreply, state}
+
+      # Here it stands in the conversation, where the agent has read it.
+      {"message_read", message} ->
+        reply_back(message, {:error, :read})
+        question = %{kind: :question, text: message.text, pictures: length(message.pictures)}
+        {:noreply, state |> without(message) |> add(question) |> keep() |> publish()}
+
+      # With nobody waiting for it any more, it must not be lost, nor go by itself.
+      {_, message} ->
+        {:noreply, publish(returned(state, message, true))}
+    end
+  end
+
+  def handle_info({:slow, id}, state) do
+    case Enum.find(state.waiting, &(&1.id == id and &1.back != nil)) do
+      nil ->
+        {:noreply, state}
+
+      message ->
+        reply_back(message, {:error, :slow})
+        {:noreply, change(state, message, %{back: nil})}
+    end
+  end
+
   def handle_info({:agent_message, pid, message}, %{worker: {pid, _, _}} = state) do
     before = state
     state = if id = message["session_id"], do: in_session(state, id), else: state
@@ -613,7 +724,8 @@ defmodule BtAttach.Agent.Conversation do
   # Another conversation, with what the person chose and wrote.
   defp another(state) do
     for {owner, _count} <- state.lent, do: Lent.give_back(owner)
-    kept = Map.take(state, [:next, :choice, :worked, :waiting, :guide, :guide_on])
+    kept = Map.take(state, [:next, :choice, :worked, :guide, :guide_on])
+    kept = Map.put(kept, :waiting, Enum.map(state.waiting, &%{&1 | lent: nil}))
     struct!(new(state.opts), kept)
   end
 
@@ -732,6 +844,8 @@ defmodule BtAttach.Agent.Conversation do
       state
       | status: :running,
         reached: if(worker == state.worker, do: state.reached, else: %{}),
+        steers?: if(worker == state.worker, do: state.steers?),
+        guided?: state.guide && state.guide.on,
         worker: worker,
         given: given,
         asked: state.choice,
@@ -919,9 +1033,11 @@ defmodule BtAttach.Agent.Conversation do
 
         # The person may have named another server since it was written.
         with false <- Servers.brings_in?(servers, message.text),
-             {:ok, state} <- lend(state, message.objects) do
-          state = %{state | waiting: List.delete(state.waiting, message)}
-          begin(state, message.text, message.pictures, servers)
+             {:ok, state, _owner} <- lend(state, message) do
+          state
+          |> without(message)
+          |> begin(message.text, message.pictures, servers)
+          |> give_waiting()
         else
           true -> not_sent(state, "it would bring in a server's text by itself.")
           {:error, sentence} -> not_sent(state, sentence)
@@ -933,20 +1049,108 @@ defmodule BtAttach.Agent.Conversation do
     state |> add(%{kind: :error, text: "A waiting message was not sent: #{why}"}) |> hold()
   end
 
-  # The names belong to this conversation, and go when another one takes its place.
-  defp lend(state, []), do: {:ok, state}
+  # What was to reach the agent at once and came too late for the turn before.
+  defp give_waiting(state) do
+    Enum.reduce_while(state.waiting, state, fn message, state ->
+      case give(state, message) do
+        {:ok, state} -> {:cont, state}
+        # It is tried again at the end of the turn, which says so if it fails. Not one after
+        # the other now: a workspace that is slow to lend would keep everybody waiting.
+        {:error, _sentence} -> {:halt, state}
+      end
+    end)
+  end
 
-  defp lend(state, objects) do
-    owner = Lent.owner()
+  # Hand a message to the turn that runs, if it is one for that and there is such a turn.
+  defp give(state, message) do
+    # What the program can is known once it runs. Until then the message is still here, so that
+    # it can be taken back.
+    if state.steers? == true and message.sent == nil and for_this_turn?(state, message) do
+      with {:ok, state, owner} <- lend(state, message) do
+        {pid, _ref, _guard} = state.worker
+        Worker.give(pid, message.id, message.text, message.pictures)
+        {:ok, change(state, message, %{sent: :giving, lent: owner})}
+      end
+    else
+      {:ok, state}
+    end
+  end
+
+  defp for_this_turn?(state, message) do
+    state.status == :running and at_once?(state) and message.now and not message.held and
+      not String.starts_with?(message.text, "/") and
+      not Servers.brings_in?(state.servers, message.text)
+  end
+
+  # A choice counts from the next message on. The turn that runs can't have it any more, so a
+  # message written after it waits for the next one.
+  defp at_once?(state) do
+    state.steers? != false and
+      (state.status == :idle or
+         (Choice.given(state.choice, state.default) == state.given and
+            (state.guide == nil or state.guided? in [nil, state.guide.on])))
+  end
+
+  defp ask_back(%{worker: {pid, _ref, _guard}}, key), do: Worker.take_back(pid, key)
+
+  defp change(state, %{id: id}, change) do
+    waiting = Enum.map(state.waiting, &if(&1.id == id, do: Map.merge(&1, change), else: &1))
+    %{state | waiting: waiting}
+  end
+
+  defp without(state, %{id: id}),
+    do: %{state | waiting: Enum.reject(state.waiting, &(&1.id == id))}
+
+  defp itself(message), do: {:ok, message.text, message.pictures, message.objects}
+
+  # A message that the agent has not read and won't: for who wanted it back, else it waits.
+  defp returned(state, %{back: nil} = message, held?),
+    do: change(state, message, %{sent: nil, held: held? and not message.again, again: false})
+
+  defp returned(state, %{back: {_from, page, timer}} = message, _held?) do
+    if Process.alive?(page) do
+      reply_back(message, itself(message))
+      state |> without(message) |> not_lent(message)
+    else
+      # Its page is gone, and the message would go with it.
+      Process.cancel_timer(timer)
+      change(state, message, %{sent: nil, held: true, back: nil, again: false})
+    end
+  end
+
+  defp reply_back(%{back: nil}, _reply), do: :ok
+
+  defp reply_back(%{back: {from, _page, timer}}, reply) do
+    Process.cancel_timer(timer)
+    GenServer.reply(from, reply)
+  end
+
+  # The names belong to this conversation, and go when another one takes its place.
+  defp lend(state, %{objects: []}), do: {:ok, state, nil}
+
+  defp lend(state, %{objects: objects, lent: before}) do
+    # A message that was given and not read has its names already, and only their owner can
+    # have them again.
+    before = if List.keymember?(state.lent, before, 0), do: before
+    owner = before || Lent.owner()
 
     case Keyword.get(state.opts, :lend, &Lent.lend/2).(owner, objects) do
       :ok ->
-        {:ok, %{state | lent: newest([{owner, length(objects)} | state.lent])}}
+        lent = List.keydelete(state.lent, owner, 0)
+        {:ok, %{state | lent: newest([{owner, length(objects)} | lent])}, owner}
 
       {:error, _} = error ->
-        Lent.give_back(owner)
+        if before == nil, do: Lent.give_back(owner)
         error
     end
+  end
+
+  # The agent has not read the message, so it doesn't know the names either.
+  defp not_lent(state, %{lent: nil}), do: state
+
+  defp not_lent(state, %{lent: owner}) do
+    Lent.give_back(owner)
+    %{state | lent: List.keydelete(state.lent, owner, 0)}
   end
 
   # Those of the oldest questions go when there are too many.
@@ -1051,9 +1255,16 @@ defmodule BtAttach.Agent.Conversation do
   end
 
   # A step whose end was not reported: the agent was stopped or failed in it. Its
-  # question is gone, too, and a to-do list that is done.
+  # question is gone, too, and a to-do list that is done, and it reads no message any more.
   defp finish_steps(state) do
     memory = %{state.memory | summing: false}
+
+    # A message that Claude Code had without reading it can only be left when it has ended.
+    # One that was still on its way there never arrived.
+    state =
+      for %{sent: sent} = message when sent != nil <- state.waiting, reduce: state do
+        state -> returned(state, message, message.held or sent != :giving)
+      end
 
     %{state | questions: [], todo: Todo.settle(state.todo), memory: memory}
     |> update_steps(&(&1.state == :running), &%{&1 | state: :stopped})
@@ -1102,14 +1313,24 @@ defmodule BtAttach.Agent.Conversation do
       questions: state.questions,
       waiting:
         for one <- state.waiting do
-          one |> Map.delete(:objects) |> Map.put(:pictures, length(one.pictures))
+          one
+          |> Map.take([:id, :text, :held])
+          |> Map.put(:given, on_its_way?(state, one))
+          |> Map.put(:pictures, length(one.pictures))
         end,
+      steers: at_once?(state),
       todo: state.todo.tasks,
       # Another model can hold more or less, and says so only with its first answer.
       memory: if(state.choice.model == state.asked.model, do: Memory.shown(state.memory)),
       summing: state.memory.summing,
       entries: Enum.reverse(state.entries)
     }
+  end
+
+  # Also while the program starts, and it is not known yet if it can take one.
+  defp on_its_way?(state, one) do
+    not one.held and not one.again and
+      (one.sent != nil or (state.steers? == nil and for_this_turn?(state, one)))
   end
 
   # The person's servers that the running program was started with.
