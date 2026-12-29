@@ -192,7 +192,8 @@ function drawRow(project) {
   const path = [project.path, project.shows_id && project.id]
     .filter(Boolean)
     .join(" · ");
-  const pathEl = el("span", "path", path);
+  const pathEl = el("span", "path");
+  pathEl.append(el("bdi", "", path));
   pathEl.title = path;
   const sideEl = el("span", "side", side(project));
   if (project.running && !project.busy) {

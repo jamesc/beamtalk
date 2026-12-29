@@ -125,6 +125,8 @@ defmodule BtAttach.Workspace do
   #     not keep the session busy.
   @rpc_timeout 10_000
   @rpc_interactive_timeout 5_000
+  # The conversation with the agent waits for it, and pages wait for the conversation.
+  @rpc_lend_timeout 3_000
   @rpc_long_timeout 60_000
   @rpc_eval_timeout 35_000
   # BT-5129: a whole test run is bounded by the suite, not by a lookup; the old
@@ -1736,6 +1738,23 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
+  Lend `{name, term}` pairs to the agent for as long as the process `owner` lives
+  (`beamtalk_workspace_lent_names`, BT-7371): all of them, or none with an error.
+
+  What went wrong is not passed on as it came: it can have the terms in it, with the
+  fields that were declared secret.
+  """
+  def lend(owner, lent) when is_pid(owner) and is_list(lent) do
+    case rpc(:beamtalk_repl_ops, :lend, [owner, lent], @rpc_lend_timeout) do
+      :ok -> :ok
+      {:error, reason} -> {:error, reason}
+      {:badrpc, {:EXIT, {:undef, _stack}}} -> {:error, :workspace_too_old}
+      {:badrpc, :timeout} -> {:error, :timeout}
+      _ -> {:error, :noconnection}
+    end
+  end
+
+  @doc """
   List the current workspace bindings for `session_pid` as `{name, term}` pairs.
 
   Reads the session's live binding map through the operation layer's
@@ -1877,6 +1896,13 @@ defmodule BtAttach.Workspace do
       _ -> {:error, :not_inspectable}
     end
   end
+
+  @doc """
+  Whether a field of `inspect_value/1` was declared secret: the workspace answers this text in
+  place of its value (`beamtalk_actor_redaction:redacted/0`).
+  """
+  @spec redacted?(term()) :: boolean()
+  def redacted?(value), do: value == "[redacted]"
 
   # The pid slot of a `{:beamtalk_object | :beamtalk_supervisor, _, _, pid}` handle.
   defp object_pid({_tag, _class, _module, pid}) when is_pid(pid), do: pid

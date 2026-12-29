@@ -60,7 +60,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
       # The long answers shown in full, by their id.
       agent_unfolded: MapSet.new(),
       # What goes along with the next question (`About`), oldest first.
-      agent_about: []
+      agent_about: [],
+      # The live objects that a text put back into the box names.
+      agent_objects: []
     }
 
   @doc "Follow the conversation, if this page may have one."
@@ -186,9 +188,18 @@ defmodule BtAttachWeb.Live.Next.Agent do
     nothing? = String.trim(prompt) == "" and pictures == []
     text = if nothing?, do: "", else: About.quotes(socket.assigns.agent_about) <> prompt
 
-    case call(fn -> Conversation.ask(Conversation, text, pictures) end) do
+    # Nothing is lent that the text doesn't name any more.
+    before = Enum.filter(socket.assigns.agent_objects, &String.contains?(prompt, &1.name))
+    objects = before ++ About.objects(socket.assigns.agent_about)
+
+    case call(fn -> Conversation.ask(Conversation, text, pictures, objects) end) do
       :ok ->
-        socket |> assign(agent_about: [], agent_pictures: []) |> push_event("agent_asked", %{})
+        socket
+        |> assign(agent_about: [], agent_pictures: [], agent_objects: [])
+        |> push_event("agent_asked", %{})
+
+      {:error, {:not_lent, sentence}} ->
+        socket |> not_asked() |> trouble("Not sent: #{sentence}")
 
       {:error, :too_many_pictures} ->
         socket |> not_asked() |> trouble(refused(:too_many_files))
@@ -252,9 +263,12 @@ defmodule BtAttachWeb.Live.Next.Agent do
   # Back into the box of this page, to change it. Another page may have been faster.
   defp handle(socket, "edit", %{"id" => id}) do
     case call(fn -> Conversation.take_back(number(id)) end) do
-      {:ok, text, pictures} ->
+      {:ok, text, pictures, objects} ->
         pictures
-        |> Enum.reduce(socket, &attach(&2, {:ok, &1}))
+        |> Enum.reduce(
+          update(socket, :agent_objects, &Enum.uniq_by(&1 ++ objects, fn o -> o.name end)),
+          &attach(&2, {:ok, &1})
+        )
         |> Panel.box(:ask)
         |> push_event("agent_text", %{text: text})
         |> too_many_pictures()

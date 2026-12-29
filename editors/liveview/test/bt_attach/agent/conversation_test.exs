@@ -14,7 +14,7 @@ defmodule BtAttach.Agent.ConversationTest do
   # Modules of the installed Beamtalk, as in `Backend`.
   @compile {:no_warn_undefined, :beamtalk_class_dispatch}
 
-  alias BtAttach.Agent.{ClosedFiles, Conversation, Guide, Picture, Runtime, Servers}
+  alias BtAttach.Agent.{ClosedFiles, Conversation, Guide, Lent, Picture, Runtime, Servers}
   alias BtAttach.Workspace
 
   @stand_in Path.expand("../../support/agent/claude", __DIR__)
@@ -164,6 +164,166 @@ defmodule BtAttach.Agent.ConversationTest do
     assert [%{kind: "mcp__linear__read"} = question] = asked.questions
     :ok = Conversation.answer(server, question.id, :once)
     until(&(&1.status == :idle))
+  end
+
+  describe "a live object" do
+    @fixtures Path.expand("../../../../../stdlib/test/fixtures", __DIR__)
+
+    # In the person's own session: a value and an actor that have a secret field each.
+    setup do
+      session = Workspace.start_session("lent-#{System.unique_integer([:positive])}")
+      for file <- ~w(secret_api_token secret_vault), do: run(session, load(file))
+      vault = run(session, "SecretVault spawn")
+      {:beamtalk_object, _, _, pid} = vault
+      on_exit(fn -> Process.exit(pid, :kill) end)
+
+      {:ok,
+       session: session, vault: vault, pid: :erpc.call(node(pid), :erlang, :pid_to_list, [pid])}
+    end
+
+    defp load(name), do: @fixtures |> Path.join(name <> ".bt") |> File.read!()
+
+    defp run(session, code) do
+      assert {:ok, value, _output, _warnings} = Workspace.eval(session, code)
+      value
+    end
+
+    # What the agent got from its tools. Whatever asks for the person's word gets it.
+    defp got(server, prompt, objects \\ []) do
+      count = length(Conversation.snapshot(server).entries)
+      :ok = Conversation.ask(server, prompt, [], objects)
+      until(&(&1.status == :running))
+      done = allow(server)
+      for %{kind: :step, result: result} <- Enum.drop(done.entries, count), do: result
+    end
+
+    defp allow(server) do
+      case until(&(&1.questions != [] or &1.status == :idle)) do
+        %{questions: [%{id: id} | _]} ->
+          _ = Conversation.answer(server, id, :once)
+          allow(server)
+
+        done ->
+          done
+      end
+    end
+
+    defp reads(code, more \\ %{}),
+      do: "evaluate " <> Jason.encode!(Map.put(more, :code, code))
+
+    test "has a name for the agent until the conversation ends", context do
+      %{server: server, session: session, vault: vault, pid: pid} = context
+      lent = Lent.new(vault)
+
+      assert [count, state] =
+               got(
+                 server,
+                 "mcp #{reads(lent.name <> " count")} then inspect #{Jason.encode!(%{actor: to_string(pid)})}",
+                 [lent]
+               )
+
+      assert count =~ "4242"
+      assert state =~ "4242"
+
+      # It is in none of the lists, also not for who asks in the person's session.
+      assert {:ok, names, _, _} = Workspace.eval(session, "Workspace bindings keys printString")
+      refute inspect(names) =~ "asked_"
+      refute inspect(Workspace.list_bindings(session)) =~ "asked_"
+
+      # Using it is running code, and asks as before.
+      :ok = Conversation.ask(server, "mcp " <> reads(lent.name))
+      assert [%{kind: :code, id: id}] = until(&(&1.questions != [])).questions
+      :ok = Conversation.answer(server, id, {:no, nil})
+      until(&(&1.status == :idle))
+
+      # Another conversation can't use it any more, even if it knows the name.
+      :ok = Conversation.clear(server)
+
+      wait_until(
+        fn -> hd(got(server, "mcp " <> reads(lent.name))) =~ "has taken it back" end,
+        5
+      )
+    end
+
+    test "goes when the conversation crashes", %{server: server, session: session} do
+      lent = Lent.new(41)
+      answer = fn -> Workspace.eval(session, lent.name <> " + 1") end
+      :ok = Conversation.ask(server, "One", [], [lent])
+      until(&(&1.status == :idle))
+      assert {:ok, 42, _, _} = answer.()
+      ExUnit.CaptureLog.capture_log(fn -> Process.exit(server, :kill) end)
+      wait_until(fn -> match?({:error, _, _, _}, answer.()) end)
+      {:error, reason, _, _} = answer.()
+      assert BtAttach.ErrorMessage.render(reason) =~ "has taken it back"
+    end
+
+    test "shows no field that was declared secret, whichever way the agent reads it", context do
+      %{server: server, session: session, vault: vault, pid: pid} = context
+      token = Lent.new(run(session, "SecretApiToken new"))
+      list = Lent.new(run(session, "#(SecretApiToken new, \#{#a => SecretApiToken new})"))
+      actor = Lent.new(vault)
+
+      calls =
+        for(
+          one <- [token, list, actor],
+          code <- [
+            one.name,
+            one.name <> " printString",
+            one.name <> " inspect",
+            "x := #{one.name}. x",
+            one.name <> " noSuchMessage",
+            "Json generate: " <> one.name
+          ],
+          do: reads(code)
+        ) ++
+          [
+            reads(token.name, %{trace: true}),
+            # The field itself, too: what is lent doesn't have it.
+            reads(token.name <> " key"),
+            reads("(#{list.name} at: 1) key"),
+            reads(actor.name <> " inspect fields"),
+            reads("Transcript show: #{token.name} printString"),
+            "inspect " <> Jason.encode!(%{actor: to_string(pid)})
+          ]
+
+      results = got(server, "mcp " <> Enum.join(calls, " then "), [token, list, actor])
+      assert length(results) == length(calls)
+      shown = Enum.join(results, "\n")
+      assert shown =~ "[redacted]"
+      assert shown =~ "ann-owner-marker"
+      refute shown =~ "zqxv"
+    end
+
+    test "is not lent when it is a secret field", %{server: server, vault: vault} do
+      assert {:ok, fields} = Workspace.inspect_value(vault)
+      secret = for {name, value} <- fields, Workspace.redacted?(value), do: {name, value}
+      assert [{"verifier", value}] = for({name, value} <- secret, do: {to_string(name), value})
+
+      assert {:error, {:not_lent, why}} =
+               Conversation.ask(server, "Why?", [], [Lent.new(vault), Lent.new(value)])
+
+      assert why =~ "secret field"
+      assert Conversation.snapshot(server).entries == []
+    end
+
+    test "is in no log after a crash of the conversation", context do
+      %{server: server, session: session} = context
+      token = Lent.new(run(session, "SecretApiToken new"))
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          :ok = Conversation.ask(server, "hang", [], [token])
+          until(&Enum.any?(&1.entries, fn entry -> entry.kind == :step end))
+          :ok = Conversation.ask(server, "next", [], [token])
+          ref = Process.monitor(server)
+          GenServer.cast(server, :nobody_takes_this)
+          assert_receive {:DOWN, ^ref, :process, _, _}, 10_000
+          Logger.flush()
+        end)
+
+      assert log =~ "nobody_takes_this"
+      refute log =~ "zqxv"
+    end
   end
 
   test "pictures reach Claude Code as they are, in their order", %{server: server} do

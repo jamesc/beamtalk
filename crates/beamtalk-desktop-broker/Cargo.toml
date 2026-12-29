@@ -35,6 +35,8 @@ beamtalk-process.workspace = true
 # than a second copy of the number.
 beamtalk-repl-protocol.workspace = true
 dirs.workspace = true
+# why: the list names a project as its page does, by its package (BT-7370)
+beamtalk-project.workspace = true
 # why: `ide_source` finds the source tree that the CLI was built in (BT-7348)
 beamtalk-env.workspace = true
 # why: `ide_source` unpacks the published IDE archives (.tar.gz) (BT-7348)

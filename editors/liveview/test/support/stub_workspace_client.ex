@@ -332,6 +332,11 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     end
   end
 
+  def lend(owner, lent) when is_pid(owner) do
+    record({:lend, lent})
+    :ok
+  end
+
   @doc "Test helper: what `name_term/3` answers instead of naming the term."
   def put_name_term_result(result), do: put(:name_term_result, result)
 

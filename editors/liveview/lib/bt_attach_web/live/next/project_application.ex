@@ -1,7 +1,7 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
 
-defmodule BtAttachWeb.Live.Next.Application do
+defmodule BtAttachWeb.Live.Next.ProjectApplication do
   @moduledoc """
   The project's application on every view of `/next` (BT-7373). A project opens although
   its application doesn't start; then a line says so and why, with "Try again". It goes by
@@ -68,7 +68,7 @@ defmodule BtAttachWeb.Live.Next.Application do
       )
 
     ~H"""
-    <section class="banner calm" aria-label="The application">
+    <section class="banner app" aria-label="The application">
       <p :if={@application.state == "starting"} role="status">The application is starting…</p>
       <p :if={@application.state != "starting"} class="why" role="status">
         <strong>{title(@application.state)}</strong> {@first}
