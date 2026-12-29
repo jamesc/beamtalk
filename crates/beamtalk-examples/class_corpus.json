@@ -8876,7 +8876,7 @@
       {
         "selector": "named:",
         "signature": "named: name",
-        "doc": "Look up a running supervisor registered under `name`.\n\n`Result error:` with kind `#name_not_registered` for an unknown name,\n`#wrong_class` when the process is not a supervisor of this class or a\nsubclass (an actor, say), `#type_error` for a non-Symbol name.",
+        "doc": "Look up a running supervisor registered under `name`.\n\n`Result error:` with kind `#name_not_registered` for an unknown name,\n`#wrong_class` when the process is not a supervisor of this class or a\nsubclass (an actor, say), `#type_error` for a non-Symbol name.\nA supervisor that is still starting is found.",
         "class_side": true
       },
       {
