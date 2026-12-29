@@ -1430,7 +1430,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `load_file` | Compile and hot-load a `.bt` file |
 | `load_project` | Load all project files in dependency order |
 | `reload_class` | Hot-reload a class, migrating running actors to the new code |
-| `unload` | Remove a class from the workspace and stop its running actors. Its file stays. Refuses stdlib classes and classes with subclasses |
+| `unload` | Remove a class from the workspace and stop its running actors. It records a `remove-class` change, as `remove_class` does, so a later `flush` with `confirm_destructive` deletes its file. Refuses stdlib classes and classes with subclasses |
 | `list_classes` | List loaded Beamtalk classes (optional `filter`: a superclass, `stdlib` or `user`) |
 | `list_packages` | List loaded packages as a JSON array of names (`detail=true`: one line each with version, class count and dependencies). Runs no code, so `read` access is enough |
 | `package_classes` | List the classes belonging to a named package. Runs no code, so `read` access is enough |

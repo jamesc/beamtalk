@@ -342,7 +342,7 @@ pub struct SaveMethodParams {
     pub selector: String,
     /// Method source as a String value.
     #[schemars(
-        description = "The whole method, header included (\"withdraw: amount => ...\"). For a unary selector the part after \"=>\" is enough. A `///` comment or `@expect` that you leave out stays. With base_version it is deleted."
+        description = "The whole method, header included (\"withdraw: amount => ...\"). For a unary selector the part after \"=>\" is enough. A `///` comment or `@expect` that you leave out stays, except in a whole method with base_version."
     )]
     pub body: String,
     /// Which side of the class the method belongs to.

@@ -289,6 +289,7 @@ fn descriptions_say_what_runs_code_or_changes_files() {
         ("rename_class", "confirm_destructive"),
         ("rename_method", "confirm_destructive"),
         ("unload", "stop its running actors"),
+        ("unload", "flush with confirm_destructive deletes its file"),
         ("supervision_tree", "privileged"),
         ("save_method", "overwrite somebody's edit"),
         ("try_method", "replaces whatever runs"),
