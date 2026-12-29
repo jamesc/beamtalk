@@ -841,9 +841,9 @@ is_edit_of(Entry, Class, IsTaken) ->
 
 -spec is_class(binary()) -> boolean().
 is_class(Class) ->
-    case beamtalk_repl_errors:safe_to_existing_atom(Class) of
-        {ok, Name} -> beamtalk_class_registry:class_exists(Name);
-        {error, badarg} -> false
+    case beamtalk_runtime_api:find_class(Class) of
+        {ok, _} -> true;
+        _ -> false
     end.
 
 -spec entry_matches_kinds(term(), [atom()], [atom()]) -> boolean().

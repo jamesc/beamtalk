@@ -205,10 +205,11 @@ fn ensure_runtime_built(
 /// Returns `true` when the selector is the arity-1 keyword form (carries args),
 /// `false` for the unary form.
 pub(crate) fn validate_class_and_selector(class_name: &str, selector: &str) -> Result<bool> {
-    if !beamtalk_core::source_analysis::is_valid_class_name(class_name) {
+    if beamtalk_core::source_analysis::split_class_reference(class_name).is_none() {
         miette::bail!(
             "Invalid class name '{class_name}': class names must start with an ASCII uppercase \
-             letter and contain only ASCII alphanumeric characters and underscores"
+             letter and contain only ASCII alphanumeric characters and underscores, and may have \
+             their package in front (`json@Parser`)"
         );
     }
 
@@ -607,7 +608,7 @@ fn build_script_eval_cmd(
     // `run` always passes its option, so the hidden-frames notice (which names
     // `--raw-mfa`) is printed here and not for an escript's `dispatch/3`.
     let dispatch_call = format!(
-        "beamtalk_script_harness:dispatch('{class_name}', {selector_atom}, {dispatch_args}, \
+        "beamtalk_script_harness:dispatch(EntryClass, {selector_atom}, {dispatch_args}, \
          #{{raw_mfa => {raw_mfa}}})"
     );
 
@@ -622,12 +623,12 @@ fn build_script_eval_cmd(
          project_path => <<\"{project_path_escaped}\"/utf8>>, \
          mode => run, \
          node_owning => true}}), \
-         case beamtalk_class_registry:class_exists('{class_name}') of \
-             false -> \
+         case beamtalk_class_lookup:find(<<\"{class_name}\">>) of \
+             {{ok, EntryClass}} -> \
+                 {dispatch_call}; \
+             _ -> \
                  beamtalk_script_harness:write_error(\"Error: class '{class_name}' not found~n\", []), \
-                 halt(1); \
-             true -> \
-                 {dispatch_call} \
+                 halt(1) \
          end.",
         log_to_stderr = repl_startup::LOG_TO_STDERR_FRAGMENT,
     )
@@ -1325,7 +1326,7 @@ mod tests {
         // class_send + halt(0).
         assert!(
             cmd.contains(
-                "beamtalk_script_harness:dispatch('MyClass', 'run', [], #{raw_mfa => false})"
+                "beamtalk_script_harness:dispatch(EntryClass, 'run', [], #{raw_mfa => false})"
             ),
             "Eval should dispatch via the run harness: {cmd}"
         );
@@ -1467,7 +1468,7 @@ mod tests {
         );
         assert!(
             cmd.contains(
-                "beamtalk_script_harness:dispatch('Greeter', 'main:', \
+                "beamtalk_script_harness:dispatch(EntryClass, 'main:', \
                  [[<<65, 108, 105, 99, 101>>, <<66, 111, 98>>]], #{raw_mfa => false})"
             ),
             "Keyword entry should receive argv as one List(String): {cmd}"
@@ -1489,7 +1490,7 @@ mod tests {
         );
         assert!(
             cmd.contains(
-                "beamtalk_script_harness:dispatch('Greeter', 'main:', [[]], #{raw_mfa => false})"
+                "beamtalk_script_harness:dispatch(EntryClass, 'main:', [[]], #{raw_mfa => false})"
             ),
             "Empty argv should be a one-element dispatch list holding []: {cmd}"
         );

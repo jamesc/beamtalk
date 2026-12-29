@@ -390,6 +390,35 @@ pub(in crate::server) fn runtime_class_to_document_symbol(
         },
     })
 }
+
+/// What a user typed to find a class in the workspace: a part of its name in any case,
+/// after `package@` only in that package (BT-7398).
+#[derive(Clone)]
+pub(in crate::server) struct ClassQuery {
+    package: Option<String>,
+    name_lower: String,
+}
+
+impl ClassQuery {
+    pub(in crate::server) fn parse(query: &str) -> Self {
+        let (package, name) = match query.split_once('@') {
+            Some((package, name)) => (Some(package.to_string()), name),
+            None => (None, query),
+        };
+        Self {
+            package,
+            name_lower: name.to_ascii_lowercase(),
+        }
+    }
+
+    pub(in crate::server) fn matches(&self, name: &str, package: Option<&str>) -> bool {
+        self.package
+            .as_deref()
+            .is_none_or(|wanted| package == Some(wanted))
+            && name.to_ascii_lowercase().contains(&self.name_lower)
+    }
+}
+
 /// Convert a runtime [`NavSymbolClass`] to an LSP
 /// [`SymbolInformation`] for `workspace/symbol`.
 ///
@@ -406,12 +435,12 @@ pub(in crate::server) fn runtime_class_to_document_symbol(
 /// safe URI to attach the row to).
 pub(in crate::server) fn runtime_class_to_workspace_symbol(
     class: &NavSymbolClass,
-    query_lower: &str,
+    query: &ClassQuery,
     workspace_roots: &[PathBuf],
     workspace_root_uri: Option<&Url>,
 ) -> Option<SymbolInformation> {
     let name = class.name.to_string();
-    if !query_lower.is_empty() && !name.to_ascii_lowercase().contains(query_lower) {
+    if !query.matches(&name, class.package.as_deref()) {
         return None;
     }
 

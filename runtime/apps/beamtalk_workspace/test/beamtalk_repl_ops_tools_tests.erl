@@ -19,6 +19,8 @@ tools_ops_test_() ->
         {"help answers the message's error for an unknown name",
             fun help_for_unknown_names_is_the_messages_error/0},
         {"help answers an unknown class as the other ops do", fun help_for_an_unknown_class/0},
+        {"every op reads a class with its package", fun ops_read_a_class_with_its_package/0},
+        {"every op refuses a class of another package", fun ops_refuse_another_package/0},
         {"help answers for a type alias of the session", fun help_answers_for_session_alias/0},
         {"help takes one of class and module", fun help_takes_one_target/0},
         {"packages answers what Package all and named: do", fun packages_answers_details/0},
@@ -142,6 +144,58 @@ help_for_an_unknown_class() ->
         end
      || Class <- [IsAtom, <<"ToolsOpsNoSuchClassText">>],
         Params <- [#{}, #{<<"selector">> => <<"printString">>}]
+    ].
+
+ops_read_a_class_with_its_package() ->
+    [
+        ?assertEqual(
+            request(Op, Params#{<<"class">> => <<"Integer">>}),
+            request(Op, Params#{<<"class">> => <<"stdlib@Integer">>})
+        )
+     || {Op, Params} <- [
+            {<<"help">>, #{}},
+            {<<"help">>, #{<<"selector">> => <<"isEven">>}},
+            {<<"methods">>, #{}},
+            {<<"browse-protocols">>, #{<<"side">> => <<"instance">>}},
+            {<<"nav-query">>, #{<<"kind">> => <<"references">>}}
+        ]
+    ],
+    ListClasses = fun(Filter) -> request(<<"list-classes">>, #{<<"filter">> => Filter}) end,
+    ?assertEqual(ListClasses(<<"Integer">>), ListClasses(<<"stdlib@Integer">>)).
+
+ops_refuse_another_package() ->
+    ?assertMatch(
+        {error, #beamtalk_error{
+            kind = argument_error,
+            message = {beamtalk_string, <<"Unknown filter: 'json@Integer'", _/binary>>}
+        }},
+        request(<<"list-classes">>, #{<<"filter">> => <<"json@Integer">>})
+    ),
+    Key = fun
+        (<<"unload">>) -> <<"module">>;
+        (_) -> <<"class">>
+    end,
+    [
+        ?assertMatch(
+            {Op,
+                {error, #beamtalk_error{
+                    kind = class_not_found,
+                    message = {beamtalk_string, <<"Unknown class: json@Integer">>},
+                    hint =
+                        {beamtalk_string, <<"The loaded class Integer is not from package 'json'">>}
+                }}},
+            {Op, request(Op, Params#{Key(Op) => <<"json@Integer">>})}
+        )
+     || {Op, Params} <- [
+            {<<"help">>, #{}},
+            {<<"methods">>, #{}},
+            {<<"nav-query">>, #{<<"kind">> => <<"references">>}},
+            {<<"remove-class">>, #{}},
+            {<<"unload">>, #{}},
+            {<<"flush">>, #{}},
+            {<<"test">>, #{}},
+            {<<"get-traces">>, #{}}
+        ]
     ].
 
 help_answers_for_session_alias() ->

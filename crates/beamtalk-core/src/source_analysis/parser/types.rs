@@ -497,6 +497,12 @@ impl Parser {
         let mut end = self.current_token().span();
         if is_type_name_token(Some(self.current_kind())) {
             end = self.advance().span();
+            if matches!(self.current_kind(), TokenKind::At) {
+                end = self.advance().span();
+                if is_name_on_same_line(self.current_token()) {
+                    end = self.advance().span();
+                }
+            }
             if !matches!(self.current_kind(), TokenKind::LeftParen) {
                 return end;
             }

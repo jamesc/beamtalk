@@ -94,6 +94,32 @@ live_registry_test_() ->
             {"classNamed unknown binary returns nil", fun() ->
                 ?assertEqual(nil, beamtalk_interface:classNamed(<<"ZzzNoSuchClass">>))
             end},
+            {"classNamed reads a class with its package", fun() ->
+                Integer = beamtalk_interface:classNamed('Integer'),
+                ?assertEqual(Integer, beamtalk_interface:classNamed(<<"stdlib@Integer">>)),
+                ?assertEqual(Integer, beamtalk_interface:classNamed('stdlib@Integer')),
+                ?assertEqual(
+                    beamtalk_interface:classNamed(<<"Integer class">>),
+                    beamtalk_interface:classNamed(<<"stdlib@Integer class">>)
+                ),
+                [
+                    ?assertEqual(nil, beamtalk_interface:classNamed(Text))
+                 || Text <- [<<"json@Integer">>, <<"json@Integer class">>, <<"@Integer">>]
+                ]
+            end},
+            {"help reads a class with its package, and says when it is another's", fun() ->
+                ?assertEqual(
+                    beamtalk_interface:help('Integer'),
+                    beamtalk_interface:help({beamtalk_string, <<"stdlib@Integer">>})
+                ),
+                ?assertBtErrorHint(
+                    class_not_found,
+                    'Beamtalk',
+                    undefined,
+                    {beamtalk_string, <<"The loaded class Integer is not from package 'json'">>},
+                    beamtalk_interface:help({beamtalk_string, <<"json@Integer">>})
+                )
+            end},
             {"classNamed metaclass tag returns a metaclass object", fun() ->
                 ?assertMatch(
                     {?BT_METACLASS_OBJECT_TAG, 'Integer'},

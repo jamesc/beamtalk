@@ -539,6 +539,7 @@ fn too_deep_power_chain_across_lines_reports_once() {
 #[test]
 fn too_deep_type_recovery_skips_the_whole_union() {
     assert_single_nesting_diagnostic(format!("x :: {} := 1", nested("Foo(", "A | B & C", ")")));
+    assert_single_nesting_diagnostic(format!("x :: {} := 1", nested("Foo(", "json@A | B", ")")));
 }
 
 #[test]

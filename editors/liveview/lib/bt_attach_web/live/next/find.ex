@@ -112,7 +112,10 @@ defmodule BtAttachWeb.Live.Next.Find do
   def index(classes) do
     class_entries =
       for %{"name" => name} = class when is_binary(name) <- classes,
-          do: entry(:class, name, "Class", Paths.class(name), distance(class))
+          do:
+            :class
+            |> entry(name, "Class", Paths.class(name), distance(class))
+            |> Map.put(:package, Map.get(class, "package"))
 
     selector_entries =
       for(
@@ -185,8 +188,21 @@ defmodule BtAttachWeb.Live.Next.Find do
   whose words do ("fact store" and "FacSto" find `FactoryStore`), then the rest.
   Among equals, the project stands before what it uses, that before the standard
   library, and a class before a method.
+
+  `json@Par` looks among the classes of the package `json` only.
   """
   def hits(index, query) do
+    case String.split(query, "@", parts: 2) do
+      [package, name] ->
+        package = String.trim(package)
+        index |> Enum.filter(&(Map.get(&1, :package) == package)) |> named(name)
+
+      [name] ->
+        named(index, name)
+    end
+  end
+
+  defp named(index, query) do
     case query |> String.trim() |> String.downcase() do
       "" ->
         []

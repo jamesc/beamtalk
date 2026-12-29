@@ -492,13 +492,9 @@ validate_new_class(DeclaredName, TargetPath, Loaded) ->
 %% True iff a class of this name is currently registered in the runtime.
 -spec class_loaded(binary()) -> boolean().
 class_loaded(ClassNameBin) ->
-    case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
-        {ok, ClassName} ->
-            beamtalk_class_registry:class_exists(ClassName);
-        {error, _} ->
-            %% Name has never been interned as an atom, so it cannot be a loaded
-            %% class — safe to treat as not loaded.
-            false
+    case beamtalk_runtime_api:find_class(ClassNameBin) of
+        {ok, _} -> true;
+        _ -> false
     end.
 
 %% Resolve loaded class info maps to Beamtalk class objects (same shape `load:`

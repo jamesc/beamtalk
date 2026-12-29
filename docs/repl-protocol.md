@@ -343,6 +343,10 @@ Two errors are about a changed dependency. Nothing was loaded then, and the prev
 | `dependency_build_failed` | It could not be resolved, fetched or compiled. The message has the output of `beamtalk deps build`. |
 | `dependency_load_failed` | A module of it could not be loaded, or a process still runs a rebar3 package's code from two versions ago, or a new rebar3 package did not start. The message names the dependency, and the module if it is about one. |
 
+### Naming a class
+
+An op's `class` parameter (and `module` of `unload`) names a loaded class: `Parser`, or `json@Parser` for the class only if it is from package `json`. If there is no such class, or it is another package's, the op answers a `class_not_found` error, except where its section says otherwise. `flush` for a class that was removed or renamed takes the bare name only: nothing tells its package any more. See [Naming a Class to a Tool](beamtalk-packages.md#naming-a-class-to-a-tool).
+
 ### Session Operations
 
 #### Session bindings — read and clear via `eval`
@@ -915,6 +919,7 @@ cold-file mode) can't see either.
     "classes": [
       {
         "name": "Counter",
+        "package": "examples",
         "source_file": "/abs/path/examples/counter.bt",
         "line": 1,
         "methods": [
@@ -924,6 +929,7 @@ cold-file mode) can't see either.
       },
       {
         "name": "MyReplRunner",
+        "package": null,
         "source_file": null,
         "line": null,
         "methods": [
@@ -938,6 +944,7 @@ cold-file mode) can't see either.
 | Field                     | Type                       | Description                                                                                                                                       |
 |---------------------------|----------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
 | `classes[].name`          | string                     | Bare class name — no `(class)` suffix; consumers add disambiguators.                                                                              |
+| `classes[].package`       | string \| null             | The package the class is from; `null` when nothing tells. A class that a session typed or redefined with `ClassBuilder` counts as the project's, also if it replaced a dependency's; `package@Name` finds it under both.                                                                                        |
 | `classes[].source_file`   | string \| null             | Absolute path of the `.bt` file backing the class, or `null` for stdlib / bootstrap / `ClassBuilder` (dynamic) classes.                           |
 | `classes[].line`          | integer \| null            | 1-based line number of the class header in `source_file` (best-effort — minimum known method line). `null` when no xref entry resolves a line.    |
 | `classes[].methods`       | array                      | One entry per locally-defined selector (instance + class-side combined). Inherited selectors are not included — mirrors `Behaviour methods`.      |

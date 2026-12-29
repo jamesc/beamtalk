@@ -33,9 +33,9 @@ are flushed after the class is gone. `Workspace flush:` and the `flush` op refus
 -spec class_or_entries_exist(binary()) -> boolean().
 class_or_entries_exist(ClassBin) ->
     IsClass =
-        case beamtalk_repl_errors:safe_to_existing_atom(ClassBin) of
-            {ok, Name} -> beamtalk_class_metadata:lookup_module(Name) =/= not_found;
-            {error, badarg} -> false
+        case beamtalk_runtime_api:find_class(ClassBin) of
+            {ok, _} -> true;
+            _ -> false
         end,
     IsClass orelse
         lists:any(

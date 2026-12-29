@@ -268,22 +268,10 @@ handle_erlang_help(ModuleArg, SelectorArg) ->
 %% `beamtalk` coercion mode passes it through unchanged, so unwrap it here.
 handle_class_named({beamtalk_string, Bin}) when is_binary(Bin) ->
     handle_class_named(Bin);
-handle_class_named(ClassName) when is_binary(ClassName) ->
-    case beamtalk_text:to_existing_atom(ClassName) of
-        {ok, ClassAtom} ->
-            handle_class_named(ClassAtom);
-        %% The full tag atom is not interned. It may still be a metaclass tag
-        %% (`<<"Foo class">>`) whose base class is live — decode on the binary
-        %% so resolution does not depend on the tag atom's interning history.
-        error ->
-            resolve_metaclass_tag(ClassName)
-    end;
-handle_class_named(ClassName) when is_atom(ClassName) ->
-    case beamtalk_class_registry:class_exists(ClassName) of
-        false ->
-            resolve_metaclass_tag(ClassName);
-        true ->
-            beamtalk_class_object:new(ClassName)
+handle_class_named(ClassName) when is_binary(ClassName); is_atom(ClassName) ->
+    case beamtalk_class_lookup:find(ClassName) of
+        {ok, Name} -> beamtalk_class_object:new(Name);
+        _ -> resolve_metaclass_tag(ClassName)
     end;
 handle_class_named(_ClassName) ->
     {error,
@@ -301,7 +289,7 @@ name is not a metaclass name or names no live class.
 
 No class has that name, so `classNamed:` would
 otherwise return nil for it. The name is decoded by
-`beamtalk_class_registry:class_side_key_parse/1`, the one reader of the display
+`beamtalk_class_registry:split_class_side_key/1`, the one reader of the display
 convention, the base class is resolved, and its metaclass object is returned
 (`beamtalk_class_object:new_meta/1`, structurally identical to
 `beamtalk_behaviour_intrinsics:classClass/1`, ADR 0036, so `==` against
@@ -311,14 +299,16 @@ Accepts an atom or binary. A binary is parsed without interning the full
 `'Foo class'` atom.
 """.
 -spec resolve_metaclass_tag(atom() | binary()) -> beamtalk_class_object:metaclass_object() | 'nil'.
+resolve_metaclass_tag(Tag) when is_atom(Tag) ->
+    resolve_metaclass_tag(atom_to_binary(Tag));
 resolve_metaclass_tag(Tag) ->
-    case beamtalk_class_registry:class_side_key_parse(Tag) of
-        {BaseClass, true} ->
-            case beamtalk_class_registry:class_exists(BaseClass) of
-                false -> nil;
-                true -> beamtalk_class_object:new_meta(BaseClass)
+    case beamtalk_class_registry:split_class_side_key(Tag) of
+        {Base, true} ->
+            case beamtalk_class_lookup:find(Base) of
+                {ok, Name} -> beamtalk_class_object:new_meta(Name);
+                _ -> nil
             end;
-        _ ->
+        {_, false} ->
             nil
     end.
 
@@ -501,14 +491,25 @@ resolve_class_name(Class) when ?IS_CLASS_OBJECT(Class) ->
     %% The callers resolve the name and report a class that is not there.
     {ok, beamtalk_class_object:name(Class)};
 resolve_class_name(Name) when is_atom(Name) ->
-    {ok, Name};
+    resolve_class_name(atom_to_binary(Name));
 resolve_class_name({beamtalk_string, Name}) when is_binary(Name) ->
     %% BT-4173: a String class name arrives tagged — unwrap to bytes.
     resolve_class_name(Name);
+%% The end of the metaclass chain has docs, but is no loaded class.
+resolve_class_name(<<"Metaclass">>) ->
+    {ok, 'Metaclass'};
 resolve_class_name(Name) when is_binary(Name) ->
-    case beamtalk_text:to_existing_atom(Name) of
-        {ok, _} = Ok -> Ok;
-        error -> {error, make_class_not_found_error(Name)}
+    case beamtalk_class_lookup:find(Name) of
+        {ok, _} = Ok ->
+            Ok;
+        not_found ->
+            {error, make_class_not_found_error(Name)};
+        {other_package, Class, Package} ->
+            {error,
+                beamtalk_error:with_hint(
+                    make_class_not_found_error(Name),
+                    beamtalk_class_lookup:not_from_package_hint(Class, Package)
+                )}
     end;
 resolve_class_name(_Other) ->
     Error0 = beamtalk_error:new(type_error, 'Beamtalk'),
