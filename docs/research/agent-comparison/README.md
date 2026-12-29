@@ -26,7 +26,7 @@ The same in all four arms: the model and its settings, the task's text, the limi
 
 **The live tool of Elixir** is Tidewave (0.9.2), an MCP server by the makers of Phoenix. It is documented for Phoenix; I tried it in our plain project, behind the small web server Bandit, and it works. It brings 6 tools; `beamtalk-mcp` brings 43, whose descriptions are 50 KB. That can cost the Beamtalk arm context before it does anything.
 
-**Is the live tool there?** Each run with a live tool first checks that the server is connected and answers a call. If not, the run is invalid and is started again, and we report how often that happened. It does happen: a cloud session in Willow lost its live tools that way. On the depot, the server answers after 2 seconds with nothing built, and at once when the system runs. The client waits 30 seconds, so a project that compiles for a minute would lose it.
+**Is the live tool there?** Each run with a live tool first checks that the server is connected and answers a call. If not, the run is invalid and is started again, and we report how often that happened. It does happen: a session can start without its live tools and not notice. On the depot, the server answers after 2 seconds with nothing built, and at once when the system runs. The client waits 30 seconds, so a project that compiles for a minute would lose it.
 
 **Texts.** Each arm gets the usual guide for its language, plus one page of notes of the same length on `./ops`, on changing the state of a running system, and on its live tool if it has one.
 
@@ -86,21 +86,21 @@ More tasks help much more than more runs of the same ones. The round finds big d
 - Whether it holds for other tasks. Twelve tasks are twelve tasks, written by us.
 - Whether it holds for other models, or for large programs. The largest has 3,000 lines; the factory has 31,500.
 - Whether Beamtalk is a good language. A model has read a great deal of Elixir and hardly any Beamtalk. The comparison measures language and practice together, and can't take them apart.
-- Whether agents choose the live system by themselves. The owner sees them use it more on their own machine than cloud sessions or the factory do. Here the notes point to it.
+- Whether agents choose the live system by themselves. Here the notes point to it.
 - Whether it helps people, or an agent that stays with a system for weeks.
 
 ## How a run is started
 
 One container, without a new cloud session for each run. [`run_round.py`](tasks/run_round.py) does it:
 
-- `claude -p` works inside a cloud session and reports tokens, cost and time. Its options keep out the owner's connectors and settings, and limit the cost.
+- `claude -p` works inside a cloud session and reports tokens, cost and time. Its options keep out the user's own connectors and settings, and limit the cost.
 - Each run gets a fresh copy of its system with its own node. The system, the live tool and the agent share one sealed view with its own files and processes (`unshare`), without our sources, the checks, or other runs. The system gets an empty environment, and `./ops` lies outside the agent's folder, read-only.
 - The arms take turns, so that a slow hour or a change at the provider hits all of them alike.
 - The program starts no agent whose limit could take the round past its budget. It counts every attempt that left a transcript.
 
 **Not possible today:**
 
-- **Cloud sessions as runs.** They bring the owner's connectors with them, and start with about 96,000 tokens of context instead of 10,000 to 32,000.
+- **Cloud sessions as runs.** They bring the user's connectors with them, and so start with far more context.
 - **Closing the network, and keeping an agent with files only off the node.** GitHub is blocked by name only, and the agent could read the node's cookie. The agent can also reach the sign-in that it runs with. The transcripts are searched for all of this. A second user for the system would be better.
 - **A file system of its own for each run.** The set-up is read-only inside a run, but the home folder and the installed tools are shared and can be written. A run could leave something there for a later one.
 
@@ -118,7 +118,7 @@ A run of the trial round cost $0.48 on average: $0.15 to $0.88, and 0.5 to 4 min
 | **Full round:** six harder running tasks at $1.10 to $1.60, three large ones at $1.50 to $3, and A to C | 480 | about $500 to $800 |
 | **Blind review** of the full round, not tried | | about $145 |
 
-These are list prices of the model that works on this repository now. What a subscription counts can differ.
+All costs here are list prices.
 
 **The shorter guides (BT-7393) needn't wait for this.** The old texts stay in Git, so old and new can be run in turn in the same days. That is a better comparison than "before" and "after"; run apart from the full round, it costs twice as much. A gain of a fifth in effort would be noticed only about two times in three.
 

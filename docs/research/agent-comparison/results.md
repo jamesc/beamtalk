@@ -15,7 +15,7 @@ These are three runs per arm on three small tasks. They are hints, and don't cou
 
 ## The table
 
-Mean of three runs. Cost is at list price.
+Mean of three runs. All costs are list prices.
 
 | Task | Arm | Solved | Cost | (each run) | Minutes | Steps | Live calls |
 |---|---|---|---|---|---|---|---|
