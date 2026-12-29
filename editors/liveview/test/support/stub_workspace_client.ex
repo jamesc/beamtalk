@@ -98,6 +98,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # rows sharing `{class, selector}` but differing by `kind`/`side`. `seed_change_row/1` seeds one directly instead. `[]` = no extra
               # rows (the default; every other stub test is unaffected).
               extra_changes: [],
+              revert_unanswered: false,
               # BT-2619: a one-shot barrier for the async mount-load reads. When a
               # test arms the gate (`arm_mount_gate/0`), the FIRST `browse_classes`
               # call (the mount-load task's first read) blocks until the test calls
@@ -595,6 +596,24 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     {:ok, rows, get(:changes_truncated) == true}
   end
 
+  @doc "`change_history/0` with what `set_turns/1` was given (BT-7372)."
+  def changes_and_turns do
+    with {:ok, rows, cut} <- change_history() do
+      undone? = Enum.any?(calls(), &match?({:revert_entries, _}, &1))
+      {turns, later} = get(:turns) || {BtAttach.Agent.Turns.none(), nil}
+
+      if undone? and later == :unreadable,
+        do: {:error, :timeout},
+        else: {:ok, rows, cut, if(undone? and later != nil, do: later, else: turns)}
+    end
+  end
+
+  @doc """
+  Test helper: what was changed for each question to an agent, and what that is once
+  `revert_entries/1` was called: `:unreadable` if the list can't be read then.
+  """
+  def set_turns(turns, later \\ nil), do: put(:turns, {turns, later})
+
   @doc "Test helper: make `change_history/0` report the workspace cut the list (BT-5791)."
   def set_changes_truncated(truncated) when is_boolean(truncated),
     do: put(:changes_truncated, truncated)
@@ -780,8 +799,13 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       Enum.reject(rows, &(&1.author_kind == "agent" and {&1.class, &1.selector} not in stays))
     end)
 
-    {:ok, length(seqs) - length(left), left}
+    if get(:revert_unanswered),
+      do: {:error, {:unreachable, :timeout}},
+      else: {:ok, length(seqs) - length(left), left}
   end
+
+  @doc "Test helper: `revert_entries/1` undoes, but its answer doesn't come."
+  def lose_revert_answer, do: put(:revert_unanswered, true)
 
   @doc "Test helper: what `revert_entries/1` leaves alone."
   def put_left(left), do: put(:left, left)

@@ -438,6 +438,7 @@ defmodule BtAttach.Facade do
 
   defp invoke(:lend, %{owner: owner, lent: lent}, _ctx), do: client().lend(owner, lent)
 
+  defp invoke(:changes, %{turns: true}, _ctx), do: client().changes_and_turns()
   defp invoke(:changes, _params, _ctx), do: client().change_history()
 
   # BT-5199: the Inspector's "Kill actor" action and the actor list, each the

@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use crate::ast::{ConstructorSelectors, Expression, WellKnownSelector};
-use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
+use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, ClassInfo, DeclaredType};
 use crate::semantic_analysis::receiver_knowledge;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Severity, Span};
 use ecow::EcoString;
@@ -56,6 +56,9 @@ impl TypeChecker {
         // ADR 0071 Phase 3: E0403 — cross-package send to internal class method
         self.check_internal_method_access(class_name, selector, span, hierarchy, true);
 
+        let cannot_construct =
+            self.check_construction_leaves_internal_field(class_name, selector, span, hierarchy);
+
         // Check if class-side method exists (skip warning for DNU override classes)
         let has_class_method = hierarchy.find_class_method(class_name, selector).is_some();
 
@@ -89,7 +92,7 @@ impl TypeChecker {
         let dnu_reported = selector_absent
             && receiver_knowledge::classify_receiver(class_name, hierarchy, true)
                 .is_closed_complete();
-        if dnu_reported {
+        if dnu_reported && !cannot_construct {
             self.emit_unknown_selector_warning(
                 class_name,
                 class_name,
@@ -765,11 +768,21 @@ impl TypeChecker {
         )
         .into();
         let defined_in = &method.defined_in;
+        let owner = hierarchy.get_class(defined_in);
+        let hint = match owner.and_then(|o| o.internal_field_named_by(selector, is_class_side)) {
+            None => format!("'{selector}' is declared 'internal' in '{defined_in}'"),
+            Some(field) => {
+                let public = owner
+                    .filter(|_| is_class_side)
+                    .and_then(ClassInfo::public_constructor_selector)
+                    .filter(|public| hierarchy.find_class_method(class_name, public).is_some())
+                    .map_or_else(String::new, |public| format!(". Use '{public}' instead"));
+                format!("The field '{field}' is declared 'internal' in '{defined_in}'{public}")
+            }
+        };
         self.diagnostics.push(
             Diagnostic::error(message, span)
-                .with_hint(format!(
-                    "'{selector}' is declared 'internal' in '{defined_in}'"
-                ))
+                .with_hint(hint)
                 .with_category(DiagnosticCategory::Visibility),
         );
     }

@@ -379,11 +379,15 @@ impl CoreErlangGenerator {
         let mut head = form::let_prefix(leaf::var(name_var.clone()), name_code);
         let name = || leaf::var(name_var.clone());
         let body = match selector {
-            "fieldAt:" => form::call(
-                "beamtalk_reflection",
-                "read_field",
-                [name(), self.cell_view_doc()],
-            ),
+            // Each call that can raise has the line itself (BT-7386): it is nested in a `let`.
+            "fieldAt:" => {
+                let view = self.cell_view_doc();
+                self.annotate_current_send_call(form::call(
+                    "beamtalk_reflection",
+                    "read_field",
+                    [name(), view],
+                ))
+            }
             // Away from home a closure answers from its capture, as `self.x`
             // (`get/3`) and `fieldAt:` (`view/2`) do: `hasField:` never raises.
             "hasField:" if self.in_method_cell_mode() => {
@@ -395,11 +399,10 @@ impl CoreErlangGenerator {
             ),
             "clearField:" => {
                 let ok_var = self.fresh_temp_var("ClrOk");
+                let clear =
+                    actor_state_call(actor_state_helper::CLEAR, [leaf::var("Self"), name()]);
                 docvec![
-                    form::let_prefix(
-                        leaf::var(ok_var),
-                        actor_state_call(actor_state_helper::CLEAR, [leaf::var("Self"), name()]),
-                    ),
+                    form::let_prefix(leaf::var(ok_var), self.annotate_current_send_call(clear)),
                     leaf::var("Self")
                 ]
             }
@@ -411,14 +414,12 @@ impl CoreErlangGenerator {
                     head,
                     form::let_prefix(leaf::var(val_var.clone()), value_code)
                 ];
+                let put = actor_state_call(
+                    actor_state_helper::PUT,
+                    [leaf::var("Self"), name(), leaf::var(val_var.clone())],
+                );
                 docvec![
-                    form::let_prefix(
-                        leaf::var(ok_var),
-                        actor_state_call(
-                            actor_state_helper::PUT,
-                            [leaf::var("Self"), name(), leaf::var(val_var.clone())],
-                        ),
-                    ),
+                    form::let_prefix(leaf::var(ok_var), self.annotate_current_send_call(put)),
                     leaf::var(val_var)
                 ]
             }

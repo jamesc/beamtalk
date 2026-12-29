@@ -788,7 +788,8 @@
             {
               "class": "Counter",
               "selector": "increment",
-              "reason": "it was edited after that"
+              "reason": "it was edited after that",
+              "edited_by": "human"
             }
           ]
         }
@@ -998,6 +999,11 @@
           "dirty": {
             "Counter": [
               "increment"
+            ]
+          },
+          "defined_classes": {
+            "5f2c": [
+              "Greeter"
             ]
           },
           "open_turns": [

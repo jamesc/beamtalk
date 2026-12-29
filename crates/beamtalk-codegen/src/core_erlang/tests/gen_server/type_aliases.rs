@@ -32,12 +32,14 @@ fn test_value_subclass_typed_fields_emit_type_alias() {
                 type_annotation: Some(TypeAnnotation::simple("Integer", Span::new(0, 0))),
                 default_value: Some(Expression::Literal(Literal::Integer(0), Span::new(0, 0))),
                 slot_kind: beamtalk_core::ast::SlotKind::default(),
+                is_internal: false,
                 ..StateDeclaration::test("x")
             },
             StateDeclaration {
                 type_annotation: Some(TypeAnnotation::simple("Integer", Span::new(0, 0))),
                 default_value: Some(Expression::Literal(Literal::Integer(0), Span::new(0, 0))),
                 slot_kind: beamtalk_core::ast::SlotKind::default(),
+                is_internal: false,
                 ..StateDeclaration::test("y")
             },
         ],

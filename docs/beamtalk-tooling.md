@@ -408,7 +408,7 @@ Module:'__beamtalk_meta'() ->
         slot_getters          => [],   %% the instance methods generated to answer a slot
         threads_actor_state   => true,
         module_abi            => 10,
-        beamtalk_version      => <<"0.11.0-dev+b057876">>,
+        beamtalk_version      => <<"0.11.2-dev+b057876">>,
         otp_release           => <<"28-16.4">>
         %% plus defines_user_class_new0 and defines_user_class_new1 (both false here)
     }
@@ -563,7 +563,7 @@ beamtalk -C ~/src/app repl   # Run as if started in that directory (like `git -C
 On startup, the REPL prints the version and a help hint:
 
 ```text
-Beamtalk v0.11.0-dev+b057876 (2026-12-14)
+Beamtalk v0.11.2-dev+b057876 (2026-12-14)
 Type :help for available commands, :exit to quit.
 
   Workspace: 2398efd4b2b6 (auto-discovered from /home/you/project)
@@ -575,7 +575,7 @@ Connected to REPL backend on port 45215.
 >
 ```
 
-A release build prints its plain version (for example `Beamtalk v0.11.0`).
+A release build prints its plain version (for example `Beamtalk v0.11.2`).
 
 If a workspace is already running (from a previous session or another terminal), the REPL reconnects to it. All previously loaded classes and running actors are still available.
 
@@ -1199,7 +1199,7 @@ Logging and debug control (`logLevel`, `enableDebug:`, ...) live on `Logger`, no
 <!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Beamtalk version
-"0.11.0-dev+b057876"
+"0.11.2-dev+b057876"
 
 > Beamtalk allClasses
 #(Demo, Counter, Printable, JsonRepresentable, JsonMappable, Enumerable, ...)

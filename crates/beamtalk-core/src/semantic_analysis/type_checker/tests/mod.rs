@@ -144,6 +144,7 @@ mod bt7306_new_through_class;
 mod bt7317_casts_and_later_sends;
 mod bt7323_path_read;
 mod bt7336_loop_condition_narrowing;
+mod bt7391_internal_fields;
 mod cast_and_sync_send;
 mod destructure_and_extension;
 mod dynamic_and_blocks;

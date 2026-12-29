@@ -192,7 +192,7 @@ fn parse_class_uses_line_basic() {
 
 #[test]
 fn parse_class_two_line_uses_multipart_method_degrades_to_uses_line() {
-    // BT-3620 documented restriction on `is_uses_line_before_next_method`: a
+    // BT-3620 documented restriction on `is_declaration_line_before_next_method`: a
     // multi-part method literally named `uses:other:` must keep all its
     // selector parts on one line. Split across two lines it is
     // indistinguishable from a `uses: a` line followed by an `other: b =>`

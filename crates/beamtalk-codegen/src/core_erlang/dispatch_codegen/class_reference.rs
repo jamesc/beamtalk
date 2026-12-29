@@ -332,7 +332,9 @@ impl CoreErlangGenerator {
         //
         // BT-6780: a Value class's generated keyword constructor is one of the
         // selectors it defines: a subclass may define its own `class a:`.
-        let is_keyword_constructor = self.class_slot_constructor_selector() == Some(&selector_atom);
+        let is_keyword_constructor = self
+            .class_slot_constructor_selectors()
+            .contains(&selector_atom);
         if is_keyword_constructor || self.class_method_selectors().contains(&selector_atom) {
             // The atom the class registers the method under, so the guard and the
             // lookup ask for that one.

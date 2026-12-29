@@ -110,6 +110,48 @@ pub fn synthesized_keyword_constructor<'a>(
     }
 }
 
+/// A slot as [`synthesized_public_constructor`] sees it.
+#[derive(Debug, Clone, Copy)]
+pub struct ConstructorSlot<'a> {
+    /// The slot's name.
+    pub name: &'a str,
+    /// Whether the slot is `internal` (ADR 0071).
+    pub is_internal: bool,
+    /// Whether the slot declares a default value.
+    pub has_default: bool,
+}
+
+impl<'a> From<&'a StateDeclaration> for ConstructorSlot<'a> {
+    fn from(slot: &'a StateDeclaration) -> Self {
+        Self {
+            name: slot.name.name.as_str(),
+            is_internal: slot.is_internal,
+            has_default: slot.default_value.is_some(),
+        }
+    }
+}
+
+/// The keyword constructor over the public slots of a value class that has
+/// `internal` ones (ADR 0071), if any. The constructor over every slot
+/// ([`synthesized_keyword_constructor`]) names the internal slots, so only the
+/// declaring package may send it; this one is for everyone else.
+///
+/// It exists when each internal slot declares a default, which is the value it
+/// gets, and at least one slot is public. A class-side method that the user
+/// wrote with the same selector wins, as above.
+#[must_use]
+pub fn synthesized_public_constructor(
+    slots: &[ConstructorSlot<'_>],
+    user_defines_class_side: impl FnOnce(&str) -> bool,
+) -> Option<String> {
+    let (internal, public): (Vec<ConstructorSlot<'_>>, Vec<ConstructorSlot<'_>>) =
+        slots.iter().partition(|slot| slot.is_internal);
+    if internal.is_empty() || !internal.iter().all(|slot| slot.has_default) {
+        return None;
+    }
+    synthesized_keyword_constructor(public.iter().map(|slot| slot.name), user_defines_class_side)
+}
+
 /// The declared return type of a synthesized `with<Field>:` copy-setter:
 /// `Self`, since the copy is `maps:put` on the receiver and keeps its class.
 ///
@@ -181,6 +223,9 @@ pub struct SynthesizedMethod {
     pub return_type: Option<DeclaredType>,
     /// Declared parameter types, one per parameter (`None` = untyped).
     pub param_types: Vec<Option<DeclaredType>>,
+    /// Whether the method names an `internal` slot, so that only the declaring
+    /// package may send it (ADR 0071).
+    pub is_internal: bool,
     /// Generated doc comment.
     pub doc: String,
 }
@@ -193,10 +238,13 @@ pub struct SynthesizedValueMethods {
     /// The class-side keyword constructor, unless a user method collides with
     /// its selector or the class has no slots.
     pub constructor: Option<SynthesizedMethod>,
+    /// The class-side constructor over the public slots of a class that has
+    /// internal ones ([`synthesized_public_constructor`]).
+    pub public_constructor: Option<SynthesizedMethod>,
 }
 
 /// Computes every method synthesized for the `Value subclass:` class `class`
-/// (slot getters, `with*:` copy-setters, keyword constructor), skipping any
+/// (slot getters, `with*:` copy-setters, keyword constructors), skipping any
 /// selector the user already defines.
 ///
 /// Single definition of the synthesis rules shared by the class hierarchy
@@ -206,7 +254,7 @@ pub struct SynthesizedValueMethods {
 pub fn synthesized_value_methods(
     class: &ClassDefinition,
     user_defines_instance: impl Fn(&str) -> bool,
-    user_defines_class_side: impl FnOnce(&str) -> bool,
+    user_defines_class_side: impl Fn(&str) -> bool,
 ) -> SynthesizedValueMethods {
     let class_name = class.name.name.as_str();
     let mut instance = Vec::new();
@@ -224,6 +272,7 @@ pub fn synthesized_value_methods(
                 selector: slot_name.to_string(),
                 return_type: synthesized_getter_return_type(slot),
                 param_types: vec![],
+                is_internal: slot.is_internal,
                 doc: format!(
                     "Returns the `{slot_name}` field value. Default: `{default_str}`.\n\n*(compiler-generated)*"
                 ),
@@ -237,6 +286,7 @@ pub fn synthesized_value_methods(
                 selector: with_sel,
                 return_type: Some(synthesized_copy_return_type()),
                 param_types: vec![synthesized_copy_param_type(slot)],
+                is_internal: slot.is_internal,
                 doc: format!(
                     "Returns a new `{class_name}` with `{slot_name}` set to the given value.\n\n*(compiler-generated)*"
                 ),
@@ -244,14 +294,9 @@ pub fn synthesized_value_methods(
         }
     }
 
-    // Auto keyword constructor on the class side (e.g., `x:y:`)
-    let constructor = synthesized_keyword_constructor(
-        class.state.iter().map(|s| s.name.name.as_str()),
-        user_defines_class_side,
-    )
-    .map(|selector| {
-        let args_desc = class
-            .state
+    // Auto keyword constructors on the class side (e.g., `x:y:`)
+    let constructor_over = |selector: String, slots: &[&StateDeclaration]| {
+        let args_desc = slots
             .iter()
             .map(|s| {
                 let dv = s
@@ -265,20 +310,33 @@ pub fn synthesized_value_methods(
         SynthesizedMethod {
             selector,
             return_type: Some(synthesized_constructor_return_type()),
-            param_types: class
-                .state
+            param_types: slots
                 .iter()
-                .map(synthesized_constructor_param_type)
+                .map(|slot| synthesized_constructor_param_type(slot))
                 .collect(),
+            is_internal: slots.iter().any(|slot| slot.is_internal),
             doc: format!(
                 "Creates a new `{class_name}`. Args: {args_desc}.\n\n*(compiler-generated)*"
             ),
         }
-    });
+    };
+    let all_slots: Vec<&StateDeclaration> = class.state.iter().collect();
+    let constructor = synthesized_keyword_constructor(
+        all_slots.iter().map(|s| s.name.name.as_str()),
+        &user_defines_class_side,
+    )
+    .map(|selector| constructor_over(selector, &all_slots));
+    let slots: Vec<ConstructorSlot<'_>> = class.state.iter().map(Into::into).collect();
+    let public_constructor =
+        synthesized_public_constructor(&slots, &user_defines_class_side).map(|selector| {
+            let public_slots: Vec<_> = class.state.iter().filter(|s| !s.is_internal).collect();
+            constructor_over(selector, &public_slots)
+        });
 
     SynthesizedValueMethods {
         instance,
         constructor,
+        public_constructor,
     }
 }
 

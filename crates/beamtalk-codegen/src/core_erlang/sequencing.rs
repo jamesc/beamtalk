@@ -309,6 +309,26 @@ impl CoreErlangGenerator {
         }
     }
 
+    /// [`leaf::compiler_generated`] with the line of the innermost send, for a call that can
+    /// raise (BT-7386).
+    pub(super) fn compiler_generated_at_send(&self, call: Document<'static>) -> Document<'static> {
+        match self.current_send_call_site_line() {
+            Some(site) => leaf::compiler_generated_at(call, site.source_path.as_deref(), site.line),
+            None => leaf::compiler_generated(call),
+        }
+    }
+
+    /// BT-7386: the raise of the `#beamtalk_error{}` in `error_var`, with the line of
+    /// the innermost send. The line has to be on the call itself: erlc doesn't take it
+    /// from an annotation on a `let` or `case` around it.
+    pub(super) fn raise_at_send(&self, error_var: &str) -> Document<'static> {
+        self.annotate_current_send_call(form::call(
+            "beamtalk_error",
+            "raise",
+            [leaf::var(error_var.to_string())],
+        ))
+    }
+
     /// BT-4401: the [`CallSiteLine`] of the innermost send being lowered,
     /// resolved now so a `ThreadedIr` node can carry it to the emitter (which
     /// has no access to `current_send_span`). The single owner of the
