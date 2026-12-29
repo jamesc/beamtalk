@@ -67,7 +67,7 @@ identically however you installed it.
 
 The IDE opens at `/next`: the start page, for example `http://localhost:4000`, leads
 there, as `beamtalk ide` does. The screen that was the start page up to 0.11 is at
-`/classic`. *Old screen* at the top goes there, and *New screen* comes back.
+`/classic`. *Old screen* below the list of classes or objects goes there, and *New screen* comes back.
 Both work on the same workspace, with the same sign-in and roles. The old one gets bug
 fixes only and is to be removed later.
 
@@ -81,7 +81,8 @@ fixes only and is to be removed later.
   tree by superclass or from A to Z; then, folded, its type aliases, Erlang modules and
   tests. An Erlang module shows its source and the methods that call it, and a type alias
   the class whose file declares it and the methods, fields and aliases that use it. *Go to
-  anything* (Ctrl-K or ⌘K) finds a class, a method, a type alias or an Erlang module.
+  anything* (Ctrl-K or ⌘K) finds a class, a method, a type alias or an Erlang module, also by the beginnings
+  of the words in its name: "fact store" finds `FactoryStore`.
 - **Inspector:** see which actors are running, whether each is busy and how many messages
   wait, and how much memory one uses; look inside actors and named objects, see which messages they understand and send
   them; stop an actor; see the processes and the transcript.
@@ -94,7 +95,8 @@ fixes only and is to be removed later.
   the rename can have changed the methods too.
   *Fold all* leaves a line for each class and each such edit.
   *Callers to check* lists the methods that no longer fit what they call, because that
-  changed since; the method itself says so too. The page also says whether autoflush is on.
+  changed since; the method itself says so too. The page also says when an accepted edit goes to its
+  file: at once if autoflush is on, or else when you save it.
 - **Tests:** ▶ beside the name of a test class runs it, and its result is shown there, with
   a link to each test that failed. *Tests* in the list of classes and in Changes leads to
   the page of all test classes, where you can run one or all of them, or load them from disk.

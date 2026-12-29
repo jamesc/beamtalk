@@ -22,6 +22,7 @@ origin_test_() ->
             {"browse-classes", fun() -> only_mine_is_new(Before, fun browse_classes/0) end},
             {"list-classes", fun() -> only_mine_is_new(Before, fun list_classes/0) end},
             {"nav-symbols", fun() -> only_mine_is_new(Before, fun nav_symbols/0) end},
+            {"nav-symbols: the methods of each side", fun symbols_of_each_side/0},
             {"the filters of list-classes", fun list_classes_filters/0},
             {"nav-query: the messages a protocol requires", fun required_methods/0},
             {"browse-method-source of a protocol", fun method_source/0}
@@ -72,6 +73,24 @@ nav_symbols() ->
         beamtalk_repl_ops_nav_symbols, <<"nav-symbols">>, #{}
     ),
     Rows.
+
+symbols_of_each_side() ->
+    [Row] = [R || #{<<"name">> := <<"Integer">>} = R <- nav_symbols()],
+    Shown = fun(Side) ->
+        [
+            Sel
+         || #{<<"selector">> := Sel, <<"class_side">> := S} <- maps:get(<<"methods">>, Row),
+            S =:= Side
+        ]
+    end,
+    [
+        ?assertEqual(
+            [atom_to_binary(Sel) || Sel <- beamtalk_xref:defined_selectors('Integer', Side)],
+            Shown(Side)
+        )
+     || Side <- [false, true]
+    ],
+    ?assertNotEqual([], Shown(false)).
 
 list_classes_filters() ->
     User = names(list_classes(#{<<"filter">> => <<"user">>})),

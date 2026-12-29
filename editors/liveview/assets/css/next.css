@@ -106,19 +106,23 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .project { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project.in-app { margin-left: -8px; padding: 0 8px; line-height: 28px; border-radius: 7px; font-weight: 700; }
 .project.in-app:hover { background: var(--pick); }
-html:not([data-app]) .project.in-app, html[data-app] strong.project { display: none; }
-.tabs { display: flex; gap: 4px; }
+html:not([data-app]) .in-app, html[data-app] :is(strong.project, .in-browser) { display: none; }
+.tabs { display: flex; gap: 4px; margin-right: auto; }
 .tab { min-height: 28px; padding: 0 10px; border-radius: 7px; color: var(--mute); display: inline-flex; align-items: center; gap: 6px; }
 .tab:hover { background: var(--pick); }
 .tab.on { background: var(--pick); color: var(--ink); font-weight: 600; }
 .count { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--amber); color: var(--onamber); font-size: 12px; line-height: 20px; text-align: center; font-weight: 600; }
-.bar .old { margin-left: auto; }
+.list > .old { margin: 12px 10px 4px; color: var(--mute); }
 .find { color: var(--mute); }
+/* How a key is called on this computer (next_root.html.heex). */
+html[data-mac] .key-ctrl, html:not([data-mac]) .key-cmd { display: none; }
 .phone { display: none; }
 .banner { flex: none; padding: 6px 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; background: var(--del); }
 .body { flex: 1; min-height: 0; display: grid; }
 .list { overflow-y: auto; padding: 8px; background: var(--side); border-right: 1px solid var(--line); }
 .page { overflow-y: auto; padding: 12px 22px 32px; }
+/* Room for the cross, so that it does not lie on what stands at the right. */
+.page:has(.shutter) { padding-right: 34px; }
 .in { max-width: 880px; margin: 0 auto; }
 
 /* The Workspace panel: at the right of every view, or below it in a narrow window */
@@ -135,7 +139,7 @@ html:not([data-app]) .project.in-app, html[data-app] strong.project { display: n
 .shut .work { border-left: 0; background: var(--bg); }
 .shut .work .doc pre.doc-code { background: var(--side); }
 .shut :is(.work-log, .older, .one, .work-in > .work-form) { padding-inline: max(14px, calc((100% - 760px) / 2)); }
-.shutter { position: sticky; top: -4px; z-index: 2; height: 0; margin-right: -18px; display: flex; justify-content: flex-end; }
+.shutter { position: sticky; top: -4px; z-index: 2; height: 0; margin-right: -30px; display: flex; justify-content: flex-end; }
 .shutter .icon { background: var(--bg); }
 .shutter .icon:hover { background: var(--pick); }
 /* On the root element, where it is known before the panel is there. */
@@ -595,7 +599,6 @@ a.slot:hover { background: var(--side); }
   .tabs { order: 1; flex: 1; gap: 0; }
   .phone { display: inline-flex; order: 2; }
   .find kbd { display: none; }
-  .bar .old { margin-left: 0; }
   .body, .body.changes, .body.shut, .body.changes.shut { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
   .work { --work: 100vw; grid-column: 1 / -1; height: 45dvh; border-left: 0; border-top: 1px solid var(--edge); }
   .work.folded { height: auto; }
@@ -605,6 +608,8 @@ a.slot:hover { background: var(--side); }
   .shut:not(.list-open) .work { grid-row: 1 / -1; height: auto; }
   /* A place of its own beside what is on the page, also when that is scrolled. */
   .shutter { margin-right: -28px; }
+  /* Nothing is listed yet: what is on the page has the room. */
+  .work.fresh { height: auto; }
   .work.folded .work-bar { flex-direction: row; padding: 0 12px; }
   .work-bar { min-height: 40px; }
   .work.folded .fold { writing-mode: horizontal-tb; }

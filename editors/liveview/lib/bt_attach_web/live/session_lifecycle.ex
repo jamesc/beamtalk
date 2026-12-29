@@ -36,7 +36,7 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
           |> MethodEditor.restore_doc(token, origin)
 
         {:error, message} ->
-          assign(socket, connected: false, error: message)
+          assign(socket, connected: false, error: "attach failed: #{message}")
       end
 
     {:ok, socket}

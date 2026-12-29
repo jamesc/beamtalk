@@ -137,6 +137,15 @@ defmodule BtAttachWeb.Live.Next.Components do
     """
   end
 
+  attr :letter, :string, required: true
+
+  @doc "A key together with ⌘ or Ctrl, as this computer calls it: `next.css` shows one of the two."
+  def key(assigns) do
+    ~H"""
+    <kbd class="key-cmd">⌘{@letter}</kbd><kbd class="key-ctrl">Ctrl+{@letter}</kbd>
+    """
+  end
+
   attr :id, :string, required: true
   attr :long, :boolean, required: true, doc: "whether there is anything to fold"
   attr :open, :boolean, required: true

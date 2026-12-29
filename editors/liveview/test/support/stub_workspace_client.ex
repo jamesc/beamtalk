@@ -1845,7 +1845,17 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   def callers_of_native_module(_module), do: unless_failing({:value, %{"sites" => []}})
 
-  def symbol_index(_scope), do: {:value, %{"classes" => get(:symbols) || []}}
+  def symbol_index(_scope) do
+    if pid = get(:symbols_hold) do
+      send(pid, {:symbols_wait, self()})
+      receive do: (:go_on -> :ok)
+    end
+
+    {:value, %{"classes" => get(:symbols) || []}}
+  end
+
+  @doc "Tell `pid` when the names are asked for, and answer once it says `:go_on`."
+  def hold_symbols(pid), do: put(:symbols_hold, pid)
 
   @doc "Test helper: seed the classes `symbol_index/1` answers."
   def set_symbols(classes) when is_list(classes), do: put(:symbols, classes)
