@@ -245,7 +245,7 @@ pub fn run(env: &Env, dry_run: bool) -> Result<()> {
         &target.project_root,
         tag,
         in_index == InIndex::Published,
-        |commit| tagged::explain(env, &target, in_index, commit),
+        |commit| tagged::explain(env, &target, &in_index, commit),
     )?;
 
     // No tag anywhere, but an entry: e.g. the tag was deleted by hand after a
@@ -258,7 +258,7 @@ pub fn run(env: &Env, dry_run: bool) -> Result<()> {
              Bump the version first: beamtalk version bump patch",
             target.location
         ),
-        InIndex::Uncommitted | InIndex::Unpushed => miette::bail!(
+        InIndex::Uncommitted(_) | InIndex::Unpushed(_) => miette::bail!(
             "The cached clone of the registry at '{}' has an entry for version '{version}' of \
              '{name}' that never reached the registry, but tag '{tag}' is not on 'origin'.\n\n  \
              Take the entry out of the clone (or delete the clone, if it holds nothing else \

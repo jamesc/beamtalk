@@ -24,20 +24,23 @@ use super::{
     Target, commit_and_push_index, commit_entry_commands, commit_of_tag_on_origin, is_local_tag,
     print_entry, push_index,
 };
-use crate::commands::deps::registry::{self, RegistryLocation};
+use crate::commands::deps::registry::{self, RegistryLocation, RegistryRelease};
 use crate::commands::git_exec;
 
 /// What a registry index has of one version of a package.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum InIndex {
     /// Nothing.
     Absent,
     /// It is in the registry.
     Published,
-    /// `publish` wrote it into the clone and did not commit it.
-    Uncommitted,
-    /// It is committed in the clone, and the registry doesn't have the commit.
-    Unpushed,
+    /// `publish` wrote it into the clone and did not commit it: the release as the
+    /// file has it.
+    Uncommitted(RegistryRelease),
+    /// It is committed in the clone, and the registry doesn't have the commit:
+    /// the release as the commit has it, which is what a push sends. The file may
+    /// have been edited since.
+    Unpushed(RegistryRelease),
 }
 
 /// What the index at `index_root` has of `version` of the package `name`.
@@ -56,29 +59,30 @@ pub(super) fn in_index(
     name: &str,
     version: &str,
 ) -> Result<InIndex> {
-    let lists_version = |content: &str| {
-        registry::parse_index_entry(name, content)
-            .is_ok_and(|entry| entry.find_version(version).is_some())
+    let release_in = |content: &str| {
+        let entry = registry::parse_index_entry(name, content).ok()?;
+        entry.find_version(version).cloned()
     };
     let rel_path = format!("packages/{name}.toml");
     let in_file = std::fs::read_to_string(index_root.join(&rel_path))
-        .is_ok_and(|content| lists_version(&content));
+        .ok()
+        .and_then(|content| release_in(&content));
     if matches!(location, RegistryLocation::LocalDir(_)) {
-        return Ok(if in_file {
+        return Ok(if in_file.is_some() {
             InIndex::Published
         } else {
             InIndex::Absent
         });
     }
 
-    let committed_at = |revision: &str| -> Result<bool> {
+    let committed_at = |revision: &str| -> Result<Option<RegistryRelease>> {
         let shown = git(index_root, &["show", &format!("{revision}:{rel_path}")])?;
-        Ok(shown.is_some_and(|content| lists_version(&content)))
+        Ok(shown.and_then(|content| release_in(&content)))
     };
     // In the middle of a rebase there is no upstream, and only the branch still
     // holds the unpushed commit.
     for received in ["@{upstream}", "refs/remotes/origin/HEAD"] {
-        if committed_at(received)? {
+        if committed_at(received)?.is_some() {
             return Ok(InIndex::Published);
         }
     }
@@ -88,15 +92,11 @@ pub(super) fn in_index(
     )?
     .unwrap_or_default();
     for own in std::iter::once("HEAD").chain(branches.lines()) {
-        if committed_at(own)? {
-            return Ok(InIndex::Unpushed);
+        if let Some(release) = committed_at(own)? {
+            return Ok(InIndex::Unpushed(release));
         }
     }
-    Ok(if in_file {
-        InIndex::Uncommitted
-    } else {
-        InIndex::Absent
-    })
+    Ok(in_file.map_or(InIndex::Absent, InIndex::Uncommitted))
 }
 
 /// The newest clone set aside at `index.kept-N` beside the index that holds an
@@ -121,8 +121,9 @@ fn kept_clone_with(target: &Target) -> Option<(Utf8PathBuf, InIndex)> {
         .filter(|(_, clone)| registry::is_own_repository(clone))
         .find_map(|(_, clone)| {
             let found = in_index(&clone, &target.location, target.name(), target.version()).ok()?;
-            ensure_entry_is_of_this_release(target, &clone).ok()?;
-            matches!(found, InIndex::Uncommitted | InIndex::Unpushed).then_some((clone, found))
+            ensure_entry_is_of_this_release(target, &clone, &found).ok()?;
+            matches!(found, InIndex::Uncommitted(_) | InIndex::Unpushed(_))
+                .then_some((clone, found))
         })
 }
 
@@ -131,7 +132,7 @@ fn kept_clone_with(target: &Target) -> Option<(Utf8PathBuf, InIndex)> {
 pub(super) fn explain(
     env: &Env,
     target: &Target,
-    in_index: InIndex,
+    in_index: &InIndex,
     commit: &str,
 ) -> miette::Report {
     let (name, version, tag) = (target.name(), target.version(), &target.tag);
@@ -143,14 +144,16 @@ pub(super) fn explain(
     );
 
     let left_behind = match in_index {
-        InIndex::Uncommitted | InIndex::Unpushed => Some((target.index_root.clone(), in_index)),
+        InIndex::Uncommitted(_) | InIndex::Unpushed(_) => {
+            Some((target.index_root.clone(), in_index.clone()))
+        }
         InIndex::Absent | InIndex::Published => kept_clone_with(target),
     };
     if let Some((clone, state)) = left_behind {
-        if let Err(other) = ensure_entry_is_of_this_release(target, &clone) {
+        if let Err(other) = ensure_entry_is_of_this_release(target, &clone, &state) {
             return miette::miette!("{known}\n\n  {other}");
         }
-        let (what, commit_step) = if state == InIndex::Uncommitted {
+        let (what, commit_step) = if matches!(state, InIndex::Uncommitted(_)) {
             let commands = commit_entry_commands(name, version);
             ("not committed", format!("\n    {commands}"))
         } else {
@@ -263,9 +266,9 @@ pub fn resume(env: &Env, dry_run: bool) -> Result<()> {
         }
         target.write_and_record_entry(env, &tagged.package, git_identity, &content)?;
     } else {
-        ensure_entry_is_of_this_release(&target, &target.index_root)?;
+        ensure_entry_is_of_this_release(&target, &target.index_root, &in_index)?;
         if dry_run {
-            let steps = if in_index == InIndex::Uncommitted {
+            let steps = if matches!(in_index, InIndex::Uncommitted(_)) {
                 "commit and push"
             } else {
                 "push"
@@ -285,7 +288,7 @@ pub fn resume(env: &Env, dry_run: bool) -> Result<()> {
             );
         }
         match git_identity {
-            Some((author, email)) if in_index == InIndex::Uncommitted => {
+            Some((author, email)) if matches!(in_index, InIndex::Uncommitted(_)) => {
                 commit_and_push_index(env, &target.index_root, name, version, &author, &email)?;
             }
             _ => push_index(env, &target.index_root)?,
@@ -297,30 +300,35 @@ pub fn resume(env: &Env, dry_run: bool) -> Result<()> {
 }
 
 /// Refuse an entry left in `clone` that is of another repository or tag, such as
-/// one published from a fork.
-fn ensure_entry_is_of_this_release(target: &Target, clone: &Utf8Path) -> Result<()> {
-    let entry = registry::read_entry_checked(clone, target.name())
-        .ok()
-        .flatten();
-    let left = entry
-        .as_ref()
-        .and_then(|entry| entry.find_version(target.version()));
-    if let Some(left) = left
-        && (left.git != target.origin_url || left.tag != target.tag)
-    {
-        miette::bail!(
-            "The entry of version '{}' that is left in '{}' is of tag '{}' in {}, not of tag \
-             '{}' in {}.\n\n  \
-             Correct it or take it out of the clone, then run 'beamtalk publish --resume' again.",
-            target.version(),
-            clone,
-            left.tag,
-            left.git,
-            target.tag,
-            target.origin_url
-        );
+/// one published from a fork. `state` is what [`in_index`] found there.
+fn ensure_entry_is_of_this_release(
+    target: &Target,
+    clone: &Utf8Path,
+    state: &InIndex,
+) -> Result<()> {
+    let (left, how) = match state {
+        InIndex::Absent | InIndex::Published => return Ok(()),
+        InIndex::Uncommitted(left) => (left, "Correct it or take it out of the file"),
+        InIndex::Unpushed(left) => (
+            left,
+            "It is committed there, so changing the file is not enough: correct it in a new \
+             commit, or drop the commit with 'git reset'",
+        ),
+    };
+    if left.git == target.origin_url && left.tag == target.tag {
+        return Ok(());
     }
-    Ok(())
+    miette::bail!(
+        "The entry of version '{}' that is left in 'packages/{}.toml' in '{clone}' is of tag \
+         '{}' in {}, not of tag '{}' in {}.\n\n  \
+         {how}. Then run 'beamtalk publish' again: it says what is left to do.",
+        target.version(),
+        target.name(),
+        left.tag,
+        left.git,
+        target.tag,
+        target.origin_url
+    )
 }
 
 /// `beamtalk.toml` of the tagged `commit`, if that is the version and the
@@ -703,8 +711,27 @@ mod tests {
         assert!(msg.contains("https://example.test/fork"), "{msg}");
         assert_eq!(in_registry(&fixture), None);
 
-        // The same in a clone that was set aside: it has nothing of this release.
+        // Committed, and then changed or taken out only in the file: a push would
+        // still send the commit.
         commit_entry(&index);
+        for corrected in [true, false] {
+            if corrected {
+                write_entry(&fixture);
+            } else {
+                std::fs::remove_file(index.join("packages/yaml.toml")).unwrap();
+            }
+            for msg in [
+                said(&fixture),
+                flat_err(&resume_in(&fixture, false).unwrap_err()),
+            ] {
+                assert!(msg.contains("https://example.test/fork"), "{msg}");
+                assert!(msg.contains("git reset"), "{msg}");
+                assert!(!msg.contains("git push"), "{msg}");
+            }
+            assert_eq!(in_registry(&fixture), None);
+        }
+
+        // The same in a clone that was set aside: it has nothing of this release.
         push_to_registry(&fixture, "packages/json.toml", "name = \"json\"\n");
         let msg = said(&fixture);
         assert!(index.with_file_name("index.kept-1").is_dir());
