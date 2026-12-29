@@ -168,6 +168,84 @@ Guide page: [guide-unions-and-shapes.md](../guide-unions-and-shapes.md).
 - `browse-type-aliases` rows carry `params` and `recursive`; see surface-parity.md.
 - Tests for the `&` and `\` examples: `stdlib/test/set_theoretic_docs_examples_test.bt`, `test-package-compiler/cases/set_theoretic_operators/main.bt`.
 
+## Actors
+
+Guide page: [guide-actors.md](../guide-actors.md).
+
+### Direct calls of class methods
+
+A literal send of a class method that the class defines or inherits compiles to a guarded direct call (ADR 0166, decision 6b).
+
+- While nothing that the call relies on has changed since the node started, a class module calls the method after one check of the class's guard. After such a change (until the node restarts), and always in code typed at the prompt or in a script, it reads one `persistent_term` key for the call target. The key holds the class reference that the method receives.
+- The runtime installs the key only while the class's direct-call flag holds (`beamtalk_class_shadow_flags:direct_call_ok/2`; a runtime class-method fun turns it off), a dynamic send would run the same compiled method in the caller, and the method is still exported. Otherwise the call falls back to the ordinary class send.
+- For an inherited method the call goes to the class that defines it, with the named class as `self`. When the named class, or one between the two, comes to define the selector, the send runs that method.
+- Some methods inherited from `Actor`, `Supervisor`, `DynamicSupervisor` and `TestCase` are answered by the runtime, so sends of methods inherited from those four stay ordinary class sends.
+- A reload, a new superclass, `removeSelector:`, a runtime class-method fun and the removal of the class erase the flag and the keys. A reload does so while the old code is still current, so a send of a dropped method answers what a dynamic send answers, never `undef`. The key names the class too, so after `renameTo:` a call site with the old name doesn't reach the new class.
+- A descendant's flag is erased just after an ancestor's change is written, so for a moment its static send can still run the old code.
+- The `new`/`new:` direct-construction verdicts of `Value` classes are baked into each module; the runtime checks them against the class's ancestors.
+
+### Class-module ABI
+
+Each compiled class module records the runtime ABI as `module_abi` (currently `10`) in `__beamtalk_meta/0`. Class registration, hot reload and the release upgrade preflight refuse a module whose value is missing or different, with `abi_mismatch`. Modules from before ADR 0153 have `class_var_abi` instead and are refused the same way. It is the backstop behind the build stamp: a change of `BEAMTALK_VERSION` already invalidates a normal build. The loader checks a module when it is loaded, not those that already run.
+
+The list behind `restart_required` is derived from the compiler: `runtime/apps/beamtalk_runtime/include/beamtalk_inlined_methods.hrl`.
+
+### Redaction of secrets
+
+- Every actor has a compiled `format_status/1`; the lists of `secretState` and `secretSelectors` are baked into the module, so no user code runs while OTP formats a report.
+- The separate `proc_lib` crash report and a supervisor's reports are redacted by a logger filter that the runtime installs. It covers the mailbox (`messages`) and the process dictionary (`dictionary`): pending `continueWith:` steps, messages set with `self after:`, reasons of `watch:then:`, and actor state held there. In the crash reason, those reports redact only a value stored under a secret slot's name in a Dictionary.
+- OTP also sends a log event to the node that started the process (`remote_console`, `erl -remsh`, an attached IDE). The runtime redacts it before it leaves the node. After OTP stopped its forwarding process for overload (off by default), such events can be lost; they are never sent unredacted.
+
+### Reserved names
+
+`beamtalk_actor_registry:reserved_name/1` refuses every name that starts with `beamtalk_`, and:
+`application_controller`, `code_server`, `erl_prim_loader`, `erl_signal_server`, `error_logger`, `erts_code_purger`, `file_server_2`, `global_group`, `global_group_check`, `global_name_server`, `inet_db`, `init`, `kernel_refc`, `kernel_safe_sup`, `kernel_sup`, `logger`, `logger_handler_watcher`, `logger_proxy`, `logger_std_h_default`, `logger_sup`, `net_kernel`, `net_sup`, `rex`, `socket_registry`, `standard_error`, `standard_error_sup`, `standard_error_writer`, `user`, `user_drv`, `user_drv_reader`, `user_drv_writer`.
+
+### Other
+
+- The Transcript's rule for showing an actor is in `beamtalk_actor_print`, shared with the REPL result encoder.
+- A supervised named child is started through `{beamtalk_actor_registry, spawnAs, [Name, Module, ...]}`, so each restart registers the name again.
+- `Class named:` checks the class through the `'$beamtalk_actor'` process-dictionary marker.
+- The hibernation figures come from `runtime/perf/bench_hibernate.escript`, OTP 28.
+
+## Supervision
+
+Guide page: [guide-supervision.md](../guide-supervision.md).
+
+- The settings methods run in the supervisor's `init/1`. A message to `self` there is OTP's `calling_self`, which becomes `supervisor_start_failed` with a hint.
+- A nested `X supervisionSpec` becomes the child spec `{beamtalk_supervisor, start_supervisor_child, [Module, Args]}`, which calls `Module:start_link(Args)`.
+- A named spec emits a `#spawnAs:` or `#spawnWith:as:` start function, so the name is registered in the same call that starts the process.
+- `DynamicSupervisor` has no `which:`: `simple_one_for_one` children are known by pid only, and `supervisor:which_children/1` copies the whole list. `startChild:name:` with `named:` is a `whereis/1` lookup. `simple_one_for_one` also has one child spec for all children, so there is no `childShutdown` per child.
+- `ProcessNavigation` is a thin wrapper over `supervisor:which_children`. `SupervisionNode>>status` is a `sys:get_status` with a timeout. `beamtalk_process_navigation:from(Root, Limit)` shows all children of a truncated pool; Beamtalk has no message for it.
+
+## Watching a Running System
+
+Guide page: [guide-observability.md](../guide-observability.md).
+
+### Telemetry
+
+`Telemetry` is `native: beamtalk_telemetry`: each method is a `self delegate` pass-through to the runtime module, so a wrapped error names `Telemetry` and the selector. Event names go to `telemetry` as atom lists (`[myapp, cache, miss]`). An emit costs about 0.2 to 0.4 µs more than a raw `telemetry:execute/3` (`docs/development/benchmarks.md`). `hasHandlers:` asks `telemetry:list_handlers/1`.
+
+`Tracing` records its stats directly on the send path; they don't use the dispatch events. Amendments of ADR 0069 cover the opt-in stats, dispatch events and lifecycle events.
+
+### Announcements
+
+- There is no process per announcer. Subscriptions are rows in a shared ETS table, and the announcing process looks up the subscribers itself, by walking the event's superclass chain.
+- `announce:`: each subscription with a runnable handler has one long-lived delivery process. A subscription made in a handler belongs to that process, so it lives as long as the outer subscription.
+- `announceAndWait:`: each handler runs in a short-lived process that is monitored and not linked. A subscription made in it ends with that process. The limit bounds the whole wait; handlers that still run then are killed. It isn't ordered against events of `announce:`.
+- `doOnce:` subscriptions are consumed atomically (`ets:take/2`), so they fire once also with several announcers at the same time.
+- `SystemAnnouncer` is asynchronous only, because gathering the answers of many subscribers under rapid system events would start an unbounded number of processes.
+- The announcement classes are in stdlib and runtime, not in a package, because the runtime itself publishes with them.
+
+## Several Nodes
+
+Guide page: [guide-distribution.md](../guide-distribution.md).
+
+- A `Value` crosses in an envelope with its shape version (ADR 0123, 0125). A class object crosses as a by-name reference, a metaclass as `{'$beamtalk_metaclass_ref', Name}`, resolved in the receiver's class registry.
+- An older peer: a class object that skips the wire (an FFI or `erpc` result, a raw message) and is nested deeper than the result or an `{ok, _}` payload is not `==` to this node's class, but messages to it work. Nodes from before BT-5939 can't exchange class or metaclass objects with this release (ADR 0158).
+- The resolver for a global name after a split compares node names, not start times, because hosts' clocks need not agree. It never uses OTP's default `exit(Pid, kill)`. "No Beamtalk actor" includes an actor started by an older runtime during a rolling upgrade.
+- `NodeShapeSkew`: a node compares its `Beamtalk shapeManifest` with each peer's. Classes that change together are checked in one round trip per peer, at most half a second after the first change, unless a check of that peer still runs. Changes made meanwhile wait for it, up to the remote-call timeout for a slow peer.
+
 ## Names and Visibility
 
 Guide page: [guide-names-and-visibility.md](../guide-names-and-visibility.md).

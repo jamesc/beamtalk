@@ -173,7 +173,7 @@ apiKey key
 - **Not redacted:** a secret that your code puts into a String (`"key is {k key}"`) or passes on by itself; Erlang's raw views (`sys:get_state`, `sys:log(Pid, get)`, `sys:trace`, and the process dictionary and debug terms in `sys:get_status`); and the `sys:get_status` of a hand-written gen_server or an OTP supervisor. The crash reports of those two are redacted.
 - **A `printString` of your own decides for itself.** If it includes the field, the secret shows in the REPL, in interpolated strings and in what logs that text. Crash logs and the Inspector don't use `printString` and stay redacted.
 - **The method body is a literal list of symbols,** each a field of the class or a superclass; anything else is a compile error. A subclass adds to the list of its superclass.
-- Only a Value can have it. An Actor uses [`class secretState`](guide-actors.md#secret-state-and-selectors-bt-4567); on any other class it is a compile error.
+- Only a Value can have it. An Actor uses [`class secretState`](guide-actors.md#secrets-in-logs); on any other class it is a compile error.
 - **What the runtime can't know, it hides.** The class is looked up when the value is shown, so a reload that changes the list also applies to older values. Every field is redacted if the class was removed, isn't loaded or exists only on another node, or if `ClassBuilder` gave it the `secretFields` method. So is a field that the class no longer declares, and, in a log, everything past one million terms.
 
 ## Fields
@@ -238,7 +238,7 @@ There is no `classState:`, and `self.x` in a class method is a compile error. Ch
 | a counter | `AtomicCounter` |
 | a cache | `Ets`, or the `state:` of an Actor |
 | a constant | a class method: `class limit => 100` |
-| a value that is expensive to build | [`PersistentTerm at: key ifAbsentPut: [...]`](guide-actors.md#persistentterm-build-once-computed-constants-adr-0153) |
+| a value that is expensive to build | [`PersistentTerm at: key ifAbsentPut: [...]`](guide-actors.md#constants-that-are-expensive-to-build) |
 
 **A singleton is a named Actor,** and `current` asks for it each time:
 

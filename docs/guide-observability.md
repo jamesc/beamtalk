@@ -1,257 +1,159 @@
+<!-- btfixture: learning/fixtures/counter.bt -->
+
 # Watching a Running System
 
 Part of the [language guide](beamtalk-language-features.md): tracing, telemetry events and announcements.
 
-**On this page:** [Actor Observability and Tracing (ADR 0069)](#actor-observability-and-tracing-adr-0069) · [Application Telemetry Events (ADR 0069 amendment)](#application-telemetry-events-adr-0069-amendment) · [Announcements — Typed Events (ADR 0093)](#announcements--typed-events-adr-0093)
+| You want | Use |
+|---|---|
+| to find out what is slow | `Tracing profile: [ ... ]` |
+| call counts and times per method, over a longer time | `Tracing enableStats`, then `Tracing hotMethods: 10` |
+| every single call, with its time and outcome | `Tracing enable`, then `Tracing traces` |
+| the state of an actor or of the whole system now | `Tracing healthFor: actor`, `Tracing systemHealth` |
+| messages in a log | `Logger info:` and the like |
+| to measure events of your own, for StatsD, Prometheus or LiveDashboard | `Telemetry` |
+| one part of the program to react to what happens in another | `Announcer` |
+| to hear of started actors, loaded classes or lost nodes | `SystemAnnouncer current` |
 
-## Actor Observability and Tracing (ADR 0069)
+**On this page:** [Finding What Is Slow](#finding-what-is-slow) · [Tracing](#tracing) · [Logging](#logging) · [Telemetry Events](#telemetry-events) · [Announcements](#announcements)
 
-The `Tracing` class provides actor observability and performance telemetry. It is a sealed, class-only facade (like `System` and `Logger`) — all methods are class-side, there are no instances. See [ADR 0069](ADR/0069-actor-observability-and-tracing.md) for the full design. To emit your own application events, use `Telemetry` ([Application Telemetry Events](#application-telemetry-events-adr-0069-amendment)).
+## Finding What Is Slow
 
-Tracing is opt-in, at two levels. While both are off (the default) an actor send does no tracing work beyond reading one flag ([ADR 0069 amendment, BT-5984](ADR/0069-actor-observability-and-tracing.md#amendment-2026-12-12-aggregates-are-opt-in-bt-5984)):
+`Tracing profile:` runs a block and answers a `TracingProfile`: the block's value, its wall time and the methods that cost the most.
 
-- **Aggregate stats** — per-class, per-method exact call counts and durations. Turned on with `Tracing enableStats` (or the app env `{beamtalk_runtime, tracing_stats, true}` at boot). They are recorded directly on the send path and do not depend on the opt-in actor-dispatch telemetry events ([below](#application-telemetry-events-adr-0069-amendment)). While they are off `stats`, `statsFor:`, `slowMethods:`, `hotMethods:` and `errorMethods:` answer empty (`#{}` or `[]`, never an error).
-- **Detailed trace events** — individual call/return/error records captured to a ring buffer, plus per-actor aggregates. Requires explicit `Tracing enable`, which implies `enableStats`.
-
-`bottlenecks:`, `healthFor:` and `systemHealth` read live process state, so they work with both levels off.
-
-### Finding What Is Slow: `Tracing profile:`
-
-Start here. `Tracing profile: [ ... ]` turns the per-class stats on for one block, runs it, puts the stats back as they were (also when the block raises), and answers a `TracingProfile`: the block's value, its wall time and the methods that cost the most.
-
-<!-- btskip: does not run as written: Undefined function: bt@counter>>spawn -->
 ```beamtalk
 c := Counter spawn
 profile := Tracing profile: [10 timesRepeat: [c increment]. c getValue]
 profile value
 // => 10
-profile
-// => Profile: 0.412 ms wall, value 10
-//      method                            calls    total us     mean us  errors
-//      Counter>>increment                   10         212      21.200       0
-//      Counter>>getValue                     1          18      18.000       0
-profile methods first
-// => #{#class => "Counter", #selector => #increment, #calls => 10, #total_us => 212, #mean_us => 21.2, #errors => 0}
-
-// The 3 most expensive methods instead of 10
-Tracing profile: [workload run] top: 3
+(profile methods first) at: #selector
+// => #increment
 ```
 
-- `methods` is a list of dictionaries, ordered by total time then call count, at most `top` (default 10). `errors` counts calls that raised or timed out. `profile asDictionary` is `#{#value, #wall_ms, #methods}`, the shape the MCP `profile` tool returns.
-- Only what ran during the block is counted. Earlier activity is excluded, and stats that were already on stay on with their numbers untouched. A block that raises restores the stats, then re-raises.
-- Profiles may overlap (nested, or from several processes). Each one reports everything that ran on the node in its own window.
-- Only actor sends are counted. A block passed to `profile:` can read variables of the surrounding code but not assign them (ADR 0133): return the value from the block instead.
-- A non-Block argument raises `type_error`; `top:` must be a positive Integer.
-- The same report is available from MCP (`profile`, and `profile: true` on the `test` tool) and the CLI (`beamtalk test --profile`, in `--format json` as `profile`). See [surface parity](development/surface-parity.md).
+The profile prints as a table:
 
-### Tracing Lifecycle
+```text
+Profile: 0.412 ms wall, value 10
+  method                           calls    total us     mean us  errors
+  Counter>>increment                  10         212      21.200       0
+  Counter>>getValue                    1          18      18.000       0
+```
+
+- `profile methods` is a List of Dictionaries with the keys `#class`, `#selector`, `#calls`, `#total_us`, `#mean_us` and `#errors`, ordered by total time, then by calls. There are at most 10; `Tracing profile: [ ... ] top: 3` changes that. `#errors` counts calls that raised or timed out.
+- `profile wallMs` is the time in milliseconds. `profile asDictionary` is `#{#value, #wall_ms, #methods}`.
+- Only actor sends are counted, and only those made while the block runs. Profiles may overlap: each one reports everything that ran on the node in its time.
+- Stats that were on before stay on, with their numbers untouched. If the block raises, everything is put back and the error is raised again.
+- The block can read the variables around it but not assign them. Return the value from the block instead.
+- `type_error` is raised for an argument that is no Block. `top:` must be a positive Integer.
+- The same report comes from `beamtalk test --profile` (with `--format json` as `profile`) and from the MCP tools `profile` and `test` (`profile: true`).
+
+## Tracing
+
+Tracing watches actor sends. It has two levels, both off at first. While they are off, an actor send does no tracing work beyond reading one flag.
+
+| Level | On, off, ask | Records |
+|---|---|---|
+| Stats | `enableStats`, `disableStats`, `isStatsEnabled` | exact call counts and times per class and method |
+| Trace | `enable`, `disable`, `isEnabled` | also every single call, and stats per actor. `enable` turns the stats on too |
 
 ```beamtalk
-// Record only the per-class aggregates (cheap; no per-actor rows or events)
-Tracing enableStats
-// => nil
-
-// Check if stats are recorded
-Tracing isStatsEnabled
-// => true
-
-// Stop recording them (stats, hotMethods: etc. then answer empty)
-Tracing disableStats
-// => nil
-
-// Enable detailed trace capture (implies enableStats)
 Tracing enable
-// => nil
-
-// Check if tracing is active
-Tracing isEnabled
-// => true
-
-// Disable trace capture (class aggregates continue if stats are on;
-// per-actor detail is dropped)
+5 timesRepeat: [c increment]
+(Tracing tracesFor: c selector: #increment) size
+// => 5
+((Tracing stats at: "class:Counter") at: "methods") at: "increment"
+// => #{_"calls" => 5,_}
+(Tracing hotMethods: 1) first at: "selector"
+// => #increment
 Tracing disable
-// => nil
-
-// Clear all trace events and aggregate stats
+Tracing disableStats
 Tracing clear
 // => nil
 ```
 
-### Aggregate Stats (Opt-In)
+- `disable` ends the trace and drops the stats per actor. The stats per class go on until `disableStats`.
+- `clear` deletes all recorded calls and stats.
+- To have stats from the start of the node, set the application variable `{beamtalk_runtime, tracing_stats, true}`.
+- `Tracing` has class-side methods only, like `System` and `Logger`.
 
-Aggregate stats are collected for every actor dispatch while stats are on (`Tracing enableStats`, or `Tracing enable`), even when trace capture is disabled. They are off by default. They include call counts, total duration, min/max/average times, and error counts. Stats are keyed by class: one `"class:<Class>"` entry per class with per-method figures. While tracing is enabled, `stats` additionally holds one entry per pid with live actors' per-actor detail.
+### What You Can Ask
 
-<!-- btskip: example output is illustrative and differs from a live run (e.g. `#{...}  (Dictionary keyed by "` vs `#{}`) -->
-```beamtalk
-// All stats: class entries while stats are on, plus per-actor entries while tracing is enabled
-Tracing stats
-// => #{...}  (Dictionary keyed by "class:<Class>", and by pid while enabled)
+| Message to `Tracing` | Answer | Needs |
+|---|---|---|
+| `stats` | all stats: an entry `"class:<Class>"` for each class, and with trace on one per live actor, under its pid | stats |
+| `statsFor: actor` | the stats of one actor | trace |
+| `slowMethods: 10` | the methods with the longest average time | stats |
+| `hotMethods: 10` | the methods called most often | stats |
+| `errorMethods: 5` | the methods with the highest share of errors and timeouts | stats |
+| `traces` | all recorded calls, newest first | trace |
+| `tracesFor: actor`, `tracesFor: actor selector: #sel` | the calls of one actor, also after it has stopped | trace |
+| `bottlenecks: 5` | the actors with the most waiting messages now | nothing |
+| `healthFor: actor` | waiting messages, memory, reductions and status of an actor now; the status is `#dead` if it has ended | nothing |
+| `systemHealth` | schedulers, memory, processes and run queues now | nothing |
 
-// Stats for a specific actor (only collected while tracing is enabled;
-// answers #{} when tracing or stats are off)
-Tracing statsFor: myCounter
-// => #{...}
-```
+- If the level is off, the answer is empty (`#{}` or `#()`), never an error.
+- The keys are Strings here: `"calls"`, `"avg_duration_ns"`, `"errors"`, `"timeouts"` in stats; `"selector"`, `"duration_us"`, `"outcome"` in a recorded call.
+- Recorded calls go to a buffer of 100,000. When it is full, the oldest are dropped. `Tracing maxEvents` answers the size and `Tracing maxEvents: 50000` sets it.
 
-### Trace Event Queries
+### One Process or the System
 
-When trace capture is enabled, individual call events are recorded to a ring buffer. These are available for querying even after the actor has stopped.
+For a single number, or for a process that is no actor, ask its `Pid`, or `System`:
 
-<!-- btskip: example output is illustrative and differs from a live run (e.g. `#(...)` vs `#()`) -->
-```beamtalk
-// All captured events (newest first)
-Tracing traces
-// => #(...)
-
-// Events for a specific actor
-Tracing tracesFor: myCounter
-// => #(...)
-
-// Events for a specific actor + method
-Tracing tracesFor: myCounter selector: #increment
-// => #(...)
-```
-
-### Analysis Methods
-
-Analysis methods compute rankings from aggregate stats. Each takes a limit parameter for the number of results.
-
-<!-- btskip: example output is illustrative and differs from a live run (e.g. `#(...)` vs `#()`) -->
-```beamtalk
-// Top N methods by average duration (slowest first)
-Tracing slowMethods: 10
-// => #(...)
-
-// Top N methods by call count (most called first)
-Tracing hotMethods: 10
-// => #(...)
-
-// Top N methods by error + timeout rate
-Tracing errorMethods: 5
-// => #(...)
-
-// Top N actors by message queue length (live snapshot over every
-// registered actor, whether or not tracing is enabled)
-Tracing bottlenecks: 5
-// => #(...)
-```
-
-### Live Health
-
-Health methods provide point-in-time snapshots of actor and VM state.
-
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
-```beamtalk
-// Per-actor health: queue depth, memory, reductions, status
-Tracing healthFor: myCounter
-// => #{"queue_depth" => 0, "memory_kb" => 10, "status" => #waiting, ...}
-
-// VM overview: schedulers, memory, process count, run queues
-Tracing systemHealth
-// => #{"scheduler_count" => 8, "process_count" => 42, ...}
-```
-
-For a single answer, or for a process that is not an actor, ask the `Pid` or `System`. The `Pid` methods answer a snapshot, or `nil` for a process that has ended. For a pid on another node they ask that node, and raise `node_down` or `timeout` if it cannot answer.
-
-| Method | Returns | Description |
-|--------|---------|-------------|
-| `actor pid mailboxSize` | `Integer \| Nil` | Messages that wait |
-| `actor pid memory` | `Integer \| Nil` | Bytes the process uses, without large binaries |
-| `actor pid stackTrace` | `List(StackFrame) \| Nil` | Where the process is now, as `Exception>>stackTrace` lists it |
-| `System memory` | `Integer` | Bytes Beamtalk uses in total |
-| `System processCount` | `Integer` | Processes on this node |
-| `System processorCount` | `Integer` | Processors Beamtalk can use |
+| Message | Answer |
+|---|---|
+| `actor pid mailboxSize` | how many messages wait |
+| `actor pid memory` | the bytes it uses, without large binaries |
+| `actor pid stackTrace` | where it is now, as a `List(StackFrame)` like `Exception>>stackTrace` |
+| `System memory` | the bytes Beamtalk uses in total |
+| `System processCount` | the processes on this node |
+| `System processorCount` | the processors Beamtalk can use |
 
 ```beamtalk
 Pid current mailboxSize       // => _
 System processCount > 1       // => true
 ```
 
-### Configuration
+The three `Pid` messages answer `nil` for a process that has ended. For a pid on another node they ask that node, and raise `node_down` or `timeout` if it can't answer.
 
-The trace event ring buffer has a configurable capacity (default 100,000 events). When full, the oldest events are evicted.
+### Context That Travels with Messages
+
+Actor messages carry a trace context from sender to receiver. If you add OpenTelemetry to the project, the spans of nested actor calls are linked as parent and child, with no change to your Beamtalk code. `Tracing setContext: #{#requestId => "r-17"}` adds values of your own, `Tracing context` reads them and `Tracing clearContext` removes them.
+
+See [ADR 0069](ADR/0069-actor-observability-and-tracing.md) for the design of tracing and telemetry.
+
+## Logging
+
+`Logger` says what happens, `Tracing` how long it takes.
+
+- The class-side methods of `Logger` configure the log: `logLevel:`, `logFormat:`, `enableDebug:`, `disableDebug:`, `disableAllDebug`, `debugTargets`, `activeDebugTargets` and `loggerInfo`.
+- The log goes to `workspace.log` in a workspace, and to stderr in a program (`beamtalk run Class selector`, an escript). `beamtalk test` shows the log of the tests that fail. See [Tooling](beamtalk-tooling.md).
+
+## Telemetry Events
+
+`Telemetry` sends events of your application to the BEAM's [`telemetry`](https://hexdocs.pm/telemetry) library, which Phoenix and Ecto use too. Erlang and Elixir handlers, LiveDashboard, StatsD exporters and `opentelemetry_telemetry` see them like any other event.
 
 ```beamtalk
-// Query current buffer capacity
-Tracing maxEvents
-// => 100000
-
-// Set buffer capacity
-Tracing maxEvents: 50000
-// => nil
-```
-
-### Typical Workflow
-
-<!-- btskip: does not run as written: Undefined function: bt@counter>>spawn -->
-```beamtalk
-// 1. Create an actor
-c := Counter spawn
-
-// 2. Turn on the per-class aggregates (off by default; `Tracing enable` implies this)
-Tracing enableStats
-10 timesRepeat: [c increment]
-(Tracing stats at: "class:Counter") at: "methods"
-// => #{"increment" => #{"calls" => 10, ...}, ...}
-
-// 3. Enable trace capture for detailed events
-Tracing enable
-
-// 4. Exercise the actor some more
-5 timesRepeat: [c increment]
-
-// 5. Query detailed traces
-Tracing tracesFor: c selector: #increment
-// => #(#{"selector" => "increment", "duration_us" => 38, ...}, ...)
-
-// 6. Find bottlenecks
-Tracing slowMethods: 5
-// => #(...)
-
-// 7. Clean up
-Tracing disable
-Tracing clear
-```
-
-### Propagated Context (Advanced)
-
-Actor messages automatically carry a propagated context map across boundaries. This is invisible to Beamtalk code — no user action is required. The context enables distributed tracing when OpenTelemetry is added as a project dependency: parent/child span correlation across actor calls works immediately with no Beamtalk changes. See [ADR 0069](ADR/0069-actor-observability-and-tracing.md) for details.
-
-### Relationship to Logging (ADR 0064)
-
-`Tracing` and `Logger` address complementary observability concerns:
-
-| Concern | API | ADR |
-|---------|-----|-----|
-| **What is happening** — log messages, debug output | `Logger info:`, `Logger enableDebug:` | [ADR 0064](ADR/0064-runtime-logging-control-and-observability-api.md) |
-| **How fast is it happening** — timing, call counts, bottlenecks | `Tracing stats`, `Tracing slowMethods:` | [ADR 0069](ADR/0069-actor-observability-and-tracing.md) |
-
-Log output goes to `workspace.log` in a workspace and to stderr in a program (`beamtalk run Class selector`, an escript); `beamtalk test` shows the log of the tests that fail. See [Where log output goes](beamtalk-tooling.md).
-
-Runtime logging configuration lives on class-side `Logger` (BT-3653, [ADR 0129](ADR/0129-class-side-system-facades.md)): `Logger logLevel:`, `Logger logFormat:`, `Logger enableDebug:` / `disableDebug:`, `Logger debugTargets`, `Logger activeDebugTargets`, `Logger disableAllDebug` and `Logger loggerInfo`. These moved from `Beamtalk` with no shim.
-
-## Application Telemetry Events (ADR 0069 amendment)
-
-`Telemetry` lets Beamtalk code emit, and attach to, ordinary events on the BEAM [`telemetry`](https://hexdocs.pm/telemetry) bus, the library Phoenix, Ecto and Thousand Island use. Erlang and Elixir handlers, LiveDashboard, StatsD exporters and `opentelemetry_telemetry` see a Beamtalk event exactly as they would one emitted from Erlang. Like `Tracing`, it is a sealed class-side facade with no instances. `Tracing` observes actor dispatch; `Telemetry` is the event bus for your own application events. See the [ADR 0069 amendment](ADR/0069-actor-observability-and-tracing.md#amendment-2026-10-21-application-events-bt-4025).
-
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
-```beamtalk
-// Emit one event
-Telemetry execute: #(#myapp, #cache, #miss)
-  measurements: #{#count => 1}
-  metadata: #{#key => "user:1"}
+// One event
+Telemetry execute: #(#myapp, #cache, #miss) measurements: #{#count => 1} metadata: #{#key => "user:1"}
 // => nil
 
-// Time a block: emits [myapp, query, start] and [myapp, query, stop]
+// Time a block
 Telemetry span: #(#myapp, #query) metadata: #{#table => #users} do: [3 + 4]
 // => 7
 ```
 
-- **Event names** are a non-empty List of Symbols (`#(#myapp, #cache, #miss)`), passed to `telemetry` as the atom list `[myapp, cache, miss]`. There is no dotted shorthand. Any other value raises a `TypeError` (`#type_error`).
-- **Measurements** are a Dictionary with Symbol keys; **metadata** is any Dictionary. Both are passed through unchanged.
-- **`span:metadata:do:`** answers the block's value. The `start` event carries `#monotonic_time` and `#system_time`; `stop` carries `#monotonic_time` and `#duration` (native time units) and the same metadata. If the block raises, the span emits `exception`, whose metadata adds `#kind`, `#reason` and `#stacktrace`, and re-raises the original error unchanged (in a cast or `handleInfo:` the actor still crashes, ADR 0134). A `^` out of the block is a normal return: the span emits `stop`. All three events share one `#telemetry_span_context` reference. The block is passed to another method, so it cannot assign the method's locals ([ADR 0133](ADR/0133-scope-of-captured-variable-mutation-in-blocks.md)); use its value instead.
+- **The name** of an event is a non-empty List of Symbols; there is no short form with dots. **Measurements** are a Dictionary with Symbol keys, **metadata** any Dictionary. Anything else raises `type_error`.
+- **`span:metadata:do:`** answers the block's value. The block can't assign the variables around it.
 
-### Attaching handlers
+A span sends two events, with your name and one more Symbol at its end. All carry your metadata and the same `#telemetry_span_context`:
+
+| Event | When | Carries |
+|---|---|---|
+| `#start` | before the block | measurements `#monotonic_time`, `#system_time` |
+| `#stop` | after it, also after a `^` out of the block | measurements `#monotonic_time`, `#duration`, in native time units |
+| `#exception` | instead of `#stop`, if the block raises. The error is then raised again unchanged | metadata also `#kind`, `#reason`, `#stacktrace` |
+
+### Attaching Handlers
 
 ```beamtalk
 seen := Ets new: #seen type: #set
@@ -264,262 +166,170 @@ Telemetry detach: #auditMisses
 // => nil
 ```
 
-- `attach:to:do:` answers `Result ok: nil`, or `Result error:` with kind `#handler_exists` when the id is already attached. `attach:toAll:do:` takes a List of event names. Handler ids are Symbols or Strings. `detach:` is idempotent.
-- The handler runs **synchronously in the emitting process**, so keep it short (hand work to an actor if it is slow).
-- If a handler raises, `telemetry` logs the error and **detaches** it; the emitter is not affected.
-- A handler is not re-entered by an emit it causes itself (for example a handler on `#(#beamtalk, #actor, #dispatch, #stop)` that sends to an actor), so it cannot recurse without bound.
-- The runtime's actor-dispatch events (`#(#beamtalk, #actor, #dispatch, #start)`, `#stop`, `#exception`) are **opt-in** ([ADR 0069 amendment, BT-4113](ADR/0069-actor-observability-and-tracing.md#amendment-2026-10-28-dispatch-events-are-opt-in-bt-4113)): every actor send would pay for them otherwise. Attaching a handler to one of them through `Telemetry` turns them on, and detaching the last such handler turns them off again; `Tracing enable` also turns them on. Erlang or Elixir code that attaches with `telemetry:attach/4` must set the app env `{beamtalk_runtime, dispatch_telemetry, true}` or call `beamtalk_telemetry:enable_dispatch_events/0`. The `Tracing` aggregates do not depend on them. The actor start and stop events (`#(#beamtalk, #actor, #lifecycle, #start)` and `#stop`) are opt-in in the same way ([ADR 0069 amendment, BT-4997](ADR/0069-actor-observability-and-tracing.md#amendment-2026-11-17-lifecycle-startstop-events-are-opt-in-bt-4997)): a `Telemetry` handler on one of them turns them on; Erlang or Elixir code sets the app env `{beamtalk_runtime, lifecycle_telemetry, true}` or calls `beamtalk_telemetry:enable_lifecycle_events/0`. `Tracing`, its aggregates and the `ActorSpawned` / `ActorStopped` announcements do not depend on them; the `#kill` event is always emitted.
-- The handler block belongs to the code that created it: after redefining that class, attach the handler again.
-- The runtime's own handler ids (the ones `Tracing` relies on) are reserved: `attach:` and `detach:` refuse them with `#reserved_name`.
-- Exporters (StatsD, Prometheus, OpenTelemetry) are still attached in Erlang. Attaching from Beamtalk is mainly for tests and in-image consumers.
+- The handler runs in the process that sends the event, and that process waits for it. Keep it short, or hand the work to an actor.
+- If a handler raises, the error is logged and the handler is **detached**. The sender isn't affected.
+- A handler isn't called for an event that it causes itself.
+- `attach:to:do:` answers `Result ok: nil`, or a `Result error:` of kind `#handler_exists` if the id is in use. The id is a Symbol or a String. `attach:toAll:do:` takes a List of event names. `detach:` answers `nil` also for an unknown id.
+- The ids of the runtime's own handlers are refused with `#reserved_name`.
+- The block belongs to the code that made it: attach the handler again after you redefine that class.
+- Exporters (StatsD, Prometheus, OpenTelemetry) are attached in Erlang. Handlers in Beamtalk are mainly for tests and for use inside the program.
 
-### Skipping work nobody listens to
-
-`Telemetry hasHandlers: eventPrefix` answers whether any handler (Beamtalk, Erlang or Elixir) is attached to an event whose name starts with `eventPrefix`, like Elixir libraries' `:telemetry.list_handlers/1` check. An emitter can use it to skip a span's timestamps and metadata when nobody listens. `eventPrefix` is a non-empty List of Symbols, as for `span:`.
+`Telemetry hasHandlers:` tells whether anybody listens to events whose names start with the given Symbols, so that you can skip expensive metadata:
 
 ```beamtalk
 Telemetry hasHandlers: #(#myapp, #nobodyListens)
 // => false
 ```
 
-`Telemetry` is `native: beamtalk_telemetry`: each method is a `self delegate` pass-through to the runtime module ([`native:` for stateless Objects](beamtalk-native-erlang.md#native-stateless-objects--native-for-object)), so a wrapped error names `Telemetry` and the selector. An emit costs about 0.2–0.4 µs more than a raw `telemetry:execute/3` (`docs/development/benchmarks.md`).
+### Events of the Runtime
 
-## Announcements — Typed Events (ADR 0093)
+The runtime can send events about actors too. Most are sent only on demand, because every actor pays for them:
 
-Announcements are Beamtalk's **typed publish/subscribe substrate** — a first-class
-Observer pattern. One part of a program (or the runtime itself) says *"X
-happened"* by announcing a typed event; other parts react by subscribing to that
-event's class. It is Pharo's `Announcements` + `SystemAnnouncer`, adapted to the
-BEAM: subscriptions are process-rooted and cleaned up by `monitor`, dispatch runs
-caller-side off concurrent ETS reads (no central bottleneck), and crashing
-handlers are isolated. See [ADR 0093](ADR/0093-announcements-event-substrate.md)
-for the full design.
+| Event | On demand? | Erlang or Elixir code turns it on with |
+|---|---|---|
+| `#(#beamtalk, #actor, #dispatch, #start)`, also `#stop`, `#exception` | yes | `{beamtalk_runtime, dispatch_telemetry, true}` or `beamtalk_telemetry:enable_dispatch_events/0` |
+| `#(#beamtalk, #actor, #lifecycle, #start)`, also `#stop` | yes | `{beamtalk_runtime, lifecycle_telemetry, true}` or `beamtalk_telemetry:enable_lifecycle_events/0` |
+| `#(#beamtalk, #actor, #lifecycle, #kill)` | no, always sent | |
 
-The substrate lives in the **core image** (stdlib + runtime), not an optional
-package, because the *system* publishes through it — so it is always available,
-no dependency to add.
+- A handler attached with `Telemetry` turns the events it needs on, and detaching the last one turns them off. `Tracing enable` turns the dispatch events on as well. Only code that attaches with `telemetry:attach/4` has to do it itself.
+- The stats of `Tracing` and the announcements `ActorSpawned` and `ActorStopped` don't need any of them.
 
-### Events — subclass `Announcement`
+## Announcements
 
-An **announcement** is an immutable, typed payload describing a fact. Subclass
-`Announcement` and add `field:` slots for the event's data. Because
-`Announcement` is a `Value`, you get keyword-constructor ergonomics and `field:`
-accessors for free:
+An `Announcer` tells every subscriber about an event. An event is an object: subclass `Announcement`, a `Value`, and give it fields.
 
 ```beamtalk
 Announcement subclass: PriceChanged
   field: newPrice :: Number = 0
 
-event := PriceChanged newPrice: 42
-event newPrice    // => 42
-event class       // => PriceChanged
+PriceChanged subclass: PriceCut
+  field: reason :: String = ""
+
+Actor subclass: Till
+  state: price = 0
+
+  watch: prices => prices when: PriceChanged send: #priceChanged: to: self
+
+  priceChanged: event => self.price := event newPrice
+
+  price => self.price
 ```
 
-### Announcer — a per-instance dispatcher
-
-`Announcer new` mints a fresh dispatcher handle (an opaque identity handle, like
-`Pid`). Subscribe with `when:do:`, publish with `announce:`:
-
-Run the block below inside one method, one test or one REPL input: a subscription lives only as long as the process that made it (see the Liveness note under *Announcements vs `telemetry`*).
-
-<!-- btskip: example output is illustrative and differs from a live run (e.g. `true` vs `false`) -->
 ```beamtalk
-a := Announcer new
+prices := Announcer new
+till := Till spawn
+(till watch: prices) class
+// => Subscription
 
-// Subscribe: returns a Subscription token. The handler block receives the event.
-sub := a when: PriceChanged do: [:e | Transcript showCr: "now " ++ e newPrice printString]
-sub class       // => Subscription
-sub isActive    // => true
-
-// Publish asynchronously (fire-and-forget). Every matching subscriber runs.
-a announce: (PriceChanged newPrice: 42)    // prints "now 42"
-
-// Stop listening.
-sub unsubscribe
-sub isActive    // => false
+prices announceAndWait: (PriceCut newPrice: 42)
+till price
+// => 42
 ```
 
-### Subscription protocol
+A subscription to a class also gets the events of its subclasses, once each: the till hears of a `PriceCut`. Every `Announcer new` is separate; an event goes only to the subscribers of the announcer that announces it.
 
-| Message | Meaning |
+### Subscribing
+
+| Message to an announcer | Effect |
 |---|---|
-| `when: aClass do: aBlock` | Evaluate `aBlock` with the event on each announcement of `aClass` (or a subclass). |
-| `when: aClass send: sel to: receiver` | Send `sel` to `receiver` with the event as the sole argument. |
-| `when: aClass doOnce: aBlock` | Deliver exactly once, then auto-unsubscribe. Consumed atomically under concurrent announcers. |
-| `announce: anEvent` | Publish asynchronously — returns immediately. Each subscription's handler runs one announcement at a time, in the order one sender announced them; a slow handler delays only its own subscription (ADR 0093, BT-6007). |
-| `announceAndWait: anEvent` | Publish synchronously — block until every handler completes (default 5 s timeout). |
-| `announceAndWait: anEvent timeout: ms` | Synchronous publish with a custom per-handler timeout (Integer milliseconds or a `Duration`). |
-| `unsubscribe: receiver` | Remove every subscription `receiver` holds on this announcer. |
+| `when: aClass do: [:event | ...]` | runs the block for each event |
+| `when: aClass send: #sel: to: receiver` | sends the receiver the message, with the event as its argument |
+| `when: aClass doOnce: [:event | ...]` | runs the block for exactly one event, also if several are announced at once, and ends the subscription |
+| `unsubscribe: receiver` | ends all subscriptions that this process or actor has made on this announcer |
 
-Each `when:…` returns a **distinct** `Subscription` — a process may hold several
-to the same class, and re-subscribing never silently replaces an earlier one.
+Each `when:` answers a new `Subscription`, also for the same class again. `unsubscribe` ends it and `isActive` tells whether it is alive.
 
-### Synchronous vs asynchronous
+**A subscription ends with the process that made it,** also one with `when:send:to:` whose receiver lives on. In the REPL every input runs in a process of its own, so subscribe and announce in one input, or subscribe from an actor as above:
 
-`announce:` is asynchronous: it returns immediately. Each subscription's handler
-runs in that subscription's own delivery process, one announcement at a time and
-in the order one sender announced them, so a slow or crashing handler never
-blocks the publisher or other subscriptions (ADR 0093, BT-6007).
-`announceAndWait:` is synchronous — it waits for every handler,
-with per-handler fault isolation and a timeout, so a wedged handler can never
-hang the caller:
-
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
-a announceAndWait: (PriceChanged newPrice: 99)
-// returns only after all handlers have run (or timed out)
+[
+  sub := prices when: PriceChanged do: [:e | Transcript showCr: "now {e newPrice}"]
+  prices announceAndWait: (PriceChanged newPrice: 43)
+  sub unsubscribe
+  sub isActive
+] value
+// => false
 ```
 
-A subscription made **inside** a block handler belongs to the outer
-subscription, not to the single event: it survives after the handler returns,
-keeps receiving later announcements, and ends when the outer subscription ends
-(`unsubscribe:`, the outer subscriber's death, or a `doOnce` outer's one event).
-A handler that subscribes on every event therefore adds one subscription per
-event for the life of the outer one (ADR 0093, BT-6021).
+### Announcing
 
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
-```beamtalk
-a when: Login do: [:e |
-  a when: Click do: [:c | Transcript show: "click after login"]]
-// each Login adds a Click subscription that lives until the Login
-// subscription ends — subscribe once, or unsubscribe, to avoid piling up
-```
-
-A crashing handler is logged and isolated — other subscribers still run, and the
-announcer is unaffected:
-
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
-```beamtalk
-a when: PriceChanged do: [:e | e boom]   // this handler will crash
-a announce: (PriceChanged newPrice: 1)
-// other subscribers still run; the crash is logged, not propagated
-```
-
-### MRO matching — subscribe to a superclass
-
-Dispatch walks the event's superclass chain at announce time, so subscribing to a
-**superclass** receives every subclass event. Delivery is de-duplicated per
-subscription:
-
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
-```beamtalk
-Announcement subclass: UIEvent
-UIEvent subclass: ButtonClicked
-  field: buttonId :: String = ""
-
-a when: UIEvent do: [:e | Transcript showCr: "ui event"]
-a announce: (ButtonClicked buttonId: "submit")   // matches — "ui event"
-```
-
-### SystemAnnouncer — watch the runtime live
-
-`SystemAnnouncer current` is the singleton bus the **runtime itself** publishes
-onto. System facilities announce well-known discrete events; a tool subscribes
-once and filters by event class instead of wiring bespoke notification channels:
-
-As with any subscription, it lives only as long as the process that made it: at the REPL, subscribe and trigger the event in one input (see the Liveness note under *Announcements vs `telemetry`*).
-
-<!-- btskip: does not run as written: Undefined function: bt@counter>>spawn -->
-```beamtalk
-SystemAnnouncer current when: ActorSpawned do: [:e |
-  Transcript showCr: e actorClass asString
-]
-Counter spawn    // the subscription fires: prints "Counter"
-```
-
-The system event classes (all `Announcement` subclasses):
-
-| Event | Fields | Announced when |
+| Message | The sender | The handlers |
 |---|---|---|
-| `ActorSpawned` | `actorClass`, `pid` | a Beamtalk actor starts |
-| `ActorStopped` | `actorClass`, `pid`, `reason` | an actor stops |
-| `ClassLoaded` | `className` | a class is loaded into the image |
-| `ClassRemoved` | `className` | a class is removed |
+| `announce: event` | goes on at once | each subscription handles its events one at a time, in the order in which one sender announced them |
+| `announceAndWait: event` | waits until all handlers have finished, for up to 5 seconds in total | run side by side, each in a process of its own |
+| `announceAndWait: event timeout: limit` | the same, with a limit in milliseconds or a `Duration` | |
+
+- A slow handler delays neither other subscriptions nor, with `announce:`, the sender. When the limit of `announceAndWait:` is reached, the handlers that still run are killed, a warning is logged, and the sender goes on without an error.
+- A handler that raises is logged. The other handlers still run, and the sender doesn't notice.
+- **Don't subscribe inside a block handler** for an event that comes often. With `announce:`, each event adds one more subscription, which lives until the outer one ends (`unsubscribe`, the end of its subscriber, or the one event of a `doOnce:`). With `announceAndWait:` it ends as soon as the handler returns.
+
+### Events of the System
+
+The runtime announces what happens in it on `SystemAnnouncer current`:
+
+```beamtalk
+started := Ets new: #startedClasses type: #set
+[
+  SystemAnnouncer current when: ActorSpawned do: [:e | started at: #last put: e actorClass]
+  Counter spawn
+  Timer sleep: 100
+  started at: #last
+] value
+// => #Counter
+```
+
+| Event | Fields | When |
+|---|---|---|
+| `ActorSpawned` | `actorClass`, `pid` | an actor starts |
+| `ActorStopped` | `actorClass`, `pid`, `reason` | an actor stops or crashes. An actor ended with `kill` is not announced |
+| `ClassLoaded`, `ClassRemoved` | `className` | a class is loaded or removed |
 | `BindingChanged` | `name`, `value`, `sessionId` | a workspace variable is assigned |
-| `FlushCompleted` | `files` | `Workspace flush` finishes writing source files |
-| `ObjectStateChanged` | `pid`, `actorClass`, `changedSlots` | a *watched* actor commits a state write (opt-in via `beamtalk_object_watch`) |
-| `SupervisionChildAdded` | (see ADR 0092) | a supervised child is added |
-| `SupervisionChildCrashed` | (see ADR 0092) | a supervised child crashes |
-| `SupervisionChildNameHeld` | `supervisor`, `childId`, `childClass`, `name`, `holderNode` | a supervised `scope: #global` child is not started because another node holds its name (ADR 0126, BT-5729) |
-| `NodeUp` | `node` | a visible node connects (ADR 0126 §8; hidden nodes never announce) |
-| `NodeDown` | `node`, `reason` | a visible node's connection is lost (`reason` is OTP's `nodedown_reason`, or `#unknown`) |
+| `FlushCompleted` | `files` | `Workspace flush` has written the source files |
+| `ObjectStateChanged` | `pid`, `actorClass`, `changedSlots` | the state of a *watched* actor changes. Tools ask for it through `beamtalk_object_watch` |
+| `SupervisionChildAdded` | `supervisor`, `childClass`, `childPid` | `startChild` of a `DynamicSupervisor` has started a child |
+| `SupervisionChildCrashed` | `supervisor`, `childClass`, `childPid`, `reason` | `startChild` of a `DynamicSupervisor` failed, so `childPid` is `nil`. For a child that ends later, use `ActorStopped` |
+| `SupervisionChildNameHeld` | `supervisor`, `childId`, `childClass`, `name`, `holderNode` | a supervised `scope: #global` child isn't started, because another node holds its name |
+| `NodeUp` | `node` | a node connects. Hidden nodes are never announced |
+| `NodeDown` | `node`, `reason` | the connection to a node is lost. `reason` is Erlang's `nodedown_reason`, or `#unknown` |
+| `NodeShapeSkew`, `NodeVersionSkew` | see [Cluster events](guide-distribution.md#cluster-events) | a connected node has another version of a class, or of Beamtalk |
 
-`SystemAnnouncer` is **async-only**: `announceAndWait:` raises
-an `Error` of kind `#unsupported_operation`, because the shared system bus can have many subscribers
-and a synchronous gather would be an unbounded process storm under rapid system
-events. Use `announce:` for the system bus, or a per-instance `Announcer` when
-you need synchronous dispatch.
+`SystemAnnouncer` has no synchronous form: `announceAndWait:` raises `unsupported_operation`. You can `announce:` your own events on it.
 
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
+### On Several Nodes
+
+An event reaches only the subscriptions that were made on the node where it is announced, also on `SystemAnnouncer`. To tell an actor on another node, subscribe on the announcing node, with that actor as the receiver of `when:send:to:`.
+
+If the other node is lost, the subscription stays, and each event for it is logged as a failed handler. Events are not kept for later: subscribe again with a new actor when the node is back (`NodeUp`).
+
+### Looking at Subscriptions
+
 ```beamtalk
-[SystemAnnouncer current announceAndWait: anEvent] on: Error do: [:e | e kind]
-// => unsupported_operation
+prices subscriptionCount
+// => 1
+node := (prices subscribersOf: PriceChanged) first
+node announcementClass
+// => PriceChanged
+node handlerKind
+// => #send
+node once
+// => false
+(AnnouncementNavigation of: prices) announcedClasses
+// => #(PriceChanged)
 ```
 
-### Introspection — the third navigation sibling
+- `subscriptions` answers all of an announcer's subscriptions; `subscribersOf: aClass` those to exactly this class, not to its superclasses.
+- Each is a `SubscriptionNode`, a snapshot with `announcementClass`, `announcer`, `subscriber` (a `Pid`), `handlerKind` (`#do`, `#send` or `#doOnce`) and `once`. To end a subscription, use the `Subscription` or the announcer.
+- `AnnouncementNavigation default` asks the whole system with `subscriptions`, `subscribersOf:` and `announcedClasses`; `AnnouncementNavigation of: anAnnouncer` asks one announcer.
 
-The bus is **navigable**, alongside `SystemNavigation` (static classes) and
-`ProcessNavigation` (the live supervision tree). There are two levels.
+### Announcements or Telemetry
 
-**Object-knows-itself** — a live `Announcer` inspects its own subscriptions:
+Measure with `Telemetry`, react with announcements:
 
-<!-- btskip: example output is illustrative and differs from a live run (e.g. `a List of SubscriptionNode sna` vs `#()`) -->
-```beamtalk
-a subscriptions          // => a List of SubscriptionNode snapshots
-a subscribersOf: PriceChanged   // => subscriptions to exactly PriceChanged
-a subscriptionCount      // => total live subscriptions on the bus
-```
-
-**Navigator-discovers-system** — `AnnouncementNavigation` queries the graph:
-
-<!-- btskip: example output is illustrative and differs from a live run (e.g. `distinct event types in use` vs `#(ActorSpawned, ActorStopped, `) -->
-```beamtalk
-AnnouncementNavigation default subscribersOf: ActorSpawned
-AnnouncementNavigation default announcedClasses    // => distinct event types in use
-AnnouncementNavigation of: anAnnouncer             // scope to one announcer
-```
-
-Each query returns a read-only snapshot of immutable `SubscriptionNode` value
-records (`announcementClass`, `announcer`, `subscriber`, `handlerKind`, `once`).
-To *act* on a subscription you cross back to the live `Subscription` token or the
-`Announcer` — the read-vs-mutate rule shared by all three navigators:
-
-<!-- btskip: does not run as written: 'first': List is empty -->
-```beamtalk
-node := (a subscribersOf: PriceChanged) first
-node announcementClass   // => PriceChanged
-node subscriber          // => a Pid
-node handlerKind         // => #do      (one of #do | #send | #doOnce)
-node once                // => false
-```
-
-### Announcements vs `telemetry` (ADR 0069)
-
-Beamtalk has two event buses; reach for the right one. **Measure** with
-`telemetry` (spans, counters, durations — [Actor Observability and
-Tracing](#actor-observability-and-tracing-adr-0069)); **react** with
-Announcements (typed domain events you subscribe to in app logic):
-
-| | `telemetry` (ADR 0069) | Announcements (ADR 0093) |
+| | `Telemetry` | Announcements |
 |---|---|---|
-| Purpose | Measurement — spans, counters | Typed domain events you react to |
-| Event identity | string list `[beamtalk, actor, dispatch]` | `Announcement` subclass (typed, MRO) |
-| Delivery | sync, fire-and-forget | async or sync; isolated; monitored |
-| Liveness | none (module-fun handlers) | `monitor`-based per subscriber |
+| An event is | a List of Symbols with two Dictionaries | an object of a class of yours |
+| A handler runs | in the sender's process | outside the sender's process |
+| If it raises | it is detached | it stays subscribed |
+| It ends | with `detach:` | with `unsubscribe`, or with the process that subscribed |
 
-> **Liveness note.** A subscription is bound to the *subscribing* process and
-> auto-removed when that process dies — no manual cleanup leaks. In the REPL each
-> turn evaluates in a fresh worker process, so a subscription made at one prompt
-> is gone by the next; subscribe, announce, and observe within a single
-> expression (or from a long-lived actor) when you need a subscription to persist.
->
-> **Per-instance isolation.** Each `Announcer new` mints an independent
-> dispatcher — subscriptions on announcer A are never matched by an `announce:`
-> on announcer B, even for the same event class. `SystemAnnouncer` is the
-> canonical multi-subscriber bus for system-wide events. Cross-node delivery to
-> a *connected* node works. The optional
-> [`beamtalk-announcements`](https://github.com/jamesc/beamtalk-announcements)
-> package adds `RecordingAnnouncer` (a test double that records instead of
-> dispatching) and `AnnouncementTelemetry` (re-emits announcements as
-> `telemetry` events). Partition tolerance and replay are planned for that
-> package (BT-4600).
+The package [`beamtalk-announcements`](https://github.com/jamesc/beamtalk-announcements) adds `RecordingAnnouncer`, which records events for a test instead of delivering them, and `AnnouncementTelemetry`, which passes announcements on as telemetry events. See [ADR 0093](ADR/0093-announcements-event-substrate.md) for the design.

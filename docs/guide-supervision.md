@@ -2,612 +2,403 @@
 
 Part of the [language guide](beamtalk-language-features.md): supervisors, restart policy, child specs and the live tree.
 
-## Supervision Trees (ADR 0059)
+A supervisor starts actors, restarts them after a crash, and stops them together.
 
-Beamtalk provides declarative OTP supervision trees via `Supervisor subclass:` and `DynamicSupervisor subclass:`. This is the Beamtalk idiom for "let it crash" fault tolerance — define which actors should be restarted automatically, and how.
+| You want | Use |
+|---|---|
+| a fixed set of actors that belong together | `Supervisor subclass:` with `childSpecs` |
+| a pool of actors of one class, started when needed | `DynamicSupervisor subclass:` with `childClass` |
+| an actor restarted after a crash | `class supervisionPolicy => #permanent`, or `withRestart: #permanent` |
+| the one supervisor of its class, running | `App supervise` |
+| many supervisors of one class | `App spawnWith: args` |
+| to reach a child by name, also after a restart | `withName:`, `startChild:name:` |
+| to see what is running | `Node current processes` |
 
-### Static Supervisor
+**On this page:** [A Supervisor and Its Children](#a-supervisor-and-its-children) · [Restart Policy](#restart-policy) · [Settings for One Child](#settings-for-one-child) · [Settings of the Supervisor](#settings-of-the-supervisor) · [Starting a Supervisor](#starting-a-supervisor) · [What Must Not Wait for What](#what-must-not-wait-for-what) · [Finding and Restarting Children](#finding-and-restarting-children) · [Pools](#pools) · [Supervisors in Supervisors](#supervisors-in-supervisors) · [Errors](#errors) · [Looking at the Live Tree](#looking-at-the-live-tree) · [What It Is in OTP](#what-it-is-in-otp)
 
-Subclass `Supervisor` and override `childSpecs` to return a list of actor classes (or `SupervisionSpec` values for per-child configuration). The supervisor starts all children at startup using OTP `one_for_one` strategy by default.
-
-> **Important:** supervisor configuration (`childSpecs`, `strategy`, `maxRestarts`, `restartWindow`; `childClass`, `maxChildren`, `childShutdown` on `DynamicSupervisor`) is **instance-side** ([ADR 0135](ADR/0135-supervisor-instances-and-start-arguments.md)). The runtime sends each setting to the supervisor being started, from inside its own OTP `init/1`: `self` is that supervisor and `self args` its start args. Reading `self args` and passing `self` as a value are fine; **sending a message to `self`** (`self count`, `self which: X`) fails the start with `#supervisor_start_failed` and a hint, because the supervisor is still starting. See [Instance configuration and start args](#instance-configuration-and-start-args-adr-0135).
+## A Supervisor and Its Children
 
 ```beamtalk
-Supervisor subclass: WebApp
-  childSpecs => #(DatabasePool, HTTPRouter, MetricsCollector)
+Actor subclass: Store
+  class supervisionPolicy => #permanent
+  state: items = #()
+  add: item => self.items := self.items add: item
+  items => self.items
+
+Actor subclass: Mailer
+  class supervisionPolicy => #transient
+  state: port = 25
+  port => self.port
+
+Supervisor subclass: Shop
+  childSpecs => #(Store, Mailer)
 ```
 
-Start the supervisor with `supervise`. It registers under its class name so it can be found from anywhere. `supervise` and `terminate:` both return `Result` values ([ADR 0080](ADR/0080-supervisor-lifecycle-result.md)) — use `unwrap` at boot / in the REPL, or `ifOk:ifError:` / `andThen:` for recoverable flows:
-
-<!-- btskip: supervisor children are placeholders the example does not define -->
 ```beamtalk
-// Boot-style: crash on failure (application boot, test setup, REPL exploration)
-app := (WebApp supervise) unwrap
-// => Supervisor(WebApp, _)
-
-// Idempotent — second call also returns a successful Result wrapping the
-// already-running supervisor, without restarting
-(WebApp supervise) isOk
-// => true
-
-// Recoverable form — branch on the Result explicitly
-(WebApp supervise)
-  ifOk:    [:sup | sup count]
-  ifError: [:e | Logger error: e message]
-
-// Find the running instance by class name (no reference needed — returns the
-// bare supervisor or nil, unchanged from pre-ADR-0080 semantics)
-WebApp current
-// => Supervisor(WebApp, _)
+shop := Shop supervise unwrap
+shop count                          // => 2
+store := (shop which: Store) unwrap
+store add: "tea"
+store items                         // => #("tea")
+Shop current == shop                // => true
+Shop supervise unwrap == shop       // => true
+(shop terminate: Mailer) unwrap     // => nil
+shop count                          // => 1
+shop stop
+Shop current                        // => nil
 ```
 
-Inspect and manage children:
+- `childSpecs` answers a List of actor classes, supervisor classes and [`SupervisionSpec`s](#settings-for-one-child).
+- Children start in the order of the list. The supervisor waits for the `initialize` of each before it starts the next.
+- `supervise` starts the supervisor, or answers the one that runs already. `current` finds it, or answers `nil`.
+- `supervise` answers a `Result`. Use `unwrap` where a failure should crash, as at the start of an application, in tests and in the REPL. Otherwise use `ifOk:ifError:` or `andThen:`.
+- `stop` ends the supervisor and all its children.
 
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
-```beamtalk
-app count                                 // => 3  (number of running children)
-app children                              // => the 3 running child objects, in declaration order
-(app which: DatabasePool) unwrap           // => Actor(DatabasePool, _)  (running child instance)
-(app terminate: HTTPRouter) unwrap        // gracefully stop a single child; Result(Nil, Error)
-app stop                                  // stop the supervisor and all children (unchanged — Nil)
+## Restart Policy
 
-// After stop:
-WebApp current                            // => nil
-```
+**An actor isn't restarted by default.** The class says when it should be:
 
-`terminate:` is **idempotent** — terminating a child that is already gone returns `Result ok: nil`, not an error (see [idempotent-startup convention](#idempotent-startup-convention) below).
+| `class supervisionPolicy` | Restarted |
+|---|---|
+| `#temporary` (default for actors) | never |
+| `#transient` | after a crash, not after a [clean stop](guide-actors.md#stopping-an-actor) |
+| `#permanent` (default for supervisors) | always |
 
-`which:` and `terminate:` find a child by its class, including one declared `withId:`. When several children share the class, both return `Result error:` with kind `#ambiguous_child` (and `terminate:` terminates nothing); use the by-id API below then.
+Subclasses inherit the policy, and also an overridden `class supervisionSpec`. If a class that stands alone in `childSpecs` declares no policy, the compiler warns: write `#temporary` if that is what you want.
 
-**By id (BT-3966).** Every child spec has an OTP id: the class name by default, or the `withId:` value (a Symbol or an Integer). These methods work on any supervisor instance — the `supervise` singleton, a `spawn`/`spawnWith:` instance, or a nested supervisor reached through `childWithId:` or `children`:
+A restarted actor begins again with the arguments that it was first started with. Its state is lost, and it is a new process. An older reference from `which:` doesn't reach it: ask `which:` again, or use a [name](guide-actors.md#named-actors).
 
-<!-- btskip: supervisor children are placeholders the example does not define -->
-```beamtalk
-Supervisor subclass: ServerSupervisor
-  strategy => #restForOne
-  childSpecs => #(
-    (Listener supervisionSpec withId: #listener withRestart: #permanent),
-    (AcceptorPoolSupervisor supervisionSpec withId: #acceptorPool withRestart: #permanent))
+`strategy` says which children are restarted together:
 
-server := ServerSupervisor spawn
-server whichChildren collect: [:c | c id]       // => #(#listener, #acceptorPool)
-listener := (server childWithId: #listener) unwrap
-(server terminateChild: #acceptorPool) unwrap   // suspend
-(server restartChild: #acceptorPool) unwrap     // resume => the new AcceptorPoolSupervisor
-(server terminateChild: #acceptorPool) unwrap
-(server deleteChild: #acceptorPool) unwrap      // drop the spec for good
-```
+| `strategy` | When one child has to be restarted |
+|---|---|
+| `#oneForOne` (default) | only that one |
+| `#oneForAll` | all children |
+| `#restForOne` | that one, and those after it in `childSpecs` |
 
-| Method | Returns | Errors |
-|--------|---------|--------|
-| `children` | `List(Object)`: the running children, in declaration order | raises `#stale_handle` |
-| `whichChildren` | `List(SupervisorChild)`: one per spec, in declaration order, incl. restarting/stopped | raises `#stale_handle` |
-| `childWithId: id` | `Result`: the running child, or `ok: nil` if the spec's child is restarting/stopped | `#child_not_found`, `#type_error`, `#stale_handle` |
-| `terminateChild: id` | `Result ok: nil`; idempotent for an unknown or already-gone id | `#terminate_failed`, `#type_error`, `#stale_handle` |
-| `restartChild: id` | `Result`: the newly started child | `#child_not_found`, `#child_running`, `#child_start_failed`, `#type_error`, `#stale_handle` |
-| `deleteChild: id` | `Result ok: nil` | `#child_not_found`, `#child_running`, `#type_error`, `#stale_handle` |
-
-A `SupervisorChild` is a value with `id`, `child` (nil unless running), `status` (`#running`, `#restarting` or `#stopped`), `type` (`#worker` or `#supervisor`) and `childClass` (nil for a non-Beamtalk module), plus `isRunning` and `isSupervisor`.
-
-> **`restartChild:` needs a `#permanent` or `#transient` child.** The default restart policy is `#temporary`, and OTP removes a temporary child's spec as soon as it terminates, so `restartChild:` on it returns `#child_not_found` (and `terminateChild:` on it again returns `ok: nil`). Declare `withRestart: #permanent` on children you suspend and resume.
-
-**Breaking (BT-3966):** `Supervisor>>children` used to return the child ids as Symbols. It now returns the running child objects, the same as `DynamicSupervisor>>children`; use `whichChildren collect: [:c | c id]` for the ids.
-
-`DynamicSupervisor` has `children -> List(C)`: its live children (restarting ones left out, order unspecified). It copies the whole child list out of the supervisor in one message, O(n) in the number of children, so use it for bulk operations (drain, broadcast) and `startChild:name:` + `ChildClass named:` to find one child. `simple_one_for_one` children have no ids, so `DynamicSupervisor` has no `whichChildren`/`childWithId:`/`restartChild:`/`deleteChild:`; its `terminateChild:` takes the child object.
-
-### Configuration Defaults
-
-Override these instance methods in your subclass to customise restart behaviour:
-
-| Method | Default | Description |
-|--------|---------|-------------|
-| `childSpecs` | (required) | The children of a static `Supervisor` |
-| `strategy` | `#oneForOne` | OTP restart strategy (`#oneForOne`, `#oneForAll`, `#restForOne`) |
-| `maxRestarts` | `10` | Max restarts before supervisor gives up |
-| `restartWindow` | `60` | Time window (seconds) for `maxRestarts` |
-| `childClass` | (required) | The child class of a `DynamicSupervisor` |
-| `maxChildren` | `#infinity` | `DynamicSupervisor` child limit |
-| `childShutdown` | `nil` | `DynamicSupervisor` child shutdown timeout |
-| `initialize` | no-op | Hook run once after a top-level start, in the caller |
-| `args` | — | The start args (`nil` for `supervise`); not overridden |
+After more than `maxRestarts` (10) restarts in `restartWindow` (60) seconds, the supervisor gives up and ends with its children.
 
 ```beamtalk
 Supervisor subclass: CriticalApp
-  childSpecs => #(Database, Cache)
-  strategy => #oneForAll       // restart all if any child crashes
-  maxRestarts => 3             // give up after 3 crashes in 60 seconds
+  childSpecs => #(Store, Mailer)
+  strategy => #oneForAll
+  maxRestarts => 3
 ```
 
-<a id="instance-configuration-and-start-args-adr-0135"></a>
+## Settings for One Child
 
-### Instance configuration and start args (ADR 0135)
+`X supervisionSpec` answers a `SupervisionSpec`, and each message below answers a changed copy:
 
-Configuration is a property of a running supervisor, so it lives on the instance side and is read **from the supervisor being started**, inside its OTP `init/1`. `self` is that supervisor's handle and `self args` its start args, so the same class can be configured differently per instance. `supervise` starts with `nil` args; a supervisor started as a `DynamicSupervisor` child with `startChild: args` gets `args`. OTP restarts replay the same args, so a restarted supervisor recomputes the same configuration. `sup args` also works from outside (it raises `#stale_handle` for a stopped supervisor).
-
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
-DynamicSupervisor(Handler) subclass: ConnectionSupervisor
-  childClass => self args at: #handler
-  maxChildren => self args at: #numConnections
-  childShutdown => self args at: #shutdownTimeout
-
-DynamicSupervisor(ConnectionSupervisor) subclass: ServerPools
-  childClass => ConnectionSupervisor
-
-pools := ServerPools supervise unwrap
-small := (pools startChild: #{#handler => Echo, #numConnections => 10, #shutdownTimeout => 5000}) unwrap
-small maxChildren        // => 10
-(small args at: #handler) // => Echo
+Supervisor subclass: Shop2
+  childSpecs => #(
+    Store supervisionSpec withName: #store withRestart: #permanent,
+    (Mailer supervisionSpec withId: #mailer withArgs: #{#port => 2525}) withShutdown: 30000
+  )
 ```
 
-Rules for configuration methods:
+```beamtalk
+shop2 := Shop2 spawn
+(Store named: #store) unwrap items                  // => #()
+(shop2 childWithId: #mailer) unwrap port            // => 2525
+```
 
-- **Do not send messages to `self`.** They run inside the supervisor's own `init/1`; a message to the supervisor is a call to itself, which OTP rejects (`calling_self`). The start fails with `#supervisor_start_failed` and the hint "configuration methods run inside the supervisor's init; use `self args` and return specs, do not send messages to `self`". Passing `self` *as a value* (for example in a child's args, so the child can reach its parent) is the intended use.
-- **Never synchronously call a supervisor from code it is waiting on**: its configuration methods, those of its nested supervisor children, or the `initialize` of any actor child. The supervisor is blocked in that child's start function during the initial start, every OTP restart and every `startChild:`, so a call to it or an ancestor hangs (from a child's `initialize`, until the 5 s start timeout, which fails the start). The compiler cannot check this.
-- **Each setting is a separate send**, so expensive work (reading files, say) belongs in `childSpecs` only.
-- **Arg lifetime:** args are replayed on every restart, so any pid or handle in them must outlive the child (an ancestor's handle does; a caller's pid or a socket does not).
-- A configuration method that raises, or returns an invalid value (`maxChildren`, `childShutdown`), fails the start once with `#supervisor_start_failed` (or fails the parent's start for a nested supervisor), carrying the error's hint.
-
-The post-start hook is the instance-side `initialize` (it was `class initialize: sup`). It runs once per top-level start, in the caller's process after the supervisor has started, so `self` is the supervisor and messages to it work. If it raises, the supervisor is stopped and the start fails: `spawn` and `spawnWith:` re-raise the error, while `supervise`, `spawnAs:` and `spawnWith:as:` answer `Result error:` with kind `#supervisor_start_failed` (as `Actor spawnAs:` does). Concurrent `supervise` calls on one class are served in arrival order; one that waits too long behind a start that does not finish also answers `#supervisor_start_failed`. Only `class supervisionPolicy` stays class-side. The old class-side forms (`class children`, `class strategy`, …, `class initialize:`) are compile errors with a fix-it: drop `class`, rename `class children` to `childSpecs`, and use `self` for `sup` in `initialize`.
-
-**For Erlang/Elixir developers.** Every OTP concept has a direct counterpart (rows marked † arrive with BT-3966):
-
-| OTP / Elixir | Beamtalk |
+| Message | Sets |
 |---|---|
-| `supervisor:start_link(Mod, Args)` | `MySup spawnWith: args` (`spawn` passes `nil`) |
-| `supervisor:start_link({local, N}, Mod, Args)` | `MySup spawnWith: args as: #n` |
-| `whereis(N)` | `MySup named: #n` |
-| `Mod:init(Args)` | the configuration methods, reading `self args` |
-| `{ok, {#{strategy, intensity, period}, Children}}` | `strategy`, `maxRestarts`, `restartWindow`, `childSpecs` |
-| `self()` inside `init/1` | `self` inside those methods |
-| child spec map; Elixir `{Mod, Arg}` | `Mod supervisionSpec withId: … withArgs: …` |
-| `simple_one_for_one` + template | `DynamicSupervisor` + `childClass` |
-| Elixir `max_children`; child `shutdown` | `maxChildren`; `childShutdown`, `withShutdown:` |
-| `which_children`, `terminate_child`, `restart_child`, `delete_child` | `whichChildren`, `terminateChild:`, `restartChild:`, `deleteChild:` † |
-| "never call yourself from `init`" | the same rule; OTP's `calling_self` becomes `#supervisor_start_failed` with a hint |
+| `withRestart:` | the restart policy |
+| `withArgs:` | the start arguments, as for `spawnWith:` |
+| `withId:` | the id, a Symbol or an Integer. By default the name of the class. Needed for two children of one class |
+| `withName:` | the [name](guide-actors.md#named-actors) under which the child is registered, again after each restart |
+| `withShutdown:` | how long the child has to end when the supervisor stops it |
+| `withClassMethod:` | a class method that starts the child; `withArgs:` is then the List of its arguments. Not together with a name |
 
-Three deliberate differences:
+These can be written as one message: `withId:withRestart:`, `withId:withArgs:`, `withId:withRestart:withArgs:`, `withName:withRestart:`, `withName:withArgs:`, `withName:withRestart:withArgs:`. For `withName:scope: #global` see [Cluster-Unique Names](guide-distribution.md#cluster-unique-names).
 
-1. `init/1` is split into one method per setting, so a subclass overrides `strategy` alone and inherits the rest. Each method is a separate send, so expensive work belongs in `childSpecs` only, not repeated in several settings.
-2. `supervise` (idempotent "ensure it is running") has no OTP counterpart; it serves REPL re-evaluation and the `[application]` boot path.
-3. `initialize` runs after start in the caller, where an Erlang programmer would put code after `start_link` returns.
+**`withShutdown:`** takes milliseconds (at most 4294967295), `#infinity`, or `#brutalKill`, which kills the child at once without its `terminate:`. The default is 5000 for actors and `#infinity` for supervisors.
 
-<a id="instances-and-arguments-adr-0135"></a>
+- Only an actor with a `terminate:` uses the time. Any other ends as soon as it is told to.
+- A child that takes longer is killed. `onExit:` observers get the reason `#killed`.
+- `stop` waits for the children, so a long time can block the caller of `stop` that long.
+- Any other value makes the start fail.
 
-### Instances and arguments (ADR 0135)
+## Settings of the Supervisor
 
-**`supervise` ensures, `spawn` creates.** `supervise` makes sure the one class-named instance is running (registered under the class's module, found by `current`, idempotent). The spawn family makes a new instance per call, so one class can run any number of trees — one per server, per tenant, per test:
+Override these instance methods:
 
-| Message (class side) | Registration | Returns |
+| Method | Default | |
+|--------|---------|---|
+| `childSpecs` | required | the children of a `Supervisor` |
+| `strategy` | `#oneForOne` | [which children restart together](#restart-policy); `Supervisor` only |
+| `maxRestarts` | `10` | restarts before the supervisor gives up |
+| `restartWindow` | `60` | the seconds in which they are counted |
+| `childClass` | required | the class of a `DynamicSupervisor`'s children |
+| `maxChildren` | `#infinity` | the most children of a `DynamicSupervisor` |
+| `childShutdown` | `nil` | [how long](#pools) a `DynamicSupervisor`'s children have to end |
+| `initialize` | does nothing | runs once after the start |
+
+The arguments of `spawnWith:` are in `self args`, so one class can be set up in different ways. `supervise` and `spawn` give `nil`.
+
+```beamtalk
+Supervisor subclass: MailRoom
+  childSpecs => ((1 to: (self args at: #mailers)) collect: [:i |
+    Mailer supervisionSpec withId: i withArgs: #{#port => 2500 + i}]) asList
+```
+
+```beamtalk
+room := MailRoom spawnWith: #{#mailers => 3}
+room whichChildren collect: [:each | each id]    // => #(1, 2, 3)
+(room childWithId: 2) unwrap port                // => 2502
+room args at: #mailers                           // => 3
+```
+
+- **Don't send messages to `self` in a setting,** except `self args`. The supervisor is still starting, and the start fails with `supervisor_start_failed`. You may pass `self` on as a value, for example as the parent in a child's arguments.
+- **Each setting is asked for separately,** so do expensive work, such as reading a file, in `childSpecs` only.
+- **The arguments are used again** at every restart. A pid or handle in them must live longer than the child: a parent does, the caller's pid or a socket doesn't.
+- **A setting that raises or answers an invalid value** makes the start fail with `supervisor_start_failed`.
+- Integer ids suit generated children, since they make no new Symbols.
+- A setting may send messages to a class, its own class too: `maxRestarts => App limit`.
+- These methods are on the instance side. Only `class supervisionPolicy` and `class supervisionSpec` are on the class side; `class strategy` and the like are a compile error.
+
+**`initialize`** runs in the process of the caller when the supervisor and its children are running, so here messages to `self` work. It runs once for each supervisor that you start with one of these messages. It does not run for the supervisor that `beamtalk.toml` names under `[application]`, for one inside another supervisor, or after a restart. If it raises, the supervisor is stopped and the start fails: `spawn` and `spawnWith:` raise the same error, the others answer `supervisor_start_failed`.
+
+## Starting a Supervisor
+
+| Message | Registered under | Answers |
 |---|---|---|
-| `supervise` | the class name, idempotent | `Result(Self, Error)` |
-| `spawn` / `spawnWith: args` | none (anonymous) | `Self`; raises `#supervisor_start_failed` |
-| `spawnAs: name` / `spawnWith: args as: name` | `name` | `Result(Self, Error)`; a taken name is `#name_registered` |
-| `named: name` | lookup + class check | `Result(Self, Error)`: `#name_not_registered`, `#wrong_class`, `#type_error` |
-| `current` | lookup by class name | `Self` or `nil` (the `supervise` instance only) |
+| `App supervise` | the name of the class | `Result(App, Error)`; the running one, if there is one |
+| `App spawn`, `App spawnWith: args` | nothing | a new `App`; raises `supervisor_start_failed` |
+| `App spawnAs: name`, `App spawnWith: args as: name` | `name` | `Result(App, Error)` |
+| `App named: name` | | `Result(App, Error)`: the one with that name |
+| `App current` | | the one from `supervise`, or `nil` |
 
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
-```beamtalk
-a := AcceptorSupervisor spawnWith: cfg1
-b := AcceptorSupervisor spawnWith: cfg2
-a == b                                    // => false
-AcceptorSupervisor current                // => nil   (spawned instances are not "current")
-(a args at: #port)                        // => cfg1's port
-a stop                                    // b keeps running
+- **The supervisor isn't linked to its caller.** If it gives up, it ends alone. To tie it to something, put it in another supervisor, or `stop` it.
+- `current` doesn't find supervisors that were started with `spawn`. `Node current supervisors` and `Node current processes` list them while they run.
+- Several processes that send `supervise` at once are served in turn. One that waits too long gets `supervisor_start_failed`.
+- Take names from a fixed set, never from data that comes in: a Symbol is never freed.
 
-http := (ServerSupervisor spawnWith: cfg as: #http_server) unwrap
-(ServerSupervisor named: #http_server) unwrap == http   // => true
-```
+## What Must Not Wait for What
 
-Names are atoms: take them from a bounded, statically known set ([ADR 0079](ADR/0079-named-actor-registration.md)), never from runtime data.
+**A child's `initialize` runs while the supervisor waits.** That is so at the first start, at every restart and at every `startChild:`.
 
-- **Starts run in the caller and are unlinked.** All of these start the tree in the calling process and then unlink it, like `Actor spawn`: a supervisor that exhausts its restart intensity dies alone, without taking its caller down. Configuration may therefore send to its own class while the tree starts, also when one of that class's own class methods makes the start (`class make => self spawnWith: …`). To tie a supervisor's lifetime to something, nest it (below) or `stop` it.
-- **`initialize` runs once per top-level start** (each `supervise` that started the instance, each spawn), in the caller; never for a nested instance or an OTP restart.
-- **Discoverable.** `Node current supervisors` and `Node current processes` list an anonymous top-level instance while it runs and drop it after `stop`.
+- **If it raises,** the start fails, and the error is the child's: see [Errors](#errors). At a restart, the failure counts as one of the `maxRestarts`.
+- **If it takes over 5 s,** the start fails too.
+- **It must not call its supervisor,** or whoever is starting the supervisor or the child. They are waiting, so the call hangs until the 5 s are over.
+- **The settings of a supervisor inside another** must not call the outer one: that call hangs. The compiler can't find these mistakes.
 
-**Nesting with `supervisionSpec`.** A supervisor class answers `supervisionSpec` like an actor class: type `#supervisor`, shutdown `#infinity`, restart from `class supervisionPolicy` (default `#permanent`). `withId:`, `withArgs:` (the child's `self args`), `withRestart:`, `withShutdown:` and `withName:` (registers the child under a bounded name) apply; `withClassMethod:` and `scope: #global` fail the parent's start with a `#type_error`. Child ids may be Symbols or **Integers**, which suit generated pools and mint no atoms:
-
-<!-- btskip: supervisor children are placeholders the example does not define -->
-```beamtalk
-Supervisor subclass: AcceptorPoolSupervisor
-  childSpecs =>
-    ((1 to: (self args at: #numAcceptors)) collect: [:i |
-      AcceptorSupervisor supervisionSpec withId: i withArgs: #{#id => i, #parent => self}]) asList
-
-pool := AcceptorPoolSupervisor spawnWith: #{#numAcceptors => 3}
-pool count       // => 3
-(pool whichChildren collect: [:c | c id])    // => #(1, 2, 3)
-```
-
-A bare supervisor class in `childSpecs` means `X supervisionSpec`, so it is an **anonymous** child: two parents that nest the same bare class run side by side, and `InnerSup current` does not find a nested instance (use `parent which: InnerSup`). A `DynamicSupervisor` whose child class is a supervisor starts a new anonymous child per `startChild` / `startChild: args`, and `startChild: args name: n` registers it.
-
-**The parent handle and the hang rule.** Passing `self` in a child's args (`#parent => self` above) is how a child reaches its parent; replaying it on restart is safe because a child never outlives its parent. **Never synchronously call a supervisor from code it is waiting on**: its configuration methods and those of its nested supervisor children (a call to an ancestor there hangs; a call to `self` fails fast), and the `initialize` of any actor child (a call back stalls 5 s, then fails the start with a hint naming this rule). The same goes for a call from that `initialize` to whoever is starting the supervisor or calling `startChild:` (an owner actor that passed `#owner => self`), which is blocked in that start too. This holds during the initial start, every OTP restart and every `DynamicSupervisor startChild:`. A continuation the child requests in `initialize` (`self continueWith:`) runs after its start has returned, so that is the place for a child's first call to its parent.
-
-**A child's `initialize` completes before its start returns.** Every supervised actor child starts like `spawnWith:`: the supervisor waits for the child's `initialize` before starting the next child (children start in order, as in OTP) and before its own start returns. An `initialize` that raises fails the start: `spawn` raises, and `supervise`/`spawnAs:` answer `Result error:`, with kind `#supervisor_start_failed` and the child's error in the hint (for `startChild`, `#child_start_failed`), instead of the child crash-looping after the start reported success. This is OTP's `init/1` returning `{stop, Reason}`. On an OTP restart a failing `initialize` fails that restart, which counts against `maxRestarts`. A slow `initialize` delays the whole tree's start, and one that takes over 5 s fails it, so put slow or parent-dependent setup in a `continueWith:` step:
+Put slow setup, and the first call to a parent, in a [`continueWith:` step](guide-servers-and-timers.md#a-step-before-the-next-message). It runs when the start is done:
 
 ```beamtalk
 Actor subclass: Listener
-  state: port = 0
   state: parent = nil
+  state: siblings = 0
 
-  initialize =>
-    self bind: self.port          // a raise here fails the supervisor's start
-    self continueWith: #register  // runs after the start has returned
+  initialize => self continueWith: #register
+  register => self.siblings := self.parent count   // the parent no longer waits
+  siblings => self.siblings
 
-  register => self.parent count   // safe: the parent is no longer waiting
+Supervisor subclass: Doorway
+  childSpecs => #(Listener supervisionSpec withArgs: #{#parent => self})
 ```
 
-### Actor Supervision Policy
-
-Each actor class declares its OTP restart policy via `class supervisionPolicy`:
-
 ```beamtalk
-Actor subclass: DatabasePool
-  class supervisionPolicy => #permanent   // always restart on crash
-
-Actor subclass: RequestHandler
-  class supervisionPolicy => #transient   // restart only on abnormal exit
-
-Actor subclass: BackgroundJob
-  class supervisionPolicy => #temporary   // never restart (default)
+doorway := Doorway spawn
+(doorway which: Listener) unwrap siblings    // => 1
 ```
 
-A subclass inherits the policy: a subclass of `DatabasePool` is restarted too, unless it declares its own. An overridden `class supervisionSpec` is inherited in the same way.
+## Finding and Restarting Children
 
-### SupervisionSpec — Per-Child Overrides
-
-Use `SupervisionSpec` when you need to override a child's restart policy, provide startup arguments, or set a custom shutdown timeout:
+Every child of a `Supervisor` has an id. These messages work on any running `Supervisor`:
 
 ```beamtalk
-Supervisor subclass: WebApp
-  childSpecs =>
-    #(DatabasePool,
-      (HTTPRouter supervisionSpec withRestart: #transient),
-      (MetricsCollector supervisionSpec withId: #metrics withArgs: #{#port => 9090}))
+Supervisor subclass: Gate
+  strategy => #restForOne
+  childSpecs => #(
+    Store supervisionSpec withId: #log withRestart: #permanent,
+    Mailer supervisionSpec withId: #mail withRestart: #permanent
+  )
 ```
 
-Use `withShutdown:` to set how long a child gets to stop when its supervisor shuts it down — for children that need time to drain connections or flush state. The value is a `ShutdownTimeout`: an Integer (milliseconds, at most 4294967295), `#infinity` (wait as long as it takes) or `#brutalKill` (kill at once; `terminate:` does not run). The default is 5000ms for workers and `#infinity` for nested supervisors. On shutdown the supervisor sends the child `exit(Pid, shutdown)`; a child that has not exited within the timeout is killed, and `onExit:` observers see the reason `#killed`. Only an actor that overrides `terminate:` traps exits, so only such an actor uses the time — any other actor exits as soon as it is told to. `stop` waits for the shutdown to finish, so a long timeout (or `#infinity`) can block the caller of `stop` that long. Any other value makes `supervise` return `Result error:` with kind `#supervisor_start_failed`.
-
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
-HttpServer supervisionSpec withShutdown: 30000        // 30s graceful shutdown
-SessionCache supervisionSpec withShutdown: #brutalKill // no cleanup needed
+gate := Gate spawn
+gate whichChildren collect: [:each | each id]    // => #(#log, #mail)
+(gate terminateChild: #mail) unwrap              // => nil
+(gate childWithId: #mail) unwrap                 // => nil
+(gate restartChild: #mail) unwrap port           // => 25
+(gate deleteChild: #mail) error kind             // => #child_running
 ```
 
-Use `withName:` (and the `withName:withRestart:` / `withName:withArgs:` / `withName:withRestart:withArgs:` combinators) to have the supervisor register the child atomically under a Symbol name on each restart. Named specs emit a `#spawnAs:` / `#spawnWith:as:` startFn so re-registration happens in the same OTP call that starts the process — held `Actor named:` references survive restarts (see [ADR 0079](ADR/0079-named-actor-registration.md) and the Actor Named Registration section below). `name` and `classMethod` cannot be combined on the same spec.
+| Message | Answers | Error kinds |
+|--------|---------|--------|
+| `count` | the number of running children | |
+| `children` | a List of the running children, in the order of `childSpecs` | |
+| `whichChildren` | a List of `SupervisorChild`, one for each spec, running or not | |
+| `which: aClass` | `Result`: the child of that class, or `nil` | `ambiguous_child` if several children have the class |
+| `terminate: aClass` | `Result ok: nil`: stops it | `ambiguous_child` (and stops none), `terminate_failed` |
+| `childWithId: id` | `Result`: the child, or `nil` while it isn't running | `child_not_found`, `type_error` |
+| `terminateChild: id` | `Result ok: nil`: stops it | `terminate_failed`, `type_error` |
+| `restartChild: id` | `Result`: the new child | `child_not_found`, `child_running`, `child_start_failed`, `type_error`; `name_registered` if its [global name](guide-distribution.md#cluster-unique-names) is held on another node |
+| `deleteChild: id` | `Result ok: nil`: forgets the spec of a stopped child | `child_not_found`, `child_running`, `type_error` |
+
+- **To stop what is gone already is no error:** `terminate:` and `terminateChild:` answer `Result ok: nil` also for a child that isn't there. In the same way `supervise` answers the supervisor that is running.
+- **`restartChild:` needs a `#permanent` or `#transient` child.** The spec of a `#temporary` child, the default, is gone as soon as the child ends, so it answers `child_not_found`.
+- A `SupervisorChild` has `id`, `child` (`nil` unless running), `status` (`#running`, `#restarting`, `#stopped`), `type` (`#worker`, `#supervisor`), `childClass` (`nil` if it is no Beamtalk class), `isRunning` and `isSupervisor`.
+
+On every supervisor, pools too:
+
+- `stop` answers `nil`, and raises `stale_handle` if the supervisor isn't running. `stopWithin: ms` waits at most that long and answers a `Result`, with `timeout` if the supervisor is still busy stopping.
+- `isAlive` answers a Boolean. You can't override `stop` or `isAlive`.
+- `args` answers the start arguments.
+
+## Pools
+
+A `DynamicSupervisor` starts children of one class when you ask for them:
 
 ```beamtalk
-Supervisor subclass: WebApp
-  childSpecs =>
-    #((Counter supervisionSpec withName: #counter withRestart: #permanent))
-```
-
-### Dynamic Supervisor
-
-Subclass `DynamicSupervisor` to manage pools of actors started at runtime. Override `childClass` to declare which actor class the pool manages.
-
-```beamtalk
-DynamicSupervisor(Worker) subclass: WorkerPool
-  childClass => Worker
-```
-
-<!-- btskip: supervisor children are placeholders the example does not define -->
-```beamtalk
-pool := (WorkerPool supervise) unwrap
-// => DynamicSupervisor(WorkerPool, _)
-
-// Start children dynamically — startChild returns Result(C, Error) where C is
-// the DynamicSupervisor's child class parameter (Worker here)
-w1 := pool startChild unwrap        // => Actor(Worker, _)
-w2 := pool startChild unwrap        // => Actor(Worker, _)
-pool count                          // => 2
-
-// Start a child with custom init args — args is passed to the child's init/1
-// the same way ActorClass spawnWith: args would
-w3 := (pool startChild: #{#label => "y"}) unwrap   // => Actor(Worker, _)
-
-// Recoverable variant — useful when a failing init should not abort the caller
-pool startChild
-  ifOk:    [:w | w process: 21]
-  ifError: [:e | Logger warning: e message]
-pool count                          // => 4
-
-// Terminate a specific child — idempotent (Ok(nil) even if already gone)
-(pool terminateChild: w1) unwrap    // => nil
-pool count                          // => 3
-
-// Stop the whole pool (unchanged — Nil, let-it-crash teardown)
-pool stop
-WorkerPool current                  // => nil
-```
-
-**Capping the pool with `maxChildren`.** Override `maxChildren` (default `#infinity`) to bound the number of live children — the Beamtalk equivalent of Elixir `DynamicSupervisor`'s `max_children`. Once the pool holds that many children (`count`, plus any child whose automatic restart is pending), `startChild`, `startChild:` and `startChild:name:` return `Result error:` with kind `#max_children` (the error's details carry the limit) instead of starting a child; terminating a child frees a slot. Automatic restarts of existing children are never refused. The value must be a non-negative Integer or `#infinity` — anything else makes `supervise` return `Result error:` with kind `#supervisor_start_failed` (or, for a pool nested under a static `Supervisor`, fails the parent's start) — and is read from the instance each time the supervisor (re)starts, so it may depend on `self args`.
-
-<!-- btskip: supervisor children are placeholders the example does not define -->
-```beamtalk
-DynamicSupervisor(Worker) subclass: ConnectionPool
-  childClass => Worker
+DynamicSupervisor(Mailer) subclass: MailerPool
+  childClass => Mailer
   maxChildren -> Integer => 2
-
-pool := (ConnectionPool supervise) unwrap
-w := pool startChild unwrap        // => Actor(Worker, _)
-pool startChild unwrap             // => Actor(Worker, _)
-pool startChild error kind         // => #max_children
-(pool terminateChild: w) unwrap    // => nil
-pool startChild isOk               // => true
 ```
-
-The limit is checked by the calling process just before the start, so it is exact when a single process starts children (e.g. one acceptor per pool) — concurrent starters racing past the check can briefly overshoot it by up to the number of racers.
-
-**Graceful child shutdown with `childShutdown`.** Override `childShutdown` to set how long each child gets to stop when the pool is stopped (by `stop`, or by a parent supervisor) — a pool-wide analogue of the `shutdown:` option Elixir `DynamicSupervisor` takes per child. It takes the same `ShutdownTimeout` values as `SupervisionSpec withShutdown:` (an Integer in milliseconds, `#infinity` or `#brutalKill`). The default, `nil`, keeps the child class's own `supervisionSpec` value: 5000ms (the OTP default) for an actor, or `#infinity` for a supervisor. A child that overrides `terminate:` gets the full time to finish; one that overruns is killed (`onExit:` reason `#killed`). All children are told to stop at once and share one deadline. Keep `#infinity` for a supervisor child class: a finite value can kill it while it is still stopping its own children (the runtime logs a warning). The value applies to every child of the pool — OTP's `simple_one_for_one` keeps a single child spec for all dynamic children, so there is no per-`startChild:` override; the value is per pool instance, so compute it from `self args` (or use a separate pool class) for children that need a different timeout. An invalid value makes `supervise` return `Result error:` with kind `#supervisor_start_failed`.
 
 ```beamtalk
-DynamicSupervisor(Connection) subclass: ConnectionPool
-  childClass => Connection
-  childShutdown -> Integer => 15000   // let in-flight requests finish
+pool := MailerPool supervise unwrap
+first := pool startChild unwrap
+(pool startChild: #{#port => 2525}) unwrap port    // => 2525
+pool startChild error kind                         // => #max_children
+(pool terminateChild: first) unwrap                // => nil
+(pool startChild: #{#port => 26} name: #backup) unwrap port    // => 26
+(Mailer named: #backup) unwrap port                // => 26
+pool count                                         // => 2
+pool stop
 ```
 
-**Automatic restart replays per-child args.** OTP tracks the exact args each dynamically-started child was started with. A child started via `startChild: args` that later crashes under a `#permanent` or `#transient` restart policy comes back with those same args, not blank defaults. A child started via the no-arg `startChild` restarts the same way. Restart re-runs `init/1` from scratch — it does not resume the child's prior runtime state.
+| Message | Answers | Error kinds |
+|---|---|---|
+| `startChild`, `startChild: args` | `Result`: the new child | `child_start_failed`, `max_children` |
+| `startChild: args name: name` | `Result`: the new child, registered under `name` | the same, and `name_registered`, `reserved_name`, `type_error` |
+| `terminateChild: child` | `Result ok: nil`; takes the child itself | `terminate_failed` |
+| `children` | a List of the running children, in no fixed order | |
+| `count` | their number | |
 
-**Named dynamic children — identity that survives restart.** `startChild:` alone gives you a pid, and a `simple_one_for_one`-restarted child comes back as a *different*, unlabelled pid — there is no `which:` on `DynamicSupervisor` to rediscover it, and `children` answers unlabelled handles in unspecified order (see below). `startChild: args name: aSymbol` closes that gap by combining args-replay with [named actor registration](ADR/0079-named-actor-registration.md): the child starts under `{local, aSymbol}` registration, and because OTP replays each dynamic child's own start args (including the name) on automatic restart, a crashed named child re-registers under the same name every time.
+- **To find a child again, give it a name.** The children have no ids, so a pool has no `whichChildren`, `childWithId:`, `restartChild:` or `deleteChild:`. A named child that is restarted has its name again.
+- `children` copies the whole list out of the supervisor. Use it to reach all of them, not to find one.
+- **`maxChildren`** is an Integer from 0, or `#infinity`. The error `max_children` has the limit in its `details`. A child that waits for its restart counts too, and restarts are never refused. The limit is checked just before the start, so several processes that start children at the same moment can go over it for a short time.
+- **`childShutdown`** says how long each child has when the pool is stopped. It takes the values of [`withShutdown:`](#settings-for-one-child). The default `nil` keeps what the child's class says: 5000 ms for an actor, `#infinity` for a supervisor. It holds for all children of the pool, and they are all told to stop at once. Keep `#infinity` if the children are supervisors: a limit can kill one that is still stopping its own children, and the runtime logs a warning.
+- Both may depend on `self args`. An invalid value makes the start fail.
 
-<!-- btskip: supervisor children are placeholders the example does not define -->
-```beamtalk
-DynamicSupervisor(Monitor) subclass: CheckRegistry
-  childClass => Monitor
+## Supervisors in Supervisors
 
-pool := (CheckRegistry supervise) unwrap
-m := (pool startChild: #{#check => "db"} name: #dbCheck) unwrap
-// => Actor(Monitor, _)
-
-// ... time passes; #dbCheck's process crashes and OTP restarts it ...
-
-current := (Monitor named: #dbCheck) unwrap   // re-resolves to the NEW pid
-current isAlive                                // => true
-```
-
-`aSymbol` should come from a bounded, statically-known namespace (e.g. a fixed set of configured checks/workers) — the same atom-exhaustion guidance that applies to `Actor>>spawnAs:` applies here, since names are Erlang atoms.
-
-**Why no `which: id` method on `DynamicSupervisor`.** Static `Supervisor>>which:` (below) works because OTP's plain `one_for_one` gives every statically-declared child a stable childspec id. `DynamicSupervisor`'s `simple_one_for_one` children are anonymous — matched only by pid — and `supervisor:which_children/1` is a documented performance cliff at scale (it copies the whole child list out of the supervisor process in one message). `startChild:name:` + `Actor named:` gives "find this dynamic child again by a stable identity, surviving restart" without either limitation: a `whereis/1`-backed point lookup, not a full-list scan. This differs from `DynamicSupervisor>>count`, which only reports an aggregate number with no per-child identity at all.
-
-### Nested Supervisors
-
-Supervisors can be nested — include another supervisor class in `childSpecs`:
+A supervisor class can be a child like an actor class:
 
 ```beamtalk
 Supervisor subclass: AppRoot
-  childSpecs => #(DatabaseSupervisor, WebTierSupervisor, MetricsSupervisor)
+  childSpecs => #(
+    Gate,
+    MailRoom supervisionSpec withArgs: #{#mailers => 2},
+    MailerPool
+  )
 ```
 
-A nested supervisor class goes through its `supervisionSpec` like any child (type `#supervisor`, shutdown `#infinity`, restart `#permanent` by default), so it is an anonymous child linked into the tree; use `X supervisionSpec withId: … withArgs: …` to give it an id or start args, and nest several of one class (see [Instances and arguments](#instances-and-arguments-adr-0135)). The outer supervisor shuts down inner supervisors (and all their children) gracefully on `stop`.
-
-<!-- btskip: supervisor children are placeholders the example does not define -->
 ```beamtalk
-root := (AppRoot supervise) unwrap
-root count                          // => 3
-(root which: DatabaseSupervisor) unwrap  // => Supervisor(DatabaseSupervisor, _)
+root := AppRoot supervise unwrap
+root count                                  // => 3
+(root which: MailRoom) unwrap count         // => 2
+Gate current                                // => nil
+root stop
 ```
 
-### Lifecycle API returns Result (ADR 0080)
+- The outer supervisor starts, restarts and stops the inner ones with all their children. The defaults are `#permanent` and a shutdown time of `#infinity`.
+- An inner supervisor isn't registered under its class: use `root which: Gate`, not `Gate current`. So two parents can each have a `Gate`.
+- `withId:`, `withArgs:`, `withRestart:`, `withShutdown:` and `withName:` work. `withClassMethod:` and `scope: #global` make the parent's start fail.
+- A `DynamicSupervisor` can have a supervisor as its `childClass`. Each `startChild: args` then starts one with `args` as its `self args`.
 
-Supervisor lifecycle methods that can fail at a startup / registry boundary return a `Result`:
+## Errors
 
-| Method | Signature | Error `kind`s |
-|--------|-----------|---------------|
-| `Supervisor class>>supervise` | `-> Result(Self, Error)` | `#supervisor_start_failed`, `#stale_handle` |
-| `Supervisor class>>spawnAs: n` / `spawnWith: args as: n` (both bases) | `-> Result(Self, Error)` | `#name_registered`, `#reserved_name`, `#type_error`, `#supervisor_start_failed` |
-| `Supervisor class>>named: n` (both bases) | `-> Result(Self, Error)` | `#name_not_registered`, `#wrong_class`, `#type_error` |
-| `Supervisor>>terminate: aClass` | `-> Result(Nil, Error)` | `#terminate_failed`, `#stale_handle` |
-| `Supervisor>>which: aClass` | `-> Result(Object, Error)` | `#ambiguous_child`, `#stale_handle` |
-| `DynamicSupervisor class>>supervise` | `-> Result(Self, Error)` | `#supervisor_start_failed`, `#stale_handle` |
-| `DynamicSupervisor>>startChild` / `startChild: args` | `-> Result(C, Error)` | `#child_start_failed`, `#max_children`, `#stale_handle` |
-| `DynamicSupervisor>>startChild: args name: aSymbol` | `-> Result(C, Error)` | `#child_start_failed`, `#max_children`, `#name_registered`, `#reserved_name`, `#stale_handle` |
-| `DynamicSupervisor>>terminateChild: child` | `-> Result(Nil, Error)` | `#terminate_failed`, `#stale_handle` |
+What can fail for reasons outside the program answers a `Result`. `stop`, `count`, `children`, `whichChildren` and `args` raise instead.
 
-`stop`, `current`, `children`, and `count` do not return a `Result` — they are teardown / lookup / inspection operations over an already-valid handle and follow let-it-crash semantics (teardown) or nil-on-miss (lookup), matching the rules established in [ADR 0079](ADR/0079-named-actor-registration.md) for the parallel `Actor` surface.
+| Kind | Meaning |
+|---|---|
+| `supervisor_start_failed` | a setting, or the `initialize` of a child or of the supervisor, raised or gave something invalid |
+| `child_start_failed` | the child's `initialize` raised, or the supervisor refused it |
+| `terminate_failed` | the child couldn't be stopped |
+| `name_registered`, `reserved_name`, `name_not_registered`, `wrong_class`, `type_error` | as for [named actors](guide-actors.md#named-actors) |
+| `stale_handle` | the supervisor isn't running, or ended during the call. Any message to a supervisor can give this |
+| `node_down` | the supervisor is on another node that can't be reached. It may still run. `isAlive` raises this too |
+| `resource_error` | the supervisor's node is at its process limit and couldn't be asked |
 
-This mirrors `Actor spawnAs:` / `Class named:` from the [Actor Named Registration](#actor-named-registration-adr-0079) section — both APIs speak `Result` at registry / lifecycle boundaries so call sites that chain actor spawns and supervisor operations stay on a single error idiom.
+- For the two start errors, `error reason` is the child's own error, and the hint shows its text. If there is no such error, `details` has a `reason`, such as `#system_limit` when the node is at its process limit.
+- For `stale_handle`, `details` has the `reason`, `#noproc` if the supervisor had ended before. For `node_down` and `resource_error` it has the `node` and the `reason`: `#nodedown`, `#noconnection` or `#timeout`, and `#system_limit`.
 
-Errors carry structured `beamtalk_error` values (ADR 0015) with a Symbol `kind` and a human-readable `message`. REPL display shows them as `Result error: <kind> error in '<selector>' on <Class>` followed by a `Hint:` line, so they are greppable in logs and aggregatable in metrics.
-
-<a id="supervisor-idempotent-startup-convention-adr-0080"></a>
-
-### Idempotent-startup convention
-
-Across every supervisor lifecycle method, **an operation returns a successful `Result` when the caller's target end state is already in effect**, regardless of whether this call or a prior one established it. The rule is "does the target state hold *now*?" — not "did this call change the input?"
-
-| Method | Target state | Idempotent case |
-|--------|--------------|-----------------|
-| `supervise` | "this supervisor is running" | OTP `{already_started, Pid}` → `Result ok: sup` |
-| `startChild` / `startChild:` | "a child of the configured class is running" | fresh start → `Result ok: child` |
-| `terminate:` / `terminateChild:` | "this child is not running" | OTP `{error, not_found}` → `Result ok: nil` |
-
-This matters in practice: you can call `WebApp supervise` at every entry point of your application without branching on "is this the first call?" — the second caller gets the already-running supervisor back in the `ok` branch. Similarly, a cleanup path that calls `app terminate: StaleChild` succeeds whether the child was still alive or already gone, so you never have to swallow a raise to express "stop it if it's running."
-
-`Error` is reserved for outcomes the caller cannot trivially ignore:
-- `#supervisor_start_failed` — `start_link` returned a non-`already_started` reason (init crash, config error, resource exhaustion).
-- `#child_start_failed` — child's `init/1` raised, or the supervisor rejected the spec. As for `#supervisor_start_failed`, `details` carries the child's own error as `cause`, or, when there is none, the `reason`: `#system_limit` when the node is at its process limit.
-- `#terminate_failed` — `supervisor:terminate_child/2` returned a reason other than `not_found`.
-- `#stale_handle` — the supervisor is not running, or exited while the call was under way (killed, stopped, or out of restarts). `details` carries `reason` (`#noproc` for one already gone). No handle call leaks the raw exit.
-- `#node_down` — the handle names a supervisor on another node that cannot be reached (down, partitioned, or too slow to answer). The supervisor may still be running, so this is not a stale handle; `details` carries `node` and `reason` (`#nodedown`, `#noconnection` or `#timeout`). Every supervisor handle call (`args`, `count`, `stop`, the child calls above) reports it the same way, where a local handle would report `#stale_handle`.
-- `#resource_error` — the handle names a supervisor on a node that is at its process limit, so that it could not be asked; `details` carries `node` and `reason` (`#system_limit`).
-
-`isAlive` and `stop` are sealed on `Supervisor` and `DynamicSupervisor`: the runtime answers them on a handle without a method lookup, so overriding either is a compile error. `isAlive` on a remote supervisor asks its node, as it does for an actor, and raises `#node_down` (as above, `reason` `#noconnection` or `#timeout`) when that node cannot answer.
-
-### Call-site patterns
-
-**Boot-style: crash on failure.** Use `unwrap` at application boot, test setup, and in the REPL — the resulting exception carries the structured error payload.
-
-<!-- btskip: supervisor children are placeholders the example does not define -->
 ```beamtalk
-app  := (WebApp supervise) unwrap
-pool := (WorkerPool supervise) unwrap
-w    := pool startChild unwrap
+Actor subclass: Broken
+  class supervisionPolicy => #temporary
+  initialize => Error signal: "no disk"
+
+Supervisor subclass: BrokenApp
+  childSpecs => #(Broken)
 ```
 
-**Recoverable: branch on the Result.** Use `ifOk:ifError:` (or `andThen:` / `mapError:`) when a failure should be logged or retried rather than crashing the caller.
-
-<!-- btskip: syntax sketch, not a complete evaluable program -->
 ```beamtalk
-(WebApp supervise)
-  ifOk:    [:sup | Logger info: "app started with " ++ sup count asString ++ " children"]
-  ifError: [:e   | Logger error: e message]
-
-pool startChild
-  ifOk:    [:worker | worker process: job]
-  ifError: [:e      | Logger warning: "worker start failed: " ++ e message]
+failure := BrokenApp supervise error
+failure kind              // => #supervisor_start_failed
+failure reason message    // => "no disk"
 ```
 
-**Idempotent terminate.** `terminate:` / `terminateChild:` naturally express "make sure this child is gone" — no special-casing required.
+## Looking at the Live Tree
 
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
+`Node current processes` answers a snapshot of the supervisors that are running and of everything below them. An actor without a supervisor isn't in it; `Node current actors` lists those too.
+
 ```beamtalk
-// Before ADR 0080 — had to swallow Error because not_found raised
-[app terminate: Counter] on: Error do: [:_e | nil]
-
-// After — idempotent: returns Result ok: nil whether fresh terminate or already gone
-(app terminate: Counter) unwrap
-// real failures still surface as Result error: terminate_failed error
-(app terminate: Counter) ifError: [:e | Logger warning: e message]
+tree := Node current processes unwrap
+(tree findClass: Listener) size                                         // => 1
+(tree nodesOfKind: #beamtalkSupervisor) isEmpty                         // => false
+listener := (tree findClass: Listener) first
+listener parent behaviourClass                                          // => Doorway
+(tree select: [:node | node isSupervisor]) size =:= tree size           // => false
 ```
 
-See [ADR 0080](ADR/0080-supervisor-lifecycle-result.md) §Migration Path for the full mechanical rewrite guide and common gotchas (chained sends on the return value, type-narrowing in tests, REPL display changes).
+| From | You get |
+|---|---|
+| `Node current processes` | a `Result` with the tree of this node, without the runtime's own processes |
+| `ProcessNavigation default tree` | the same tree, without the `Result` |
+| `ProcessNavigation system tree` | everything, the runtime's own processes too |
+| `(ProcessNavigation from: aSupervisorOrPid) unwrap tree` | the part below one process of this node. The errors are `stale_handle`, and `unsupported_operation` for another node |
+| `(ProcessNavigation on: aNode) unwrap tree` | the tree of [another node](guide-distribution.md#cluster-events) |
 
-### BEAM Mapping
+A tree has `root`, `size`, `do:`, `select:` and the other messages of a collection, `findClass:` and `nodesOfKind:`. Each `SupervisionNode` in it answers:
 
-| Beamtalk | BEAM |
-|----------|------|
-| `Supervisor subclass:` | `-behaviour(supervisor)` with `one_for_one` |
-| `DynamicSupervisor(C) subclass:` | `-behaviour(supervisor)` with `simple_one_for_one` |
-| `supervise` | `supervisor:start_link({local, Module}, Module, nil)`, in the caller, then `unlink` |
-| `spawn` / `spawnWith: args` | `supervisor:start_link(Module, Args)`, in the caller, then `unlink` |
-| `spawnAs: n` / `spawnWith: args as: n` | `supervisor:start_link({local, N}, Module, Args)`, then `unlink` |
-| `named: n` | `whereis(N)` plus a class check |
-| `current` | `whereis(Module)` |
-| nested `X supervisionSpec` | child spec `{beamtalk_supervisor, start_supervisor_child, [Module, Args]}` → `Module:start_link(Args)` |
-| `count` | `supervisor:count_children/1` (active count) |
-| `children` | `supervisor:which_children/1` (running child objects; ids via `whichChildren`) |
-| `which: Class` | find child by module in `which_children` result |
-| `withShutdown:` | `shutdown` field in child spec (default 5000ms workers, infinity supervisors; `#brutalKill` → `brutal_kill`) |
-| `childShutdown` | `shutdown` field of the `simple_one_for_one` child spec |
-| configuration methods | `Module:init(Args)`, run in the supervisor process |
-| `args` | the `Args` passed to `init/1` |
-| `stop` | `gen_server:stop/1` |
+| Message | Answers |
+|---|---|
+| `pid` | a `Pid`, or `nil` for a child that is being restarted |
+| `registeredName` | a Symbol or `nil` |
+| `kind` | `#beamtalkSupervisor`, `#beamtalkActor`, `#otpSupervisor`, `#otpProcess` or `#restarting` |
+| `behaviourClass` | the class, or `nil` for a process that isn't Beamtalk's |
+| `parent`, `children` | the nodes above and below |
+| `childCount` | the number of running children, for a supervisor |
+| `strategy`, `restartIntensity` | a supervisor's strategy, and a Dictionary with `#maxRestarts` and `#window`; otherwise `nil` |
+| `isSupervisor`, `isBeamtalk` | a Boolean |
+| `truncated` | whether children were left out: a pool with very many shows only its `childCount` |
+| `status` | a Dictionary with the state of the process **now**, or `nil` if it has ended, is too busy or can't be asked |
 
-### Actor Named Registration (ADR 0079)
+- The snapshot doesn't change, and walking it asks no process anything. Only `status` does. Ask for a new snapshot to see changes.
+- It isn't taken at one single moment, so it may mix states that were a little apart.
 
-Actors can be registered under a Symbol name so they can be looked up without passing a reference around, and so supervised restarts stay addressable. Named lookups are **class-checked** — `Counter named: #counter` only returns the registered process if it is a `Counter` (or subclass).
+(ADR [0092](ADR/0092-supervision-tree-introspection.md))
 
-<!-- btskip: does not run as written: name_registered error in 'spawnAs' on Actor -->
-```beamtalk
-// Atomic spawn + register — prefer this when the name is known up front
-c := (Counter spawnAs: #counter) unwrap
-c := (Counter spawnWith: #{#count => 10} as: #counter) unwrap
+## What It Is in OTP
 
-// Register an already-spawned actor (not atomic w.r.t. spawn)
-(c registerAs: #counter) map: [:a | a increment]
-
-// Typed lookup — Result(Self, Error), so `Counter named:` narrows to Counter
-engine := (WorkflowEngine named: #engine) unwrap
-(HTTPRouter named: #counter)
-// => Result error: wrong_class error in 'named:' on HTTPRouter
-//    Hint: Name 'counter' is registered to a Counter, not a HTTPRouter
-
-// Instance queries
-c registeredName    // => #counter  (or nil if unnamed)
-c isRegistered      // => true
-
-// Idempotent release
-c unregister        // => ok
-
-// Discover all currently-registered Beamtalk actors
-Actor allRegistered       // => #(Actor(TranscriptStream, registered, Transcript), Actor(Counter, registered, counter))
-```
-
-**Restart survival.** When a named actor is started under a supervisor (via `SupervisionSpec withName:`), the runtime dispatches sends through the registered name, not the snapshot pid. Held `Counter named: #counter` references continue to work after a supervisor restart because the name is re-registered atomically in the restarted process's `gen_server:start_link({local, Name}, ...)` call.
-
-Errors are surfaced as `Result` values (or raised as `#beamtalk_error{}` on direct send):
-
-| Kind | When |
-|------|------|
-| `name_registered` | another process is already registered under the name |
-| `name_not_registered` | `named:` lookup found nothing, or a process that ended during the lookup |
-| `wrong_class` | `named:` lookup found a process of a different class |
-| `reserved_name` | name is in the OTP kernel / stdlib blocklist |
-| `no_such_process` | send through a `{registered, Name}` proxy whose name has vanished |
-
-See [ADR 0079](ADR/0079-named-actor-registration.md) for the full design and exposure table.
-
-### Introspecting the Live Supervision Tree (ADR 0092)
-
-Where supervision *syntax* declares a tree, **`Node current processes`** lets you
-walk the *live* one — the dynamic counterpart to `Node current actors`, and the
-process-structure twin of `SystemNavigation`. It returns a navigable
-`SupervisionTree` snapshot of the running OTP supervision tree, built as a thin
-wrapper over `supervisor:which_children` (no new bookkeeping process).
-
-<!-- btskip: example output is illustrative and differs from a live run (e.g. `the snapshot root SupervisionN` vs `#SupervisionNode<#beamtalkSupe`) -->
-```beamtalk
-tree := Node current processes unwrap   // == ProcessNavigation default tree
-tree root                          // => the snapshot root SupervisionNode
-tree size                          // => total node count
-tree do: [:node | Transcript showCr: node printString]
-tree select: [:node | node isSupervisor]
-tree findClass: Counter            // => every running Counter as SupervisionNodes
-tree nodesOfKind: #beamtalkActor   // => List(SupervisionNode)
-```
-
-Each `SupervisionNode` is an immutable record:
-
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
-```beamtalk
-node pid               // => a Pid | nil   (nil for a child mid-restart)
-node registeredName    // => Symbol | nil
-node kind              // => #beamtalkSupervisor | #beamtalkActor
-                       //    | #otpSupervisor | #otpProcess | #restarting
-node behaviourClass    // => Class | nil   (nil for foreign OTP processes)
-node childCount        // => Integer       (live children; supervisors only)
-node strategy          // => Symbol | nil  (#oneForOne … ; supervisors only)
-node restartIntensity  // => Dictionary | nil  (configured #{#maxRestarts, #window})
-node children          // => List(SupervisionNode)
-node parent            // => SupervisionNode | nil
-node isSupervisor      // => Boolean
-node isBeamtalk        // => Boolean
-node status            // => Dictionary | nil   (LAZY — see below)
-```
-
-The `kind` field drives rendering: a Beamtalk class badge for `#beamtalkActor` /
-`#beamtalkSupervisor` (with `behaviourClass` populated), a foreign-process badge
-for `#otpSupervisor` / `#otpProcess`. A child OTP is currently restarting carries
-`kind => #restarting` and `pid => nil` — the snapshot never crashes on a process
-caught mid-restart.
-
-**Snapshot semantics.** Construction freezes the tree once; iterating it never
-re-enters OTP, so a walk is internally consistent and can never deadlock or block
-on a busy process. Construction itself is *not* atomic, so the snapshot is a
-best-effort point-in-time view — re-call `Node current processes` to refresh. A node
-whose pid has since died is detected lazily: `node status` returns `nil` rather
-than raising.
-
-**Lazy state.** `node status` is *not* captured at snapshot time. Calling it
-issues a timeout-guarded `sys:get_status` against the node's pid *then* —
-returning a `Dictionary` for an alive, `sys`-compliant process, or `nil` for one
-that is dead, timed out, or not `sys`-compliant.
-
-**Scopes and scale.** `ProcessNavigation default` (what `Node current processes`
-wraps) filters runtime plumbing; `ProcessNavigation system` shows everything,
-including runtime internals — a privileged view (ADR 0091). A `from:` constructor
-roots a walk at a `Supervisor` handle or a `Pid`, returning a `Result` (the root
-may be dead, `stale_handle`, or on another node, `unsupported_operation`: the
-walk covers the local node only). A `simple_one_for_one` `DynamicSupervisor` with more children than
-the cap is reported `truncated` with its `childCount` instead of materialising
-every child; full expansion is not exposed in Beamtalk yet (Erlang: `beamtalk_process_navigation:from(Root, Limit)`).
-
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
-```beamtalk
-ProcessNavigation system tree size                 // everything, incl. infra
-(ProcessNavigation from: aSup) unwrap tree         // a rooted subtree
-(ProcessNavigation from: aStoppedSup)              // => Result error: stale_handle error in 'from:' on ProcessNavigation
-```
-
-See [ADR 0092](ADR/0092-supervision-tree-introspection.md) for the full design.
+| OTP or Elixir | Beamtalk |
+|---|---|
+| `supervisor:start_link(Mod, Args)` | `App spawnWith: args`, then unlinked |
+| `supervisor:start_link({local, N}, Mod, Args)` | `App spawnWith: args as: #n`, then unlinked |
+| `whereis(N)` | `App named: #n` |
+| `Mod:init(Args)`, and `self()` in it | the settings methods, `self args`, and `self` in them |
+| `{ok, {#{strategy, intensity, period}, Children}}` | `strategy`, `maxRestarts`, `restartWindow`, `childSpecs` |
+| a child spec; Elixir's `{Mod, Arg}` | `Mod supervisionSpec withId: … withArgs: …` |
+| `shutdown`, `brutal_kill` | `withShutdown:`, `#brutalKill` |
+| `one_for_one`, `one_for_all`, `rest_for_one` | `#oneForOne`, `#oneForAll`, `#restForOne` |
+| `simple_one_for_one` | `DynamicSupervisor` and `childClass` |
+| Elixir's `max_children` | `maxChildren` |
+| `which_children`, `count_children` | `whichChildren` and `children`, `count` |
+| `terminate_child`, `restart_child`, `delete_child` | `terminateChild:`, `restartChild:`, `deleteChild:` |
+| code after `start_link` | `initialize` |
+| no counterpart | `supervise`: start it unless it runs |

@@ -13,14 +13,9 @@ docs/learning/17-otp-supervisors.md	1
 docs/learning/22-workspace-bindings.md	4
 docs/learning/25-http.md	9
 docs/guide-generics-protocols-traits.md	1
-docs/guide-actors.md	11
-docs/guide-servers-and-timers.md	4
-docs/guide-supervision.md	18
 docs/guide-erlang.md	10
 docs/guide-live-code.md	17
 docs/guide-workspace-and-reflection.md	15
-docs/guide-observability.md	17
-docs/guide-distribution.md	4
 docs/guide-tests-and-warnings.md	14
 docs/beamtalk-tooling.md	29
 docs/beamtalk-agent-native-development.md	15
