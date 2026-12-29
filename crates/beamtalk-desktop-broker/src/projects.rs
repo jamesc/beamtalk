@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! What the list of projects remembers by itself (BT-7347): when a project was
-//! last opened, and which ones the person took off the list.
+//! last opened, and which ones the person stopped or took off the list.
 //!
 //! It never touches a workspace: one that was taken off the list keeps its
 //! edits and drafts, and is back as soon as it is used again.
@@ -35,6 +35,8 @@ struct Times {
     opened: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hidden: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stopped: Option<u64>,
 }
 
 /// The times by workspace id, in seconds since 1970.
@@ -77,8 +79,22 @@ impl Projects {
             Times {
                 opened: Some(now()),
                 hidden: None,
+                stopped: None,
             },
         );
+    }
+
+    /// The person stopped the workspace `id`: opening the app is no reason to start
+    /// it again. Of `open`, those with a window, the one opened last is in use now,
+    /// so later than this one.
+    pub fn stopped<'a>(&mut self, id: &str, open: impl Iterator<Item = &'a str>) {
+        let in_use = open
+            .filter(|other| *other != id)
+            .max_by_key(|other| self.opened_here(other));
+        if let Some(other) = in_use {
+            self.opened(other);
+        }
+        self.0.entry(id.to_string()).or_default().stopped = Some(now());
     }
 
     /// Take the workspace `id` off the list, until it is used again.
@@ -90,6 +106,23 @@ impl Projects {
     #[must_use]
     pub fn last_open(&self, workspace: &WorkspaceSummary) -> Option<u64> {
         self.times(&workspace.id).opened.max(workspace.last_active)
+    }
+
+    /// When the project was opened or chosen last in the app itself.
+    #[must_use]
+    pub fn opened_here(&self, id: &str) -> Option<u64> {
+        self.times(id).opened
+    }
+
+    /// Whether the person stopped it here and it was not used since.
+    #[must_use]
+    pub fn is_stopped_by_hand(&self, workspace: &WorkspaceSummary) -> bool {
+        !workspace.alive
+            && self.times(&workspace.id).stopped.is_some_and(|stopped| {
+                workspace
+                    .last_active
+                    .is_none_or(|last_active| last_active <= stopped)
+            })
     }
 
     /// Whether the person took it off the list and it was not used since.
@@ -141,6 +174,8 @@ mod tests {
             projects.last_open(&workspace(false, Some(u64::MAX))),
             Some(u64::MAX)
         );
+        assert!(projects.opened_here("w1").is_some());
+        assert_eq!(projects.opened_here("w2"), None);
     }
 
     #[test]
@@ -154,6 +189,38 @@ mod tests {
         assert!(!projects.is_hidden(&workspace(false, Some(u64::MAX))));
         projects.opened("w1");
         assert!(!projects.is_hidden(&workspace(false, Some(5))));
+    }
+
+    #[test]
+    fn a_project_stopped_by_hand_is_so_until_it_is_used() {
+        let mut projects = Projects::default();
+        projects.opened("w1");
+        assert!(!projects.is_stopped_by_hand(&workspace(false, Some(5))));
+        projects.stopped("w1", std::iter::empty());
+        assert!(projects.opened_here("w1").is_some());
+        assert!(projects.is_stopped_by_hand(&workspace(false, Some(5))));
+        assert!(projects.is_stopped_by_hand(&workspace(false, None)));
+        // Started again elsewhere, and maybe stopped by itself since.
+        assert!(!projects.is_stopped_by_hand(&workspace(true, Some(5))));
+        assert!(!projects.is_stopped_by_hand(&workspace(false, Some(u64::MAX))));
+        projects.opened("w1");
+        assert!(!projects.is_stopped_by_hand(&workspace(false, Some(5))));
+    }
+
+    #[test]
+    fn what_is_still_open_is_used_later_than_what_was_stopped() {
+        let at = |opened| Times {
+            opened: Some(opened),
+            ..Times::default()
+        };
+        let mut projects = Projects::default();
+        for (id, opened) in [("a", 1), ("b", 2), ("closed", 3), ("stopped", 4)] {
+            projects.0.insert(id.to_string(), at(opened));
+        }
+        projects.stopped("stopped", ["a", "b", "stopped"].into_iter());
+        assert!(projects.opened_here("b") > projects.opened_here("stopped"));
+        assert_eq!(projects.opened_here("a"), Some(1));
+        assert_eq!(projects.opened_here("closed"), Some(3));
     }
 
     #[test]

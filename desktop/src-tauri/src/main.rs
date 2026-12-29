@@ -27,10 +27,14 @@
 mod app_commands;
 mod commands;
 mod dto;
+mod failures;
 mod ide;
 mod launcher;
 mod links;
+mod list_window;
 mod logging;
+#[cfg(target_os = "macos")]
+mod mac;
 // The menu is only installed on macOS (see the `cfg(target_os = "macos")`
 // block below), so on other targets its items are unused outside tests.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -40,7 +44,7 @@ mod state;
 
 use std::sync::Mutex;
 
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 
 use logging::LoggingGuard;
 use state::AppState;
@@ -59,33 +63,35 @@ fn main() {
     let logging_guard = logging::init_logging();
 
     let wanted = projects::Wanted::default();
-    projects::wanted_by(&wanted, &std::env::args().collect::<Vec<_>>());
+    if !wanted.by(&std::env::args().collect::<Vec<_>>()) {
+        wanted.want_the_last();
+    }
     let mut builder = tauri::Builder::default()
         // Before the plugin: a second launch may ask while this one sets up.
         .manage(wanted)
+        .manage(Mutex::new(list_window::ListWindow::default()))
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            // Second launch: focus the existing picker rather than starting
-            // a second broker (ADR 0097 / BT-2984 spike: "the broker/
-            // coordinator process itself should be single-instance").
-            if let Some(window) = app.get_webview_window("picker") {
-                let _ = window.set_focus();
-                let _ = window.unminimize();
-            }
-            projects::wanted_by(&app.state::<projects::Wanted>(), &argv);
-            let _ = app.emit("open-the-wanted", ());
+            // A second start: this one goes on (ADR 0097).
+            let wanted = app.state::<projects::Wanted>().by(&argv);
+            list_window::come_forward(app, wanted);
         }));
 
     builder = builder
         .plugin(
             tauri_plugin_window_state::Builder::new()
                 .with_state_flags(commands::REMEMBERED)
+                // It changes its form and place.
+                .with_denylist(&[list_window::LABEL])
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
-        .manage(Mutex::new(menu::CloseKey::default()))
+        .manage(Mutex::new(menu::Keys::default()))
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Focused(focused) = event {
                 menu::focus_changed(window.app_handle(), window.label(), *focused);
+                if *focused {
+                    list_window::window_focused(window.app_handle(), window.label());
+                }
             }
         });
 
@@ -137,40 +143,18 @@ fn main() {
             });
             app.manage(Mutex::new(logging_guard));
 
-            // BT-3252: the picker (`tauri.conf.json`'s static `"picker"`
-            // window) is the app's only always-present window and has no
-            // tray icon or other affordance to reopen it — unlike each
-            // per-workspace window (`commands::attach_and_open_window`'s own
-            // `on_window_event`), closing it (traffic-light button, or the
-            // app-wide "Close Window" menu item / ⇧⌘W now that it targets
-            // whichever window has OS focus) previously just destroyed that
-            // window with no app-level follow-up, leaving the app running
-            // invisibly whenever a workspace window was still attached.
-            // Closing the picker is therefore treated as equivalent to
-            // quitting the whole app — the simplest, most predictable
-            // behavior, and consistent with what closing what looks like the
-            // app's main window intuitively does. Uses
-            // `commands::quit_app`, as the menu's Quit does.
-            if let Some(picker) = app.get_webview_window("picker") {
-                let app_handle_for_close = app.handle().clone();
-                picker.on_window_event(move |event| {
+            // The list is hidden, not closed (`list_window`).
+            if let Some(list) = app.get_webview_window(list_window::LABEL) {
+                let handle = app.handle().clone();
+                list.on_window_event(move |event| {
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                         api.prevent_close();
-                        commands::ask_and_quit(&app_handle_for_close);
+                        list_window::close_asked(&handle);
                     }
                 });
             } else {
-                // Should be unreachable — `tauri.conf.json` declares
-                // `"picker"` as a static window Tauri creates before
-                // `.setup()` runs — but logged rather than assumed, since a
-                // future config change removing/renaming it would otherwise
-                // silently regress back to this issue's exact bug with no
-                // signal at all.
-                tracing::warn!(
-                    "picker window not found during setup; its CloseRequested handler was not \
-                     registered (BT-3252 regression: closing it would leave the app running \
-                     invisibly)"
-                );
+                // `tauri.conf.json` declares it. Without it nothing here works.
+                tracing::error!("the window of the list is missing");
             }
 
             Ok(())
@@ -181,7 +165,11 @@ fn main() {
             projects::choose_folder,
             projects::new_project,
             projects::start,
+            projects::stop_question,
             projects::stop,
+            projects::restart,
+            list_window::put_away,
+            list_window::fit,
             projects::open_in_browser,
             projects::show_folder,
             projects::show_log,
@@ -191,11 +179,17 @@ fn main() {
         .expect("error while building the beamtalk desktop app");
 
     app.run(|app_handle, event| {
+        // The app's icon in the Dock was clicked. What AppKit says about visible
+        // windows is not asked: the app knows better which count.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = event {
+            list_window::come_forward(app_handle, false);
+        }
         // OS-level quit (Cmd-Q, taskbar close, SIGTERM, …) delivers
         // `ExitRequested` directly — it does not go through
         // `commands::quit_app`'s own detach-all (that only runs for the menu's
-        // Quit and for closing the list). Without this handler, an OS-level quit would leave every
-        // attached front running as an orphan until the next broker
+        // Quit and for closing the last window). Without this handler, an
+        // OS-level quit would leave every attached front running as an orphan until the next broker
         // restart's sweep found it, instead of terminating it immediately
         // (ADR 0097 Broker §4 — "Detach/quit terminates the front process").
         //
@@ -227,6 +221,8 @@ fn menu_chosen(app_handle: &tauri::AppHandle, event: &tauri::menu::MenuEvent) {
         commands::ask_and_quit(app_handle);
     } else if event.id() == menu::OPEN_FOLDER_ITEM_ID {
         projects::ask_for_folder(app_handle);
+    } else if event.id() == menu::PROJECTS_ITEM_ID {
+        list_window::chosen_in_menu(app_handle);
     } else {
         menu::handle_event(app_handle, event);
     }
