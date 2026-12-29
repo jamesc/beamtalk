@@ -82,6 +82,7 @@ dependency_sync_test_() ->
             with(fun two_syncs_do_not_interleave/1),
             with(fun a_stopped_sync_leaves_the_project_to_be_compiled/1),
             with(fun a_stopped_sync_leaves_the_users_of_a_protocol_to_be_compiled/1),
+            with(fun a_file_that_no_change_reaches_is_not_compiled/1),
             with(fun a_native_file_that_failed_is_compiled_again/1),
             with(fun a_native_file_that_never_loaded_is_not_unloaded/1),
             with(fun an_unsaved_edit_that_failed_is_compiled_again/1),
@@ -1328,6 +1329,91 @@ a_stopped_sync_leaves_the_users_of_a_protocol_to_be_compiled(Dir) ->
         sync(Dir),
         beamtalk_test_boot:stop_server(Executor)
     end.
+
+%% BT-7365: the port says by the record of the build which files looked up nothing that changed.
+a_file_that_no_change_reaches_is_not_compiled(Dir) ->
+    meck:new(beamtalk_package, [passthrough]),
+    meck:expect(beamtalk_package, root_package_name, fun() -> <<"bt6888">> end),
+    ok = with_workspace(Dir),
+    ok = write_base(Dir, "1"),
+    ok = write_child(Dir, "1"),
+    {ok, _} = sync(Dir),
+    %% As when a workspace starts with these.
+    [] = beamtalk_workspace_bootstrap:activate_dependency_modules(Dir),
+    Classes = ["Bt7365Left", "Bt7365Loaded", "Bt7365Reached"],
+    [Left, Loaded, Reached] = Files = [loaded_file(Dir, "src", Class) || Class <- Classes],
+    Modules = [project_module(Dir, Class) || Class <- Classes],
+    %% Built again since it was loaded.
+    ok = write_project_module(Dir, "Bt7365Loaded", "  class answer => 2\n"),
+    Test = self(),
+    meck:expect(beamtalk_compiler, unaffected_files, fun
+        (Ebin, #{files := []} = Request) ->
+            meck:passthrough([Ebin, Request]);
+        (_, #{files := [_, _, _], names := Names}) ->
+            Test ! {changed, Names},
+            Unaffected = [beamtalk_native_text:from_native(File) || File <- [Left, Loaded]],
+            {ok, Unaffected, Names}
+    end),
+    compiling(fun(_) -> {ok, []} end),
+    Compiled = fun() -> lists:sort([File || {File, disk} <- compiled()]) end,
+    Changed = fun() ->
+        receive
+            {changed, Names} -> Names
+        after 0 -> none
+        end
+    end,
+    try
+        ok = write_child(Dir, "2"),
+        {ok, _} = sync(Dir),
+        ?assertEqual([<<"Bt6888Child">>], Changed()),
+        ?assertEqual([Loaded, Reached], Compiled()),
+        {ok, _} = sync(Dir),
+        ?assertEqual({none, []}, {Changed(), Compiled()}),
+
+        %% With the subclass that has not changed itself, and what changed before.
+        ok = write_base(Dir, "2"),
+        {ok, _} = sync(Dir),
+        ?assertEqual([<<"Bt6888Base">>, <<"Bt6888Child">>], Changed()),
+        ?assertEqual([Loaded, Reached], Compiled()),
+
+        %% A type alias is in the source only, and the module stays.
+        ok = write_answer(
+            Dir,
+            "bt6888_b",
+            ?CHILD,
+            "type Bt7365Size = Integer\n\nBt6888Base subclass: Bt6888Child",
+            "2"
+        ),
+        ?assertMatch({ok, #{dependencies := []}}, sync(Dir)),
+        ?assertEqual([<<"Bt6888Base">>, <<"Bt6888Child">>, <<"Bt7365Size">>], Changed()),
+        ?assertEqual([Loaded, Reached], Compiled()),
+
+        %% Nothing records which files a `native/` module reaches.
+        ok = write_native(Dir, 2),
+        {ok, _} = sync(Dir),
+        ?assertEqual({none, Files}, {Changed(), Compiled()})
+    after
+        ModToClass = beamtalk_workspace_module_removal:module_to_class_name_map(),
+        [ok = beamtalk_workspace_module_removal:remove_class(M, ModToClass) || M <- Modules]
+    end.
+
+%% The module of the project's `Class`, built and loaded.
+project_module(Dir, Class) ->
+    ok = write_project_module(Dir, Class, ""),
+    Module = list_to_atom("bt@bt6888@" ++ string:lowercase(Class)),
+    File = filename:join([Dir, "_build/dev/ebin", atom_to_list(Module)]),
+    {module, Module} = code:load_abs(File),
+    ok = beamtalk_module_activation:activate_module(Module),
+    Module.
+
+write_project_module(Dir, Class, Methods) ->
+    Module = "bt@bt6888@" ++ string:lowercase(Class),
+    Source = "Object subclass: " ++ Class ++ "\n" ++ Methods,
+    {ok, Binary, _, _, _} =
+        beamtalk_repl_compiler:compile_class_file(Source, "", list_to_binary(Module)),
+    File = filename:join([Dir, "_build/dev/ebin", Module ++ ".beam"]),
+    ok = filelib:ensure_dir(File),
+    file:write_file(File, Binary).
 
 compiled() ->
     receive

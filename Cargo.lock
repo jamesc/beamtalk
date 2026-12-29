@@ -510,6 +510,7 @@ version = "0.12.0"
 dependencies = [
  "beamtalk-core",
  "beamtalk-env",
+ "beamtalk-workspace",
  "camino",
  "miette",
  "serde",

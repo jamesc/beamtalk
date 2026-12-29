@@ -55,6 +55,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     project_alias_declarations/2,
     check_min_beamtalk/2,
     dependency_state/2,
+    unaffected_files/3,
     batch_interfaces/3,
     cli_binary/0,
     close/1,
@@ -1636,6 +1637,36 @@ handle_batch_interfaces_response(Other) ->
     unexpected_port_response("Unexpected batch-interfaces response", Other).
 
 -doc """
+Which files of a project a change of its dependencies cannot have reached (BT-7365), by the
+record that the last build left in `BuildDir`: each is still as it was built, and its compile
+looked up nothing that changed. Answers them, and the `names` with those of the `sources`.
+""".
+-spec unaffected_files(port(), binary(), beamtalk_compiler:unaffected_request()) ->
+    {ok, [binary()], [binary()]} | {error, atom(), binary()}.
+unaffected_files(
+    Port, BuildDir, #{since := _, names := _, sources := _, files := _} = Request
+) ->
+    port_roundtrip(
+        Port,
+        Request#{command => unaffected_files, build_dir => BuildDir},
+        unaffected_files,
+        ?PORT_TIMEOUT_MS,
+        fun handle_unaffected_files_response/1,
+        port
+    ).
+
+-spec handle_unaffected_files_response(term()) ->
+    {ok, [binary()], [binary()]} | {error, atom(), binary()}.
+handle_unaffected_files_response(#{status := ok, files := Files, names := Names}) when
+    is_list(Files), is_list(Names)
+->
+    {ok, Files, Names};
+handle_unaffected_files_response(#{status := error, reason := _} = Resp) ->
+    reason_error(Resp);
+handle_unaffected_files_response(Other) ->
+    unexpected_port_response("Unexpected unaffected-files response", Other).
+
+-doc """
 Build the class→module-name index for a single `src/**/*.bt` file.
 
 Backs the REPL/workspace cold-load fallback for `class_module_index' (ADR
@@ -1801,6 +1832,7 @@ reply_atoms() ->
         'false',
         fields,
         file,
+        files,
         from,
         hint,
         instance,

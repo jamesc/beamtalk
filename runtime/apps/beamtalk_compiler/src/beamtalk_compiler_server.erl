@@ -88,6 +88,7 @@ to avoid temp files on disk.
     project_alias_declarations/1,
     check_min_beamtalk/1,
     dependency_state/1,
+    unaffected_files/2,
     batch_interfaces/2
 ]).
 
@@ -137,6 +138,7 @@ to avoid temp files on disk.
     {project_alias_declarations, 2},
     {check_min_beamtalk, 2},
     {dependency_state, 2},
+    {unaffected_files, 3},
     {batch_interfaces, 3},
     {reindent_method_source, 3},
     {reindent_method_source, 4},
@@ -882,6 +884,20 @@ Whether the compiled dependencies of the project at `ProjectRoot` are current
 dependency_state(ProjectRoot) ->
     safe_call(
         {port_call, dependency_state, [ProjectRoot]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
+    ).
+
+-doc """
+The files of a project that a change of its dependencies cannot have reached (BT-7365) — see
+`beamtalk_compiler_port:unaffected_files/3'.
+""".
+-spec unaffected_files(binary(), beamtalk_compiler:unaffected_request()) ->
+    {ok, [binary()], [binary()]} | {error, atom(), binary()}.
+unaffected_files(BuildDir, Request) ->
+    safe_call(
+        {port_call, unaffected_files, [BuildDir, Request]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT

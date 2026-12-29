@@ -121,7 +121,9 @@ pub fn resolve_dependency_graph(
     resolved
 }
 
-/// Compile every dependency of `graph`, each after those it depends on.
+/// Compile every dependency of `graph`, each after those it depends on. One whose
+/// output [`super::still_built`] is only indexed: a new version of one package
+/// compiles that one and those that depend on it (BT-7365).
 fn compile_graph(
     project_root: &Utf8Path,
     root_manifest: &ParsedManifest,
@@ -154,6 +156,7 @@ fn compile_graph(
     let dependencies = dependency_edges(graph);
     let mut resolved = Vec::new();
     let otp_specs = super::path::OtpTypeSpecs::default();
+    let still_built = super::still_built(project_root, root_manifest, options);
     for dep_name in &compilation_order {
         let node = &graph[dep_name];
         let is_direct = direct_dep_names.contains(dep_name.as_str());
@@ -171,6 +174,15 @@ fn compile_graph(
             &dependencies,
             dep_name,
             |prior_deps| {
+                if still_built.contains(dep_name) {
+                    info!(dep = %dep_name, "Dependency is unchanged, not compiled again");
+                    return super::path::index_compiled_dependency(
+                        project_root,
+                        &node.root,
+                        dep_name,
+                        prior_deps,
+                    );
+                }
                 super::path::compile_dependency_in_graph(
                     project_root,
                     &node.root,

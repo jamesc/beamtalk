@@ -2686,6 +2686,15 @@ fn e2e_sync_reloads_changed_dependency() {
     let summary = sync(&mut client, &app).expect("sync without a change");
     assert_eq!(summary, "Reloaded 0 of 5 files (5 unchanged)");
 
+    // BT-7365: no file of the project looks up the class that changed.
+    write_lib(counter_actor("LibCounter", 0));
+    let summary = sync(&mut client, &app).expect("sync a class that no file uses");
+    assert_eq!(
+        summary,
+        "Reloaded 0 of 5 files (5 unchanged); dependencies reloaded: e2e_lib"
+    );
+    assert_eq!(client.eval("c version").unwrap(), "0");
+
     client
         .eval("AppEdited >> answer => \"→\"")
         .expect("edit a project class in the workspace");
