@@ -260,7 +260,8 @@ pub fn run(env: &Env, dry_run: bool) -> Result<()> {
         ),
         InIndex::Uncommitted(_) | InIndex::Unpushed(_) => miette::bail!(
             "The cached clone of the registry at '{}' has an entry for version '{version}' of \
-             '{name}' that never reached the registry, but tag '{tag}' is not on 'origin'.\n\n  \
+             '{name}' in 'packages/{name}.toml' that never reached the registry, but tag '{tag}' \
+             is not on 'origin'.\n\n  \
              {}. Then run 'beamtalk publish' again.",
             target.index_root,
             in_index.how_to_remove()
@@ -1793,7 +1794,7 @@ mod tests {
     /// clone's working tree but not committed. A retry must not read that
     /// filesystem presence as "already published" — `read_entry` alone
     /// can't tell staged-but-uncommitted from truly published, so
-    /// `is_entry_committed` must gate `version_published` on `HEAD`, not
+    /// `tagged::in_index` looks at what the registry's branch has, not at
     /// just the working tree.
     #[test]
     #[serial(cwd)]
