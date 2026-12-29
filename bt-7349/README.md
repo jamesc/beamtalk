@@ -4,5 +4,5 @@ Taken in the built app on Linux (WebKitGTK, twice the size).
 
 - `switcher-*`: the list over the IDE, after a click on the project's name or Ctrl+P
 - `none-*`: no project yet
-- `failed-*`: the last project did not open; `failed-list-light`: the list from there
+- `failed-*`: the last project did not open; `failed-list-light`: the list from there (taken again after the words and buttons changed)
 - `opening-light`: while the last project opens
