@@ -1,0 +1,15 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A value whose parsed nodes are internal (BT-7391): it has a constructor over
+/// every field, `name:nodes:count:`, and one over the public ones, `name:`.
+typed Value subclass: InternalFieldsTemplate
+  field: name :: String = "none"
+  internal field: nodes :: List(String) = #("root")
+  /// A default that is computed anew for each instance.
+  internal field: count :: Integer = (1 to: 4) inject: 0 into: [:a :b | a + b]
+
+  class parse: source :: String -> InternalFieldsTemplate =>
+    self name: "parsed" nodes: (source split: " ") count: 0
+
+  size -> Integer => self.nodes size + self.count

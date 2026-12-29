@@ -24,7 +24,7 @@ defmodule BtAttach.Agent.ClaudeTest do
 
   defp config(env \\ %{}, session \\ nil, given \\ @given, servers \\ Servers.none()) do
     closed = ["Read(.env)"]
-    Claude.config("/c/claude", @installation, @target, session, closed, given, servers, env)
+    Claude.config("/c/claude", @installation, @target, session, closed, given, servers, nil, env)
   end
 
   test "limits the agent to reading, its list and beamtalk-mcp with read and change" do

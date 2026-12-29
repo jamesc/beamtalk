@@ -661,7 +661,7 @@ impl CoreErlangGenerator {
         let type_name = declared_type.map_or_else(|| "Unknown".to_string(), |t| t.to_string());
         let ok_var = self.fresh_temp_var("LateVal");
         // BT-7056: the runtime builds the error and its text.
-        let absent_raise = form::call(
+        let absent_raise = self.annotate_current_send_call(form::call(
             "beamtalk_error",
             "raise_late_unassigned",
             [
@@ -670,7 +670,7 @@ impl CoreErlangGenerator {
                 leaf::atom(field_name.to_string()),
                 leaf::expression_binary_lit(type_name),
             ],
-        );
+        ));
         docvec![
             "case call 'maps':'find'(",
             leaf::atom(field_name.to_string()),

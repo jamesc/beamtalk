@@ -40,10 +40,14 @@ defmodule BtAttach.Agent.Conversation do
     * `:entries`, oldest first: `%{id, at, kind, ...}` with kind `:question` (`:text`, and
       `:pictures`, how many went with it, and `:guide` if something was sent along about the
       guide: its name, with `:guide_gone` once it no longer applies), `:text`, `:error` or
-      `:note` (`:text`), or
+      `:note` (`:text`), `:changed`, or
       `:step` (`:label`, `:what`, `:state`, `:result`, and `:code` if it evaluates some).
       `:at` orders them among other things of this node:
       `System.unique_integer([:positive, :monotonic])`.
+      A question has a `:turn`: the id under which the workspace records what is changed for
+      it. When it is answered, or was stopped, a `:changed` with the same `:turn` stands at
+      its end, with `:began` and `:ended` in milliseconds since 1970. A question of an older
+      IDE has none.
   """
 
   use GenServer
@@ -58,6 +62,7 @@ defmodule BtAttach.Agent.Conversation do
     Memory,
     Permission,
     Picture,
+    Quoted,
     Servers,
     Todo,
     Worker
@@ -108,6 +113,8 @@ defmodule BtAttach.Agent.Conversation do
             asked: Choice.none(),
             worked: nil,
             refused?: false,
+            # The question that is being answered: `%{id, began}`.
+            turn: nil,
             # The guide as it is now, and the version that the agent has: nil for none,
             # `:unknown` in an opened conversation, or `:withdrawn` once it was told that it
             # no longer applies. A turn that failed or was stopped leaves that uncertain.
@@ -192,6 +199,19 @@ defmodule BtAttach.Agent.Conversation do
           optional(:effort) => String.t() | nil
         }) :: :ok | {:error, :not_offered}
   def choose(server \\ __MODULE__, change), do: GenServer.call(server, {:choose, change})
+
+  @doc """
+  Show that what was changed for the question `turn` was undone, in the conversation it is of,
+  and tell the agent there with the next question. `told` is that text, or nil if it needs to
+  know nothing.
+  """
+  @spec undone(GenServer.server(), String.t(), String.t(), String.t() | nil) :: :ok
+  def undone(server \\ __MODULE__, turn, text, told),
+    do: GenServer.call(server, {:undone, turn, text, told})
+
+  @doc "The texts of the questions with these ids, also of other conversations."
+  @spec questions(GenServer.server(), [String.t()]) :: %{String.t() => String.t()}
+  def questions(server \\ __MODULE__, turns), do: GenServer.call(server, {:questions, turns})
 
   @doc "Look at the project's guide again. Whoever follows the conversation gets it."
   @spec look_at_guide(GenServer.server()) :: :ok
@@ -358,7 +378,10 @@ defmodule BtAttach.Agent.Conversation do
         state = %{state | kept: id, version: head.version, title: head.title}
         state = %{state | session: head.session, used: Kept.used_by(head)} |> marked()
         state = with_guide(state, head)
-        {:reply, :ok, publish(Enum.reduce(entries, state, &add(&2, &1)))}
+        state = Enum.reduce(entries, state, &add(&2, &1))
+        noted = notes(state)
+        # They are taken, so they are written down at once: maybe no question follows.
+        {:reply, :ok, publish(if(noted == state, do: state, else: keep(noted)))}
 
       :error ->
         {:reply, {:error, :gone}, state}
@@ -449,6 +472,26 @@ defmodule BtAttach.Agent.Conversation do
       else: {:reply, {:error, :not_offered}, state}
   end
 
+  def handle_call({:undone, turn, text, told}, _from, state) do
+    note = %{kind: :note, text: text}
+    note = if told, do: Map.put(note, :tell, told), else: note
+
+    if asked(state, turn) do
+      {:reply, :ok, state |> add(note) |> keep() |> publish()}
+    else
+      with %{^turn => %{id: id}} <- Kept.questions(dir(state), [turn]),
+           do: Kept.leave_note(dir(state), id, note)
+
+      {:reply, :ok, state}
+    end
+  end
+
+  def handle_call({:questions, turns}, _from, state) do
+    here = for turn <- turns, text = asked(state, turn), into: %{}, do: {turn, text}
+    kept = Kept.questions(dir(state), turns -- Map.keys(here))
+    {:reply, Map.merge(Map.new(kept, fn {turn, %{text: text}} -> {turn, text} end), here), state}
+  end
+
   def handle_call(:look_at_guide, _from, state), do: {:reply, :ok, look_at(state)}
 
   def handle_call({:use_guide, on?}, _from, state) do
@@ -522,8 +565,8 @@ defmodule BtAttach.Agent.Conversation do
 
     state =
       case how do
-        :ok -> next(state)
-        {:error, sentence} -> failed(state, sentence)
+        :ok -> state |> told() |> over() |> next()
+        {:error, sentence} -> state |> failed(sentence) |> over()
       end
 
     {:noreply, publish(keep(state))}
@@ -531,7 +574,7 @@ defmodule BtAttach.Agent.Conversation do
 
   def handle_info({:agent_ended, pid, sentence}, %{worker: {pid, ref, _}, status: :running} = s) do
     Process.demonitor(ref, [:flush])
-    state = failed(finish_steps(%{s | worker: nil, status: :idle}), sentence)
+    state = over(failed(finish_steps(%{s | worker: nil, status: :idle}), sentence))
     {:noreply, publish(keep(state))}
   end
 
@@ -548,12 +591,12 @@ defmodule BtAttach.Agent.Conversation do
           state = %{state | sure?: false}
           text = "Stopped. What the agent changed until then is under Changes."
           # What was written after the stop is meant to be sent.
-          state |> add(%{kind: :note, text: text}) |> next()
+          state |> add(%{kind: :note, text: text}) |> over() |> next()
 
         :running ->
           Logger.error("The agent's process ended: #{inspect(reason)}")
 
-          failed(state, "The agent ended unexpectedly. Ask again to start it anew.")
+          state |> failed("The agent ended unexpectedly. Ask again to start it anew.") |> over()
       end
 
     {:noreply, publish(if(status == :idle, do: state, else: keep(state)))}
@@ -640,9 +683,14 @@ defmodule BtAttach.Agent.Conversation do
 
   # Start a turn. The pictures go with it, and only their number stays here.
   defp begin(state, prompt, pictures, servers) do
+    state = notes(state)
     had = state.has_guide
     {state, sent, about} = guided(state, prompt)
+    sent = sent <> undone_since(state, prompt)
+    turn = %{id: Kept.new_id(), began: System.os_time(:millisecond)}
+    state = %{state | turn: turn}
     question = %{kind: :question, text: prompt, pictures: length(pictures)}
+    question = Map.merge(question, %{turn: turn.id, began: turn.began})
     state = add(state, Map.merge(question, about))
 
     # In a conversation that goes on: else the mark at the question says enough.
@@ -673,10 +721,10 @@ defmodule BtAttach.Agent.Conversation do
       case if(same?, do: state.worker) do
         nil ->
           opts = [given: given] ++ with_servers(state.opts, servers)
-          Worker.start({sent, pictures}, state.session, opts)
+          Worker.start({sent, pictures, turn.id}, state.session, opts)
 
         {pid, _ref, _guard} = worker ->
-          Worker.ask(pid, {sent, pictures})
+          Worker.ask(pid, {sent, pictures, turn.id})
           worker
       end
 
@@ -695,6 +743,44 @@ defmodule BtAttach.Agent.Conversation do
     keep(
       Enum.reduce(servers.refused, state, fn {_name, why}, state -> tell_once(state, why, why) end)
     )
+  end
+
+  # The end of what was said and done for this question.
+  defp over(%{turn: nil} = state), do: state
+
+  defp over(%{turn: %{id: id, began: began}} = state) do
+    changed = %{kind: :changed, turn: id, began: began, ended: System.os_time(:millisecond)}
+    add(%{state | turn: nil}, changed)
+  end
+
+  # What was left for this conversation while it was not open here.
+  defp notes(state),
+    do: dir(state) |> Kept.take_notes(state.kept) |> Enum.reduce(state, &add(&2, &1))
+
+  defp asked(state, turn),
+    do: Enum.find_value(state.entries, &(&1.kind == :question and &1[:turn] == turn and &1.text))
+
+  # A command of Claude Code has to come first. It goes with the next question.
+  defp undone_since(_state, "/" <> _), do: ""
+
+  defp undone_since(state, _prompt),
+    do: Quoted.block(for %{tell: tell} <- Enum.reverse(state.entries), do: tell)
+
+  # Only now it is certain that the agent has what went along. What was undone since the
+  # question was sent goes with the next one. The question is the one that began the turn, not
+  # one that reached the agent in the middle of it, which has no `:turn`.
+  defp told(state) do
+    question = Enum.find(state.entries, &(&1.kind == :question and &1[:turn] != nil))
+
+    entries =
+      for entry <- state.entries do
+        if question != nil and entry.at < question.at and
+             not String.starts_with?(question.text, "/"),
+           do: Map.delete(entry, :tell),
+           else: entry
+      end
+
+    %{state | entries: entries}
   end
 
   # What goes in front of this question about the project's guide, if anything has to.

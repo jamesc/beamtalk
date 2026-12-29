@@ -578,19 +578,22 @@ fn state_declaration_hover_info(state: &StateDeclaration) -> HoverInfo {
     // for the full-declaration formatter), so hover must show it too — a
     // `late` slot's "legitimately unassigned after initialize" contract is
     // exactly what a reader hovering the declaration needs to see.
-    let late_prefix = if state.slot_kind == SlotKind::Late {
+    // The same goes for `internal` (ADR 0071).
+    let late = if state.slot_kind == SlotKind::Late {
         "late "
     } else {
         ""
     };
+    let internal = if state.is_internal { "internal " } else { "" };
+    let modifiers = format!("{internal}{late}");
     let title = if let Some(ty) = &state.type_annotation {
         format!(
-            "`{late_prefix}{} :: {}`",
+            "`{modifiers}{} :: {}`",
             state.name.name,
             beamtalk_core::unparse::unparse_type_annotation_display(ty)
         )
     } else {
-        format!("`{late_prefix}{}`", state.name.name)
+        format!("`{modifiers}{}`", state.name.name)
     };
     let mut hover = HoverInfo::new(title, state.name.span);
 
@@ -603,12 +606,7 @@ fn state_declaration_hover_info(state: &StateDeclaration) -> HoverInfo {
     {
         doc_parts.push(beamtalk_core::doc_extract::strip_skip_markers(doc).into_owned());
     }
-    let variable_label = if state.slot_kind == SlotKind::Late {
-        "_late state variable_"
-    } else {
-        "_state variable_"
-    };
-    doc_parts.push(variable_label.to_string());
+    doc_parts.push(format!("_{modifiers}state variable_"));
     hover = hover.with_documentation(doc_parts.join("\n\n"));
     hover
 }
@@ -1576,10 +1574,15 @@ fn class_reference_hover_info(
                 .state
                 .iter()
                 .map(|s| {
-                    if let Some(ty) = class_info.state_types.get(s) {
-                        format!("{s}: {ty}")
+                    let internal_tag = if class_info.internal_state.contains(s) {
+                        " (internal)"
                     } else {
-                        s.to_string()
+                        ""
+                    };
+                    if let Some(ty) = class_info.state_types.get(s) {
+                        format!("{s}: {ty}{internal_tag}")
+                    } else {
+                        format!("{s}{internal_tag}")
                     }
                 })
                 .collect();
@@ -2244,6 +2247,34 @@ mod tests {
             "Should show the late state variable label, got: {:?}",
             hover.documentation
         );
+    }
+
+    #[test]
+    fn hover_shows_that_a_field_is_internal() {
+        // BT-7391 (ADR 0071): at the declaration, and in the summary of the class.
+        let source = "Actor subclass: Machine\n  late internal state: gears :: Gears\n\nMachine";
+        let (module, _) = parse(lex_with_eof(source));
+        let hierarchy = ClassHierarchy::build(&module).0;
+        let hover_on = |text: &str| {
+            let pos = pos_at(source, source.rfind(text).unwrap());
+            compute_hover(&module, source, pos, &hierarchy, None, None, None).expect("hover")
+        };
+
+        let declaration = hover_on("gears ::");
+        assert!(
+            declaration
+                .contents
+                .contains("`internal late gears :: Gears`"),
+            "{}",
+            declaration.contents
+        );
+        let documentation = declaration.documentation.unwrap_or_default();
+        assert!(
+            documentation.contains("_internal late state variable_"),
+            "{documentation}"
+        );
+        let class = hover_on("Machine").contents;
+        assert!(class.contains("gears: Gears (internal)"), "{class}");
     }
 
     #[test]

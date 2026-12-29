@@ -81,8 +81,8 @@ children_count_test() ->
     %% BT-5952: workspace_edit_executor added.
     %% BT-7286: eval_module_pool added.
     %% BT-7371: workspace_lent_names added.
-    %% BT-7374: workspace_test_index added.
-    ?assertEqual(21, length(ChildSpecs)).
+    %% BT-7374: workspace_test_index and workspace_test_load added.
+    ?assertEqual(22, length(ChildSpecs)).
 
 children_ids_test() ->
     {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
@@ -99,6 +99,7 @@ children_ids_test() ->
     ?assert(lists:member(beamtalk_workspace_findings_store, Ids)),
     ?assert(lists:member(beamtalk_workspace_turns, Ids)),
     ?assert(lists:member(beamtalk_workspace_test_index, Ids)),
+    ?assert(lists:member(beamtalk_workspace_test_load, Ids)),
     %% ADR 0108 hot-reload re-check trigger.
     ?assert(lists:member(beamtalk_alias_xref, Ids)),
     ?assert(lists:member('bt@stdlib@transcript_stream', Ids)),
@@ -337,6 +338,8 @@ all_children_alive_test() ->
             beamtalk_workspace_lent_names,
             %% BT-7374: what is in the project's test files.
             beamtalk_workspace_test_index,
+            %% BT-7374: the load of the tests that no page owns.
+            beamtalk_workspace_test_load,
             %% ADR 0108 hot-reload re-check trigger.
             beamtalk_alias_xref,
             'bt@stdlib@transcript_stream',
@@ -550,7 +553,8 @@ live_development_child_ids() ->
         beamtalk_workspace_findings_store,
         beamtalk_workspace_turns,
         beamtalk_workspace_lent_names,
-        beamtalk_workspace_test_index
+        beamtalk_workspace_test_index,
+        beamtalk_workspace_test_load
     ].
 
 %% The `'Transcript'` stream (the TranscriptStream actor) starts

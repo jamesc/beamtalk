@@ -19,6 +19,7 @@ use crate::core_erlang::dispatch_codegen::{runtime_send_args, runtime_send_doc};
 use crate::core_erlang::errors::{BeamtalkErrorChain, ErrorBinding};
 use crate::core_erlang::sentinel_tags;
 use beamtalk_cerl_doc::form::{self, Layout};
+use beamtalk_cerl_doc::join;
 
 /// The `beamtalk_behaviour_intrinsics` functions the `isKindOf:` lowerings
 /// call. A typed set, so the runtime export contract
@@ -1070,6 +1071,7 @@ impl CoreErlangGenerator {
         let class_term = self.fresh_temp_var("Class");
         let err0 = self.fresh_temp_var("Err");
         let err1 = self.fresh_temp_var("Err");
+        let raise = self.raise_at_send(&err1);
         docvec![
             "let ",
             leaf::var(class_term.clone()),
@@ -1079,12 +1081,10 @@ impl CoreErlangGenerator {
             start(leaf::var(class_term))
                 .message(leaf::var(msg_var.to_string()))
                 .build(
-                    vec![ErrorBinding::plain(err0), ErrorBinding::plain(err1.clone()),],
+                    vec![ErrorBinding::plain(err0), ErrorBinding::plain(err1)],
                     Document::Str(" "),
                 ),
-            "call 'beamtalk_error':'raise'(",
-            leaf::var(err1),
-            ")",
+            raise,
         ]
     }
 
@@ -1381,11 +1381,8 @@ impl CoreErlangGenerator {
                 leaf::var(name_var.clone()),
                 " = ",
                 name_code,
-                " in call 'beamtalk_primitive':'send'(",
-                leaf::var(self.current_state_var()),
-                ", 'fieldAt:', [",
-                leaf::var(name_var),
-                "])",
+                " in ",
+                self.send_to_own_state("fieldAt:", [leaf::var(name_var)]),
             ];
             return Ok(Some(doc));
         }
@@ -1428,6 +1425,16 @@ impl CoreErlangGenerator {
             "fieldAt:",
             vec![leaf::var(name_var.clone())],
         );
+        let map_send = self.annotate_current_send_call(form::call(
+            "beamtalk_primitive",
+            "send",
+            [
+                leaf::var(receiver_var.clone()),
+                leaf::atom("fieldAt:"),
+                docvec!["[", leaf::var(name_var), "]"],
+            ],
+        ));
+        let raise = self.raise_at_send(&error_hint);
         let reflected = docvec![
             "case ",
             object_reference_test_doc(&receiver_var),
@@ -1438,11 +1445,9 @@ impl CoreErlangGenerator {
             // which routes through dispatch/3 (respects ClassKind)
             " <_> when 'true' -> case call 'erlang':'is_map'(",
             leaf::var(receiver_var.clone()),
-            ") of <'true'> when 'true' -> call 'beamtalk_primitive':'send'(",
-            leaf::var(receiver_var.clone()),
-            ", 'fieldAt:', [",
-            leaf::var(name_var),
-            "]) <_> when 'true' -> let ",
+            ") of <'true'> when 'true' -> ",
+            map_send,
+            " <_> when 'true' -> let ",
             leaf::var(class_term.clone()),
             " = call 'beamtalk_primitive':'class_of'(",
             leaf::var(receiver_var),
@@ -1458,9 +1463,8 @@ impl CoreErlangGenerator {
                     ],
                     Document::Str(" ")
                 ),
-            "call 'beamtalk_error':'raise'(",
-            leaf::var(error_hint),
-            ") end end",
+            raise,
+            " end end",
         ];
         let reflected = self.with_field_name_check(
             "fieldAt:",
@@ -1504,6 +1508,24 @@ impl CoreErlangGenerator {
         self.with_call_site_arg_checks("Object", selector, Some(receiver_var), checked, reflected)
     }
 
+    /// A reflection message of an actor to itself, which its state map answers. The call has
+    /// the line itself (BT-7386), as it is nested in a `let`.
+    fn send_to_own_state<const N: usize>(
+        &self,
+        selector: &'static str,
+        arguments: [Document<'static>; N],
+    ) -> Document<'static> {
+        self.annotate_current_send_call(form::call(
+            "beamtalk_primitive",
+            "send",
+            [
+                leaf::var(self.current_state_var()),
+                leaf::atom(selector),
+                docvec!["[", join(arguments, &Document::Str(", ")), "]"],
+            ],
+        ))
+    }
+
     /// `fieldAt:put:` on an actor's own `self`: delegates to
     /// `beamtalk_primitive:send(State, 'fieldAt:put:', ...)` (see the caller).
     fn self_field_at_put_doc(&mut self, arguments: &[Expression]) -> Result<Document<'static>> {
@@ -1520,13 +1542,8 @@ impl CoreErlangGenerator {
             leaf::var(value_var.clone()),
             " = ",
             value_code,
-            " in call 'beamtalk_primitive':'send'(",
-            leaf::var(self.current_state_var()),
-            ", 'fieldAt:put:', [",
-            leaf::var(name_var),
-            ", ",
-            leaf::var(value_var),
-            "])",
+            " in ",
+            self.send_to_own_state("fieldAt:put:", [leaf::var(name_var), leaf::var(value_var)]),
         ])
     }
 
@@ -1587,6 +1604,7 @@ impl CoreErlangGenerator {
             "fieldAt:put:",
             vec![leaf::var(name_var.clone()), leaf::var(value_var.clone())],
         );
+        let raise = self.raise_at_send(&error_hint);
         let (receiver_check_var, name_check_var) = (receiver_var.clone(), name_var.clone());
         let reflected = docvec![
             "case ",
@@ -1610,9 +1628,8 @@ impl CoreErlangGenerator {
                     ],
                     Document::Str(" ")
                 ),
-            "call 'beamtalk_error':'raise'(",
-            leaf::var(error_hint),
-            ") end",
+            raise,
+            " end",
         ];
         let reflected = self.with_field_name_check(
             "fieldAt:put:",
@@ -1663,11 +1680,8 @@ impl CoreErlangGenerator {
                 leaf::var(name_var.clone()),
                 " = ",
                 name_code,
-                " in call 'beamtalk_primitive':'send'(",
-                leaf::var(self.current_state_var()),
-                ", 'hasField:', [",
-                leaf::var(name_var),
-                "])",
+                " in ",
+                self.send_to_own_state("hasField:", [leaf::var(name_var)]),
             ];
             return Ok(Some(doc));
         }
@@ -1733,11 +1747,8 @@ impl CoreErlangGenerator {
                 leaf::var(name_var.clone()),
                 " = ",
                 name_code,
-                " in call 'beamtalk_primitive':'send'(",
-                leaf::var(self.current_state_var()),
-                ", 'clearField:', [",
-                leaf::var(name_var),
-                "])",
+                " in ",
+                self.send_to_own_state("clearField:", [leaf::var(name_var)]),
             ];
             return Ok(Some(doc));
         }

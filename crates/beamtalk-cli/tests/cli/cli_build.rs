@@ -861,6 +861,73 @@ fn undeclared_field_check_knows_which_dependency_classes_can_add_fields() {
     }
 }
 
+/// BT-7391 (ADR 0071): another package can't name an `internal` field of a dependency's
+/// class, and a field that becomes internal rebuilds and refuses the code that used it.
+#[test]
+fn an_internal_field_of_a_dependency_is_refused_also_in_an_incremental_build() {
+    let root = tempfile::tempdir().expect("create tempdir");
+    let template = |modifier: &str| {
+        format!(
+            "typed Value subclass: Template\n  field: name :: String = \"none\"\n  \
+             {modifier}field: nodes :: List(Integer) = #()\n  size -> Integer => self.nodes size\n"
+        )
+    };
+    let dep = write_package(
+        root.path(),
+        "templates",
+        "",
+        &[("template.bt", &template(""))],
+    );
+    let consumer = write_package(
+        root.path(),
+        "consumer",
+        "\n[dependencies]\ntemplates = { path = \"../templates\" }\n",
+        &[
+            (
+                "reader.bt",
+                "Object subclass: Reader\n  read: t :: Template => t nodes\n",
+            ),
+            (
+                "maker.bt",
+                "Object subclass: Maker\n  make -> Integer => (Template name: \"x\" nodes: #()) size\n",
+            ),
+        ],
+    );
+    run(&consumer, "build").success();
+
+    std::fs::write(dep.join("src/template.bt"), template("internal ")).unwrap();
+    run(&consumer, "build").failure();
+    run(&consumer, "check")
+        .failure()
+        .stderr(contains(
+            "Method 'nodes' is internal to package 'templates' and cannot be called from 'consumer'",
+        ))
+        .stderr(contains("Method 'name:nodes:' is internal to package 'templates'"))
+        .stderr(contains("Use 'name:' instead"));
+
+    // The constructor over the public fields, which the class has only now, and a
+    // subclass, whose own checks know the field from the compiled class only.
+    std::fs::write(
+        consumer.join("src/maker.bt"),
+        "Object subclass: Maker\n  make -> Integer => (Template name: \"x\") size\n",
+    )
+    .unwrap();
+    std::fs::write(
+        consumer.join("src/reader.bt"),
+        "Template subclass: Reader\n  read -> Object => self.nodes\n",
+    )
+    .unwrap();
+    run(&consumer, "build").failure().stderr(contains(
+        "Field 'nodes' is internal to package 'templates' and cannot be used from 'consumer'",
+    ));
+    std::fs::write(
+        consumer.join("src/reader.bt"),
+        "Template subclass: Reader\n  read -> Integer => self size\n",
+    )
+    .unwrap();
+    run(&consumer, "build").success();
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------

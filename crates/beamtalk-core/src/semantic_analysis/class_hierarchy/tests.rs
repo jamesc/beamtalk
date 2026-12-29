@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests for class hierarchy construction, method resolution, and inheritance rules.
 use super::builtins::builtin_method;
+use super::hierarchy_queries::StoredSlot;
 use super::*;
 use crate::ast::{
     ClassDefinition, ClassKind, CommentAttachment, Identifier, MethodDefinition,
@@ -2443,7 +2444,8 @@ fn indirect_value_subclass_gets_constructor_anchor_and_verdicts() {
     assert_eq!(
         h.get_class("Leaf").expect("Leaf").auto_ctors,
         Some(AutoConstructors {
-            keyword_constructor: Some("y:".into())
+            keyword_constructor: Some("y:".into()),
+            public_constructor: None,
         }),
         "the keyword decision (own slots only) is the anchor"
     );
@@ -2488,7 +2490,8 @@ fn indirect_value_subclass_user_keyword_suppresses_keyword_verdict() {
     assert_eq!(
         h.get_class("Leaf").expect("Leaf").auto_ctors,
         Some(AutoConstructors {
-            keyword_constructor: None
+            keyword_constructor: None,
+            public_constructor: None,
         })
     );
     let ctors = h.direct_constructors("Leaf");
@@ -2620,14 +2623,16 @@ fn cross_file_pass_anchors_only_derivable_keyword_decisions() {
     assert_eq!(
         anchor("Plain"),
         Some(AutoConstructors {
-            keyword_constructor: Some("y:".into())
+            keyword_constructor: Some("y:".into()),
+            public_constructor: None,
         }),
         "a selector absent from the stored class side is synthesized here"
     );
     assert_eq!(
         anchor("Empty"),
         Some(AutoConstructors {
-            keyword_constructor: None
+            keyword_constructor: None,
+            public_constructor: None,
         }),
         "a slot-less class provably has no keyword constructor"
     );
@@ -2787,9 +2792,15 @@ fn field_at_class_methods_are_direct_call_eligible() {
 /// synthesized keyword constructor's parameters from the stored slot types.
 #[test]
 fn state_path_keyword_constructor_carries_slot_types() {
+    let stored = |name: &str, ty| StoredSlot {
+        name: name.into(),
+        ty,
+        is_internal: false,
+        has_default: false,
+    };
     let slots = vec![
-        (EcoString::from("x"), Some(DeclaredType::simple("Integer"))),
-        (EcoString::from("label"), None),
+        stored("x", Some(DeclaredType::simple("Integer"))),
+        stored("label", None),
     ];
     let mut instance_methods = Vec::new();
     let mut class_methods = Vec::new();

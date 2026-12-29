@@ -175,7 +175,7 @@ pub(crate) fn discover_test_classes_in_hierarchy(
         .wrap_err_with(|| format!("Failed to read '{source_path}'"))?;
 
     let tokens = beamtalk_core::source_analysis::lex_with_eof(&content);
-    let (module, diagnostics) = beamtalk_core::source_analysis::parse(tokens);
+    let (mut module, diagnostics) = beamtalk_core::source_analysis::parse(tokens);
 
     // BT-4304: a file that fails to parse must fail the run with its
     // diagnostics. Parse recovery can drop the class (or its `test*`
@@ -200,6 +200,10 @@ pub(crate) fn discover_test_classes_in_hierarchy(
     }
 
     let load_files = load_directives(&content);
+
+    // Also the tests that the file has outside of its class (`ATest >> testX => …`). What is wrong
+    // with such a method is told by the compile.
+    let _ = beamtalk_core::compilation::fold_same_file_extensions(&mut module);
 
     // The compiler generates one module per .bt file, from its first
     // TestCase subclass; warn when there are several.
@@ -2449,6 +2453,20 @@ mod tests {
         assert_eq!(classes.len(), 1);
         assert_eq!(classes[0].class_name, "MyTest");
         assert_eq!(classes[0].test_methods, vec!["testAdd"]);
+    }
+
+    #[test]
+    fn test_discover_methods_outside_of_the_class() {
+        let (_temp, file) = write_bt_file(
+            "outside_test.bt",
+            "TestCase subclass: OutsideTest\n  helper => 1\n\n\
+             OutsideTest >> testOut => self assert: true\n\n\
+             OutsideTest class >> testNot => 1\n",
+        );
+
+        let (classes, _) = discover_test_classes(&file).unwrap();
+        assert_eq!(classes.len(), 1);
+        assert_eq!(classes[0].test_methods, vec!["testOut"]);
     }
 
     #[test]

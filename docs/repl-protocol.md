@@ -44,7 +44,7 @@ Client and node must be built from the same checkout: `beamtalk_version` (exact,
 
 **Why the build version, not a contract hash (BT-4329).** The lock exists so a client never runs a different compiler from the node's: the CLI compiles locally, and MCP's offline lint uses its own linked `beamtalk-core`. A protocol-contract hash (op set plus wire shapes) would let a binary with a different compiler attach whenever the wire happens to be unchanged — exactly the drift BT-4327 closed. A hash alongside the version would add nothing, since the exact version is already the stricter check. Running nodes being invalidated by unrelated commits is the intended cost. The one client that compiles nothing, the VS Code extension, already gets a protocol-only gate (below).
 
-**Display vs. identity (BT-4812).** `beamtalk --version` and the REPL banner print `BEAMTALK_BUILD_ID` (`0.11.0-edge+<sha> (<date>)`, `.dirty` marker, channel), which is for people. The lock compares `BEAMTALK_VERSION` only, so the date, channel and `.dirty` never affect whether a client may attach.
+**Display vs. identity (BT-4812).** `beamtalk --version` and the REPL banner print `BEAMTALK_BUILD_ID` (`0.11.2-edge+<sha> (<date>)`, `.dirty` marker, channel), which is for people. The lock compares `BEAMTALK_VERSION` only, so the date, channel and `.dirty` never affect whether a client may attach.
 
 **Known limitation: dirty trees (BT-4329).** Neither side carries a `-dirty` suffix: both derivations report the clean `HEAD` sha. Cargo reruns `beamtalk-build`'s build script only when its `rerun-if-changed` paths (`HEAD`, refs, `packed-refs`) change, so a dirty flag on the Rust side would be frozen at whatever the last build-script run saw, while `scripts/version.escript` computes its own at Erlang build time — the two would disagree when nothing really differs. Tracking the working tree would rerun the build script on every build, the rebuild storm BT-3879 removed. A client and node built from different uncommitted edits of the same commit therefore pass the lock. The fix is to restart the workspace after `just build`, which rebuilds both sides together.
 
@@ -672,7 +672,11 @@ run.
 * `senders`: `sites`, the methods of the classes that are not loaded that send `selector`, as
   `nav-query` has them.
 * `tests-of`: `tests`, the test classes whose methods name `class`, each `{class, loaded, tests}`,
-  loaded or not.
+  loaded or not, and `names`, the classes that `class` names itself when it is in a test file.
+* `load`: `load`, the load that `load-tests` with `background` started, or the last one: `{run, of,
+  state, done, total, stopping}`, with `of` the `class` it was started for or `null`, `state` one of `starting`, `compiling`, `loading`, `finished`, `stopped`
+  and `failed`, and `done` of `total` the files that are compiled, or loaded. After the end it has
+  `result`, the value of `load-tests`, or `error`. `null` when there was none.
 * `class`: `class`, a row as for `classes` with the `definition`, the whole `comment` and the `source`
   of each method; `null` for a class that is loaded or in no test file.
 
@@ -683,7 +687,8 @@ run.
   "value": {
     "state": "ready",
     "broken": [],
-    "tests": [{"class": "CounterTest", "loaded": false, "tests": ["testIncrement"]}]
+    "tests": [{"class": "CounterTest", "loaded": false, "tests": ["testIncrement"]}],
+    "names": []
   },
   "status": ["done"]
 }
@@ -709,6 +714,16 @@ the `:change` capability (Owner-only) at the facade.
 ```json
 {"op": "load-tests", "id": "msg-053"}
 ```
+
+With `"class": "CounterTest"` only that test class is loaded, with what it needs: its superclasses in
+`test/`, the classes there that these name, and the files that have more than classes. It takes a
+moment where all tests of a big project take a minute.
+
+With `"background": true` and a `run` id the load belongs to the workspace: the request answers at
+once with `load` (as `project-tests` with the kind `load` does, which tells how far it is), and the
+load goes on when the client is gone. While one is under way, that one is answered and no second
+one starts. `cancel-tests` with its `run` stops it after the file it is at: what is loaded stays, and
+the next load takes up the rest.
 
 **Response:**
 ```json
@@ -959,7 +974,7 @@ Returns the list of supported operations with their parameters, protocol version
     "describe": {"params": []},
     "health": {"params": []}
   },
-  "versions": {"protocol": "2.0", "beamtalk": "0.11.0"},
+  "versions": {"protocol": "2.0", "beamtalk": "0.11.2"},
   "capabilities": {"request_jobs": true},
   "status": ["done"]
 }
@@ -1058,7 +1073,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `test-all` | — | `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `list-tests` | — | — | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `project-tests` | `kind` | `selector`, `class` | `workspace` | `read` | `beamtalk_repl_ops_test_files` |
-| `load-tests` | — | `run` | `compiler` | `change` | `beamtalk_repl_ops_dev` |
+| `load-tests` | — | `run`, `background`, `class` | `compiler` | `change` | `beamtalk_repl_ops_dev` |
 | `cancel-tests` | `run` | — | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `load-source` | `source` | — | `compiler` | `change` | `beamtalk_repl_ops_load` |
 | `load-project` | — | `path`, `include_tests`, `force`, `package_name`, `run` | `compiler` | `change` | `beamtalk_repl_ops_load` |
@@ -1278,7 +1293,7 @@ contract; the table gives the shape per operation family.
 | Actors | `actors`, `inspect`, `kill`, `interrupt`, `pid-stats` | `{actors, [ActorMeta]}` (over distribution each also has `pid_text`, `queue_depth` and `doing`; the wire does not) · `{inspect, FieldMap \| binary()}` · `{status, ok}` · `{value, StatsMap}` |
 | Sessions | `sessions`, `close`, `health`, `shutdown` | `{sessions, [SessionMeta]}` (`#{id, connections}`, sorted: every live session registered in `beamtalk_session_table`, the ids `resume`, `join` and `close` can act on; a LiveView session is not listed (BT-5807); the wire carries the same `id` and `connections`) · `{status, ok}` · `{health, WorkspaceId, Nonce}` |
 | Loading | `load-source`, `load-project`, `save-section`, `save-native-source`, `save-method`, `save-class`, `revert-method`, `revert-entries`, `reload-file`, `remove-method`, `remove-class`, `rename-class`, `rename-method` | `{loaded, [LoadedClass], Warnings}` · `{load_project, Classes, Errors, Summary, Warnings}` · `{value, Map}` |
-| Workspace state | `flush`, `changes`, `agent-turn`, `info`, `project-text`, `start-application`, `packages` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated, pending_truncated, dirty, open_turns}` (`open_turns` lists the questions that an IDE's agent works on now; at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`; `pending_truncated` is `true` when a pending one may be missing; `dirty` lists every changed selector by class; an entry's `holdsAutoflush` is `true` when autoflush is on and waits because of it, see below; `hiddenByTries` lists the `seq`s of later tries of the same method that hide an entry although a flush still writes it, and is empty for any other: such an entry is `shadowed` but has its `diff`, and is undone together with those tries through `revert-entries`) · `#{version, node, workspace_id, settings, project, application}`, wire-shaped (binary keys, `null` for absent); `project` is `#{name, dependencies, supervisor, texts}`, or `null` without a package; `dependencies` lists the packages that the project itself depends on, and is `null` while its application is not loaded; `supervisor` is the class its `[application]` names, or `null`; `texts` are those of `README.md` and `AGENTS.md` that it has, which `project-text` answers as `#{name, text, truncated}` (at most 256 KiB, no other file, also not through a link, but one of the two may be a link to the other); `application` is `#{state, name, reason, report, unset, missing}` (BT-7373): `state` is `none`, `starting`, `running`, `stopped` (it ran and has ended), `failed` or `not_started` (somebody asked for that); `reason` is one line, `report` all of it; `missing` names the environment variables the report says are missing, `unset` every word of it that could be one the workspace doesn't have · for `start-application`, which starts the project's application if it doesn't run, the same `application` afterwards |
+| Workspace state | `flush`, `changes`, `agent-turn`, `info`, `project-text`, `start-application`, `packages` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated, pending_truncated, dirty, open_turns, defined_classes}` (`open_turns` lists the questions that an IDE's agent works on now; `defined_classes` has, by question, the classes that evaluated code defined for it, which are no entries; at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`; `pending_truncated` is `true` when a pending one may be missing; `dirty` lists every changed selector by class; an entry's `holdsAutoflush` is `true` when autoflush is on and waits because of it, see below; `hiddenByTries` lists the `seq`s of later tries of the same method that hide an entry although a flush still writes it, and is empty for any other: such an entry is `shadowed` but has its `diff`, and is undone together with those tries through `revert-entries`) · `#{version, node, workspace_id, settings, project, application}`, wire-shaped (binary keys, `null` for absent); `project` is `#{name, dependencies, supervisor, texts}`, or `null` without a package; `dependencies` lists the packages that the project itself depends on, and is `null` while its application is not loaded; `supervisor` is the class its `[application]` names, or `null`; `texts` are those of `README.md` and `AGENTS.md` that it has, which `project-text` answers as `#{name, text, truncated}` (at most 256 KiB, no other file, also not through a link, but one of the two may be a link to the other); `application` is `#{state, name, reason, report, unset, missing}` (BT-7373): `state` is `none`, `starting`, `running`, `stopped` (it ran and has ended), `failed` or `not_started` (somebody asked for that); `reason` is one line, `report` all of it; `missing` names the environment variables the report says are missing, `unset` every word of it that could be one the workspace doesn't have · for `start-application`, which starts the project's application if it doesn't run, the same `application` afterwards |
 | Git | `git-status`, `git-diff`, `git-log`, `git-stage`, `git-unstage`, `git-commit`, `git-revert-file` | `{value, Map}`, wire-shaped: a status, a diff pair, a commit list, or the path / `committed` echoed back |
 | Process navigation | `children`, `process-info`, `process-tree`, `process-tree-system`, `nodes` | `{children, #{children, truncated}}` (rows keep a live `handle` over distribution; `encode/2` sends its stable id) · `{value, #{pid, alive, ...}}` · `{value, #{nodes => [Row], truncated}}` (process trees) · `{value, [Row]}` (`nodes`) |
 | Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `statements`, `input-finished`, `command`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `project-tests`, `load-tests`, `cancel-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |

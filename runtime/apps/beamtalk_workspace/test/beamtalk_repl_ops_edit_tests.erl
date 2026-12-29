@@ -746,7 +746,8 @@ revert_entries_op() ->
                 #{
                     <<"class">> => Name,
                     <<"selector">> => <<"editOpsSetKept">>,
-                    <<"reason">> => <<"it was edited after that">>
+                    <<"reason">> => <<"it was edited after that">>,
+                    <<"edited_by">> => <<"human">>
                 }
             ]
         }},

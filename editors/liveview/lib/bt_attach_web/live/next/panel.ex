@@ -58,11 +58,16 @@ defmodule BtAttachWeb.Live.Next.Panel do
   attr :older, :list, required: true, doc: "the older conversations, while they are listed"
   attr :pictures, :list, required: true, doc: "what goes with the next question"
   attr :upload, :any, required: true
+  attr :turns, :map, required: true, doc: "what was changed for each question"
+  attr :cut, :boolean, required: true, doc: "whether there are changes that are not in the list"
   attr :changed, :integer, required: true, doc: "how many unsaved changes are the agent's"
 
   def panel(assigns) do
     blocks =
-      Stream.blocks(assigns.entries, if(assigns.agent, do: assigns.agent.entries, else: []))
+      Stream.blocks(
+        assigns.entries,
+        if(assigns.agent, do: Agent.shown(assigns.agent.entries, assigns.turns), else: [])
+      )
 
     assigns =
       assign(assigns,
@@ -157,6 +162,8 @@ defmodule BtAttachWeb.Live.Next.Panel do
               block={block}
               rows={@rows}
               agent={@agent}
+              turns={@turns}
+              cut={@cut}
               unfolded={@unfolded}
               asked={@asked}
               working={block == @last and @agent != nil and @agent.status != :idle}
@@ -263,6 +270,8 @@ defmodule BtAttachWeb.Live.Next.Panel do
   attr :block, :any, required: true
   attr :rows, :list, required: true
   attr :agent, :map, required: true
+  attr :turns, :map, required: true
+  attr :cut, :boolean, required: true
   attr :unfolded, :any, required: true
   attr :asked, :integer, required: true, doc: "when the latest question was sent"
   attr :working, :boolean, required: true, doc: "whether the agent is at this block now"
@@ -307,6 +316,14 @@ defmodule BtAttachWeb.Live.Next.Panel do
     """
   end
 
+  defp block(%{block: {:said, %{kind: :changed} = entry}} = assigns) do
+    assigns = assign(assigns, :entry, entry)
+
+    ~H"""
+    <Agent.line entry={@entry} turns={@turns} cut={@cut} />
+    """
+  end
+
   defp block(%{block: {:said, entry}} = assigns) do
     assigns = assign(assigns, :entry, entry)
 
@@ -337,6 +354,8 @@ defmodule BtAttachWeb.Live.Next.Panel do
   defp asked(%{entries: said}),
     do: said |> Enum.filter(&(&1.kind == :question)) |> Enum.map(& &1.at) |> Enum.max(fn -> 0 end)
 
+  # The line of the question says it already.
+  defp said?({:said, %{kind: :changed}}), do: false
   defp said?({kind, _}), do: kind in [:said, :steps]
   defp said?(nil), do: false
 

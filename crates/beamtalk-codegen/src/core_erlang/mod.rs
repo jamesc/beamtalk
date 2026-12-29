@@ -721,7 +721,7 @@ impl CoreErlangGenerator {
             return Self::class_object_tuple_doc(class_name);
         }
         let state_var = self.current_state_var();
-        let error_doc = Self::class_not_found_error_doc(class_name);
+        let error_doc = self.class_not_found_error_doc(class_name);
         docvec![
             "case call 'maps':'find'(",
             leaf::atom(class_name.to_string()),
@@ -809,7 +809,7 @@ impl CoreErlangGenerator {
             return None;
         }
         let class_name = name.name.as_str();
-        let error_doc = Self::class_not_found_error_doc(class_name);
+        let error_doc = self.class_not_found_error_doc(class_name);
         let reference = docvec![
             "case ",
             Self::class_exists_doc(class_name),
@@ -918,14 +918,17 @@ impl CoreErlangGenerator {
     /// Returns the document fragment for the `<'false'>` branch of a
     /// `case` on [`Self::class_exists_doc`]. The runtime writes the hint: it knows whether the
     /// class's module was refused at load.
-    pub(in crate::core_erlang) fn class_not_found_error_doc(class_name: &str) -> Document<'static> {
+    pub(in crate::core_erlang) fn class_not_found_error_doc(
+        &self,
+        class_name: &str,
+    ) -> Document<'static> {
         docvec![
             "<'false'> when 'true' -> ",
-            form::call(
+            self.annotate_current_send_call(form::call(
                 "beamtalk_class_dispatch",
                 "raise_undefined_class",
                 [leaf::atom(class_name.to_string())]
-            ),
+            )),
             " ",
         ]
     }
