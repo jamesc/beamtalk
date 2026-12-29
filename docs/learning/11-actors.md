@@ -484,7 +484,7 @@ yourself a message with `self after:`, and `cancel` there. See
 Most actors use `Actor subclass:`. If you need to receive raw Erlang messages
 (from sockets, ports and Erlang libraries), use `Server subclass:`
 instead. Server is an abstract subclass of Actor — migration is a one-word
-change. See the [Server documentation](../guide-servers-and-timers.md#server--otp-interop-adr-0065)
+change. See the [Server documentation](../guide-servers-and-timers.md#servers-and-raw-messages)
 for details.
 
 ## Key differences from Value classes

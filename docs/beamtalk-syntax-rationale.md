@@ -522,7 +522,7 @@ result := agent analyze: data
 agent logEvent: data!       // ! sends via gen_server:cast
 ```
 
-Synchronous sends (`.`) use `gen_server:call`; async sends (`!`) use `gen_server:cast`. See [Actors](guide-actors.md#actor-message-passing) for full messaging semantics.
+Synchronous sends (`.`) use `gen_server:call`; async sends (`!`) use `gen_server:cast`. See [Actors](guide-actors.md#defining-and-using-an-actor) for full messaging semantics.
 
 ### Pattern Matching
 
@@ -536,7 +536,7 @@ Destructuring assignment is also supported: `{x, y} := expr` for tuples, `#[a, .
 
 ### Supervision Trees
 
-Beamtalk provides declarative OTP supervision via `Supervisor subclass:` and `DynamicSupervisor subclass:` (ADR 0059). See [Supervision](guide-supervision.md#supervision-trees-adr-0059) for the full specification.
+Beamtalk provides declarative OTP supervision via `Supervisor subclass:` and `DynamicSupervisor subclass:` (ADR 0059). See [Supervision](guide-supervision.md#a-supervisor-and-its-children) for the full specification.
 
 ```
 Supervisor subclass: WebApp

@@ -18,6 +18,7 @@ defmodule BtAttachWeb.Live.Next.Home do
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.TestFiles
+  alias BtAttachWeb.Live.Next.Tests
   alias BtAttachWeb.Live.RequestContext
 
   # The places that are gone back to. An object may not be there any more, and the other
@@ -127,15 +128,29 @@ defmodule BtAttachWeb.Live.Next.Home do
   def rows(%{state: a} = assigns) do
     classes = project_classes(a.rows)
     last = last(a.last, a.rows)
+    empty? = classes == []
+    new? = a.last == nil and length(classes) <= @new_project and not assigns.unloaded
+    try = if("Main" in classes, do: "Main", else: main_class(a.project, a.rows))
+    # Nothing is said of tests while it isn't known that there are any.
+    some? = Tests.classes(a.rows) != []
+    tests? = some? or a.test_files.state == "failed"
+
+    steps = %{
+      make: empty? and a.role == :owner,
+      try: if(assigns.work, do: try),
+      # The row of the tests has the same link.
+      tests: not empty? and not tests?,
+      ask: a.agent != nil and assigns.work
+    }
 
     assigns =
       assign(assigns,
         last: last,
         reading: reading(a.project, a.rows),
         changes: changes(a),
-        new?: a.last == nil and length(classes) <= @new_project and not assigns.unloaded,
-        empty?: classes == [],
-        try: if("Main" in classes, do: "Main", else: main_class(a.project, a.rows))
+        tests?: a.attached and tests?,
+        more?: some? and (TestFiles.unsure(a.test_files) != nil or a.test_files.broken != []),
+        steps: if(new? and Enum.any?(Map.values(steps)), do: steps)
       )
 
     ~H"""
@@ -144,9 +159,17 @@ defmodule BtAttachWeb.Live.Next.Home do
       <p><.link patch={@last.path} class="link">{@last.title}</.link></p>
     </div>
     <%!-- One that doesn't run has its banner above every page, with a button to start it. --%>
-    <div :if={@state.application_runs} class="sec">
+    <div :if={@state.attached and @state.application_runs} class="sec">
       <h2>Application</h2>
       <p>Running <.link patch={Paths.processes()} class="link">Processes</.link></p>
+    </div>
+    <div :if={@tests?} class="sec">
+      <h2>Tests</h2>
+      <p>
+        <Tests.outcome of={:all} state={@state} where={false} />
+        <span :if={@more?} class="mute">There may be more.</span>
+        <.link patch={Paths.tests()} class="link">Open the tests</.link>
+      </p>
     </div>
     <div :if={@reading != []} class="sec">
       <h2>Begin reading</h2>
@@ -158,11 +181,11 @@ defmodule BtAttachWeb.Live.Next.Home do
       <h2>Changes</h2>
       <p><.link patch={Paths.changes()} class="link">{Enum.join(@changes, " · ")}</.link></p>
     </div>
-    <div :if={@new?} class="sec">
+    <div :if={@steps} class="sec">
       <h2>First steps</h2>
       <p>
         <button
-          :if={@empty? and @state.role == :owner}
+          :if={@steps.make}
           type="button"
           class="link"
           phx-click="structure"
@@ -171,17 +194,17 @@ defmodule BtAttachWeb.Live.Next.Home do
           Make a class
         </button>
         <button
-          :if={@try != nil and @work}
+          :if={@steps.try}
           type="button"
           class="link"
           phx-click="work_try"
-          phx-value-code={@try <> " "}
+          phx-value-code={@steps.try <> " "}
         >
-          Try {@try} in the Workspace
+          Try {@steps.try} in the Workspace
         </button>
-        <.link :if={not @empty?} patch={Paths.tests()} class="link">Open the tests</.link>
+        <.link :if={@steps.tests} patch={Paths.tests()} class="link">Open the tests</.link>
         <button
-          :if={@state.agent != nil and @work}
+          :if={@steps.ask}
           type="button"
           class="link"
           phx-click="box"

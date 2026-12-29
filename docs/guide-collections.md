@@ -367,7 +367,7 @@ Two methods don't answer a `Result`: `isOpen` answers a `Boolean`, and `lines` a
 - **Errors are in the `Result`:** any operation on a closed handle, a read with `#write`, a write with `#read`. Only `lines` raises instead, if the handle is closed or write-only.
 - **Prefer `open:mode:do:`.** It closes the handle however the block ends. The block runs in your own process, may use `File` again, and has no time limit.
 - **A handle of `open:mode:` is closed when its owner ends.** The owner is the process that opened it (an actor, a test, a script) or, at the REPL, the session, so the handle lives from one input to the next.
-- You can keep a handle in a field, but not [send it to another actor](guide-actors.md#sendability-tiers-adr-0103) or to another node.
+- You can keep a handle in a field, but not [send it to another actor](guide-actors.md#what-may-be-sent) or to another node.
 
 ## JSON
 
