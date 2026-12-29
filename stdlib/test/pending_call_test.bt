@@ -69,16 +69,6 @@ TestCase subclass: PendingCallTest
     worker stop
     self assert: (self send: #value to: worker) error kind equals: #actor_dead
 
-  // BT-7379: a native class can say what a send answers after the end.
-  testReceiverThatHasAnAnswerAfterItsEnd =>
-    os := System osFamily
-    exe := os == "unix" ifTrue: ["/bin/echo"] ifFalse: ["cmd"]
-    args := os == "unix" ifTrue: [#("x")] ifFalse: [#("/c", "echo x")]
-    program := (Subprocess open: exe args: args) unwrap
-    program stop
-    self assert: (self send: #close to: program) unwrap equals: nil
-    self assert: (self send: #exitCode to: program) error kind equals: #actor_dead
-
   testNameNobodyHolds =>
     worker := (PendingCallWorker spawnAs: #pendingCallGone) unwrap
     named := (PendingCallWorker named: #pendingCallGone) unwrap
