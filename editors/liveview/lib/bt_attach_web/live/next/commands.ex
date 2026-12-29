@@ -68,8 +68,8 @@ defmodule BtAttachWeb.Live.Next.Commands do
   end
 
   defp unknown(name, nearest) do
-    guess = if is_binary(nearest), do: " Did you mean #{nearest}?"
-    "There is no command #{name}.#{guess} :help lists them."
+    guess = if is_binary(nearest), do: " Did you mean `#{nearest}`?"
+    "There is no command `#{name}`.#{guess} `:help` lists them."
   end
 
   defp refused({:error, reason} = error) do

@@ -276,7 +276,7 @@ dispatch_rpc_entry(ClassBin, SelectorBin, Argv) ->
     case beamtalk_repl_eval:validate_run_entry(ClassBin, SelectorBin, Argv) of
         {ok, ValidArgv} ->
             %% BT-5406/BT-5408: a node still booting has not yet activated its
-            %% classes, so wait it out rather than answering "Unknown class".
+            %% classes, so wait it out rather than answering "No class is called".
             case await_boot_complete(?BOOT_WAIT_MS) of
                 true ->
                     beamtalk_repl_eval:dispatch_sync(ClassBin, SelectorBin, ValidArgv, release);

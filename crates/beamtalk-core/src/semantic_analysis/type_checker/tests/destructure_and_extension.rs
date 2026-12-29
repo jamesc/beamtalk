@@ -69,7 +69,7 @@ fn test_tuple_destructure_binds_vars_in_env() {
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -183,7 +183,7 @@ Base subclass: Child
     let dnu_warnings: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),

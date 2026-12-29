@@ -155,6 +155,8 @@ TestCase subclass: PendingCallTest
     error := (server call: #it) timeoutError
     self assert: error kind equals: #timeout
     self assert: error selector equals: #park
+    self
+      assert: (error message startsWith: "This PendingCallWorker did not answer `park` in time (")
     worker release: 5
     self assert: (self answerOf: #it in: server) unwrap equals: 5
 

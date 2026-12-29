@@ -318,7 +318,7 @@ own(Key) ->
 -spec unknown_casts_text([{atom(), atom()}, ...]) -> binary().
 unknown_casts_text([{_, First} | _] = Casts) ->
     Each = lists:join(", ", [
-        io_lib:format("~ts does not understand '~ts'", [Class, Selector])
+        io_lib:format("~ts has no `~ts`", [Class, Selector])
      || {Class, Selector} <- Casts
     ]),
     beamtalk_error:chars_to_binary([

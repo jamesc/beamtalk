@@ -48,14 +48,14 @@ sync_names_file_and_line(Ctx = #{class := Class}) ->
         [Dnu, Unresolved] = sync(Ctx),
         ?assertEqual(
             iolist_to_binary([
-                "Integer does not understand 'zzqxwv' in ", Path, " at line 2"
+                "Integer has no `zzqxwv`. In ", Path, " at line 2"
             ]),
             Dnu
         ),
         %% The hint follows on a line of its own, as in every warning of the REPL.
         [First, <<"Hint: ", _/binary>>] = binary:split(Unresolved, <<"\n">>),
         ?assertEqual(
-            iolist_to_binary(["Unresolved class `Nowhere` in ", Path, " at line 4"]), First
+            iolist_to_binary(["No class is called `Nowhere`. In ", Path, " at line 4"]), First
         ),
         %% Nothing is compiled, so nothing is said.
         ?assertEqual([], sync(Ctx)),
@@ -155,7 +155,7 @@ saved_methods_warn(Ctx = #{class := Class}) ->
     {"methods", fun() ->
         _ = write(Ctx, Class, [header(Class), "  one => 1\n"]),
         [] = sync(Ctx),
-        Expected = [<<"Integer does not understand 'zzqxwv'">>],
+        Expected = [<<"Integer has no `zzqxwv`.">>],
         ?assertEqual(Expected, eval([Class, " >> one => 3 zzqxwv"])),
         ?assertEqual(
             Expected ++ Expected, eval([Class, " >> one => (3 zzqxwv) + (4 zzqxwv)"])

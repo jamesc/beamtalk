@@ -43,6 +43,9 @@ pub(crate) struct Warning {
     /// The file of the text when it is another than the compiled one: a
     /// protocol's, for a method the class has from it.
     pub(crate) file: Option<String>,
+    /// What the diagnostic is about (BT-6062). When the code then fails on just
+    /// that, the REPL shows the error alone (BT-7377).
+    pub(crate) subject: Option<beamtalk_core::source_analysis::DiagnosticSubject>,
 }
 
 impl Warning {
@@ -59,6 +62,7 @@ impl Warning {
         Self {
             message: d.message.to_string(),
             hint: d.hint.as_ref().map(ToString::to_string),
+            subject: d.subject.clone(),
             ..Self::default()
         }
     }
@@ -116,6 +120,7 @@ impl From<&DiagInfo> for Warning {
         Self {
             message: d.message.clone(),
             hint: d.hint.clone(),
+            subject: d.subject.clone(),
             ..Self::default()
         }
     }

@@ -39,7 +39,7 @@ payload; paste it into the fixture.
 examples() ->
     Warning = #{message => <<"Unused variable: x">>, hint => <<"remove it or prefix with _">>},
     ClassNotFound = beamtalk_error:with_message(
-        beamtalk_error:new(class_not_found, 'Counter'), <<"Class not found: Missing">>
+        beamtalk_error:new(class_not_found, 'Counter'), <<"No class is called `Missing`.">>
     ),
     Frames = [
         #{

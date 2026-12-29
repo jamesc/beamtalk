@@ -138,6 +138,11 @@
 %% (`beamtalk_error:as_unanswered/1`), which makes it a `ConcurrencyError` (BT-7308).
 -define(BT_UNANSWERED_KEY, unanswered).
 
+%% The `details` key that says which name was not found, for an error whose hint is only
+%% shown when no name is near that one (`beamtalk_error:with_near/3`, BT-7377). A
+%% `beamtalk_near_names:query()`. `Exception>>details` leaves it out.
+-define(BT_NEAR_KEY, near_query).
+
 %% @doc Located error wrapper for compile-time errors with source spans.
 %%
 %% Compile-time errors include source location information.

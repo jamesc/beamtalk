@@ -80,7 +80,7 @@ defmodule BtAttachWeb.WorkspaceReloadFindingsTest do
       classification: Keyword.get(opts, :classification, :signature_change),
       severity: Keyword.get(opts, :severity, "warning"),
       category: Keyword.get(opts, :category, "Dnu"),
-      message: Keyword.get(opts, :message, "String does not understand '+'"),
+      message: Keyword.get(opts, :message, "String has no `+`."),
       note: Keyword.get(opts, :note),
       sites: Keyword.get(opts, :sites, [%{method: "refresh", line: 14}])
     }
@@ -119,7 +119,7 @@ defmodule BtAttachWeb.WorkspaceReloadFindingsTest do
           classification: "signature_change",
           severity: "warning",
           category: "Dnu",
-          message: "String does not understand '+'",
+          message: "String has no `+`.",
           note: nil,
           sites: [%{method: "refresh", line: 14}]
         }
@@ -128,7 +128,7 @@ defmodule BtAttachWeb.WorkspaceReloadFindingsTest do
       {:ok, _view, html} = live(owner_conn(conn), "/classic")
 
       assert html =~ "Dashboard"
-      assert html =~ "String does not understand"
+      assert html =~ "String has no"
     end
 
     test "the panel shows the empty state when there are no findings", %{conn: conn} do
@@ -152,7 +152,7 @@ defmodule BtAttachWeb.WorkspaceReloadFindingsTest do
       send(view.pid, {:beamtalk_announcement, make_ref(), :ReloadCheckCompleted, :handler, event})
 
       assert eventually(fn -> render(view) =~ "Dashboard" end)
-      assert render(view) =~ "String does not understand"
+      assert render(view) =~ "String has no"
     end
 
     test "a clean re-check clears a previously-stale finding for the same owner (reload-fixes-reload)",
@@ -165,7 +165,7 @@ defmodule BtAttachWeb.WorkspaceReloadFindingsTest do
           classification: "signature_change",
           severity: "warning",
           category: "Dnu",
-          message: "String does not understand '+'",
+          message: "String has no `+`.",
           note: nil,
           sites: [%{method: "refresh", line: 14}]
         }

@@ -196,11 +196,11 @@ Object subclass: Caller
     );
     assert!(
         msgs.iter()
-            .any(|m| m.starts_with("Result") && m.contains("'bogusSelector'")),
+            .any(|m| m.starts_with("Result") && m.contains("has no `bogusSelector`.")),
         "`send:` is typed Result: {msgs:#?}"
     );
     assert!(
-        !msgs.iter().any(|m| m.contains("'isOk'")),
+        !msgs.iter().any(|m| m.contains(" no isOk")),
         "`isOk` resolves on Result: {msgs:#?}"
     );
 }
@@ -255,7 +255,7 @@ Object subclass: Caller
     let diags = checker_diagnostics(&source);
     let dnu = diags
         .iter()
-        .find(|d| d.message == "Wire class does not understand 'sned:'")
+        .find(|d| d.message == "Wire class has no `sned:`.")
         .unwrap_or_else(|| panic!("DNU expected: {diags:#?}"));
     // Same severity as a `:: P` instance receiver's DNU.
     assert_eq!(dnu.severity, crate::source_analysis::Severity::Hint);
@@ -324,7 +324,7 @@ Value subclass: Holder
     let msgs = messages(&checker_diagnostics(&source));
     let dnus = msgs
         .iter()
-        .filter(|m| m.as_str() == "Wire class does not understand 'sned:'")
+        .filter(|m| m.as_str() == "Wire class has no `sned:`.")
         .count();
     assert_eq!(
         dnus, 2,
@@ -548,7 +548,7 @@ Value subclass: Holder
     );
     let msgs = messages(&checker_diagnostics(&source));
     assert!(
-        msgs.contains(&"Wire class does not understand 'sned:'".to_string()),
+        msgs.contains(&"Wire class has no `sned:`.".to_string()),
         "the accessor answers Wire class, not Dynamic: {msgs:#?}"
     );
 }
@@ -574,7 +574,7 @@ Object subclass: Caller
     let diags = checker_diagnostics(&source);
     let lines: Vec<usize> = diags
         .iter()
-        .filter(|d| d.message.contains("Wire class") && !d.message.contains("understand"))
+        .filter(|d| d.message.contains("Wire class") && !d.message.contains(" no "))
         .map(|d| source[..d.span.start() as usize].lines().count())
         .collect();
     let line_of = |needle: &str| {
@@ -1045,7 +1045,7 @@ Object subclass: Caller
     let msgs = messages(&checker_diagnostics(source));
     assert!(
         msgs.iter()
-            .any(|m| m.starts_with("Integer") && m.contains("'bogusSelector'")),
+            .any(|m| m.starts_with("Integer") && m.contains("has no `bogusSelector`.")),
         "block param is typed Integer from the class requirement: {msgs:#?}"
     );
 }

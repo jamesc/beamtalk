@@ -365,8 +365,11 @@ defmodule BtAttachWeb.NextLiveTest do
       Stub.put_eval_result(
         {:ok, %{errors: [], unchangedCount: 0}, "",
          [
-           %{message: "Unresolved class `Nowhere` in src/a.bt at line 10", hint: "Not defined."},
-           %{message: "Integer does not understand 'foo' in src/a.bt at line 9", hint: nil}
+           %{
+             message: "No class is called `Nowhere`. In src/a.bt at line 10",
+             hint: "Not defined."
+           },
+           %{message: "Integer has no `foo`. In src/a.bt at line 9", hint: nil}
          ]}
       )
 
@@ -374,9 +377,13 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> element(".unloaded button", "Load the project") |> render_click()
       render_async(view)
 
-      assert view |> element(".entry .amber") |> render() =~
-               "Warning: Unresolved class `Nowhere` in src/a.bt at line 10\nHint: Not defined.\n" <>
-                 "Warning: Integer does not understand"
+      assert view
+             |> element(".entry .amber")
+             |> render()
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.text() =~
+               "Warning: No class is called Nowhere. In src/a.bt at line 10\nHint: Not defined.\n" <>
+                 "Warning: Integer has no"
     end
 
     for {what, reply} <- [
@@ -1279,13 +1286,13 @@ defmodule BtAttachWeb.NextLiveTest do
     end
 
     test "a new class shows the compiler's warnings on lines of their own", %{conn: conn} do
-      Stub.put_save_warnings(["Unresolved class `Nowhere`", "Unused variable x"])
+      Stub.put_save_warnings(["No class is called `Nowhere`.", "Unused variable x"])
       view = open(conn, "/next")
       view |> element(".list button", "New class") |> render_click()
       view |> form("#structure-form", name: "EventStore", superclass: "Object") |> render_submit()
 
       assert view |> element(".amber.lines[role=status]") |> render() =~
-               "when you save.\nWarning: Unresolved class `Nowhere`\nWarning: Unused variable x"
+               "when you save.\nWarning: No class is called <code>Nowhere</code>.\nWarning: Unused variable x"
     end
 
     test "what is not a class name never reaches the workspace", %{conn: conn} do
@@ -2444,7 +2451,13 @@ defmodule BtAttachWeb.NextLiveTest do
     test "a command that is not of the box says where it is, or what is near", %{conn: conn} do
       view = open(conn, "/next")
       run_command(view, ":tset")
-      assert has_element?(view, last(".bad"), "There is no command :tset. Did you mean :test?")
+
+      assert has_element?(
+               view,
+               last(".bad"),
+               "There is no command :tset. Did you mean :test? :help lists them."
+             )
+
       run_command(view, ":xyzzy")
       assert has_element?(view, last(".bad"), "There is no command :xyzzy. :help lists them.")
       run_command(view, ":flush")
@@ -2614,6 +2627,41 @@ defmodule BtAttachWeb.NextLiveTest do
 
       view |> element(".entry:last-child .again") |> render_click()
       assert_push_event(view, "work_set", %{text: "b\nc\nd"})
+    end
+
+    test "a near name of an error corrects what was run, and the rest stays", %{conn: conn} do
+      error =
+        {:beamtalk_error, :class_not_found, :Acount, :spawn,
+         {:beamtalk_string, "No class is called `Acount`."}, :undefined,
+         %{
+           formatted: "No class is called `Acount`. Did you mean `Account` or `Count`?",
+           near: %{name: "Acount", near: ["Account", "Count"]}
+         }}
+
+      Stub.put_eval_results(%{"b := Acount spawn" => {:error, error, "", []}})
+      view = open(conn, "/next")
+      run_code(view, "b := Acount spawn\nb balance")
+      # Running empties the box.
+      assert_push_event(view, "work_set", %{text: ""})
+
+      assert view
+             |> element(".entry:last-child .bad")
+             |> render()
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.text() =~ "No class is called Acount. Did you mean Account or Count?"
+
+      assert has_element?(view, ".entry:last-child .bad code", "Acount")
+
+      view |> element(".entry:last-child .bad button", "Account") |> render_click()
+      assert_push_event(view, "work_set", %{text: "b := Account spawn\nb balance"})
+      assert evals() == ["b := Acount spawn"]
+
+      # A name that was not offered does nothing.
+      id =
+        view |> element(".entry:last-child") |> render() |> then(&Regex.run(~r/entry-(\d+)/, &1))
+
+      render_hook(view, "work_near", %{"id" => Enum.at(id, 1), "name" => "Other"})
+      refute_push_event(view, "work_set", %{}, 50)
     end
 
     test "an example of the documentation is put into the box, and not run", ctx do
@@ -4264,7 +4312,7 @@ defmodule BtAttachWeb.NextLiveTest do
         }
       ])
 
-      at = " in /home/me/shop/test/unit/counter.bt at line "
+      at = " In /home/me/shop/test/unit/counter.bt at line "
 
       Stub.set_load_tests(
         {:ok,
@@ -4273,7 +4321,7 @@ defmodule BtAttachWeb.NextLiveTest do
            "errors" => [],
            "warnings" => [
              "Method 'increment' in Counter declares Integer#{at}8\nHint: Declared -> Integer",
-             "Integer does not understand 'fooBar'#{at}12",
+             "Integer has no `fooBar`.#{at}12",
              "Class Counter was replaced"
            ]
          }}
@@ -4290,7 +4338,7 @@ defmodule BtAttachWeb.NextLiveTest do
       method = "a[href='/next/code/Counter/instance/increment']"
       assert has_element?(view, ".warned #{method}", "Counter » increment")
       assert has_element?(view, ".warned", "Declared -> Integer")
-      assert has_element?(view, ".warned", ~r/^\s*Counter\s+Integer does not understand/)
+      assert has_element?(view, ".warned", ~r/^\s*Counter\s+Integer has no/)
       assert has_element?(view, ".warned", "test/unit/counter.bt:12")
       assert has_element?(view, ".warned", "Class Counter was replaced")
       refute page_text(view) =~ "/home/me"

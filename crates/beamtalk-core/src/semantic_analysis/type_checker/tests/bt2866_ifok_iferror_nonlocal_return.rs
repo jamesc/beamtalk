@@ -70,7 +70,7 @@ typed Object subclass: Repro\n\
     let diags = run_with_expect(&module, &hierarchy);
     let dnu: Vec<_> = diags
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu.is_empty(),
@@ -102,7 +102,7 @@ typed Object subclass: Repro\n\
     let diags = run_with_expect(&module, &hierarchy);
     let dnu: Vec<_> = diags
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu.is_empty(),
@@ -134,7 +134,7 @@ typed Object subclass: Repro\n\
     let diags = run_with_expect(&module, &hierarchy);
     let dnu: Vec<_> = diags
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu.is_empty(),

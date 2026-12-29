@@ -117,7 +117,7 @@ typed Object subclass: Driver
     let dnu: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand") && d.message.contains("frobnicate"))
+        .filter(|d| d.message.contains(" has no ") && d.message.contains("frobnicate"))
         .collect();
     assert!(
         !dnu.is_empty(),
@@ -300,9 +300,7 @@ typed Object subclass: Driver
     let dnu: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| {
-            d.message.contains("does not understand") && d.message.contains("xyzzyNonsense")
-        })
+        .filter(|d| d.message.contains(" has no ") && d.message.contains("xyzzyNonsense"))
         .collect();
     assert!(
         !dnu.is_empty(),

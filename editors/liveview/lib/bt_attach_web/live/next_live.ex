@@ -41,6 +41,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Find
   alias BtAttachWeb.Live.Next.Home
   alias BtAttachWeb.Live.Next.Native
+  alias BtAttachWeb.Live.Next.Near
   alias BtAttachWeb.Live.Next.Objects
   alias BtAttachWeb.Live.Next.Packages
   alias BtAttachWeb.Live.Next.Panel
@@ -585,6 +586,17 @@ defmodule BtAttachWeb.NextLive do
     end
   end
 
+  # A near name of an error: what was run, with that name, to be run or changed.
+  def handle_event("work_near", %{"id" => id, "name" => name}, socket) do
+    with %{near: near} = entry <- Enum.find(socket.assigns.entries, &(to_string(&1.id) == id)),
+         %{code: code} <- Enum.find(near, &(&1.name == name)) do
+      text = Work.text(%{entry | code: code})
+      {:noreply, socket |> Panel.box(:run) |> push_event("work_set", %{text: text})}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
   # An example of the documentation: it is put into the box, and never run.
   def handle_event("work_try", %{"code" => code}, socket) when is_binary(code) do
     if work?(socket.assigns.attached, socket.assigns.role),
@@ -802,7 +814,8 @@ defmodule BtAttachWeb.NextLive do
          warnings}
 
       {:error, _reason, output, warnings} = error ->
-        {code, {:error, FacadeError.render_eval_error(error)}, output, warnings}
+        {{:failed, code, Near.offers(code, error)},
+         {:error, FacadeError.render_eval_error(error)}, output, warnings}
 
       other ->
         {code, {:error, Code.error_text(other)}, nil, []}
@@ -862,10 +875,11 @@ defmodule BtAttachWeb.NextLive do
   end
 
   def handle_async(:run, {:ok, {ran, result, output, warnings}}, socket) do
-    {code, object, answer} =
+    {code, object, answer, near} =
       case ran do
-        {code, object, term} -> {code, object, {:ok, term}}
-        code -> {code, nil, nil}
+        {:failed, code, near} -> {code, nil, nil, near}
+        {code, object, term} -> {code, object, {:ok, term}, []}
+        code -> {code, nil, nil, []}
       end
 
     outcome = %{
@@ -874,6 +888,7 @@ defmodule BtAttachWeb.NextLive do
       form: with({:ok, term} <- answer, do: Work.form(code, term)),
       value: with({:ok, value} <- result, do: value, else: (_ -> nil)),
       error: with({:error, error} <- result, do: error, else: (_ -> nil)),
+      near: near,
       output: if(is_binary(output) and output != "", do: output),
       warnings: Warnings.block(warnings)
     }
@@ -1167,11 +1182,11 @@ defmodule BtAttachWeb.NextLive do
       erlang={@method.erlang}
       to={Paths.erlang(@method.class, @method.side, @method.selector)}
     />
-    <.trouble :if={@method.error}>{@method.error}</.trouble>
-    <p :for={said <- @behind} class="amber lines">{said}</p>
-    <p :if={@note && !@editing} class="amber lines" role="status">{@note}</p>
+    <.trouble :if={@method.error}><.words text={@method.error} /></.trouble>
+    <p :for={said <- @behind} class="amber lines" phx-no-format><.words text={said} /></p>
+    <p :if={@note && !@editing} class="amber lines" role="status" phx-no-format><.words text={@note} /></p>
     <.structure_form :if={@form} form={@form} error={Structure.error(@structure_error, :form)} />
-    <.trouble :if={why = Structure.error(@structure_error, :method)}>{why}</.trouble>
+    <.trouble :if={why = Structure.error(@structure_error, :method)}><.words text={why} /></.trouble>
     <div :if={@owner and @method.source != nil and !@editing and !@form} class="line">
       <button type="button" class="btn" phx-click="edit" phx-value-what="method">
         {if @draft, do: "Go on editing", else: "Edit"}
@@ -1204,7 +1219,9 @@ defmodule BtAttachWeb.NextLive do
             do: "Only here",
             else: "Also in"}
         </h3>
-        <.trouble :if={@method.implementors.error}>{@method.implementors.error}</.trouble>
+        <.trouble :if={@method.implementors.error}>
+          <.words text={@method.implementors.error} />
+        </.trouble>
         <.site_links sites={
           Enum.reject(
             @method.implementors.shown,
@@ -1219,7 +1236,7 @@ defmodule BtAttachWeb.NextLive do
               do: "Nothing sends it by name",
               else: "Sent by"}
         </h3>
-        <.trouble :if={@method.senders.error}>{@method.senders.error}</.trouble>
+        <.trouble :if={@method.senders.error}><.words text={@method.senders.error} /></.trouble>
         <.site_links sites={@method.senders.shown} />
         <p :if={said = TestFiles.uncounted(@method.senders.tests)} class="mute small">{said}</p>
       </div>
@@ -1327,7 +1344,9 @@ defmodule BtAttachWeb.NextLive do
         >{Phoenix.HTML.Form.normalize_value("textarea", @editing.text)}</textarea>
         <div id={"edit-host-#{@editing.rev}"} class="cm-host" phx-update="ignore"></div>
       </div>
-      <.trouble :if={@error}>Not accepted, the old code is still running. {@error}</.trouble>
+      <.trouble :if={@error}>
+        Not accepted, the old code is still running. <.words text={@error} />
+      </.trouble>
       <div :if={@running} class="running" role="status">
         <p class="amber">{moved_on_text(@running)}</p>
         <.code :if={@running.lines != []} lines={@running.lines} label="The code that runs now" />
@@ -1397,7 +1416,7 @@ defmodule BtAttachWeb.NextLive do
           />
         </label>
       </div>
-      <.trouble :if={@error}>{@error}</.trouble>
+      <.trouble :if={@error}><.words text={@error} /></.trouble>
       <div class="line">
         <button type="submit" class="btn go" phx-disable-with="Working…">
           {if @form.kind == :new_class, do: "Create", else: "Rename"}
@@ -1517,8 +1536,8 @@ defmodule BtAttachWeb.NextLive do
         {@outcome.value}
       </.link>
       <span :if={@outcome[:value] && !@outcome[:object]} class="value">{@outcome.value}</span>
-      <span :if={@outcome[:error]} class="bad">{@outcome.error}</span>
-      <span :if={@outcome[:warnings]} class="amber">{@outcome.warnings}</span>
+      <span :if={@outcome[:error]} class="bad"><.words text={@outcome.error} /></span>
+      <span :if={@outcome[:warnings]} class="amber"><.words text={@outcome.warnings} /></span>
     </div>
     """
   end

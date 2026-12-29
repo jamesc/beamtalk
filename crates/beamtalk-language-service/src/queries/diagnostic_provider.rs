@@ -663,9 +663,7 @@ mod tests {
         let (module, parse_diags) = parse(tokens);
         let diagnostics = compute_diagnostics(&module, parse_diags);
 
-        let type_warning = diagnostics
-            .iter()
-            .find(|d| d.message.contains("does not understand"));
+        let type_warning = diagnostics.iter().find(|d| d.message.contains(" has no "));
         assert!(
             type_warning.is_some(),
             "Should emit type warning for unknown selector. Got: {diagnostics:?}"
@@ -681,9 +679,7 @@ mod tests {
         let (module, parse_diags) = parse(tokens);
         let diagnostics = compute_diagnostics(&module, parse_diags);
 
-        let dnu_diag = diagnostics
-            .iter()
-            .find(|d| d.message.contains("does not understand"));
+        let dnu_diag = diagnostics.iter().find(|d| d.message.contains(" has no "));
         assert!(
             dnu_diag.is_some(),
             "Should have DNU diagnostic. Got: {diagnostics:?}"
@@ -768,9 +764,7 @@ mod tests {
         let (module, parse_diags) = parse(tokens);
         let diagnostics = compute_diagnostics(&module, parse_diags);
 
-        let dnu = diagnostics
-            .iter()
-            .any(|d| d.message.contains("does not understand"));
+        let dnu = diagnostics.iter().any(|d| d.message.contains(" has no "));
         assert!(
             !dnu,
             "DNU hint should be suppressed by @expect dnu, got: {diagnostics:?}"
@@ -855,9 +849,7 @@ mod tests {
         let (module, parse_diags) = parse(tokens);
         let diagnostics = compute_diagnostics(&module, parse_diags);
 
-        let dnu = diagnostics
-            .iter()
-            .any(|d| d.message.contains("does not understand"));
+        let dnu = diagnostics.iter().any(|d| d.message.contains(" has no "));
         assert!(
             !dnu,
             "@expect all should suppress DNU, got: {diagnostics:?}"
@@ -872,9 +864,7 @@ mod tests {
         let (module, parse_diags) = parse(tokens);
         let diagnostics = compute_diagnostics(&module, parse_diags);
 
-        let dnu = diagnostics
-            .iter()
-            .any(|d| d.message.contains("does not understand"));
+        let dnu = diagnostics.iter().any(|d| d.message.contains(" has no "));
         assert!(
             !dnu,
             "DNU hint in method should be suppressed, got: {diagnostics:?}"
@@ -891,9 +881,7 @@ mod tests {
         let (module, parse_diags) = parse(tokens);
         let diagnostics = compute_diagnostics(&module, parse_diags);
 
-        let dnu = diagnostics
-            .iter()
-            .any(|d| d.message.contains("does not understand"));
+        let dnu = diagnostics.iter().any(|d| d.message.contains(" has no "));
         assert!(
             !dnu,
             "@expect type should suppress DNU hint, got: {diagnostics:?}"
@@ -958,9 +946,7 @@ mod tests {
         );
         let diagnostics = compute_diagnostics(&module, parse_diags);
 
-        let dnu = diagnostics
-            .iter()
-            .any(|d| d.message.contains("does not understand"));
+        let dnu = diagnostics.iter().any(|d| d.message.contains(" has no "));
         assert!(
             !dnu,
             "@expect dnu, type should suppress DNU hint, got: {diagnostics:?}"
@@ -991,9 +977,7 @@ mod tests {
             has_error,
             "Typo in one of several categories should still be a parse error, got: {diagnostics:?}"
         );
-        let dnu = diagnostics
-            .iter()
-            .any(|d| d.message.contains("does not understand"));
+        let dnu = diagnostics.iter().any(|d| d.message.contains(" has no "));
         assert!(
             !dnu,
             "the other, valid category in the list should still suppress DNU, got: {diagnostics:?}"
@@ -1511,9 +1495,7 @@ typed Object subclass: MyTyped
         let (module, parse_diags) = parse(tokens);
         let diagnostics = compute_diagnostics(&module, parse_diags);
 
-        let dnu = diagnostics
-            .iter()
-            .any(|d| d.message.contains("does not understand"));
+        let dnu = diagnostics.iter().any(|d| d.message.contains(" has no "));
         assert!(
             dnu,
             "@expect type_annotation should NOT suppress DNU hints, got: {diagnostics:?}"
@@ -1558,9 +1540,7 @@ typed Object subclass: MyTyped
             "Should have no parse errors, got: {parse_diags:?}"
         );
         let diagnostics = compute_diagnostics(&module, Vec::new());
-        let dnu = diagnostics
-            .iter()
-            .any(|d| d.message.contains("does not understand"));
+        let dnu = diagnostics.iter().any(|d| d.message.contains(" has no "));
         assert!(
             !dnu,
             "@expect dnu with reason should still suppress DNU, got: {diagnostics:?}"
@@ -1782,9 +1762,7 @@ Object subclass: Foo
         let (module, parse_diags) = parse(tokens);
         let diagnostics = compute_diagnostics(&module, parse_diags);
 
-        let dnu = diagnostics
-            .iter()
-            .any(|d| d.message.contains("does not understand"));
+        let dnu = diagnostics.iter().any(|d| d.message.contains(" has no "));
         assert!(
             !dnu,
             "@expect dnu inside block body should suppress DNU hint, got: {diagnostics:?}"
@@ -1808,9 +1786,7 @@ Object subclass: Foo
         let (module, parse_diags) = parse(tokens);
         let diagnostics = compute_diagnostics(&module, parse_diags);
 
-        let dnu = diagnostics
-            .iter()
-            .any(|d| d.message.contains("does not understand"));
+        let dnu = diagnostics.iter().any(|d| d.message.contains(" has no "));
         assert!(
             !dnu,
             "@expect dnu inside nested block should suppress DNU, got: {diagnostics:?}"
@@ -1855,9 +1831,7 @@ Object subclass: Foo
         let (module, parse_diags) = parse(tokens);
         let diagnostics = compute_diagnostics(&module, parse_diags);
 
-        let dnu = diagnostics
-            .iter()
-            .any(|d| d.message.contains("does not understand"));
+        let dnu = diagnostics.iter().any(|d| d.message.contains(" has no "));
         assert!(
             !dnu,
             "@expect dnu at method level should still suppress DNU, got: {diagnostics:?}"
@@ -1872,9 +1846,7 @@ Object subclass: Foo
         let (module, parse_diags) = parse(tokens);
         let diagnostics = compute_diagnostics(&module, parse_diags);
 
-        let dnu = diagnostics
-            .iter()
-            .any(|d| d.message.contains("does not understand"));
+        let dnu = diagnostics.iter().any(|d| d.message.contains(" has no "));
         assert!(
             !dnu,
             "@expect dnu at module level should still suppress DNU, got: {diagnostics:?}"
@@ -1900,12 +1872,8 @@ Object subclass: Foo
         let new_diags = compute_project_diagnostics(&module, source, parse_diags, &ctx);
 
         // Both should contain a DNU hint
-        let old_dnu = old_diags
-            .iter()
-            .any(|d| d.message.contains("does not understand"));
-        let new_dnu = new_diags
-            .iter()
-            .any(|d| d.message.contains("does not understand"));
+        let old_dnu = old_diags.iter().any(|d| d.message.contains(" has no "));
+        let new_dnu = new_diags.iter().any(|d| d.message.contains(" has no "));
         assert_eq!(
             old_dnu, new_dnu,
             "Old and new pipelines should agree on DNU diagnostics"
@@ -1986,7 +1954,7 @@ Object subclass: Helper
         // `greet` should NOT produce a DNU hint when Helper is in the hierarchy.
         let dnu_greet = diagnostics
             .iter()
-            .any(|d| d.message.contains("does not understand") && d.message.contains("greet"));
+            .any(|d| d.message.contains(" has no ") && d.message.contains("greet"));
         assert!(
             !dnu_greet,
             "With cross-file classes, 'greet' should be resolved, got: {diagnostics:?}"

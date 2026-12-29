@@ -150,7 +150,9 @@ def isnum(v): return isinstance(v, (int, float)) and not isinstance(v, bool)
 def isint(v): return isinstance(v, int) and not isinstance(v, bool)
 
 
-def dnu(v, sel): return BtError("does_not_understand", f"{cname(v)} does not understand '{sel}'")
+def dnu(v, sel):
+    who = "nil" if v is None else cname(v)
+    return BtError("does_not_understand", f"{who} has no `{sel}`.")
 
 
 class Env:

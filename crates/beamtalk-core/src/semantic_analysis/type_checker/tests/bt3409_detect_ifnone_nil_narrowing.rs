@@ -24,7 +24,7 @@ use super::common::*;
 fn assert_no_dnu_diagnostic(diags: &[Diagnostic]) {
     let hits: Vec<_> = diags
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         hits.is_empty(),

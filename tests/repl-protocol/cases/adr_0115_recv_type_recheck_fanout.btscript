@@ -132,7 +132,7 @@ precheckResult isKindOf: Dictionary
 ((precheckResult at: #findings) first at: #owner) includesSubstring: "Bt3220RtRealDependent"
 // => true
 
-((precheckResult at: #findings) first at: #message) includesSubstring: "does not understand"
+((precheckResult at: #findings) first at: #message) includesSubstring: " has no "
 // => true
 
 ((precheckResult at: #findings) first at: #category) printString includesSubstring: "Dnu"

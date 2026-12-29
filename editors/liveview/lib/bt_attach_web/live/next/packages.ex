@@ -9,7 +9,7 @@ defmodule BtAttachWeb.Live.Next.Packages do
 
   use BtAttachWeb, :html
 
-  import BtAttachWeb.Live.Next.Components, only: [trouble: 1]
+  import BtAttachWeb.Live.Next.Components, only: [trouble: 1, words: 1]
 
   alias BtAttach.Facade
   alias BtAttachWeb.Live.FacadeError
@@ -83,7 +83,7 @@ defmodule BtAttachWeb.Live.Next.Packages do
         <h1>{@package.name}</h1>
         <span :if={@package[:version]} class="mute">{@package.version}</span>
       </div>
-      <.trouble :if={@package.error}>{@package.error}</.trouble>
+      <.trouble :if={@package.error}><.words text={@package.error} /></.trouble>
       <div :if={@package.error == nil} class="facts">
         <p :if={@package.description} class="lines">{@package.description}</p>
         {render_slot(@inner_block)}

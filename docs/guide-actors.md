@@ -349,7 +349,7 @@ actor's code ran, and the mistake is the sender's. It is an error in the log, wi
 the class and the selector, and the actor carries on with its state:
 
 ```text
-[error] Counter does not understand 'incremnt', sent with !. It had no effect
+[error] Counter has no `incremnt`, sent with !. It had no effect
 ```
 
 - The compiler checks a cast like the same send without `!`: a wrong name, a
@@ -454,7 +454,7 @@ An `Actor subclass:`'s public method set *is* its message protocol — the check
    (db withTimeout: 30000) query: sql    // resolves query:'s real return, not Dynamic
 
    logger := Logger spawn
-   logger logg: "hi"                     // ⚠️ Logger does not understand 'logg:' — did you mean 'log:'?
+   logger logg: "hi"                     // ⚠️ Logger has no `logg:`. Did you mean `log:`?
    ```
 
 See [ADR 0104](ADR/0104-typed-actor-protocols.md) for the full rationale, prior art, and the metaclass-aware constructor inference (ADR 0083) that types `spawn` / `spawnWith:`.

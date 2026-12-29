@@ -104,9 +104,14 @@ verification that BEAM can invoke the Rust compiler via a port.
 %% message, plus its hint as a separate field when it has one. Never folded
 %% into one string here — each REPL surface renders the hint itself. A file
 %% compile's warning has its `line` too, and `file` when that is the line of
-%% another file: a protocol's, for a method the class has from it.
+%% another file: a protocol's, for a method the class has from it. `subject' says
+%% what the warning is about, as a diagnostic's `subject' does.
 -type warning() :: #{
-    message := binary(), hint => binary(), line => pos_integer(), file => binary()
+    message := binary(),
+    hint => binary(),
+    line => pos_integer(),
+    file => binary(),
+    subject => #{kind := atom(), atom() => binary() | [binary()]}
 }.
 -type expression_info() :: #{
     assigned_var := binary() | none,

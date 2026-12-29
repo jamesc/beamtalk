@@ -221,6 +221,13 @@ Module {
                                 end: 304,
                             },
                         },
+                        KeywordPart {
+                            keyword: "at:",
+                            span: Span {
+                                start: 334,
+                                end: 337,
+                            },
+                        },
                     ],
                 ),
                 arguments: [
@@ -234,38 +241,29 @@ Module {
                         },
                     ),
                     Error {
-                        message: "Unexpected token: expected expression, found at:",
+                        message: "`bar:` needs a value after it",
                         span: Span {
-                            start: 334,
-                            end: 337,
+                            start: 300,
+                            end: 304,
                         },
                     },
+                    Literal(
+                        Integer(
+                            42,
+                        ),
+                        Span {
+                            start: 338,
+                            end: 340,
+                        },
+                    ),
                 ],
                 is_cast: false,
                 span: Span {
                     start: 286,
-                    end: 337,
+                    end: 340,
                 },
             },
             preceding_blank_line: true,
-        },
-        ExpressionStatement {
-            comments: CommentAttachment {
-                leading: [],
-                trailing: None,
-                leading_blank_line: false,
-                blank_line_after_comments: false,
-            },
-            expression: Literal(
-                Integer(
-                    42,
-                ),
-                Span {
-                    start: 338,
-                    end: 340,
-                },
-            ),
-            preceding_blank_line: false,
         },
         ExpressionStatement {
             comments: CommentAttachment {
@@ -341,8 +339,24 @@ Module {
     file_leading_comments: [],
     file_trailing_comments: [],
     pipeline_sends: {},
-    literal_comments: {},
+    literal_comments: {
+        BeforeKeyword: GapComments {
+            same_line: [],
+            own_line: [
+                Comment {
+                    content: "Message with no receiver",
+                    span: Span {
+                        start: 334,
+                        end: 337,
+                    },
+                    kind: Line,
+                    preceding_blank_line: true,
+                    glued: false,
+                },
+            ],
+        },
+    },
 }
 
 Diagnostics:
-Diagnostic { severity: Error, message: "Unexpected token: expected expression, found at:", span: Span { start: 334, end: 337 }, hint: None, category: None, notes: [], provision: None, subject: None }
+Diagnostic { severity: Error, message: "`bar:` needs a value after it", span: Span { start: 300, end: 304 }, hint: None, category: None, notes: [], provision: None, subject: None }

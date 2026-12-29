@@ -225,7 +225,7 @@ typed Object subclass: Holder
     );
     let dnu: Vec<_> = diags
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert_eq!(
         dnu.len(),

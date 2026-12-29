@@ -81,8 +81,7 @@ fn undeclared_selector_is_still_dnu() {
         "  plain: s :: Sized -> Object => s frobnicate\n",
     ));
     assert!(
-        msgs.iter()
-            .any(|m| m == "Sized does not understand 'frobnicate'"),
+        msgs.iter().any(|m| m == "Sized has no `frobnicate`."),
         "{msgs:#?}"
     );
 }
@@ -175,8 +174,7 @@ fn block_params_are_typed_from_a_generic_protocol_signature() {
         "typed Value subclass: User\n  g: xs :: Enumerable(Integer) -> Nil => xs do: [:x | x frobnicate]\n",
     );
     assert!(
-        msgs.iter()
-            .any(|m| m == "Integer does not understand 'frobnicate'"),
+        msgs.iter().any(|m| m == "Integer has no `frobnicate`."),
         "{msgs:#?}"
     );
 }

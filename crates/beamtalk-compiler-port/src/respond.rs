@@ -22,7 +22,8 @@ use beamtalk_core::semantic_analysis::protocol_source::{
 
 /// Build ETF warning terms: one `#{message => Bin}` map per warning, plus
 /// `hint => Bin` when the diagnostic carried a hint (BT-4449), and for a file
-/// compile `line => Int` and, for a protocol's text, `file => Bin`. The single
+/// compile `line => Int` and, for a protocol's text, `file => Bin`; plus
+/// `subject => Map` ([`subject_term`]) when it has one (BT-7377). The single
 /// builder every response shape uses, so all warning paths share one wire
 /// shape.
 pub(crate) fn build_warning_terms(warnings: &[Warning]) -> Vec<Term> {
@@ -39,6 +40,9 @@ pub(crate) fn build_warning_terms(warnings: &[Warning]) -> Vec<Term> {
             }
             if let Some(file) = &w.file {
                 map.insert(atom("file"), binary(file));
+            }
+            if let Some(subject) = &w.subject {
+                map.insert(atom("subject"), subject_term(subject));
             }
             Term::from(Map::from(map))
         })

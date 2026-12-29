@@ -16,11 +16,11 @@ BT3644Sender >> sendWith => BT3644NoSuchClass with: 1 and: 2
 // => "BT3644Sender>>sendWith"
 
 BT3644Sender new send
-// => ERROR: not found
+// => ERROR: No class is called
 
 BT3644Sender new sendWith
-// => ERROR: not found
+// => ERROR: No class is called
 
 // A top-level expression raises the same error.
 BT3644NoSuchClass someMessage
-// => ERROR: not found
+// => ERROR: No class is called

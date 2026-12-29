@@ -217,13 +217,7 @@ local_call(Receiver, Selector, Args) when
         {ok, Module} ->
             erlang:apply(Module, FunName, [Receiver | Args]);
         not_found ->
-            Error = beamtalk_error:new(
-                does_not_understand,
-                ClassName,
-                Selector,
-                <<"Class does not understand this message">>
-            ),
-            beamtalk_error:raise(Error)
+            beamtalk_error:raise(beamtalk_error:class_does_not_understand(ClassName, Selector))
     end;
 local_call(Receiver, Selector, _Args) ->
     ClassName =

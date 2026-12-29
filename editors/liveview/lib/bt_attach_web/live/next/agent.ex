@@ -16,7 +16,17 @@ defmodule BtAttachWeb.Live.Next.Agent do
   use BtAttachWeb, :html
 
   import BtAttachWeb.Live.Next.Components,
-    only: [clock: 1, code: 1, cross: 1, diff: 1, doc: 1, folding: 1, pencil: 1, trouble: 1]
+    only: [
+      clock: 1,
+      code: 1,
+      cross: 1,
+      diff: 1,
+      doc: 1,
+      folding: 1,
+      pencil: 1,
+      trouble: 1,
+      words: 1
+    ]
 
   import Phoenix.LiveView,
     only: [allow_upload: 3, cancel_upload: 3, consume_uploaded_entry: 3, push_event: 3]
@@ -869,7 +879,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   def older(assigns) do
     ~H"""
     <div id="agent-older" class="older" phx-window-keydown="agent_older" phx-key="Escape">
-      <.trouble :if={@error}>{@error}</.trouble>
+      <.trouble :if={@error}><.words text={@error} /></.trouble>
       <p :if={@older == []} class="mute">There are no older conversations yet.</p>
       <ul :if={@older != []} aria-label="Older conversations">
         <li :for={one <- @older} id={"agent-older-#{one.id}"}>
@@ -1447,7 +1457,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
     """
   end
 
-  defp entry(%{entry: %{kind: :error}} = assigns), do: ~H|<.trouble>{@entry.text}</.trouble>|
+  defp entry(%{entry: %{kind: :error}} = assigns),
+    do: ~H|<.trouble><.words text={@entry.text} /></.trouble>|
+
   defp entry(assigns), do: ~H|<p class="lines">{@entry.text}</p>|
 
   defp with_guide(%{guide_gone: true, guide: name}), do: "#{name} no longer applies"

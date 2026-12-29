@@ -759,7 +759,7 @@ fast_errors_are_same_cold_and_warm() ->
         NoDispatch = fast_cold_outcome(Self, nope),
         ?assertEqual(
             {bt_error, does_not_understand, ?FCLASS, nope,
-                {beamtalk_string, <<"Value type does not understand this message">>}},
+                (beamtalk_error:does_not_understand(?FCLASS, nope))#beamtalk_error.hint},
             NoDispatch
         ),
         ?assertEqual(NoDispatch, fast_outcome(Self, nope))

@@ -829,7 +829,7 @@ A transitive dependency must be declared directly to be named in a qualifier. Si
 The class must also be that package's. If `json` has no `Ctr` and your package has one, `json@Ctr` is an error, not your `Ctr`:
 
 ```text
-error: Class 'json@Ctr' not found
+error: No class is called `json@Ctr`.
    = help: The class Ctr is from package 'app', not 'json'. Write Ctr or app@Ctr for it
 ```
 
@@ -839,7 +839,7 @@ In a type, the errors say the same of a class, a protocol or a type alias, and a
 error: Unknown package 'foo' in type 'foo@Bar'
    = help: Add 'foo' to [dependencies] in beamtalk.toml
 
-error: No class is called json@Parsr.
+error: No class is called `json@Parsr`.
    = help: Package 'json' has no public class, protocol or type alias of this name
 ```
 
@@ -861,7 +861,7 @@ Beamtalk classNamed: "json@Integer"
 Where a class is needed, the wrong package is an error that says so:
 
 ```text
-Unknown class: json@Integer
+No class is called `json@Integer`.
 Hint: The loaded class Integer is not from package 'json'
 ```
 
@@ -896,7 +896,7 @@ You need both `json` and `utils`, and both have a `Parser`. You can settle that 
 
 1. **Copy one of the packages** next to your project, for example `json` to `../json-renamed`. A git fork works too.
 2. **Rename the class in the copy**, in every place that uses it: `Parser` becomes `JsonParser`. Leave the package's name in its `beamtalk.toml` as it is.
-3. **Check the copy on its own:** run `beamtalk check` in it. A use you missed is an ``Unresolved class `Parser` `` warning there. In your project the build doesn't show it, and that code would get the `Parser` of `utils`.
+3. **Check the copy on its own:** run `beamtalk check` in it. A use you missed is an ``No class is called `Parser`.`` warning there. In your project the build doesn't show it, and that code would get the `Parser` of `utils`.
 4. **Put the copy in the package's place** in your project's `beamtalk.toml`:
 
    ```toml

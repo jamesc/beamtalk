@@ -63,6 +63,8 @@ code, .mono { font-family: var(--mono); font-size: 13px; font-variant-ligatures:
 .pad { padding: 4px 10px; }
 .good { color: var(--good); }
 .bad, .trouble { color: var(--bad); }
+/* A name in what the workspace or the compiler says. */
+:is(.bad, .amber, .trouble) code { padding: 0 3px; border-radius: 3px; background: color-mix(in srgb, currentColor 10%, transparent); }
 .trouble { white-space: pre-wrap; overflow-wrap: anywhere; padding: 4px 0; }
 .amber { color: var(--amberink); }
 .lines { white-space: pre-wrap; overflow-wrap: anywhere; }

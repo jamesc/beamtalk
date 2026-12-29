@@ -333,7 +333,9 @@ unwrap_self_dispatch_outcome(ClassName, Selector, Outcome) ->
     beamtalk_class_dispatch:class_name(), beamtalk_class_dispatch:selector()
 ) -> no_return().
 raise_test_spawn_self_dispatch_unsupported(ClassName, Selector) ->
-    %% Atom-safe formatting — see note on raise_class_self_dnu/2.
+    %% ClassName and Selector are atoms; use ~ts (unicode string) with
+    %% atom_to_list/1 rather than ~s, which expects an iolist and raises
+    %% badarg on atoms — that would mask the intended does_not_understand.
     Hint = beamtalk_error:chars_to_binary(
         io_lib:format(
             "Inherited test-execution selector '~ts' cannot be self-sent from "
@@ -384,14 +386,4 @@ class_self_unknown(ClassName, Selector, _Args, _ClassSelf, _Forward) ->
     beamtalk_class_dispatch:class_name(), beamtalk_class_dispatch:selector()
 ) -> no_return().
 raise_class_self_dnu(ClassName, Selector) ->
-    %% ClassName and Selector are atoms; use ~ts (unicode string) with
-    %% atom_to_list/1 rather than ~s, which expects an iolist and raises
-    %% badarg on atoms — that would mask the intended does_not_understand.
-    Hint = beamtalk_error:chars_to_binary(
-        io_lib:format(
-            "Class '~ts' has no class method '~ts' and no ancestor defines it",
-            [atom_to_list(ClassName), atom_to_list(Selector)]
-        )
-    ),
-    Error = beamtalk_error:new(does_not_understand, ClassName, Selector, Hint),
-    beamtalk_error:raise(Error).
+    beamtalk_error:raise(beamtalk_error:class_does_not_understand(ClassName, Selector)).

@@ -26,7 +26,7 @@ use crate::ast::{
 use crate::ast_walker::{for_each_child, later_cascade_sends, walk_expression, walk_module};
 use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::class_hierarchy::DeclaredType;
-use crate::semantic_analysis::string_utils::edit_distance;
+use crate::semantic_analysis::near_names::nearest_name;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, MethodSide, Span};
 use ecow::EcoString;
@@ -1537,11 +1537,7 @@ fn undeclared_self_field_error(
 ) -> Diagnostic {
     let hint = if hierarchy.find_method(class_name, field).is_some() {
         format!("did you mean `self {field}`? `{class_name}` has a unary method `{field}`.")
-    } else if let Some(close) = declared
-        .iter()
-        .filter(|d| edit_distance(d, field) <= 2)
-        .min_by_key(|d| edit_distance(d, field))
-    {
+    } else if let Some(close) = nearest_name(field, declared) {
         format!("did you mean `self.{close}`?")
     } else if declared.is_empty() {
         format!("`{class_name}` declares no fields")

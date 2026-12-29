@@ -97,7 +97,7 @@ fn test_instance_side_dnu_suppresses_class_side_warning() {
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -118,7 +118,7 @@ fn test_method_lookup_operator_no_warning() {
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -139,7 +139,7 @@ fn test_character_literal_integer_method_no_warning() {
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -177,7 +177,7 @@ fn test_character_literal_bogus_method_warning() {
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert_eq!(
         dnu_warnings.len(),
@@ -445,7 +445,7 @@ fn test_true_false_nil_types() {
 }
 
 #[test]
-fn test_did_you_mean_hint() {
+fn a_near_selector_is_in_the_message() {
     // 'hello' lenght  ← should suggest 'length'
     let module = make_module(vec![msg_send(
         str_lit("hello"),
@@ -456,12 +456,11 @@ fn test_did_you_mean_hint() {
     let checker = check(&module, &hierarchy);
     assert_eq!(checker.diagnostics().len(), 1);
     let diag = &checker.diagnostics()[0];
-    assert!(diag.hint.is_some(), "should have a 'did you mean' hint");
-    assert!(
-        diag.hint.as_ref().unwrap().contains("length"),
-        "hint should suggest 'length': {:?}",
-        diag.hint
+    assert_eq!(
+        diag.message,
+        "String has no `lenght`. Did you mean `length`?"
     );
+    assert_eq!(diag.hint, None);
 }
 
 #[test]
