@@ -113,7 +113,7 @@ check "an unknown kind of artifact fails" '[ "$RC" -eq 1 ] && [[ "$OUT" == *"exp
 run TEAM123456
 check "no artifacts is an error" '[ "$RC" -ne 0 ] && [[ "$OUT" == *Usage* ]]'
 run "" "$dmg"
-check "an empty team ID is an error" '[ "$RC" -ne 0 ] && [[ "$OUT" == *Usage* ]]'
+check "an empty team ID is an error that names the secret" '[ "$RC" -ne 0 ] && [[ "$OUT" == *"is APPLE_TEAM_ID set?"* ]]'
 
 # The workflow runs the check on what it packaged, before any upload.
 line_of() { grep -nF -- "$1" "$WORKFLOW" | head -1 | cut -d: -f1; }

@@ -24,7 +24,7 @@
 set -euo pipefail
 
 USAGE="Usage: verify-macos-notarization.sh <team-id> <artifact>..."
-TEAM_ID="${1:?${USAGE}}"
+TEAM_ID="${1:?${USAGE} (empty team-id: is APPLE_TEAM_ID set?)}"
 shift
 if [ "$#" -eq 0 ]; then
     echo "${USAGE}" >&2
