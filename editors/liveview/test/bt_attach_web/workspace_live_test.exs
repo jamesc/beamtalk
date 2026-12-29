@@ -1633,7 +1633,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     class = "SideCounter#{suffix}"
 
     # An instance method, then a class-side method added via the `>>` extension
-    # form (docs/beamtalk-language-features.md "Class-side live edit"), so the two
+    # form (docs/guide-live-code.md "Live Patching"), so the two
     # sides differ.
     class_src = """
     Actor subclass: #{class}
