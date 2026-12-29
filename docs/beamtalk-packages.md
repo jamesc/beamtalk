@@ -884,7 +884,7 @@ You need both `json` and `utils`, and both have a `Parser`. You can settle that 
    json = { path = "../json-renamed" }
    ```
 
-Your project now has `JsonParser` and `Parser`. This also works for a package that only another package brings in.
+Your project now has `JsonParser` and `Parser`. If your own code already used the `Parser` of `json`, change it to `JsonParser` there too: a plain `Parser` now means the one of `utils`, and the build doesn't warn about it. This also works for a package that only another package brings in.
 
 **If another package in the graph uses the renamed class,** it needs the same change: a copy of it with the new name, and a line of its own under `[overrides]`. Check that copy on its own as well, with `json` in its `[dependencies]` pointing at your renamed copy.
 
