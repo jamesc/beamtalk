@@ -570,6 +570,17 @@ live_development_child_specs() ->
             shutdown => 5000,
             type => worker,
             modules => [beamtalk_workspace_kept_runs]
+        },
+
+        %% What is in the project's test files, for the IDE (BT-7374). Reads nothing until it is
+        %% asked.
+        #{
+            id => beamtalk_workspace_test_index,
+            start => {beamtalk_workspace_test_index, start_link, []},
+            restart => permanent,
+            shutdown => 5000,
+            type => worker,
+            modules => [beamtalk_workspace_test_index]
         }
     ].
 

@@ -16,6 +16,30 @@
 /// agent close.
 /// ```
 ///
+/// ## Ending it
+///
+/// `close` is the last message: it ends the program if it still runs, and the
+/// actor with it. Send it also when the program has ended by itself, since the
+/// actor stays, with the output nobody has read and the exit code, until then.
+/// `stop` does the same.
+///
+/// So ask for `exitCode` before `close`; afterwards it raises `actor_dead`. The
+/// other messages have an answer: reading finds the end of the output (lines
+/// nobody had read are gone), `writeLine:` raises `port_closed`, and another
+/// `close` does nothing. A reference by name (`Subprocess named:`) raises
+/// `no_such_process` for all of them, since the name goes with the actor.
+///
+/// These answers are the same when the actor ended for another reason, such as
+/// a crash of the process it is linked to. So the end of the output alone does
+/// not prove that it is complete; `exitCode` raises if the actor is gone.
+///
+/// ```beamtalk
+/// agent := (Subprocess open: "echo" args: #("hello")) unwrap
+/// agent close.
+/// agent readLine.   // => nil
+/// agent exitCode.   // => ERROR: actor_dead
+/// ```
+///
 /// ## Arguments are not shell syntax
 ///
 /// No shell reads the arguments: each element of the list reaches the program
@@ -249,6 +273,10 @@ typed Actor subclass: Subprocess native: beamtalk_subprocess
 
   /// Return a Stream of stdout lines. Each step sends a sync message to the actor.
   ///
+  /// The stream ends when the actor has ended, and raises if the actor crashes
+  /// while a step waits. To be sure that it had all the output, ask for `exitCode`
+  /// afterwards: it raises `actor_dead` if the actor is gone.
+  ///
   /// ## Examples
   /// ```beamtalk
   /// agent lines do: [:line | Transcript show: line]
@@ -267,6 +295,9 @@ typed Actor subclass: Subprocess native: beamtalk_subprocess
 
   /// Get the exit code. Returns nil if the subprocess is still running.
   ///
+  /// Ask before `close`: the exit code goes with the actor, so afterwards this
+  /// raises `actor_dead`.
+  ///
   /// ## Examples
   /// <!-- btskip: illustrative: `agent` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
@@ -274,7 +305,13 @@ typed Actor subclass: Subprocess native: beamtalk_subprocess
   /// ```
   exitCode -> Integer | Nil => self delegate
 
-  /// Force-close the subprocess (sends kill to process group).
+  /// Force-close the subprocess (sends kill to process group) and end this
+  /// actor.
+  ///
+  /// Whoever waits in a `readLine` gets the end of the output, and in a
+  /// `writeLine:` the error `port_closed`. Closing again does nothing. See
+  /// "Ending it" above for the other messages. Under a supervisor with the
+  /// restart policy `#permanent` the program is started again, as after `stop`.
   ///
   /// ## Examples
   /// ```beamtalk

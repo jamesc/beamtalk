@@ -331,6 +331,30 @@ examples() ->
                     #{<<"class">> => <<"CounterTest">>, <<"selectors">> => [<<"testIncrement">>]}
                 ]
             }}},
+        {<<"project-tests">>, <<"project-tests">>,
+            {value, #{
+                <<"state">> => <<"ready">>,
+                <<"broken">> => [],
+                <<"classes">> => [
+                    #{
+                        <<"name">> => <<"CounterTest">>,
+                        <<"superclass">> => <<"TestCase">>,
+                        <<"comment">> => <<"Checks the counter.">>,
+                        <<"abstract">> => false,
+                        <<"source_file">> => <<"/proj/test/counter_test.bt">>,
+                        <<"source_origin">> => <<"project">>,
+                        <<"line">> => 4,
+                        <<"tests">> => [<<"testIncrement">>],
+                        <<"methods">> => [
+                            #{
+                                <<"selector">> => <<"testIncrement">>,
+                                <<"class_side">> => false,
+                                <<"line">> => 6
+                            }
+                        ]
+                    }
+                ]
+            }}},
         {<<"load-tests">>, <<"load-tests">>,
             {value, #{
                 <<"classes">> => [<<"CounterTest">>],

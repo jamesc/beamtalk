@@ -58,6 +58,7 @@ pub const READ_ONLY_OPS: [&str; 50] = [
     "precheck-method",
     "recheck-image",
     "list-tests",
+    "project-tests",
     "changes",
     "info",
     "git-status",
