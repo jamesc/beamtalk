@@ -86,6 +86,8 @@ def mcp_alive(lang, folder, port):
 INSIDE = r"""set -e
 mkdir -p /mnt/me; mount --bind "$RUN" /mnt/me; mount -t tmpfs none /opt/trial/runs; mkdir -p "$RUN"; mount --bind /mnt/me "$RUN"; umount /mnt/me
 for d in /home/user /tmp /root/.claude/projects /opt/trial/results /opt/trial/src; do mount -t tmpfs none $d; done
+W=/root/.beamtalk/workspaces; id=$(cd "$1" && beamtalk workspace status 2>/dev/null | sed -n 's/^Workspace: *//p'); mkdir -p /mnt/ws $W; [ ! -d "$W/$id" ] || mount --bind "$W/${id:-none}" /mnt/ws
+mount -t tmpfs none $W; [ -z "$id" ] || { mkdir -p "$W/$id"; mount --bind /mnt/ws "$W/$id"; }
 for d in docs ops; do mount --bind /opt/trial/$d /opt/trial/$d; mount -o remount,ro,bind /opt/trial/$d; done
 cp /etc/hosts /tmp/.hosts; echo "127.0.0.1 github.com api.github.com" >> /tmp/.hosts; mount --bind /tmp/.hosts /etc/hosts; mount --bind /bin/false /usr/local/bin/gh
 export NO_PROXY="$NO_PROXY,localhost,127.0.0.1,github.com,api.github.com"; export no_proxy="$NO_PROXY"
