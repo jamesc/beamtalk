@@ -205,7 +205,7 @@ Options:
           Pass this environment variable of the shell on to the workspace; may be given more than once. A workspace gets only a few on its own (`PATH`, `HOME`, the language, ...), and the value is not stored. If the workspace runs already and its application doesn't, the application is started
 
       --no-application
-          Open the project without starting its application
+          Open the project without starting its application. Its code is still built and loaded, which can run parts of it
 
   -h, --help
           Print help (see a summary with '-h')

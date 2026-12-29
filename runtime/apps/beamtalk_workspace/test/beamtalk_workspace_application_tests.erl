@@ -17,7 +17,7 @@ the environment variable `BT_TEST_SHOP`.
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("kernel/include/logger.hrl").
 
--export([start/2, stop/1, init/1]).
+-export([start/2, stop/1, init/1, start_counter/0, counter/1, start_broken/0]).
 
 -define(APP, bt_test_shop).
 -define(HOW, "BT_TEST_SHOP").
@@ -38,6 +38,7 @@ application_test_() ->
             message_that_is_no_text,
             required_raises,
             starts_later,
+            half_started_one_leaves_nothing,
             running_one_is_left_alone,
             asked_not_to_start,
             ended_the_node,
@@ -133,6 +134,22 @@ run_test(starts_later, Log) ->
     shop("run"),
     ?assertMatch(#{state := running, reason := undefined}, beamtalk_workspace_application:start()),
     ?assertMatch(#{<<"state">> := <<"running">>}, file(Log));
+run_test(half_started_one_leaves_nothing, Log) ->
+    %% The first process of the tree has its port when the second one fails.
+    shop("half"),
+    Config = (config(optional, Log))#{needs := [sasl]},
+    ok = beamtalk_workspace_application:boot(Config),
+    ?assertMatch(#{state := failed}, status()),
+    Port = persistent_term:get({?MODULE, port}),
+    ?assertEqual(undefined, whereis(bt_test_counter)),
+    ?assertEqual({error, econnrefused}, gen_tcp:connect({127, 0, 0, 1}, Port, [])),
+    %% What the project needs stays, and the next start uses it as it is.
+    ?assert(lists:keymember(sasl, 1, application:which_applications())),
+    ?assertMatch(#{state := failed}, beamtalk_workspace_application:start()),
+    shop("whole"),
+    ?assertMatch(#{state := running}, beamtalk_workspace_application:start()),
+    {ok, Socket} = gen_tcp:connect({127, 0, 0, 1}, Port, []),
+    ok = gen_tcp:close(Socket);
 run_test(running_one_is_left_alone, Log) ->
     boot(optional, Log),
     Before = whereis(?MODULE),
@@ -206,7 +223,34 @@ start(_Type, _Args) ->
 
 stop(_State) -> ok.
 
-init([]) -> {ok, {#{}, []}}.
+init([]) ->
+    Counter = #{id => counter, start => {?MODULE, start_counter, []}},
+    Broken = #{id => broken, start => {?MODULE, start_broken, []}},
+    Children =
+        case os:getenv(?HOW) of
+            "half" -> [Counter, Broken];
+            "whole" -> [Counter];
+            _ -> []
+        end,
+    {ok, {#{}, Children}}.
+
+%% A process with a port: any at first, and the same one each time after that.
+start_counter() ->
+    proc_lib:start_link(?MODULE, counter, [self()]).
+
+counter(Parent) ->
+    true = register(bt_test_counter, self()),
+    {ok, Socket} = gen_tcp:listen(persistent_term:get({?MODULE, port}, 0), [
+        {ip, {127, 0, 0, 1}}, {reuseaddr, true}
+    ]),
+    {ok, Port} = inet:port(Socket),
+    persistent_term:put({?MODULE, port}, Port),
+    proc_lib:init_ack(Parent, {ok, self()}),
+    receive
+        stop -> ok
+    end.
+
+start_broken() -> {error, broken}.
 
 %%% Helpers
 
@@ -244,6 +288,7 @@ setup() ->
 
 cleanup(Log) ->
     os:unsetenv(?HOW),
+    persistent_term:erase({?MODULE, port}),
     [
         begin
             _ = application:stop(Name),

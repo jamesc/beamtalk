@@ -40,7 +40,8 @@ pub struct ApplicationArgs {
     #[arg(long = "env", value_name = "NAME")]
     pub pass_env: Vec<String>,
 
-    /// Open the project without starting its application
+    /// Open the project without starting its application. Its code is still built
+    /// and loaded, which can run parts of it
     #[arg(long)]
     pub no_application: bool,
 }
