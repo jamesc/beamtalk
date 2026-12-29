@@ -1758,9 +1758,15 @@ with_kept_classes(#state{classes = Classes} = State) ->
         end,
     {{keep, Number, Classes}, State#state{kept = {Number, Classes}}}.
 
-%% After an error the port may not have read the request, so the next one has the classes again.
+%% The port has not read an earlier request that had the classes, and says so: the next one has
+%% them again. Any other error is one of the source.
 -spec kept_after(term(), #state{}) -> #state{}.
-kept_after(Result, State) when element(1, Result) =:= error ->
+kept_after(
+    {error, [
+        #{message := <<"The compiler does not have the classes that the request refers to">>}
+    ]},
+    State
+) ->
     State#state{kept = none};
 kept_after(_Result, State) ->
     State.
