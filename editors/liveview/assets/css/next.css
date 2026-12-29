@@ -262,9 +262,10 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .list .head .fold { width: 100%; }
 /* A package has a page: the arrow folds, and its name leads there. */
 .list .head:has(.to) { display: flex; }
-.list .head:has(.to) .fold { flex: none; width: auto; margin-left: -14px; padding-left: 14px; }
+.list .head:has(.to) .fold { flex: none; width: auto; margin-left: -18px; padding-left: 18px; }
 .to { flex: 1; min-width: 0; min-height: 25px; margin-right: -10px; padding: 0 10px 0 8px; border-radius: 7px; display: flex; align-items: center; gap: 8px; color: var(--ink); }
 .to:is(:hover, .on) { background: var(--pick); }
+.to:focus-visible { outline-offset: -2px; }
 .to.on { font-weight: 600; }
 .to .tally { font-weight: 400; }
 .tally { margin-left: auto; color: var(--mute); font-size: 12.5px; font-variant-numeric: tabular-nums; }
@@ -473,7 +474,9 @@ a.slot:hover { background: var(--side); }
   :is(.work, .doc) .icon::after, .round::after, .run::after { inset: -10px; }
   .field, .proc { min-height: 40px; }
   .tab, .fold, .file, .def summary, .seg button { min-height: 36px; }
-  .list .fold { min-height: 44px; }
+  .list .fold, .to { min-height: 44px; }
+  .list .head:has(.to) .fold { position: relative; }
+  .list .head:has(.to) .fold::after { content: ""; position: absolute; inset: 0 -6px 0 -10px; }
   .file input { width: 20px; height: 20px; }
   .sec > h2 { padding-top: 12px; }
   .sel { padding-top: 11px; padding-bottom: 11px; }

@@ -3283,6 +3283,9 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> element(".list .to", "HTTP") |> render_click()
       assert_patch(view, "/next/package/HTTP")
       assert has_element?(view, ".list .to.on", "HTTP")
+      # For a screen reader the row says that it is a package, and is not a folder's.
+      assert has_element?(view, ".list .to .sr", "Package")
+      assert has_element?(view, ~s(.fold[aria-label="Contents of the package HTTP"]))
       assert has_element?(view, ".list .item", "HttpClient")
 
       # What the reader folds stays so when the page is read again.
@@ -3304,7 +3307,7 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/package/HTTP")
       assert has_element?(view, ".title", "0.3.0")
       assert has_element?(view, ".facts", "An HTTP client.")
-      assert fact(view, "Licences") == ["Apache-2.0,", "MIT"]
+      assert fact(view, "Licenses") == ["Apache-2.0,", "MIT"]
       assert fact(view, "Needs") == ["json"]
       assert fact(view, "Needed by") == ["my_app"]
       assert fact(view, "Classes") == ["1"]
@@ -3323,7 +3326,7 @@ defmodule BtAttachWeb.NextLiveTest do
       assert ["example.test/me/json" | _] = fact(view, "Fetched from")
       assert fact(view, "Source") == nil
 
-      for label <- ["Licence", "Licences", "Needs", "Documentation"],
+      for label <- ["License", "Licenses", "Needs", "Documentation"],
           do: refute(fact(view, label))
     end
 

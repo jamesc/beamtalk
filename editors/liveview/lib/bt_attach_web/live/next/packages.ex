@@ -45,7 +45,7 @@ defmodule BtAttachWeb.Live.Next.Packages do
       error: nil,
       version: text(row["version"]),
       description: text(row["description"]),
-      licences: texts(row["licenses"]),
+      licenses: texts(row["licenses"]),
       source: source(text(row["repository"]), text(row["fetched_from"])),
       documentation: text(row["documentation"]),
       classes: row["class_count"],
@@ -87,9 +87,9 @@ defmodule BtAttachWeb.Live.Next.Packages do
           to={elem(@package.source, 1)}
         />
         <.address :if={@package.documentation} label="Documentation" to={@package.documentation} />
-        <div :if={@package.licences != []} class="sec">
-          <h2>{if match?([_], @package.licences), do: "Licence", else: "Licences"}</h2>
-          <p>{Enum.join(@package.licences, ", ")}</p>
+        <div :if={@package.licenses != []} class="sec">
+          <h2>{if match?([_], @package.licenses), do: "License", else: "Licenses"}</h2>
+          <p>{Enum.join(@package.licenses, ", ")}</p>
         </div>
         <.others :if={@package.needs != []} label="Needs" names={@package.needs} />
         <.others :if={@package.needed_by != []} label="Needed by" names={@package.needed_by} />

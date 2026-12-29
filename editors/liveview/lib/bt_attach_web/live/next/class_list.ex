@@ -397,7 +397,7 @@ defmodule BtAttachWeb.Live.Next.ClassList do
           phx-click="toggle_group"
           phx-value-key={group.key}
           aria-expanded={to_string(group.open)}
-          aria-label={"What is in #{group.title}"}
+          aria-label={"Contents of the package #{group.title}"}
         >
           <.chevron />
         </button>
@@ -406,8 +406,9 @@ defmodule BtAttachWeb.Live.Next.ClassList do
           patch={group.to}
           title={group.title}
           class={["to", group.to == @shown && "on"]}
+          aria-current={group.to == @shown && "page"}
         >
-          <span class="cut">{group.title}</span>
+          <span class="sr">Package </span><span class="cut">{group.title}</span>
           <span :if={group.count} class="tally">{group.count}</span>
         </.link>
         <button
