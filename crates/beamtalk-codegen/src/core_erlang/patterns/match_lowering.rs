@@ -308,7 +308,7 @@ impl CoreErlangGenerator {
                     // arm already makes the `case` exhaustive (the clause would be dead).
                     if !arms.iter().any(MatchArm::matches_every_value) {
                         let no_match_var = this.fresh_temp_var("NoMatch");
-                        let raise = Self::pattern_mismatch_raise_doc(&match_var, "match:");
+                        let raise = this.pattern_mismatch_raise_doc(&match_var, "match:");
                         parts.push(docvec![
                             " <",
                             leaf::var(no_match_var),
@@ -801,7 +801,7 @@ impl CoreErlangGenerator {
         if arms.is_empty() {
             // BT-3943: user-visible no-arm failure is a structured
             // `#pattern_mismatch`, not a raw `case_clause` (`internal_error`).
-            return Ok(Self::pattern_mismatch_raise_doc(match_var, "match:"));
+            return Ok(self.pattern_mismatch_raise_doc(match_var, "match:"));
         }
 
         let arm = &arms[0];

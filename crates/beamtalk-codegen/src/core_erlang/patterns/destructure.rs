@@ -260,7 +260,7 @@ impl CoreErlangGenerator {
                                 terminator,
                             ]);
                             let mismatch_raise =
-                                Self::pattern_mismatch_raise_doc(rhs_var, "destructure");
+                                self.pattern_mismatch_raise_doc(rhs_var, "destructure");
                             docs.push(docvec![
                                 indent,
                                 leaf::var(guard_ok_var),
@@ -376,7 +376,7 @@ impl CoreErlangGenerator {
                                 terminator,
                             ]);
                             let mismatch_raise =
-                                Self::pattern_mismatch_raise_doc(rhs_var, "destructure");
+                                self.pattern_mismatch_raise_doc(rhs_var, "destructure");
                             docs.push(docvec![
                                 indent,
                                 leaf::var(guard_ok_var),
@@ -410,7 +410,7 @@ impl CoreErlangGenerator {
                     let ok_var = self.fresh_temp_var("DictOk");
                     let not_dict_var = self.fresh_temp_var("NotDict");
                     let is_dict = self.untagged_map_test_doc(rhs_var);
-                    let mismatch_raise = Self::pattern_mismatch_raise_doc(rhs_var, "destructure");
+                    let mismatch_raise = self.pattern_mismatch_raise_doc(rhs_var, "destructure");
                     let check = form::case_of(
                         is_dict,
                         [
@@ -528,7 +528,7 @@ impl CoreErlangGenerator {
     ) -> Document<'static> {
         let ok_var = self.fresh_temp_var("SizeOk");
         let other_var = self.fresh_temp_var("BadShape");
-        let raise = Self::pattern_mismatch_raise_doc(rhs_var, "destructure");
+        let raise = self.pattern_mismatch_raise_doc(rhs_var, "destructure");
         let check = form::case_of(
             scrutinee,
             [
@@ -583,7 +583,7 @@ impl CoreErlangGenerator {
             _ => (form::values(var_docs()), form::values(var_docs())),
         };
         let other = self.fresh_temp_var("Mismatch");
-        let raise = Self::pattern_mismatch_raise_doc(rhs_var, "destructure");
+        let raise = self.pattern_mismatch_raise_doc(rhs_var, "destructure");
         let case_doc = form::case_of(
             leaf::var(rhs_var.to_string()),
             [

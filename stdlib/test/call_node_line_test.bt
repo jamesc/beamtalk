@@ -199,3 +199,31 @@ TestCase subclass: CallNodeLineTest
     trace := [self readField: 42] on: Exception do: [:e | e stackTrace]
     frame := self frameFor: #readField: in: trace
     self assert: frame line equals: 190
+
+  // An actor's own slot is read without a send.
+  testFieldAtOfAnActorReportsItsLine =>
+    actor := CallNodeLineActor spawn
+    trace := actor traceOfRead
+    actor stop
+    frame := self frameFor: #readSlot in: trace
+    self assert: frame line equals: 9
+    self assert: (frame file endsWith: "call_node_line_actor.bt")
+
+  // A pattern that doesn't fit.
+  pick: value =>
+    picked := value match: [1 -> #one; 2 -> #two]
+    picked size
+
+  takeApart: value =>
+    {a, b} := value
+    a + b
+
+  testMatchWithoutAnArmReportsItsLine =>
+    trace := [self pick: 3] on: Exception do: [:e | e stackTrace]
+    frame := self frameFor: #pick: in: trace
+    self assert: frame line equals: 214
+
+  testDestructuringErrorReportsItsLine =>
+    trace := [self takeApart: 3] on: Exception do: [:e | e stackTrace]
+    frame := self frameFor: #takeApart: in: trace
+    self assert: frame line equals: 218
