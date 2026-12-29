@@ -11,6 +11,23 @@
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("kernel/include/logger.hrl").
 
+a_node_takes_its_permit_once_test() ->
+    with_log(fun(Log) ->
+        [Permit, Taken, Ended, Pid] = [
+            filename:join(filename:dirname(Log), Name)
+         || Name <- ["node.permit", "node.taken", "node.ended", "pid"]
+        ],
+        Take = fun() -> beamtalk_boot_report:take_permit(Permit, Taken, Ended, Pid) end,
+        ?assertEqual(withdrawn, Take()),
+        ?assert(filelib:is_file(Ended)),
+        ?assertNot(filelib:is_file(Pid)),
+        ok = file:write_file(Permit, ""),
+        ?assertEqual(ok, Take()),
+        ?assertEqual(list_to_binary(os:getpid()), read(Pid)),
+        ?assertNot(filelib:is_file(Taken)),
+        ?assertEqual(withdrawn, Take())
+    end).
+
 exit_reports_status_and_logged_messages_test() ->
     with_log(fun(Log) ->
         ok = beamtalk_boot_report:begin_boot(),

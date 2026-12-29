@@ -27,10 +27,12 @@ use super::storage::{
     save_workspace_cookie, workspace_dir, workspaces_base_dir,
 };
 
+use super::epmd::{EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS, wait_for_epmd_deregistration};
 use super::node_state::{
     PID_DISCOVERY_INITIAL_DELAY_MS, PID_DISCOVERY_MAX_RETRIES, PID_DISCOVERY_RETRY_DELAY_MS,
     is_process_alive,
 };
+use super::permit::{self, Permit, Withdrawn};
 use super::startup_command::build_detached_node_command;
 use super::startup_report;
 use beamtalk_workspace::application::APPLICATION_FILE;
@@ -170,12 +172,13 @@ const LIVENESS_CHECK_INTERVAL: usize = 25;
 ///
 /// Resolves the project path, cleans up stale runtime files, writes the
 /// startup tombstone, and formats all Erlang-specific strings (bind address,
-/// hex deps, OTP app start). Returns the eval command and project path.
+/// hex deps, OTP app start). Returns the eval command, the project path and the permit
+/// that the node needs.
 fn prepare_workspace_paths(
     paths: &BeamtalkPaths,
     workspace_id: &str,
     config: &super::WorkspaceConfig<'_>,
-) -> Result<(String, PathBuf)> {
+) -> Result<(String, PathBuf, Permit)> {
     // Determine idle timeout (explicit arg > environment variable > default)
     let idle_timeout = config
         .max_idle_seconds
@@ -215,12 +218,19 @@ fn prepare_workspace_paths(
     )
     .wrap_err("Failed to write the startup tombstone")?;
 
-    // Compute the PID file path so the BEAM node can write its own PID for reliable discovery.
-    let pid_file_path = workspace_dir(paths, workspace_id)?.join("pid");
+    // The node writes its own PID, for reliable discovery, into the permit it takes.
+    let permit = permit::grant(&ws_dir)
+        .into_diagnostic()
+        .wrap_err("Failed to write the node's permit")?;
+    let pid_file_path = ws_dir.join("pid");
     let pid_file_path_str = pid_file_path
         .to_str()
         .ok_or_else(|| miette!(beamtalk_process::utf8_path::not_utf8(&pid_file_path)))?;
     let pid_file_path_str = escape_erlang_string(pid_file_path_str);
+    let paths_of_permit = [&permit.free, &permit.taken, &permit.ended].map(|path| {
+        // Beside the PID file, whose path is UTF-8.
+        escape_erlang_string(&path.to_string_lossy())
+    });
 
     // Compute the startup log path so the eval command's try/catch can write
     // crash diagnostics from within the VM (bypassing -detached's fd redirect).
@@ -250,6 +260,7 @@ fn prepare_workspace_paths(
     );
 
     let eval_cmd = build_workspace_eval_cmd(
+        &paths_of_permit,
         &pid_file_path_str,
         &startup_log_path_str,
         workspace_id,
@@ -263,7 +274,7 @@ fn prepare_workspace_paths(
         &application_boot,
     );
 
-    Ok((eval_cmd, project_path))
+    Ok((eval_cmd, project_path, permit))
 }
 
 /// Configure startup logging for a detached BEAM node (best-effort fallback).
@@ -368,7 +379,8 @@ pub fn start_detached_node(
     // constrains an epmd we start ourselves — so loopback epmd is not automatic.
     super::epmd::warn_if_epmd_promiscuous();
 
-    let (eval_cmd, project_path) = prepare_workspace_paths(paths, workspace_id, config)?;
+    // Without its node on an error, so that it doesn't come up later (BT-7408).
+    let (eval_cmd, project_path, permit) = prepare_workspace_paths(paths, workspace_id, config)?;
 
     // BT-5185: the node boots its cookie from this private directory; it
     // removes the directory itself once up, and this guard removes whatever
@@ -415,6 +427,7 @@ pub fn start_detached_node(
     // Erlang's daemon mode means the final process PID is not predictable from the outside).
     let mut slow = SlowStart::new();
     let pid = discover_pid(paths, workspace_id, &mut slow)?;
+    drop(permit);
     // Recorded on every platform `proc_start_time` supports (Linux, macOS,
     // Windows); `None` elsewhere. Kill paths use it as the PID-identity check.
     let start_time = read_proc_start_time(pid);
@@ -623,6 +636,44 @@ fn record_unfinished_node(
             "warning: could not record the running node (PID {}): {e}",
             node_info.pid
         );
+    }
+}
+
+/// How long a node that has taken its permit may take to write its PID.
+const TAKEN_PERMIT_LIMIT: Duration = Duration::from_secs(10);
+
+/// How long to wait for a node without a permit to say that it ends itself.
+const WITHDRAWN_NODE_LIMIT: Duration = Duration::from_secs(10);
+
+/// End what is left of a start whose CLI was killed before the node had written its PID.
+/// `true` when that node can't come up any more. One that had its permit already is found
+/// by [`super::storage::get_node_info`] afterwards. Call it with the workspace's lock held.
+pub(super) fn settle_cut_off_start(paths: &BeamtalkPaths, workspace_id: &str) -> Result<bool> {
+    let dir = workspace_dir(paths, workspace_id)?;
+    match permit::withdraw(&dir).into_diagnostic()? {
+        Withdrawn::None => Ok(false),
+        Withdrawn::InTime => {
+            // The node holds its name until it gets to look for its permit, and a new one
+            // could not take that. There may be no node, if the CLI ended before the spawn.
+            let deadline = std::time::Instant::now() + WITHDRAWN_NODE_LIMIT;
+            while !permit::has_ended(&dir) && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let node = beamtalk_workspace::workspace_node_name(workspace_id);
+            let _ = wait_for_epmd_deregistration(&node, EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS);
+            remove_stale_runtime_files(paths, workspace_id)?;
+            Ok(true)
+        }
+        Withdrawn::TooLate => {
+            let deadline = std::time::Instant::now() + TAKEN_PERMIT_LIMIT;
+            while read_pid_file(paths, workspace_id)?.is_none()
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            permit::forget_taken(&dir);
+            Ok(false)
+        }
     }
 }
 
@@ -902,6 +953,7 @@ fn read_startup_log_detail(paths: &BeamtalkPaths, workspace_id: &str) -> String 
 /// format string at a manageable indentation level.
 #[allow(clippy::too_many_arguments)]
 fn build_workspace_eval_cmd(
+    [permit, taken, ended]: &[String; 3],
     pid_file_path_str: &str,
     startup_log_path_str: &str,
     workspace_id: &str,
@@ -916,8 +968,9 @@ fn build_workspace_eval_cmd(
 ) -> String {
     format!(
         "try \
+         case beamtalk_boot_report:take_permit(\"{permit}\", \"{taken}\", \"{ended}\", \
+         \"{pid_file_path_str}\") of ok -> ok; withdrawn -> halt(0) end, \
          ok = beamtalk_boot_report:begin_boot(), \
-         ok = file:write_file(\"{pid_file_path_str}\", os:getpid()), \
          application:set_env(beamtalk_runtime, log_level, {log_level}), \
          {root_package_start}\
          {{ok, _}} = application:ensure_all_started(beamtalk_workspace), \
@@ -1010,6 +1063,10 @@ mod tests {
         record_unfinished_node(paths, &fixture.id, &info, &miette!("no port in time"));
         let detail = super::super::lifecycle::workspace_status(paths, Some(&fixture.id)).unwrap();
         assert_eq!((detail.port, detail.pid), (None, Some(pid)));
+        // It is said at once, also while the time that a start may take isn't over: no
+        // start is under way that could still finish.
+        save_starting_node(paths, &fixture.id, &info).unwrap();
+        assert!(is_starting(paths, &fixture.id));
         let err = super::super::stop_workspace(env, paths, Some(&fixture.id), false, None)
             .expect_err("the node does not answer")
             .to_string();
@@ -1171,6 +1228,7 @@ mod tests {
     #[test]
     fn build_workspace_eval_cmd_includes_all_workspace_parameters() {
         let cmd = build_workspace_eval_cmd(
+            &["permit", "taken", "ended"].map(|ext| format!("/ws/node.{ext}")),
             "/ws/pid",
             "/ws/startup.log",
             "my-workspace",
@@ -1184,8 +1242,15 @@ mod tests {
             "",
         );
 
-        assert!(cmd.contains("os:getpid()"));
-        assert!(cmd.contains("/ws/pid"));
+        let permit = cmd
+            .find(
+                r#"take_permit("/ws/node.permit", "/ws/node.taken", "/ws/node.ended", "/ws/pid")"#,
+            )
+            .expect("the node takes its permit, which writes its PID");
+        assert!(
+            permit < cmd.find("ensure_all_started").unwrap(),
+            "a node without a permit must not start anything"
+        );
         assert!(cmd.contains("my-workspace"));
         assert!(cmd.contains("/home/user/project"));
         assert!(cmd.contains("mode => workspace"));
@@ -1204,6 +1269,7 @@ mod tests {
     #[test]
     fn build_workspace_eval_cmd_includes_optional_fragments_when_present() {
         let cmd = build_workspace_eval_cmd(
+            &["permit", "taken", "ended"].map(|ext| format!("/ws/node.{ext}")),
             "/ws/pid",
             "/ws/startup.log",
             "ws2",
@@ -1311,7 +1377,7 @@ mod tests {
         let mut config = base_workspace_config();
         config.max_idle_seconds = Some(120);
 
-        let (eval_cmd, _project_path) =
+        let (eval_cmd, _project_path, _permit) =
             prepare_workspace_paths(paths, &fixture.id, &config).unwrap();
         assert!(
             eval_cmd.contains("max_idle_seconds => 120"),
@@ -1333,7 +1399,7 @@ mod tests {
         );
         let config = base_workspace_config();
 
-        let (eval_cmd, _project_path) =
+        let (eval_cmd, _project_path, _permit) =
             prepare_workspace_paths(paths, &fixture.id, &config).unwrap();
         assert!(
             eval_cmd.contains(&format!(
@@ -1364,7 +1430,7 @@ mod tests {
         // SAFETY: see above.
         unsafe { std::env::remove_var("BEAMTALK_WORKSPACE_TIMEOUT") };
 
-        let (eval_cmd, _project_path) = result.unwrap();
+        let (eval_cmd, _project_path, _permit) = result.unwrap();
         assert!(
             eval_cmd.contains("max_idle_seconds => 77"),
             "BEAMTALK_WORKSPACE_TIMEOUT must be used when no explicit arg is given: {eval_cmd}"
