@@ -1,7 +1,7 @@
 # ADR 0174: A Class Is Known by Its Package and Its Name
 
 ## Status
-Accepted (2026-12-29) as the direction, BT-7389. What the owner decided is under [Decisions](#decisions). **Only step 0 of the [implementation](#implementation) is built now (BT-7398).** The rest waits for one of two occasions: the first package by somebody else, or a clash that a rename can't settle. It then begins with a throwaway trial, and the rules of [§4](#4-what-a-plain-name-means) count as open until that has passed.
+Accepted (2026-12-29) as the direction, BT-7389. What the owner decided is under [Decisions](#decisions). **Only step 0 of the [implementation](#implementation) is built now (BT-7398).** The rest waits for one of two occasions: the first package by somebody else, or a clash that a rename can't settle (BT-7399). It then begins with a throwaway trial, and the rules of [§4](#4-what-a-plain-name-means) count as open until that has passed.
 
 When it is built, it amends [ADR 0070](0070-package-namespaces-and-dependencies.md): §3 (two packages may define one name if at least one of them has full names), §4 (completed for annotations and patterns) and §6 (an ambiguous name at the prompt). It also brings `package@Class >> method`, which [ADR 0152](0152-remove-cross-file-extension-methods.md) removed, back for patches at the prompt. The rest of ADR 0070 stays, among them that a dependency's classes need no import. [ADR 0071](0071-class-visibility-internal-modifier.md) (`internal`) keeps its meaning.
 
@@ -411,6 +411,6 @@ Decided by the owner on 2026-12-29. They chose the direction (a class that is kn
 6. **An ambiguous plain name is an error**, and one's own class wins over a dependency's with a warning. `willow` would have to change 41 lines once if it had both `Scope`s. The other way was that one package wins silently.
 
 ## References
-- Issues: BT-7389 (this), BT-7390 (`internal` in our packages), BT-7391 (`internal field:`), BT-7398 (step 0), BT-5786, BT-5800, BT-7121, BT-7106, BT-4271, BT-4375
+- Issues: BT-7389 (this), BT-7390 (`internal` in our packages), BT-7391 (`internal field:`), BT-7398 (step 0), BT-7399 (the trial and the later steps), BT-5786, BT-5800, BT-7121, BT-7106, BT-4271, BT-4375
 - ADRs: [0070](0070-package-namespaces-and-dependencies.md) (packages), [0071](0071-class-visibility-internal-modifier.md) (`internal`), [0123](0123-versioned-state-migration.md) (shapes and migration), [0152](0152-remove-cross-file-extension-methods.md) (no methods from other files), [0114](0114-class-and-method-rename.md) (rename), [0125](0125-otp-releases-and-upgrade-compatibility.md) (releases), [0126](0126-distribution-location-transparent-actors.md) (nodes), [0158](0158-class-row-as-single-store-for-class-facts.md) and [0167](0167-remove-the-per-class-process.md) (what a class is at run time), [0171](0171-registry-pin-is-a-lower-bound.md) (`[overrides]`)
 - [Evidence](0174-class-known-by-package-and-name-evidence.md), [Package management](../beamtalk-packages.md)
