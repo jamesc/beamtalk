@@ -41,6 +41,7 @@ defmodule BtAttachWeb.Live.Next.NearTest do
   test "a name that the code does not have, or in other parts, is not offered" do
     assert offers("b run", "balence", ["balance"]) == []
     assert offers("d at: 1", "at:", ["at:put:"]) == []
+    assert offers("d at: 1 at: 2", "at:at:", ["at:put:"]) == []
     assert Near.offers("b run", {:error, "no such name", "", []}) == []
     assert Near.offers("b run", {:error, :timeout, "", []}) == []
   end

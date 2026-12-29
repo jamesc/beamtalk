@@ -1467,9 +1467,18 @@ impl Parser {
                 Expression::Error { message, span }
             }
 
-            // `d at: put: 3`: the argument is what is missing, and `put:` goes on with the
-            // message.
-            TokenKind::Keyword(_) if matches!(&self.waiting, Some((at, TokenKind::Keyword(_))) if *at == self.current) =>
+            // `d at: put: 3` or `d + at: 3`: the argument is what is missing, and the
+            // keyword goes on with the message. A `,` stands between the elements of a
+            // literal.
+            TokenKind::Keyword(_)
+                if self.waiting.as_ref().is_some_and(|(at, kind)| {
+                    *at == self.current
+                        && match kind {
+                            TokenKind::BinarySelector(op) => op != ",",
+                            TokenKind::Keyword(_) | TokenKind::Arrow | TokenKind::GtGt => true,
+                            _ => false,
+                        }
+                }) =>
             {
                 let (message, span) = self.report_missing_at_end("a value");
                 Expression::Error { message, span }

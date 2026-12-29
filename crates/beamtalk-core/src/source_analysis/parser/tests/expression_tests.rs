@@ -2453,6 +2453,7 @@ fn a_keyword_message_without_a_receiver_says_so() {
     for source in [said("d at: put: 3"), in_method("d at: put: 3")] {
         assert_eq!(source, ["`at:` needs a value after it"]);
     }
+    assert_eq!(in_method("d + at: 3"), ["`+` needs a value after it"]);
     let in_a_map = in_method("#{a: 1, #b => 2}");
     assert!(
         in_a_map.iter().all(|m| !m.contains("receiver")),

@@ -298,7 +298,7 @@ down(#{receiver := Receiver, selector := Selector, class := Class, name := Name}
         end,
     Dest =
         case Receiver of
-            undefined -> {?NOBODY, node()};
+            undefined -> undefined;
             _ -> Receiver
         end,
     beamtalk_actor_send:receiver_down(Reason, Dest, Selector, Class, NoProc).

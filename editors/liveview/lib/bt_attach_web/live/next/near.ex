@@ -30,8 +30,11 @@ defmodule BtAttachWeb.Live.Next.Near do
   # A keyword message is written in parts: `at:put:` as `x at: 1 put: 2`.
   defp corrected(code, wrong, right) do
     pairs = Enum.zip(words(wrong), words(right))
+    changed = for {from, to} <- pairs, from != to, do: from
 
-    if length(words(wrong)) == length(words(right)) do
+    # `x: 1 x: 2` for `x:y:`: which of the two is wrong can't be seen by its name.
+    if length(words(wrong)) == length(words(right)) and
+         Enum.all?(changed, fn part -> Enum.count(words(wrong), &(&1 == part)) == 1 end) do
       Enum.reduce_while(pairs, code, fn
         {same, same}, code -> {:cont, code}
         {from, to}, code -> replaced(code, from, to)

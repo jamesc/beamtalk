@@ -1304,7 +1304,7 @@ actor_timeout(Selector) ->
 -doc """
 The `timeout` error for an actor that did not answer the send of `Selector` in time:
 "This Account did not answer `slow` in time (0.1668.0). It may be busy, or waiting for another
-actor.` `Class` and `Receiver` are as in `actor_dead/3`; `Receiver` may be `undefined`.
+actor." `Class` and `Receiver` are as in `actor_dead/3`; `Receiver` may be `undefined`.
 """.
 -spec actor_timeout(atom(), atom(), pid() | {atom(), node()} | undefined) -> #beamtalk_error{}.
 actor_timeout(Class, Selector, Receiver) ->
@@ -1317,14 +1317,9 @@ actor_timeout(Class, Selector, Receiver) ->
     #beamtalk_error{}, atom(), pid() | {atom(), node()} | undefined, binary()
 ) -> #beamtalk_error{}.
 slow_actor(#beamtalk_error{selector = Selector} = Error, Class, Receiver, More) ->
-    Which =
-        case Receiver of
-            undefined -> "";
-            _ -> [" (", actor_identity(Receiver), ")"]
-        end,
     Message = [
         [actor_words(Class), " did not answer `", atom_to_binary(Selector), "` in time"],
-        [Which, ".", More]
+        [actor_identity(Receiver), ".", More]
     ],
     with_message(Error, chars_to_binary(Message)).
 
@@ -1357,18 +1352,23 @@ The `actor_dead` error for a send of `Selector` to `Receiver`, a pid or the name
 of a process, that says which actor ended: `This Account has ended (0.1668.0).` `Class`
 is the class of the actor, `unknown` when the caller can't tell.
 """.
--spec actor_dead(atom(), atom(), pid() | {atom(), node()}) -> #beamtalk_error{}.
+-spec actor_dead(atom(), atom(), pid() | {atom(), node()} | undefined) -> #beamtalk_error{}.
 actor_dead(Class, Selector, Receiver) ->
     %% The record says `unknown`, as before: a program may compare it.
     Message = chars_to_binary([
-        actor_words(Class), " has ended (", actor_identity(Receiver), ")."
+        actor_words(Class), " has ended", actor_identity(Receiver), "."
     ]),
     with_message(actor_dead(unknown, Selector), Message).
 
-%% What the print string of the actor has in its parentheses.
--spec actor_identity(pid() | {atom(), node()}) -> iodata().
-actor_identity({Name, Node}) -> beamtalk_primitive:identity_inner({registered, Name, Node});
-actor_identity(Pid) -> beamtalk_primitive:identity_inner(Pid).
+%% What the print string of the actor has in its parentheses, with them; nothing for an
+%% actor that is not known.
+-spec actor_identity(pid() | {atom(), node()} | undefined) -> iodata().
+actor_identity(undefined) ->
+    "";
+actor_identity({Name, Node}) ->
+    [" (", beamtalk_primitive:identity_inner({registered, Name, Node}), ")"];
+actor_identity(Pid) ->
+    [" (", beamtalk_primitive:identity_inner(Pid), ")"].
 
 -doc "A `stale_handle` error; `Hint` names what the handle pointed at.".
 -spec stale_handle(atom(), atom(), binary()) -> #beamtalk_error{}.

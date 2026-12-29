@@ -1137,7 +1137,7 @@ defmodule BtAttachWeb.NextLive do
     <p :for={said <- @behind} class="amber lines" phx-no-format><.words text={said} /></p>
     <p :if={@note && !@editing} class="amber lines" role="status" phx-no-format><.words text={@note} /></p>
     <.structure_form :if={@form} form={@form} error={Structure.error(@structure_error, :form)} />
-    <.trouble :if={why = Structure.error(@structure_error, :method)}>{why}</.trouble>
+    <.trouble :if={why = Structure.error(@structure_error, :method)}><.words text={why} /></.trouble>
     <div :if={@owner and @method.source != nil and !@editing and !@form} class="line">
       <button type="button" class="btn" phx-click="edit" phx-value-what="method">
         {if @draft, do: "Go on editing", else: "Edit"}
@@ -1170,7 +1170,9 @@ defmodule BtAttachWeb.NextLive do
             do: "Only here",
             else: "Also in"}
         </h3>
-        <.trouble :if={@method.implementors.error}>{@method.implementors.error}</.trouble>
+        <.trouble :if={@method.implementors.error}>
+          <.words text={@method.implementors.error} />
+        </.trouble>
         <.site_links sites={
           Enum.reject(
             @method.implementors.shown,
@@ -1184,7 +1186,7 @@ defmodule BtAttachWeb.NextLive do
             do: "Nothing sends it by name",
             else: "Sent by"}
         </h3>
-        <.trouble :if={@method.senders.error}>{@method.senders.error}</.trouble>
+        <.trouble :if={@method.senders.error}><.words text={@method.senders.error} /></.trouble>
         <.site_links sites={@method.senders.shown} />
       </div>
       <.link patch={Paths.uses(@method.selector)} class="link all">
@@ -1291,7 +1293,9 @@ defmodule BtAttachWeb.NextLive do
         >{Phoenix.HTML.Form.normalize_value("textarea", @editing.text)}</textarea>
         <div id={"edit-host-#{@editing.rev}"} class="cm-host" phx-update="ignore"></div>
       </div>
-      <.trouble :if={@error}>Not accepted, the old code is still running. {@error}</.trouble>
+      <.trouble :if={@error}>
+        Not accepted, the old code is still running. <.words text={@error} />
+      </.trouble>
       <div :if={@running} class="running" role="status">
         <p class="amber">{moved_on_text(@running)}</p>
         <.code :if={@running.lines != []} lines={@running.lines} label="The code that runs now" />
@@ -1361,7 +1365,7 @@ defmodule BtAttachWeb.NextLive do
           />
         </label>
       </div>
-      <.trouble :if={@error}>{@error}</.trouble>
+      <.trouble :if={@error}><.words text={@error} /></.trouble>
       <div class="line">
         <button type="submit" class="btn go" phx-disable-with="Working…">
           {if @form.kind == :new_class, do: "Create", else: "Rename"}

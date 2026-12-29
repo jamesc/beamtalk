@@ -467,7 +467,7 @@ what a `noproc` means for this target: `actor_dead` for a pid,
     term(),
     list(),
     atom(),
-    pid() | {atom(), node()},
+    pid() | {atom(), node()} | undefined,
     atom(),
     actor_dead | {no_such_process, atom()}
 ) ->
@@ -561,7 +561,7 @@ can't be told from the call's own timeout, but a pending call has none.
 """.
 -spec receiver_down(
     term(),
-    pid() | {atom(), node()},
+    pid() | {atom(), node()} | undefined,
     atom(),
     atom(),
     actor_dead | {no_such_process, atom()}
@@ -582,7 +582,8 @@ receiver_down(Reason, Dest, Selector, Class, NoProc) ->
         none -> raise_call_exit(Exit, [], Selector, Dest, Class, NoProc)
     end.
 
--spec dest_node(pid() | {atom(), node()}) -> node().
+-spec dest_node(pid() | {atom(), node()} | undefined) -> node().
+dest_node(undefined) -> node();
 dest_node({_Name, Node}) -> Node;
 dest_node(Pid) -> node(Pid).
 
@@ -864,7 +865,7 @@ Raise a structured actor_dead error as an Erlang exception.
 Used by sync_send/3 to signal that the actor process is not available.
 The caller will see a beamtalk_error{kind = actor_dead} exception.
 """.
--spec raise_actor_dead(atom(), atom(), pid() | {atom(), node()}) -> no_return().
+-spec raise_actor_dead(atom(), atom(), pid() | {atom(), node()} | undefined) -> no_return().
 raise_actor_dead(Class, Selector, Receiver) ->
     beamtalk_exception_handler:reraise(beamtalk_error:actor_dead(Class, Selector, Receiver)).
 
