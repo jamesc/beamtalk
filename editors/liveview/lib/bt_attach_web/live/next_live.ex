@@ -167,11 +167,11 @@ defmodule BtAttachWeb.NextLive do
 
   # ── Places ──────────────────────────────────────────────────────────────────
 
-  @impl true
   @closed "?page=closed"
 
   # `?page=closed` is the same place without its page, so Back brings the page back and a
   # reload keeps it closed. Nothing on the page is read again or given up.
+  @impl true
   def handle_params(params, uri, socket) do
     {closed, params} = Map.pop(params, "page")
     path = URI.parse(uri).path
@@ -1017,9 +1017,6 @@ defmodule BtAttachWeb.NextLive do
   defp shown_class(_assigns), do: nil
 
   # The address of the row in the class list that is shown.
-  defp shown_row(%{closed: true} = assigns),
-    do: if(not shut?(assigns), do: shown_row(%{assigns | closed: false}))
-
   defp shown_row(%{package: %{name: name}}), do: Paths.package(name)
   defp shown_row(%{alias: %{name: name}}), do: Paths.alias(name)
   defp shown_row(%{erlang: %{class: nil, module: module}}), do: Paths.module(module)
