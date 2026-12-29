@@ -14,8 +14,9 @@
 //! class `PendingCall`, anywhere in an instance method of
 //!
 //! 1. an `Actor` subclass that is not a `Server`;
-//! 2. a `Server` that is not abstract and has no `handleInfo:` in it or an
-//!    ancestor below `Server`. (An abstract one may leave it to its subclasses.)
+//! 2. a `Server` that is not abstract and has no `handleInfo:` in it, an ancestor
+//!    below `Server` or a known subclass. (An abstract one may leave it to its
+//!    subclasses.)
 //!
 //! **What it can't see.** A call made in a class method or in a `Value` on the
 //! actor's behalf, one made through a variable or `perform:`, and a
@@ -50,13 +51,7 @@ pub(crate) fn check_pending_call_receiver(
                 "{}, so it never sees the answer of this call",
                 unseen.reason(class_name)
             );
-            let hint = match unseen {
-                Unseen::NotAServer => "Subclass Server and define `handleInfo:`",
-                Unseen::NoHandler => {
-                    "Define `handleInfo:` and send the call `answerIn:` with each message"
-                }
-            };
-            check_method_body(method, &message, hint, hierarchy, diagnostics);
+            check_method_body(method, &message, hierarchy, diagnostics);
         }
     }
 }
@@ -119,7 +114,6 @@ pub(super) fn sees_no_raw_message(
 fn check_method_body(
     method: &MethodDefinition,
     message: &str,
-    hint: &str,
     hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -137,7 +131,10 @@ fn check_method_body(
             if to_pending_call && SEND_SELECTORS.contains(&send.selector.name().as_str()) {
                 diagnostics.push(
                     Diagnostic::warning(message, send.span)
-                        .with_hint(hint)
+                        .with_hint(
+                            "Write `(self ask: anActor then: #answered:) message`: the answer \
+                             comes to the method `answered:`",
+                        )
                         .with_category(DiagnosticCategory::PendingCallUnanswered),
                 );
             }
@@ -175,7 +172,10 @@ mod tests {
         );
         assert_eq!(
             d.hint.as_deref(),
-            Some("Subclass Server and define `handleInfo:`")
+            Some(
+                "Write `(self ask: anActor then: #answered:) message`: the answer comes to the \
+                 method `answered:`"
+            )
         );
         assert_eq!(
             &src[d.span.start() as usize..d.span.end() as usize],

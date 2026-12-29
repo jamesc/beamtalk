@@ -1,0 +1,20 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Version 2 of ask_reload.bt: the same state, another `answered:for:`.
+
+typed Actor subclass: AskReload
+  state: call :: PendingCall | Nil = nil
+  state: got :: List = #()
+
+  start: worker :: Actor -> Nil =>
+    self.call := (self ask: worker then: #answered:for: withArguments: #("ticket")) park
+    nil
+
+  got -> List => self.got
+
+  version -> Integer => 2
+
+  answered: answer :: Result(Dynamic, Exception) for: name :: String -> Nil =>
+    self.got := self.got add: {2, name, answer unwrap}
+    nil

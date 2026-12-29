@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! ADR 0172 §2, §6: `(self after: ms) look: x` compiles to one call of
-//! `beamtalk_timer:later/4`, and the arm for a cast that no method understands.
-//! `stdlib/test/later_send_test.bt` and `unknown_cast_test.bt` check what they do.
+//! `beamtalk_timer:later/4`, `(self ask: a then: #m:) look: x` (§4) to one of
+//! `beamtalk_pending_call:ask/6`, and the arm for a cast that no method understands.
+//! `stdlib/test/later_send_test.bt`, `ask_test.bt` and `unknown_cast_test.bt` check
+//! what they do.
 
 use super::*;
 
@@ -42,6 +44,55 @@ fn the_two_sends_are_one_call() {
         let (methods, _) = code.split_once("'method_info'").expect("metadata");
         assert!(!methods.contains("'after:'"), "{body}:\n{methods}");
     }
+}
+
+/// A question is one call too, also with another form inside it.
+#[test]
+fn a_question_is_one_call() {
+    const ASK: &str = "'direct_call'('beamtalk_pending_call', 'ask', [Self";
+    for (body, answer, sent) in [
+        (
+            "(self ask: a then: #look:at: withArguments: #(1)) look",
+            "'look:at:'",
+            "'look'",
+        ),
+        (
+            "self ask: a then: #m: |> look: 1 at: 2",
+            "'m:'",
+            "'look:at:'",
+        ),
+        (
+            "(self ask: a then: #m:) perform: #look",
+            "'m:'",
+            "'perform:'",
+        ),
+        (
+            "[:b | (self ask: b then: #m:) look] value: a",
+            "'m:'",
+            "'look'",
+        ),
+        (
+            "(self ask: (self after: 5) look then: #m:) look",
+            "'m:'",
+            "'look'",
+        ),
+    ] {
+        let code = code_of("Actor", &format!("a := Watch spawn. {body}"));
+        assert_eq!(code.matches(ASK).count(), 1, "{body}:\n{code}");
+        let call = &code[code.find(ASK).expect("the call")..];
+        let call = &call[..call.find('\n').unwrap_or(call.len())];
+        assert!(
+            call.contains(answer) && call.contains(sent),
+            "{body}: {call}"
+        );
+        let (methods, _) = code.split_once("'method_info'").expect("metadata");
+        assert!(!methods.contains("'ask:then:"), "{body}:\n{methods}");
+    }
+    let code = code_of("Object", "(self ask: 1 then: #m:) look");
+    assert!(
+        !code.contains(ASK) && code.contains("'ask:then:'"),
+        "{code}"
+    );
 }
 
 /// The method's source and its xref stay as written.

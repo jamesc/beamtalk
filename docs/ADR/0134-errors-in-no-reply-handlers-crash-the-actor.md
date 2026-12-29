@@ -1,7 +1,7 @@
 # ADR 0134: Errors in No-Reply Handlers Crash the Actor
 
 ## Status
-Implemented (2026-10-21). Accepted 2026-10-19. Amends ADR 0065 § "Error contract" for `handleInfo:`; decides cast error semantics, which ADR 0054 left undecided.
+Implemented (2026-10-21). Accepted 2026-10-19. Amended by ADR 0172 (2026-12-28). Amends ADR 0065 § "Error contract" for `handleInfo:`; decides cast error semantics, which ADR 0054 left undecided.
 
 > **Amended by [ADR 0172](0172-messages-between-actors-arrive-at-methods.md) (accepted 2026-12-28, built with BT-7317), a cast that the actor doesn't know.** It is logged as an error, and the actor carries on. An error raised inside a method that a cast reached still crashes the actor, as decided here.
 
@@ -266,7 +266,7 @@ The "always an `error`-class raise" rule above has one exception. In the compile
 
 ### Amendment (BT-7317, ADR 0172 §5): a cast that the actor doesn't know
 
-A cast for which the actor has no method, and no `doesNotUnderstand:args:` of its own, no longer crashes it. None of its code ran, so its state is as good as before, and the mistake is the sender's. `beamtalk_unknown_cast:handled/3` logs an error with the class and the selector, and the actor carries on. It is asked in the plain arm of `handle_cast/2` only (`UnknownMessage::LogAndCarryOn` in `noreply_error_arms`), so a successful cast pays nothing. An error raised inside a method, an unknown message sent there included, still crashes the actor, and so does an unknown `continueWith:` step. `beamtalk test` fails a test during which such a cast was logged, unless it says `allowUnknownCast:`.
+A cast for which the actor has no method, and no `doesNotUnderstand:args:`, its own or inherited, no longer crashes it. None of its code ran, so its state is as good as before, and the mistake is the sender's. `beamtalk_unknown_cast:handled/3` logs an error with the class and the selector, and the actor carries on. It is asked in the plain arm of `handle_cast/2` only (`UnknownMessage::LogAndCarryOn` in `noreply_error_arms`), so a successful cast pays nothing. An error raised inside a method, an unknown message sent there included, still crashes the actor, and so does an unknown `continueWith:` step. `beamtalk test` fails a test during which such a cast was logged, unless it says `allowUnknownCast:`.
 
 ## References
 - Related issues: BT-3953 (implementation epic), BT-3954 (`Exception>>reason`, found in the same investigation), BT-1457 (`handleInfo:` codegen), BT-3596 (`trap_exit` on `terminate:`), BT-3943 (`match:` raises `#pattern_mismatch`)

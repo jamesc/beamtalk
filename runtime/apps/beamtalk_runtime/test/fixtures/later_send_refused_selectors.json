@@ -1,5 +1,5 @@
 {
-  "comment": "ADR 0172: what an actor can't send itself later. The compiler (can_be_sent_later in actor_send_forms.rs) and the runtime (beamtalk_timer:later/4) refuse these.",
+  "comment": "ADR 0172: what an actor can't send itself later. The compiler (can_be_sent_later in actor_send_forms.rs) and the runtime (beamtalk_timer:later/4) refuse these. An actor can't ask another one for them either, nor for those under refused_only_for_questions (can_be_asked_for, beamtalk_pending_call:ask/6).",
   "refused": [
     "yourself",
     "class",
@@ -16,6 +16,8 @@
     "==",
     "/=",
     "after:",
+    "ask:then:",
+    "ask:then:withArguments:",
     "continueWith:",
     "continueWith:withArguments:",
     "deferReply",
@@ -29,6 +31,11 @@
     "pid",
     "registeredName",
     "watch:then:"
+  ],
+  "refused_only_for_questions": [
+    "stop",
+    "stopWith:",
+    "stopWith:timeout:"
   ],
   "allowed": [
     "look",

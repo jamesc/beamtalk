@@ -1,0 +1,196 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0172 §4: `(self ask: worker then: #answered:) value`, a question whose answer
+// comes to a method.
+//
+// Fixtures: stdlib/test/fixtures/ask_actor.bt
+//           stdlib/test/fixtures/ask_server.bt
+//           stdlib/test/fixtures/pending_call_worker.bt
+//
+// Reloads, a migration and a suspended actor:
+// tests/repl-protocol/cases/ask_reload.btscript.
+// What only Erlang sees, other nodes included: beamtalk_actor_waits_tests.erl and
+// beamtalk_dist_pending_call_tests.erl.
+
+TestCase subclass: AskTest
+
+  // What `actor` has seen, once that is `count` messages.
+  seen: count in: actor =>
+    self waitUntil: [actor seen size >= count]
+    actor seen
+
+  // What an actor has seen after `block` has made it ask a worker once.
+  answerTo: block =>
+    actor := AskActor spawn
+    block value: actor value: PendingCallWorker spawn
+    (self seen: 1 in: actor) first
+
+  // === The answer comes to the method ===
+  testTheAnswerComes =>
+    actor := AskActor spawn
+    call := actor value: PendingCallWorker spawn
+    self assert: call class equals: PendingCall
+    self assert: call printString equals: "PendingCall(#value)"
+    self assert: (self seen: 1 in: actor) equals: #({#ok, "value"})
+
+  testNilIsAnAnswer =>
+    self
+      assert: (self answerTo: [:actor :worker | actor perform: #nothing on: worker with: #()])
+      equals: {#ok, nil}
+
+  testArguments =>
+    self assert: (self answerTo: [:actor :worker | actor add: worker a: 3 b: 4]) equals: {#ok, 7}
+
+  testTheOrderOfEvaluation =>
+    actor := AskActor spawn
+    actor addInOrder: PendingCallWorker spawn
+    self assert: (self seen: 4 in: actor) equals: #(#actor, #first, #second, {#ok, 3})
+
+  testTheActorServesOthersMeanwhile =>
+    worker := PendingCallWorker spawn
+    actor := AskActor spawn
+    actor park: worker
+    self assert: actor seen equals: #()
+    worker release: "late"
+    self assert: (self seen: 1 in: actor) equals: #({#ok, "late"})
+
+  testMoreArgumentsForTheAnswer =>
+    workers := #(PendingCallWorker spawn, PendingCallWorker spawn)
+    actor := AskActor spawn
+    actor each: workers
+    (workers at: 2) release: "b"
+    self assert: (self seen: 1 in: actor) equals: #({2, true})
+    (workers at: 1) stop
+    self assert: (self seen: 2 in: actor) equals: #({2, true}, {1, false})
+
+  testAPerformedMessage =>
+    self
+      assert: (self answerTo: [:actor :worker | actor perform: #add:to: on: worker with: #(1, 2)])
+      equals: {#ok, 3}
+
+  testTheWorkerCanCallBack =>
+    self assert: (self answerTo: [:actor :worker | actor callBack: worker]) equals: {#ok, 0}
+
+  // === A failure is an answer ===
+  testTheErrorOfTheOtherActor =>
+    answer := self answerTo: [:actor :worker | actor keepFailure: worker]
+    self assert: answer isError
+    self assert: answer error message equals: "worker failed"
+
+  testAnUnknownMessage =>
+    self
+      assert: (self answerTo: [:actor :worker | actor missing: worker])
+      equals: {#error, #does_not_understand}
+
+  testADeadActor =>
+    worker := PendingCallWorker spawn
+    worker stop
+    actor := AskActor spawn
+    actor value: worker
+    self assert: (self seen: 1 in: actor) equals: #({#error, #actor_dead})
+
+  testItDiesBeforeItAnswers =>
+    worker := PendingCallWorker spawn
+    actor := AskActor spawn
+    actor park: worker
+    worker kill
+    self assert: (self seen: 1 in: actor) equals: #({#error, #actor_dead})
+
+  testAnAnswerAndThenTheEndIsOneMessage =>
+    worker := PendingCallWorker spawn
+    actor := AskActor spawn
+    actor perform: #valueAndStop on: worker with: #()
+    self assert: (self seen: 1 in: actor) equals: #({#ok, "last value"})
+    self waitUntil: [worker isAlive not]
+    self assert: actor seen size equals: 1
+
+  // === Not waiting any more ===
+  testCancel =>
+    worker := PendingCallWorker spawn
+    actor := AskActor spawn
+    actor park: worker
+    self assert: actor cancelTwice equals: #(true, false)
+    worker release: "too late"
+    self assert: actor seen equals: #()
+
+  testCancelAfterTheAnswer =>
+    worker := PendingCallWorker spawn
+    actor := AskActor spawn
+    actor park: worker
+    worker release: "in time"
+    self seen: 1 in: actor
+    self deny: actor cancel
+
+  testCancelIsFinalWithTheAnswerInTheMailbox =>
+    actor := AskActor spawn
+    self assert: (actor
+      cancelInTheMailbox: PendingCallWorker spawn
+      by: [:worker | worker release: "too late"]
+    )
+    self assert: actor seen equals: #()
+
+  testCancelIsFinalWithTheEndInTheMailbox =>
+    actor := AskActor spawn
+    self assert: (actor cancelInTheMailbox: PendingCallWorker spawn by: [:worker | worker kill])
+    self assert: actor seen equals: #()
+
+  testOnlyTheActorCanCancel =>
+    worker := PendingCallWorker spawn
+    actor := AskActor spawn
+    call := actor park: worker
+    self should: [call cancel] raise: #invalid_pending_call
+    worker release: "still"
+    self assert: (self seen: 1 in: actor) equals: #({#ok, "still"})
+
+  // === It runs as a cast does ===
+  testAnErrorInTheMethodStopsTheActor =>
+    actor := AskActor spawn
+    actor failInAnswer: PendingCallWorker spawn
+    self waitUntil: [actor isAlive not]
+
+  testAnUnknownMethodHasNoEffect =>
+    self allowUnknownCast: #nobodyKnows:
+    actor := AskActor spawn
+    actor failOn: PendingCallWorker spawn by: #nobodyKnows:
+    actor value: PendingCallWorker spawn
+    self assert: (self seen: 1 in: actor) equals: #({#ok, "value"})
+
+  // === A mistake is raised at once ===
+  testTheNameIsCheckedBeforeAnythingIsSent =>
+    worker := PendingCallWorker spawn
+    actor := AskActor spawn
+    self should: [actor failOn: worker by: #seen] raise: #arity_mismatch
+    self should: [actor failOn: worker by: "text"] raise: #type_error
+
+  testTheMessageIsChecked =>
+    worker := PendingCallWorker spawn
+    actor := AskActor spawn
+    self should: [actor perform: #add:to: on: worker with: #(1)] raise: #arity_mismatch
+    self should: [actor perform: "text" on: worker with: #()] raise: #type_error
+    self should: [actor perform: #stop on: worker with: #()] raise: #unsupported_operation
+    self should: [actor perform: #pid on: worker with: #()] raise: #unsupported_operation
+
+  testNoActor =>
+    actor := AskActor spawn
+    self should: [actor perform: #size on: "text" with: #()] raise: #type_error
+
+  testNotItself =>
+    actor := AskActor spawn
+    self should: [actor askMyself: actor] raise: #unsupported_operation
+
+  testOnlyForTheActorItself =>
+    worker := PendingCallWorker spawn
+    actor := AskActor spawn
+    self should: [actor ask: worker then: #answered:] raise: #unsupported_operation
+    actor askFromATimer: worker
+    self assert: (self seen: 1 in: actor) equals: #(#unsupported_operation)
+
+  // === A Server ===
+  testAServerKeepsItsOwnMessages =>
+    job := PendingCallWorker spawn
+    server := AskServer spawn
+    server start: PendingCallWorker spawn job: job
+    job stop
+    seen := (self seen: 4 in: server) asSet
+    self assert: seen equals: #({#asked, "value"}, {#own, "value"}, #tick, #down) asSet

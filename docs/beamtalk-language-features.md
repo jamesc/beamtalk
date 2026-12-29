@@ -279,7 +279,7 @@ gone stop
 
 - **Any other `timeout` is a plain `Error`**: a program that ran too long (`OS run:timeout:`), `Parallel all:timeout:`, a class that is still loading.
 - **Also not included:** `deadlock_detected`, which is a bug in the program, and `stale_handle`, a supervisor that isn't running any more.
-- **Pending calls:** the `Result error:` of a `PendingCall` holds the same exception, and `timeoutError` answers one. Ask `result error isKindOf: ConcurrencyError`.
+- **Questions:** the `Result error:` that `self ask:then:` brings holds the same exception, and `timeoutError` of its `PendingCall` answers one. Ask `result error isKindOf: ConcurrencyError`.
 - **Other nodes:** the class is the same for a local and a remote actor, and also for an error that a remote actor passes on.
 
 ### Actor Lifecycle Hooks
@@ -394,7 +394,7 @@ Every actor has a compiled `format_status/1` that applies the declarations:
 | `inspect` (the Inspector), and the REPL, MCP and workspace views of an actor's state | each `secretState` slot's value becomes `"[redacted]"`; for a `native:` actor, each slot its backing module exports (see below) |
 | the separate `proc_lib` crash report a crashing actor also writes | secret sends still queued in its mailbox (`messages`), and in its process dictionary (`dictionary`) secret-selector entries in the pending `continueWith:` queue and in the messages that the actor sent itself later (`(self after: ms) look`), the reason of a watched actor's end for a secret selector (`watch:then:`), and secret slots in any actor state still held there, redacted as above by a logger filter the runtime installs |
 | a supervisor's reports about a child (start, crash, restart, failed start), the report of a supervisor that itself crashes, and the Inspector's view of a supervisor | in the child's start arguments (`withArgs:`, `startChild:`), the value given for each `secretState` slot becomes `"[redacted]"`, by the same filter (BT-6768). This includes `startChild:` requests still queued when a dynamic supervisor crashes |
-| the same logged events, last message and mailbox, for the answer of a `PendingCall` | nothing needs declaring: the answer becomes `"[redacted]"` in every actor, because the message does not say which selector it answers ([ADR 0168](ADR/0168-pending-calls.md)) |
+| the same logged events, last message and mailbox, for the answer to `self ask:then:` or of a `PendingCall` | nothing needs declaring: the answer becomes `"[redacted]"` in every actor, because the message does not say which selector it answers ([ADR 0168](ADR/0168-pending-calls.md)) |
 | the caller of a send that fails (dead actor, timeout, unreachable node) | nothing needs declaring: the `actor_dead`, `timeout` or `node_down` error names the selector and holds no arguments, for any selector, and the dispatch telemetry events and traces of that send leave the request out. If the actor crashed, its own crash reason is still in those events and traces, with any value that reason carries (see below). Erlang code that uses `gen_server:call` on the actor's pid itself gets OTP's exit reason, which holds the whole request |
 
 - **Another node gets the redacted report (BT-6958).** OTP also sends a log event to the node that started the process: a release's `remote_console`, any `erl -remsh`, an attached IDE. The runtime redacts the event before it leaves this node, so that node needs neither the classes nor any filter. If it cannot do that (an OTP release that changed its logger), it logs a warning at start and sends such events to no other node; this node's log has them, redacted. For a moment while the runtime starts, and after OTP stopped its forwarding process for overload (off by default), events meant for another node can be lost. They are never sent unredacted, and this node's log has them.
@@ -5209,6 +5209,52 @@ It is for `self` in an instance method of an `Actor` subclass. Sent to another a
 
 To hear of it **and** end together, link the actors instead (`spawnLinked`). A `Server` that watches many processes that aren't actors keeps using `monitor` and `handleInfo:`.
 
+### When the Answer Comes Later
+
+An ordinary send keeps the sender inside its method until the answer comes. When that takes minutes, the sender serves nobody else meanwhile, and it is killed if its class is reloaded twice. `(self ask: agent then: #answered:) run: prompt` (ADR 0172) sends the same message and goes on at once. The answer arrives at the method that you name, as a `Result`:
+
+```beamtalk
+Actor subclass: Reviewer
+  state: call = nil
+  state: limit = nil
+  state: outcome = "none"
+
+  review: prompt with: agent =>
+    self stopWaiting
+    self.call := (self ask: agent then: #answered:) run: prompt
+    self.limit := (self after: 600000) tooSlow
+
+  answered: answer =>
+    self stopWaiting
+    answer
+      ifOk: [:text | self.outcome := "done: {text}"]
+      ifError: [:e | self.outcome := "failed: {e message}"]
+
+  tooSlow =>
+    self.outcome := "gave up: {self.call timeoutError hint}"
+    self stopWaiting
+
+  stopWaiting =>
+    self.call ifNotNil: [:open | open cancel]
+    self.limit ifNotNil: [:timer | timer cancel]
+
+  outcome => self.outcome
+```
+
+- **The message** is written as an ordinary send and checked as one to the actor that you ask: its name, its arguments and their types. Completion, hover, "senders of" and rename know it too. Any actor can be asked: compiled or `native:`, one with a name, or one on another node.
+- **The answer** is a `Result(T, Exception)`, where `T` is what the asked method answers. The compiler checks the method that `then:` names against it.
+- **A failure is an answer.** `Result error:` holds the exception that the ordinary send would have raised: the actor's own error, `does_not_understand`, `actor_dead`, `no_such_process` or `node_down`, also when the actor had ended before.
+- **More arguments** for the method that gets the answer: `(self ask: agent then: #answered:for: withArguments: #(ticket)) run: prompt`. They come after the answer, and never leave this actor.
+- **No limit of its own.** If the actor lives on and never answers, nothing comes. Set a limit with `self after:`, as above, and cancel it when the answer is here: it would else end the next question. For the same reason `perform:withArguments:timeout:` can't ask: it is an error.
+- **It answers a `PendingCall`.** Its `cancel` stops waiting, and is final: the answer doesn't come, even when it was in the mailbox already. The other actor isn't told and may still do the work. `timeoutError` is the error that an ordinary send would raise now, and its `hint` says so if a failed migration has suspended the actor. Only the actor that asked can `cancel`.
+- The method runs as for a cast (`!`): it waits its turn, its answer is dropped, `self deferReply` isn't possible, and an error in it crashes the actor.
+- The question goes on through any number of hot reloads and a state migration, and the answer arrives at the newest method. If a reload removed the method, the answer is logged as a message that the actor doesn't know, and the actor carries on. Pass data, not blocks: a block is code of the class that wrote it.
+- The other actor can call back meanwhile, since this one isn't waiting inside a method.
+- The answer is hidden in every actor's crash log, with nothing to declare. The further arguments are for a selector in `secretSelectors`.
+- What an actor doesn't answer by a message, such as `stop` or `pid`, can't be asked for, and an actor can't ask itself. A mistake in the call raises at once: `unsupported_operation`, or `type_error` for something that is no actor.
+
+It is for `self` in an instance method of an `Actor` subclass. The two sends are compiled as one, so `self ask: agent then: #answered:` alone is a compile error, as are a cascade on it and a `!`.
+
 ### Timer Lifecycle
 
 Timer processes (`Timer every:do:` and `Timer after:do:`) are **linked to the calling process** via `spawn_link`. This means:
@@ -5341,7 +5387,9 @@ Server subclass: Connection
 
 ### Pending Calls (`PendingCall`)
 
-An ordinary send keeps the sender inside its method until the answer comes. When that takes minutes, the sender serves nobody else meanwhile, and it is killed if its class is reloaded twice. `PendingCall` ([ADR 0168](ADR/0168-pending-calls.md)) sends the same request and returns at once; the answer arrives in `handleInfo:`. It is the caller's side of what `deferReply` is for the receiver, and OTP's `gen_server:send_request/2`.
+`PendingCall send:to:` and `answerIn:` ([ADR 0168](ADR/0168-pending-calls.md)) are **deprecated**: use `(self ask: worker then: #answered:) add: 3 to: 4` ([When the Answer Comes Later](#when-the-answer-comes-later)), which needs no `handleInfo:`. An editor offers to rewrite such a call; what `handleInfo:` did with the answer moves to the method `answered:`. They go on working. The class stays: it is what `ask:then:` answers.
+
+`send:to:` sends the same request as an ordinary send and returns at once; the answer arrives in `handleInfo:`. It is the caller's side of what `deferReply` is for the receiver, and OTP's `gen_server:send_request/2`.
 
 ```beamtalk
 typed Server subclass: Asker
@@ -5392,6 +5440,7 @@ typed Server subclass: Asker
 | `self continueWith: #sel` | `{noreply, State, {continue, _}}` + `handle_continue/2` |
 | `(self after: ms) look` | `erlang:send_after/3`, and a table of what is to come in the actor |
 | `self watch: job then: #ended:reason:` | `erlang:monitor/3` with a tag, and the same table |
+| `(self ask: agent then: #answered:) run: x` | `gen_server:send_request/2` / `check_response/3` with a collection of requests, and the same table |
 | `Actor subclass:` | gen_server with `handle_info/2` ignore stub |
 | Timer `spawn_link` | Timer process linked to calling process |
 
@@ -7835,8 +7884,9 @@ takes them in order, and the request cannot jump the queue. They run the **new**
 methods on the **old** state, so a method that reads a field added by the reload
 can fail for them. If that matters, reload while the actor has no backlog.
 
-An actor may wait for a message that it sent itself with `(self after: ms) look`, or for
-the end of another actor with `self watch: job then: #ended:reason:` (ADR 0172). If the
+An actor may wait for a message that it sent itself with `(self after: ms) look`, for
+the end of another actor with `self watch: job then: #ended:reason:`, or for an answer with
+`(self ask: agent then: #answered:) run: prompt` (ADR 0172). If the
 reload removes that method from the class, the message will only be
 logged as an error when it comes. The reload says so at once, in an `instances_waiting`
 finding with `warning` severity that names the selectors; `pids` are the actors that wait.

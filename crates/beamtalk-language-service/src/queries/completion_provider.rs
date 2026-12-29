@@ -258,12 +258,15 @@ pub(crate) fn compute_completions_with_analysis(
     ) {
         return keys;
     }
-    if let ClassContext::InstanceMethod(_) | ClassContext::StandaloneInstanceMethod(_) = &context
-        && is_naming_a_watch_method(source, offset)
-        && let Some((class_name, _)) = context.self_class()
+    // The class is looked up where the form starts: a `(` that isn't closed yet ends
+    // the parsed method before the cursor.
+    if let Some((form, fits)) = method_that_a_form_names(source, offset)
+        && let form = find_class_context(module, form, true)
+        && let ClassContext::InstanceMethod(_) | ClassContext::StandaloneInstanceMethod(_) = &form
+        && let Some((class_name, _)) = form.self_class()
         && hierarchy.is_actor_subclass(&class_name)
     {
-        return compute_watch_method_completions(&class_name, hierarchy, current_package);
+        return compute_named_method_completions(&class_name, fits, hierarchy, current_package);
     }
     let protocol_registry = protocols_for_module(protocol_registry, module, hierarchy);
     // The file's type map and the hierarchy with its inferred return types
@@ -311,20 +314,24 @@ pub(crate) fn compute_completions_with_analysis(
     deduplicate_completions(&mut completions);
     completions
 }
-/// Whether the symbol at the cursor names the method of
-/// `self watch: job then: #` (ADR 0172 §3).
+/// Whether a method with this number of arguments can be named.
+type FitsArity = fn(usize) -> bool;
+
+/// Which methods the symbol at the cursor can name in `self watch: job then: #` or
+/// `self ask: agent then: #` (ADR 0172 §3, §4), by their number of arguments. `None`
+/// anywhere else.
+///
+/// The answer can be followed by more arguments, but `withArguments:` isn't written
+/// yet, so any method with one or more fits. Also answers where the send starts.
 ///
 /// Read from the tokens, since the send doesn't parse yet: back from `then:` to
-/// the `watch:` of the same send, which follows `self` or the `;` of a cascade. The
+/// the `watch:` or `ask:` of the same send, which follows `self` or the `;` of a cascade. The
 /// cascade's receiver isn't looked for: one on another object gets this class's
 /// methods too.
-fn is_naming_a_watch_method(source: &str, offset: u32) -> bool {
-    let Some(before) = source.get(..offset as usize) else {
-        return false;
-    };
-    let tokens = lex(before);
+fn method_that_a_form_names(source: &str, offset: u32) -> Option<(u32, FitsArity)> {
+    let tokens = lex(source.get(..offset as usize)?);
     let [prior @ .., then, name] = tokens.as_slice() else {
-        return false;
+        return None;
     };
     let is_keyword =
         |token: &Token, text: &str| matches!(token.kind(), TokenKind::Keyword(k) if k == text);
@@ -332,7 +339,7 @@ fn is_naming_a_watch_method(source: &str, offset: u32) -> bool {
         || name.span().end() != offset
         || !is_keyword(then, "then:")
     {
-        return false;
+        return None;
     }
     let mut depth = 0_u32;
     for (at, token) in prior.iter().enumerate().rev() {
@@ -344,28 +351,33 @@ fn is_naming_a_watch_method(source: &str, offset: u32) -> bool {
             | TokenKind::MapOpen
             | TokenKind::ListOpen
             | TokenKind::ArrayOpen => {
-                let Some(outer) = depth.checked_sub(1) else {
-                    return false;
+                depth = depth.checked_sub(1)?;
+            }
+            TokenKind::Keyword(keyword) if depth == 0 => {
+                let fits: FitsArity = match keyword.as_str() {
+                    "watch:" => |takes| takes == 2,
+                    "ask:" => |takes| takes >= 1,
+                    _ => return None,
                 };
-                depth = outer;
+                let start = &prior[at.checked_sub(1)?];
+                let to_self = match start.kind() {
+                    TokenKind::Semicolon => true,
+                    TokenKind::Identifier(name) => name == "self",
+                    _ => false,
+                };
+                return to_self.then_some((start.span().start(), fits));
             }
-            _ if depth == 0 && is_keyword(token, "watch:") => {
-                return at.checked_sub(1).is_some_and(|before| {
-                    matches!(prior[before].kind(), TokenKind::Semicolon)
-                        || matches!(prior[before].kind(), TokenKind::Identifier(i) if i == "self")
-                });
-            }
-            TokenKind::Keyword(_) if depth == 0 => return false,
             _ => {}
         }
     }
-    false
+    None
 }
 
-/// The methods of the actor class that `watch:then:` can name: those that take
-/// two arguments. Its own come first, then what it inherits up to `Actor`.
-fn compute_watch_method_completions(
+/// The methods of the actor class that `watch:then:` or `ask:then:` can name: those
+/// whose number of arguments `fits`. Its own come first, then what it inherits up to `Actor`.
+fn compute_named_method_completions(
     class_name: &str,
+    fits: FitsArity,
     hierarchy: &ClassHierarchy,
     current_package: Option<&str>,
 ) -> Vec<Completion> {
@@ -373,7 +385,7 @@ fn compute_watch_method_completions(
         .all_methods(class_name)
         .into_iter()
         .filter(|method| {
-            method.selector.matches(':').count() == 2
+            fits(method.selector.matches(':').count())
                 && hierarchy.is_actor_subclass(&method.defined_in)
                 && method.defined_in != "Actor"
                 && !is_cross_package_internal_method(method, hierarchy, current_package)
