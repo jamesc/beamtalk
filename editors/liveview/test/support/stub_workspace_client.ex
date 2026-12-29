@@ -651,7 +651,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   def project, do: get(:project)
 
-  # The project `my_app` with one dependency, which needs another, and the library.
   def project_text(name) do
     case get(:project_texts)[name] do
       nil ->
@@ -665,6 +664,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper: the texts that `project_text/1` answers, by name."
   def set_project_texts(texts), do: put(:project_texts, texts)
 
+  # The project `my_app` with one dependency, which needs another, and the library.
   def packages do
     {:ok,
      get(:packages) ||

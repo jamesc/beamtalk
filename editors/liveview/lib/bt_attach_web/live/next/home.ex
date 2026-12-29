@@ -102,6 +102,7 @@ defmodule BtAttachWeb.Live.Next.Home do
 
   attr :state, :map, required: true, doc: "the assigns of `NextLive`"
   attr :work, :boolean, required: true, doc: "whether the Workspace panel is there"
+  attr :unloaded, :boolean, required: true, doc: "whether what the project has isn't known yet"
 
   @doc "The rows of the project's page that only it has."
   def rows(%{state: a} = assigns) do
@@ -113,7 +114,7 @@ defmodule BtAttachWeb.Live.Next.Home do
         last: last,
         reading: reading(a.project, a.rows),
         changes: changes(a),
-        new?: last == nil and length(classes) <= @new_project,
+        new?: a.last == nil and length(classes) <= @new_project and not assigns.unloaded,
         empty?: classes == [],
         try: if("Main" in classes, do: "Main", else: main_class(a.project, a.rows))
       )

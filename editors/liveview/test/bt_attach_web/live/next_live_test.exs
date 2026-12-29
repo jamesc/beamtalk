@@ -336,6 +336,8 @@ defmodule BtAttachWeb.NextLiveTest do
       # The app's list, which the app shows for this address and nothing else.
       assert has_element?(view, ~s|a.in-app[href="beamtalk-app:projects"]|, "bank")
       assert has_element?(view, ".unloaded", "No file of bank is loaded yet")
+      # It can have hundreds of classes that aren't known yet.
+      assert row(view, "First steps") == nil
 
       # The stub evaluates nothing, so the loaded classes come from here.
       Stub.set_browse_classes(

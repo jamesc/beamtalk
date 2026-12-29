@@ -549,7 +549,11 @@
                 </button>
               </div>
             <% end %>
-            <Home.rows state={assigns} work={work?(@attached, @role)} />
+            <Home.rows
+              unloaded={unloaded?(@loading, @synced, @project, @rows)}
+              state={assigns}
+              work={work?(@attached, @role)}
+            />
           <% end %>
         </Packages.page>
 
