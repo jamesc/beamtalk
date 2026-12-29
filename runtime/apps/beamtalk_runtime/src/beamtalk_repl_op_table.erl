@@ -216,6 +216,15 @@ ops() ->
         ),
         e(<<"list-tests">>, beamtalk_repl_ops_dev, [], [], always, read),
         e(
+            <<"project-tests">>,
+            beamtalk_repl_ops_test_files,
+            [<<"kind">>],
+            [<<"selector">>, <<"class">>],
+            workspace,
+            read,
+            <<"What is in the project's test files, loaded or not. `kind`: `classes`, `senders` (with `selector`), `tests-of` or `class` (with `class`). While `state` is `reading`, ask again a moment later.">>
+        ),
+        e(
             <<"load-tests">>,
             beamtalk_repl_ops_dev,
             [],
@@ -425,6 +434,15 @@ ops() ->
             always,
             read,
             <<"Version, node, workspace id, the settings a client needs, and how the project's application is.">>
+        ),
+        e(
+            <<"project-text">>,
+            beamtalk_repl_ops_state,
+            [<<"name">>],
+            [],
+            always,
+            read,
+            <<"The project's `README.md` or `AGENTS.md`, whichever `name` says; no other file.">>
         ),
         e(
             <<"start-application">>,

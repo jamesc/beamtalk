@@ -237,28 +237,12 @@
         <section
           :if={
             @view == :code and @place != :tests and @page == nil and @uses == nil and
-              @erlang == nil and @alias == nil and @package == nil and @attached
+              @erlang == nil and @alias == nil and @package == nil and @text == nil and @attached
           }
           class="empty"
         >
           <h1>Code</h1>
-          <p :if={not unloaded?(@loading, @synced, @project, @rows)} class="mute">
-            No classes are loaded.
-          </p>
-          <div :if={unloaded?(@loading, @synced, @project, @rows)}>
-            <p class="mute">
-              No file of {if @project, do: @project.name, else: "the project"} is loaded yet.
-            </p>
-            <button
-              :if={@role == :owner}
-              type="button"
-              class="btn go"
-              phx-click="load_project"
-              disabled={@running != nil}
-            >
-              {if @loading, do: "Loading…", else: "Load the project"}
-            </button>
-          </div>
+          <p class="mute">No classes are loaded.</p>
         </section>
 
         <section :if={@view == :code and match?(%{error: error} when is_binary(error), @page)}>
@@ -555,6 +539,36 @@
           :if={@view == :code and @package}
           package={@package}
           listed={ClassList.count(@places, @package.name, @project)}
+          own={Home.own?(@project, @package.name)}
+        >
+          <%= if Home.own?(@project, @package.name) do %>
+            <%= if unloaded?(@loading, @synced, @project, @rows) do %>
+              <div class="line unloaded">
+                <span class="mute">No file of {@project.name} is loaded yet.</span>
+                <button
+                  :if={@role == :owner}
+                  type="button"
+                  class="btn go"
+                  phx-click="load_project"
+                  disabled={@running != nil}
+                >
+                  {if @loading, do: "Loading…", else: "Load the project"}
+                </button>
+              </div>
+            <% end %>
+            <Home.rows
+              unloaded={unloaded?(@loading, @synced, @project, @rows)}
+              state={assigns}
+              work={work?(@attached, @role)}
+            />
+          <% end %>
+        </Packages.page>
+
+        <Texts.page
+          :if={@view == :code and @text}
+          text={@text}
+          try={work?(@attached, @role)}
+          rows={@rows}
         />
 
         <%!-- ── Code: an Erlang file ─────────────────────────────────── --%>

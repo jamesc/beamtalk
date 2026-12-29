@@ -1,0 +1,99 @@
+--- a/lib/depot/ops.ex
++++ b/lib/depot/ops.ex
+@@ -3,6 +3,12 @@
+   alias Depot.{Reservation, Reservations, Stock}
+ 
+   def answer(["receive", item, n]), do: Stock.receive_goods(item, int(n))
++  def answer(["receive", item, n, place]), do: Stock.receive_goods(item, int(n), place)
++  def answer(["shelf", item, place]), do: Stock.on_shelf(item, place)
++
++  def answer(["move", item, n, a, b]),
++    do: if(Stock.move(item, int(n), a, b), do: "ok", else: "not enough")
++
+   def answer(["shelf", item]), do: Stock.on_shelf(item)
+   def answer(["available", item]), do: Stock.available(item)
+   def answer(["items"]), do: Enum.join(Stock.items(), "\n")
+--- a/lib/depot/stock.ex
++++ b/lib/depot/stock.ex
+@@ -1,7 +1,7 @@
+ defmodule Depot.Stock do
+   @moduledoc "What lies on the shelves, and how much of it is held for customers."
+   use GenServer
+-  @vsn 1
++  @vsn 2
+   require Logger
+ 
+   defstruct shelf: %{}, held: %{}
+@@ -9,7 +9,12 @@
+   def start_link(_), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
+ 
+   @doc "Goods come."
+-  def receive_goods(item, n), do: GenServer.call(__MODULE__, {:receive, item, n})
++  def receive_goods(item, n, place \\ "main"),
++    do: GenServer.call(__MODULE__, {:receive, item, n, place})
++
++  def on_shelf(item, place), do: GenServer.call(__MODULE__, {:on_shelf, item, place})
++  @doc "Answers false when there is not enough at the first place."
++  def move(item, n, a, b), do: GenServer.call(__MODULE__, {:move, item, n, a, b})
+   def on_shelf(item), do: GenServer.call(__MODULE__, {:on_shelf, item})
+   @doc "What can still be promised to a customer."
+   def available(item), do: GenServer.call(__MODULE__, {:available, item})
+@@ -24,14 +29,30 @@
+   @impl true
+   def init(_), do: {:ok, %__MODULE__{}}
+ 
++  # In version 1 there was one number for each item. Those goods are in "main".
++  @impl true
++  def code_change(1, s, _extra),
++    do: {:ok, %{s | shelf: Map.new(s.shelf, fn {item, n} -> {item, %{"main" => n}} end)}}
++
+   @impl true
+-  def handle_call({:receive, item, n}, _from, s) do
+-    s = put_in(s.shelf[item], shelf(s, item) + n)
++  def handle_call({:receive, item, n, place}, _from, s) do
++    s = put(s, item, place, shelf(s, item, place) + n)
+     Logger.info("depot: received #{item} #{n}")
+     {:reply, shelf(s, item), s}
+   end
+ 
+   def handle_call({:on_shelf, item}, _from, s), do: {:reply, shelf(s, item), s}
++  def handle_call({:on_shelf, item, place}, _from, s), do: {:reply, shelf(s, item, place), s}
++
++  def handle_call({:move, item, n, a, b}, _from, s) do
++    if shelf(s, item, a) >= n do
++      s = put(s, item, a, shelf(s, item, a) - n)
++      {:reply, true, put(s, item, b, shelf(s, item, b) + n)}
++    else
++      {:reply, false, s}
++    end
++  end
++
+   def handle_call({:available, item}, _from, s), do: {:reply, free(s, item), s}
+   def handle_call(:items, _from, s), do: {:reply, s.shelf |> Map.keys() |> Enum.sort(), s}
+ 
+@@ -50,11 +71,23 @@
+ 
+   def handle_call({:take, item, n}, _from, s) do
+     s = put_in(s.held[item], held(s, item) - n)
+-    s = put_in(s.shelf[item], shelf(s, item) - n)
++    others = s.shelf |> Map.get(item, %{}) |> Map.keys() |> Enum.sort() |> List.delete("main")
++
++    {s, 0} =
++      Enum.reduce(["main" | others], {s, n}, fn place, {s, left} ->
++        there = shelf(s, item, place)
++        out = min(left, there)
++        {put(s, item, place, there - out), left - out}
++      end)
++
+     {:reply, shelf(s, item), s}
+   end
+ 
+-  defp shelf(s, item), do: Map.get(s.shelf, item, 0)
++  defp put(s, item, place, n),
++    do: %{s | shelf: Map.update(s.shelf, item, %{place => n}, &Map.put(&1, place, n))}
++
++  defp shelf(s, item, place), do: s.shelf |> Map.get(item, %{}) |> Map.get(place, 0)
++  defp shelf(s, item), do: s.shelf |> Map.get(item, %{}) |> Map.values() |> Enum.sum()
+   defp held(s, item), do: Map.get(s.held, item, 0)
+   defp free(s, item), do: shelf(s, item) - held(s, item)
+ end
