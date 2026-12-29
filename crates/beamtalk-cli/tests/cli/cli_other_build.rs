@@ -321,6 +321,20 @@ fn a_command_that_compiles_for_itself_leaves_the_code_of_the_workspace_alone() {
         );
     }
     assert!(build_dir.join("separate/dev/ebin").is_dir());
+
+    // What the workspace runs for a `:sync`, after `beamtalk` was replaced.
+    let refused = setup
+        .command(&other, &["deps", "build"])
+        .env("BEAMTALK_BUILD_FOR_VERSION", beamtalk_version())
+        .output()
+        .unwrap();
+    let said = text(&refused.stderr);
+    assert!(!refused.status.success(), "{said}");
+    assert!(
+        said.contains(beamtalk_version()) && said.contains(&version),
+        "{said}"
+    );
+
     let connected = setup.run(&other, &["run", "Hello", "run", "--connect"], "");
     assert_eq!(text(&connected.stdout), "from the workspace");
 

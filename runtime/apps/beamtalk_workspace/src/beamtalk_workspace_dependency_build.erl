@@ -39,7 +39,7 @@ run(Cli, ProjectPath) ->
 run(Cli, ProjectPath, TimeoutMs) ->
     Options = #{
         dir => beamtalk_native_text:from_native(ProjectPath),
-        env => #{<<"NO_COLOR">> => <<"1">>},
+        env => maps:from_list([{beamtalk_native_text:from_native(K), V} || {K, V} <- environment()]),
         timeout => TimeoutMs,
         max_output => ?MAX_BUILD_OUTPUT
     },
@@ -59,6 +59,15 @@ run(Cli, ProjectPath, TimeoutMs) ->
             {error, beamtalk_error:format_text("~ts could not be run: ~ts", [Cli, Reason])}
     end.
 
+%% A `beamtalk` that was replaced while this node runs refuses to build for it (BT-7416):
+%% this node loads only what its own version compiled.
+-spec environment() -> [{string(), binary()}].
+environment() ->
+    [
+        {"NO_COLOR", <<"1">>},
+        {"BEAMTALK_BUILD_FOR_VERSION", beamtalk_version:app_vsn(beamtalk_runtime)}
+    ].
+
 %% Without `beamtalk-exec` (a `beamtalk` that is installed or linked on its own)
 %% the build still runs, in a plain port. Its exit status is right on every
 %% platform; only on Windows can the output of a failed build be incomplete.
@@ -69,7 +78,7 @@ run_in_port(Cli, ProjectPath, TimeoutMs) ->
         open_port({spawn_executable, Cli}, [
             {args, ["deps", "build"]},
             {cd, ProjectPath},
-            {env, [{"NO_COLOR", "1"}]},
+            {env, [{Name, binary_to_list(Value)} || {Name, Value} <- environment()]},
             binary,
             exit_status,
             hide,
