@@ -9,7 +9,6 @@ defmodule BtAttach.Agent.Conversation do
   agent, and every tab shows the same conversation. Stopping the front ends the agent.
   With a directory for it (the option `:kept`), the conversation is written down at the
   start and the end of each turn (`BtAttach.Agent.Kept`), so that it can be opened again.
-  The application gives none until the panel lists older conversations.
 
   `snapshot/0` is all there is to show, `subscribe/0` sends `{:agent, snapshot}`
   whenever that changes. A snapshot is a map:

@@ -16,7 +16,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   use BtAttachWeb, :html
 
   import BtAttachWeb.Live.Next.Components,
-    only: [code: 1, diff: 1, doc: 1, folding: 1, pencil: 1, trouble: 1]
+    only: [code: 1, cross: 1, diff: 1, doc: 1, folding: 1, pencil: 1, trouble: 1]
 
   import Phoenix.LiveView,
     only: [allow_upload: 3, cancel_upload: 3, consume_uploaded_entry: 3, push_event: 3]
@@ -110,6 +110,13 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp attach(socket, {:ok, picture}) do
     picture = %{picture | id: "p#{System.unique_integer([:positive])}"}
     update(socket, :agent_pictures, &(&1 ++ [picture]))
+  end
+
+  # Which ones to take off, only the person knows.
+  defp too_many_pictures(socket) do
+    if length(socket.assigns.agent_pictures) > Picture.max_count(),
+      do: trouble(socket, refused(:too_many_files)),
+      else: socket
   end
 
   defp attach(socket, {:error, reason}), do: trouble(socket, refused(reason))
@@ -256,6 +263,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
         |> Enum.reduce(socket, &attach(&2, {:ok, &1}))
         |> Panel.box(:ask)
         |> push_event("agent_text", %{text: text})
+        |> too_many_pictures()
 
       {:error, :gone} ->
         socket
@@ -383,7 +391,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp quotes([]), do: ""
 
   defp quotes(runs) do
-    for(run <- runs, line <- run |> told() |> String.split("\n"), do: "> #{line}\n")
+    for(run <- runs, line <- run |> told() |> String.split(~r/\r\n|\r|\n/), do: "> #{line}\n")
     |> Enum.join()
     |> Kernel.<>("\n")
   end
@@ -409,8 +417,14 @@ defmodule BtAttachWeb.Live.Next.Agent do
     {quoted, rest} =
       text |> String.split("\n") |> Enum.split_while(&String.starts_with?(&1, "> "))
 
-    rest = if quoted == [], do: rest, else: Enum.drop_while(rest, &(&1 == ""))
-    {Enum.map_join(quoted, "\n", &String.slice(&1, 2..-1//1)), Enum.join(rest, "\n")}
+    # Nothing after them: they are what the person wrote.
+    case quoted != [] and Enum.drop_while(rest, &(&1 == "")) do
+      [_ | _] = rest ->
+        {Enum.map_join(quoted, "\n", &String.slice(&1, 2..-1//1)), Enum.join(rest, "\n")}
+
+      _ ->
+        {"", text}
+    end
   end
 
   # The box sends nothing more until it has an answer.
@@ -882,14 +896,6 @@ defmodule BtAttachWeb.Live.Next.Agent do
   end
 
   defp first_line(entry), do: entry.code |> String.split("\n", parts: 2) |> hd()
-
-  defp cross(assigns) do
-    ~H"""
-    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
-      <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.4" />
-    </svg>
-    """
-  end
 
   defp up(assigns) do
     ~H"""

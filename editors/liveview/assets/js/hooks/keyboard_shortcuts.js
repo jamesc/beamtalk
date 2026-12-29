@@ -54,7 +54,7 @@ function isPlain(ev) {
   return !ev.metaKey && !ev.ctrlKey && !ev.altKey
 }
 
-function claimedByWindowKeydown(key) {
+export function claimedByWindowKeydown(key) {
   // LiveView surfaces that dismiss on a bare key (the New Class modal, the
   // Senders/Implementors popover, the settings dropdown) mount an element with
   // `phx-window-keydown` + `phx-key` only while they are open. Their dismiss
@@ -64,10 +64,15 @@ function claimedByWindowKeydown(key) {
   // keystroke is processed first and has already cleared the "is it open"
   // assign by the time our event arrives. The DOM at keypress time is the
   // reliable signal — if any mounted element claims this key, the press means
-  // "dismiss that surface", not the bare-key chord.
+  // "dismiss that surface", not the bare-key chord. A closed <details> stays
+  // mounted and has nothing to dismiss.
   return Array.from(
     document.querySelectorAll("[phx-window-keydown][phx-key]")
-  ).some((el) => (el.getAttribute("phx-key") || "").toLowerCase() === key)
+  ).some(
+    (el) =>
+      !el.matches("details:not([open])") &&
+      (el.getAttribute("phx-key") || "").toLowerCase() === key,
+  )
 }
 
 export const KeyboardShortcuts = {

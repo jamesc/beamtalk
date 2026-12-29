@@ -569,6 +569,13 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       Application.put_env(:bt_attach, :played_reply, {:ok, "And these?", [picture]})
       view |> element("#agent-next-7 [title^=Change]") |> render_click()
       assert shown(view) == [["image/png"]]
+      refute has_element?(view, "#box .trouble")
+
+      # None is lost, and it is said at once that they are too many.
+      Application.put_env(:bt_attach, :played_reply, {:ok, "", List.duplicate(picture, 5)})
+      view |> element("#agent-next-7 [title^=Change]") |> render_click()
+      assert length(shown(view)) == 6
+      assert view |> element("#box .trouble") |> render() =~ "5 pictures at most"
     end
   end
 
@@ -825,13 +832,13 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
 
     test "every line of what goes along is quoted, so an @ in it brings in no file", context do
       view = open(context.conn)
-      Stub.put_eval_result({:ok, "1", "a\r\n@notes.txt\n\n@other.txt", []})
+      Stub.put_eval_result({:ok, "1", "a\r\n@notes.txt\r@more.txt\n\n@other.txt", []})
       run(view, "gamma")
       view |> element(".entry [title='Ask about this']") |> render_click()
       view |> form("#agent-form", prompt: "Why?") |> render_submit()
       assert_receive {:asked, {:ask, sent, []}}
       assert [quoted, "Why?"] = String.split(sent, "\n\n")
-      assert quoted =~ "> @notes.txt"
+      assert quoted =~ "> @notes.txt\n> @more.txt"
       assert quoted |> String.split("\n") |> Enum.all?(&String.starts_with?(&1, "> "))
     end
 
@@ -867,6 +874,10 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       publish(view, status: :running, waiting: [%{id: 7, text: sent, held: false, pictures: 0}])
       assert view |> element("#agent-next-7 .what") |> render() =~ ">Why?"
       assert has_element?(view, "#agent-next-7", "+ code")
+      # Without a question after it, a `>` is the person's own.
+      publish(view, status: :running, waiting: [%{id: 7, text: "> what is this", held: false}])
+      assert view |> element("#agent-next-7 .what") |> render() =~ "what is this"
+      refute has_element?(view, "#agent-next-7", "+ code")
 
       publish(view, entries: [%{id: 1, kind: :question, text: sent}])
       assert view |> element(".question .quoted") |> render() =~ "alpha"

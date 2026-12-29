@@ -49,6 +49,9 @@ instead*. Nothing happens until you click.
 - **The round button at the top clears what you ran** from the list. *New conversation* starts
   an empty one with the agent; what you ran stays.
 - **You can run code while the agent works.**
+- **The page beside it can go.** The cross at its top, or Esc on the page, closes it, and the
+  conversation has the room. Open anything, or go back in the browser, and the page is there
+  again. The line between the two can be moved; a double click puts it back.
 
 ## Work with it
 
