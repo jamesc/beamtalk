@@ -8378,7 +8378,7 @@
       {
         "selector": "lines",
         "signature": "lines",
-        "doc": "Return a Stream of stdout lines. Each step sends a sync message to the actor.\n\nThe stream also ends when the actor does, for whatever reason. To be sure\nthat it had all the output, ask for `exitCode` afterwards: it raises\n`actor_dead` if the actor is gone.\n\n## Examples\n```beamtalk\nagent lines do: [:line | Transcript show: line]\n```"
+        "doc": "Return a Stream of stdout lines. Each step sends a sync message to the actor.\n\nThe stream ends when the actor has ended, and raises if the actor crashes\nwhile a step waits. To be sure that it had all the output, ask for `exitCode`\nafterwards: it raises `actor_dead` if the actor is gone.\n\n## Examples\n```beamtalk\nagent lines do: [:line | Transcript show: line]\n```"
       },
       {
         "selector": "stderrLines",

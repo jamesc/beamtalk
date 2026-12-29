@@ -273,9 +273,9 @@ typed Actor subclass: Subprocess native: beamtalk_subprocess
 
   /// Return a Stream of stdout lines. Each step sends a sync message to the actor.
   ///
-  /// The stream also ends when the actor does, for whatever reason. To be sure
-  /// that it had all the output, ask for `exitCode` afterwards: it raises
-  /// `actor_dead` if the actor is gone.
+  /// The stream ends when the actor has ended, and raises if the actor crashes
+  /// while a step waits. To be sure that it had all the output, ask for `exitCode`
+  /// afterwards: it raises `actor_dead` if the actor is gone.
   ///
   /// ## Examples
   /// ```beamtalk
