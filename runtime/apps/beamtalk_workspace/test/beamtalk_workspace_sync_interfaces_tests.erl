@@ -264,7 +264,7 @@ a_file_that_does_not_parse(Ctx) ->
     write(Ctx, "Walk", "typed Object subclass: Walk\n  class go -> Integer => Outcome build\n"),
     write(Ctx, "Outcome", "typed Object subclass: Outcome\n  class build -> Integer => (1 +\n"),
     {[_ | _], Warnings} = sync(Ctx),
-    ?assertEqual([], [W || W <- Warnings, contains(W, "does not understand")]).
+    ?assertEqual([], [W || W <- Warnings, contains(W, "has no `")]).
 
 %% `Aaa` calls what `Zzz` gets from a protocol whose method is new.
 a_method_from_a_protocol(Ctx) ->

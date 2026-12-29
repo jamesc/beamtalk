@@ -102,8 +102,10 @@ from(Start) when is_integer(Start) ->
         make_successor_gen(Start),
         iolist_to_binary([<<"Stream(from: ">>, integer_to_binary(Start), <<")">>])
     );
-from(_) ->
-    beamtalk_error:raise_type_error('Stream', 'from:', <<"Expected an Integer argument">>).
+from(Other) ->
+    beamtalk_error:raise_type_error('Stream', 'from:', <<"Expected an Integer argument">>, #{
+        got => Other
+    }).
 
 -doc """
 Create an infinite Stream starting from Start, applying StepFun to get next.
@@ -115,8 +117,10 @@ from(Start, StepFun) when is_function(StepFun, 1) ->
         make_step_gen(Start, StepFun),
         iolist_to_binary([<<"Stream(from: ">>, format_value(Start), <<" by: [...])">>])
     );
-from(_, _) ->
-    beamtalk_error:raise_type_error('Stream', 'from:by:', <<"Expected a Block as step function">>).
+from(_, Other) ->
+    beamtalk_error:raise_type_error(
+        'Stream', 'from:by:', <<"Expected a Block as step function">>, #{got => Other}
+    ).
 
 -doc """
 Create a Stream from a collection (list, set, or string).
@@ -158,9 +162,9 @@ on(Map) when is_map(Map) ->
                 ])
             )
     end;
-on(_) ->
+on(Other) ->
     beamtalk_error:raise_type_error(
-        'Stream', 'on:', <<"Expected a collection (List, String, Binary, or Set)">>
+        'Stream', 'on:', <<"Expected a collection (List, String, Binary, or Set)">>, #{got => Other}
     ).
 
 %%% ============================================================================
@@ -175,8 +179,10 @@ on(_) ->
     NewGen = make_filter_gen(Gen, Pred, 'select:'),
     NewDesc = iolist_to_binary([Desc, <<" | select: [...]">>]),
     propagate_finalizer(Stream, make_stream(NewGen, NewDesc));
-'select'(_, _) ->
-    beamtalk_error:raise_type_error('Stream', 'select:', <<"Expected a Block with 1 argument">>).
+'select'(_, Other) ->
+    beamtalk_error:raise_type_error('Stream', 'select:', <<"Expected a Block with 1 argument">>, #{
+        got => Other
+    }).
 
 -doc "Transform each element.".
 -spec 'collect'(t(), fun((term()) -> term())) -> t().
@@ -186,8 +192,10 @@ on(_) ->
     NewGen = make_map_gen(Gen, MapFun),
     NewDesc = iolist_to_binary([Desc, <<" | collect: [...]">>]),
     propagate_finalizer(Stream, make_stream(NewGen, NewDesc));
-'collect'(_, _) ->
-    beamtalk_error:raise_type_error('Stream', 'collect:', <<"Expected a Block with 1 argument">>).
+'collect'(_, Other) ->
+    beamtalk_error:raise_type_error(
+        'Stream', 'collect:', <<"Expected a Block with 1 argument">>, #{got => Other}
+    ).
 
 -doc "Inverse filter — exclude elements matching predicate.".
 -spec 'reject'(t(), fun((term()) -> boolean())) -> t().
@@ -197,8 +205,10 @@ on(_) ->
     NewGen = make_filter_gen(Gen, negated(Pred), 'reject:'),
     NewDesc = iolist_to_binary([Desc, <<" | reject: [...]">>]),
     propagate_finalizer(Stream, make_stream(NewGen, NewDesc));
-'reject'(_, _) ->
-    beamtalk_error:raise_type_error('Stream', 'reject:', <<"Expected a Block with 1 argument">>).
+'reject'(_, Other) ->
+    beamtalk_error:raise_type_error('Stream', 'reject:', <<"Expected a Block with 1 argument">>, #{
+        got => Other
+    }).
 
 -doc "Skip first N elements.".
 -spec 'drop'(t(), Count :: non_neg_integer()) -> t().
@@ -208,8 +218,10 @@ on(_) ->
     NewGen = make_drop_gen(Gen, N),
     NewDesc = iolist_to_binary([Desc, <<" | drop: ">>, integer_to_binary(N)]),
     propagate_finalizer(Stream, make_stream(NewGen, NewDesc));
-'drop'(_, _) ->
-    beamtalk_error:raise_type_error('Stream', 'drop:', <<"Expected a non-negative Integer">>).
+'drop'(_, Other) ->
+    beamtalk_error:raise_type_error('Stream', 'drop:', <<"Expected a non-negative Integer">>, #{
+        got => Other
+    }).
 
 %%% ============================================================================
 %%% Terminal Operations (force evaluation, return result)
@@ -219,16 +231,20 @@ on(_) ->
 -spec take(t(), Count :: non_neg_integer()) -> list().
 take(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, N) when is_integer(N), N >= 0 ->
     with_finalizer(Stream, fun() -> take_loop(Gen, N, []) end);
-take(_, _) ->
-    beamtalk_error:raise_type_error('Stream', 'take:', <<"Expected a non-negative Integer">>).
+take(_, Other) ->
+    beamtalk_error:raise_type_error('Stream', 'take:', <<"Expected a non-negative Integer">>, #{
+        got => Other
+    }).
 
 -doc "Iterate with side effects, return nil.".
 -spec do(t(), Block :: fun((term()) -> term())) -> 'nil'.
 do(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Block) when is_function(Block, 1) ->
     with_finalizer(Stream, fun() -> do_loop(Gen, Block) end),
     nil;
-do(_, _) ->
-    beamtalk_error:raise_type_error('Stream', 'do:', <<"Expected a Block with 1 argument">>).
+do(_, Other) ->
+    beamtalk_error:raise_type_error('Stream', 'do:', <<"Expected a Block with 1 argument">>, #{
+        got => Other
+    }).
 
 -doc "Fold/reduce: inject initial value, accumulate with block.".
 -spec inject(t(), Init :: term(), Into :: fun((term(), term()) -> term())) -> term().
@@ -236,9 +252,9 @@ inject(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Initial, Blo
     is_function(Block, 2)
 ->
     with_finalizer(Stream, fun() -> inject_loop(Gen, Initial, Block) end);
-inject(_, _, _) ->
+inject(_, _, Other) ->
     beamtalk_error:raise_type_error(
-        'Stream', 'inject:into:', <<"Expected a Block with 2 arguments">>
+        'Stream', 'inject:into:', <<"Expected a Block with 2 arguments">>, #{got => Other}
     ).
 
 -doc """
@@ -260,8 +276,10 @@ detect(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Pred) when
         {ok, Elem} ->
             Elem
     end;
-detect(_, _) ->
-    beamtalk_error:raise_type_error('Stream', 'detect:', <<"Expected a Block with 1 argument">>).
+detect(_, Other) ->
+    beamtalk_error:raise_type_error('Stream', 'detect:', <<"Expected a Block with 1 argument">>, #{
+        got => Other
+    }).
 
 -doc """
 Return first element matching predicate, or the `Default` value if none does.
@@ -281,9 +299,9 @@ detect(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Pred, Defaul
         not_found -> Default;
         {ok, Elem} -> Elem
     end;
-detect(_, _, _) ->
+detect(_, Other, _) ->
     beamtalk_error:raise_type_error(
-        'Stream', 'detect:ifNone:', <<"Expected a Block with 1 argument">>
+        'Stream', 'detect:ifNone:', <<"Expected a Block with 1 argument">>, #{got => Other}
     ).
 
 -doc "Materialize entire stream to a List.".
@@ -297,9 +315,9 @@ anySatisfy(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Pred) wh
     is_function(Pred, 1)
 ->
     with_finalizer(Stream, fun() -> any_satisfy_loop(Gen, Pred, 'anySatisfy:') end);
-anySatisfy(_, _) ->
+anySatisfy(_, Other) ->
     beamtalk_error:raise_type_error(
-        'Stream', 'anySatisfy:', <<"Expected a Block with 1 argument">>
+        'Stream', 'anySatisfy:', <<"Expected a Block with 1 argument">>, #{got => Other}
     ).
 
 -doc "Return true if all elements satisfy predicate.".
@@ -308,9 +326,9 @@ allSatisfy(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Pred) wh
     is_function(Pred, 1)
 ->
     with_finalizer(Stream, fun() -> all_satisfy_loop(Gen, Pred) end);
-allSatisfy(_, _) ->
+allSatisfy(_, Other) ->
     beamtalk_error:raise_type_error(
-        'Stream', 'allSatisfy:', <<"Expected a Block with 1 argument">>
+        'Stream', 'allSatisfy:', <<"Expected a Block with 1 argument">>, #{got => Other}
     ).
 
 -doc "Return true if no element satisfies predicate (the negation of `anySatisfy:`).".
@@ -319,9 +337,9 @@ noneSatisfy(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Pred) w
     is_function(Pred, 1)
 ->
     not with_finalizer(Stream, fun() -> any_satisfy_loop(Gen, Pred, 'noneSatisfy:') end);
-noneSatisfy(_, _) ->
+noneSatisfy(_, Other) ->
     beamtalk_error:raise_type_error(
-        'Stream', 'noneSatisfy:', <<"Expected a Block with 1 argument">>
+        'Stream', 'noneSatisfy:', <<"Expected a Block with 1 argument">>, #{got => Other}
     ).
 
 -doc """
@@ -333,8 +351,10 @@ count(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Pred) when
     is_function(Pred, 1)
 ->
     with_finalizer(Stream, fun() -> count_loop(Gen, Pred, 0) end);
-count(_, _) ->
-    beamtalk_error:raise_type_error('Stream', 'count:', <<"Expected a Block with 1 argument">>).
+count(_, Other) ->
+    beamtalk_error:raise_type_error('Stream', 'count:', <<"Expected a Block with 1 argument">>, #{
+        got => Other
+    }).
 
 -doc """
 Return true if the stream has no elements.

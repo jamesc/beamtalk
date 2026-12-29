@@ -13,6 +13,10 @@ to ensure consistent error messages and structure.
 
 See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
 """.
+-ifdef(TEST).
+-export([format_with_near/2]).
+-endif.
+
 -include("beamtalk.hrl").
 -include("beamtalk_removed_names.hrl").
 
@@ -405,7 +409,7 @@ shown_parts(Error, Find) ->
     #beamtalk_error{message = Message, hint = Hint0, details = Details} =
         Enriched = maybe_enrich_dnu_hint(Error),
     Enhanced = Hint0 =/= Error#beamtalk_error.hint,
-    Hint = without_general_hint(Hint0),
+    Hint = without_general_hint(Hint0, Message),
     Missed =
         case Details of
             #{?BT_NEAR_KEY := Query} when not Enhanced -> Query;
@@ -426,22 +430,38 @@ missed(#beamtalk_error{kind = does_not_understand, class = Class, selector = Sel
     Selector =/= undefined
 ->
     {selector, Class, instance, Selector};
-missed(#beamtalk_error{kind = class_not_found, class = Class}) when Class =/= unknown ->
-    {class, Class};
+missed(#beamtalk_error{kind = class_not_found, class = Class, message = Message}) when
+    Class =/= unknown
+->
+    %% Some errors have the class that raised them there, and name the missing one in the text.
+    case binary:match(render_text(Message), <<"`", (atom_to_binary(Class))/binary, "`">>) of
+        nomatch -> none;
+        _ -> {class, Class}
+    end;
 missed(_Error) ->
     none.
 
-%% The hints that go with every error of a kind say nothing about this one.
--spec without_general_hint(term()) -> term().
-without_general_hint(undefined) ->
+%% The hints that go with every error of a kind say nothing about this one, and a hint that
+%% the message ends with is said already.
+-spec without_general_hint(term(), term()) -> term().
+without_general_hint(undefined, _Message) ->
     undefined;
-without_general_hint(Hint) ->
+without_general_hint(Hint, Message) ->
     case render_text(Hint) of
-        ?DNU_HINT -> undefined;
-        ?ACTOR_DEAD_HINT -> undefined;
-        ?ACTOR_TIMEOUT_HINT -> undefined;
-        ?BLOCK_ARITY_HINT -> undefined;
-        _ -> Hint
+        ?DNU_HINT ->
+            undefined;
+        ?ACTOR_DEAD_HINT ->
+            undefined;
+        ?ACTOR_TIMEOUT_HINT ->
+            undefined;
+        ?BLOCK_ARITY_HINT ->
+            undefined;
+        Text ->
+            Said = iolist_to_binary([" ", full_stop(Text)]),
+            case binary:longest_common_suffix([Said, render_text(Message)]) =:= byte_size(Said) of
+                true -> undefined;
+                false -> Hint
+            end
     end.
 
 -doc """
@@ -851,10 +871,72 @@ raise_pattern_mismatch(Selector, Value) ->
         end,
     raise(with_details(new(pattern_mismatch, 'Object', Selector, Hint), #{value => Value})).
 
--doc "Like `raise_type_error/3`, additionally attaching a details map.".
+-doc """
+Like `raise_type_error/3`, with a details map. With `got`, the value that was rejected, the
+message says what came, and then the hint: "`readAll:` got a List. Path must be a String."
+The error keeps the value only when the message shows it, else the name of its class.
+""".
 -spec raise_type_error(atom(), atom(), term(), map()) -> no_return().
+raise_type_error(Class, Selector, Hint, #{got := Got} = Details) when Selector =/= undefined ->
+    Error = with_details(new(type_error, Class, Selector, Hint), without_value(Details)),
+    More =
+        case Hint of
+            undefined -> "";
+            _ -> [" ", full_stop(render_text(Hint))]
+        end,
+    raise(
+        with_message(
+            Error,
+            chars_to_binary(["`", atom_to_binary(Selector), "` got ", got_words(Got), ".", More])
+        )
+    );
 raise_type_error(Class, Selector, Hint, Details) ->
-    raise(with_details(new(type_error, Class, Selector, Hint), Details)).
+    raise(with_details(new(type_error, Class, Selector, Hint), without_value(Details))).
+
+%% The error keeps no more of the value than its message shows: a secret that was passed by
+%% mistake must not travel in the exception (ADR 0160).
+-spec without_value(map()) -> map().
+without_value(#{got := Got} = Details) ->
+    case is_shown(Got) of
+        true -> Details;
+        false -> Details#{got := beamtalk_primitive:class_of(Got)}
+    end;
+without_value(Details) ->
+    Details.
+
+%% Whether a message shows the value itself: a number, `nil` or a Boolean is short enough.
+-spec is_shown(term()) -> boolean().
+is_shown(Got) when is_integer(Got) -> abs(Got) < 1 bsl 64;
+is_shown(Got) -> is_boolean(Got) orelse Got =:= nil.
+
+-spec full_stop(binary()) -> iodata().
+full_stop(Text) ->
+    case binary:last(<<".", Text/binary>>) of
+        $. -> Text;
+        _ -> [Text, "."]
+    end.
+
+%% What came, in words: the value when it `is_shown/1`, else its class.
+-spec got_words(term()) -> iodata().
+got_words([]) ->
+    "an empty List";
+got_words(Got) when is_function(Got) ->
+    case erlang:fun_info(Got, arity) of
+        {arity, 0} -> "a Block without arguments";
+        {arity, 1} -> "a Block with 1 argument";
+        {arity, N} -> ["a Block with ", integer_to_binary(N), " arguments"]
+    end;
+got_words(Got) ->
+    case is_shown(Got) of
+        true ->
+            format_text("~tp", [Got]);
+        false ->
+            Class = atom_to_binary(beamtalk_primitive:class_of(Got)),
+            case Class of
+                <<C, _/binary>> when C =:= $A; C =:= $E; C =:= $I; C =:= $O -> ["an ", Class];
+                _ -> ["a ", Class]
+            end
+    end.
 
 -doc """
 Predicate: does this error represent a genuine "selector not found anywhere

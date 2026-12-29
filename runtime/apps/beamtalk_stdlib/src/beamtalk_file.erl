@@ -282,9 +282,9 @@ binary_contents(_Selector, {beamtalk_string, Raw}) when is_binary(Raw) ->
     Raw;
 binary_contents(_Selector, Raw) when is_binary(Raw) ->
     Raw;
-binary_contents(Selector, _) ->
+binary_contents(Selector, Other) ->
     beamtalk_error:raise_type_error(
-        'File', Selector, <<"Contents must be a Binary or String">>
+        'File', Selector, <<"Contents must be a Binary or String">>, #{got => Other}
     ).
 
 -doc """
@@ -880,8 +880,10 @@ set_mode_error(Selector, Path, Reason) ->
 -spec mode_argument(atom(), term()) -> integer().
 mode_argument(_Selector, Mode) when is_integer(Mode) ->
     Mode;
-mode_argument(Selector, _Mode) ->
-    beamtalk_error:raise_type_error('File', Selector, <<"Mode must be an Integer, like 8r600">>).
+mode_argument(Selector, Mode) ->
+    beamtalk_error:raise_type_error('File', Selector, <<"Mode must be an Integer, like 8r600">>, #{
+        got => Mode
+    }).
 
 -doc """
 Refuse a mode that is out of range or that cannot be set.
@@ -1033,7 +1035,7 @@ Returns a Result ok map with the result of the block.
     PathBin = beamtalk_text:unwrap_or_raise(Path, 'File', 'open:do:', ?PATH_HINT),
     is_function(Block, 1) orelse
         beamtalk_error:raise_type_error(
-            'File', 'open:do:', <<"Expected a Block with 1 argument">>
+            'File', 'open:do:', <<"Expected a Block with 1 argument">>, #{got => Block}
         ),
     open_do(PathBin, Block).
 
@@ -1106,7 +1108,9 @@ Returns a Result ok map holding the handle, or a Result error map.
 'open:mode:'(Path, Mode) ->
     PathBin = beamtalk_text:unwrap_or_raise(Path, 'File', 'open:mode:', ?PATH_HINT),
     is_atom(Mode) orelse
-        beamtalk_error:raise_type_error('File', 'open:mode:', <<"Mode must be a Symbol">>),
+        beamtalk_error:raise_type_error('File', 'open:mode:', <<"Mode must be a Symbol">>, #{
+            got => Mode
+        }),
     open_mode(PathBin, Mode).
 
 -spec open_mode(binary(), atom()) -> beamtalk_result:t().
@@ -1197,10 +1201,12 @@ file could not be opened.
 open(Path, Mode, Block) ->
     PathBin = beamtalk_text:unwrap_or_raise(Path, 'File', 'open:mode:do:', ?PATH_HINT),
     is_atom(Mode) orelse
-        beamtalk_error:raise_type_error('File', 'open:mode:do:', <<"Mode must be a Symbol">>),
+        beamtalk_error:raise_type_error('File', 'open:mode:do:', <<"Mode must be a Symbol">>, #{
+            got => Mode
+        }),
     is_function(Block, 1) orelse
         beamtalk_error:raise_type_error(
-            'File', 'open:mode:do:', <<"Expected a Block with 1 argument">>
+            'File', 'open:mode:do:', <<"Expected a Block with 1 argument">>, #{got => Block}
         ),
     open_mode_do(PathBin, Mode, Block).
 

@@ -95,7 +95,7 @@ A function either returns or raises, and you handle the two in different ways:
 - `Erlang erlang exit: #killed` really ends the process, unless it is caught.
 - `e` has the type of the class after `on:`, here `TypeError`.
 - **The same function can do both.** `File readAll:` answers a `Result error:` for a missing file and raises for a path that is no String. An exception isn't part of a method's type, a `Result` is.
-- **The message names `ErlangModule`** and the function, since the call doesn't know your class. An error from a [`native:`](beamtalk-native-erlang.md#error-context-class--selector-vs-erlang-mfa) method names the class: `Type error in 'take:' on Stream`.
+- **The message names `ErlangModule`** and the function, since the call doesn't know your class. An error from a [`native:`](beamtalk-native-erlang.md#error-context-class--selector-vs-erlang-mfa) method names the method and says what came: `` `take:` got -1. … ``.
 
 ### Reason and Details
 

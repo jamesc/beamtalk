@@ -64,7 +64,7 @@ File readAll: "bt_definitely_nonexistent_file_xyz.txt"
 // Misuse fault (a non-String path) is RAISED as a structured #beamtalk_error{},
 // not returned as a Result. Same function, different channel (ADR 0101 Part 2).
 File readAll: 12345
-// => ERROR: Type error in 'readAll:' on File
+// => ERROR: `readAll:` got 12345. Path must be a String.
 
 // ===========================================================================
 // 3. native: ERROR CARRIES Class + selector CONTEXT (not a bare Erlang MFA)
@@ -76,7 +76,7 @@ File readAll: 12345
 // Beamtalk class `Stream` and selector `take:` — NOT the backing module
 // function `beamtalk_stream:take`.
 (Stream from: 1) take: -1
-// => ERROR: Type error in 'take:' on Stream
+// => ERROR: `take:` got -1. Expected a non-negative Integer.
 
 // ===========================================================================
 // 4. (Erlang erlang) exit: STILL PROPAGATES (not wrapped)

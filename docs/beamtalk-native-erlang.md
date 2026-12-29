@@ -179,7 +179,7 @@ The return channel (`Result`) and the exception channel (`#beamtalk_error{}`) ar
 File readAll: "missing.txt"        // => Result error: File 'readAll:': file not found
 
 // Misuse / fault (a non-String path) → a RAISED #beamtalk_error{}
-File readAll: 12345                 // raises: Type error in 'readAll:' on File
+File readAll: 12345                 // raises: `readAll:` got 12345. Path must be a String.
 ```
 
 The split is principled: **`Result` for expected/recoverable outcomes the API models, exceptions for misuse/faults.** Wrap-by-default changes no return type — a raised `#beamtalk_error{}` is invisible to the type system, so `Result` remains the only type-visible error channel.
@@ -188,9 +188,9 @@ The split is principled: **`Result` for expected/recoverable outcomes the API mo
 
 A wrapped `native:` error carries the Beamtalk `Class` and selector, so it reads `Stream` / `take:` rather than the backing `beamtalk_stream:take`:
 
-<!-- btskip: does not run as written: Type error in 'take:' on Stream -->
+<!-- btskip: raises, as the comment says -->
 ```beamtalk
-(Stream from: 1) take: -1          // raises Type error in 'take:' on Stream
+(Stream from: 1) take: -1          // raises: `take:` got -1. Expected a non-negative Integer.
 ```
 
 Inline `(Erlang …)` FFI has a documented limitation: the proxy knows the Erlang MFA, not the Beamtalk class, so an inline-FFI error carries the `ErlangModule` context (e.g. `Type error in 'atom_to_list' on ErlangModule`). It is still structured — just less specific than a `native:` method's breadcrumb. Prefer `native:` for whole-class delegation precisely so errors name your class.

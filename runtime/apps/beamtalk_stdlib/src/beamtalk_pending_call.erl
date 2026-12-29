@@ -156,11 +156,11 @@ not the form gets here: to another actor, through `perform:`, or from a script.
 -spec request(term(), term(), term(), atom()) -> t().
 request(Selector, _Actor, _Args, Method) when not is_atom(Selector) ->
     beamtalk_error:raise_type_error(
-        class_of_method(Method), Method, <<"The selector must be a Symbol">>
+        class_of_method(Method), Method, <<"The selector must be a Symbol">>, #{got => Selector}
     );
 request(_Selector, _Actor, Args, Method) when not is_list(Args) ->
     beamtalk_error:raise_type_error(
-        class_of_method(Method), Method, <<"The arguments must be a List">>
+        class_of_method(Method), Method, <<"The arguments must be a List">>, #{got => Args}
     );
 request(Selector, Actor, Args, Method) ->
     case beamtalk_actor_send:receiver_process(Actor) of

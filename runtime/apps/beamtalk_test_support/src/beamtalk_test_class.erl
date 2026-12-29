@@ -163,8 +163,8 @@ fixture(Module) ->
     Module.
 
 -doc """
-Remove every class outside the standard library that declares something secret, and unload its
-module. While one is there, no crash shows the text of its error
+Remove every class outside the standard library that declares something secret, or whose
+declaration can't be read, and unload its module. While one is there, no crash shows the text of its error
 (`beamtalk_actor_redaction:may_name_secrets/2`), so a test of such a text calls this first. A
 test that needs one of them again loads it with `fixture/1` or `ensure_fixture_loaded/2`.
 """.

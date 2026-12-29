@@ -174,9 +174,11 @@ writeBytes(Bytes) when is_binary(Bytes) ->
 writeBytes({beamtalk_string, Bytes}) when is_binary(Bytes) ->
     %% A String is a Binary: its UTF-8 bytes go out unchanged.
     write_bytes(standard_io, Bytes, 'writeBytes:');
-writeBytes(_Other) ->
+writeBytes(Other) ->
     beamtalk_error:raise_type_error(
-        'Console', 'writeBytes:', <<"Argument must be a Binary (use print: for text)">>
+        'Console', 'writeBytes:', <<"Argument must be a Binary (use print: for text)">>, #{
+            got => Other
+        }
     ).
 
 -doc """
@@ -247,9 +249,9 @@ a block that stops early leaves behind. Same error contract as `readLine`.
 -spec linesDo(fun((beamtalk_string:t()) -> term())) -> 'nil'.
 linesDo(Block) when is_function(Block, 1) ->
     lines_do(line_source(), Block);
-linesDo(_Other) ->
+linesDo(Other) ->
     beamtalk_error:raise_type_error(
-        'Console', 'linesDo:', <<"Expected a Block with 1 argument">>
+        'Console', 'linesDo:', <<"Expected a Block with 1 argument">>, #{got => Other}
     ).
 
 -spec lines_do(beamtalk_line_splitter:source(), fun((beamtalk_string:t()) -> term())) -> 'nil'.
