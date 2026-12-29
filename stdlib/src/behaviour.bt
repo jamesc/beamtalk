@@ -754,7 +754,7 @@ abstract Object subclass: Behaviour
   /// corrupt unrelated code that happens to share a selector name. The method,
   /// every override of it in a subclass, and the `self`/`super` sends in this
   /// class and its subclasses are renamed together. Renaming only an override
-  /// is refused: send the message to the class that defines the method first.
+  /// is refused: rename the method on the superclass that defines it instead.
   /// Everything else — an arbitrary-receiver send (the common external-caller
   /// case), an unrelated class sharing the selector name, a send in the default
   /// value of a field — is reported as a `candidate_sites` entry on the

@@ -369,6 +369,7 @@ The check accepts as last statement: a bare `self`, a field assignment, a `with<
 | `@primitive` | dispatch by selector; the selector is that of the method. Preferred |
 | `@primitive "selector"` | the same with another runtime name: `class signal -> Never => @primitive "classSignal"` |
 | `@intrinsic name` | the compiler generates the code inline |
+| `@intrinsic "name"` | the same for the dispatch act itself and the life of an actor, such as `"=="` or `"actorStop"` |
 
 All give the same AST node. They are allowed in the standard library only (or with `--allow-primitives`).
 
@@ -381,9 +382,9 @@ value => @intrinsic blockValue
 class sealed new -> Self => @intrinsic basicNew
 ```
 
-The intrinsics in use: `blockValue`, `blockValue1` to `blockValue3`, `blockValueWithArguments`, `whileTrue`, `whileFalse`, `unaryWhileTrue`, `unaryWhileFalse`, `repeat`, `onDo`, `ensure`, `basicNew`, `basicNewWith`, `hash`, `respondsTo`, `fieldNames`, `fieldAt`, `fieldAtPut`, `hasField`, `clearField`, `dynamicSend`, `dynamicSendWithArgs`, `error`, `erlangModuleLookup`, `erlangApply`, `classBuilderRegister`, `loggerInfo`, `loggerWarn`, `loggerError`, `loggerDebug` and their `...Meta` forms. `timesRepeat:`, `to:do:` and `to:by:do:` are ordinary methods.
+The unquoted intrinsics in use: `blockValue`, `blockValue1` to `blockValue3`, `blockValueWithArguments`, `whileTrue`, `whileFalse`, `unaryWhileTrue`, `unaryWhileFalse`, `repeat`, `onDo`, `ensure`, `basicNew`, `basicNewWith`, `hash`, `respondsTo`, `fieldNames`, `fieldAt`, `fieldAtPut`, `hasField`, `clearField`, `dynamicSend`, `dynamicSendWithArgs`, `error`, `erlangModuleLookup`, `erlangApply`, `classBuilderRegister`, `loggerInfo`, `loggerWarn`, `loggerError`, `loggerDebug` and their `...Meta` forms. `timesRepeat:`, `to:do:` and `to:by:do:` are ordinary methods. The quoted ones are in `stdlib/src/proto_object.bt` and `stdlib/src/actor.bt`.
 
-Which mechanism: guarded dispatch, `@primitive`; the dispatch act itself (`==`, `class`, `perform:`), `@intrinsic`; plain pass-through to one Erlang module, `native:` with `self delegate`.
+Which mechanism: guarded dispatch, `@primitive`; the dispatch act itself (`==`, `class`, `perform:`) and the life of an actor, `@intrinsic`; plain pass-through to one Erlang module, `native:` with `self delegate`.
 
 #### no_user_code
 
