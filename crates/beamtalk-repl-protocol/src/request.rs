@@ -1410,11 +1410,11 @@ mod tests {
         );
         let doc = std::fs::read_to_string(root.join("docs/repl-protocol.md"))
             .expect("read repl-protocol.md");
-        // Every other place that spells the kinds out: the op table note, and the
-        // MCP tool and param descriptions (attribute literals, so read the source).
+        // Every other place that spells the kinds out: the op table note, and the MCP
+        // parameter's description (an attribute literal, so read the source; what an
+        // agent gets is in `the_flush_tool_names_every_kind` of `beamtalk-mcp`).
         let others = [
             "runtime/apps/beamtalk_runtime/src/beamtalk_repl_op_table.erl",
-            "crates/beamtalk-mcp/src/server/tools/flush.rs",
             "crates/beamtalk-mcp/src/server/params.rs",
         ];
         for kind in FLUSH_KINDS {
