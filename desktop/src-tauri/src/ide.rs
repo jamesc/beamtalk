@@ -41,9 +41,9 @@ pub fn launcher_for(app: &AppHandle, state: &AppState, id: &str) -> Result<PathB
         // Only the newest nightly has its IDE published.
         Choice::Published(archive)
             if archive.is_nightly()
+                && !locked(&state.declined).contains(&version)
                 && projects::installed_version(state).as_ref() != Some(&version) =>
         {
-            locked(&state.declined).insert(version);
             return Ok(own);
         }
         Choice::Published(archive) if !locked(&state.declined).contains(&version) => archive,

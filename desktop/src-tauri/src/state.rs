@@ -44,7 +44,7 @@ pub struct AppState {
     /// is up to [`crate::ide`].
     pub launcher: Launcher,
     /// The versions of Beamtalk whose IDE the person did not want to download
-    /// since the app started, or that can't be had.
+    /// since the app started.
     pub declined: Mutex<HashSet<String>>,
     /// The version of Beamtalk that a workspace runs, by workspace id, once
     /// this app has reached it: one too old doesn't write it down.
