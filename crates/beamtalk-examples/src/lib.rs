@@ -8,11 +8,12 @@ pub mod class_corpus;
 mod class_search;
 pub mod corpus;
 mod search;
+mod terms;
 
 pub use class_corpus::{
     ClassCorpus, ClassEntry, MethodEntry, load_class_corpus_from_file, merge_class_corpora,
 };
-pub use class_search::{ClassSearchResult, search_classes, search_classes_in};
+pub use class_search::{ClassSearchResult, MethodMatch, search_classes, search_classes_in};
 pub use corpus::{
     BUNDLED_CORPUS_RELPATH, BundledCorpus, Corpus, CorpusEntry, bundled_corpus,
     bundled_corpus_path, load_corpus_from_file, merge_corpora,

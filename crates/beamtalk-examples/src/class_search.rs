@@ -2,15 +2,39 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::class_corpus::{CLASS_CORPUS, ClassCorpus, ClassEntry};
+use crate::terms::{Terms, shown};
 
 /// Maximum number of results that can be returned.
 const MAX_LIMIT: usize = 20;
+
+/// The most methods named for one class.
+const MAX_METHODS: usize = 5;
 
 /// A class search result with its relevance score.
 #[derive(Debug, Clone)]
 pub struct ClassSearchResult<'a> {
     pub entry: &'a ClassEntry,
     pub score: u32,
+    /// The methods that match, the best first (at most five).
+    pub methods: Vec<MethodMatch<'a>>,
+}
+
+/// A method that matches a class search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MethodMatch<'a> {
+    pub selector: &'a str,
+    pub signature: &'a str,
+    /// The method's comment, empty if it has none.
+    pub doc: &'a str,
+    pub class_side: bool,
+}
+
+impl MethodMatch<'_> {
+    /// The first line of the method's comment.
+    #[must_use]
+    pub fn summary(&self) -> &str {
+        self.doc.lines().next().unwrap_or_default()
+    }
 }
 
 /// Search the embedded class corpus for classes matching the given query.
@@ -20,15 +44,19 @@ pub fn search_classes(query: &str, limit: Option<usize>) -> Vec<ClassSearchResul
     search_classes_in(&CLASS_CORPUS, query, limit)
 }
 
+/// How much a term counts as the whole class name, in the class name, in the superclass
+/// name and in the class comment.
+const CLASS_WEIGHTS: [f64; 4] = [10.0, 10.0, 2.0, 3.0];
+
+/// How much a term counts in a method's selector, in the first line of its comment, in the
+/// whole comment and in the name of its class.
+const METHOD_WEIGHTS: [f64; 4] = [5.0, 3.0, 2.0, 2.0];
+
 /// Search a given class corpus for classes matching the given query.
 ///
-/// The query is tokenized into keywords (split on whitespace, lowercased).
-/// Each keyword is matched against each field with weighted scoring:
-/// - class name (exact match): x100
-/// - class name (contains): x50
-/// - superclass name: x30
-/// - doc description: x20
-/// - method selectors: x10
+/// The words of the query that say something ([`Terms`]) are looked for in each class and
+/// in each method, and count by the field and by how few have them. The score of a class is
+/// its own plus the one of its best method.
 ///
 /// Results are sorted by score descending and truncated to `limit` (max 20).
 pub fn search_classes_in<'a>(
@@ -37,47 +65,68 @@ pub fn search_classes_in<'a>(
     limit: Option<usize>,
 ) -> Vec<ClassSearchResult<'a>> {
     let limit = limit.unwrap_or(5).min(MAX_LIMIT);
-
-    let keywords: Vec<String> = query
-        .split_whitespace()
-        .map(|token| {
-            token
-                .trim_matches(|c: char| {
-                    matches!(
-                        c,
-                        '.' | ','
-                            | '!'
-                            | '?'
-                            | ';'
-                            | '('
-                            | ')'
-                            | '['
-                            | ']'
-                            | '{'
-                            | '}'
-                            | '"'
-                            | '\''
-                    )
-                })
-                .to_lowercase()
-        })
-        .filter(|token| !token.is_empty())
-        .collect();
-
-    if keywords.is_empty() {
+    let terms = Terms::new(query);
+    if terms.is_empty() {
         return Vec::new();
     }
+
+    let class_hits: Vec<_> = corpus
+        .entries
+        .iter()
+        .map(|entry| {
+            [
+                terms.hits_whole(&entry.name),
+                terms.hits(&entry.name),
+                terms.hits(&entry.superclass),
+                terms.hits(entry.doc.as_deref().unwrap_or_default()),
+            ]
+        })
+        .collect();
+    let methods: Vec<Vec<MethodMatch<'a>>> = corpus.entries.iter().map(methods_of).collect();
+    let method_hits: Vec<_> = corpus
+        .entries
+        .iter()
+        .zip(&methods)
+        .flat_map(|(entry, methods)| methods.iter().map(move |method| (entry, method)))
+        .map(|(entry, method)| {
+            [
+                terms.hits(method.selector),
+                terms.hits(method.summary()),
+                terms.hits(method.doc),
+                terms.hits(&entry.name),
+            ]
+        })
+        .collect();
+    let mut method_scores = terms.scores(&method_hits, METHOD_WEIGHTS).into_iter();
+    // A method that matches only by the name of its class is not worth naming.
+    let mut method_matches = method_hits
+        .iter()
+        .map(|[selector, _, doc, _]| selector | doc != 0);
 
     let mut results: Vec<ClassSearchResult<'a>> = corpus
         .entries
         .iter()
-        .filter_map(|entry| {
-            let score = score_class(entry, &keywords);
-            if score > 0 {
-                Some(ClassSearchResult { entry, score })
-            } else {
-                None
-            }
+        .zip(terms.scores(&class_hits, CLASS_WEIGHTS))
+        .zip(methods)
+        .filter_map(|((entry, own), methods)| {
+            let mut found: Vec<(f64, MethodMatch<'a>)> = methods
+                .into_iter()
+                .map(|method| {
+                    let score = method_scores.next().unwrap_or(0.0);
+                    let matches = method_matches.next().unwrap_or(false);
+                    (if matches { score } else { 0.0 }, method)
+                })
+                .filter(|(score, _)| *score > 0.0)
+                .collect();
+            // Stable: methods that match equally stay in the order of the class.
+            found.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let score = own + found.first().map_or(0.0, |(score, _)| *score);
+            found.truncate(MAX_METHODS);
+            (score > 0.0).then(|| ClassSearchResult {
+                entry,
+                score: shown(score),
+                methods: found.into_iter().map(|(_, method)| method).collect(),
+            })
         })
         .collect();
 
@@ -90,40 +139,30 @@ pub fn search_classes_in<'a>(
     results
 }
 
-/// Score a single class entry against the query keywords.
-fn score_class(entry: &ClassEntry, keywords: &[String]) -> u32 {
-    let mut score = 0u32;
-    let name_lower = entry.name.to_lowercase();
-    let superclass_lower = entry.superclass.to_lowercase();
-    let doc_lower = entry.doc.as_deref().unwrap_or("").to_lowercase();
-    // Pre-join methods for substring matching.
-    let methods_lower: Vec<String> = entry.methods.iter().map(|m| m.to_lowercase()).collect();
-
-    for keyword in keywords {
-        // Exact class name match.
-        if name_lower == *keyword {
-            score += 100;
-        // Class name contains keyword.
-        } else if name_lower.contains(keyword.as_str()) {
-            score += 50;
-        }
-        // Superclass match.
-        if superclass_lower == *keyword || superclass_lower.contains(keyword.as_str()) {
-            score += 30;
-        }
-        // Doc contains keyword.
-        if doc_lower.contains(keyword.as_str()) {
-            score += 20;
-        }
-        // Method selector matches.
-        for method in &methods_lower {
-            if method.contains(keyword.as_str()) {
-                score += 10;
-                break; // Only count once per keyword across all methods.
-            }
-        }
+/// The methods of a class. A package's corpus has only their selectors.
+fn methods_of(entry: &ClassEntry) -> Vec<MethodMatch<'_>> {
+    if entry.method_details.is_empty() {
+        return entry
+            .methods
+            .iter()
+            .map(|selector| MethodMatch {
+                selector,
+                signature: selector,
+                doc: "",
+                class_side: false,
+            })
+            .collect();
     }
-    score
+    entry
+        .method_details
+        .iter()
+        .map(|method| MethodMatch {
+            selector: &method.selector,
+            signature: &method.signature,
+            doc: method.doc.as_deref().unwrap_or_default().trim(),
+            class_side: method.class_side,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -276,6 +315,39 @@ mod tests {
         let results = search_classes_in(&corpus, "http", Some(20));
         assert!(!results.is_empty());
         assert_eq!(results[0].entry.name, "HTTPClient");
+    }
+
+    /// Questions from a trial of the search (BT-7408), and a method that answers each.
+    #[test]
+    fn a_question_finds_the_method_that_answers_it() {
+        let missing: Vec<_> = [
+            ("run code only when a value is not nil", "ifNotNil:"),
+            ("read fields from decoded JSON", "mapField:"),
+            ("wait in a test until something is true", "waitUntil:"),
+            ("send a message to myself every second", "send:to:every:"),
+            ("result early return", "andThen:"),
+            (
+                "remove duplicates from a list but keep the order",
+                "withoutDuplicatesBy:",
+            ),
+            ("join strings with a separator", "join:"),
+        ]
+        .into_iter()
+        .filter(|(question, selector)| {
+            !search_classes(question, None)
+                .iter()
+                .any(|class| class.methods.iter().any(|m| m.selector == *selector))
+        })
+        .collect();
+        assert!(missing.is_empty(), "not found: {missing:?}");
+    }
+
+    #[test]
+    fn a_match_names_the_methods_that_match() {
+        let corpus = test_corpus();
+        let results = search_classes_in(&corpus, "how do I split it", None);
+        let selectors: Vec<_> = results[0].methods.iter().map(|m| m.selector).collect();
+        assert_eq!(selectors, ["split:"]);
     }
 
     #[test]

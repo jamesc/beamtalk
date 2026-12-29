@@ -286,6 +286,23 @@ fn example_block(entry: &beamtalk_examples::CorpusEntry, score: u32) -> String {
     )
 }
 
+/// The methods of one class that match a search, each with the first line of its comment.
+fn matching_methods(methods: &[beamtalk_examples::MethodMatch]) -> String {
+    if methods.is_empty() {
+        return String::new();
+    }
+    let lines: Vec<String> = methods
+        .iter()
+        .map(|method| {
+            let side = if method.class_side { "class " } else { "" };
+            let summary = method.summary();
+            let dash = if summary.is_empty() { "" } else { " - " };
+            format!("  {side}{}{dash}{summary}\n", method.signature)
+        })
+        .collect();
+    format!("**Matching methods:**\n{}\n", lines.concat())
+}
+
 /// Join the named results up to `ANSWER_MAX`, the first one always, and name those that
 /// did not fit. `rest` says how to get one of them.
 fn join_within_limit(blocks: Vec<(&str, String)>, rest: &str) -> String {
@@ -553,8 +570,9 @@ impl BeamtalkMcp {
                 } else {
                     String::new()
                 };
+                let matching = matching_methods(&r.methods);
                 let block = format!(
-                    "## {}{}{} < {} (score: {})\n{}\n\n**Methods:**\n{}{}\n",
+                    "## {}{}{} < {} (score: {})\n{}\n\n{matching}**Methods:**\n{}{}\n",
                     r.entry.name,
                     sealed,
                     abstract_,
@@ -797,6 +815,16 @@ mod corpus_discovery_tests {
 #[cfg(test)]
 mod answer_limit_tests {
     use super::*;
+
+    #[test]
+    fn a_class_found_by_a_method_names_it_with_its_comment() {
+        let found = beamtalk_examples::search_classes("join strings with a separator", None);
+        let list = found.iter().find(|r| r.entry.name == "List").unwrap();
+        let text = matching_methods(&list.methods);
+        assert!(text.contains("\n  join: "), "got: {text}");
+        assert!(text.lines().any(|line| line.contains(" - ")), "got: {text}");
+        assert_eq!(matching_methods(&[]), "");
+    }
 
     fn entry(id: &str, source: String) -> beamtalk_examples::CorpusEntry {
         beamtalk_examples::CorpusEntry {
