@@ -124,19 +124,54 @@ TestCase subclass: SubprocessTest
     self assert: agent exitCode equals: 0
     self assert: agent stop equals: #ok
 
-  testCloseRaisesPortClosedOnWriteLine =>
-    // After close, writeLine: raises port_closed
-    agent := (Subprocess open: self sleepExe args: self sleepArgs) unwrap
+  // BT-7379: close ends the actor too, and a later send still has an answer.
+  assertClosed: agent :: Subprocess =>
+    self waitUntil: [agent isAlive not]
     self assert: agent close equals: nil
+    self assert: agent readLine equals: nil
+    self assert: (agent readLine: 1000) equals: nil
+    self assert: agent readStderrLine equals: nil
+    self assert: (agent readStderrLine: 1000) equals: nil
+    self assert: agent lines asList equals: #()
+    self assert: agent stderrLines asList equals: #()
     self should: [agent writeLine: "after close"] raise: #port_closed
+    self should: [agent exitCode] raise: #actor_dead
     self assert: agent stop equals: #ok
 
-  testCloseIdempotent =>
-    // close can be called multiple times safely
+  testCloseEndsTheActorOfARunningProgram =>
+    agent := (Subprocess open: self sleepExe args: self sleepArgs) unwrap
+    self assert: agent close equals: nil
+    self assertClosed: agent
+
+  testCloseEndsTheActorOfAProgramThatHasEnded =>
+    agent := (Subprocess open: self echoExe args: (self echoArgs: "unread")) unwrap
+    self waitUntil: [agent exitCode notNil]
+    self assert: agent isAlive
+    self assert: agent close equals: nil
+    self assertClosed: agent
+
+  testCloseTwiceInARow =>
+    // The actor may still be ending when the second one comes.
     agent := (Subprocess open: self sleepExe args: self sleepArgs) unwrap
     self assert: agent close equals: nil
     self assert: agent close equals: nil
     self assert: agent stop equals: #ok
+
+  testExitCodeAfterCloseSaysWhenToAsk =>
+    agent := (Subprocess open: self sleepExe args: self sleepArgs) unwrap
+    agent close
+    hint := [
+      agent exitCode
+      ""
+    ] on: Error do: [:e | e hint]
+    self assert: (hint includesSubstring: "before `close`")
+
+  testCloseThroughATimeoutProxy =>
+    agent := (Subprocess open: self sleepExe args: self sleepArgs) unwrap
+    proxy := agent withTimeout: 5000
+    self assert: proxy close equals: nil
+    self assert: proxy close equals: nil
+    proxy stop
 
   testStopLifecycle =>
     // Standard Actor lifecycle: isAlive, stop, deny isAlive

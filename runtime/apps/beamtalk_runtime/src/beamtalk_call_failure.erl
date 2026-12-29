@@ -31,7 +31,7 @@ on who the callee is. Each caller maps `other` to its own error:
 
 -include("beamtalk.hrl").
 
--export([classify/2, unreachable_node/2, erpc/5, erpc/6, tolerate_gone/2, tolerate_gone/3]).
+-export([classify/2, callee_ended/1, unreachable_node/2, erpc/5, erpc/6, tolerate_gone/2, tolerate_gone/3]).
 -export([when_room/2, no_room/1, no_room_error/3]).
 -export([remote_call_timeout/0, without_arguments/1, callee_reason/1]).
 
@@ -59,6 +59,17 @@ classify(exit, {timeout, _}) -> timeout;
 classify(error, {erpc, noconnection}) -> {unreachable, noconnection};
 classify(error, {erpc, timeout}) -> timeout;
 classify(_Class, _Reason) -> other.
+
+-doc """
+Whether a call's exit `Reason` says that the callee is gone and did not crash
+during the call: it was gone before (whatever ended it), or it stopped cleanly
+before it had answered.
+""".
+-spec callee_ended(term()) -> boolean().
+callee_ended({normal, _}) -> true;
+callee_ended({shutdown, _}) -> true;
+callee_ended({{shutdown, _}, _}) -> true;
+callee_ended(Reason) -> classify(exit, Reason) =:= dead.
 
 -doc """
 The node a `{unreachable, _}` failure names (`{{nodedown, Node}, _}` /
