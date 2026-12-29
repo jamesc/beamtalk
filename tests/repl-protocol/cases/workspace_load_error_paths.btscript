@@ -102,7 +102,7 @@ orphan := WiLoadOrphan new
 // => _
 
 orphan value
-// => ERROR: not found
+// => ERROR: No class is called
 
 // ===========================================================================
 // UNMET NATIVE DEPENDENCY — a `.bt` file referencing a native `.erl` module

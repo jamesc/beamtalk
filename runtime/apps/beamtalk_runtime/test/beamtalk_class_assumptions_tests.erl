@@ -252,7 +252,7 @@ no_module_in_a_method() ->
     }),
     try
         ?assertMatch(
-            {class_not_found, 'ClassFactsFx', make, <<"No class has this name", _/binary>>},
+            {class_not_found, 'ClassFactsFx', make, _},
             raised(Name, absent)
         ),
         ?assertMatch(

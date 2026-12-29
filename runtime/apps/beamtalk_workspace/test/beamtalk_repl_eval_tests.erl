@@ -352,6 +352,42 @@ inject_output_error_test() ->
     Result = beamtalk_repl_eval:inject_output({error, reason, State}, <<"err_out">>, []),
     ?assertEqual({error, reason, <<"err_out">>, [], State}, Result).
 
+%% BT-7377: the compiler and the running code noticed the same mistake, so only the error
+%% tells it.
+a_warning_the_error_tells_is_left_out_test_() ->
+    Class = fun(Name) ->
+        #{
+            message => <<"No class is called ", Name/binary, ". Did you mean X?">>,
+            subject => #{kind => unresolved_class, class => Name}
+        }
+    end,
+    Selector = fun(Receiver, Name) ->
+        #{
+            message => <<Receiver/binary, " has no ", Name/binary, ".">>,
+            subject => #{kind => unknown_selector, selector => Name}
+        }
+    end,
+    Other = #{message => <<"Unused variable">>},
+    Left = fun(Error, Warnings) ->
+        Reason = {eval_error, error, beamtalk_exception_handler:wrap(Error)},
+        {error, Reason, <<>>, Kept, some_state} =
+            beamtalk_repl_eval:inject_output({error, Reason, some_state}, <<>>, Warnings),
+        Kept
+    end,
+    NoClass = beamtalk_error:new(class_not_found, 'Acount'),
+    NoMethod = beamtalk_error:does_not_understand('Account', depositt),
+    A = Selector(<<"Account">>, <<"depositt">>),
+    B = Selector(<<"Till">>, <<"depositt">>),
+    [
+        ?_assertEqual([Other], Left(NoClass, [Class(<<"Acount">>), Other])),
+        ?_assertEqual([Class(<<"Acont">>)], Left(NoClass, [Class(<<"Acont">>)])),
+        ?_assertEqual([B, Other], Left(NoMethod, [A, B, Other])),
+        %% The compiler knew the receiver by another class.
+        ?_assertEqual([Other], Left(NoMethod, [B, Other])),
+        ?_assertEqual([A], Left(NoClass, [A])),
+        ?_assertEqual([A], Left(beamtalk_error:new(type_error, 'Account', depositt), [A]))
+    ].
+
 inject_output_empty_output_test() ->
     State = some_state,
     Result = beamtalk_repl_eval:inject_output({ok, nil, State}, <<>>, []),

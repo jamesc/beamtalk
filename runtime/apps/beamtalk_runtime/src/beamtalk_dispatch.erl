@@ -394,13 +394,7 @@ super_walk(Selector, Args, Self, State, CurrentClass) ->
             case beamtalk_object_class_read:superclass_safe(CurrentClass) of
                 none ->
                     %% No superclass - method not found
-                    Error = beamtalk_error:new(
-                        does_not_understand,
-                        CurrentClass,
-                        Selector,
-                        <<"Method not found in superclass chain">>
-                    ),
-                    {error, Error};
+                    {error, beamtalk_error:does_not_understand(CurrentClass, Selector)};
                 SuperclassName ->
                     %% Start lookup at superclass (skip current class)
                     lookup_in_class_chain(Selector, Args, Self, State, SuperclassName)

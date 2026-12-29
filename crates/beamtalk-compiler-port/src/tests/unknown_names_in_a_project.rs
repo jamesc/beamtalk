@@ -60,7 +60,7 @@ fn about_gone_in(root: &Path, path: &str, source: &str) -> [Vec<String>; 2] {
         ]));
         response_warning_messages(&response)
             .into_iter()
-            .filter(|message| message.contains("`Gone`"))
+            .filter(|message| message.contains("`Gone`") || message.contains("called Gone"))
             .collect()
     })
 }

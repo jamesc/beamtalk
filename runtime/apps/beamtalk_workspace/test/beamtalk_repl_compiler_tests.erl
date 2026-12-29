@@ -21,7 +21,7 @@ format_diagnostics_single_binary_test() ->
 
 format_diagnostics_multiple_binary_test() ->
     Result = beamtalk_repl_compiler:format_formatted_diagnostics([<<"Error 1">>, <<"Error 2">>]),
-    ?assertEqual(<<"Error 1\n\nError 2">>, Result).
+    ?assertEqual(<<"Error 1\nError 2">>, Result).
 
 format_diagnostics_three_binary_test() ->
     Result = beamtalk_repl_compiler:format_formatted_diagnostics([<<"A">>, <<"B">>, <<"C">>]),
@@ -56,7 +56,7 @@ format_diagnostics_map_multiple_test() ->
         #{message => <<"Error 1">>, line => 1},
         #{message => <<"Error 2">>, line => 2}
     ]),
-    ?assertEqual(<<"Line 1: Error 1\n\nLine 2: Error 2">>, Result).
+    ?assertEqual(<<"Line 1: Error 1\nLine 2: Error 2">>, Result).
 
 format_diagnostics_unexpected_type_test() ->
     %% Unexpected diagnostic types are formatted via ~p fallback

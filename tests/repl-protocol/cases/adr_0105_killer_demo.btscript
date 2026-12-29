@@ -115,8 +115,8 @@ counter getCount
 
 // Wording: the checker reports the now-`String` return breaking `+` as an
 // unresolved-selector (Dnu) diagnostic on the new type — confirmed empirically
-// in `beamtalk_recheck.erl`'s moduledoc ("String does not understand '+'").
-((killerDemoFindings value) first at: #message) includesSubstring: "does not understand"
+// in `beamtalk_recheck.erl`'s moduledoc ("String has no +").
+((killerDemoFindings value) first at: #message) includesSubstring: " has no "
 // => true
 
 ((killerDemoFindings value) first at: #message) includesSubstring: "String"
@@ -185,7 +185,7 @@ KillerDemoCounter >> getCount -> Integer => self.count
 ((killerDemoFindings value) first at: #owner) printString includesSubstring: "KillerDemoAdminPanel"
 // => true
 
-((killerDemoFindings value) first at: #message) includesSubstring: "does not understand"
+((killerDemoFindings value) first at: #message) includesSubstring: " has no "
 // => true
 
 ((killerDemoFindings value) first at: #message) includesSubstring: "cleanup"

@@ -184,16 +184,16 @@ stdlib@Integer printString
 // BT-7121: a class that is not the named package's is not found, whatever is
 // asked of it.
 json@Integer
-// => ERROR: Class 'json@Integer' not found
+// => ERROR: No class is called json@Integer.
 
 json@Integer name
-// => ERROR: Class 'json@Integer' not found (while resolving 'name')
+// => ERROR: No class is called json@Integer.
 
 json@Object new
-// => ERROR: Class 'json@Object' not found (while resolving 'new')
+// => ERROR: No class is called json@Object.
 
 3 isKindOf: json@Integer
-// => ERROR: Class 'json@Integer' not found
+// => ERROR: No class is called json@Integer.
 
 stdlib@Printable
 // => Printable
@@ -202,10 +202,10 @@ stdlib@Printable requiredMethods
 // => ["#asString","#printString"]
 
 json@Printable
-// => ERROR: Class 'json@Printable' not found
+// => ERROR: No class is called json@Printable.
 
 json@Object subclass: NotOfJson
-// => ERROR: Class 'json@Object' not found
+// => ERROR: No class is called json@Object.
 
 // BT-7134: nor is a class typed at the prompt json's, and nothing is defined.
 Object subclass: Bt7134Late
@@ -214,10 +214,10 @@ Object subclass: Bt7134Late
 
 json@Bt7134Late subclass: Bt7134Kid
   class j => 2
-// => ERROR: Class 'json@Bt7134Late' not found
+// => ERROR: No class is called json@Bt7134Late.
 
 Bt7134Kid
-// => ERROR: Class 'Bt7134Kid' not found
+// => ERROR: No class is called Bt7134Kid.
 
 Bt7134Late subclass: Bt7134Kid
   class j => 3
@@ -226,7 +226,7 @@ Bt7134Late subclass: Bt7134Kid
 // A refused redefinition leaves the class as it was.
 json@Bt7134Late subclass: Bt7134Kid
   class j => 4
-// => ERROR: Class 'json@Bt7134Late' not found
+// => ERROR: No class is called json@Bt7134Late.
 
 Bt7134Kid j
 // => 3
@@ -244,7 +244,7 @@ json@Bt7134Old subclass: Bt7134RenamedKid
 // => ERROR: `Bt7134Old` was renamed to `Bt7134New`, which is not from package 'json'
 
 Bt7134RenamedKid
-// => ERROR: Class 'Bt7134RenamedKid' not found
+// => ERROR: No class is called Bt7134RenamedKid.
 
 // BT-7188: nor do the rules of a class typed at the prompt apply to it.
 sealed Object subclass: Bt7188Late
@@ -253,7 +253,7 @@ sealed Object subclass: Bt7188Late
 
 json@Bt7188Late subclass: Bt7188Kid
   class k => 2
-// => ERROR: Class 'json@Bt7188Late' not found
+// => ERROR: No class is called json@Bt7188Late.
 
 // A superclass that is not loaded yet may be json's.
 json@Bt7134Missing subclass: Bt7134Early
@@ -290,4 +290,4 @@ Bt7134Early
 // :help with unknown package-qualified class shows error.
 // BT-2091: Beamtalk help: reports the bare class name in the error.
 :help nonexistent@FakeClass
-// => ERROR: Class 'FakeClass' not found
+// => ERROR: No class is called FakeClass.

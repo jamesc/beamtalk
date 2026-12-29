@@ -24,13 +24,13 @@
 // :help with an unknown class — should show helpful error
 // BT-2091: error message comes from Beamtalk help: (Beamtalk).
 :help FakeClassName
-// => ERROR: Class 'FakeClassName' not found
+// => ERROR: No class is called FakeClassName.
 
 // :help with an unknown method — should show helpful error
 // BT-3084: DNU message now rendered only by beamtalk_error:generate_message/3
 // (canonical, quoted selector).
 :help Integer nonExistentMethod
-// => ERROR: Integer does not understand 'nonExistentMethod'
+// => ERROR: Integer has no nonExistentMethod
 
 // :help Metaclass — should show metaclass documentation (BT-618)
 // BT-2091: After migrating to Beamtalk help:, Metaclass renders with its
@@ -46,7 +46,7 @@
 // BT-3084: DNU message now rendered only by beamtalk_error:generate_message/3
 // (canonical, quoted selector).
 :help Metaclass nonExistentMethod
-// => ERROR: Metaclass does not understand 'nonExistentMethod'
+// => ERROR: Metaclass has no nonExistentMethod
 
 // BT-990: Class-side method signatures in :help
 // @load tests/repl-protocol/fixtures/class_method_help_fixture.bt
@@ -68,7 +68,7 @@
 // BT-2091: Beamtalk help: passes the class portion; the package prefix `xyzzy@`
 // is dropped during resolution, so the reported name is the bare class.
 :help xyzzy@FakeClass
-// => ERROR: Class 'FakeClass' not found
+// => ERROR: No class is called FakeClass.
 
 // ADR 0068: :help with a protocol name — should show protocol class docs.
 // BT-2091: The deprecated `docs` op annotated protocol classes with
@@ -90,7 +90,7 @@
 
 // A class-side lookup never answers an instance method of the same name.
 :help HelpTestWidget class nonExistentMethod
-// => ERROR: HelpTestWidget does not understand 'nonExistentMethod'
+// => ERROR: HelpTestWidget has no nonExistentMethod
 
 :help Integer class
 // => "== Integer class ==_Class methods:_  parse: text :: Binary radix: base :: Integer -> Result(Integer, Error) [sealed]_"

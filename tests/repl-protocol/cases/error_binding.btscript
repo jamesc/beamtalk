@@ -12,7 +12,7 @@
 
 // Trigger an error (undefined method on integer)
 42 nonExistentMethod
-// => ERROR: does not understand
+// => ERROR: has no 
 
 // _error should be bound to the Exception object
 _error kind
@@ -20,7 +20,7 @@ _error kind
 
 // _error message contains the error description
 _error message
-// => "Integer does not understand 'nonExistentMethod'"
+// => "Integer has no nonExistentMethod."
 
 // _error class should reflect the error hierarchy (BT-452)
 _error class
@@ -32,7 +32,7 @@ _error class
 
 // Trigger an error with a known selector
 42 badMethod
-// => ERROR: does not understand
+// => ERROR: has no 
 
 // _error selector should be the failed method name
 _error selector

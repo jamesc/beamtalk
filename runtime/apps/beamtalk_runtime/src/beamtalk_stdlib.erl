@@ -268,11 +268,7 @@ dispatch(version, [], _Receiver) ->
     end;
 dispatch(Selector, _Args, _Receiver) ->
     %% Unknown method
-    Error1 = beamtalk_error:new(does_not_understand, 'Beamtalk', Selector),
-    Error2 = beamtalk_error:with_hint(
-        Error1, <<"Check spelling or use 'Beamtalk respondsTo:' to verify method exists">>
-    ),
-    beamtalk_error:raise(Error2).
+    beamtalk_error:raise(beamtalk_error:does_not_understand('Beamtalk', Selector)).
 
 -doc """
 Format an Erlang module atom as a Beamtalk dotted path.

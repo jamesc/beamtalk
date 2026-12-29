@@ -312,12 +312,12 @@ ensure_structured_error_2_fallback_different_classes_test() ->
 ensure_structured_error_class_not_found_test() ->
     Result = beamtalk_repl_errors:ensure_structured_error({class_not_found, 'Foo'}),
     ?assertMatch(#beamtalk_error{kind = class_not_found}, Result),
-    ?assertEqual({beamtalk_string, <<"Unknown class: Foo">>}, Result#beamtalk_error.message),
+    ?assertEqual({beamtalk_string, <<"No class is called Foo.">>}, Result#beamtalk_error.message),
     ?assertEqual(
         {beamtalk_string, <<"Use Workspace classes to see loaded classes.">>},
         Result#beamtalk_error.hint
     ),
-    ?assertEqual(#{class => <<"Foo">>}, Result#beamtalk_error.details).
+    ?assertMatch(#{class := <<"Foo">>}, Result#beamtalk_error.details).
 
 %% BT-5408: a release has no REPL, workspace or `--connect` to point at.
 class_not_found_release_hint_names_no_repl_test() ->
@@ -333,13 +333,15 @@ class_not_found_contexts_test() ->
         begin
             E = beamtalk_repl_errors:class_not_found(<<"Bar">>, Ctx),
             ?assertEqual(class_not_found, E#beamtalk_error.kind),
-            ?assertEqual({beamtalk_string, <<"Unknown class: Bar">>}, E#beamtalk_error.message),
+            ?assertEqual(
+                {beamtalk_string, <<"No class is called Bar.">>}, E#beamtalk_error.message
+            ),
             ?assertMatch({beamtalk_string, _}, E#beamtalk_error.hint)
         end
      || Ctx <- [repl, tracing, connect, release]
     ],
     ?assertMatch(
-        #beamtalk_error{message = {beamtalk_string, <<"Unknown class: Baz">>}},
+        #beamtalk_error{message = {beamtalk_string, <<"No class is called Baz.">>}},
         beamtalk_repl_errors:class_not_found('Baz', repl)
     ).
 
@@ -352,7 +354,7 @@ ensure_structured_error_method_not_found_atom_selector_test() ->
     ),
     ?assertMatch(#beamtalk_error{kind = does_not_understand}, Result),
     ?assertEqual(
-        {beamtalk_string, <<"Counter does not understand 'increment'">>},
+        {beamtalk_string, <<"Counter has no increment.">>},
         Result#beamtalk_error.message
     ),
     ?assertEqual(increment, Result#beamtalk_error.selector).
@@ -365,7 +367,7 @@ ensure_structured_error_method_not_found_binary_selector_test() ->
     ),
     ?assertMatch(#beamtalk_error{kind = does_not_understand}, Result),
     ?assertEqual(
-        {beamtalk_string, <<"Counter does not understand 'increment'">>},
+        {beamtalk_string, <<"Counter has no increment.">>},
         Result#beamtalk_error.message
     ).
 

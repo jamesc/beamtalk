@@ -209,7 +209,7 @@ fn request_job_errors_decode() {
 fn get_traces_error_names_the_missing_class() {
     let err = reply("get-traces/error");
     assert!(err.is_error());
-    assert_eq!(err.error_message(), Some("Class not found: Missing"));
+    assert_eq!(err.error_message(), Some("No class is called Missing."));
 }
 
 /// BT-5802: an error reply names its kind, so a client answers an absent

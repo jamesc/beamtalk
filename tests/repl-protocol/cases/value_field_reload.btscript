@@ -345,7 +345,7 @@ old hasField: #x
 // => true
 
 old x
-// => ERROR: VfrPoint does not understand 'x'
+// => ERROR: VfrPoint has no x
 
 child total
 // => 18

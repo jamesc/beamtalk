@@ -388,7 +388,7 @@
     "get-traces/error": {
       "op": "get-traces",
       "response": {
-        "error": "Class not found: Missing",
+        "error": "No class is called Missing.",
         "error_kind": "class_not_found",
         "id": "msg-1",
         "session": "sess-1",

@@ -1004,11 +1004,7 @@ class_chain_send(ClassName, Selector, Args) ->
                         ClassName, 'doesNotUnderstand:args:', [Selector, Args], default
                     );
                 none ->
-                    Error = class_send_error(ClassName, Selector),
-                    %% `class` alone reads like an instance of it was the receiver.
-                    beamtalk_error:raise(
-                        beamtalk_error:with_details(Error, #{side => class})
-                    )
+                    beamtalk_error:raise(class_send_error(ClassName, Selector))
             end
     end.
 
@@ -1021,14 +1017,12 @@ class_send_error(ClassName, Selector) ->
     ]),
     case IsSpawn andalso beamtalk_supervisor:spawn_kind(ClassName) =:= none of
         true ->
-            beamtalk_class_instantiation:not_spawnable_error(ClassName, Selector);
+            beamtalk_error:with_details(
+                beamtalk_class_instantiation:not_spawnable_error(ClassName, Selector),
+                #{side => class}
+            );
         false ->
-            beamtalk_error:new(
-                does_not_understand,
-                ClassName,
-                Selector,
-                <<"Class does not understand this message">>
-            )
+            beamtalk_error:class_does_not_understand(ClassName, Selector)
     end.
 
 -doc """
@@ -1101,13 +1095,7 @@ no_class_error(Name, Selector) ->
                 #{renamed_to => NewName}
             );
         _ ->
-            beamtalk_error:with_hint(
-                Error,
-                no_class_hint(
-                    Name,
-                    <<"No class has this name: it was removed, or it is not loaded on this node">>
-                )
-            )
+            beamtalk_error:with_hint(Error, no_class_hint(Name, undefined))
     end.
 
 -doc """
@@ -1146,10 +1134,12 @@ define the class, or, when its module was refused at load, why.
 -spec raise_undefined_class(atom()) -> no_return().
 raise_undefined_class(Name) ->
     Define = beamtalk_error:format_text("Define ~ts with: Object subclass: ~ts", [Name, Name]),
+    Error = beamtalk_error:new(class_not_found, Name),
     beamtalk_error:raise(
-        beamtalk_error:with_hint(
-            beamtalk_error:new(class_not_found, Name), no_class_hint(Name, Define)
-        )
+        case no_class_hint(Name, undefined) of
+            undefined -> beamtalk_error:with_near(Error, {class, Name}, Define);
+            Hint -> beamtalk_error:with_hint(Error, Hint)
+        end
     ).
 
 -doc """
@@ -1163,16 +1153,7 @@ require_class_of_package(Package, Name, Selector) ->
         true ->
             ok;
         false ->
-            NotFound = beamtalk_error:format_text("Class '~ts@~ts' not found", [Package, Name]),
-            Message =
-                case Selector of
-                    undefined ->
-                        NotFound;
-                    _ ->
-                        beamtalk_error:format_text(
-                            "~ts (while resolving '~ts')", [NotFound, Selector]
-                        )
-                end,
+            Message = beamtalk_error:format_text("No class is called ~ts@~ts.", [Package, Name]),
             Hint = beamtalk_error:format_text(
                 "The loaded class ~ts is not from package '~ts'", [Name, Package]
             ),
@@ -1208,10 +1189,10 @@ is_class_of_package(Name, Package) ->
     end.
 
 -doc """
-The hint for a class name that no class has: `Otherwise`, unless its module was refused at load
-or a release removed the class.
+The hint for a class name that no class has, when its module was refused at load or a release
+removed the class; else `Otherwise`.
 """.
--spec no_class_hint(atom(), binary()) -> term().
+-spec no_class_hint(atom(), undefined) -> term().
 no_class_hint(Name, Otherwise) ->
     case beamtalk_class_registry:pending_load_error(Name) of
         {ok, #beamtalk_error{kind = abi_mismatch, message = Message, hint = Hint}} ->
@@ -1344,15 +1325,16 @@ metaclass_chain_send(ClassName, Selector, Args) ->
         {reply, Result, _NewState} ->
             Result;
         {error, #beamtalk_error{kind = does_not_understand}} ->
-            Error = beamtalk_error:new(
-                does_not_understand,
-                ClassName,
-                Selector,
-                beamtalk_error:removed_method_hint(
-                    'Metaclass', Selector, <<"Metaclass does not understand this message">>
-                )
-            ),
-            beamtalk_error:raise(Error);
+            Error = beamtalk_error:class_does_not_understand(ClassName, Selector),
+            beamtalk_error:raise(
+                case beamtalk_error:removed_method_hint('Metaclass', Selector, undefined) of
+                    undefined ->
+                        Query = {selector, 'Metaclass', instance, Selector},
+                        beamtalk_error:with_near(Error, Query, undefined);
+                    Hint ->
+                        beamtalk_error:with_hint(Error, Hint)
+                end
+            );
         {error, #beamtalk_error{kind = class_not_found}} ->
             %% 'Metaclass' process not registered — graceful fallback.
             Error = beamtalk_error:new(does_not_understand, 'Metaclass', Selector),

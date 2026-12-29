@@ -230,7 +230,7 @@ pub(crate) enum ParseErrorKind {
 
 Use `thiserror` for error definitions, `miette` for user-facing diagnostics with source spans.
 
-**Diagnostic message wording:** interpolated names (classes, selectors, variables) are wrapped in backticks: ``format!("Unresolved class `{name}`")``, not single quotes. Backticks are the majority style in the semantic-analysis messages; new messages use them, and an older single-quoted message is converted when you touch it (tests and the language service match on message text, so convert a message together with its assertions). A message that several checks emit is built by one helper (for example `unresolved_class_diagnostic`) rather than retyped at each site.
+**Diagnostic message wording:** interpolated names (classes, selectors, variables) are wrapped in backticks: ``format!("Unknown package `{name}`")``, not single quotes. The exception is the plain messages of BT-7377 (`No class is called Acount. Did you mean Account?`, `Account has no depositt:.`): they carry bare names, the running system says them in the same words, and both sides take the text from one place (`near_names.rs`, `beamtalk_near_names.erl`, held together by `near_names_conformance.json`). Backticks are the majority style in the semantic-analysis messages; new messages use them, and an older single-quoted message is converted when you touch it (tests and the language service match on message text, so convert a message together with its assertions). A message that several checks emit is built by one helper (for example `unresolved_class_diagnostic`) rather than retyped at each site.
 
 ## Type Safety
 

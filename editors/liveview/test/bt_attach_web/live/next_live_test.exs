@@ -375,7 +375,7 @@ defmodule BtAttachWeb.NextLiveTest do
         {:ok, %{errors: [], unchangedCount: 0}, "",
          [
            %{message: "Unresolved class `Nowhere` in src/a.bt at line 10", hint: "Not defined."},
-           %{message: "Integer does not understand 'foo' in src/a.bt at line 9", hint: nil}
+           %{message: "Integer has no foo. In src/a.bt at line 9", hint: nil}
          ]}
       )
 
@@ -384,8 +384,8 @@ defmodule BtAttachWeb.NextLiveTest do
       render_async(view)
 
       assert view |> element(".entry .amber") |> render() =~
-               "Warning: Unresolved class `Nowhere` in src/a.bt at line 10\nHint: Not defined.\n" <>
-                 "Warning: Integer does not understand"
+               "Warning: No class is called Nowhere. In src/a.bt at line 10\nHint: Not defined.\n" <>
+                 "Warning: Integer has no"
     end
 
     for {what, reply} <- [
@@ -1109,13 +1109,13 @@ defmodule BtAttachWeb.NextLiveTest do
     end
 
     test "a new class shows the compiler's warnings on lines of their own", %{conn: conn} do
-      Stub.put_save_warnings(["Unresolved class `Nowhere`", "Unused variable x"])
+      Stub.put_save_warnings(["No class is called Nowhere.", "Unused variable x"])
       view = open(conn, "/next")
       view |> element(".list button", "New class") |> render_click()
       view |> form("#structure-form", name: "EventStore", superclass: "Object") |> render_submit()
 
       assert view |> element(".amber.lines[role=status]") |> render() =~
-               "when you save.\nWarning: Unresolved class `Nowhere`\nWarning: Unused variable x"
+               "when you save.\nWarning: No class is called Nowhere.\nWarning: Unused variable x"
     end
 
     test "what is not a class name never reaches the workspace", %{conn: conn} do
@@ -3440,7 +3440,7 @@ defmodule BtAttachWeb.NextLiveTest do
         }
       ])
 
-      at = " in /home/me/shop/test/unit/counter.bt at line "
+      at = " In /home/me/shop/test/unit/counter.bt at line "
 
       Stub.set_load_tests(
         {:ok,
@@ -3449,7 +3449,7 @@ defmodule BtAttachWeb.NextLiveTest do
            "errors" => [],
            "warnings" => [
              "Method 'increment' in Counter declares Integer#{at}8\nHint: Declared -> Integer",
-             "Integer does not understand 'fooBar'#{at}12",
+             "Integer has no fooBar.#{at}12",
              "Class Counter was replaced"
            ]
          }}
@@ -3466,7 +3466,7 @@ defmodule BtAttachWeb.NextLiveTest do
       method = "a[href='/next/code/Counter/instance/increment']"
       assert has_element?(view, ".warned #{method}", "Counter » increment")
       assert has_element?(view, ".warned", "Declared -> Integer")
-      assert has_element?(view, ".warned", ~r/^\s*Counter\s+Integer does not understand/)
+      assert has_element?(view, ".warned", ~r/^\s*Counter\s+Integer has no/)
       assert has_element?(view, ".warned", "test/unit/counter.bt:12")
       assert has_element?(view, ".warned", "Class Counter was replaced")
       refute page_text(view) =~ "/home/me"

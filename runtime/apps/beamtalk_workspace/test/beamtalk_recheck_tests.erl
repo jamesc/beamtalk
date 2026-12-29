@@ -117,7 +117,7 @@ not_verified_owners_empty_when_nothing_dropped_or_unverified_test() ->
 relevant_diagnostic_removal_matches_quoted_selector_test() ->
     Diag = #{
         category => <<"Dnu">>,
-        message => <<"'ReCheckCounter' does not understand 'reset'">>,
+        message => <<"'ReCheckCounter' has no reset.">>,
         subject => #{kind => unknown_selector, selector => <<"reset">>},
         severity => <<"hint">>,
         start => 0,
@@ -128,7 +128,7 @@ relevant_diagnostic_removal_matches_quoted_selector_test() ->
 relevant_diagnostic_removal_ignores_other_selector_test() ->
     Diag = #{
         category => <<"Dnu">>,
-        message => <<"'ReCheckCounter' does not understand 'unrelatedSelector'">>,
+        message => <<"'ReCheckCounter' has no unrelatedSelector.">>,
         subject => #{kind => unknown_selector, selector => <<"unrelatedSelector">>},
         severity => <<"hint">>,
         start => 0,
@@ -161,7 +161,7 @@ relevant_diagnostic_signature_change_keeps_type_category_test() ->
 relevant_diagnostic_signature_change_keeps_dnu_category_test() ->
     Diag = #{
         category => <<"Dnu">>,
-        message => <<"String does not understand '+'">>,
+        message => <<"String has no +.">>,
         subject => #{kind => unknown_selector, selector => <<"+">>},
         severity => <<"hint">>,
         start => 0,
@@ -190,7 +190,7 @@ relevant_diagnostic_signature_change_ignores_unused_category_test() ->
 relevant_diagnostic_never_keeps_error_severity_test() ->
     Diag = #{
         category => <<"Dnu">>,
-        message => <<"'ReCheckCounter' does not understand 'reset'">>,
+        message => <<"'ReCheckCounter' has no reset.">>,
         subject => #{kind => unknown_selector, selector => <<"reset">>},
         severity => <<"error">>,
         start => 0,
@@ -492,9 +492,9 @@ reworded_message_does_not_change_removal_verdict_test() ->
             Diag(Message), <<"ReCheckCounter">>, <<"reset">>, removal
         )
     end,
-    ?assert(Verdict(<<"'ReCheckCounter' does not understand 'reset'">>)),
+    ?assert(Verdict(<<"'ReCheckCounter' has no reset.">>)),
     ?assertEqual(
-        Verdict(<<"'ReCheckCounter' does not understand 'reset'">>),
+        Verdict(<<"'ReCheckCounter' has no reset.">>),
         Verdict(<<"message reworded: nothing quoted here">>)
     ).
 
@@ -542,7 +542,7 @@ reworded_message_does_not_change_leaf_change_verdict_test() ->
 message_text_alone_is_not_attributed_test() ->
     Dnu = #{
         category => <<"Dnu">>,
-        message => <<"'ReCheckCounter' does not understand 'reset'">>,
+        message => <<"'ReCheckCounter' has no reset.">>,
         severity => <<"hint">>,
         start => 0,
         'end' => 1
@@ -1219,7 +1219,7 @@ relevant_diagnostic_shape_ignores_unrelated_state_key_test() ->
 relevant_diagnostic_shape_matches_removed_accessor_dnu_test() ->
     Diag = #{
         category => <<"Dnu">>,
-        message => <<"'ReCheckCounter' does not understand 'name'">>,
+        message => <<"'ReCheckCounter' has no name.">>,
         subject => #{kind => unknown_selector, selector => <<"name">>},
         severity => <<"hint">>,
         start => 0,
@@ -1239,7 +1239,7 @@ relevant_diagnostic_shape_matches_removed_accessor_dnu_test() ->
 relevant_diagnostic_shape_retyped_fallback_matches_unrelated_dnu_test() ->
     Diag = #{
         category => <<"Dnu">>,
-        message => <<"String does not understand '+'">>,
+        message => <<"String has no +.">>,
         subject => #{kind => unknown_selector, selector => <<"+">>},
         severity => <<"hint">>,
         start => 0,
@@ -1263,7 +1263,7 @@ relevant_diagnostic_shape_retyped_fallback_matches_unrelated_dnu_test() ->
 relevant_diagnostic_shape_retyped_fallback_notes_ambiguity_when_multiple_test() ->
     Diag = #{
         category => <<"Dnu">>,
-        message => <<"String does not understand '+'">>,
+        message => <<"String has no +.">>,
         subject => #{kind => unknown_selector, selector => <<"+">>},
         severity => <<"hint">>,
         start => 0,
@@ -1332,7 +1332,7 @@ field_change_note_kind_changed_names_the_field_and_both_kinds_test() ->
 relevant_diagnostic_shape_no_retyped_fallback_when_only_added_test() ->
     Diag = #{
         category => <<"Dnu">>,
-        message => <<"String does not understand '+'">>,
+        message => <<"String has no +.">>,
         subject => #{kind => unknown_selector, selector => <<"+">>},
         severity => <<"hint">>,
         start => 0,
@@ -1348,7 +1348,7 @@ relevant_diagnostic_shape_no_retyped_fallback_when_only_added_test() ->
 relevant_diagnostic_shape_never_keeps_error_severity_test() ->
     Diag = #{
         category => <<"Dnu">>,
-        message => <<"'ReCheckCounter' does not understand 'name'">>,
+        message => <<"'ReCheckCounter' has no name.">>,
         subject => #{kind => unknown_selector, selector => <<"name">>},
         severity => <<"error">>,
         start => 0,

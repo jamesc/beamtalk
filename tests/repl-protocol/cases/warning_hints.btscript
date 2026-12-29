@@ -15,4 +15,4 @@ Object subclass: Bt4449Probe
 // => "Bt4449Probe"
 
 Bt4449Probe >> probe => "abc" sizee
-// => WARNING: does not understand 'sizee' HINT: Did you mean 'size'?
+// => WARNING: String has no sizee. Did you mean size?

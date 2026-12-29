@@ -679,7 +679,7 @@ Error: Cannot remove stdlib class 'Integer'
 Hint: Stdlib classes are protected and cannot be removed.
 
 > :unload MyClass
-Error: Unknown class: MyClass
+Error: No class is called MyClass.
 Hint: Use Workspace classes to see loaded classes.
 ```
 
@@ -1228,7 +1228,7 @@ TestResult(0 tests, 0 passed (0.0s))
 nil
 
 > MyTool
-⚠ Unresolved class `MyTool`
+⚠ No class is called MyTool.
   Hint: This class is not defined in the current compilation unit or standard library. Suppress with @expect unresolved_class if it exists at runtime.
 Actor(Counter, 0.500.0)
 

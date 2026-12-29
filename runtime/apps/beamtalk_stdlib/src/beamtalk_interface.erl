@@ -1105,14 +1105,13 @@ group_by_class(Methods) ->
 -doc "Build a structured error for a class not found.".
 -spec make_class_not_found_error(atom() | binary()) -> #beamtalk_error{}.
 make_class_not_found_error(ClassName) ->
-    NameBin = to_binary(ClassName),
     Err0 = beamtalk_error:new(class_not_found, 'Beamtalk'),
     Err1 = beamtalk_error:with_message(
-        Err0,
-        iolist_to_binary([<<"Class '">>, NameBin, <<"' not found.">>])
+        Err0, beamtalk_error:generate_message(class_not_found, ClassName, undefined)
     ),
-    beamtalk_error:with_hint(
+    beamtalk_error:with_near(
         Err1,
+        {class, ClassName},
         <<"Use Beamtalk allClasses for available classes.">>
     ).
 
@@ -1120,9 +1119,8 @@ make_class_not_found_error(ClassName) ->
 -spec make_method_not_found_error(atom(), atom() | binary()) -> #beamtalk_error{}.
 make_method_not_found_error(ClassName, Selector) ->
     NameBin = atom_to_binary(ClassName, utf8),
-    %% Don't hand-roll (and unquote) the DNU message — with_selector/2
-    %% already regenerates it via the canonical beamtalk_error:generate_message/3,
-    %% which quotes the selector (e.g. "Counter does not understand 'increment'").
+    %% Don't hand-roll the DNU message — with_selector/2 already regenerates it via
+    %% the canonical beamtalk_error:generate_message/3.
     Err0 = beamtalk_error:new(does_not_understand, ClassName),
     Err1 =
         case is_atom(Selector) of
@@ -1133,7 +1131,8 @@ make_method_not_found_error(ClassName, Selector) ->
                     Err0, beamtalk_error:generate_message(does_not_understand, ClassName, Selector)
                 )
         end,
-    beamtalk_error:with_hint(
+    beamtalk_error:with_near(
         Err1,
+        {selector, ClassName, instance, Selector},
         iolist_to_binary([<<"Use Beamtalk help: ">>, NameBin, <<" to see available methods.">>])
     ).

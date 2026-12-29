@@ -66,16 +66,16 @@ unwrap_outcome_test_() ->
 fallthrough_dnu_test_() ->
     ClassSelf = {?BT_CLASS_OBJECT_TAG, 'BT5430Class'},
     [
-        {"a class-self send with no pid raises a hinted does_not_understand", fun() ->
+        {"a class-self send with no pid raises does_not_understand of the class side", fun() ->
             NoPid = {?BT_CLASS_OBJECT_TAG, 'BT5430Class'},
             ?assertBtErrorWith(
                 does_not_understand,
                 'BT5430Class',
                 bt5430Missing,
                 fun(Error) ->
-                    ?assertNotEqual(
-                        nomatch,
-                        binary:match(hint_text(Error), <<"no class method 'bt5430Missing'">>)
+                    ?assertEqual(
+                        <<"BT5430Class class has no bt5430Missing.">>,
+                        beamtalk_error:format(Error)
                     )
                 end,
                 beamtalk_class_dispatch_self:class_self_protocol_fallthrough(

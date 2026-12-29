@@ -25,7 +25,7 @@ a_lookup_that_found_nothing_is_logged_test() ->
 a_lookup_that_found_nothing_is_logged() ->
     ?assert(beamtalk_unknown_cast:handled('lok:', unknown('lok:'), state())),
     {Text, Meta} = logged(),
-    ?assertEqual("Worker does not understand 'lok:', sent with !. It had no effect", Text),
+    ?assertEqual("Worker has no lok:, sent with !. It had no effect", Text),
     ?assertMatch(
         #{class := 'Worker', selector := 'lok:', source := cast, domain := [beamtalk, runtime]},
         Meta
@@ -58,7 +58,7 @@ one_that_a_timer_sent_says_so() ->
     {noreply, _} = beamtalk_actor_waits:arrived(Ref, (state())#{?BT_CLASS_MOD_KEY => ?MODULE}),
     {Text, #{source := later}} = logged(),
     ?assertEqual(
-        "Worker does not understand 'lok', which a timer sent (after:). It had no effect", Text
+        "Worker has no lok, which a timer sent (after:). It had no effect", Text
     ).
 
 one_about_the_end_of_an_actor_says_so_test() ->
@@ -77,7 +77,7 @@ one_about_the_end_of_an_actor_says_so() ->
     {noreply, _} = beamtalk_actor_waits:ended(Ref, noproc, State),
     {Text, #{source := {ended, 'Job'}}} = logged(),
     ?assertEqual(
-        "Worker does not understand 'lok:reason:', "
+        "Worker has no lok:reason:, "
         "sent because a watched Job ended (watch:then:). It had no effect",
         Text
     ),

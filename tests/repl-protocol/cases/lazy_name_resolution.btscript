@@ -120,13 +120,13 @@ Workspace unbind: #loopBase
 
 // Sending to a class facade must NOT warn that it is an unresolved class.
 Workspace classes
-// => NO-WARNING: Unresolved class
+// => NO-WARNING: No class is called
 
 Transcript show: "ok"
-// => NO-WARNING: Unresolved class
+// => NO-WARNING: No class is called
 
 Beamtalk version
-// => NO-WARNING: Unresolved class
+// => NO-WARNING: No class is called
 
 // ===========================================================================
 // SESSION ORIGIN METADATA (kind / info / printString)

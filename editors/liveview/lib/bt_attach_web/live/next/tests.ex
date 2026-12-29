@@ -222,7 +222,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
 
   # The workspace gives a warning as text: what is wrong, " in <file> at line <n>"
   # when it is about a place, and a hint on a line of its own.
-  @place ~r/\A(?<text>.*) in (?<file>\S.*\.(?:bt|erl)) at line (?<line>\d+)\z/s
+  @place ~r/\A(?<text>.*) [iI]n (?<file>\S.*\.(?:bt|erl)) at line (?<line>\d+)\z/s
 
   defp warnings(%{assigns: %{rows: rows}} = socket, texts) when is_list(texts) do
     found = for text <- texts, is_binary(text), do: warning(rows, text)

@@ -453,7 +453,7 @@ Actor subclass: FlushRedefined
 // => "FlushRedefined"
 
 FlushRedefined spawn answer
-// => ERROR: does not understand 'answer'
+// => ERROR: has no answer
 
 Workspace changes revert: ((Workspace changes activeEntries) detect: [:e | e isClassDef])
 // => FlushRedefined

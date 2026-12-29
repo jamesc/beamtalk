@@ -389,13 +389,7 @@ format_error_message_read_error_test() ->
 
 format_error_message_class_not_found_test() ->
     Result = beamtalk_repl_json:format_error_message({class_not_found, 'Foo'}),
-    ?assertMatch(<<"Unknown class: ", _/binary>>, Result).
-
-format_error_message_method_not_found_test() ->
-    Result = beamtalk_repl_json:format_error_message(
-        {method_not_found, 'Counter', <<"increment">>}
-    ),
-    ?assert(binary:match(Result, <<"does not understand">>) =/= nomatch).
+    ?assertMatch(<<"No class is called ", _/binary>>, Result).
 
 %%% format_error_message additional tests
 
@@ -432,8 +426,7 @@ format_error_beamtalk_error_with_selector_test() ->
     ErrorWithSelector = beamtalk_error:with_selector(Error, super),
     Message = beamtalk_repl_json:format_error_message(ErrorWithSelector),
     ?assert(binary:match(Message, <<"Counter">>) =/= nomatch),
-    ?assert(binary:match(Message, <<"does not understand">>) =/= nomatch),
-    ?assert(binary:match(Message, <<"'super'">>) =/= nomatch).
+    ?assert(binary:match(Message, <<" has no super.">>) =/= nomatch).
 
 format_error_beamtalk_error_with_hint_test() ->
     Error0 = beamtalk_error:new(does_not_understand, 'Integer'),
@@ -620,15 +613,16 @@ format_error_message_compile_error_hint_propagation_test() ->
     ?assertNotEqual(nomatch, binary:match(Msg, <<"Unused variable `x`">>)),
     ?assertNotEqual(nomatch, binary:match(Msg, <<"Hint: Prefix with _ to ignore">>)).
 
-%% DNU rendered by beamtalk_error:generate_message/3 only — the selector is
-%% quoted, matching the canonical wording (previously this hand-rolled copy
-%% left it unquoted).
-format_error_message_method_not_found_quoted_selector_test() ->
+%% DNU rendered by beamtalk_error:generate_message/3 only.
+format_error_message_method_not_found_test() ->
     Msg = beamtalk_repl_json:format_error_message(
-        {method_not_found, 'Counter', <<"increment">>}
+        {method_not_found, 'Bt7377NoClass', <<"increment">>}
     ),
     ?assertEqual(
-        <<"Counter does not understand 'increment'\nHint: Use :help Counter to see available methods.">>,
+        <<
+            "Bt7377NoClass has no increment.\n"
+            "Hint: Use :help Bt7377NoClass to see available methods."
+        >>,
         Msg
     ).
 
@@ -650,7 +644,7 @@ format_error_message_eval_error_beamtalk_error_test() ->
         beamtalk_error:new(does_not_understand, 'Integer'), nonExistentMethod
     ),
     Msg = beamtalk_repl_json:format_error_message({eval_error, error, Error}),
-    ?assertEqual(<<"Integer does not understand 'nonExistentMethod'">>, Msg).
+    ?assertEqual(<<"Integer has no nonExistentMethod.">>, Msg).
 
 format_error_message_eval_error_beamtalk_error_with_hint_test() ->
     Error0 = beamtalk_error:new(instantiation_error, 'Actor'),
@@ -709,19 +703,19 @@ format_error_message_invalid_pid_test() ->
 
 format_error_message_class_not_found_binary_test() ->
     Msg = beamtalk_repl_json:format_error_message({class_not_found, <<"Foo">>}),
-    ?assert(binary:match(Msg, <<"Unknown class">>) =/= nomatch).
+    ?assert(binary:match(Msg, <<"No class is called">>) =/= nomatch).
 
 format_error_message_class_not_found_with_hint_test() ->
     %% Ensure the atom exists first
     _ = 'NonExistentClass',
     Msg = beamtalk_repl_json:format_error_message({class_not_found, 'NonExistentClass'}),
-    ?assert(binary:match(Msg, <<"Unknown class">>) =/= nomatch),
+    ?assert(binary:match(Msg, <<"No class is called">>) =/= nomatch),
     ?assert(binary:match(Msg, <<"Workspace classes">>) =/= nomatch).
 
 format_error_message_method_not_found_v2_test() ->
     Msg = beamtalk_repl_json:format_error_message({method_not_found, 'Integer', <<"+:">>}),
     ?assert(binary:match(Msg, <<"Integer">>) =/= nomatch),
-    ?assert(binary:match(Msg, <<"does not understand">>) =/= nomatch).
+    ?assert(binary:match(Msg, <<" has no ">>) =/= nomatch).
 
 format_error_message_wrapped_exception_test() ->
     Error = beamtalk_error:new(does_not_understand, 'Counter'),

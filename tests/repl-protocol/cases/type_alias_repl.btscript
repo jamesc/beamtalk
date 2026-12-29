@@ -40,7 +40,7 @@
 // not typed a single `type` declaration yet — for both `:help` and a
 // `::`-typed local, exactly the way a compiled-in stdlib *class* already
 // resolves out of the box. Before this issue, `:help SupervisionStrategy`
-// failed with `Class 'SupervisionStrategy' not found` (the session's
+// failed with `No class is called SupervisionStrategy.` (the session's
 // alias table only ever tracked session-declared aliases). The `__`
 // wildcards skip the blank-line-delimited doc-comment block (present here,
 // unlike `Direction` below) without pinning its exact line-wrapping; the

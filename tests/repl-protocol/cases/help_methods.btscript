@@ -59,7 +59,7 @@ methodHelp isEmpty
 
 // help: with unknown class name raises class_not_found error
 Beamtalk help: #NoSuchClass
-// => ERROR: Class 'NoSuchClass' not found.
+// => ERROR: No class is called NoSuchClass.
 
 // ===========================================================================
 // HELP:SELECTOR: — ERROR: METHOD NOT FOUND
@@ -69,4 +69,4 @@ Beamtalk help: #NoSuchClass
 // BT-3084: the DNU message is now rendered only by beamtalk_error:generate_message/3
 // (canonical, quoted selector) instead of a hand-rolled unquoted copy.
 Beamtalk help: Integer selector: #noSuchMethod
-// => ERROR: does not understand 'noSuchMethod'
+// => ERROR: has no noSuchMethod

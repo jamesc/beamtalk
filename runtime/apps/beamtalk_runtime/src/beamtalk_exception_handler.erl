@@ -1193,7 +1193,7 @@ dispatch('reason', [], _) ->
 dispatch('details', [], #{error := #beamtalk_error{details = Details}}) ->
     %% BT-4174: a nested raw record answers as an Exception object.
     %% BT-4159: `signal_reason` is surfaced by `reason`, not `details`; so is
-    %% the original error of a failed start.
+    %% the original error of a failed start. The other keys are marks for the runtime.
     maps:map(
         fun(_Key, Value) -> wrap_detail(Value) end,
         maps:without(
@@ -1202,7 +1202,8 @@ dispatch('details', [], #{error := #beamtalk_error{details = Details}}) ->
                 signalled_class,
                 ?BT_START_CAUSE_KEY,
                 ?BT_CONFIG_REJECTION_KEY,
-                ?BT_UNANSWERED_KEY
+                ?BT_UNANSWERED_KEY,
+                ?BT_NEAR_KEY
             ],
             Details
         )

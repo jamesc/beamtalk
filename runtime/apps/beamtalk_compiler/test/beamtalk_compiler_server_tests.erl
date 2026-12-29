@@ -444,7 +444,7 @@ api_diagnostics_protocol_registry_suppresses_false_protocol_mismatch() ->
         class_hierarchy => true
     }),
     ?assert(any_message_contains(DiagsBefore, <<"declares return type TimeoutToken">>)),
-    ?assert(any_message_contains(DiagsBefore, <<"does not understand">>)),
+    ?assert(any_message_contains(DiagsBefore, <<" has no ">>)),
 
     beamtalk_compiler_server:register_protocol('TimeoutToken', #{
         name => 'TimeoutToken',
@@ -459,7 +459,7 @@ api_diagnostics_protocol_registry_suppresses_false_protocol_mismatch() ->
         class_hierarchy => true
     }),
     ?assertNot(any_message_contains(DiagsAfter, <<"declares return type TimeoutToken">>)),
-    ?assertNot(any_message_contains(DiagsAfter, <<"does not understand">>)).
+    ?assertNot(any_message_contains(DiagsAfter, <<" has no ">>)).
 
 %% Test-only helper: does any diagnostic's `message` contain `Needle`?
 any_message_contains(Diagnostics, Needle) ->
@@ -516,7 +516,7 @@ api_compile_protocol_registry_suppresses_false_protocol_mismatch() ->
         module_name => <<"bt@pool">>
     }),
     ?assert(any_warning_contains(WarningsBefore, <<"declares return type TimeoutToken">>)),
-    ?assert(any_warning_contains(WarningsBefore, <<"does not understand">>)),
+    ?assert(any_warning_contains(WarningsBefore, <<" has no ">>)),
 
     beamtalk_compiler_server:register_protocol('TimeoutToken', #{
         name => 'TimeoutToken',
@@ -531,7 +531,7 @@ api_compile_protocol_registry_suppresses_false_protocol_mismatch() ->
         module_name => <<"bt@pool">>
     }),
     ?assertNot(any_warning_contains(WarningsAfter, <<"declares return type TimeoutToken">>)),
-    ?assertNot(any_warning_contains(WarningsAfter, <<"does not understand">>)).
+    ?assertNot(any_warning_contains(WarningsAfter, <<" has no ">>)).
 
 %% The `compile_method/3` sibling of the test above — the live-image
 %% write surface (IDE save / `compile:source:` / REPL `>>`) hits the same
@@ -568,7 +568,7 @@ api_compile_method_protocol_registry_suppresses_false_protocol_mismatch() ->
         ClassSource, MethodSource, #{module_name => <<"bt@pool">>, is_class_method => false}
     ),
     ?assert(any_warning_contains(WarningsBefore, <<"declares return type TimeoutToken">>)),
-    ?assert(any_warning_contains(WarningsBefore, <<"does not understand">>)),
+    ?assert(any_warning_contains(WarningsBefore, <<" has no ">>)),
 
     beamtalk_compiler_server:register_protocol('TimeoutToken', #{
         name => 'TimeoutToken',
@@ -583,7 +583,7 @@ api_compile_method_protocol_registry_suppresses_false_protocol_mismatch() ->
         ClassSource, MethodSource, #{module_name => <<"bt@pool">>, is_class_method => false}
     ),
     ?assertNot(any_warning_contains(WarningsAfter, <<"declares return type TimeoutToken">>)),
-    ?assertNot(any_warning_contains(WarningsAfter, <<"does not understand">>)).
+    ?assertNot(any_warning_contains(WarningsAfter, <<" has no ">>)).
 
 %%% ---------------------------------------------------------------
 %%% ADR 0108 hot-reload re-check trigger: ambient alias cache
@@ -1042,8 +1042,24 @@ api_compile_expression_warning_hint() ->
     {ok, _Core, Warnings, _} =
         beamtalk_compiler_server:compile_expression(<<"\"abc\" sizee">>, <<"m">>, []),
     ?assertMatch(
-        [#{message := _, hint := <<"Did you mean 'size'?">>}],
-        [W || #{message := M} = W <- Warnings, binary:match(M, <<"sizee">>) =/= nomatch]
+        [
+            #{
+                message := <<"String has no sizee. Did you mean size?">>,
+                subject := #{kind := unknown_selector, selector := <<"sizee">>}
+            }
+        ],
+        Warnings
+    ),
+    {ok, _, Hinted, _} =
+        beamtalk_compiler_server:compile_expression(<<"NoSuchBt4449 new">>, <<"m">>, []),
+    ?assertMatch(
+        [
+            #{
+                message := <<"No class is called NoSuchBt4449.">>,
+                hint := <<"If it exists", _/binary>>
+            }
+        ],
+        Hinted
     ),
     ?assert(lists:all(fun(W) -> is_map(W) andalso is_binary(maps:get(message, W)) end, Warnings)).
 

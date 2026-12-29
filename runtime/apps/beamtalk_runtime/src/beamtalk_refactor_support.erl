@@ -109,10 +109,7 @@ raise_class_not_found(ClassName) ->
 
 -spec class_not_found_error(atom()) -> #beamtalk_error{}.
 class_not_found_error(ClassName) ->
-    beamtalk_error:with_message(
-        beamtalk_class_dispatch:no_class_error(ClassName, undefined),
-        iolist_to_binary([<<"Class not found: '">>, atom_to_binary(ClassName, utf8), <<"'">>])
-    ).
+    beamtalk_class_dispatch:no_class_error(ClassName, undefined).
 
 %% The name and the module of the class a class object given as an argument names, from its row.
 %% `class_not_found` when no class has the name, also after a rename: the argument is what the

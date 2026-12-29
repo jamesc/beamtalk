@@ -219,9 +219,7 @@ dispatch(subclassResponsibility, [], Self, State) ->
 
 dispatch(Selector, _Args, Self, State) ->
     ClassName = class_name(Self, State, 'Object'),
-    Error = beamtalk_error:new(
-        does_not_understand, ClassName, Selector, <<"Method not found in Object">>
-    ),
+    Error = beamtalk_error:does_not_understand(ClassName, Selector),
     {error, Error, State}.
 
 -doc "Check if Object responds to a given selector.".

@@ -295,7 +295,7 @@ format_formatted_diagnostics([]) ->
     <<"Compilation failed">>;
 format_formatted_diagnostics(FormattedList) ->
     Messages = [format_diagnostic_text(D) || D <- FormattedList],
-    iolist_to_binary(lists:join(<<"\n\n">>, Messages)).
+    iolist_to_binary(lists:join(<<"\n">>, Messages)).
 
 -doc "Format a single diagnostic for human-readable display.".
 -spec format_diagnostic_text(term()) -> binary().
@@ -851,7 +851,13 @@ report_file_warnings(Path, Warnings) ->
 -spec file_warning(string(), beamtalk_repl_protocol:warning()) -> binary().
 file_warning(Path, #{message := Message, line := Line} = Warning) ->
     File = maps:get(file, Warning, beamtalk_native_text:from_native(Path)),
-    Place = [<<" in ">>, File, <<" at line ">>, integer_to_binary(Line)],
+    %% The IDE's test panel makes a link of the place.
+    In =
+        case binary:last(Message) of
+            End when End =:= $.; End =:= $? -> <<" In ">>;
+            _ -> <<" in ">>
+        end,
+    Place = [In, File, <<" at line ">>, integer_to_binary(Line)],
     beamtalk_repl_protocol:warning_text(Warning#{message := iolist_to_binary([Message, Place])});
 file_warning(Path, Warning) ->
     %% Not from a place in the source: the code generator's.

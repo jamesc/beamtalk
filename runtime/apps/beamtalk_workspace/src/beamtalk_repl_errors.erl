@@ -158,7 +158,7 @@ session_down(Hint) ->
 -doc """
 The one constructor for a `class_not_found` error, used by every op.
 
-The message is always `Unknown class: Name` and `details` carries the class
+The message is always `No class is called Name.` and `details` carries the class
 name. The hint depends on where the lookup failed (`Context`):
 
 - `repl`: point at `Workspace classes`
@@ -169,13 +169,18 @@ name. The hint depends on where the lookup failed (`Context`):
 """.
 -spec class_not_found(term(), class_not_found_context()) -> #beamtalk_error{}.
 class_not_found(Name, Context) ->
+    NameBin = format_name(Name),
     Err = make(
         class_not_found,
         class_not_found_source(Context),
-        iolist_to_binary([<<"Unknown class: ">>, format_name(Name)]),
+        beamtalk_error:format_text("No class is called ~ts.", [NameBin]),
         class_not_found_hint(Context)
     ),
-    beamtalk_error:with_details(Err, #{class => format_name(Name)}).
+    beamtalk_error:with_near(
+        beamtalk_error:with_details(Err, #{class => NameBin}),
+        {class, NameBin},
+        class_not_found_hint(Context)
+    ).
 
 -doc """
 The refusal of an edit to a class whose source the workspace does not have (a
@@ -319,8 +324,7 @@ ensure_structured_error({class_not_found, ClassName}) ->
     class_not_found(ClassName, repl);
 ensure_structured_error({method_not_found, ClassName, Selector}) ->
     %% canonical DNU message — call beamtalk_error:generate_message/3
-    %% (via with_selector/2 when Selector is an atom) instead of hand-rolling
-    %% the "does not understand" text a third time.
+    %% (via with_selector/2 when Selector is an atom) instead of hand-rolling it.
     Err0 = beamtalk_error:new(does_not_understand, ClassName),
     Err1 =
         case Selector of
@@ -329,14 +333,15 @@ ensure_structured_error({method_not_found, ClassName, Selector}) ->
             _ ->
                 %% Selector arrived as a binary (e.g. no existing atom for it,
                 %% so the caller couldn't safely mint one) — still render via
-                %% generate_message/3 rather than reimplementing the quoting.
+                %% generate_message/3.
                 beamtalk_error:with_message(
                     Err0,
                     beamtalk_error:generate_message(does_not_understand, ClassName, Selector)
                 )
         end,
-    beamtalk_error:with_hint(
+    beamtalk_error:with_near(
         Err1,
+        {selector, ClassName, instance, Selector},
         iolist_to_binary([
             <<"Use :help ">>, format_name(ClassName), <<" to see available methods.">>
         ])

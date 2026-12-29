@@ -236,7 +236,7 @@ Bt3271RenameFlushDemoUser new makeDemo class name
 // The old name no longer resolves to anything — renamed away, and its file
 // no longer exists on disk for a fresh compiler/REPL run to find either.
 Bt3271RenameFlushDemo
-// => ERROR: Class 'Bt3271RenameFlushDemo' not found
+// => ERROR: No class is called Bt3271RenameFlushDemo.
 
 // ===========================================================================
 // CLEANUP

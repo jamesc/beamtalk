@@ -60,7 +60,7 @@ into REPL session state. Workspace readiness is detected via
 -export([resolve_name/2]).
 %% Capitalised class-reference resolution (REPL codegen). Shares the
 %% class-registry tier with resolve_name/2 but keeps the class_not_found
-%% terminal so the "Class 'X' not found" error is preserved.
+%% terminal so the "No class is called X." error is preserved.
 -export([resolve_class_reference/2]).
 %% Called by beamtalk_workspace_bootstrap to create the ETS table under a
 %% long-lived process (prevents table from being deleted when eval workers exit)
@@ -158,8 +158,10 @@ dispatch(Selector, _Args, _Self) ->
     Err0 = beamtalk_error:new(does_not_understand, 'Workspace'),
     Err1 = beamtalk_error:with_selector(Err0, Selector),
     beamtalk_error:raise(
-        beamtalk_error:with_hint(
-            Err1, <<"To list available selectors, use: Workspace methods">>
+        beamtalk_error:with_near(
+            Err1,
+            {selector, 'WorkspaceInterface', instance, Selector},
+            <<"To list available selectors, use: Workspace methods">>
         )
     ).
 
@@ -1031,7 +1033,7 @@ session locals map first (so a session local of the same name takes precedence)
 and, on a miss, calls this. Reuses the same class-registry tier as
 `resolve_name/2` so resolution cannot drift, but raises `class_not_found`
 (not `undefined_variable`) for a genuinely unknown class — preserving the
-existing "Class 'X' not found" REPL error.
+existing "No class is called X." REPL error.
 
 (Note: a capitalised name parses as a `ClassReference`, not an assignment
 target, so it cannot itself be rebound via `:=`; the locals check still runs
@@ -1059,7 +1061,7 @@ raise_class_not_found(Name) ->
         <<" with: Object subclass: ">>,
         atom_to_binary(Name, utf8)
     ]),
-    beamtalk_error:raise(beamtalk_error:with_hint(Err0, Hint)).
+    beamtalk_error:raise(beamtalk_error:with_near(Err0, {class, Name}, Hint)).
 
 %%% ============================================================================
 %%% Internal helpers — ETS management
