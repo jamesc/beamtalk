@@ -43,6 +43,10 @@ defmodule BtAttachWeb.Live.Next.NearTest do
     assert offers("é say: \"é putt: 2, a cnt\" putt: 3", "say:putt:", ["say:put:"]) ==
              [{"say:put:", "é say: \"é putt: 2, a cnt\" put: 3"}]
 
+    # `\\"` does not end a string.
+    assert offers(~S|b say: "x \" Acount \" y" to: Acount|, "Acount", ["Account"]) ==
+             [{"Account", ~S|b say: "x \" Acount \" y" to: Account|}]
+
     assert offers("Acount new: (Acount new)", "Acount", ["Account"]) ==
              [{"Account", "Account new: (Account new)"}]
 

@@ -325,12 +325,13 @@ raise_type_error_4_attaches_details_test() ->
     ?assertEqual(#{type => foo}, Inner#beamtalk_error.details).
 
 raise_type_error_4_matches_inline_build_test() ->
-    Inline = beamtalk_error:with_details(
+    Built = beamtalk_error:with_details(
         beamtalk_error:with_hint(
             beamtalk_error:with_selector(beamtalk_error:new(type_error, 'Block'), fork), <<"h">>
         ),
         #{got => 1}
     ),
+    Inline = beamtalk_error:with_message(Built, <<"`fork` got 1. h.">>),
     ?assertEqual(
         Inline,
         caught_error(fun() ->
@@ -1093,14 +1094,12 @@ class_does_not_understand_says_its_side_test() ->
 %% BT-7407: a rejected value is named, before the hint, which isn't said twice.
 a_type_error_says_what_came_test_() ->
     Shown = fun(Hint, Got) ->
-        try
+        Error = caught_error(fun() ->
             beamtalk_error:raise_type_error('File', 'readAll:', Hint, #{got => Got})
-        catch
-            error:#{error := Error} ->
-                %% The field keeps the hint, for a program that reads it.
-                ?assertEqual(Hint =:= undefined, Error#beamtalk_error.hint =:= undefined),
-                beamtalk_error:format(Error)
-        end
+        end),
+        %% The field keeps the hint, for a program that reads it.
+        ?assertEqual(Hint =:= undefined, Error#beamtalk_error.hint =:= undefined),
+        beamtalk_error:format(Error)
     end,
     Path = <<"Path must be a String">>,
     [
@@ -1126,3 +1125,15 @@ a_type_error_says_what_came_test_() ->
             ?_assertEqual(<<"`readAll:` got nil.">>, Shown(undefined, nil)),
             ?_assertEqual(<<"`readAll:` got nil. Try 1.">>, Shown(<<"Try 1.">>, nil))
         ].
+
+%% The class of such an error can be the one that raised it.
+only_a_class_that_the_message_names_is_missed_test() ->
+    Finds = fun(_) -> [<<"TestRunners">>] end,
+    Shown = fun(Message) ->
+        Error = beamtalk_error:new(class_not_found, 'TestRunner'),
+        beamtalk_error:format_with_near(beamtalk_error:with_message(Error, Message), Finds)
+    end,
+    ?assertEqual({<<"No file has the class X">>, none}, Shown(<<"No file has the class X">>)),
+    ?assertMatch(
+        {_, #{near := [<<"TestRunners">>]}}, Shown(<<"No class is called `TestRunner`.">>)
+    ).

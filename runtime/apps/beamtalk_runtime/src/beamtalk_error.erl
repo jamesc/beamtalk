@@ -13,6 +13,10 @@ to ensure consistent error messages and structure.
 
 See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
 """.
+-ifdef(TEST).
+-export([format_with_near/2]).
+-endif.
+
 -include("beamtalk.hrl").
 -include("beamtalk_removed_names.hrl").
 
@@ -426,8 +430,14 @@ missed(#beamtalk_error{kind = does_not_understand, class = Class, selector = Sel
     Selector =/= undefined
 ->
     {selector, Class, instance, Selector};
-missed(#beamtalk_error{kind = class_not_found, class = Class}) when Class =/= unknown ->
-    {class, Class};
+missed(#beamtalk_error{kind = class_not_found, class = Class, message = Message}) when
+    Class =/= unknown
+->
+    %% Some errors have the class that raised them there, and name the missing one in the text.
+    case binary:match(render_text(Message), <<"`", (atom_to_binary(Class))/binary, "`">>) of
+        nomatch -> none;
+        _ -> {class, Class}
+    end;
 missed(_Error) ->
     none.
 
