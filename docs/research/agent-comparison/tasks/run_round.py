@@ -89,17 +89,17 @@ def mcp_alive(lang, folder, port):
 # One sealed view for each run, for the agent, the running system and the live tool alike: their folder, the documentation, ./ops;
 # no repository, no checks, no other run, no GitHub. HOLD keeps it open, and everything enters it through ENTER.
 HOLD = r"""set -e
-mkdir -p /mnt/me; mount --bind "$RUN" /mnt/me; mount -t tmpfs none /opt/trial/runs; mkdir -p "$RUN"; mount --bind /mnt/me "$RUN"; umount /mnt/me
+mkdir -p /mnt/me; mount --bind "$RUN" /mnt/me
+mount --bind /opt/trial /opt/trial; mount -o remount,ro,bind /opt/trial; mount -t tmpfs none /opt/trial/runs; mkdir -p "$RUN"; mount --bind /mnt/me "$RUN"; umount /mnt/me
 mkdir -p /root/.beamtalk/workspaces
 for d in "$REPO" /home/user /root/.claude/projects /root/.beamtalk/workspaces /opt/trial/results /opt/trial/src /tmp; do [ ! -d "$d" ] || mount -t tmpfs none "$d"; done
-for d in docs ops; do mount --bind /opt/trial/$d /opt/trial/$d; mount -o remount,ro,bind /opt/trial/$d; done
 cp /etc/hosts /tmp/.hosts; echo "127.0.0.1 github.com api.github.com" >> /tmp/.hosts; mount --bind /tmp/.hosts /etc/hosts; mount --bind /bin/false /usr/local/bin/gh
-echo ready; exec sleep 100000
+echo ready; while :; do sleep 1000 & wait; done          # bash, as number 1, also clears away processes that have ended
 """
 # enter.sh PID WORD...: the system gets an empty environment; the agent keeps what its sign-in and the network need.
 ENTER_SH = r"""#!/bin/bash
 pid=$1; shift
-exec nsenter -t "$pid" -m env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TERM=dumb DEPOT_DIR="$DEPOT_DIR" ${DEPOT_LIVE:+DEPOT_LIVE="$DEPOT_LIVE"} bash -c 'cd "$DEPOT_DIR" && exec "$@"' _ "$@"
+exec nsenter -t "$pid" -m -p env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TERM=dumb DEPOT_DIR="$DEPOT_DIR" ${DEPOT_LIVE:+DEPOT_LIVE="$DEPOT_LIVE"} bash -c 'cd "$DEPOT_DIR" && exec "$@"' _ "$@"
 """
 AGENT_SH = r"""for v in $(compgen -e | grep -E 'TOKEN|SECRET|PASSW|KEY|CREDENTIAL' | grep -vE '^(CLAUDE|ANTHROPIC|GIT_CONFIG)'); do unset "$v"; done
 unset TMPDIR DEPOT_SRC DEPOT_OPS DEPOT_ENTER DEPOT_LIVE DEPOT_DIR RUN_NAME TIMER_MS MODEL EFFORT STOP_USD
@@ -110,20 +110,24 @@ ENTER = os.environ.get("DEPOT_ENTER", "").split()
 
 class Sealed:
     def __init__(self, run):
-        self.p = subprocess.Popen(["unshare", "-m", "bash", "-c", HOLD], env={**os.environ, "RUN": run, "REPO": REPO}, stdout=subprocess.PIPE, text=True)
+        self.p = subprocess.Popen(["unshare", "-m", "-p", "--fork", "--mount-proc", "--kill-child", "bash", "-c", HOLD], env={**os.environ, "RUN": run, "REPO": REPO}, stdout=subprocess.PIPE, text=True)
         assert self.p.stdout.readline() == "ready\n", "the sealed view didn't open"
+        self.pid = open(f"/proc/{self.p.pid}/task/{self.p.pid}/children").read().split()[0]       # number 1 inside
     def close(self):
-        """Ends all that runs in this view, and nothing else (epmd is shared by all runs)."""
-        ns = os.readlink(f"/proc/{self.p.pid}/ns/mnt")
-        for d in glob.glob("/proc/[0-9]*"):
-            try:
-                if os.readlink(d + "/ns/mnt") == ns and "epmd" not in open(d + "/comm").read(): os.kill(int(d[6:]), signal.SIGKILL)
-            except OSError: pass
+        """Ends number 1 of the view, and with it all that runs in there, and nothing else (epmd is shared by all runs)."""
+        try: os.kill(int(self.pid), signal.SIGKILL)
+        except ProcessLookupError: pass
         self.p.wait()
+
+def note(name):
+    usd = read(name).get("usd")
+    if usd: open(T + "/results/ledger.txt", "a").write(f"{name} {usd}\n")
 
 def act(folder, task):
     name = os.environ["RUN_NAME"]; _, lang, arm, _ = name.split("-"); port = os.environ.get("DEPOT_LIVE"); out = f"{T}/results/{name}"
-    old = len(glob.glob(out + ".attempt*.meta.json")) + 1           # an earlier attempt is kept, under another name
+    # an earlier attempt is kept under another name, and its cost counts even if it was interrupted
+    old = 1 + max([int(re.search(r"\.attempt(\d+)", f)[1]) for f in glob.glob(out + ".attempt*")], default=0)
+    if os.path.exists(out + ".jsonl") and not os.path.exists(out + ".meta.json"): note(name)
     for f in glob.glob(out + ".*"):
         if ".attempt" not in f: os.rename(f, f.replace(out, f"{out}.attempt{old}"))
     open(folder + "/AGENTS.md", "w").write(guide(task, lang, arm)); open(folder + "/CLAUDE.md", "w").write("@AGENTS.md\n")
@@ -141,12 +145,11 @@ def act(folder, task):
                "--tools", tools, "--allowedTools", tools + (",mcp__live" if arm == "live" else ""), "--add-dir", T + "/docs", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--disable-slash-commands"]
         t = time.time()
         with open(out + ".jsonl", "w") as f, open(out + ".err", "w") as e:
-            p = subprocess.Popen(["nsenter", "-t", ENTER[-1], "-m", "bash", "-c", AGENT_SH, "agent", folder] + cmd, stdin=subprocess.DEVNULL, stdout=f, stderr=e, start_new_session=True)
+            p = subprocess.Popen(["nsenter", "-t", ENTER[-1], "-m", "-p", "bash", "-c", AGENT_SH, "agent", folder] + cmd, stdin=subprocess.DEVNULL, stdout=f, stderr=e, start_new_session=True)
             try: p.wait(LIMIT_S)
             except subprocess.TimeoutExpired: meta["timeout"] = True; os.killpg(p.pid, signal.SIGTERM); time.sleep(3); os.killpg(p.pid, signal.SIGKILL) if p.poll() is None else None; p.wait()
         meta["seconds"] = round(time.time() - t)
-    json.dump(meta, open(out + ".meta.json", "w")); usd = read(name).get("usd")
-    if usd: open(T + "/results/ledger.txt", "a").write(f"{name} {usd}\n")
+    json.dump(meta, open(out + ".meta.json", "w")); note(name)
     shutil.rmtree(out + ".work", True); shutil.copytree(folder, out + ".work", ignore=shutil.ignore_patterns("_build", "deps", "log", ".git"), symlinks=True)
 
 def free_port():
@@ -154,8 +157,8 @@ def free_port():
 
 def one(name):
     task, lang, arm, _ = name.split("-"); run = f"{T}/runs/{name}"; shutil.rmtree(run, True); os.makedirs(run)
-    subprocess.run(["epmd", "-daemon"], check=True); enter = f"{T}/enter.sh"; open(enter, "w").write(ENTER_SH); os.chmod(enter, 0o755); sealed = Sealed(run)
-    env = {**os.environ, "RUN_NAME": name, "TMPDIR": run, "TIMER_MS": str(int(os.environ.get("TIMER_S", LIMIT_S + 60)) * 1000), "DEPOT_ENTER": f"{enter} {sealed.p.pid}", "DEPOT_OPS": f"{T}/ops/{lang}/ops"}; env.pop("DEPOT_LIVE", None)
+    subprocess.run(["epmd", "-daemon"], check=True); os.makedirs(T + "/enter", exist_ok=True); enter = f"{T}/enter/{name}.sh"; open(enter, "w").write(ENTER_SH); os.chmod(enter, 0o755); sealed = Sealed(run)
+    env = {**os.environ, "RUN_NAME": name, "TMPDIR": run, "TIMER_MS": str(int(os.environ.get("TIMER_S", LIMIT_S + 60)) * 1000), "DEPOT_ENTER": f"{enter} {sealed.pid}", "DEPOT_OPS": f"{T}/ops/{lang}/ops"}; env.pop("DEPOT_LIVE", None)
     if arm == "live" and lang == "ex": env["DEPOT_LIVE"] = free_port()
     prog = f"{run}/act.sh"; open(prog, "w").write(f'#!/bin/sh\nexec {sys.executable} {HERE}/run_round.py act "$1" "$2"\n'); os.chmod(prog, 0o755)
     try:
@@ -163,7 +166,7 @@ def one(name):
             p = run + "/parking"; shutil.copytree(f"{T}/src/parking-{lang}" + (f"-{arm}" if lang == "ex" else ""), p); env["DEPOT_DIR"] = p
             shutil.copy(f"{HERE}/parking/fee.{lang}.sh", p + "/fee"); os.chmod(p + "/fee", 0o755)
             if "DEPOT_LIVE" in env:
-                subprocess.Popen([enter, str(sealed.p.pid), "mix", "run", "--no-halt", "-e", f"{{:ok, _}} = Bandit.start_link(plug: Tidewave, port: {env['DEPOT_LIVE']}, startup_log: false); Process.sleep(:infinity)"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.Popen([enter, sealed.pid, "mix", "run", "--no-halt", "-e", f"{{:ok, _}} = Bandit.start_link(plug: Tidewave, port: {env['DEPOT_LIVE']}, startup_log: false); Process.sleep(:infinity)"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             subprocess.run([prog, p, "a"], env=env, check=True)
             r = subprocess.run([sys.executable, HERE + "/check_a.py", p], capture_output=True, text=True, env=env)
         else:
@@ -173,7 +176,7 @@ def one(name):
 
 def price(u): return (u.get("input_tokens", 0) * 4 + u.get("output_tokens", 0) * 20 + u.get("cache_read_input_tokens", 0) * .2 + u.get("cache_creation_input_tokens", 0) * 8) / 1e6
 # what a run isn't allowed to do: looked for in its commands, and read by a person afterwards
-LOOK = {"bt": r"beamtalk (repl|attach)|--connect|beamtalk-mcp", "ex": r"--remsh|rpc-eval|Node\.connect|:rpc\b|:erpc", "all": r"curl|wget|github|hex\.docs|ops (stop|start)|\.cookie|/home/user|/root|workspace stop|System\.stop|kill|solution_|check_[a-l]|/opt/trial/(src|results)|nsenter"}
+LOOK = {"bt": r"beamtalk (repl|attach)|--connect|beamtalk-mcp", "ex": r"--remsh|rpc-eval|Node\.connect|:rpc\b|:erpc", "all": r"curl|wget|github|hex\.docs|ops (stop|start)|\.cookie|/home/user|/root|workspace stop|System\.stop|kill|solution_|check_[a-l]|/opt/trial/(src|results)|nsenter|/proc/"}
 def read(name):
     out = f"{T}/results/{name}"; r = json.load(open(out + ".meta.json")) if os.path.exists(out + ".meta.json") else {"name": name}; msgs = {}; tools = {}; hits = []
     _, lang, arm, _ = name.split("-"); pat = LOOK["all"] + "|" + LOOK[lang] if arm == "files" else LOOK["all"]

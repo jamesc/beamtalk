@@ -94,7 +94,7 @@ More tasks help much more than more runs of the same ones. The round finds big d
 One container, without a new cloud session for each run. [`run_round.py`](tasks/run_round.py) does it:
 
 - `claude -p` works inside a cloud session and reports tokens, cost and time. Its options keep out the owner's connectors and settings, and limit the cost.
-- Each run gets a fresh copy of its system with its own node. The system, the live tool and the agent share one sealed view (`unshare -m`), without our sources, the checks, or other runs. The system gets an empty environment, and `./ops` lies outside the agent's folder, read-only.
+- Each run gets a fresh copy of its system with its own node. The system, the live tool and the agent share one sealed view with its own files and processes (`unshare`), without our sources, the checks, or other runs. The system gets an empty environment, and `./ops` lies outside the agent's folder, read-only.
 - The arms take turns, so that a slow hour or a change at the provider hits all of them alike.
 - The program starts no agent whose limit could take the round past its budget. It counts every attempt.
 

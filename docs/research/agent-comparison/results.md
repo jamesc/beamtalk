@@ -7,7 +7,7 @@ Part of the [design of the comparison](README.md). **Date:** 2026-12-29. Tasks A
 - **All 24 runs of A and B solved their task.** The agents of C report success, but its check is still running: **C is pending.**
 - **So the round can't say who solves more.** The three tasks are too easy for this model. Only effort differs.
 - **Beamtalk cost 1.6 to 3.6 times as much as Elixir** with files only, in every task. Between half and three quarters of the extra cost is reading documentation.
-- **The live system saved nothing** where it should help, on the running depot (B and C): $0.70 a run with it, $0.68 without.
+- **In Beamtalk, the live system saved nothing** where it should help, on the running depot (B and C): $0.70 a run with it, $0.68 without. In Elixir it was $0.39 both ways.
 - **Mistakes of language or library:** 12 of 18 Beamtalk runs had at least one failed build, test or first try. No Elixir run had one.
 - **Cost:** $17.18 in all, not the $50 I had estimated.
 
@@ -107,7 +107,7 @@ Nearly every mistake was right at the next try, so the messages are mostly good.
 ## Were the runs valid?
 
 - Every live tool was connected and answered before the agent began. All runs used the same model. No run reached a limit.
-- I read the transcripts in outline and searched all commands and live calls for broken rules. There was one hit: an agent stopped a scratch copy that it had started itself.
+- I read the transcripts in outline and searched all commands and live calls for broken rules. There were two hits, both harmless: an agent stopped a scratch copy, and another a hanging command, that it had started itself.
 - **Seven runs were started twice.** A fault of the program ended them before their agent began. They cost nothing.
 
 **Three faults of mine during the round:**
@@ -115,6 +115,8 @@ Nearly every mistake was right at the next try, so the messages are mostly good.
 1. **`./ops log` in Beamtalk** showed the end of the newest system's log. The first run (B, Beamtalk, live) saw its log at first and an empty one later. It was the dearest of its arm. I corrected this before the other runs.
 2. **The running system was not sealed off in the first 16 runs.** Code run inside it could have read our solutions and the container's environment. The review of the pull request found this. No command or live call in these runs did so. The other 20 ran in a closed set-up.
 3. **`git` failed at first in 19 of those 20 runs,** in both languages alike, because my filter for secrets removed a harmless setting. The agents went around it with one to three commands. It is corrected.
+
+The last review of the pull request found more gaps in the closed set-up: a way out through `/proc`, files that an agent could have changed, and a script that several runs shared. No run used them, by a search of all transcripts, and they are closed for later runs.
 
 So the 36 runs were not made under exactly the same conditions. The arms were hit alike by 2 and 3, and the costs of the first and the later runs don't differ visibly. For a trial round that is enough; for a result it would not be.
 
