@@ -77,6 +77,25 @@ defmodule BtAttach.Agent.Backend do
     end
   end
 
+  @doc """
+  Ask which MCP servers there are, and which of their tools only read. The answer is a
+  message of type `mcp_status`, if there is one, and from then on a permission question
+  about such a tool has `"read_only"`. A program that has ended is reported by `step/1`.
+  """
+  @spec ask_mcp_status(t()) :: :ok
+  def ask_mcp_status(backend) do
+    case result(patiently(backend, 15_000, :askMcpStatus, [])) do
+      :ok ->
+        :ok
+
+      {:error, %{kind: "not_running"}} ->
+        :ok
+
+      {:error, %{kind: kind}} ->
+        Logger.warning("The agent was not asked for its servers: #{kind}")
+    end
+  end
+
   @doc "For how long questions were open in this turn, in milliseconds."
   @spec waited_ms(t()) :: non_neg_integer()
   def waited_ms(backend), do: patiently(backend, 15_000, :permissionWaitMs, [])

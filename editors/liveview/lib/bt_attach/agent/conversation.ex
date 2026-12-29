@@ -20,7 +20,8 @@ defmodule BtAttach.Agent.Conversation do
     * `:answered`: the last model that answered with this choice, as Claude Code reports it,
       or nil;
     * `:used`: the person's own MCP servers that the agent has used in this conversation.
-      From the first on, it asks in `:auto` as in `:ask`, as others' texts can mislead it;
+      From the first on, it asks in `:auto`, too, as others' texts can mislead it. Only
+      what reads still runs without a question, such a server's reading tools included;
     * `:questions`: what the agent waits for, oldest first: `%{id, tool, label, what,
       kind, input}`. `kind` is `:code` if allowing the kind allows all code, else the
       tool, and `input` is all of what the tool would get;
@@ -244,7 +245,7 @@ defmodule BtAttach.Agent.Conversation do
   def handle_call({:may, pid, request, reading}, _from, %{worker: {pid, _, _}} = state)
       when state.status == :running do
     # What others wrote can mislead the agent, so from then on Auto asks, too.
-    mode = if state.used == [], do: state.mode, else: :ask
+    mode = if state.mode == :auto and state.used != [], do: :wary, else: state.mode
     names = Servers.names(state.servers)
     state = reached(state, request)
 
@@ -253,9 +254,19 @@ defmodule BtAttach.Agent.Conversation do
         question =
           request["tool_name"]
           |> Claude.step(request["tool_input"])
-          |> Map.merge(%{id: request["request_id"], kind: kind, input: request["tool_input"]})
+          |> Map.merge(%{
+            id: request["request_id"],
+            kind: kind,
+            input: request["tool_input"],
+            reads: Permission.reads?(request)
+          })
 
         {:reply, :wait, publish(%{state | questions: state.questions ++ [question]})}
+
+      :allow ->
+        # Reading is a use of its server, too.
+        used = use_server(state, %{kind: request["tool_name"]})
+        {:reply, :allow, if(used == state, do: state, else: publish(used))}
 
       answer ->
         {:reply, answer, state}
@@ -308,19 +319,26 @@ defmodule BtAttach.Agent.Conversation do
     do: {:reply, :ok, publish(%{state | mode: :ask})}
 
   def handle_call({:set_mode, :auto}, _from, state) do
-    state = %{state | mode: :auto}
+    # First the reading of the person's servers, which Auto allows: after it the rest is
+    # still a question.
+    reading? = &(&1.reads and Servers.tool(&1.kind) != nil)
+    read = Enum.filter(state.questions, reading?)
+
+    state =
+      read
+      |> Enum.reduce(%{state | mode: :auto}, &use_server(&2, &1))
+      |> settle(reading?, :allow)
 
     if state.used == [] do
       own =
         case Servers.names(configured(state)) do
           [] -> ""
-          [name] -> " Only #{name} still asks."
-          names -> " Only #{Enum.join(names, " and ")} still ask."
+          names -> " Only tools of #{Enum.join(names, " and ")} that can write still ask."
         end
 
       text = "Auto: the agent can now run any command as you, and nobody asks you first." <> own
       state = add(state, %{kind: :note, text: text})
-      # A tool of one of the person's servers asks in Auto, too.
+      # Another tool of one of the person's servers asks in Auto, too.
       {:reply, :ok, publish(settle(state, &(Servers.tool(&1.kind) == nil), :allow))}
     else
       {:reply, :ok, publish(tell_why(state))}
@@ -332,7 +350,7 @@ defmodule BtAttach.Agent.Conversation do
     before = state
     state = if id = message["session_id"], do: %{state | session: id}, else: state
     state = if model = Claude.answered_by(message), do: answered(state, model), else: state
-    state = if message["subtype"] == "init", do: connected(state, message), else: state
+    state = if states = Claude.states(message), do: connected(state, states), else: state
     state = %{state | todo: Todo.take(state.todo, message)}
     state = message |> Claude.entries() |> Enum.reduce(state, &take/2)
     {:noreply, if(view(state) == view(before), do: state, else: publish(state))}
@@ -444,9 +462,9 @@ defmodule BtAttach.Agent.Conversation do
 
   defp with_servers(opts, servers), do: Keyword.put(opts, :servers, servers)
 
-  # What Claude Code says about the person's servers at its start.
-  defp connected(state, init) do
-    states = Map.take(Claude.states(init), Servers.names(state.servers))
+  # What Claude Code says about the person's servers, at its start and when it is asked.
+  defp connected(state, states) do
+    states = Map.take(states, Servers.names(state.servers))
     changed = for {name, now} <- Enum.sort(states), state.states[name] != now, do: {name, now}
     state = %{state | states: states, reached: states}
 
@@ -476,6 +494,7 @@ defmodule BtAttach.Agent.Conversation do
   # was allowed before was allowed without the texts of this server.
   defp use_server(state, question) do
     with {server, _tool} <- Servers.tool(question.kind),
+         true <- server in Servers.names(state.servers),
          false <- server in state.used do
       state = %{state | used: state.used ++ [server], allowed: MapSet.new()}
 
@@ -485,11 +504,14 @@ defmodule BtAttach.Agent.Conversation do
     end
   end
 
-  # Claude Code tells the states at its start only. A tool can be used once its server is there.
+  # A server that was still connecting is there once one of its tools can be used. For one
+  # without a sign-in a tool proves nothing: there may be one that offers to sign in.
   defp reached(state, request) do
-    case Servers.tool(request["tool_name"]) do
-      {server, _tool} -> %{state | reached: Map.put(state.reached, server, "connected")}
-      nil -> state
+    with {server, _tool} <- Servers.tool(request["tool_name"]),
+         true <- state.reached[server] in [nil, "pending"] do
+      %{state | reached: Map.put(state.reached, server, "connected")}
+    else
+      _ -> state
     end
   end
 

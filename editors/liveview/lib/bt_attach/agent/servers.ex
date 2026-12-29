@@ -255,7 +255,7 @@ defmodule BtAttach.Agent.Servers do
   # "pull_requests" out of what the agent says.
   @open_headers ~w(accept accept-language content-type user-agent
                    x-mcp-toolsets x-mcp-tools x-mcp-readonly x-mcp-lockdown)
-  # The same in GitHub's address.
+  # The same in GitHub's address. For a company's own one they are hidden, too.
   @github "api.githubcopilot.com"
   @open_query ~w(toolsets= tools=)
 

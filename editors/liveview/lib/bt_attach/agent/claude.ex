@@ -224,11 +224,18 @@ defmodule BtAttach.Agent.Claude do
     )
   end
 
-  @doc "The state of each server at the start, by name, as Claude Code calls it."
-  @spec states(map()) :: %{String.t() => String.t()}
-  def states(init) do
-    for %{"name" => name, "status" => status} <- List.wrap(init["mcp_servers"]),
-        name != @server,
+  @doc """
+  The state of each server but ours, by name, as Claude Code calls it, or nil for a message
+  that is not about them.
+  """
+  @spec states(map()) :: %{String.t() => String.t()} | nil
+  def states(%{"type" => "system", "subtype" => "init"} = init), do: by_name(init["mcp_servers"])
+  def states(%{"type" => "mcp_status", "servers" => servers}), do: by_name(servers)
+  def states(_message), do: nil
+
+  defp by_name(servers) do
+    for %{"name" => name, "status" => status} <- List.wrap(servers),
+        name != @server and is_binary(status),
         into: %{},
         do: {name, status}
   end
@@ -258,9 +265,10 @@ defmodule BtAttach.Agent.Claude do
     end
   end
 
-  # A rule refused a step of its own tools, and the only rules are those for closed files.
-  # The result that follows is an error in other words. If something else refused it, the
-  # step stays a failed one: that the person was asked must not be read out of it.
+  # A rule refused a step of its own tools, and the only rules are those for closed files,
+  # unless an administrator of the machine set more. The result that follows is an error in
+  # other words. If something else refused it, the step stays a failed one: that the person
+  # was asked must not be read out of it.
   def entries(%{
         "type" => "system",
         "subtype" => "permission_denied",

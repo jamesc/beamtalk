@@ -43,6 +43,10 @@ defmodule BtAttach.Agent.Worker do
   # not lost with it: the next question resumes it.
   @idle_ms 30 * 60 * 1000
 
+  # The first wait before asking again for a server that was still connecting. Each further
+  # one is twice as long.
+  @look_ms 2_000
+
   defstruct [
     :conversation,
     :guard,
@@ -53,6 +57,10 @@ defmodule BtAttach.Agent.Worker do
     :began,
     :servers,
     reading: [],
+    # When to ask for the state of the person's servers again, and how long to wait then.
+    look_at: nil,
+    look_after: nil,
+    look_ms: nil,
     checked: false,
     said: nil
   ]
@@ -114,7 +122,8 @@ defmodule BtAttach.Agent.Worker do
       guard_ref: Process.monitor(guard),
       servers: Keyword.get_lazy(opts, :servers, &Servers.none/0),
       turn_ms: Keyword.get_lazy(opts, :turn_ms, &default_turn_ms/0),
-      idle_ms: Keyword.get(opts, :idle_ms, @idle_ms)
+      idle_ms: Keyword.get(opts, :idle_ms, @idle_ms),
+      look_ms: Keyword.get(opts, :look_ms, @look_ms)
     }
 
     case start_agent(state, session, opts) do
@@ -220,13 +229,45 @@ defmodule BtAttach.Agent.Worker do
     case relay(state) do
       {:ok, state} ->
         case ended do
-          :more -> if too_long?(state), do: ended(state, too_long(state)), else: follow(state)
-          :ok -> answered(state, :ok)
-          {:error, error} -> failed(state, error)
+          :more ->
+            if too_long?(state),
+              do: ended(state, too_long(state)),
+              else: state |> look_again() |> follow()
+
+          :ok ->
+            answered(state, :ok)
+
+          {:error, error} ->
+            failed(state, error)
         end
 
       {:error, sentence} ->
         ended(state, sentence)
+    end
+  end
+
+  # Which of the tools of the person's servers only read. Until Claude Code has said it, all
+  # of them count as writing.
+  defp look(state) do
+    if Servers.names(state.servers) != [],
+      do: unless_stopped(state, fn -> Backend.ask_mcp_status(state.backend) end)
+
+    %{state | look_at: nil}
+  end
+
+  defp look_again(state) do
+    if state.look_at && now() >= state.look_at, do: look(state), else: state
+  end
+
+  # A server that connects later has no marks in the answer that came before.
+  defp looked(state, message) do
+    states = Map.take(Claude.states(message), Servers.names(state.servers))
+
+    if "pending" in Map.values(states) do
+      wait = state.look_after || state.look_ms
+      %{state | look_at: now() + wait, look_after: wait * 2}
+    else
+      %{state | look_at: nil, look_after: nil}
     end
   end
 
@@ -315,7 +356,7 @@ defmodule BtAttach.Agent.Worker do
             {:error, "The agent was stopped before it did anything: #{problem}."}
 
           true ->
-            relay(%{state | checked: true})
+            relay(look(%{state | checked: true, look_after: nil}))
         end
 
       {:said, %{"type" => type}}
@@ -338,6 +379,10 @@ defmodule BtAttach.Agent.Worker do
       {:answer, id, answer} ->
         tell(state, id, answer)
         relay(state)
+
+      {:said, %{"type" => "mcp_status"} = message} ->
+        send(state.conversation, {:agent_message, self(), message})
+        relay(looked(state, message))
 
       {:said, message} ->
         send(state.conversation, {:agent_message, self(), Servers.hide(state.servers, message)})

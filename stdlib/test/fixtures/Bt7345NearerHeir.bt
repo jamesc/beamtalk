@@ -1,0 +1,5 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Inherits the override of `Bt7345Nearer`, not the one further up (BT-7345).
+Bt7345Nearer subclass: Bt7345NearerHeir

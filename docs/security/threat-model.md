@@ -190,9 +190,13 @@ does. Ask is consent, not a sandbox:
 **The person's own MCP servers** (`mcp` in `ide.toml`, [Amendment 1](../ADR/0169-agent-centred-ide.md#amendment-1-the-persons-own-mcp-servers-2026-12-28-bt-7343)).
 Without them the agent reads the project and its own program. With Linear or GitHub it
 reads what others wrote, and a stranger's issue can instruct an agent that can run code.
-So every use of such a server is a question, in *Auto* too, and after the first one the
-agent asks in *Auto* before it runs code or changes anything, until a new conversation
-(`BtAttach.Agent.Permission`, `Conversation`). What that leaves open:
+So a use of such a server is a question, and after the first one the agent asks in *Auto*,
+too, before it runs code or changes anything, until a new conversation
+(`BtAttach.Agent.Permission`, `Conversation`). In *Auto* only the tools that the server
+marks as reading run without a question, and that counts as a use. What that leaves open:
+
+- The mark is the server's own word. And what is asked of a reading tool, such as the words
+  of a search, goes to the service unseen; the panel shows it afterwards.
 
 - It is consent, as above. After *allow all code for this turn* nobody looks for the rest
   of the turn.

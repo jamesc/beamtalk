@@ -1,0 +1,84 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7345: an actor runs the nearest `doesNotUnderstand:args:` on its superclass
+// chain, for sends, casts and `(self after: ms) message`.
+//
+// Fixtures: stdlib/test/fixtures/Bt7345*.bt
+//
+// Reloads: the last case of instances_waiting_test_ in
+// beamtalk_repl_loader_shape_recheck_tests.erl.
+// With no override, `ProtoObject`'s default raises: unknown_cast_test.bt.
+
+TestCase subclass: ActorInheritedDnuTest
+
+  testASend =>
+    heir := Bt7345Heir spawn
+    self assert: heir hello equals: #caught
+    self assert: (heir at: 1 look: 2) equals: #caught
+    self assert: heir seen equals: #({#hello, #()}, {#at:look:, #(1, 2)})
+    heir stop
+
+  testACast =>
+    heir := Bt7345Heir spawn
+    heir hello!
+    heir at: 1 look: 2!
+    self assert: heir seen equals: #({#hello, #()}, {#at:look:, #(1, 2)})
+    heir stop
+
+  testAMessageForLater =>
+    heir := Bt7345Heir spawn
+    heir unknownSoon
+    self waitUntil: [heir seen size > 0]
+    self assert: heir seen equals: #({#soon:, #(7)})
+    heir stop
+
+  testByName =>
+    heir := Bt7345Heir spawn
+    self assert: (heir perform: #hello) equals: #caught
+    self assert: heir unknownInside equals: #caught
+    self assert: heir seen equals: #({#hello, #()}, {#inside, #()})
+    heir stop
+
+  testWritesAroundItAreKept =>
+    heir := Bt7345Heir spawn
+    self assert: heir countAround equals: #caught
+    self assert: heir count equals: 2
+    self assert: heir seen equals: #({#between, #()})
+    heir stop
+
+  testTwoClassesUp =>
+    heir := Bt7345GrandHeir spawn
+    self assert: heir hello equals: #caught
+    heir again!
+    self assert: heir seen equals: #({#hello, #()}, {#again, #()})
+    heir stop
+
+  testTheNearestOneRuns =>
+    #(Bt7345Nearer, Bt7345NearerHeir) do: [:class |
+      heir := class spawn
+      self assert: heir hello equals: #nearer
+      heir hello!
+      self assert: heir count equals: 200
+      self assert: heir seen equals: #()
+      heir stop
+    ]
+
+  // As for a value (BT-6727).
+  testASuperSendRaises =>
+    heir := Bt7345Heir spawn
+    self should: [heir superUnknown] raise: #does_not_understand
+    self assert: heir seen equals: #()
+    heir stop
+
+  testTheOverrideCanRefuse =>
+    heir := Bt7345Heir spawn
+    self should: [heir refused] raise: #does_not_understand
+    self assert: heir hello equals: #caught
+    heir stop
+
+  // An error in a method that a cast reached ends the actor (ADR 0134).
+  testARefusedCastEndsTheActor =>
+    heir := Bt7345Heir spawn
+    heir refused!
+    self waitUntil: [heir isAlive not]

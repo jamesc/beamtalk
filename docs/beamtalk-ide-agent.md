@@ -123,11 +123,12 @@ claude mcp add --transport http --scope user linear https://mcp.linear.app/mcp
 claude mcp login linear
 ```
 
-- **Each use is a question,** in Ask and in Auto, unless you allowed that tool for the turn.
-  It names the server and the tool and shows all that is sent. Each step shows it, too; open
-  it where it is long.
-- **After the first use the agent asks in Auto, too,** before it runs code or changes
-  something, until you start a new conversation. Anyone who can write an issue or a comment
+- **Each use is a question,** unless you allowed that tool for the turn. It names the server
+  and the tool and shows all that is sent. Each step shows it, too; open it where it is long.
+- **In Auto, a tool that only reads runs without a question.** Which ones those are, the
+  server says itself, and nobody checks it. A tool that says nothing about it asks.
+- **After the first use, reading included, the agent asks in Auto, too,** before it runs code
+  or changes something, until you start a new conversation. Anyone who can write an issue or a comment
   can put instructions into it, and the agent might follow them. What you allowed for the
   turn before that is asked again.
 - **You still have to look.** Code can look harmless, and "allow all code for this turn"

@@ -1,0 +1,5 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Two classes below the override (BT-7345).
+Bt7345Heir subclass: Bt7345GrandHeir

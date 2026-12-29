@@ -104,6 +104,19 @@ def allowed(name, given, use_id):
     return answer["message"]
 
 
+def servers_asked(config, own, status="connected"):
+    """The IDE asks for the servers after each `init`. The answer holds their settings, as that
+    of Claude Code does. `read` is marked as reading, `look` says nothing."""
+    request = json.loads(sys.stdin.readline())
+    assert request["request"] == {"subtype": "mcp_status"}, request
+    tools = [{"name": "read", "annotations": {"readOnly": True}}, {"name": "look"}]
+    if status == "pending":
+        tools = []
+    servers = [{"name": name, "status": status, "config": config["mcpServers"][name], "tools": tools} for name in own]
+    response = {"subtype": "success", "request_id": request["request_id"], "response": {"mcpServers": servers}}
+    say({"type": "control_response", "response": response})
+
+
 def step(name, given, run):
     """One use of a tool: announced, asked about, and run if that is allowed."""
     use = {"type": "tool_use", "id": f"use-{time.time_ns()}", "name": name, "input": given}
@@ -149,8 +162,19 @@ def answer(question, session, config, model):
         init["tools"] = ["Read"] + ["mcp__beamtalk__" + name for name in mcp.tools]
     elif word == "init":  # init {fields}
         init.update(json.loads(rest))
+    init["tools"] += [f"mcp__{name}__read" for name in own]
     if word != "noinit":
         say(init)
+        if own and word == "late":  # late NAME {arguments}: a tool of a server that connects later
+            servers_asked(config, own, "pending")
+            began = time.monotonic()
+        if own and word == "connecting":  # connecting N: still so after N answers, to the turn's end
+            for _ in range(int(rest)):
+                servers_asked(config, own, "pending")
+        elif own:
+            servers_asked(config, own)
+        if own and word == "late":
+            record("asked_after.json", time.monotonic() - began)
 
     if word == "mcp":
         for call in rest.split(" then "):  # mcp TOOL {arguments} then TOOL {arguments}
@@ -159,7 +183,7 @@ def answer(question, session, config, model):
             step("mcp__beamtalk__" + tool, given, lambda: mcp.request("tools/call", name=tool, arguments=given))
         mcp.process.stdin.close()
         mcp.process.wait()
-    elif word == "tool":  # tool NAME {arguments}, one that is not beamtalk-mcp's
+    elif word in ("tool", "late"):  # tool NAME {arguments}, one that is not beamtalk-mcp's
         tool, _, given = rest.partition(" ")
         step(tool, json.loads(given), lambda: {"content": "it ran"})
     elif word == "fails":  # fails NAME TEXT: ends in an error, and nobody was asked
