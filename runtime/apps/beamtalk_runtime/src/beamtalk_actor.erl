@@ -204,9 +204,9 @@ decode/encode helpers and the pending-action helpers.
 -define(DEFERRED_ANSWERED_KEY, '$bt_deferred_answered').
 
 %% BT-3992: `?BT_INIT_ACK_KEY` (beamtalk_sentinel_tags.hrl, generated) is the
-%% start-args key carrying the starter's `{StarterPid, AckRef, Author}`
+%% start-args key carrying the starter's `{StarterPid, AckRef, Author, Waiting}`
 %% initialize-ack target (Author: the spawner's session author or `undefined`,
-%% BT-5856; see with_init_ack/1 and await_initialize/3), and the
+%% BT-5856; Waiting: the processes that wait for the start, BT-7405; see with_init_ack/1 and await_initialize/3), and the
 %% process-dictionary key the actor keeps its `{StarterPid, AckRef}` under
 %% between init/1 and the `initialize` step of handle_continue/2.
 
@@ -445,7 +445,10 @@ starter where startup stands:
 - `initializing` — `init/1` returns `{continue, initialize}`; the target is
   kept in the process dictionary until ack_initialized/2 sends the final
   `{AckRef, initialized}`, and the spawner's session author (carried in the
-  target, BT-5856) is held for `initialize` and its continuation steps.
+  target, BT-5856) is held for `initialize` and its continuation steps. The
+  processes that wait for the start become the actor's call stack (BT-7405), so
+  a sync send to one of them is a `deadlock_detected`, until ack_initialized/2
+  releases them.
 
 The message is sent before `init/1` returns, hence before `proc_lib`'s start
 reply, so the starter finds it as soon as its start call returns. A state
@@ -459,10 +462,16 @@ take_init_ack(State, Phase) when is_map(State) ->
             %% A hand-built target with no author.
             take_init_ack(State1#{?BT_INIT_ACK_KEY => {From, AckRef, undefined}}, Phase);
         {{From, AckRef, Author}, State1} when is_pid(From), is_reference(AckRef) ->
+            %% One that names only the starter.
+            take_init_ack(State1#{?BT_INIT_ACK_KEY => {From, AckRef, Author, [From]}}, Phase);
+        {{From, AckRef, Author, Waiting}, State1} when
+            is_pid(From), is_reference(AckRef), is_list(Waiting)
+        ->
             From ! {AckRef, Phase},
             case Phase of
                 initializing ->
                     put(?BT_INIT_ACK_KEY, {From, AckRef}),
+                    put(?BT_CALL_STACK_KEY, Waiting),
                     %% BT-5856: `initialize` and the steps it queues act for
                     %% the spawner's session; the first message callback
                     %% clears it (clear_propagated_author/0).
@@ -488,12 +497,17 @@ possibly carrying the `{continue, _}` action for the continuations
 starter is released before them. A step that stops the actor sends
 `{AckRef, {failed, Reason}}` (ack_init_failed/1). The ack target is erased
 either way. Returns `Result` unchanged.
+
+Nobody waits for an actor that has started, so its call stack is erased. The
+starter of one that failed waits until it has ended: the stack stays for its
+`terminate:`.
 """.
 -spec ack_initialized(term(), Result) -> Result when Result :: term().
 ack_initialized(initialize, {stop, Reason, _State} = Result) ->
     ok = ack_init_failed(Reason),
     Result;
 ack_initialized(initialize, Result) ->
+    _ = erase(?BT_CALL_STACK_KEY),
     case erase(?BT_INIT_ACK_KEY) of
         {From, AckRef} when
             is_tuple(Result),

@@ -115,6 +115,7 @@ Server subclass: Connection
 ```
 
 - Sent to `self` from inside one of the actor's own methods, the stop takes effect **after the current message has been handled** — a pending caller still gets its reply — then the actor terminates. (The same applies to `self stop`.) From another process it is `gen_server:stop/3`: the call returns once the actor has terminated (default timeout 5 seconds), and stopping an already-stopped actor succeeds silently.
+- `stop`, `stopWith:` and `kill` through a name (`Counter named: #c`) succeed silently too if nobody holds the name. That is also so after `unregister`, although the actor still runs: stop it through a direct reference.
 - `#normal`, `#shutdown` and `{shutdown, term}` tuples are **clean** stops: no crash report, and a `#transient` supervised child is not restarted. Any other reason — a Symbol like `#boom`, an exception — is a **crash**: it is logged, a `#transient` child is restarted, and any process linked to the actor (its supervisor, for a supervised child — `spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` do not link the actor to its creator) receives the exit signal, as with any OTP process exit.
 - Stopping itself from `initialize` (`self stop` or `self stopWith:`) makes the `spawn` fail, since the actor is gone before it is handed back.
 - A stop requested earlier in a method still happens if the method then raises: the caller gets the error, then the actor stops.
@@ -386,6 +387,10 @@ Because `.` sends block the caller (gen_server:call), two actors calling each ot
 self should: [a callPeer] raise: #deadlock_detected
 ```
 
+**In `initialize`:** whoever spawns an actor waits for its `initialize`. If that sends to the spawner, or to an actor that waits for the spawner, it is the same cycle and raises `#deadlock_detected`, which the spawner gets as the `reason` of the `InstantiationError`. Send with `!` there, or call back in a `self continueWith:` step, which runs when the spawn has returned.
+
+Not detected are cycles through a process that is no actor's own method: an `initialize` that calls its supervisor, or the actor that asked the supervisor for the child, and one that calls back from another node (`spawnOn:`). Those end in `#timeout`.
+
 Design actor interactions to avoid circular synchronous calls. Use `!` (cast) when an actor needs to notify another without expecting a response.
 
 ### Custom Timeouts
@@ -405,7 +410,7 @@ infDb query: sql
 infDb stop
 ```
 
-`withTimeout:` returns a `TimeoutProxy` — a lightweight actor that forwards ordinary messages to the target via `doesNotUnderstand:args:` using the specified timeout. Lifecycle messages such as `stop` apply to the proxy itself, not the target. This is pure message passing with no special syntax or reserved keywords.
+`withTimeout:` returns a `TimeoutProxy` — a lightweight actor that forwards ordinary messages to the target via `doesNotUnderstand:args:` using the specified timeout. Lifecycle messages such as `stop` apply to the proxy itself, not the target. This is pure message passing with no special syntax or reserved keywords. The timeout is an Integer or a `Duration` from 0 to 4294967295 ms, or `#infinity`; anything else raises a `type_error` at `withTimeout:`.
 
 **Lifecycle:** The proxy is a separate actor process. Capture the reference and call `stop` when finished to avoid leaking processes.
 
@@ -611,7 +616,7 @@ Registration returns `Result(Self, Error)` rather than raising — callers branc
 | `Class named:` — the actor (or supervisor) is still starting | `Result ok:`; a send waits until its `initialize` is done |
 | `Class named:` — the actor was killed, and its supervisor has not started it again yet | `Result error: name_not_registered error` |
 | `Class named: … scope: #global` — the actor's node cannot be reached | `Result error: node_down error` (or `timeout`); the actor may still run there |
-| Send to a proxy whose name is *not currently registered* (the target died or was unregistered after lookup) | Raises `beamtalk_error no_such_process` |
+| Send to a proxy whose name is *not currently registered* (the target died or was unregistered after lookup) | Raises `beamtalk_error no_such_process`, except `isAlive` (`false`) and `stop`, `stopWith:`, `stopWith:timeout:` and `kill` (`#ok`) |
 
 The asymmetry is deliberate: `named:` returns a Result because name-absence is an expected outcome the caller must branch on; sending to a vanished proxy raises because the caller has already committed to a send.
 
@@ -672,7 +677,7 @@ A few caveats the proxy intentionally does *not* paper over:
 
 - **`watch:then:`, `monitor` and `onExit:` are pid-level** — they watch the *current* pid, not the name. A monitor does not re-arm when the supervisor restarts the process under the same name. A future "watch a name" API can be added separately; for now, prefer `isAlive` polling via the proxy when you need restart-aware liveness.
 - **Equality is identity-shape-based.** Two proxies with the same name are equal. A proxy and a direct-pid reference are **not equal**, even if they currently resolve to the same pid — the whole point of a name proxy is to be a *different kind of reference*.
-- **`unregister` makes the proxy dead.** After unregistering, further sends through a proxy raise `#no_such_process` even if the underlying actor is still running. Re-register under a new name if you want to keep routing messages through a name-resolving proxy.
+- **`unregister` makes the proxy dead.** After unregistering, further sends through a proxy raise `#no_such_process` even if the underlying actor is still running, and `stop` and `kill` answer `#ok` without ending it. Re-register under a new name if you want to keep routing messages through a name-resolving proxy.
 
 ### Reserved Names
 

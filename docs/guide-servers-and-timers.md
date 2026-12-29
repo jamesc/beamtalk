@@ -234,9 +234,11 @@ It is for `self` in an instance method of an `Actor` subclass. The two sends are
 
 ### Timer Lifecycle
 
-Timer processes (`Timer every:do:` and `Timer after:do:`) are **linked to the calling process** via `spawn_link`. This means:
+A timer that runs a block (`Timer every:do:`, `Timer after:do:`) **ends with the actor that made it**:
 
-- When the actor dies, linked Timer processes die automatically — no orphaned ticks
+- It ends however the actor ends: by `stop`, `stopWith:`, a supervisor's shutdown, `kill` or a crash. An `after:do:` that has not fired yet doesn't run its block any more. A block that runs at a `stop` is finished. A timer that such a block makes ends with the actor too
+- For work that has to be done after the actor has ended, let another actor do it
+- A script, a test and an evaluation in the REPL are no actors. Their timer goes on until `cancel`, or until the program or the workspace ends
 - `cancel` still works for explicit lifecycle control
 - An error in a Timer block does not end the Timer. It is logged as a warning with its stack trace; a block that fails at every tick is logged the 1st, 2nd, 4th, 8th time and so on, with the count
 - A block belongs to the version of the class that made it, and only the last two versions are kept. Once its class was loaded again twice, or removed, the block can't run any more, and the log says so. A block that is running at that moment is killed, with its Timer and the process that set it; so is one that is inside a method of another class whose version is dropped. Set the Timer again after a reload, or use a message timer (below), which holds no block
@@ -263,7 +265,7 @@ had not started, `false` if there was nothing left to stop. A repeating timer
 cancelled while its block runs answers `true`, and the block finishes but does
 not run again.
 
-No `state:` for the timer reference, no `terminate:` cleanup needed — the link handles it.
+No `state:` for the timer reference and no `terminate:` cleanup is needed, since the timer ends with the actor.
 
 ### Message Timers
 

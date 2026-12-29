@@ -361,7 +361,9 @@ lifecycle_selectors_keep_their_answers(PeerNode) ->
         ?assertEqual(ok, beamtalk_actor:sync_send(Ref, stop, [])),
         ?assertMatch({'DOWN', MRef, process, Pid, _}, receive_down(MRef)),
         ?assertEqual(false, beamtalk_actor:sync_send(Ref, isAlive, [])),
-        ?assertBtError(no_such_process, beamtalk_actor:sync_send(Ref, stop, []))
+        %% Nobody holds the name on a node that answers: nothing to stop (BT-7405).
+        ?assertEqual(ok, beamtalk_actor:sync_send(Ref, stop, [])),
+        ?assertBtError(no_such_process, beamtalk_actor:sync_send(Ref, getValue, []))
     after
         stop_remote(PeerNode, Pid)
     end.

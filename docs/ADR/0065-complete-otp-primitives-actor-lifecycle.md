@@ -158,6 +158,8 @@ Beamtalk bakes this best practice in: errors in `handleInfo:` are logged and the
 
 ### Timer lifecycle: linked to caller
 
+> **Amended by BT-7402 (2026-12-29).** A link does not pass on a normal exit, so a timer outlived an actor that ended by `stop`. The timer process now also monitors the actor that made it, and ends with it however it ends. A timer of a process that is no actor (a script, a REPL evaluation) goes on after a normal end.
+
 Timer processes (`Timer every:do:` and `Timer after:do:`) are **linked to the calling process** via `spawn_link`. This is a change from the current `spawn` implementation. The link ensures:
 - When the actor dies, the Timer process dies automatically — no orphaned ticks
 - If the Timer process is killed externally (e.g., `exit(Pid, kill)`), the link propagates the exit to the actor, triggering supervisor restart. User code errors in the block cannot crash the Timer — they are wrapped in `catch`

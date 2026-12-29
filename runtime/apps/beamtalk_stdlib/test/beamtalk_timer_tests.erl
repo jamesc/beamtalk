@@ -697,7 +697,8 @@ a_block_process_ended_from_outside_is_logged_test() ->
         wait_for_exit(Caller, 1000)
     end).
 
-%% A normal exit does not go through a link, also now that the timer traps exits.
+%% The caller is no actor, as a script or an evaluation in the REPL: its timer stays
+%% (BT-7402; for an actor see stdlib/test/timer_ends_with_actor_test.bt).
 a_timer_goes_on_after_a_normal_exit_of_the_caller_test() ->
     Test = self(),
     Caller = spawn(fun() ->

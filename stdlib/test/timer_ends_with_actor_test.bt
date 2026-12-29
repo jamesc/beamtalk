@@ -1,0 +1,101 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7402: a block timer (`every:do:`, `after:do:`) that an actor made ends with the
+// actor, however the actor ends. A normal end (`stop`) used to leave it running.
+//
+// Fixture: stdlib/test/fixtures/timer_owner_actor.bt
+
+TestCase subclass: TimerEndsWithActorTest
+
+  testEveryEndsAtStop =>
+    self timerFrom: [:a | a makeEvery] endsAfter: [:a | a stop]
+
+  testEveryEndsAtStopWithNormal =>
+    self timerFrom: [:a | a makeEvery] endsAfter: [:a | a stopWith: #normal]
+
+  testEveryEndsAtStopWithShutdown =>
+    self timerFrom: [:a | a makeEvery] endsAfter: [:a | a stopWith: #shutdown]
+
+  testEveryEndsAtKill =>
+    self timerFrom: [:a | a makeEvery] endsAfter: [:a | a kill]
+
+  testAfterEndsAtStop =>
+    self timerFrom: [:a | a makeAfter] endsAfter: [:a | a stop]
+
+  testAfterEndsAtStopWithNormal =>
+    self timerFrom: [:a | a makeAfter] endsAfter: [:a | a stopWith: #normal]
+
+  testAfterEndsAtStopWithShutdown =>
+    self timerFrom: [:a | a makeAfter] endsAfter: [:a | a stopWith: #shutdown]
+
+  testAfterEndsAtKill =>
+    self timerFrom: [:a | a makeAfter] endsAfter: [:a | a kill]
+
+  testEndsWhenTheActorStopsItself =>
+    timer := TimerOwnerActor spawn makeEveryAndStop
+    self waitUntil: [timer isActive not]
+    self deny: timer isActive
+
+  // A timer made in a block of the actor's timer belongs to the actor too.
+  testTimerMadeByATimerBlockEndsAtStop =>
+    self
+      withTable: #timerInnerStop
+      do: [:table |
+        actor := TimerOwnerActor spawn
+        actor makeInnerIn: table
+        self inner: table endsAfter: [actor stop]
+      ]
+
+  testTimerMadeByATimerBlockEndsAtKill =>
+    self
+      withTable: #timerInnerKill
+      do: [:table |
+        actor := TimerOwnerActor spawn
+        actor makeInnerIn: table
+        self inner: table endsAfter: [actor kill]
+      ]
+
+  // As for `cancel`: a block that runs when the actor stops is finished, and doesn't run
+  // again.
+  testRunningBlockIsFinishedAtStop =>
+    self
+      withTable: #timerBusyStop
+      do: [:table |
+        actor := TimerOwnerActor spawn
+        timer := actor makeBusyIn: table
+        self waitUntil: [(table at: #running) notNil]
+        actor stop
+        self waitUntil: [timer isActive not]
+        table at: #go put: true
+        self waitUntil: [(table at: #finished) notNil]
+        self assert: (table at: #finished)
+      ]
+
+  // The test's own process is no actor: its timer is the test's to cancel.
+  testTimerOfATestIsNotTiedToAnActor =>
+    actor := TimerOwnerActor spawn
+    timer := Timer every: 20 do: [nil]
+    actor stop
+    self assert: timer isActive
+    self assert: timer cancel
+
+  timerFrom: make endsAfter: end =>
+    actor := TimerOwnerActor spawn
+    timer := make value: actor
+    self assert: timer isActive
+    end value: actor
+    self waitUntil: [timer isActive not]
+    self deny: timer isActive
+
+  inner: table endsAfter: end =>
+    self waitUntil: [(table at: #inner) notNil]
+    timer := table at: #inner
+    self assert: timer isActive
+    end value
+    self waitUntil: [timer isActive not]
+    self deny: timer isActive
+
+  withTable: name do: block =>
+    table := Ets new: name type: #set
+    [block value: table] ensure: [table delete]

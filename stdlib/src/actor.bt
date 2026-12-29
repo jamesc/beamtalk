@@ -690,7 +690,8 @@ Object subclass: Actor
   ///
   /// Returns a TimeoutProxy that forwards all messages to this actor using
   /// the given timeout (milliseconds, a Duration, or `#infinity`) for
-  /// `gen_server:call`. The default OTP timeout is 5000ms.
+  /// `gen_server:call`. The default OTP timeout is 5000ms. Raises a
+  /// `type_error` for anything else, a negative time or more than 4294967295 ms.
   ///
   /// The proxy is a separate actor process — call `stop` on it when done.
   ///
@@ -703,9 +704,10 @@ Object subclass: Actor
   /// patient stop
   /// ```
   withTimeout: ms :: Timeout | Duration -> TimeoutProxy =>
+    timeout := (Erlang beamtalk_duration) callTimeout: ms in: #Actor selector: #withTimeout:
     proxy := TimeoutProxy spawn
     proxy setTarget: self
-    proxy setTimeoutMs: ms
+    proxy setTimeoutMs: timeout
     proxy
 
   // === Messages to itself, later ===
@@ -832,10 +834,16 @@ Object subclass: Actor
   /// start waits for `initialize`, so a raise fails the supervisor's start
   /// (`#supervisor_start_failed`) or `startChild` (`#child_start_failed`),
   /// and on an OTP restart it fails that restart, which counts against the
-  /// restart intensity. Because the supervisor is waiting, `initialize` must
-  /// not call it (or any ancestor) synchronously: that blocks until the 5 s
-  /// start timeout and fails the start. Make such calls, and slow setup, in
-  /// a `continueWith:` step, which runs after the start has returned.
+  /// restart intensity.
+  ///
+  /// Whoever starts the actor waits for `initialize`, so `initialize` must not
+  /// send to it and wait for the answer. A send to the actor that spawned this
+  /// one, or to an actor that waits for that one, raises `deadlock_detected` at
+  /// once. A call to the supervisor (or any ancestor), or to the actor that
+  /// asked the supervisor for this child, is not detected: it blocks until the
+  /// 5 s timeout and fails the start. Make such calls, and slow setup, in a
+  /// `continueWith:` step, which runs after the start has returned, or send
+  /// with `!`.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -985,7 +993,10 @@ Object subclass: Actor
   /// Gracefully stop this actor (gen_server:stop).
   ///
   /// Equivalent to `stopWith: #normal`. Idempotent: stopping an
-  /// already-stopped actor succeeds silently. Raises `timeout` if the actor
+  /// already-stopped actor succeeds silently, also through its name
+  /// (`Counter named: #c`). A name stands for the actor that holds it now, so
+  /// this stops the new actor if the name was given again, and nothing if
+  /// nobody holds it. Raises `timeout` if the actor
   /// has not finished stopping within 5 seconds, and `node_down` if it is on
   /// another node that cannot be reached (the actor may still be running).
   /// Sent to `self` from inside one of the actor's own methods, the stop
@@ -1013,7 +1024,8 @@ Object subclass: Actor
   /// From another process this waits up to 5 seconds for the actor to
   /// terminate, raising `timeout` if it has not, or `node_down` if the actor
   /// is on another node that cannot be reached (it may still be running);
-  /// stopping an already-stopped actor succeeds silently. Sent
+  /// stopping an already-stopped actor succeeds silently, also through its
+  /// name (see `stop`). Sent
   /// to `self` from inside one of the actor's own methods, it takes effect
   /// after the current message has been handled (a pending caller still
   /// gets its reply), then the actor terminates. Stopping itself from
@@ -1162,7 +1174,8 @@ Object subclass: Actor
   /// Forcefully kill this actor (exit(Pid, kill)).
   ///
   /// Unlike `stop`, kill cannot be trapped by the actor process. Answers
-  /// once the actor is gone. For an actor on another node that cannot be
+  /// once the actor is gone, and at once if it was gone before, also through
+  /// its name (see `stop`). For an actor on another node that cannot be
   /// reached, the kill signal is lost and the actor may still be running, so
   /// this raises `node_down` rather than answering `#ok`; if the node does
   /// not confirm the kill within 5 seconds (it may be partitioned or

@@ -50,10 +50,13 @@ without dispatching (ADR 0002). `>`, `<=` and `>=` come from `Comparable`.
 -export(['<'/2]).
 
 %% Shared call-boundary normaliser for time parameters (BT-5090).
--export([to_timeout/1]).
+-export([to_timeout/1, callTimeout/3]).
 
 -type t() :: #{?BT_CLASS_TAG_KEY := 'Duration', millis := integer()}.
 -export_type([t/0]).
+
+%% The largest timeout that `receive ... after` accepts.
+-define(MAX_TIMEOUT_MS, 4294967295).
 
 -define(MS_PER_SECOND, 1000).
 -define(MS_PER_MINUTE, 60000).
@@ -122,6 +125,27 @@ the `Duration` clause.
 -spec to_timeout(term()) -> term().
 to_timeout(#{?BT_CLASS_TAG_KEY := 'Duration', millis := Ms}) -> Ms;
 to_timeout(Other) -> Other.
+
+-doc """
+`to_timeout/1` for a timeout that is kept for later sends (`withTimeout:`,
+BT-7405): raises a `type_error` of `Class` and `Selector`, which got it, unless
+`gen_server:call/3` takes it.
+""".
+%% `term()`, as for `to_timeout/1`: `infinity` would be any Symbol to the type checker.
+-spec callTimeout(term(), atom(), atom()) -> term().
+callTimeout(Timeout, Class, Selector) ->
+    case to_timeout(Timeout) of
+        infinity ->
+            infinity;
+        Ms when is_integer(Ms), Ms >= 0, Ms =< ?MAX_TIMEOUT_MS ->
+            Ms;
+        _ ->
+            beamtalk_error:raise_type_error(
+                Class,
+                Selector,
+                <<"Timeout must be an Integer or a Duration from 0 to 4294967295 ms, or #infinity">>
+            )
+    end.
 
 %%% ============================================================================
 %%% Instance Methods — Conversions
