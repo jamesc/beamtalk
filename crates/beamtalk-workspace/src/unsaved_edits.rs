@@ -63,12 +63,15 @@ impl UnsavedEdits {
             let _ = writeln!(text, "  and {} more", count - MAX_LISTED);
         }
         let _ = write!(text, "If you stop now, {they} won't be written to them.");
-        if self.edits.iter().any(|e| e.source.is_some()) {
-            let _ = write!(
-                text,
-                " A copy of {their} text stays in {}",
-                self.sources.display()
-            );
+        // A rename or a removal has no text.
+        let copies = self.edits.iter().filter(|e| e.source.is_some()).count();
+        let of = if copies == count {
+            format!("{their} text")
+        } else {
+            format!("the text of {copies} of them")
+        };
+        if copies > 0 {
+            let _ = write!(text, " A copy of {of} stays in {}", self.sources.display());
         }
         Some(text)
     }
@@ -302,6 +305,15 @@ mod tests {
         assert!(notice.contains("  Cart >> extra\n"));
         let sources = dir.path().join("changes").join("sources");
         assert!(notice.contains(&sources.display().to_string()), "{notice}");
+    }
+
+    #[test]
+    fn a_copy_is_promised_only_for_what_has_a_text() {
+        let one = V0_9_0.replacen("\"000000-source.bt\"", "null", 1);
+        let notice = unsaved_edits_notice(workspace(&one).path()).unwrap();
+        assert!(notice.contains("text of 1 of them stays"), "{notice}");
+        let notice = unsaved_edits_notice(workspace(V0_9_0).path()).unwrap();
+        assert!(notice.contains("copy of their text stays"), "{notice}");
     }
 
     #[test]

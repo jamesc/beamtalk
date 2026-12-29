@@ -97,7 +97,10 @@ pub fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The rows of the list and the note about missing programs.
 #[tauri::command(async)]
-pub fn list_workspaces(state: State<'_, AppState>) -> Result<PickerView, String> {
+pub fn list_workspaces(
+    state: State<'_, AppState>,
+    wanted: State<'_, projects::Wanted>,
+) -> Result<PickerView, String> {
     let mut summaries = projects::all(&state).map_err(|e| e.to_string())?;
     let remembered = locked(&state.projects).clone();
     summaries.retain(|workspace| !remembered.is_hidden(workspace));
@@ -127,7 +130,7 @@ pub fn list_workspaces(state: State<'_, AppState>) -> Result<PickerView, String>
     Ok(PickerView {
         workspaces,
         missing,
-        wanted: locked(&state.wanted).take(),
+        wanted: wanted.take(),
     })
 }
 

@@ -12,6 +12,7 @@
 //! dialogs they wait for need that too.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -48,6 +49,8 @@ pub fn all(state: &AppState) -> Result<Vec<WorkspaceSummary>, BrokerError> {
         alive: false,
         version: None,
         last_active: None,
+        started: None,
+        stopped_idle: false,
     }));
     Ok(found)
 }
@@ -358,13 +361,25 @@ pub fn remember(
     }
 }
 
+/// The workspace that `beamtalk ide --app` asked this app to open, until the list
+/// has heard of it. Apart from [`AppState`], which is ready later than another
+/// start of the app may ask.
+#[derive(Default)]
+pub struct Wanted(Mutex<Option<String>>);
+
+impl Wanted {
+    pub fn take(&self) -> Option<String> {
+        locked(&self.0).take()
+    }
+}
+
 /// Note the workspace that `args` ask to open: `--workspace <id>`, which
 /// `beamtalk ide --app` starts the app with. The list opens it, as if clicked.
-pub fn wanted_by(state: &AppState, args: &[String]) {
+pub fn wanted_by(wanted: &Wanted, args: &[String]) {
     let mut args = args.iter().skip_while(|arg| *arg != "--workspace");
     if let Some(id) = args.nth(1) {
         tracing::info!(workspace_id = %id, "asked to open a workspace");
-        *locked(&state.wanted) = Some(id.clone());
+        *locked(&wanted.0) = Some(id.clone());
     }
 }
 
@@ -413,6 +428,8 @@ mod tests {
             alive,
             version: None,
             last_active: None,
+            started: None,
+            stopped_idle: false,
         }
     }
 
@@ -428,11 +445,11 @@ mod tests {
 
     #[test]
     fn the_app_is_asked_for_a_workspace_by_its_arguments() {
-        let state = AppState::new(Launcher::Named(PathBuf::new()));
+        let wanted = Wanted::default();
         let asked = |args: &[&str]| {
             let args: Vec<_> = args.iter().map(ToString::to_string).collect();
-            wanted_by(&state, &args);
-            locked(&state.wanted).take()
+            wanted_by(&wanted, &args);
+            wanted.take()
         };
         assert_eq!(asked(&["beamtalk-desktop"]), None);
         assert_eq!(asked(&["beamtalk-desktop", "--workspace"]), None);

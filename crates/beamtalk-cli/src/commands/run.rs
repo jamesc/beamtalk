@@ -865,9 +865,22 @@ fn hidden_client_command(
     cmd.into_command()
 }
 
+/// Erlang that ends the idle monitor of the workspace on `node`: one that
+/// `beamtalk repl` or `workspace start` started stops when nobody uses it for
+/// four hours, and a service in it with it. Its supervisor doesn't start a child
+/// again that was ended through it. It works in a workspace of any version; one
+/// without an idle monitor answers an error, which says nothing here.
+fn keep_running_fragment(node: &str) -> String {
+    format!(
+        "rpc:call('{node}', supervisor, terminate_child, \
+         [beamtalk_workspace_sup, beamtalk_idle_monitor], 30000)"
+    )
+}
+
 /// Probe whether the named OTP application is already running in the project's workspace.
 ///
-/// Returns `Some(port)` if the application is running, `None` otherwise.
+/// Returns `Some(port)` if the application is running, `None` otherwise. Its
+/// workspace then runs until it is stopped ([`keep_running_fragment`]).
 /// Failures are swallowed — callers fall through to the normal startup path.
 fn probe_running_workspace_app(
     env: &Env,
@@ -895,10 +908,11 @@ fn probe_running_workspace_app(
              L when is_list(L) -> [element(1, A) || A <- L] \
          end, \
          case lists:member('{app_name}', Names) of \
-             true -> io:format(\"running~n\"), halt(0); \
+             true -> {keep_running}, io:format(\"running~n\"), halt(0); \
              false -> io:format(\"not_running~n\"), halt(0) \
          end.",
         node = node_info.node_name,
+        keep_running = keep_running_fragment(&node_info.node_name),
     );
 
     let mut args = repl_startup::beam_pa_args(&beam_paths);
@@ -923,6 +937,7 @@ fn probe_running_workspace_app(
 /// Ensure the named OTP application is running inside an existing workspace node.
 ///
 /// Returns `true` if the app was already running, `false` if it was just started.
+/// The workspace then runs until it is stopped ([`keep_running_fragment`]).
 #[expect(
     clippy::too_many_arguments,
     reason = "the resolved Env and BeamtalkPaths travel as two explicit arguments (BT-6056)"
@@ -953,10 +968,11 @@ fn ensure_otp_app_in_workspace(
          rpc:call('{workspace_node}', beamtalk_workspace_bootstrap, activate_project_modules, [<<\"{project_path_escaped}\"/utf8>>], 30000), \
          Result = rpc:call('{workspace_node}', application, ensure_all_started, ['{app_name}'], 30000), \
          case Result of \
-             {{ok, []}} -> io:format(\"already~n\"), halt(0); \
-             {{ok, _}} -> io:format(\"started~n\"), halt(0); \
+             {{ok, []}} -> {keep_running}, io:format(\"already~n\"), halt(0); \
+             {{ok, _}} -> {keep_running}, io:format(\"started~n\"), halt(0); \
              _ -> io:format(\"error: ~tp~n\", [Result]), halt(1) \
-         end."
+         end.",
+        keep_running = keep_running_fragment(workspace_node),
     );
 
     let mut args = repl_startup::beam_pa_args(beam_paths);

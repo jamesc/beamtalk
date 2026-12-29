@@ -255,7 +255,8 @@ outside the op vocabulary this table tracks: a **list of projects** (BT-7347:
 search, open, start, stop, new project) that reads the local filesystem and,
 to start or stop a workspace, make a project or open the IDE in the browser,
 runs the installed CLI's `workspace start`, `workspace stop`, `new --app` and
-`ide`. It takes its IDE from the same places as `ide`, with the same code (BT-7348). It never speaks the REPL-op wire protocol — see
+`ide`. It starts a workspace with an `--idle-timeout` that never ends, so that it
+runs until a person stops it (BT-7348). It takes its IDE from the same places as `ide`, with the same code (BT-7348). It never speaks the REPL-op wire protocol — see
 [`docs/deployment/desktop-attach-client.md`](../deployment/desktop-attach-client.md)
 for that surface. `check-surface-drift` has nothing to enforce here because
 no op, CLI subcommand, meta-command, or MCP/LSP binding changed.
