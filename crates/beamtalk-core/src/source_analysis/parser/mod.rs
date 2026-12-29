@@ -350,35 +350,32 @@ fn drop_cascaded_errors(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
 
 /// The tokens after which a `//` was most likely meant as a division, as in `#(7 // 2)`:
 /// it stands after a value, and what follows is a value and the bracket that the code then
-/// lacks. A comment that was meant as one hardly ever has that bracket (BT-7407). Outside
-/// of a bracket no bracket can lack, so `x := 0 // 1) start here` is a comment.
+/// lacks. That must be the one that closes the innermost open bracket, so a numbered comment
+/// like `[x := 0 // 1) start here` is none (BT-7407).
 fn comments_that_look_like_divisions(tokens: &[Token]) -> Vec<Span> {
-    let mut open = 0_usize;
+    let mut closers = Vec::new();
     tokens
         .windows(2)
         .filter(|pair| {
             match pair[0].kind() {
-                TokenKind::LeftParen
-                | TokenKind::LeftBracket
-                | TokenKind::LeftBrace
-                | TokenKind::MapOpen
-                | TokenKind::ListOpen
-                | TokenKind::ArrayOpen => open += 1,
+                TokenKind::LeftParen | TokenKind::ListOpen => closers.push(')'),
+                TokenKind::LeftBracket | TokenKind::ArrayOpen => closers.push(']'),
+                TokenKind::LeftBrace | TokenKind::MapOpen => closers.push('}'),
                 TokenKind::RightParen | TokenKind::RightBracket | TokenKind::RightBrace => {
-                    open = open.saturating_sub(1);
+                    closers.pop();
                 }
                 _ => {}
             }
-            open > 0
-        })
-        .filter(|pair| {
+            let Some(&missing) = closers.last() else {
+                return false;
+            };
             pair[0]
                 .trailing_trivia()
                 .iter()
                 .chain(pair[1].leading_trivia())
                 .take_while(|trivia| !trivia.as_str().contains('\n'))
                 .any(|trivia| {
-                    matches!(trivia, super::Trivia::LineComment(text) if closes_after_a_value(text))
+                    matches!(trivia, super::Trivia::LineComment(text) if closer_after_a_value(text) == Some(missing))
                 })
         })
         .filter(|pair| {
@@ -391,11 +388,11 @@ fn comments_that_look_like_divisions(tokens: &[Token]) -> Vec<Span> {
         .collect()
 }
 
-/// Whether the text of a comment is a value and then a bracket that it doesn't open.
-fn closes_after_a_value(comment: &str) -> bool {
+/// The bracket in the text of a comment that it doesn't open, when only a value stands before.
+fn closer_after_a_value(comment: &str) -> Option<char> {
     let text = comment.trim_start_matches('/');
     let mut open = 0_usize;
-    let closer = text.char_indices().find(|(_, c)| match c {
+    let (end, closer) = text.char_indices().find(|(_, c)| match c {
         '(' | '[' | '{' => {
             open += 1;
             false
@@ -406,16 +403,14 @@ fn closes_after_a_value(comment: &str) -> bool {
         }
         ')' | ']' | '}' => true,
         _ => false,
-    });
-    let Some((end, _)) = closer else {
-        return false;
-    };
+    })?;
     let value = text[..end].split(',').next().unwrap_or_default().trim();
-    value.starts_with(|c: char| c.is_alphanumeric() || c == '(' || c == '-')
+    let is_value = value.starts_with(|c: char| c.is_alphanumeric() || c == '(' || c == '-')
         && value.split_whitespace().count() <= 3
         && value
             .chars()
-            .all(|c| c.is_alphanumeric() || "_.-+*() ".contains(c))
+            .all(|c| c.is_alphanumeric() || "_.-+*() ".contains(c));
+    is_value.then_some(closer)
 }
 
 /// Gives the first error at or after each of these comments the hint that says what `//` is.

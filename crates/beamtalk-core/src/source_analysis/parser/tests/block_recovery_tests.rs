@@ -467,6 +467,7 @@ fn a_comment_that_was_meant_as_a_division_is_explained() {
         "#(1 // one\n, 2)",
         "(7 // two\n)",
         "count := 0 // 1) start here\nx := 1\nfoo := #(1, 2",
+        "xs do: [:x |\n  total := 0 // 1) reset\n  total foo]\nfoo := #(1, 2\n",
     ] {
         assert_eq!(hinted(source), 0, "{source}");
     }
