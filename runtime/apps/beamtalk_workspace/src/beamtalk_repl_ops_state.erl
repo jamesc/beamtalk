@@ -147,8 +147,18 @@ handle_agent_turn(Params) ->
         Owner when
             is_binary(Key), Key =/= <<>>, is_binary(Turn), Turn =/= <<>>, is_pid(Owner)
         ->
-            ok = beamtalk_workspace_turns:open(Key, Turn, Owner),
-            {value, #{<<"turn">> => Turn}};
+            %% An entry can't hold a longer one: its edits would silently have none.
+            case beamtalk_refactor_support:bound_author(Turn) of
+                {ok, Turn} ->
+                    ok = beamtalk_workspace_turns:open(Key, Turn, Owner),
+                    {value, #{<<"turn">> => Turn}};
+                _ ->
+                    {error,
+                        invalid_scope(
+                            <<"agent-turn: turn must be valid UTF-8 of at most 256 bytes">>,
+                            <<"Send a shorter id.">>
+                        )}
+            end;
         _ ->
             {error,
                 invalid_scope(

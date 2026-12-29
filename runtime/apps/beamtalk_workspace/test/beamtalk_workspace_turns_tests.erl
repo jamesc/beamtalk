@@ -186,6 +186,18 @@ only_an_ide(#{shell := Shell} = Ctx) ->
         {error, #beamtalk_error{kind = invalid_argument}},
         request([admin], Shell, <<"agent-turn">>, maps:remove(owner, Params))
     ),
+    %% One that an entry could not hold is refused, and not left out without a word.
+    [
+        ?assertMatch(
+            {error, #beamtalk_error{kind = invalid_argument}},
+            beamtalk_repl_ops:request(
+                <<"agent-turn">>,
+                #{<<"key">> => ?KEY, <<"turn">> => Turn, <<"owner">> => self()},
+                self()
+            )
+        )
+     || Turn <- [binary:copy(<<"q">>, 257), <<255>>]
+    ],
     ?assertEqual([], open_turns(Ctx)).
 
 two_keys(Ctx) ->

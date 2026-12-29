@@ -409,7 +409,7 @@ ops() ->
             beamtalk_repl_ops_state,
             [<<"key">>],
             [<<"turn">>, <<"owner">>],
-            always,
+            workspace,
             admin,
             <<
                 "Say which question an IDE's agent works on (`turn`, until the process `owner` ends), "

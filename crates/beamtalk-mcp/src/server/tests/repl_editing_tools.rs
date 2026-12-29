@@ -1042,7 +1042,7 @@ async fn list_changes_and_dirty_methods_read_the_changes_op() {
             changelog_entry(1, "saved", &serde_json::json!({"active": false})),
             changelog_entry(2, "value", &serde_json::json!({"shadowed": true})),
             changelog_entry(3, "reset", &serde_json::json!({"clean": true})),
-            changelog_entry(4, "value", &serde_json::json!({})),
+            changelog_entry(4, "value", &serde_json::json!({"turn": "5f2c"})),
         ],
         "truncated": false,
         "dirty": {"Counter": ["value"]},
@@ -1064,7 +1064,7 @@ async fn list_changes_and_dirty_methods_read_the_changes_op() {
         serde_json::json!([{
             "seq": 4, "className": "Counter", "selector": "value", "side": "instance",
             "kind": "instance", "intent": "durable", "authorKind": "agent",
-            "flushable": true, "diff": "+  value => 1\n",
+            "turn": "5f2c", "flushable": true, "diff": "+  value => 1\n",
         }])
     );
     let dirty = call_text(&mcp.dirty_methods().await.unwrap());
