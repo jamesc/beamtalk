@@ -618,9 +618,7 @@ mod tests {
     val
 "#;
         let diags = collect_lint_diagnostics(source);
-        let has_dnu = diags
-            .iter()
-            .any(|d| d.message.contains("does not understand"));
+        let has_dnu = diags.iter().any(|d| d.message.contains(" has no "));
         assert!(
             has_dnu,
             "DNU hint should be present in lint diagnostics, got: {diags:?}"

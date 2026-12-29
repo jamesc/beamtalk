@@ -43,7 +43,7 @@ fn about_gone(src: &str, other_files: &[&str], knowledge_scope: KnowledgeScope) 
     analyse_full(&parsed(src), context.with_package(&package))
         .diagnostics
         .iter()
-        .filter(|d| d.message.contains("`Gone`"))
+        .filter(|d| (d.message.contains("called Gone.") || d.message.contains("`Gone`")))
         .map(|d| d.message.to_string())
         .collect()
 }
@@ -88,7 +88,9 @@ fn a_declared_name_without_its_class_is_not_unknown() {
         let analysed = analyse_full(&parsed(src), context.with_package(&package));
         let found = &analysed.result.diagnostics;
         assert!(
-            !found.iter().any(|d| d.message.contains("`Gone`")),
+            !found
+                .iter()
+                .any(|d| (d.message.contains("called Gone.") || d.message.contains("`Gone`"))),
             "{use_kind}: {found:?}"
         );
     }

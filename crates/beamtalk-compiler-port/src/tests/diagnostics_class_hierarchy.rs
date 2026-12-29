@@ -160,7 +160,7 @@ fn diagnostics_class_hierarchy_alone_reproduces_false_protocol_mismatch() {
         "expected the pre-fix false type mismatch, got: {messages:?}"
     );
     assert!(
-        messages.iter().any(|m| m.contains("does not understand")),
+        messages.iter().any(|m| m.contains(" has no ")),
         "expected the pre-fix false Dnu hint, got: {messages:?}"
     );
 }
@@ -229,7 +229,7 @@ fn diagnostics_protocol_registry_suppresses_false_protocol_mismatch() {
              expected, got: {messages:?}"
     );
     assert!(
-        !messages.iter().any(|m| m.contains("does not understand")),
+        !messages.iter().any(|m| m.contains(" has no ")),
         "TimeoutToken's required selectors are known — no Dnu hint expected, \
              got: {messages:?}"
     );
@@ -347,7 +347,7 @@ fn compile_class_hierarchy_alone_reproduces_false_protocol_mismatch() {
         "expected the pre-fix false type mismatch, got: {warnings:?}"
     );
     assert!(
-        warnings.iter().any(|m| m.contains("does not understand")),
+        warnings.iter().any(|m| m.contains(" has no ")),
         "expected the pre-fix false Dnu hint, got: {warnings:?}"
     );
 }
@@ -401,7 +401,7 @@ fn compile_protocol_registry_suppresses_false_protocol_mismatch() {
              expected, got: {warnings:?}"
     );
     assert!(
-        !warnings.iter().any(|m| m.contains("does not understand")),
+        !warnings.iter().any(|m| m.contains(" has no ")),
         "TimeoutToken's required selectors are known — no Dnu hint expected, \
              got: {warnings:?}"
     );
@@ -461,7 +461,7 @@ fn compile_method_protocol_registry_suppresses_false_protocol_mismatch() {
              expected, got: {warnings:?}"
     );
     assert!(
-        !warnings.iter().any(|m| m.contains("does not understand")),
+        !warnings.iter().any(|m| m.contains(" has no ")),
         "TimeoutToken's required selectors are known — no Dnu hint expected, \
              got: {warnings:?}"
     );

@@ -1083,7 +1083,7 @@ mod tests {
             found.extend(
                 file.diagnostics
                     .iter()
-                    .filter(|d| d.message.contains("Unresolved class"))
+                    .filter(|d| d.message.contains("No class is called"))
                     .map(|d| d.message.to_string()),
             );
         });

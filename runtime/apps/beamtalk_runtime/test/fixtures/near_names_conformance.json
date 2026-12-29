@@ -1,0 +1,37 @@
+{
+ "near": [
+  {"target": "Acount", "candidates": ["Account", "Actor", "Object"], "near": ["Account"]},
+  {"target": "depositt:", "candidates": ["balance", "deposit:", "withdraw:"], "near": ["deposit:"]},
+  {"target": "deposit", "candidates": ["balance", "deposit:"], "near": ["deposit:"]},
+  {"target": "size:", "candidates": ["size", "isEmpty"], "near": ["size"]},
+  {"target": "at", "candidates": ["at:", "at:put:", "as"], "near": ["at:"]},
+  {"target": "do", "candidates": ["do:", "to:"], "near": ["do:"]},
+  {"target": "lenght", "candidates": ["length", "size"], "near": ["length"]},
+  {"target": "Lsit", "candidates": ["List", "Set"], "near": ["List"]},
+  {"target": "ab", "candidates": ["ac", "abc"], "near": []},
+  {"target": "foo", "candidates": ["bar", "boo", "zoo", "size"], "near": ["boo", "zoo"]},
+  {"target": "foo", "candidates": ["aoo", "boo", "coo", "doo", "fo"], "near": ["aoo", "boo", "coo"]},
+  {"target": "Widget", "candidates": ["Gadget", "Wizard"], "near": ["Gadget"]},
+  {"target": "Money", "candidates": ["Monad", "Map"], "near": []},
+  {"target": "spwan", "candidates": ["spawn", "span"], "near": ["span", "spawn"]},
+  {"target": "collectt:", "candidates": ["collect:", "select:", "collect"], "near": ["collect:"]},
+  {"target": "printStrng", "candidates": ["printString", "printOn:"], "near": ["printString"]},
+  {"target": "deposit:foo:", "candidates": ["deposit:"], "near": []},
+  {"target": "incrementBy", "candidates": ["incrementBy:", "increment"], "near": ["incrementBy:"]},
+  {"target": "Account", "candidates": ["Account"], "near": []},
+  {"target": "+", "candidates": ["-", "*"], "near": []},
+  {"target": "=:=", "candidates": ["=/=", "=="], "near": []},
+  {"target": "Größe", "candidates": ["Grösse", "Größer", "Große"], "near": ["Große", "Größer"]},
+  {"target": "anything", "candidates": [], "near": []}
+ ],
+ "messages": [
+  {"class": "Acount", "selector": null, "class_side": false, "near": ["Account"], "text": "No class is called Acount. Did you mean Account?"},
+  {"class": "Foo", "selector": null, "class_side": false, "near": [], "text": "No class is called Foo."},
+  {"class": "Account", "selector": "depositt:", "class_side": false, "near": ["deposit:"], "text": "Account has no depositt:. Did you mean deposit:?"},
+  {"class": "Account", "selector": "foo", "class_side": false, "near": ["boo", "zoo"], "text": "Account has no foo. Did you mean boo or zoo?"},
+  {"class": "Account", "selector": "foo", "class_side": false, "near": ["aoo", "boo", "coo"], "text": "Account has no foo. Did you mean aoo, boo or coo?"},
+  {"class": "Account", "selector": "spwan", "class_side": true, "near": ["spawn"], "text": "Account class has no spwan. Did you mean spawn?"},
+  {"class": "UndefinedObject", "selector": "foo", "class_side": false, "near": [], "text": "nil has no foo."},
+  {"class": "UndefinedObject", "selector": "foo", "class_side": true, "near": [], "text": "UndefinedObject class has no foo."}
+ ]
+}

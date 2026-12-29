@@ -2550,7 +2550,7 @@ fn e2e_sync_checks_files_against_each_others_new_version() {
         "\"outcome\""
     );
     let refused = client.eval("start value").unwrap_err();
-    assert!(refused.contains("does not understand"), "{refused}");
+    assert!(refused.contains(" has no "), "{refused}");
 
     write(&[
         (

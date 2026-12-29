@@ -24,7 +24,7 @@ fn return_type<'a>(
 fn dnu_messages(diagnostics: &[crate::source_analysis::Diagnostic]) -> Vec<&str> {
     diagnostics
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .map(|d| d.message.as_str())
         .collect()
 }

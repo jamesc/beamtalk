@@ -15,6 +15,7 @@ use crate::ast::{
 use crate::ast::{first_invalid_guard_expr, is_guard_operator};
 use crate::ast_walker::{walk_expression, walk_module};
 use crate::semantic_analysis::ClassHierarchy;
+use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory};
 use ecow::EcoString;
 use std::collections::HashSet;
@@ -494,17 +495,25 @@ pub(crate) fn is_concrete_leaf_class(class_name: &str, hierarchy: &ClassHierarch
 pub(crate) fn check_type_pattern_classes(
     module: &Module,
     hierarchy: &ClassHierarchy,
+    protocol_registry: &ProtocolRegistry,
     report_unknown_names: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     walk_module(module, &mut |expr| {
-        visit_type_pattern_classes(expr, hierarchy, report_unknown_names, diagnostics);
+        visit_type_pattern_classes(
+            expr,
+            hierarchy,
+            protocol_registry,
+            report_unknown_names,
+            diagnostics,
+        );
     });
 }
 
 fn visit_type_pattern_classes(
     expr: &Expression,
     hierarchy: &ClassHierarchy,
+    protocol_registry: &ProtocolRegistry,
     report_unknown_names: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -513,7 +522,13 @@ fn visit_type_pattern_classes(
     };
 
     for arm in arms {
-        check_pattern_type_classes(&arm.pattern, hierarchy, report_unknown_names, diagnostics);
+        check_pattern_type_classes(
+            &arm.pattern,
+            hierarchy,
+            protocol_registry,
+            report_unknown_names,
+            diagnostics,
+        );
     }
 }
 
@@ -522,32 +537,69 @@ fn visit_type_pattern_classes(
 fn check_pattern_type_classes(
     pattern: &Pattern,
     hierarchy: &ClassHierarchy,
+    protocol_registry: &ProtocolRegistry,
     report_unknown_names: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     match pattern {
         Pattern::Type { class, .. } => {
-            validate_type_pattern_class(class, hierarchy, report_unknown_names, diagnostics);
+            validate_type_pattern_class(
+                class,
+                hierarchy,
+                protocol_registry,
+                report_unknown_names,
+                diagnostics,
+            );
         }
         Pattern::Tuple { elements, .. } => {
             for elem in elements {
-                check_pattern_type_classes(elem, hierarchy, report_unknown_names, diagnostics);
+                check_pattern_type_classes(
+                    elem,
+                    hierarchy,
+                    protocol_registry,
+                    report_unknown_names,
+                    diagnostics,
+                );
             }
         }
         Pattern::List { elements, tail, .. } => {
             for elem in elements {
-                check_pattern_type_classes(elem, hierarchy, report_unknown_names, diagnostics);
+                check_pattern_type_classes(
+                    elem,
+                    hierarchy,
+                    protocol_registry,
+                    report_unknown_names,
+                    diagnostics,
+                );
             }
             if let Some(tail_pat) = tail {
-                check_pattern_type_classes(tail_pat, hierarchy, report_unknown_names, diagnostics);
+                check_pattern_type_classes(
+                    tail_pat,
+                    hierarchy,
+                    protocol_registry,
+                    report_unknown_names,
+                    diagnostics,
+                );
             }
         }
         Pattern::Array { elements, rest, .. } => {
             for elem in elements {
-                check_pattern_type_classes(elem, hierarchy, report_unknown_names, diagnostics);
+                check_pattern_type_classes(
+                    elem,
+                    hierarchy,
+                    protocol_registry,
+                    report_unknown_names,
+                    diagnostics,
+                );
             }
             if let Some(rest_pat) = rest {
-                check_pattern_type_classes(rest_pat, hierarchy, report_unknown_names, diagnostics);
+                check_pattern_type_classes(
+                    rest_pat,
+                    hierarchy,
+                    protocol_registry,
+                    report_unknown_names,
+                    diagnostics,
+                );
             }
         }
         Pattern::Map { pairs, .. } => {
@@ -555,6 +607,7 @@ fn check_pattern_type_classes(
                 check_pattern_type_classes(
                     &pair.value,
                     hierarchy,
+                    protocol_registry,
                     report_unknown_names,
                     diagnostics,
                 );
@@ -565,6 +618,7 @@ fn check_pattern_type_classes(
                 check_pattern_type_classes(
                     &segment.value,
                     hierarchy,
+                    protocol_registry,
                     report_unknown_names,
                     diagnostics,
                 );
@@ -572,7 +626,13 @@ fn check_pattern_type_classes(
         }
         Pattern::Constructor { keywords, .. } => {
             for (_, binding) in keywords {
-                check_pattern_type_classes(binding, hierarchy, report_unknown_names, diagnostics);
+                check_pattern_type_classes(
+                    binding,
+                    hierarchy,
+                    protocol_registry,
+                    report_unknown_names,
+                    diagnostics,
+                );
             }
         }
         Pattern::Wildcard(_) | Pattern::Literal(_, _) | Pattern::Variable(_) | Pattern::Nil(_) => {}
@@ -582,6 +642,7 @@ fn check_pattern_type_classes(
 fn validate_type_pattern_class(
     class: &Identifier,
     hierarchy: &ClassHierarchy,
+    protocol_registry: &ProtocolRegistry,
     report_unknown_names: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -654,7 +715,12 @@ fn validate_type_pattern_class(
         // `check_unresolved_classes`: open-world assumption when the
         // whole project is not known.
         if report_unknown_names && !hierarchy.is_declared(class_name) {
-            diagnostics.push(unresolved_class_diagnostic(class_name, class.span));
+            diagnostics.push(unresolved_class_diagnostic(
+                class_name,
+                hierarchy,
+                protocol_registry,
+                class.span,
+            ));
         }
         return;
     }
@@ -800,7 +866,13 @@ mod tests {
         let module = parse_ok(src);
         let hierarchy = ClassHierarchy::with_builtins();
         let mut diagnostics = Vec::new();
-        check_type_pattern_classes(&module, &hierarchy, false, &mut diagnostics);
+        check_type_pattern_classes(
+            &module,
+            &hierarchy,
+            &ProtocolRegistry::new(),
+            false,
+            &mut diagnostics,
+        );
         diagnostics
     }
 
@@ -1138,7 +1210,13 @@ mod tests {
     fn type_pattern_known_leaf_class_no_diagnostics() {
         let (module, hierarchy) = hierarchy_for("x match: [s :: String -> s; _ -> \"\"]");
         let mut diagnostics = Vec::new();
-        check_type_pattern_classes(&module, &hierarchy, true, &mut diagnostics);
+        check_type_pattern_classes(
+            &module,
+            &hierarchy,
+            &ProtocolRegistry::new(),
+            true,
+            &mut diagnostics,
+        );
         assert!(
             diagnostics.is_empty(),
             "Expected no diagnostics for a known leaf class, got: {diagnostics:?}"
@@ -1152,7 +1230,13 @@ mod tests {
     fn type_pattern_integer_not_flagged_non_leaf() {
         let (module, hierarchy) = hierarchy_for("x match: [n :: Integer -> n; _ -> 0]");
         let mut diagnostics = Vec::new();
-        check_type_pattern_classes(&module, &hierarchy, true, &mut diagnostics);
+        check_type_pattern_classes(
+            &module,
+            &hierarchy,
+            &ProtocolRegistry::new(),
+            true,
+            &mut diagnostics,
+        );
         assert!(
             diagnostics.is_empty(),
             "Expected no diagnostics for Integer, got: {diagnostics:?}"
@@ -1170,7 +1254,13 @@ mod tests {
     fn type_pattern_boolean_not_flagged_non_leaf() {
         let (module, hierarchy) = hierarchy_for("x match: [b :: Boolean -> b; _ -> 0]");
         let mut diagnostics = Vec::new();
-        check_type_pattern_classes(&module, &hierarchy, true, &mut diagnostics);
+        check_type_pattern_classes(
+            &module,
+            &hierarchy,
+            &ProtocolRegistry::new(),
+            true,
+            &mut diagnostics,
+        );
         assert!(
             diagnostics.is_empty(),
             "Expected no diagnostics for Boolean, got: {diagnostics:?}"
@@ -1189,7 +1279,13 @@ mod tests {
             "precondition: Binary has a subclass (String)"
         );
         let mut diagnostics = Vec::new();
-        check_type_pattern_classes(&module, &hierarchy, true, &mut diagnostics);
+        check_type_pattern_classes(
+            &module,
+            &hierarchy,
+            &ProtocolRegistry::new(),
+            true,
+            &mut diagnostics,
+        );
         assert!(
             diagnostics.is_empty(),
             "Expected no diagnostics for Binary, got: {diagnostics:?}"
@@ -1229,7 +1325,13 @@ mod tests {
     fn type_pattern_unknown_class_warns_when_cross_file_loaded() {
         let (module, hierarchy) = hierarchy_for("x match: [s :: Sting -> s; _ -> \"\"]");
         let mut diagnostics = Vec::new();
-        check_type_pattern_classes(&module, &hierarchy, true, &mut diagnostics);
+        check_type_pattern_classes(
+            &module,
+            &hierarchy,
+            &ProtocolRegistry::new(),
+            true,
+            &mut diagnostics,
+        );
         assert_eq!(
             diagnostics.len(),
             1,
@@ -1249,7 +1351,13 @@ mod tests {
     fn type_pattern_unknown_class_silent_without_cross_file() {
         let (module, hierarchy) = hierarchy_for("x match: [s :: Sting -> s; _ -> \"\"]");
         let mut diagnostics = Vec::new();
-        check_type_pattern_classes(&module, &hierarchy, false, &mut diagnostics);
+        check_type_pattern_classes(
+            &module,
+            &hierarchy,
+            &ProtocolRegistry::new(),
+            false,
+            &mut diagnostics,
+        );
         assert!(
             diagnostics.is_empty(),
             "Expected no diagnostics without cross-file metadata, got: {diagnostics:?}"
@@ -1264,7 +1372,13 @@ mod tests {
             "Object subclass: Shape\nShape subclass: Circle\nx match: [s :: Shape -> s; _ -> 0]",
         );
         let mut diagnostics = Vec::new();
-        check_type_pattern_classes(&module, &hierarchy, true, &mut diagnostics);
+        check_type_pattern_classes(
+            &module,
+            &hierarchy,
+            &ProtocolRegistry::new(),
+            true,
+            &mut diagnostics,
+        );
         assert!(
             diagnostics.is_empty(),
             "Expected no diagnostics for a non-leaf class, got: {diagnostics:?}"
@@ -1279,7 +1393,13 @@ mod tests {
             "abstract Object subclass: Shape\nShape subclass: Circle\nx match: [s :: Shape -> s; _ -> 0]",
         );
         let mut diagnostics = Vec::new();
-        check_type_pattern_classes(&module, &hierarchy, true, &mut diagnostics);
+        check_type_pattern_classes(
+            &module,
+            &hierarchy,
+            &ProtocolRegistry::new(),
+            true,
+            &mut diagnostics,
+        );
         assert!(
             diagnostics.is_empty(),
             "Expected no diagnostics for an abstract non-leaf class, got: {diagnostics:?}"
@@ -1292,7 +1412,13 @@ mod tests {
         let (module, hierarchy) =
             hierarchy_for("Object subclass: Circle\nx match: [s :: Circle -> s; _ -> 0]");
         let mut diagnostics = Vec::new();
-        check_type_pattern_classes(&module, &hierarchy, true, &mut diagnostics);
+        check_type_pattern_classes(
+            &module,
+            &hierarchy,
+            &ProtocolRegistry::new(),
+            true,
+            &mut diagnostics,
+        );
         assert!(
             diagnostics.is_empty(),
             "Expected no diagnostics for a leaf user class, got: {diagnostics:?}"
@@ -1308,7 +1434,13 @@ mod tests {
             "Supervisor subclass: WebApp\n  childSpecs => #()\nx match: [s :: WebApp -> s; _ -> 0]",
         );
         let mut diagnostics = Vec::new();
-        check_type_pattern_classes(&module, &hierarchy, true, &mut diagnostics);
+        check_type_pattern_classes(
+            &module,
+            &hierarchy,
+            &ProtocolRegistry::new(),
+            true,
+            &mut diagnostics,
+        );
         assert!(
             diagnostics.is_empty(),
             "Expected no diagnostics for a leaf Supervisor subclass, got: {diagnostics:?}"
@@ -1322,7 +1454,13 @@ mod tests {
             "Object subclass: Widget\nDynamicSupervisor(Widget) subclass: Pool\n  childClass => Widget\nx match: [p :: Pool -> p; _ -> 0]",
         );
         let mut diagnostics = Vec::new();
-        check_type_pattern_classes(&module, &hierarchy, true, &mut diagnostics);
+        check_type_pattern_classes(
+            &module,
+            &hierarchy,
+            &ProtocolRegistry::new(),
+            true,
+            &mut diagnostics,
+        );
         assert!(
             diagnostics.is_empty(),
             "Expected no diagnostics for a leaf DynamicSupervisor subclass, got: {diagnostics:?}"
@@ -1338,7 +1476,13 @@ mod tests {
     fn type_pattern_abstract_supervisor_base_is_error() {
         let (module, hierarchy) = hierarchy_for("x match: [s :: Supervisor -> s; _ -> 0]");
         let mut diagnostics = Vec::new();
-        check_type_pattern_classes(&module, &hierarchy, true, &mut diagnostics);
+        check_type_pattern_classes(
+            &module,
+            &hierarchy,
+            &ProtocolRegistry::new(),
+            true,
+            &mut diagnostics,
+        );
         assert_eq!(
             diagnostics.len(),
             1,
@@ -1355,7 +1499,13 @@ mod tests {
     fn type_pattern_abstract_dynamic_supervisor_base_is_error() {
         let (module, hierarchy) = hierarchy_for("x match: [s :: DynamicSupervisor -> s; _ -> 0]");
         let mut diagnostics = Vec::new();
-        check_type_pattern_classes(&module, &hierarchy, true, &mut diagnostics);
+        check_type_pattern_classes(
+            &module,
+            &hierarchy,
+            &ProtocolRegistry::new(),
+            true,
+            &mut diagnostics,
+        );
         assert_eq!(
             diagnostics.len(),
             1,
@@ -1372,7 +1522,13 @@ mod tests {
     fn type_pattern_character_is_rejected() {
         let (module, hierarchy) = hierarchy_for("x match: [c :: Character -> c; _ -> 0]");
         let mut diagnostics = Vec::new();
-        check_type_pattern_classes(&module, &hierarchy, true, &mut diagnostics);
+        check_type_pattern_classes(
+            &module,
+            &hierarchy,
+            &ProtocolRegistry::new(),
+            true,
+            &mut diagnostics,
+        );
         assert_eq!(
             diagnostics.len(),
             1,
@@ -1389,7 +1545,13 @@ mod tests {
     fn type_pattern_validator_ignores_non_type_patterns() {
         let (module, hierarchy) = hierarchy_for("x match: [nil -> 0; Result ok: v -> v; _ -> 1]");
         let mut diagnostics = Vec::new();
-        check_type_pattern_classes(&module, &hierarchy, true, &mut diagnostics);
+        check_type_pattern_classes(
+            &module,
+            &hierarchy,
+            &ProtocolRegistry::new(),
+            true,
+            &mut diagnostics,
+        );
         assert!(
             diagnostics.is_empty(),
             "Expected no diagnostics when no Pattern::Type is present, got: {diagnostics:?}"
@@ -1403,7 +1565,13 @@ mod tests {
     fn type_pattern_nested_in_tuple_is_validated() {
         let (module, hierarchy) = hierarchy_for("x match: [{c :: Character, y} -> y; _ -> 0]");
         let mut diagnostics = Vec::new();
-        check_type_pattern_classes(&module, &hierarchy, true, &mut diagnostics);
+        check_type_pattern_classes(
+            &module,
+            &hierarchy,
+            &ProtocolRegistry::new(),
+            true,
+            &mut diagnostics,
+        );
         assert_eq!(
             diagnostics.len(),
             1,
@@ -1421,7 +1589,13 @@ mod tests {
     fn type_pattern_nested_in_array_is_validated() {
         let (module, hierarchy) = hierarchy_for("x match: [#[c :: Character, y] -> y; _ -> 0]");
         let mut diagnostics = Vec::new();
-        check_type_pattern_classes(&module, &hierarchy, true, &mut diagnostics);
+        check_type_pattern_classes(
+            &module,
+            &hierarchy,
+            &ProtocolRegistry::new(),
+            true,
+            &mut diagnostics,
+        );
         assert_eq!(
             diagnostics.len(),
             1,

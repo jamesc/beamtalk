@@ -24,7 +24,7 @@ fn dnu_diags(source: &str) -> Vec<EcoString> {
     checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .map(|d| d.message.clone())
         .collect()
 }
@@ -154,11 +154,7 @@ fn basic_new_is_not_understood() {
         let messages = dnu_diags(&format!(
             "typed {receiver} subclass: Tag\n  class make -> Tag => self basicNew\n"
         ));
-        assert_eq!(
-            messages,
-            ["Tag class does not understand 'basicNew'"],
-            "{receiver}"
-        );
+        assert_eq!(messages, ["Tag class has no basicNew."], "{receiver}");
     }
 }
 
@@ -614,7 +610,7 @@ fn infer_send_on_local_with_dnu(
         .checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .map(|d| d.message.clone())
         .collect();
     (ty, dnus)
@@ -1001,7 +997,7 @@ fn class_eq_literal_narrowing_not_regressed() {
     let dnu: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .map(|d| d.message.clone())
         .collect();
     assert!(

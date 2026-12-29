@@ -33,7 +33,7 @@ use crate::ast::{Expression, Literal};
 use crate::source_analysis::Span;
 
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
-use crate::semantic_analysis::string_utils::edit_distance;
+use crate::semantic_analysis::near_names::nearest_name;
 
 use super::assignability::{
     Mode, argument_slot_assignable, assignable_in, boolean_values, class_slot_assignable,
@@ -435,7 +435,7 @@ impl TypeChecker {
                                 .filter(|af| !efields.iter().any(|e| e.key == af.key))
                                 .map(|af| af.key.clone())
                                 .collect();
-                            Self::closest_key(&ef.key, &stray)
+                            nearest_name(&ef.key, &stray)
                         })
                         .flatten();
                     return Err(ShapeMismatch::MissingKey {
@@ -459,7 +459,7 @@ impl TypeChecker {
                 let names: Vec<EcoString> = efields.iter().map(|f| f.key.clone()).collect();
                 return Err(ShapeMismatch::UnexpectedKey {
                     key: extra.key.clone(),
-                    suggestion: Self::closest_key(&extra.key, &names),
+                    suggestion: nearest_name(&extra.key, &names),
                 });
             }
             if aopen {
@@ -467,15 +467,6 @@ impl TypeChecker {
             }
         }
         Ok(())
-    }
-
-    /// Nearest of `keys` to `target` by edit distance (a "did you mean").
-    pub(super) fn closest_key(target: &str, keys: &[EcoString]) -> Option<EcoString> {
-        keys.iter()
-            .map(|k| (k, edit_distance(target, k.as_str())))
-            .filter(|(_, d)| *d > 0 && *d <= 3 && *d < target.len() / 2 + 1)
-            .min_by_key(|(_, d)| *d)
-            .map(|(k, _)| k.clone())
     }
 
     /// `Known` vs `Known` with a shape somewhere inside (a type argument), or

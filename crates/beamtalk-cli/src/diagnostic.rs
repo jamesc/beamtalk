@@ -534,7 +534,7 @@ mod tests {
         let span_start = u32::try_from(protocol_text.find("bogus").unwrap()).unwrap();
         let per_user = |user: &str| {
             CoreDiagnostic::error(
-                "Integer does not understand bogus",
+                "Integer has no bogus.",
                 Span::new(span_start, span_start + 5),
             )
             .with_provision_origin("Broken", user)

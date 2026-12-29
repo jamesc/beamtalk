@@ -2083,7 +2083,7 @@ mod tests {
             // Some test environments may not have stdlib classes loaded; accept
             // a missing-class error as a soft skip.
             if let Some(err) = resp.error_message()
-                && err.contains("Unknown class")
+                && err.contains("No class is called")
             {
                 eprintln!("docs skipped: {err}");
                 client.close().await;

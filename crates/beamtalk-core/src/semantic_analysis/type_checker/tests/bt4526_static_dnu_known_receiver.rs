@@ -53,7 +53,7 @@ fn absent_selector_on_closed_class_reports_dnu_not_unannotated_return() {
     assert_eq!(dnu.category, Some(DiagnosticCategory::Dnu));
     assert_eq!(
         dnu.message.as_str(),
-        "HPACK class does not understand 'validateHeader:value:'"
+        "HPACK class has no validateHeader:value:."
     );
 }
 

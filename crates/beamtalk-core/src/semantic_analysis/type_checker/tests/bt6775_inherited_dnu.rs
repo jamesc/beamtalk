@@ -23,16 +23,13 @@ fn chain(root: &str, method: &str, sends: &str) -> Vec<String> {
 
 fn assert_no_dnu(messages: &[String], context: &str) {
     assert!(
-        !messages.iter().any(|m| m.contains("does not understand")),
+        !messages.iter().any(|m| m.contains(" has no ")),
         "{context}: {messages:?}"
     );
 }
 
 fn dnu_count(messages: &[String]) -> usize {
-    messages
-        .iter()
-        .filter(|m| m.contains("does not understand"))
-        .count()
+    messages.iter().filter(|m| m.contains(" has no ")).count()
 }
 
 #[test]

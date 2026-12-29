@@ -924,7 +924,7 @@ fn unknown_class_messages_beside(
         .diagnostics(&file)
         .into_iter()
         .map(|d| d.message.to_string())
-        .filter(|m| m.contains("Unresolved class"))
+        .filter(|m| m.contains("No class is called"))
         .collect()
 }
 

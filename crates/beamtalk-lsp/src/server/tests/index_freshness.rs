@@ -178,7 +178,7 @@ async fn renaming_a_class_republishes_diagnostics_for_other_open_files() {
             && p.uri == b_uri
             && p.diagnostics
                 .iter()
-                .any(|d| d.message.contains("Unresolved class") && d.message.contains("Foo"))
+                .any(|d| d.message.contains("No class is called") && d.message.contains("Foo"))
         {
             b_saw_foo_unresolved = true;
             break;
@@ -311,7 +311,7 @@ async fn superseded_class_rename_still_republishes_dependents() {
             && p.uri == b_uri
             && p.diagnostics
                 .iter()
-                .any(|d| d.message.contains("Unresolved class") && d.message.contains("Foo"))
+                .any(|d| d.message.contains("No class is called") && d.message.contains("Foo"))
         {
             b_saw_foo_unresolved = true;
             break;

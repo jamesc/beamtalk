@@ -104,7 +104,7 @@ fn run_lint_structured_includes_dnu_diagnostics() {
         .warnings
         .iter()
         .chain(result.errors.iter())
-        .any(|d| d.message.contains("does not understand"));
+        .any(|d| d.message.contains(" has no "));
     assert!(
         has_dnu,
         "MCP lint should report DNU diagnostics from semantic analysis, got: {result:?}",
@@ -134,7 +134,7 @@ fn run_lint_structured_expect_type_suppresses_dnu() {
         .warnings
         .iter()
         .chain(result.errors.iter())
-        .any(|d| d.message.contains("does not understand"));
+        .any(|d| d.message.contains(" has no "));
     assert!(
         !has_dnu,
         "@expect type should suppress DNU in MCP lint, got: {result:?}",
@@ -588,15 +588,11 @@ fn run_lint_structured_resolves_cross_file_trait_provided_method_bt_3673() {
         .map(|d| d.message.as_str())
         .collect();
     assert!(
-        messages
-            .iter()
-            .any(|m| m.contains("does not understand 'bogus'")),
+        messages.iter().any(|m| m.contains("has no bogus.")),
         "control: `bogus` must be reported as DNU, got: {messages:?}"
     );
     assert!(
-        !messages
-            .iter()
-            .any(|m| m.contains("does not understand 'tag'")),
+        !messages.iter().any(|m| m.contains("has no tag.")),
         "provided method `tag` must resolve on a cross-file trait user, got: {messages:?}"
     );
 }
@@ -655,9 +651,7 @@ fn run_lint_structured_package_comparable_shadows_the_stdlib_one_bt_3915() {
         "the package's own Comparable must resolve, got: {messages:?}"
     );
     assert!(
-        messages
-            .iter()
-            .any(|m| m.contains("does not understand 'between:and:'")),
+        messages.iter().any(|m| m.contains("has no between:and:.")),
         "Rank must not gain the stdlib Comparable's provisions, got: {messages:?}"
     );
 }

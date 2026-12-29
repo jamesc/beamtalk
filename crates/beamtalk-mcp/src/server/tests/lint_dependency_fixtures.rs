@@ -63,7 +63,7 @@ fn run_lint_structured_resolves_git_dependency_classes() {
         .warnings
         .iter()
         .chain(result.errors.iter())
-        .any(|d| d.message.contains("Unresolved class"));
+        .any(|d| d.message.contains("No class is called"));
     assert!(
         !unresolved,
         "MCP lint should resolve HTTPServer from the git dependency checkout, got: {result:?}",
@@ -163,7 +163,7 @@ fn run_lint_structured_resolves_transitive_git_dependency_classes() {
         .warnings
         .iter()
         .chain(result.errors.iter())
-        .any(|d| d.message.contains("Unresolved class"));
+        .any(|d| d.message.contains("No class is called"));
     assert!(
         !unresolved,
         "MCP lint should resolve NetClient from the transitive git dependency \

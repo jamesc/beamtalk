@@ -328,7 +328,7 @@ fn what_is_left_of_a_class_answers_a_send_to_a_union() {
         assert_eq!(
             type_dnu_messages(&source),
             [
-                "Symbol does not understand '+' (in union Symbol | Integer)",
+                "Symbol has no + (in union Symbol | Integer).",
                 "Argument 1 of 'int:' on User expects Integer, got String",
             ],
             "`{arm}`"

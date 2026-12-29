@@ -1252,7 +1252,7 @@ mod tests {
                         "classification": "signature_change",
                         "severity": "warning",
                         "category": "Dnu",
-                        "message": "String does not understand '+'",
+                        "message": "String has no +.",
                         "note": null,
                         "sites": [{"method": "refresh", "line": 14}],
                         "start": 0,
@@ -1725,7 +1725,7 @@ mod tests {
                 vec![text(&json!({
                     "id": request["id"],
                     "status": ["done", "error"],
-                    "error": "Integer does not understand 'nope'",
+                    "error": "Integer has no nope.",
                 }))]
             }),
         )
@@ -1738,10 +1738,7 @@ mod tests {
             .await
             .expect("transport ok");
         assert!(response.is_error());
-        assert_eq!(
-            response.error.as_deref(),
-            Some("Integer does not understand 'nope'")
-        );
+        assert_eq!(response.error.as_deref(), Some("Integer has no nope."));
     }
 
     #[tokio::test]
@@ -1883,7 +1880,7 @@ mod tests {
                     "classification": "removal",
                     "severity": "warning",
                     "category": null,
-                    "message": "Counter does not understand 'getCount'",
+                    "message": "Counter has no getCount.",
                     "note": "removed by the reload of Counter",
                     "sites": [{"method": "refresh", "line": 14}],
                     "start": 0,

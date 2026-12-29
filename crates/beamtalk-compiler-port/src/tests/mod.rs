@@ -180,6 +180,8 @@ pub(crate) fn response_warnings(term: &Term) -> Vec<crate::diagnostics::Warning>
                     _ => None,
                 },
                 file: map_get(wm, "file").and_then(term_to_string),
+                // A term, checked where it matters.
+                subject: None,
             }
         })
         .collect()

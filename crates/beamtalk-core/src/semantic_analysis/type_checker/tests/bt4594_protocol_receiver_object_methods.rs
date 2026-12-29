@@ -66,8 +66,7 @@ fn unknown_selector_on_a_protocol_receiver_is_dnu() {
 ",
     ));
     assert!(
-        msgs.iter()
-            .any(|m| m == "Callable does not understand 'frobnicate'"),
+        msgs.iter().any(|m| m == "Callable has no frobnicate."),
         "{msgs:#?}"
     );
 }
@@ -87,7 +86,7 @@ fn union_with_protocol_after_is_kind_of_narrowing() {
     ));
     assert_eq!(
         msgs,
-        vec!["Callable does not understand 'frobnicate'".to_string()],
+        vec!["Callable has no frobnicate.".to_string()],
         "{msgs:#?}"
     );
 }
@@ -134,7 +133,7 @@ fn union_member_protocol_selector_responds() {
     ));
     assert_eq!(
         msgs,
-        vec!["Integer does not understand 'call:' (in union Callable | Integer)".to_string()],
+        vec!["Integer has no call: (in union Callable | Integer).".to_string()],
         "{msgs:#?}"
     );
 }
@@ -226,7 +225,7 @@ fn union_member_protocol_unknown_selector_widens_to_dynamic() {
     // The send was checked (the union DNU hint is present) ...
     assert!(
         msgs.iter()
-            .any(|m| m == "Callable does not understand 'abs' (in union Callable | Integer)"),
+            .any(|m| m == "Callable has no abs (in union Callable | Integer)."),
         "{msgs:#?}"
     );
     // ... and its type is not `Integer`, so the declared `String` return

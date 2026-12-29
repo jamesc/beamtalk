@@ -395,7 +395,7 @@ fn a_cast_that_nobody_understands_fails_its_test() {
     assert_eq!(ran.code, Some(1), "{}{}", ran.stdout, ran.stderr);
     let failure = section(&ran.stderr, "FAIL CarelessTest testCast");
     for expected in [
-        "does not understand 'nobodyKnowsThis'",
+        "has no nobodyKnowsThis.",
         "allowUnknownCast: #nobodyKnowsThis",
         "[error]",
     ] {

@@ -125,7 +125,7 @@ Base subclass: C
   class run => super foo
 C class >> foo => super foo
 ",
-        "does not understand 'foo'",
+        "has no foo.",
     );
     assert_eq!(diags.len(), 2, "got: {diags:#?}");
 }

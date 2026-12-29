@@ -8,7 +8,7 @@
 use crate::ast::{ConstructorSelectors, Expression, Literal, SlotKind};
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
-use crate::semantic_analysis::string_utils::edit_distance;
+use crate::semantic_analysis::near_names::nearest_name;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 use ecow::{EcoString, eco_format};
 
@@ -361,7 +361,7 @@ impl TypeChecker {
                 continue;
             }
             // Unknown key → Warning + typo suggestion.
-            let message = match Self::closest_state_slot(key_name, &slots) {
+            let message = match nearest_name(key_name, &slots) {
                 Some(suggestion) => format!(
                     "unknown state key `{key_name}` for `{class_name}` — did you mean `{suggestion}`?"
                 ),
@@ -880,27 +880,6 @@ impl TypeChecker {
         let diag =
             self.with_missing_protocol_methods(diag, &value_ty, &declared_resolved, hierarchy);
         self.diagnostics.push(diag);
-    }
-
-    /// Find the declared state slot closest (by edit distance) to `target`, for
-    /// a "did you mean" typo suggestion. Mirrors [`Self::find_similar_selector`]'s
-    /// thresholds so suggestions stay conservative.
-    fn closest_state_slot(target: &str, slots: &[EcoString]) -> Option<EcoString> {
-        let mut best: Option<(EcoString, usize)> = None;
-        for slot in slots {
-            let dist = edit_distance(target, slot.as_str());
-            // `dist > 0` documents the invariant that exact matches are already
-            // filtered by the caller (`continue`d before this is called) — and
-            // keeps the function correct if ever reused without that pre-filter.
-            if dist > 0
-                && dist <= 3
-                && dist < target.len() / 2 + 1
-                && best.as_ref().is_none_or(|(_, d)| dist < *d)
-            {
-                best = Some((slot.clone(), dist));
-            }
-        }
-        best.map(|(slot, _)| slot)
     }
 
     /// Check state default values match declared types at class definition time.

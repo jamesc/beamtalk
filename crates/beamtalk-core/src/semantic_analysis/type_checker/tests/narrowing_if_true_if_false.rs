@@ -201,9 +201,7 @@ fn bt_2020_result_is_ok_if_true_if_false_preserves_my_val() {
     let dnu: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| {
-            d.message.contains("does not understand") && d.message.contains("xyzzyNonsense")
-        })
+        .filter(|d| d.message.contains(" has no ") && d.message.contains("xyzzyNonsense"))
         .collect();
     assert_eq!(
         dnu.len(),
@@ -262,7 +260,7 @@ fn bt_2020_narrowed_if_true_is_kind_of_preserves_inner_sends() {
     let dnu_size: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand") && d.message.contains("size"))
+        .filter(|d| d.message.contains(" has no ") && d.message.contains("size"))
         .collect();
     assert!(
         dnu_size.is_empty(),
@@ -274,9 +272,7 @@ fn bt_2020_narrowed_if_true_is_kind_of_preserves_inner_sends() {
     let dnu_unknown: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| {
-            d.message.contains("does not understand") && d.message.contains("unknownMethod")
-        })
+        .filter(|d| d.message.contains(" has no ") && d.message.contains("unknownMethod"))
         .collect();
     assert!(
         !dnu_unknown.is_empty(),
@@ -416,7 +412,7 @@ fn bt2624_singleton_union_narrowing_suppresses_branch_warning() {
         narrowed
             .diagnostics()
             .iter()
-            .all(|d| !d.message.contains("understand")),
+            .all(|d| !d.message.contains(" no ")),
         "narrowing should suppress the '+' warning in the ifFalse: branch, got: {:?}",
         narrowed.diagnostics()
     );
@@ -430,7 +426,7 @@ fn bt2624_singleton_union_narrowing_suppresses_branch_warning() {
     let plus_dnu: Vec<_> = unnarrowed
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("understand") && d.message.contains("'+'"))
+        .filter(|d| d.message.contains(" no ") && d.message.contains(" no + "))
         .collect();
     assert_eq!(
         plus_dnu.len(),

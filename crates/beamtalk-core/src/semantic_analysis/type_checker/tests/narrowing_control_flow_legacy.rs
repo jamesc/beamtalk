@@ -130,7 +130,7 @@ fn narrowing_control_flow_dnu_counts() {
             format!("Object subclass: TestClass\n  process: x :: {param_type} =>\n{body}\n");
         let warnings: Vec<_> = diags_parse_ok(&source)
             .into_iter()
-            .filter(|d| d.message.contains("does not understand"))
+            .filter(|d| d.message.contains(" has no "))
             .collect();
         assert_eq!(
             warnings.len(),
@@ -252,9 +252,7 @@ fn bt2741_declared_annotation_receiver_no_hint_true_branch_still_never() {
     let noisy: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| {
-            d.message.contains("can never be true") || d.message.contains("does not understand")
-        })
+        .filter(|d| d.message.contains("can never be true") || d.message.contains(" has no "))
         .collect();
     assert!(
         noisy.is_empty(),
@@ -292,7 +290,7 @@ fn bt2741_send_on_never_receiver_is_silent() {
         .checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu.is_empty(),
@@ -483,7 +481,7 @@ fn bt2744_negation_receiver_resolves_method_through_base() {
     let dnu: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu.is_empty(),
@@ -532,7 +530,7 @@ fn bt2744_negation_receiver_dnu_for_selector_only_on_excluded_class() {
     let dnu: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert_eq!(
         dnu.len(),
@@ -581,7 +579,7 @@ fn bt2744_negation_receiver_inherits_dnu_override_from_base() {
         .checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu.is_empty(),
@@ -1583,7 +1581,7 @@ fn test_responds_to_narrows_to_protocol_type() {
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -1629,7 +1627,7 @@ fn test_responds_to_no_protocol_match_falls_back_to_dynamic() {
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -1674,7 +1672,7 @@ fn test_responds_to_protocol_narrows_validates_methods() {
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert_eq!(
         dnu_warnings.len(),
@@ -1764,7 +1762,7 @@ fn test_responds_to_ambiguous_protocols_falls_back_to_dynamic() {
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),
@@ -1808,7 +1806,7 @@ fn test_responds_to_without_protocol_registry_stays_dynamic() {
     let dnu_warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),

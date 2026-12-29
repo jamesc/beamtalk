@@ -266,7 +266,7 @@ fn build_replays_diagnostics_for_unchanged_file_on_every_run() {
         .arg("build")
         .assert()
         .success()
-        .stderr(contains("does not understand"));
+        .stderr(contains(" has no "));
 
     // Second build sees no content change and skips recompilation — the
     // diagnostic must still be reported, replayed from the incremental cache.
@@ -278,7 +278,7 @@ fn build_replays_diagnostics_for_unchanged_file_on_every_run() {
         .stderr(
             contains("unchanged")
                 .or(contains("nothing to compile"))
-                .and(contains("does not understand")),
+                .and(contains(" has no ")),
         );
 
     // A third build confirms this isn't a one-time carry-over from the first
@@ -288,7 +288,7 @@ fn build_replays_diagnostics_for_unchanged_file_on_every_run() {
         .arg("build")
         .assert()
         .success()
-        .stderr(contains("does not understand"));
+        .stderr(contains(" has no "));
 }
 
 /// A diagnostics-cache miss for an otherwise
@@ -313,7 +313,7 @@ fn build_recompiles_unchanged_file_on_diagnostics_cache_miss() {
         .arg("build")
         .assert()
         .success()
-        .stderr(contains("does not understand"));
+        .stderr(contains(" has no "));
 
     let diagnostics_cache = project
         .path()
@@ -333,7 +333,7 @@ fn build_recompiles_unchanged_file_on_diagnostics_cache_miss() {
         .arg("build")
         .assert()
         .success()
-        .stderr(contains("does not understand").and(contains("nothing to compile").not()));
+        .stderr(contains(" has no ").and(contains("nothing to compile").not()));
 
     // Third build: the diagnostics cache is repopulated, so this returns to
     // the normal unchanged/replay path.
@@ -342,10 +342,7 @@ fn build_recompiles_unchanged_file_on_diagnostics_cache_miss() {
         .arg("build")
         .assert()
         .success()
-        .stderr(
-            contains("does not understand")
-                .and(contains("unchanged").or(contains("nothing to compile"))),
-        );
+        .stderr(contains(" has no ").and(contains("unchanged").or(contains("nothing to compile"))));
 }
 
 /// BT-4336 (buccaneer-style cache staleness): a byte-identical file must be

@@ -288,12 +288,12 @@ fn expect_in_protocol_file_suppresses_provision_diagnostic_on_lint_and_build_bt_
         .current_dir(project.path())
         .arg("lint")
         .assert()
-        .stderr(contains("does not understand"));
+        .stderr(contains(" has no "));
     cli_common::beamtalk()
         .current_dir(project.path())
         .arg("build")
         .assert()
-        .stderr(contains("does not understand"));
+        .stderr(contains(" has no "));
 
     // With the `@expect`: suppressed on both, and not stale.
     let project = cli_common::fixture_project();
@@ -302,19 +302,19 @@ fn expect_in_protocol_file_suppresses_provision_diagnostic_on_lint_and_build_bt_
         .current_dir(project.path())
         .args(["lint", "--format=json"])
         .assert()
-        .stdout(contains("does not understand").not())
+        .stdout(contains(" has no ").not())
         .stderr(contains("stale @expect").not());
     cli_common::beamtalk()
         .current_dir(project.path())
         .arg("lint")
         .assert()
-        .stderr(contains("does not understand").not())
+        .stderr(contains(" has no ").not())
         .stderr(contains("stale @expect").not());
     cli_common::beamtalk()
         .current_dir(project.path())
         .arg("build")
         .assert()
-        .stderr(contains("does not understand").not())
+        .stderr(contains(" has no ").not())
         .stderr(contains("stale @expect").not());
 }
 
@@ -343,13 +343,13 @@ fn expect_above_second_provided_method_suppresses_on_lint_and_build_bt_3671() {
         .current_dir(project.path())
         .arg("lint")
         .assert()
-        .stderr(contains("does not understand").not())
+        .stderr(contains(" has no ").not())
         .stderr(contains("stale @expect").not());
     cli_common::beamtalk()
         .current_dir(project.path())
         .arg("build")
         .assert()
-        .stderr(contains("does not understand").not())
+        .stderr(contains(" has no ").not())
         .stderr(contains("stale @expect").not());
 }
 
@@ -556,11 +556,11 @@ fn lint_resolves_cross_file_trait_provided_method_bt_3673() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("does not understand 'bogus'"),
+        stderr.contains("has no bogus."),
         "control: `bogus` must be reported as DNU, got:\n{stderr}"
     );
     assert!(
-        !stderr.contains("does not understand 'tag'"),
+        !stderr.contains("has no tag."),
         "provided method `tag` must resolve on a cross-file trait user, got:\n{stderr}"
     );
 }
@@ -693,7 +693,7 @@ fn consumer_of_dependency_with_cross_file_trait_compiles_bt_3673() {
         assert!(
             output.status.success()
                 && !stderr.contains("unknown protocol")
-                && !stderr.contains("does not understand"),
+                && !stderr.contains(" has no "),
             "{cmd}: dependency with a cross-file trait must compile and resolve `tag`, got:\n{stderr}"
         );
     }

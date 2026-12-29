@@ -228,7 +228,9 @@ async fn did_open_racing_preload_resolves_sibling_class() {
     let svc = backend.service.read_recover();
     let diags = svc.diagnostics(&workflow_context_utf8);
     assert!(
-        !diags.iter().any(|d| d.message.contains("Unresolved class")),
+        !diags
+            .iter()
+            .any(|d| d.message.contains("No class is called")),
         "a didOpen racing preload must not leave a same-directory \
              sibling class unresolved once preload has indexed it, got {diags:?}"
     );
@@ -375,7 +377,7 @@ async fn did_open_during_preload_defers_to_republish_for_sibling_class() {
     assert!(
         !healed
             .iter()
-            .any(|d| d.message.contains("Unresolved class")),
+            .any(|d| d.message.contains("No class is called")),
         "the sole notification the client receives for a didOpen-during-\
              preload file must not carry an Unresolved class warning against \
              a sibling class preload has since indexed, got {healed:?}"

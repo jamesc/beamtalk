@@ -26,8 +26,7 @@ fn assert_clean(body: &str) {
 fn assert_rejected(body: &str) {
     let diags = type_dnu_diags(&method(body));
     assert!(
-        diags.iter().any(|d| d.message.contains('+')
-            && (d.message.contains("Nil") || d.message.contains("UndefinedObject"))),
+        diags.iter().any(|d| d.message.starts_with("nil has no +")),
         "expected `+` to be rejected on a nil type for:\n{body}\ngot: {diags:#?}"
     );
 }

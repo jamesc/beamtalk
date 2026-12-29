@@ -1213,7 +1213,7 @@ fn bt3080_ffi_nil_union_narrows_under_if_nil_if_not_nil() {
     let diags = checker.take_diagnostics();
     let bad: Vec<_> = diags
         .iter()
-        .filter(|d| d.message.contains("understand") || d.message.contains("expects"))
+        .filter(|d| d.message.contains(" no ") || d.message.contains("expects"))
         .collect();
     assert!(
         bad.is_empty(),

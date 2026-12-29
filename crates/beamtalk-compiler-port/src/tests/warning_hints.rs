@@ -29,7 +29,7 @@ fn expression_warning_carries_its_hint() {
         Some("ok"),
         "{response:?}"
     );
-    let w = warning_containing(&response, "does not understand 'sizee'");
+    let w = warning_containing(&response, "has no sizee.");
     assert_eq!(w.hint.as_deref(), Some("Did you mean 'size'?"));
     assert!(
         !w.message.contains("Did you mean"),
@@ -42,7 +42,7 @@ fn expression_warning_without_hint_has_no_hint_key() {
     // A selector with no near miss to suggest: the warning has no hint.
     let source = "Object subclass: Bt4449A\n  foo => \"abc\" zzqxwv\n";
     let response = handle_compile_expression(&compile_expression_request(source));
-    let w = warning_containing(&response, "does not understand 'zzqxwv'");
+    let w = warning_containing(&response, "has no zzqxwv.");
     assert_eq!(w.hint, None);
 }
 
@@ -51,7 +51,7 @@ fn file_compile_warning_carries_its_hint() {
     let source = "Object subclass: Bt4449B\n  run => \"abc\" sizee\n";
     let response = handle_compile(&compile_request(source));
     assert_eq!(response_status(&response).as_deref(), Some("ok"));
-    let w = warning_containing(&response, "does not understand 'sizee'");
+    let w = warning_containing(&response, "has no sizee.");
     assert_eq!(w.hint.as_deref(), Some("Did you mean 'size'?"));
 }
 
@@ -59,7 +59,7 @@ fn file_compile_warning_carries_its_hint() {
 fn file_compile_warning_without_hint_has_no_hint_key() {
     let source = "Object subclass: Bt4449C\n  run => \"abc\" zzqxwv\n";
     let response = handle_compile(&compile_request(source));
-    let w = warning_containing(&response, "does not understand 'zzqxwv'");
+    let w = warning_containing(&response, "has no zzqxwv.");
     assert_eq!(w.hint, None);
 }
 
@@ -67,15 +67,39 @@ fn file_compile_warning_without_hint_has_no_hint_key() {
 #[test]
 fn file_compile_warning_carries_its_line() {
     let source = "Object subclass: Bt6983A\n\n  run => \"abc\" zzqxwv\n";
-    let w = warning_containing(&handle_compile(&compile_request(source)), "'zzqxwv'");
+    let w = warning_containing(&handle_compile(&compile_request(source)), "has no zzqxwv.");
     assert_eq!((w.line, w.file), (Some(3), None));
 }
 
 #[test]
 fn expression_warning_has_no_line() {
     let response = handle_compile_expression(&compile_expression_request(HINTED_EXPR));
-    let w = warning_containing(&response, "'sizee'");
+    let w = warning_containing(&response, "has no sizee.");
     assert_eq!((w.line, w.file), (None, None));
+}
+
+/// BT-7377: the REPL knows by it that the error the code then raises says the same.
+#[test]
+fn warning_term_carries_its_subject() {
+    use beamtalk_core::source_analysis::DiagnosticSubject;
+    let subject = |subject| {
+        let terms = crate::respond::build_warning_terms(&[crate::diagnostics::Warning {
+            subject,
+            ..crate::diagnostics::Warning::message_only("m")
+        }]);
+        let Term::Map(warning) = &terms[0] else {
+            panic!("expected map: {:?}", terms[0]);
+        };
+        map_get(warning, "subject").cloned()
+    };
+    assert_eq!(subject(None), None);
+    let Some(Term::Map(unknown)) = subject(Some(DiagnosticSubject::UnknownSelector {
+        selector: "sizee".into(),
+    })) else {
+        panic!("a subject map");
+    };
+    assert_eq!(map_get(&unknown, "kind"), Some(&atom("unknown_selector")));
+    assert_eq!(map_get(&unknown, "selector"), Some(&binary("sizee")));
 }
 
 #[test]

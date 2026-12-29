@@ -26,9 +26,7 @@ fn a_getter_of_an_indirect_builtin_value_has_its_type() {
 fn a_selector_that_does_not_exist_is_still_reported() {
     let diags = diags_with_expect("Object subclass: User\n  x => (1 to: 3) fromm\n");
     assert!(
-        diags
-            .iter()
-            .any(|d| d.message.contains("does not understand")),
+        diags.iter().any(|d| d.message.contains(" has no ")),
         "{diags:#?}"
     );
 }

@@ -89,7 +89,10 @@ pub(crate) async fn check_every_tool(repl: ReplClient) -> Result<(), Box<dyn std
     let mut problems = Vec::new();
     for tool in client.list_all_tools().await? {
         let name = tool.name.to_string();
-        let expected = format!("Error: Unknown class: {UNKNOWN}\nHint: {}", hint(&name));
+        let expected = format!(
+            "Error: No class is called {UNKNOWN}.\nHint: {}",
+            hint(&name)
+        );
         for arguments in calls(&tool) {
             asked.push(name.clone());
             let shown = serde_json::to_string(&arguments)?;

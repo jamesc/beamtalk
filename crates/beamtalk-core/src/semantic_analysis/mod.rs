@@ -44,6 +44,7 @@ pub(crate) mod method_validators;
 pub mod module_validator;
 pub mod name_resolver;
 mod namespace_collision;
+pub(crate) mod near_names;
 pub mod number_coercion;
 pub(crate) mod ordinary_block_sends;
 pub use ordinary_block_sends::copy_marks_to as copy_ordinary_send_marks;
@@ -2186,6 +2187,7 @@ fn run_structural_validators(
     validators::check_type_pattern_classes(
         module,
         &result.class_hierarchy,
+        &result.protocol_registry,
         report_unknown_names,
         &mut result.diagnostics,
     );

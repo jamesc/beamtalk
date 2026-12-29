@@ -332,11 +332,11 @@ fn test_resolves_cross_file_trait_provided_method_bt_3673() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        all.contains("does not understand 'bogus'"),
+        all.contains("has no bogus."),
         "control: `bogus` must be reported as DNU, got:\n{all}"
     );
     assert!(
-        !all.contains("does not understand 'tag'"),
+        !all.contains("has no tag."),
         "provided method `tag` must resolve on a cross-file trait user, got:\n{all}"
     );
 }
