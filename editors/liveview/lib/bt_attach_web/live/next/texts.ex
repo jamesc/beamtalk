@@ -32,7 +32,7 @@ defmodule BtAttachWeb.Live.Next.Texts do
 
   def page(assigns) do
     ~H"""
-    <section>
+    <section class="project-text">
       <div class="title">
         <h1>{@text.name}</h1>
       </div>

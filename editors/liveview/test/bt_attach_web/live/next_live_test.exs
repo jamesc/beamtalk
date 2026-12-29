@@ -559,6 +559,129 @@ defmodule BtAttachWeb.NextLiveTest do
     end
   end
 
+  describe "the project's application (BT-7373)" do
+    @failed %{
+      state: "failed",
+      name: "bank",
+      reason: "BANK_DB is not set",
+      report: "BANK_DB is not set\nIt was raised in BankSupervisor class >> children",
+      missing: ["BANK_DB"]
+    }
+
+    test "one that did not start is said so, with the reason, and can be tried again", %{
+      conn: conn
+    } do
+      Stub.set_application(@failed)
+      Stub.set_start_application({:ok, %{@failed | state: "running"}})
+      view = open(conn, "/next/changes")
+
+      assert has_element?(view, ".banner.app", "The application isn't running.")
+      assert has_element?(view, ".banner.app", "BANK_DB is not set")
+      assert has_element?(view, ".banner code", "beamtalk workspace start --env BANK_DB")
+      assert has_element?(view, ".banner details pre", "BankSupervisor")
+
+      # Once for a wide window, and once below "More" for a narrow one.
+      assert has_element?(view, ".banner details .on-narrow button", "set it in the Workspace")
+      view |> element(".banner > .on-wide button", "set it in the Workspace") |> render_click()
+      assert_push_event(view, "work_add", %{text: ~s|System setEnv: "BANK_DB" value: ""|})
+
+      view |> element(".banner button", "Try again") |> render_click()
+      render_async(view)
+      refute has_element?(view, ".banner")
+      assert {:start_application} in Stub.calls()
+    end
+
+    test "the command names a workspace that was opened by a name", %{conn: conn} do
+      Stub.set_application(Map.put(@failed, :workspace, "staging"))
+      view = open(conn, "/next")
+
+      assert has_element?(
+               view,
+               ".banner code",
+               "beamtalk workspace start --workspace staging --env BANK_DB"
+             )
+    end
+
+    test "while it starts there is no button, and a new failure stands there after it", %{
+      conn: conn
+    } do
+      Stub.set_application(%{@failed | state: "starting"})
+      view = open(conn, "/next")
+      refute has_element?(view, ".banner details")
+      refute has_element?(view, ".banner code")
+      assert has_element?(view, ".banner", "The application is starting…")
+      refute has_element?(view, ".banner button")
+
+      Stub.set_application(%{@failed | reason: "The port is taken", report: nil, missing: []})
+      send(view.pid, {:beamtalk_announcement, make_ref(), :ApplicationChanged, nil, %{}})
+      assert has_element?(view, ".banner", "The port is taken")
+      refute has_element?(view, ".banner details")
+      refute has_element?(view, ".banner code")
+
+      Stub.set_application(%{@failed | state: "running"})
+      send(view.pid, {:beamtalk_announcement, make_ref(), :ApplicationChanged, nil, %{}})
+      refute has_element?(view, ".banner")
+    end
+
+    test "a report that says nothing more than the line is left out", %{conn: conn} do
+      Stub.set_application(%{
+        @failed
+        | reason: "The bank can't open port 4000. It is in use already.",
+          report: "The bank can't open port 4000\nIt is in use already.",
+          missing: []
+      })
+
+      view = open(conn, "/next")
+      assert has_element?(view, ".banner .why .on-wide", "It is in use already.")
+      refute has_element?(view, ".banner pre")
+      assert has_element?(view, ".banner details.on-narrow", "It is in use already.")
+    end
+
+    test "a request that failed says why, and the line stays", %{conn: conn} do
+      Stub.set_application(@failed)
+      Stub.set_start_application({:error, {:unreachable, :timeout}})
+      view = open(conn, "/next")
+      view |> element(".banner button", "Try again") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".banner .bad")
+      assert has_element?(view, ".banner button", "Try again")
+
+      # Nor can it be told how it is: what is known stays.
+      Stub.set_application({:error, {:unreachable, :timeout}})
+      view |> element(".banner button", "Try again") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".banner .bad")
+      assert has_element?(view, ".banner", "BANK_DB is not set")
+      assert has_element?(view, ".banner button", "Try again")
+    end
+
+    test "a needed package that did not start is said for a project without one", %{conn: conn} do
+      Stub.set_application(%{@failed | name: nil})
+      assert has_element?(open(conn, "/next"), ".banner button", "Try again")
+    end
+
+    test "one that was not to start, or ended, can be started", %{conn: conn} do
+      for {state, said} <- [
+            {"not_started", "The project was opened without it."},
+            {"stopped", "The application has stopped."}
+          ] do
+        Stub.set_application(%{@failed | state: state, reason: nil, report: nil, missing: []})
+        view = open(conn, "/next")
+        assert has_element?(view, ".banner", said)
+        assert has_element?(view, ".banner button", "Start it")
+      end
+    end
+
+    test "an observer sees why, and cannot start it", %{observer: conn} do
+      Stub.set_application(@failed)
+      view = open(conn, "/next")
+      assert has_element?(view, ".banner", "BANK_DB is not set")
+      refute has_element?(view, ".banner button")
+      render_hook(view, "start_application", %{})
+      refute {:start_application} in Stub.calls()
+    end
+  end
+
   describe "Code" do
     test "opens on the project's first class, with the library folded away", %{conn: conn} do
       view = open(conn, "/next")
@@ -3791,7 +3914,7 @@ defmodule BtAttachWeb.NextLiveTest do
 
     setup do
       Stub.set_project(@bank)
-      Stub.set_project_texts(%{"README.md" => "# Bank\n\nSee `Counter`.\n\n<b>raw</b>"})
+      Stub.set_project_texts(%{"README.md" => "# Bank\n\nSee `Counter`.\n\n## Use\n\n<b>raw</b>"})
     end
 
     # The links of the row `label`, or nil without it.
@@ -3822,10 +3945,13 @@ defmodule BtAttachWeb.NextLiveTest do
       assert row(view, "Needs") == [{"HTTP", "/next/package/HTTP"}]
       # Nothing was read yet, nothing is open.
       assert row(view, "Go on with") == nil
+      # The number of its classes is beside its name in the list already.
+      assert row(view, "Classes") == nil
 
       # The page of another package has none of it.
       other = open(conn, "/next/package/HTTP")
       assert row(other, "Begin reading") == nil
+      assert row(other, "Classes") == []
     end
 
     test "the main class starts the application, or is Main, or is named like the project",
@@ -3868,6 +3994,16 @@ defmodule BtAttachWeb.NextLiveTest do
 
       send(view.pid, :next_code)
       assert row(view, "Go on with") == nil
+    end
+
+    test "goes on with a page that was opened while the project didn't answer", %{conn: conn} do
+      view = open(conn, "/next")
+      lose_session(view)
+      render_patch(view, "/next/code/Counter")
+      render_click(view, "reconnect")
+      refute has_element?(view, ".banner", "Not connected")
+      render_patch(view, "/next")
+      assert row(view, "Go on with") == [{"Counter", "/next/code/Counter"}]
     end
 
     test "counts what is not saved and not committed, without waiting for Git", %{conn: conn} do
@@ -3922,6 +4058,9 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "h1", "README.md")
       assert has_element?(view, ".doc a[href='/next/code/Counter']")
       refute has_element?(view, ".doc b")
+      # Its levels are elements of their own, which differ in size here.
+      assert has_element?(view, ".project-text h3.doc-h", "Bank")
+      assert has_element?(view, ".project-text h4.doc-h", "Use")
 
       view = open(conn, "/next/text/beamtalk.toml")
       assert has_element?(view, ".trouble", "no such text")

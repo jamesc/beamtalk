@@ -200,6 +200,8 @@ defmodule BtAttach.FacadeTest do
     # BT-2590: the autoflush flag read returns a bare boolean (not a tuple).
     def autoflush, do: record({:autoflush}) && true
     def project, do: record({:project}) && %{name: "bank"}
+    def application, do: record({:application}) && %{state: "failed", name: "bank"}
+    def start_application, do: record({:start_application}) && {:ok, %{state: "running"}}
   end
 
   setup do
@@ -648,6 +650,15 @@ defmodule BtAttach.FacadeTest do
     test "the observer role may read the project" do
       assert Facade.dispatch(:project, %{}, %{role: :observer}) == %{name: "bank"}
       assert {:project} in RecordingClient.calls()
+    end
+
+    test "an observer sees how the application is, and can't start it (BT-7373)" do
+      observer = %{role: :observer}
+      assert Facade.dispatch(:application, %{}, observer) == %{state: "failed", name: "bank"}
+      assert Facade.dispatch(:start_application, %{}, observer) == {:error, :unauthorized}
+      refute {:start_application} in RecordingClient.calls()
+
+      assert Facade.dispatch(:start_application, %{}) == {:ok, %{state: "running"}}
     end
 
     test "mutating ops route to the client and pass their arg through" do

@@ -58,13 +58,14 @@ verification that BEAM can invoke the Rust compiler via a port.
     dependency_state/2,
     unaffected_files/3,
     batch_interfaces/3,
+    batch_known/2,
     cli_binary/0,
     close/1,
     port_roundtrip/6,
     add_compile_options/2
 ]).
 
--export_type([class_replacement/0]).
+-export_type([class_replacement/0, class_hierarchy/0]).
 
 -ifdef(TEST).
 -export([
@@ -81,6 +82,13 @@ verification that BEAM can invoke the Rust compiler via a port.
 
 %% Default per-request budget for a port round trip.
 -define(PORT_TIMEOUT_MS, 30000).
+%% The classes of a request: themselves, themselves with a number under which the port is to keep
+%% them, or the number of those it was last given to keep.
+-type class_hierarchy() ::
+    #{atom() => map()}
+    | {keep, pos_integer(), #{atom() => map()}}
+    | {kept, pos_integer()}.
+
 %% The compiler binary, and the variable that names another one.
 -define(COMPILER_BIN, "beamtalk-compiler-port").
 -define(COMPILER_BIN_ENV, "BEAMTALK_COMPILER_PORT_BIN").
@@ -380,7 +388,7 @@ expression_roundtrip(Command, Port, Source, ModuleName, KnownVars, Options) ->
 %%   class_superclass_index / class_module_index — cross-file inheritance and
 %%     cross-directory module names;
 %%   class_hierarchy (ADR 0050 Phase 4) / protocol_registry — the ambient
-%%     caches (see `beamtalk_compiler_server:inject_ambient/2');
+%%     caches (see `beamtalk_compiler_server:inject_ambient/3');
 %%   protocol_sources (ADR 0127 §10a) — the text, the `.bt` path and the dependency of
 %%     each protocol, for the `uses:` of a class in another file;
 %%   project_root (BT-6925) — the project the workspace runs, whose Erlang modules
@@ -443,10 +451,10 @@ Sends an ETF-encoded `resolve_completion_type' request and returns
 `{ok, ClassName}' when the type is statically known, or
 `{error, type_unknown}' when the type cannot be determined.
 
-`ClassHierarchy' is the accumulated class cache map from
-`beamtalk_compiler_server' (ADR 0050 Phase 4).
+`ClassHierarchy' are the accumulated classes of `beamtalk_compiler_server'
+(ADR 0050 Phase 4).
 """.
--spec resolve_completion_type(port(), binary(), #{atom() => map()}) ->
+-spec resolve_completion_type(port(), binary(), class_hierarchy()) ->
     {ok, atom()} | {error, type_unknown}.
 resolve_completion_type(Port, Expression, ClassHierarchy) ->
     Request0 = #{
@@ -454,8 +462,8 @@ resolve_completion_type(Port, Expression, ClassHierarchy) ->
         expression => Expression
     },
     Request =
-        case map_size(ClassHierarchy) of
-            0 -> Request0;
+        case ClassHierarchy of
+            None when None =:= #{} -> Request0;
             _ -> Request0#{class_hierarchy => ClassHierarchy}
         end,
     port_roundtrip(
@@ -1656,6 +1664,29 @@ handle_batch_interfaces_response(Other) ->
     unexpected_port_response("Unexpected batch-interfaces response", Other).
 
 -doc """
+Whether the port still has the files of `batch_interfaces/3` for the project load `Batch`: then it had
+them for every compile of that load. A port that was started again has not.
+""".
+-spec batch_known(port(), binary()) -> boolean() | {error, atom(), binary()}.
+batch_known(Port, Batch) when is_binary(Batch) ->
+    port_roundtrip(
+        Port,
+        #{command => batch_known, project_batch => Batch},
+        batch_known,
+        ?PORT_TIMEOUT_MS,
+        fun handle_batch_known_response/1,
+        port
+    ).
+
+-spec handle_batch_known_response(term()) -> boolean() | {error, atom(), binary()}.
+handle_batch_known_response(#{status := ok, known := Known}) when is_boolean(Known) ->
+    Known;
+handle_batch_known_response(#{status := error, reason := _} = Resp) ->
+    reason_error(Resp);
+handle_batch_known_response(Other) ->
+    unexpected_port_response("Unexpected batch-known response", Other).
+
+-doc """
 Which files of a project a change of its dependencies cannot have reached (BT-7365), by the
 record that the last build left in `BuildDir`: each is still as it was built, and its compile
 looked up nothing that changed. Answers them, and the `names` with those of the `sources`.
@@ -1863,6 +1894,7 @@ reply_atoms() ->
         is_class_method,
         key,
         kind,
+        known,
         line,
         lines,
         match_scrutinee,

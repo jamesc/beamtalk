@@ -73,6 +73,7 @@ defmodule BtAttachWeb.Live.Next.Packages do
 
   attr :package, :map, required: true, doc: "as of `show/2`"
   attr :listed, :integer, required: true, doc: "how many classes the list has for it"
+  attr :own, :boolean, required: true, doc: "whether it is the workspace's own project"
   slot :inner_block, doc: "the rows that only this package has"
 
   def page(assigns) do
@@ -99,8 +100,9 @@ defmodule BtAttachWeb.Live.Next.Packages do
         <.others :if={@package.needs != []} label="Needs" names={@package.needs} />
         <.others :if={@package.needed_by != []} label="Needed by" names={@package.needed_by} />
         <%!-- The number beside its name in the list, which also counts what isn't in its
-        application file. Before its files are loaded there is only that. --%>
-        <div :if={@listed > 0 or @package.classes} class="sec">
+        application file. Before its files are loaded there is only that. The own project
+        always has it in the list. --%>
+        <div :if={not @own and (@listed > 0 or @package.classes)} class="sec">
           <h2>Classes</h2>
           <p>{if @listed > 0, do: @listed, else: @package.classes}</p>
         </div>

@@ -449,7 +449,8 @@ changes_empty() ->
             <<"entries">> => [],
             <<"truncated">> => false,
             <<"pending_truncated">> => false,
-            <<"dirty">> => #{}
+            <<"dirty">> => #{},
+            <<"open_turns">> => []
         }},
         request(<<"changes">>, #{})
     ).

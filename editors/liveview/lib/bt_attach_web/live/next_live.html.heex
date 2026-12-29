@@ -64,6 +64,12 @@
       Connect again
     </button>
   </div>
+  <ProjectApplication.banner
+    :if={@attached and @application}
+    application={@application}
+    error={@application_error}
+    owner={@role == :owner}
+  />
 
   <p :if={@back} class="banner calm" role="status">
     <span>{@back}</span>
@@ -533,6 +539,7 @@
           :if={@view == :code and @package}
           package={@package}
           listed={ClassList.count(@places, @package.name, @project)}
+          own={Home.own?(@project, @package.name)}
         >
           <%= if Home.own?(@project, @package.name) do %>
             <%= if unloaded?(@loading, @synced, @project, @rows) do %>

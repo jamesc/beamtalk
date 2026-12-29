@@ -109,7 +109,7 @@ leaf_change_cast_worker_survives_test_() ->
         [
             ?_test(begin
                 %% enqueue_leaf_change/1 sends {leaf_change, NewlyNonLeafSuperclasses}.
-                %% The handler calls maybe_trigger_leaf_change_recheck/1 which
+                %% The handler calls maybe_trigger_leaf_change_recheck/2 which
                 %% requires the full compiler stack (not started here) — the
                 %% try/catch in handle_cast({leaf_change,...}) swallows any
                 %% exception, so the worker must still be alive afterwards.
@@ -261,6 +261,77 @@ sync_waits_for_the_sweep_test_() ->
         ?assertEqual([{leaf, [<<"Before">>]}, {leaf, [<<"After">>]}], Recorded())
     end).
 
+%%====================================================================
+%% A sync holds the sweep back while it loads (BT-7374)
+%%====================================================================
+
+a_held_sweep_runs_once_and_leaves_out_what_was_compiled_together_test_() ->
+    recorded(fun(Recorded) ->
+        ok = ?WORKER:hold(),
+        ok = ?WORKER:enqueue_leaf_change([<<"Parent">>]),
+        ok = ?WORKER:enqueue([#{name => "Child"}]),
+        ok = ?WORKER:enqueue_leaf_change([<<"Second">>]),
+        ?assertEqual({error, unknown_request}, gen_server:call(?WORKER, barrier)),
+        ?assertEqual([{shape, ["Child"]}], Recorded()),
+        ok = ?WORKER:release(#{
+            classes => [<<"Child">>], superclasses => [<<"Parent">>, <<"Second">>, <<"Third">>]
+        }),
+        ok = ?WORKER:sync(5000),
+        ?assertEqual(
+            [{shape, ["Child"]}, {leaf, [<<"Parent">>, <<"Second">>], [<<"Child">>]}], Recorded()
+        )
+    end).
+
+%% The classes were not compiled with the subclass of `Other`, which someone else brought.
+a_held_sweep_checks_everything_for_a_superclass_from_elsewhere_test_() ->
+    recorded(fun(Recorded) ->
+        ok = ?WORKER:hold(),
+        ok = ?WORKER:enqueue_leaf_change([<<"Parent">>, <<"Other">>]),
+        ok = ?WORKER:release(#{classes => [<<"Child">>], superclasses => [<<"Parent">>]}),
+        ok = ?WORKER:sync(5000),
+        ?assertEqual([{leaf, [<<"Parent">>, <<"Other">>]}], Recorded())
+    end).
+
+%% A stopped sync is killed and releases nothing.
+the_sweep_runs_when_its_holder_dies_test_() ->
+    recorded(fun(Recorded) ->
+        {Holder, Monitor} = spawn_monitor(fun() ->
+            ok = ?WORKER:hold(),
+            ok = ?WORKER:enqueue_leaf_change([<<"Parent">>]),
+            receive
+                never -> ok
+            end
+        end),
+        exit(Holder, kill),
+        receive
+            {'DOWN', Monitor, process, Holder, killed} -> ok
+        end,
+        ok = ?WORKER:enqueue_leaf_change([<<"Second">>]),
+        ok = beamtalk_test_wait:until(fun() ->
+            lists:member(<<"Second">>, lists:append([Names || {leaf, Names} <- Recorded()]))
+        end),
+        ok = ?WORKER:enqueue_leaf_change([<<"Third">>]),
+        ok = beamtalk_test_wait:until(fun() -> lists:last(Recorded()) =:= {leaf, [<<"Third">>]} end)
+    end).
+
+only_the_holder_releases_the_sweep_test_() ->
+    recorded(fun(Recorded) ->
+        ok = ?WORKER:hold(),
+        ok = ?WORKER:enqueue_leaf_change([<<"Parent">>]),
+        {Other, Monitor} = spawn_monitor(fun() ->
+            ok = ?WORKER:hold(),
+            ok = ?WORKER:release(#{classes => [], superclasses => []})
+        end),
+        receive
+            {'DOWN', Monitor, process, Other, normal} -> ok
+        end,
+        ?assertEqual({error, unknown_request}, gen_server:call(?WORKER, barrier)),
+        ?assertEqual([], Recorded()),
+        %% Who needs the findings now does not wait for the holder.
+        ok = ?WORKER:sync(5000),
+        ?assertEqual([{leaf, [<<"Parent">>]}], Recorded())
+    end).
+
 %% Run `Test` with the worker's three re-checks replaced by ones that only record
 %% that they were called. `Recorded()` answers the calls so far, in order.
 recorded(Test) ->
@@ -268,7 +339,7 @@ recorded(Test) ->
     {setup,
         fun() ->
             ok = meck:new(Module, [passthrough]),
-            ok = meck:expect(Module, maybe_trigger_leaf_change_recheck, fun(_) -> ok end),
+            ok = meck:expect(Module, maybe_trigger_leaf_change_recheck, fun(_, _) -> ok end),
             ok = meck:expect(Module, maybe_trigger_shape_recheck, fun(_) -> ok end),
             ok = meck:expect(Module, maybe_trigger_alias_change_recheck, fun(_) -> ok end),
             worker_setup()
@@ -282,8 +353,10 @@ recorded(Test) ->
 recorded_calls() ->
     lists:append([
         case Call of
-            {_, maybe_trigger_leaf_change_recheck, [Names]} ->
+            {_, maybe_trigger_leaf_change_recheck, [Names, []]} ->
                 [{leaf, Names}];
+            {_, maybe_trigger_leaf_change_recheck, [Names, Except]} ->
+                [{leaf, Names, Except}];
             {_, maybe_trigger_shape_recheck, [Classes]} ->
                 [{shape, [N || #{name := N} <- Classes]}];
             {_, maybe_trigger_alias_change_recheck, [Names]} ->
