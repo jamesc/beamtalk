@@ -126,8 +126,12 @@ defmodule BtAttachWeb.Live.Next.Crashes do
   def called(%{name: nil, class: class}), do: class
   def called(%{name: name}), do: name
 
-  @doc "Why it ended, or nil if that is hidden."
-  def reason(%{reason: :hidden}), do: nil
+  @doc """
+  Why it ended. Of a hidden text the kind of error is left, and nil if that says no more than
+  that it was one.
+  """
+  def reason(%{reason: :hidden, error: "Error"}), do: nil
+  def reason(%{reason: :hidden, error: kind}), do: kind
   def reason(%{reason: ""} = crash), do: crash.error
   def reason(%{reason: reason}), do: reason
 
@@ -139,8 +143,11 @@ defmodule BtAttachWeb.Live.Next.Crashes do
     %{class: place.class, side: side, selector: place.selector}
   end
 
-  # The error comes first, and how often behind it: a long error is cut.
-  defp short(crash), do: reason(crash) || "an error"
+  defp short(crash), do: (reason(crash) || "an error") <> others(crash, " and ")
+
+  defp others(%{other_reasons: 0}, _before), do: ""
+  defp others(%{other_reasons: 1}, before), do: before <> "1 other reason"
+  defp others(%{other_reasons: count}, before), do: before <> "#{count} other reasons"
 
   defp times(1), do: nil
   defp times(count), do: "#{count}×"
@@ -231,7 +238,7 @@ defmodule BtAttachWeb.Live.Next.Crashes do
       This {@crash.class} has ended{if @reason, do: ":", else: " with an error."}
       <span :if={@reason} class="bad">{@reason}</span>
     </p>
-    <p :if={@reason == nil} class="mute">
+    <p :if={@crash.reason == :hidden} class="mute">
       Its text is hidden: it may quote something that a class declares secret, or is very long.
       The log has it.
     </p>
@@ -243,8 +250,9 @@ defmodule BtAttachWeb.Live.Next.Crashes do
         class="link mono"
       >{About.name(@method)}</.link>
       <span :if={@method && @crash.place.line}>line {@crash.place.line}</span>
-      <span :if={@reason == nil and @crash.error != "Error"} class="mono">{@crash.error}</span>
-      <span :if={@crash.count > 1}>It ended like this {@crash.count} times.</span>
+      <span :if={@crash.count > 1}>
+        It has ended {@crash.count} times{others(@crash, ", also for ")}.
+      </span>
     </p>
     <div :if={@crash.held != []}>
       <h2 class="part">What it held at the end</h2>

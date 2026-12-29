@@ -1558,6 +1558,7 @@ defmodule BtAttachWeb.NextLiveTest do
         %{
           id: 1,
           count: 1,
+          other_reasons: 0,
           pids: ["<0.901.0>"],
           at: System.system_time(:millisecond),
           class: "Counter",
@@ -1584,21 +1585,29 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "h2", "Ended with an error")
 
       Stub.put_crashes([
-        crash(%{id: 9, count: 3, pids: ["<0.950.0>", "<0.940.0>"], name: "tally"}),
-        crash(%{reason: :hidden})
+        crash(%{
+          id: 9,
+          count: 3,
+          other_reasons: 2,
+          pids: ["<0.950.0>", "<0.940.0>"],
+          name: "tally"
+        }),
+        crash(%{reason: :hidden}),
+        crash(%{reason: :hidden, error: "TypeError"})
       ])
 
       view = open(conn, "/next/objects")
-      assert [first, second] = code(view, "#ended .slot")
-      assert first =~ ~r/tally.* 3×.*blown/
+      assert [first, second, third] = code(view, "#ended .slot")
+      assert first =~ ~r/tally.* 3×.*blown and 2 other reasons/
       assert second =~ ~r/Counter.*an error/
+      assert third =~ ~r/Counter.*TypeError/
       assert has_element?(view, ~s|#ended a[href="/next/objects/0.950.0"]|)
       assert has_element?(view, ~s|#ended-list a[href="/next/objects/0.901.0"]|, "Counter")
     end
 
     test "the page of a crashed actor says why and where, and offers nothing to do",
          %{conn: conn} do
-      Stub.put_crashes([crash(%{count: 2, pids: ["<0.950.0>", "<0.901.0>"]})])
+      Stub.put_crashes([crash(%{count: 2, other_reasons: 1, pids: ["<0.950.0>", "<0.901.0>"]})])
 
       # Also at the address of an earlier one that its supervisor replaced.
       for pid <- ["0.950.0", "0.901.0"] do
@@ -1612,7 +1621,7 @@ defmodule BtAttachWeb.NextLiveTest do
                )
 
         assert has_element?(view, ".does", "line 8")
-        assert has_element?(view, ".does", "It ended like this 2 times")
+        assert has_element?(view, ".does", "It has ended 2 times, also for 1 other reason.")
         assert has_element?(view, ".rows .slot", "[redacted]")
         refute has_element?(view, "button", "Stop it")
         refute has_element?(view, "#send-form")
@@ -1623,6 +1632,12 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "#ended-why", "This Counter has ended with an error.")
       assert has_element?(view, "p", "Its text is hidden")
       refute has_element?(view, "h2", "What it held")
+
+      # The kind of error is no secret.
+      Stub.put_crashes([crash(%{reason: :hidden, error: "TypeError"})])
+      view = open(conn, "/next/objects/0.901.0")
+      assert has_element?(view, "#ended-why .bad", "TypeError")
+      assert has_element?(view, "p", "Its text is hidden")
     end
 
     test "an actor that crashes while it is on the page becomes its last page", %{conn: conn} do
