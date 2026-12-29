@@ -297,3 +297,16 @@ fn descriptions_say_what_runs_code_or_changes_files() {
         assert!(text(tool).contains(words), "{tool}: {words}");
     }
 }
+
+/// The kinds are named only in the parameter, so an agent must find all of them there.
+#[test]
+fn the_flush_tool_names_every_kind() {
+    let router = BeamtalkMcp::tool_router();
+    let schema = &router.get("flush").unwrap().input_schema;
+    let kind = schema["properties"]["kind"]["description"]
+        .as_str()
+        .unwrap();
+    for name in beamtalk_repl_protocol::FLUSH_KINDS {
+        assert!(kind.contains(&format!("\"{name}\"")), "{name}: {kind}");
+    }
+}
