@@ -42,8 +42,17 @@ fn runtime_answering(answer: &str) -> tempfile::TempDir {
     dir
 }
 
+/// The program under test. Tests from a nextest archive find it through a symlink.
+/// Linux tells a program the resolved path and macOS the one it was started by, so
+/// the tests start it by the resolved one.
+fn program() -> PathBuf {
+    beamtalk_core::paths::canonicalize(cli_common::beamtalk_binary()).expect("the program")
+}
+
 fn run(project: &Path, runtime: &Path, args: &[&str]) -> Output {
-    cli_common::beamtalk_std()
+    Command::new(program())
+        .envs(cli_common::test_env())
+        .env_remove("RUST_LOG")
         .current_dir(project)
         .env("BEAMTALK_RUNTIME_DIR", runtime)
         .args(args)
@@ -64,16 +73,11 @@ fn assert_mismatch(output: &Output, runtime: &Path, what: &str) {
         1,
         "{what}:\n{text}"
     );
-    // Tests from a nextest archive start the program through a symlink. The program
-    // knows itself by that name on macOS, and by the file's own name on Linux.
-    let program = cli_common::beamtalk_binary();
-    let real = std::fs::canonicalize(&program).expect("the program");
-    let names = [program, real].map(|path| path.display().to_string());
-    assert!(
-        names.iter().any(|name| text.contains(name)),
-        "{what} lacks one of {names:?}:\n{text}"
-    );
-    for part in [&runtime.display().to_string(), "just build"] {
+    for part in [
+        &program().display().to_string(),
+        &runtime.display().to_string(),
+        "just build",
+    ] {
         assert!(text.contains(part), "{what} lacks {part:?}:\n{text}");
     }
 }
