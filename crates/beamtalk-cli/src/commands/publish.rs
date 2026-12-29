@@ -261,9 +261,9 @@ pub fn run(env: &Env, dry_run: bool) -> Result<()> {
         InIndex::Uncommitted(_) | InIndex::Unpushed(_) => miette::bail!(
             "The cached clone of the registry at '{}' has an entry for version '{version}' of \
              '{name}' that never reached the registry, but tag '{tag}' is not on 'origin'.\n\n  \
-             Take the entry out of the clone (or delete the clone, if it holds nothing else \
-             you need), then run 'beamtalk publish' again.",
-            target.index_root
+             {}. Then run 'beamtalk publish' again.",
+            target.index_root,
+            in_index.how_to_remove()
         ),
     }
 

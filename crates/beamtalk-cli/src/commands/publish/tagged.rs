@@ -43,6 +43,18 @@ pub(super) enum InIndex {
     Unpushed(RegistryRelease),
 }
 
+impl InIndex {
+    /// How to take an entry that is left in a clone out of it.
+    pub(super) fn how_to_remove(&self) -> &'static str {
+        if matches!(self, Self::Unpushed(_)) {
+            "It is committed there, so changing the file is not enough: take it out in a new \
+             commit, or drop the commit with 'git reset'"
+        } else {
+            "Take it out of the file"
+        }
+    }
+}
+
 /// What the index at `index_root` has of `version` of the package `name`.
 ///
 /// A local-directory registry isn't necessarily a git checkout (a CI fixture, a
@@ -306,14 +318,8 @@ fn ensure_entry_is_of_this_release(
     clone: &Utf8Path,
     state: &InIndex,
 ) -> Result<()> {
-    let (left, how) = match state {
-        InIndex::Absent | InIndex::Published => return Ok(()),
-        InIndex::Uncommitted(left) => (left, "Correct it or take it out of the file"),
-        InIndex::Unpushed(left) => (
-            left,
-            "It is committed there, so changing the file is not enough: correct it in a new \
-             commit, or drop the commit with 'git reset'",
-        ),
+    let (InIndex::Uncommitted(left) | InIndex::Unpushed(left)) = state else {
+        return Ok(());
     };
     if left.git == target.origin_url && left.tag == target.tag {
         return Ok(());
@@ -321,13 +327,14 @@ fn ensure_entry_is_of_this_release(
     miette::bail!(
         "The entry of version '{}' that is left in 'packages/{}.toml' in '{clone}' is of tag \
          '{}' in {}, not of tag '{}' in {}.\n\n  \
-         {how}. Then run 'beamtalk publish' again: it says what is left to do.",
+         {}. Then run 'beamtalk publish' again: it says what is left to do.",
         target.version(),
         target.name(),
         left.tag,
         left.git,
         target.tag,
-        target.origin_url
+        target.origin_url,
+        state.how_to_remove()
     )
 }
 
@@ -743,9 +750,13 @@ mod tests {
     #[serial(cwd)]
     fn an_unpublished_entry_without_a_tag_stops_publish() {
         let fixture = setup("yaml", "0.1.0", None);
-        write_entry(&fixture);
+        let index = write_entry(&fixture);
         let msg = said(&fixture);
         assert!(msg.contains("never reached the registry"), "{msg}");
+        assert!(msg.contains("out of the file"), "{msg}");
+        commit_entry(&index);
+        let msg = said(&fixture);
+        assert!(msg.contains("changing the file is not enough"), "{msg}");
         assert_eq!(tags(&fixture), ["", ""]);
     }
 
