@@ -421,6 +421,8 @@ examples() ->
                         <<"intent">> => <<"durable">>,
                         <<"flushable">> => true,
                         <<"authorKind">> => <<"human">>,
+                        <<"turn">> => null,
+                        <<"loggedAt">> => 1790000000000,
                         <<"sourceFile">> => <<"src/counter.bt">>,
                         <<"orphan">> => false,
                         <<"priorEpoch">> => false,

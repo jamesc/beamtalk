@@ -53,9 +53,12 @@ most 500 ChangeLog entries, oldest first, with the `active` / `shadowed` /
 whether any were left out, and only the kept entries are built.
 `pending_truncated` says whether a pending one may be among those left out: when
 an entry that is not pending was kept, every pending one was (BT-5791). Entry keys are `seq`, `className`, `selector`, `kind`, `side`,
-`intent`, `flushable`, `authorKind`, `sourceFile`, `orphan`, `priorEpoch`,
+`intent`, `flushable`, `authorKind`, `turn`, `loggedAt`, `sourceFile`, `orphan`, `priorEpoch`,
 `flushed`, `active`, `shadowed`, `clean`, `diff`, `oldClass`, `oldSelector`, `files`,
 `holdsAutoflush`, `hiddenByTries`.
+`turn` names the question of the IDE's agent that the entry was made for (ADR 0169 Decision 4),
+or is `null` when that is not known for certain. `loggedAt` is when the entry was made, in
+milliseconds since 1970.
 `files` lists every file the entry still has to change on disk: for a rename, also those
 of the other classes it rewrote. `holdsAutoflush` is whether autoflush is on and waits because of
 the entry: it is not saved, and was made on a connection without `save` access (ADR 0169 Decision 4).

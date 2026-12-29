@@ -7467,7 +7467,8 @@ that cannot be written, under `#skipped` with the reason in brackets
 
 Each `ChangeEntry` carries the patch's body, prior body, byte span, class,
 selector, intent (`durable` / `ephemeral`), flushable flag, `authorKind`
-(`#human` / `#agent`), and source-file reference. Bodies are stored as plain
+(`#human` / `#agent`), source-file reference, and `turn`: the id of the question
+to the IDE's agent that the patch was made for, or `nil`. `loggedAt` is when it was logged. Bodies are stored as plain
 `.bt` files under `<workspace>/changes/sources/`; metadata lives in
 `<workspace>/changes/changes.jsonl`. `cat`, `less`, `diff`, and `beamtalk fmt` all
 work on the source files directly.

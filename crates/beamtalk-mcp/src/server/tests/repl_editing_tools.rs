@@ -1332,3 +1332,53 @@ fn the_instance_side_tools_refuse_a_side() {
         "{error}"
     );
 }
+
+/// BT-7372: a request says when its tool call began, but only of a server that was given a key.
+#[tokio::test]
+async fn a_request_says_when_its_tool_call_began() {
+    for turns in [Some("k1"), None] {
+        let (sent, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let fake = spawn_fake_repl(Box::new(move |request| {
+            let _ = sent.send(request.clone());
+            serde_json::json!({"value": 1})
+        }))
+        .await;
+        let repl = ReplClient::connect_with_resume(
+            fake.port,
+            "test-cookie",
+            None,
+            None,
+            crate::client::ConnectionTerms {
+                turns: turns.map(str::to_string),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let mcp = BeamtalkMcp::new(Arc::new(repl), PathPolicy::Unconfined);
+        let (client, server) = serve(mcp).await;
+        let now = || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        };
+        let before = now();
+        let mut call = rmcp::model::CallToolRequestParams::new("evaluate");
+        call.arguments = serde_json::json!({"code": "1"}).as_object().cloned();
+        client.call_tool(call).await.unwrap();
+        let request = requests.recv().await.unwrap();
+        assert_eq!(request["op"], "eval");
+        let began = request
+            .get("call_began_ms")
+            .and_then(serde_json::Value::as_u64);
+        if turns.is_some() {
+            let began = u128::from(began.unwrap());
+            assert!((before..=now()).contains(&began), "{began}");
+        } else {
+            assert_eq!(began, None);
+        }
+        client.cancel().await.unwrap();
+        server.abort();
+    }
+}

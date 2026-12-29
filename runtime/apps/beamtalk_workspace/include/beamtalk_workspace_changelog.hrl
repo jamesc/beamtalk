@@ -108,6 +108,9 @@
     %% `true` when the edit was made on a connection without `save` access (ADR 0169
     %% Decision 4). Autoflush waits while such an entry is pending.
     without_save :: true | undefined,
+    %% The question of a hosted agent that the edit was made for (`beamtalk_workspace_turns`),
+    %% as the IDE named it. `undefined` when that is not known for certain.
+    turn :: binary() | undefined,
     %% `'class-def'`-only — the class's whole live source before it was
     %% redefined, which `revert:` goes back to. `prev_source_ref` cannot say it:
     %% it holds the part of the file that a flush replaces.

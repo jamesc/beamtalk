@@ -74,7 +74,10 @@ metadata). `--access read,change` asks the workspace for fewer access classes
 and hold every class), and an op of another class is then refused with
 `permission_denied`. `--interrupt-on-disconnect` has the workspace interrupt what the
 server still evaluates when it ends (BT-7277; `surface-specific`: it is for an
-agent that another program starts and stops). `--print-read-only-tools` lists the
+agent that another program starts and stops). `--turns <key>` has the ChangeLog
+record each edit with the question to the IDE's agent that it was made for (BT-7372;
+`surface-specific`, for the same reason); every surface shows it as the `turn` of an
+entry. `--print-read-only-tools` lists the
 tools that need no more than `read`, for the same program (`surface-specific`).
 
 `/next` can host a **coding agent** beside its Workspace (ADR 0169 Phase 3a, BT-7277;

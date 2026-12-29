@@ -493,6 +493,14 @@ impl RequestBuilder {
         Self::with_author(Self::save_method(class, selector, source), author)
     }
 
+    /// Say when the tool call that sends this request began, in milliseconds of the machine's
+    /// clock (`call_began_ms`, BT-7372). It goes with [`crate::handshake::AuthHandshake::with_turns`].
+    #[must_use]
+    pub fn with_call_began(mut req: serde_json::Value, began: u64) -> serde_json::Value {
+        req["call_began_ms"] = began.into();
+        req
+    }
+
     /// Mark a method-edit request (`save-method`) as targeting the class side
     /// (BT-5165). The instance side is the default and sends no `side`, so an
     /// instance-side request is byte-identical to one built before the field
@@ -1868,6 +1876,7 @@ mod tests {
             RequestBuilder::precheck_method("C", "s", "1"),
             RequestBuilder::recheck_image(),
             RequestBuilder::on_class_side(RequestBuilder::try_method_by("C", "s", "1", agent)),
+            RequestBuilder::with_call_began(RequestBuilder::describe(), 1),
             RequestBuilder::reload_class("C"),
             RequestBuilder::load_path("src/c.bt"),
             RequestBuilder::save_class("Object subclass: C", "src/c.bt"),
@@ -1993,7 +2002,7 @@ mod tests {
                 .collect()
         };
         // Envelope fields carried by every protocol message, not op params.
-        let envelope = ["op", "id", "session"];
+        let envelope = ["op", "id", "session", "call_began_ms"];
         let mut problems = Vec::new();
         for req in every_builder_request() {
             let op = req["op"].as_str().expect("request has an op");
@@ -2039,7 +2048,12 @@ mod tests {
         let impl_start = src.find("impl RequestBuilder {").expect("impl block");
         let impl_end = src.find("#[cfg(test)]").expect("test module");
         // Builders that only decorate another request are not constructors.
-        let decorators = ["with_package_name", "on_class_side", "from_version"];
+        let decorators = [
+            "with_package_name",
+            "on_class_side",
+            "from_version",
+            "with_call_began",
+        ];
         let constructors: BTreeSet<&str> = src[impl_start..impl_end]
             .lines()
             .filter_map(|l| l.trim_start().strip_prefix("pub fn "))
