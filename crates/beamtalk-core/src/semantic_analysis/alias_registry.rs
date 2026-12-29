@@ -74,18 +74,20 @@ use crate::semantic_analysis::type_checker::{
 use crate::semantic_analysis::walk_steps;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 
-/// A diagnostic from seeding pre-loaded aliases, with the alias it is about
-/// and the file that alias is declared in (`None` for a recursive-alias
-/// cycle, which names several aliases, and for an alias whose file is
-/// unknown).
+/// A diagnostic from seeding pre-loaded aliases, with the file it is reported
+/// in (`None` when that is unknown) and the alias it is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeededDiagnostic {
     /// The diagnostic; its span lies in `file`.
     pub diagnostic: Diagnostic,
-    /// The file declaring the alias the diagnostic is about.
+    /// The file whose alias declaration the diagnostic is reported at.
     pub file: Option<EcoString>,
-    /// The name of that alias.
+    /// The name of the alias the diagnostic is about; `None` for a
+    /// recursive-alias cycle, which names several.
     pub alias: Option<EcoString>,
+    /// Set for an error about a recursive alias (ADR 0164 §3): the name of the
+    /// alias at whose declaration it is reported.
+    pub recursive: Option<EcoString>,
 }
 
 /// The identity of one alias declaration (ADR 0164 §4, §7): what an
@@ -1149,9 +1151,9 @@ impl AliasRegistry {
     }
 
     /// [`Self::add_pre_loaded_shared`], pairing each diagnostic with the file
-    /// its span lies in: the [`AliasInfo::file`] of the alias it is about
-    /// (`None` for a recursive-alias cycle, which names several aliases, and
-    /// for an alias whose file is unknown). All of [`Self::add_pre_loaded`]'s rules apply.
+    /// its span lies in: the [`AliasInfo::file`] of the alias it is reported at
+    /// (`None` for an alias whose file is unknown). All of
+    /// [`Self::add_pre_loaded`]'s rules apply.
     pub fn add_pre_loaded_attributed(
         &mut self,
         aliases: impl IntoIterator<Item = Arc<AliasInfo>>,
@@ -1187,6 +1189,7 @@ impl AliasRegistry {
                     ),
                     file: info.file.clone(),
                     alias: Some(info.name.clone()),
+                    recursive: None,
                 });
                 continue;
             }
@@ -1202,6 +1205,7 @@ impl AliasRegistry {
                     ),
                     file: info.file.clone(),
                     alias: Some(info.name.clone()),
+                    recursive: None,
                 });
                 continue;
             }
@@ -1239,6 +1243,7 @@ impl AliasRegistry {
                         .with_subject(DiagnosticSubject::PreLoadedAliasCollision),
                     file: host.file.clone(),
                     alias: Some(info.name.clone()),
+                    recursive: None,
                 });
                 continue;
             }
@@ -1268,19 +1273,20 @@ impl AliasRegistry {
         for report in graph.check(&self.aliases) {
             let attributed = report.attributed_diagnostics(&self.aliases);
             let report_diagnostics: Vec<Diagnostic> =
-                attributed.iter().map(|(_, d)| d.clone()).collect();
+                attributed.iter().map(|r| r.diagnostic.clone()).collect();
             if self
                 .reported_components
                 .insert(report.key(&report_diagnostics))
             {
-                diagnostics.extend(attributed.into_iter().map(|(alias, diagnostic)| {
+                diagnostics.extend(attributed.into_iter().map(|reported| {
                     SeededDiagnostic {
-                        diagnostic,
-                        file: alias
-                            .as_ref()
-                            .and_then(|a| self.aliases.get(a))
+                        diagnostic: reported.diagnostic,
+                        file: self
+                            .aliases
+                            .get(&reported.reported_at)
                             .and_then(|info| info.file.clone()),
-                        alias,
+                        alias: reported.about,
+                        recursive: Some(reported.reported_at),
                     }
                 }));
             }

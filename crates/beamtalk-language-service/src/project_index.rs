@@ -1443,15 +1443,16 @@ impl ProjectIndex {
     /// them ([`PackageContext::with_alias_collisions_reported_by_caller`]).
     #[must_use]
     pub fn alias_collisions_in(&self, file: &Utf8PathBuf) -> Vec<Diagnostic> {
-        self.alias_collisions_declared_in(file)
+        self.alias_collisions_for(file)
             .into_iter()
-            .map(|collision| collision.diagnostic)
+            .filter_map(|collision| collision.reported_in(file.as_str()))
             .collect()
     }
 
-    /// [`Self::alias_collisions_in`], with each collision's alias name.
+    /// Every alias collision and recursive-alias problem of `file`'s package,
+    /// whichever file declares it.
     #[must_use]
-    pub fn alias_collisions_declared_in(
+    pub fn alias_collisions_for(
         &self,
         file: &Utf8PathBuf,
     ) -> Vec<beamtalk_core::semantic_analysis::AliasCollision> {
@@ -1466,9 +1467,6 @@ impl ProjectIndex {
         let current_package = self.alias_package_for_file(file);
         self.package_wide()
             .alias_collisions(Some(current_package.as_str()))
-            .into_iter()
-            .filter(|collision| collision.file.as_deref() == Some(file.as_str()))
-            .collect()
     }
 
     /// Returns cross-file `AliasInfo` entries for diagnostic computation

@@ -444,22 +444,21 @@ impl TypeChecker {
         };
         let body_type =
             self.resolve_self_delegate_return_type(method, body_type, class_name, hierarchy);
-        // BT-6660: a tail that never answers (`[... ^x] repeat`, `self
-        // error:`) says nothing about a method that leaves by `^`. With no
-        // declared type, the method answers what its `^`s answer: `Never`
-        // only when there are none.
-        let body_type = if method.return_type.is_none()
-            && matches!(body_type, InferredType::Never)
-            && !collected_returns.is_empty()
-        {
-            let returned = collected_returns
-                .iter()
-                .map(|returned| match &returned.kind {
-                    CollectedReturnKind::Value(ty)
-                    | CollectedReturnKind::ResultErrorVariant(ty) => ty.clone(),
-                })
-                .collect::<Vec<_>>();
-            Self::join_branch_arms(&returned)
+        // BT-7404: with no declared type, the method answers what its `^`s
+        // answer as well as what its last expression does. BT-6660: a tail that
+        // never answers (`[... ^x] repeat`, `self error:`) adds nothing, so the
+        // method is `Never` only when there is no `^`.
+        let body_type = if method.return_type.is_none() && !collected_returns.is_empty() {
+            let mut answers = vec![body_type];
+            answers.extend(
+                collected_returns
+                    .iter()
+                    .map(|returned| match &returned.kind {
+                        CollectedReturnKind::Value(ty)
+                        | CollectedReturnKind::ResultErrorVariant(ty) => ty.clone(),
+                    }),
+            );
+            Self::join_branch_arms(&answers)
         } else {
             body_type
         };
@@ -553,6 +552,7 @@ impl TypeChecker {
                 | InferredType::Negation { .. }
                 | InferredType::Meta { .. }
                 | InferredType::ProtocolMeta { .. }
+                | InferredType::Union { .. }
                 | InferredType::Never => {
                     self.method_return_types.insert(
                         (class_name.clone(), method.selector.name(), is_class_method),

@@ -333,12 +333,16 @@ fn a_seeded_single_alias_problem_names_its_file() {
         .iter()
         .map(|s| (s.alias.as_deref(), s.file.as_deref()))
         .collect();
-    // `Chain`'s `Self` is about `Chain`; the unguarded cycle names a path.
+    // `Chain`'s `Self` is about `Chain`; the unguarded cycle names a path, and
+    // is reported where that path starts.
     assert!(
         attributed.contains(&(Some("Chain"), Some("src/chain.bt"))),
         "{seeded:?}"
     );
-    assert!(attributed.contains(&(None, None)), "{seeded:?}");
+    assert!(
+        attributed.contains(&(None, Some("src/loop.bt"))),
+        "{seeded:?}"
+    );
     assert_eq!(attributed.len(), 2, "{seeded:?}");
 }
 
