@@ -513,6 +513,41 @@
         }
       }
     },
+    "project-tests": {
+      "op": "project-tests",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "broken": [],
+          "classes": [
+            {
+              "abstract": false,
+              "comment": "Checks the counter.",
+              "line": 4,
+              "methods": [
+                {
+                  "class_side": false,
+                  "line": 6,
+                  "selector": "testIncrement"
+                }
+              ],
+              "name": "CounterTest",
+              "source_file": "/proj/test/counter_test.bt",
+              "source_origin": "project",
+              "superclass": "TestCase",
+              "tests": [
+                "testIncrement"
+              ]
+            }
+          ],
+          "state": "ready"
+        }
+      }
+    },
     "load-project": {
       "op": "load-project",
       "response": {
@@ -907,6 +942,19 @@
         }
       }
     },
+    "agent-turn": {
+      "op": "agent-turn",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "turn": "5f2c"
+        }
+      }
+    },
     "changes": {
       "op": "changes",
       "response": {
@@ -926,6 +974,8 @@
               "intent": "durable",
               "flushable": true,
               "authorKind": "human",
+              "turn": null,
+              "loggedAt": 1790000000000,
               "sourceFile": "src/counter.bt",
               "orphan": false,
               "priorEpoch": false,
@@ -949,7 +999,10 @@
             "Counter": [
               "increment"
             ]
-          }
+          },
+          "open_turns": [
+            "5f2c"
+          ]
         }
       }
     },
@@ -977,8 +1030,42 @@
             "dependencies": [
               "http"
             ],
-            "name": "bank"
+            "name": "bank",
+            "supervisor": "BankSupervisor",
+            "texts": [
+              "README.md"
+            ]
+          },
+          "application": {
+            "state": "failed",
+            "name": "bank",
+            "reason": "BANK_DB is not set",
+            "report": "BANK_DB is not set",
+            "unset": [
+              "BANK_DB"
+            ],
+            "missing": [
+              "BANK_DB"
+            ]
           }
+        }
+      }
+    },
+    "start-application": {
+      "op": "start-application",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "state": "running",
+          "name": "bank",
+          "reason": null,
+          "report": null,
+          "unset": [],
+          "missing": []
         }
       }
     },
@@ -1193,6 +1280,21 @@
               "version": "0.4.0"
             }
           ]
+        }
+      }
+    },
+    "project-text": {
+      "op": "project-text",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "name": "README.md",
+          "text": "# Bank\n",
+          "truncated": false
         }
       }
     }

@@ -145,6 +145,23 @@ starts only that; *Stop and start again* also stops the project. If the versions
 don't fit, *Open in the browser* takes the IDE of your installed Beamtalk, as
 `beamtalk ide` does. Exit codes and the like are in the log (*Show the log*).
 
+### A project whose application doesn't start
+
+The project opens anyway. The list says *without its application*, and a line at the
+top of its window says why, with *Try again* and the whole report. Code, tests, changes
+and the Workspace work as usual, so you can fix the cause and start the application
+from there. The line goes once it runs.
+
+A project that you start in the app gets your `PATH`, but no other setting of your
+shell (see below). If its application needs one, such as `SHOP_DB`, run this in the
+project's folder, while the project is open or before:
+
+```bash
+beamtalk workspace start --env SHOP_DB
+```
+
+It passes on the variables that you name, and starts the application.
+
 ### How long a project runs
 
 A project that you start in the app runs until you stop it, also after you close
@@ -177,9 +194,10 @@ panel in the IDE says so if Claude Code is missing.
 
 ## Open and close
 
-A workspace is in the list by the name of its project's folder, also one that
-`beamtalk run .` started. The id follows where it tells more: when you chose it
-yourself, or when two folders have the same name.
+A workspace is in the list by the name of its project's package, as in the
+project's window, also one that `beamtalk run .` started. The folder stands beside
+it, and gives the name where there is no `beamtalk.toml`. The id follows where it
+tells more: when you chose it yourself, or when two folders have the same name.
 
 When you open a project, the app spawns a dedicated `bt_attach` process for
 **that one workspace**, waits for it to confirm it
@@ -191,8 +209,8 @@ stopped, only its window goes dark — the others are unaffected (ADR 0097's
 crash-isolation property).
 
 The window opens at `/next`, the page `beamtalk ide` opens in a browser; its
-*Old screen* link, below the list of classes, leads to the old screens. Its title is the name of the
-project's folder. In the window:
+*Old screen* link, below the list of classes, leads to the old screens. Its title is the
+project's name; if another project has the same one, the folder stands behind it. In the window:
 
 - **Back and forward**: ⌘[ and ⌘] on macOS, Alt+← and Alt+→ elsewhere. In an
   editor these keys do what they do there.
@@ -252,9 +270,10 @@ A workspace that goes away while attached (stopped from the CLI, or the BEAM
 node crashes) shows as visibly disconnected — a marked window, and "connection
 lost" in its row — rather than a wall of connection-error noise or
 a silently-hung UI. If the workspace comes back (or the machine wakes from
-sleep, which drops the connection), the window reconnects. A workspace that stopped
-while its window was open starts again when you pick it in the list, and the window
-goes on with it.
+sleep, which drops the connection), the window reconnects by itself: it tries after
+two seconds, then less and less often, down to twice a minute.
+A workspace that stopped while its window was open starts again when you pick it in the
+list, and the window goes on with it.
 
 **The attach front is a hidden Erlang node.** Each `bt_attach` process turns
 distribution on lazily when it first connects, and it starts as a **hidden**

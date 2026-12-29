@@ -49,7 +49,7 @@ corrected to workspace-local scope).
 |--------|------------------------|---------------------------------------|
 | `transcript` | _(bespoke, not on the bus)_ | `{transcript_output, Text :: binary()}` |
 | `actors` | `ActorSpawned`, `ActorStopped` | `{beamtalk_announcement, SubRef, Class, Handler, Event}` |
-| `classes` | `ClassLoaded`, `ClassRemoved`, `ChangeLogChanged` (BT-6951) | `{beamtalk_announcement, SubRef, Class, Handler, Event}` |
+| `classes` | `ClassLoaded`, `ClassRemoved`, `ChangeLogChanged` (BT-6951), `ApplicationChanged` (BT-7373) | `{beamtalk_announcement, SubRef, Class, Handler, Event}` |
 | `bindings` | `BindingChanged` | `{beamtalk_announcement, SubRef, 'BindingChanged', Handler, Event}` |
 | `flush` | `FlushCompleted` | `{beamtalk_announcement, SubRef, 'FlushCompleted', Handler, Event}` |
 | `reload_check` | `ReloadCheckCompleted`, `ShapeReloadFindingsCompleted` (ADR 0123 §4, BT-3538) | `{beamtalk_announcement, SubRef, 'ReloadCheckCompleted' \| 'ShapeReloadFindingsCompleted', Handler, Event}` |
@@ -220,19 +220,26 @@ that fans into more than one class (`actors`, `classes`) registers one
 subscription per class so each announced event reaches the subscriber.
 """.
 -spec announcement_classes(actors | classes | bindings | flush | reload_check) -> [atom(), ...].
-announcement_classes(actors) -> ['ActorSpawned', 'ActorStopped'];
+announcement_classes(actors) ->
+    ['ActorSpawned', 'ActorStopped'];
 %% 'ChangeLogChanged' comes once a write to the ChangeLog can be read. 'ClassLoaded' comes before
 %% the entry of the same edit, so it is not the time to read the ChangeLog (BT-6951).
-%% It is for the tooling only, and so has no `Announcement` class.
-announcement_classes(classes) -> ['ClassLoaded', 'ClassRemoved', 'ChangeLogChanged'];
-announcement_classes(bindings) -> ['BindingChanged'];
-announcement_classes(flush) -> ['FlushCompleted'];
+%% 'ApplicationChanged' comes when the project's application has started, or has not
+%% (`beamtalk_workspace_application`). Both are for the tooling only, and so have no
+%% `Announcement` class.
+announcement_classes(classes) ->
+    ['ClassLoaded', 'ClassRemoved', 'ChangeLogChanged', 'ApplicationChanged'];
+announcement_classes(bindings) ->
+    ['BindingChanged'];
+announcement_classes(flush) ->
+    ['FlushCompleted'];
 %% ADR 0123 §4 (BT-3538): 'ShapeReloadFindingsCompleted' rides the same
 %% `reload_check` stream as 'ReloadCheckCompleted' — a distinct announcement
 %% class (a different finding schema; see
 %% `beamtalk_repl_loader_recheck:publish_reload_findings/2`'s doc), not a second
 %% subscription a client would have to know to ask for separately.
-announcement_classes(reload_check) -> ['ReloadCheckCompleted', 'ShapeReloadFindingsCompleted'].
+announcement_classes(reload_check) ->
+    ['ReloadCheckCompleted', 'ShapeReloadFindingsCompleted'].
 
 -doc """
 Register `Pid` on the SystemAnnouncer bus for every announcement class of

@@ -41,6 +41,10 @@ const BELOW_THE_NAME: LogicalPosition<f64> = LogicalPosition::new(12.0, 38.0);
 /// the list away, and then asks for it. So soon after, it means: away with it.
 const SAME_CLICK: Duration = Duration::from_millis(400);
 
+/// The dialog that asks for a folder gives the focus back to the project's window when
+/// it goes. So soon after a failure that is no wish to put the list away, which says why.
+const JUST_FAILED: Duration = Duration::from_secs(1);
+
 /// Where the list is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Place {
@@ -56,6 +60,8 @@ pub struct ListWindow {
     place: Place,
     /// The window that put the list away by getting the focus, and when.
     put_away_by: Option<(String, Instant)>,
+    /// When what the list was asked to do failed.
+    failed: Option<Instant>,
     /// The project's window that had the focus last.
     last_used: Option<String>,
     /// How high the list was over a window, so that it appears so.
@@ -68,6 +74,7 @@ impl Default for ListWindow {
         Self {
             place: Place::Alone,
             put_away_by: None,
+            failed: None,
             last_used: None,
             height: *OVER_HEIGHT.end(),
         }
@@ -75,6 +82,13 @@ impl Default for ListWindow {
 }
 
 impl ListWindow {
+    /// Whether the list over a window stays although that gets the focus. Once.
+    fn stays(&mut self, now: Instant) -> bool {
+        let failed = self.failed.take();
+        matches!(self.place, Place::Over(_))
+            && failed.is_some_and(|at| now.duration_since(at) < JUST_FAILED)
+    }
+
     /// The project's window `label` got the focus. Whether the list goes away.
     fn focused(&mut self, label: &str, now: Instant) -> bool {
         self.last_used = Some(label.to_string());
@@ -316,6 +330,12 @@ pub fn window_focused(app: &AppHandle, label: &str) {
     if !app_state.asking.is_idle() {
         return;
     }
+    if locked(&state(app)).stays(Instant::now()) {
+        if let Some(list) = app.get_webview_window(LABEL) {
+            let _ = list.set_focus();
+        }
+        return;
+    }
     if locked(&state(app)).focused(label, Instant::now()) {
         if let Some(list) = app.get_webview_window(LABEL) {
             let _ = list.hide();
@@ -431,6 +451,7 @@ pub fn working<T, E>(
     let underway = app_state.work.begin();
     let done = work();
     drop(underway);
+    locked(&state(app)).failed = done.is_err().then(Instant::now);
     let hidden = !locked(&state(app)).is_shown();
     if done.is_err() && hidden && !app_state.quitting.is_cancelled() {
         show_alone(app, id);
@@ -554,6 +575,18 @@ mod tests {
         assert!(!list.focused("ws-a", Instant::now()));
         assert_eq!(list.place, Place::Alone);
         assert_eq!(list.last_used.as_deref(), Some("ws-a"));
+    }
+
+    #[test]
+    fn the_list_that_says_what_failed_stays_when_the_dialog_gives_the_focus_back() {
+        let mut list = ListWindow::default();
+        let now = Instant::now();
+        assert!(list.asked("ws-a", now));
+        list.failed = Some(now);
+        assert!(list.stays(now + JUST_FAILED / 2));
+        assert!(!list.stays(now + JUST_FAILED / 2), "only once");
+        list.failed = Some(now);
+        assert!(!list.stays(now + JUST_FAILED * 2));
     }
 
     #[test]

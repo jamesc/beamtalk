@@ -42,6 +42,7 @@ TestCase subclass: ChangeLogTest
       #intent => #durable,
       #flushable => true,
       #authorKind => #agent,
+      #turn => "q1",
       #orphan => false,
       #priorEpoch => false,
       #active => true
@@ -301,6 +302,12 @@ TestCase subclass: ChangeLogTest
   testEntryIsHuman => self assert: self activeEntry isHuman
 
   testEntryIsAgent => self assert: self activeAgentEntry isAgent
+
+  // BT-7372: which question to the IDE's agent an entry was made for.
+  testEntryTurn =>
+    self assert: self activeEntry turn equals: nil
+    ofQuestion := self mixedLog select: [:e | e turn =:= "q1"]
+    self assert: (ofQuestion collect: [:e | e selector]) equals: #(#decrement)
 
   testEntryIsActive => self assert: self activeEntry isActive
 

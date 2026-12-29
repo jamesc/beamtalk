@@ -371,7 +371,7 @@ terminate(_Reason, #{conn := Conn}) ->
 
 **The link goes to a supervisor only.** `start_link` must link the new process to its caller, as `gen_server:start_link` does, because a supervisor restarts on that link. `spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` remove it before they answer, so the actor neither ends with the process that started it nor takes that process down. If the actor has to end with another process, make both children of a supervisor, or have the backing module monitor that process and stop on its `'DOWN'`.
 
-**Export `start_link/2` to support `hibernateAfter`.** Only the backing module calls `gen_server:start_link`, so only it can pass start options. When the class (or a superclass) declares [`class hibernateAfter`](beamtalk-language-features.md#hibernating-idle-actors-bt-6858) with a number, the runtime calls `BackingModule:start_link(Config, Options)` instead of `start_link/1`. `Options` is a `gen_server` start option list, `[{hibernate_after, Milliseconds}]`:
+**Export `start_link/2` to support `hibernateAfter`.** Only the backing module calls `gen_server:start_link`, so only it can pass start options. When the class (or a superclass) declares [`class hibernateAfter`](guide-actors.md#hibernating-idle-actors-bt-6858) with a number, the runtime calls `BackingModule:start_link(Config, Options)` instead of `start_link/1`. `Options` is a `gen_server` start option list, `[{hibernate_after, Milliseconds}]`:
 
 ```erlang
 start_link(Config) ->
@@ -421,6 +421,20 @@ format_status(Status) ->
 `Slots` are keys of the state map. They are also the keys of the `spawnWith:` Config whose values the runtime redacts in a supervisor's reports about the child and in the reason of a failed start.
 
 The Inspector and the `inspect` op of the REPL, MCP and workspace redact the same keys in the live state, in every map in it (so also in the data of a `gen_statem`). A state kept in a record has no keys to find, so its fields are shown: keep a secret in a map.
+
+**A send after the end can have an answer.** Once the process of an actor has ended, every sync send to it raises `actor_dead`. A native actor with a message that ends it, such as `Subprocess close`, can say otherwise. Export `'__beamtalk_after_end'/1` from the backing module. It gets the selector and answers `{ok, Value}`, `{error, #beamtalk_error{}}`, or `none` for `actor_dead`:
+
+```erlang
+-export(['__beamtalk_after_end'/1]).
+
+'__beamtalk_after_end'(close) -> {ok, nil};
+'__beamtalk_after_end'(_Selector) -> none.
+
+handle_call({close, []}, _From, State) ->
+    {stop, normal, {ok, nil}, State}.
+```
+
+It runs in the sender, and only when a call has failed. The sender doesn't know why the process is gone, so the answer has to be right after `stop`, `kill` and an earlier crash too. An actor that crashes while it handles the call always raises.
 
 ### Sync and Async Dispatch
 
@@ -954,7 +968,7 @@ Use `self delegate` for operations that modify state or need gen_server guarante
 
 ### Related Documentation
 
-- [Erlang FFI](beamtalk-language-features.md#erlang-ffi) -- FFI syntax reference
+- [Erlang FFI](guide-erlang.md#erlang-ffi) -- FFI syntax reference
 - [ADR 0055](ADR/0055-erlang-backed-class-authoring-protocol.md) -- Erlang-backed class authoring protocol
 - [ADR 0056](ADR/0056-native-erlang-backed-actors.md) -- Native actors design decisions
 - [ADR 0072](ADR/0072-user-erlang-sources-in-packages.md) -- User Erlang sources in packages

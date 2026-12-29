@@ -10,9 +10,19 @@ Helpers shared by the `Subprocess` and `ReactiveSubprocess` EUnit suites:
 `writeLine:` callers (BT-5269) and stand-ins for the `beamtalk-exec` helper.
 """.
 
--export([start_writers/3, await_write_reply/0, closed_stdin_cmd/0]).
+-export([close/1, start_writers/3, await_write_reply/0, closed_stdin_cmd/0]).
 -export([script/1, with_exec_binary/2, gated_helper/1, await_deaf/1]).
 -export([program_recording_pids/1, recorded_pids/1, os_alive/1]).
+
+-doc "Send `close`, and wait until the server has ended with it (BT-7379).".
+-spec close(pid()) -> ok.
+close(Pid) ->
+    Ref = erlang:monitor(process, Pid),
+    nil = gen_server:call(Pid, {close, []}),
+    receive
+        {'DOWN', Ref, process, Pid, normal} -> ok
+    after 5000 -> error(still_alive_after_close)
+    end.
 
 -doc """
 Start `N` callers that each send `writeLine: Chunk` to `Pid` once and send

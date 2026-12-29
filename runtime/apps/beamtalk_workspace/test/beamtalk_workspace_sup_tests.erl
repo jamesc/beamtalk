@@ -67,6 +67,7 @@ children_count_test() ->
     %% bus (`beamtalk_announcements`, supervised under `beamtalk_runtime_sup`).
     %% ADR 0105 Phase 1: workspace_signature_store added.
     %% ADR 0105 Phase 1: workspace_findings_store added.
+    %% ADR 0169 Decision 4: workspace_turns added.
     %% ADR 0105 Phase 2: workspace_shape_store and
     %% workspace_shape_recheck_worker added.
     %% ADR 0108 hot-reload re-check trigger: beamtalk_alias_xref added.
@@ -79,7 +80,9 @@ children_count_test() ->
     %% BT-5923: workspace_install_job_sup added.
     %% BT-5952: workspace_edit_executor added.
     %% BT-7286: eval_module_pool added.
-    ?assertEqual(18, length(ChildSpecs)).
+    %% BT-7371: workspace_lent_names added.
+    %% BT-7374: workspace_test_index added.
+    ?assertEqual(21, length(ChildSpecs)).
 
 children_ids_test() ->
     {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
@@ -94,6 +97,8 @@ children_ids_test() ->
     ?assert(lists:member(beamtalk_workspace_shape_store, Ids)),
     ?assert(lists:member(beamtalk_workspace_shape_recheck_worker, Ids)),
     ?assert(lists:member(beamtalk_workspace_findings_store, Ids)),
+    ?assert(lists:member(beamtalk_workspace_turns, Ids)),
+    ?assert(lists:member(beamtalk_workspace_test_index, Ids)),
     %% ADR 0108 hot-reload re-check trigger.
     ?assert(lists:member(beamtalk_alias_xref, Ids)),
     ?assert(lists:member('bt@stdlib@transcript_stream', Ids)),
@@ -327,6 +332,11 @@ all_children_alive_test() ->
             beamtalk_workspace_shape_recheck_worker,
             %% ADR 0105 Phase 1.
             beamtalk_workspace_findings_store,
+            beamtalk_workspace_turns,
+            %% BT-7371: what the IDE lends to its agent.
+            beamtalk_workspace_lent_names,
+            %% BT-7374: what is in the project's test files.
+            beamtalk_workspace_test_index,
             %% ADR 0108 hot-reload re-check trigger.
             beamtalk_alias_xref,
             'bt@stdlib@transcript_stream',
@@ -537,7 +547,10 @@ live_development_child_ids() ->
         beamtalk_workspace_shape_store,
         beamtalk_alias_xref,
         beamtalk_workspace_shape_recheck_worker,
-        beamtalk_workspace_findings_store
+        beamtalk_workspace_findings_store,
+        beamtalk_workspace_turns,
+        beamtalk_workspace_lent_names,
+        beamtalk_workspace_test_index
     ].
 
 %% The `'Transcript'` stream (the TranscriptStream actor) starts

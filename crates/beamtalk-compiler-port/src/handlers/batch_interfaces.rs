@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! `batch_interfaces` request handler.
+//! `batch_interfaces` and `batch_known` request handlers.
 
 use beamtalk_etf::{atom, map_get, term_to_bool, term_to_string};
 use eetf::{Map, Term};
@@ -35,6 +35,20 @@ pub(crate) fn handle_batch_interfaces(request: &Map) -> Term {
         .and_then(|file| RequestScope::package_of_file(&file.path));
     batch::begin(token, package, files);
     Term::from(Map::from([(atom("status"), atom("ok"))]))
+}
+
+/// Handle a `batch_known` request (BT-7374): whether the port still has the files of the load.
+///
+/// Request field: `project_batch` (binary). Response: `#{status => ok, known => Boolean}`.
+pub(crate) fn handle_batch_known(request: &Map) -> Term {
+    let Some(token) = map_get(request, "project_batch").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'project_batch' field".to_string()]);
+    };
+    let known = batch::is_known(&token);
+    Term::from(Map::from([
+        (atom("status"), atom("ok")),
+        (atom("known"), atom(if known { "true" } else { "false" })),
+    ]))
 }
 
 fn source_file(entry: &Term) -> Option<SourceFile> {

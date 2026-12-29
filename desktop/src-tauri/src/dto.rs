@@ -41,6 +41,8 @@ pub struct WorkspaceView {
     pub started: Option<u64>,
     /// Whether it stopped because nobody used it.
     pub stopped_idle: bool,
+    /// While it runs, but the project's application doesn't: why, as far as known.
+    pub no_application: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -132,14 +134,16 @@ pub fn workspace_views(
     let mut views: Vec<_> = summaries
         .iter()
         .map(|summary| {
-            let name = summary.name();
-            let same_name = summaries
+            // Two copies of a project have one name, but the path beside it tells
+            // them apart, unless their folders are called the same too.
+            let folder = summary.folder();
+            let same_folder = summaries
                 .iter()
-                .filter(|other| other.name() == name)
+                .filter(|other| other.folder() == folder)
                 .count()
                 > 1;
             WorkspaceView {
-                shows_id: name != summary.id && (same_name || !is_generated_id(&summary.id)),
+                shows_id: folder != summary.id && (same_folder || !is_generated_id(&summary.id)),
                 path: summary
                     .project_path
                     .as_deref()
@@ -150,8 +154,9 @@ pub fn workspace_views(
                 last_open: last_open(summary),
                 started: summary.started.filter(|_| summary.alive),
                 stopped_idle: summary.stopped_idle,
+                no_application: summary.no_application.clone().filter(|_| summary.alive),
                 id: summary.id.clone(),
-                name,
+                name: summary.name(),
             }
         })
         .collect();
@@ -309,6 +314,7 @@ mod list_tests {
                 last_active: None,
                 started: None,
                 stopped_idle: false,
+                no_application: None,
             })
             .collect();
         let home = Path::new("/Users/ada");

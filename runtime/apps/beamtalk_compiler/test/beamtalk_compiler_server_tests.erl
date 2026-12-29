@@ -986,10 +986,90 @@ port_close_keeps_ambient_caches() ->
         end,
         5000
     ),
+    %% The new port has no classes yet, so it was sent them again (BT-7374).
+    ?assertMatch(
+        {ok, _},
+        beamtalk_compiler_server:diagnostics(<<"1 + 2">>, <<"expression">>, #{
+            class_hierarchy => true
+        })
+    ),
     ?assertEqual(Server, whereis(beamtalk_compiler_server)),
     ?assertEqual(Aliases, beamtalk_compiler_server:get_aliases()),
     ?assertEqual(Protocols, beamtalk_compiler_server:get_protocols()),
     ?assert(maps:is_key('BT5021NoModule', beamtalk_compiler_server:get_classes())).
+
+%%% ---------------------------------------------------------------
+%%% BT-7374: the port keeps the ambient classes between two requests
+%%% ---------------------------------------------------------------
+
+kept_classes_test_() ->
+    {setup, fun start_compiler/0, fun stop_compiler/1, fun(_) ->
+        [
+            {"every request sees the classes of its time", ?_test(kept_classes_follow())},
+            {"an overlay does not replace them", ?_test(kept_classes_survive_an_overlay())},
+            {"a compiler that lost them gets them again", ?_test(kept_classes_lost())}
+        ]
+    end}.
+
+%% Only a class that the compiler knows with a String result makes this a type finding.
+-define(USES_KEPT, <<
+    "Object subclass: UsesKept\n  "
+    "run: c :: Bt7374Kept -> Integer => (c amount) + 1\n"
+>>).
+
+kept_class(ReturnType) ->
+    #{
+        class => 'Bt7374Kept',
+        superclass => 'Object',
+        method_info => #{amount => #{arity => 0, param_types => [], return_type => ReturnType}}
+    }.
+
+kept_findings(ClassHierarchy) ->
+    {ok, Diagnostics} = beamtalk_compiler_server:diagnostics(
+        ?USES_KEPT, <<"expression">>, #{class_hierarchy => ClassHierarchy}
+    ),
+    length(Diagnostics).
+
+kept_classes_follow() ->
+    beamtalk_compiler_server:clear_classes(),
+    beamtalk_compiler_server:register_class('Bt7374Kept', kept_class('Integer')),
+    ?assertEqual([0, 0], [kept_findings(true) || _ <- [1, 2]]),
+    beamtalk_compiler_server:register_class('Bt7374Kept', kept_class('String')),
+    [First, Second] = [kept_findings(true) || _ <- [1, 2]],
+    ?assert(First > 0),
+    ?assertEqual(First, Second),
+    beamtalk_compiler_server:register_class('Bt7374Kept', kept_class('Integer')),
+    ?assertEqual([0, 0], [kept_findings(true) || _ <- [1, 2]]).
+
+%% A request that has new classes does not get to the compiler. It refuses the next one, which only
+%% names them, and gets them with the one after that.
+kept_classes_lost() ->
+    beamtalk_compiler_server:clear_classes(),
+    beamtalk_compiler_server:register_class('Bt7374Kept', kept_class('Integer')),
+    ?assertEqual(0, kept_findings(true)),
+    beamtalk_compiler_server:register_class('Bt7374Kept', kept_class('String')),
+    Ask = fun() ->
+        beamtalk_compiler_server:diagnostics(
+            ?USES_KEPT, <<"expression">>, #{class_hierarchy => true}
+        )
+    end,
+    Lost = {error, [#{message => <<"lost">>}]},
+    ok = meck:new(beamtalk_compiler_port, [passthrough, no_link]),
+    try
+        ok = meck:expect(beamtalk_compiler_port, port_roundtrip, fun(_, _, _, _, _, _) -> Lost end),
+        ?assertEqual(Lost, Ask())
+    after
+        meck:unload(beamtalk_compiler_port)
+    end,
+    ?assertMatch({error, [_]}, Ask()),
+    ?assert(kept_findings(true) > 0).
+
+kept_classes_survive_an_overlay() ->
+    beamtalk_compiler_server:clear_classes(),
+    beamtalk_compiler_server:register_class('Bt7374Kept', kept_class('Integer')),
+    ?assertEqual(0, kept_findings(true)),
+    ?assert(kept_findings(#{'Bt7374Kept' => kept_class('String')}) > 0),
+    ?assertEqual(0, kept_findings(true)).
 
 %%% ---------------------------------------------------------------
 %%% Helpers

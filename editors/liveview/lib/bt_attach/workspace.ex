@@ -125,6 +125,8 @@ defmodule BtAttach.Workspace do
   #     not keep the session busy.
   @rpc_timeout 10_000
   @rpc_interactive_timeout 5_000
+  # The conversation with the agent waits for it, and pages wait for the conversation.
+  @rpc_lend_timeout 3_000
   @rpc_long_timeout 60_000
   @rpc_eval_timeout 35_000
   # BT-5129: a whole test run is bounded by the suite, not by a lookup; the old
@@ -1329,9 +1331,11 @@ defmodule BtAttach.Workspace do
   # matches `{:value, _}`, `run_tests/2` matches `{:test_results, _}`). A new
   # caller must match its op's own result tag, not assume browse-style normalising.
   # A whole test run is bounded by the suite, not a lookup (BT-5129), and a load by the
-  # project (BT-7358); a run id stops either. The other simple ops stay on the long tier.
-  defp simple_op_timeout(op) when op in ["test", "test-all", "load-tests", "load-project"],
-    do: @rpc_test_run_timeout
+  # project (BT-7358); a run id stops either. An application starts in its own time
+  # (BT-7373). The other simple ops stay on the long tier.
+  defp simple_op_timeout(op)
+       when op in ["test", "test-all", "load-tests", "load-project", "start-application"],
+       do: @rpc_test_run_timeout
 
   # BT-5199: a session close runs from a terminating LiveView; against a hung
   # workspace it must give up quickly.
@@ -1734,6 +1738,23 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
+  Lend `{name, term}` pairs to the agent for as long as the process `owner` lives
+  (`beamtalk_workspace_lent_names`, BT-7371): all of them, or none with an error.
+
+  What went wrong is not passed on as it came: it can have the terms in it, with the
+  fields that were declared secret.
+  """
+  def lend(owner, lent) when is_pid(owner) and is_list(lent) do
+    case rpc(:beamtalk_repl_ops, :lend, [owner, lent], @rpc_lend_timeout) do
+      :ok -> :ok
+      {:error, reason} -> {:error, reason}
+      {:badrpc, {:EXIT, {:undef, _stack}}} -> {:error, :workspace_too_old}
+      {:badrpc, :timeout} -> {:error, :timeout}
+      _ -> {:error, :noconnection}
+    end
+  end
+
+  @doc """
   List the current workspace bindings for `session_pid` as `{name, term}` pairs.
 
   Reads the session's live binding map through the operation layer's
@@ -1875,6 +1896,13 @@ defmodule BtAttach.Workspace do
       _ -> {:error, :not_inspectable}
     end
   end
+
+  @doc """
+  Whether a field of `inspect_value/1` was declared secret: the workspace answers this text in
+  place of its value (`beamtalk_actor_redaction:redacted/0`).
+  """
+  @spec redacted?(term()) :: boolean()
+  def redacted?(value), do: value == "[redacted]"
 
   # The pid slot of a `{:beamtalk_object | :beamtalk_supervisor, _, _, pid}` handle.
   defp object_pid({_tag, _class, _module, pid}) when is_pid(pid), do: pid
@@ -2151,6 +2179,21 @@ defmodule BtAttach.Workspace do
     end
   end
 
+  @doc """
+  From now on the workspace records with `turn` each change that is made on the connections
+  with `key`, until `close_turn/1` or the end of `owner` (ADR 0169 Decision 4).
+  """
+  @spec open_turn(String.t(), String.t(), pid()) :: :ok | {:error, term()}
+  def open_turn(key, turn, owner),
+    do:
+      agent_turn(dispatch_browse("agent-turn", %{"key" => key, "turn" => turn, "owner" => owner}))
+
+  @spec close_turn(String.t()) :: :ok | {:error, term()}
+  def close_turn(key), do: agent_turn(dispatch_browse("agent-turn", %{"key" => key}))
+
+  defp agent_turn({:value, %{"turn" => _}}), do: :ok
+  defp agent_turn(other), do: edit_error(other)
+
   @doc "What `revert_entries/1` left alone, and why, as a line of text."
   def left_text(%{class: class, selector: nil, reason: reason}), do: "#{class}: #{reason}"
 
@@ -2395,14 +2438,88 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
-  The workspace's project: its name, and the packages it depends on itself, without
-  those that came with them. `nil` without one, or when the workspace does not say.
+  The workspace's project: its name, the packages it depends on itself, without those
+  that came with them, the class that starts its application, and which of `README.md`
+  and `AGENTS.md` it has. `nil` without one, or when the workspace does not say.
   """
-  @spec project() :: %{name: String.t(), dependencies: [String.t()] | nil} | nil
+  @spec project() ::
+          %{
+            name: String.t(),
+            dependencies: [String.t()] | nil,
+            supervisor: String.t() | nil,
+            texts: [String.t()]
+          }
+          | nil
   def project do
     case info() do
       {:ok, %{project: project}} -> project
       _other -> nil
+    end
+  end
+
+  @doc """
+  The project's `README.md` or `AGENTS.md`, through the `project-text` operation, which
+  reads no other file and cuts a long one.
+  """
+  @spec project_text(String.t()) ::
+          {:ok, %{text: String.t(), truncated: boolean()}} | {:error, term()}
+  def project_text(name) do
+    case dispatch_browse("project-text", %{"name" => name}) do
+      {:value, %{"text" => text} = reply} when is_binary(text) ->
+        {:ok, %{text: text, truncated: reply["truncated"] == true}}
+
+      {:error, _} = error ->
+        error
+
+      other ->
+        {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  @doc """
+  How the project's application is (BT-7373): its `state` (`"starting"`, `"running"`,
+  `"stopped"`, `"failed"` or `"not_started"`), its `name`, the `reason` in a line and the
+  whole `report` if it doesn't run, and the environment variables that the report says are
+  `missing`; and the name its `workspace` was opened by, if that isn't the project's own.
+  It has no `name` if only a package that the project needs didn't start. `nil` for a
+  project without one, or from a workspace too old to say.
+  """
+  @spec application() :: map() | nil | {:error, term()}
+  def application do
+    case info() do
+      {:ok, %{application: %{} = application, workspace_id: id}} ->
+        Map.put(application, :workspace, chosen_name(id))
+
+      {:ok, _none} ->
+        nil
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # An id that Beamtalk made up from the project's folder has 12 hex digits.
+  defp chosen_name(id) when is_binary(id), do: if(id =~ ~r/\A[0-9a-f]{12}\z/, do: nil, else: id)
+  defp chosen_name(_unknown), do: nil
+
+  @doc """
+  Start the project's application if it doesn't run, through the `start-application`
+  operation. Answers how it is then, as `application/0` does.
+  """
+  @spec start_application() :: {:ok, map() | nil} | {:error, term()}
+  def start_application do
+    case dispatch_simple("start-application", %{}) do
+      {:value, application} when is_map(application) ->
+        {:ok, normalize_application(application)}
+
+      {:error, reason} ->
+        {:error, reason}
+
+      {:badrpc, reason} ->
+        {:error, {:unreachable, reason}}
+
+      other ->
+        {:error, {:unexpected_reply, other}}
     end
   end
 
@@ -2474,7 +2591,8 @@ defmodule BtAttach.Workspace do
 
   Returns `{:ok, %{version: map, node: binary, workspace_id: binary,
   settings: %{autoflush: boolean}, project: %{name: binary,
-  dependencies: [binary] | nil} | nil}}`
+  dependencies: [binary] | nil, supervisor: binary | nil, texts: [binary]} | nil,
+  application: map | nil}}` (`application/0`)
   or `{:error, reason}`. `version` has the
   `beamtalk_version:get/0` keys (`:runtime_version`, `:protocol_version`,
   `:otp_release`, `:erts_version`).
@@ -2510,14 +2628,36 @@ defmodule BtAttach.Workspace do
       node: Map.get(info, "node"),
       workspace_id: Map.get(info, "workspace_id"),
       settings: %{autoflush: Map.get(settings, "autoflush") == true},
-      project: normalize_project(Map.get(info, "project"))
+      project: normalize_project(Map.get(info, "project")),
+      application: normalize_application(Map.get(info, "application"))
     }
   end
+
+  defp normalize_application(%{"state" => state} = application)
+       when is_binary(state) and state != "none" do
+    %{
+      state: state,
+      name: application["name"],
+      reason: application["reason"],
+      report: application["report"],
+      missing: application["missing"] || []
+    }
+  end
+
+  # No application, or a workspace too old to say.
+  defp normalize_application(_none), do: nil
 
   # `dependencies` is nil when the workspace is too old to say which ones it has.
   defp normalize_project(%{"name" => name} = project) when is_binary(name) do
     dependencies = project["dependencies"]
-    %{name: name, dependencies: if(is_list(dependencies), do: dependencies)}
+    supervisor = project["supervisor"]
+
+    %{
+      name: name,
+      dependencies: if(is_list(dependencies), do: dependencies),
+      supervisor: if(is_binary(supervisor), do: supervisor),
+      texts: List.wrap(project["texts"])
+    }
   end
 
   # No project, or a workspace too old to say.

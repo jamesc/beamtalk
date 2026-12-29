@@ -49,9 +49,28 @@ instead*. Nothing happens until you click.
   the place it is from. ⌘J or Ctrl+J does it from the keyboard, and takes what is open on
   the page if nothing is selected. Up to 5 things go along with a question. What you have
   written stays in the box.
+- **In the Inspector it takes the object itself**, or one value that it holds: the speech
+  bubble is beside the object's class, and on the row of a value when you point at it. When
+  you send the question, the agent gets a name for the object, such as `asked_7fk2q9xw3mpt`,
+  and can work with it in code, which asks you first as always. A few things to know:
+  - **It can read all of the object**, not only what the page shows, and what it reads goes to
+    the model's provider. In *Auto*, nobody asks you before code runs.
+  - **Fields declared secret stay out.** One that is declared with `secretFields` reads
+    `[redacted]` in what the agent gets, and one of an actor (`secretState`) has no speech bubble. A
+    method of an actor can still answer it.
+  - **You and the agent have a name each for it.** The conversation shows yours, which goes along
+    so that the agent can say it. Code that the agent runs has the other one.
+  - **An actor is live.** It can have changed or ended when the agent looks. A value is as it
+    was when you clicked.
+  - **The name lasts as long as the conversation.** With *New conversation*, another
+    conversation, or the end of the IDE it is gone, and an older conversation says so: click
+    the bubble again. A conversation keeps the last 20, and
+    one that is very big can't go along. They are in none of your lists of
+    names.
 - **You and the agent have sessions of your own.** A name you give a value is unknown to the
   agent, and the other way round. Open a step that ran code and click *Run it here* to
-  run the same in yours. Classes, methods and actors are the same for both.
+  run the same in yours. Classes, methods and actors are the same for both, and *Ask about
+  this* gives the agent one object of yours.
 - **The round button at the top clears what you ran** from the list. *New conversation* starts
   an empty one with the agent; what you ran stays.
 - **You can run code while the agent works.**
@@ -247,7 +266,7 @@ everything you can: write and delete files, start programs, use the network. So:
   later without another question, whenever something calls it.
 - What it reads (code, live values, the Transcript) goes to Anthropic, under the terms
   of your Claude account. Keep real secrets out of the program, or
-  [declare them secret](beamtalk-language-features.md#secret-state-and-selectors-bt-4567).
+  [declare them secret](guide-actors.md#secret-state-and-selectors-bt-4567).
 - Text in your program or its data can mislead it.
 
 ## Files that hold keys

@@ -161,8 +161,8 @@ fn last_opened<'a>(
 
 /// Attach to `workspace_id`: focus the existing window if already attached
 /// (BT-2984 spike decision — attaching twice focuses, it does not spawn a
-/// second front), after starting its workspace if that has stopped, else spawn a front, wait for two-stage readiness, open a
-/// window, and start post-attach monitoring.
+/// second front) and start its workspace if that has stopped, else spawn a front,
+/// wait for two-stage readiness, open a window, and start post-attach monitoring.
 #[tauri::command(async)]
 pub fn attach(
     workspace_id: String,
@@ -191,14 +191,19 @@ pub fn open(
     let generation = match decision {
         AttachDecision::FocusExisting { window_id, .. } => {
             // Its workspace may have stopped while the window was open, and the page
-            // there can't start it.
-            let started = projects::ensure_running(app, state, workspace_id)?;
-            if let Some(window) = app.get_webview_window(&window_id) {
-                if started && let Err(err) = window.reload() {
-                    tracing::warn!(workspace_id, %err, "the window was not loaded again");
-                }
+            // there can't start it. The window comes first: it may hold unsaved text,
+            // also if the start fails.
+            let window = app.get_webview_window(&window_id);
+            if let Some(window) = &window {
                 let _ = window.unminimize();
                 let _ = window.set_focus();
+            }
+            let started = projects::ensure_running(app, state, workspace_id)?;
+            if started
+                && let Some(window) = window
+                && let Err(err) = window.reload()
+            {
+                tracing::warn!(workspace_id, %err, "the window was not loaded again");
             }
             list_window::project_opened(app);
             return Ok(AttachOutcome::Focused);
@@ -1180,6 +1185,7 @@ mod tests {
             last_active: Some(u64::MAX),
             started: None,
             stopped_idle: false,
+            no_application: None,
         });
         let mut remembered = Projects::default();
         let last = |listed: &[WorkspaceSummary], remembered: &Projects| {

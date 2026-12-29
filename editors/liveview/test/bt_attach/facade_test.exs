@@ -82,6 +82,7 @@ defmodule BtAttach.FacadeTest do
       do:
         record({:browse_native_module_source, module}) && {:value, %{"backing_module" => module}}
 
+    def project_text(name), do: record({:project_text, name}) && {:ok, %{text: ""}}
     def packages, do: record({:packages}) && {:ok, [%{"name" => "http"}]}
 
     # BT-2903 (ADR 0108 Phase 8): the "Type Aliases" browse op.
@@ -199,6 +200,8 @@ defmodule BtAttach.FacadeTest do
     # BT-2590: the autoflush flag read returns a bare boolean (not a tuple).
     def autoflush, do: record({:autoflush}) && true
     def project, do: record({:project}) && %{name: "bank"}
+    def application, do: record({:application}) && %{state: "failed", name: "bank"}
+    def start_application, do: record({:start_application}) && {:ok, %{state: "running"}}
   end
 
   setup do
@@ -238,7 +241,7 @@ defmodule BtAttach.FacadeTest do
                      senders implementors required_methods conforming_classes type_users
                      callers_of_native_module keyword_selector symbols
                      git_status git_diff git_log
-                     autoflush project packages)a do
+                     autoflush project project_text packages)a do
         assert Facade.capability(read) == :read, "#{read} should be :read"
       end
 
@@ -392,6 +395,11 @@ defmodule BtAttach.FacadeTest do
                {:value, %{"class" => "Counter"}}
 
       assert {:browse_protocols, "Counter", "instance"} in RecordingClient.calls()
+    end
+
+    test "project_text routes the name, also for an Observer's read" do
+      assert Facade.dispatch(:project_text, %{name: "README.md"}) == {:ok, %{text: ""}}
+      assert {:project_text, "README.md"} in RecordingClient.calls()
     end
 
     test "packages routes with no params, also for an Observer's read" do
@@ -642,6 +650,15 @@ defmodule BtAttach.FacadeTest do
     test "the observer role may read the project" do
       assert Facade.dispatch(:project, %{}, %{role: :observer}) == %{name: "bank"}
       assert {:project} in RecordingClient.calls()
+    end
+
+    test "an observer sees how the application is, and can't start it (BT-7373)" do
+      observer = %{role: :observer}
+      assert Facade.dispatch(:application, %{}, observer) == %{state: "failed", name: "bank"}
+      assert Facade.dispatch(:start_application, %{}, observer) == {:error, :unauthorized}
+      refute {:start_application} in RecordingClient.calls()
+
+      assert Facade.dispatch(:start_application, %{}) == {:ok, %{state: "running"}}
     end
 
     test "mutating ops route to the client and pass their arg through" do

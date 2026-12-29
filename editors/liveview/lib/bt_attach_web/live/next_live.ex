@@ -37,15 +37,18 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Commands
   alias BtAttachWeb.Live.Next.Files
   alias BtAttachWeb.Live.Next.Find
+  alias BtAttachWeb.Live.Next.Home
   alias BtAttachWeb.Live.Next.Native
   alias BtAttachWeb.Live.Next.Objects
   alias BtAttachWeb.Live.Next.Packages
   alias BtAttachWeb.Live.Next.Panel
   alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.ProjectApplication
   alias BtAttachWeb.Live.Next.Review
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.Next.Structure
   alias BtAttachWeb.Live.Next.Tests
+  alias BtAttachWeb.Live.Next.Texts
   alias BtAttachWeb.Live.Next.Workspace, as: Work
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.SystemBrowser
@@ -64,6 +67,7 @@ defmodule BtAttachWeb.NextLive do
     module: :code,
     alias: :code,
     package: :code,
+    text: :code,
     uses: :code,
     tests: :code,
     objects: :objects,
@@ -72,6 +76,8 @@ defmodule BtAttachWeb.NextLive do
     transcript: :objects,
     changes: :changes
   }
+
+  @new_session "Connected again, to a new session: names you gave to objects are gone."
 
   # ── The session ─────────────────────────────────────────────────────────────
 
@@ -86,7 +92,12 @@ defmodule BtAttachWeb.NextLive do
         params: %{},
         attached: false,
         attach_error: nil,
+        # Whether nothing answered there, so that starting the project helps.
+        gone: false,
         lost: false,
+        # The timer of the next try to connect, and what to say once it worked.
+        looking: nil,
+        back: nil,
         token: nil,
         session_id: nil,
         session_pid: nil,
@@ -108,6 +119,8 @@ defmodule BtAttachWeb.NextLive do
       |> assign(Structure.init_assigns())
       |> assign(Tests.init_assigns())
       |> assign(Agent.init_assigns())
+      |> assign(Home.init_assigns())
+      |> assign(ProjectApplication.init_assigns())
 
     if connected?(socket),
       do:
@@ -116,12 +129,14 @@ defmodule BtAttachWeb.NextLive do
          |> assign(:token, WorkspaceSession.token(socket))
          |> Work.restore_open()
          |> Code.restore_drafts()
+         |> Home.restore()
          |> Agent.follow()
          |> attach()},
       else: {:ok, socket}
   end
 
-  defp attach(socket) do
+  # `tries` counts the tries without a click since the running system went away.
+  defp attach(socket, tries \\ 0) do
     with {:ok, session_id, pid, _origin} <- WorkspaceSession.acquire(socket),
          :ok <- subscribe(socket, pid) do
       WorkspaceSession.attach_client(pid)
@@ -137,9 +152,30 @@ defmodule BtAttachWeb.NextLive do
       |> Code.load_rows()
       |> Changes.load()
       |> Changes.load_findings()
+      |> ProjectApplication.load()
     else
-      {:error, message} -> assign(socket, attached: false, attach_error: message)
+      failure -> socket |> assign(:attached, false) |> failed(failure) |> look_again(tries)
     end
+  end
+
+  # What the banner says to whoever points at it.
+  defp lost_detail(lost, error) do
+    names = if lost, do: "Names you gave to objects may be gone."
+    [error, names] |> Enum.reject(&is_nil/1) |> Enum.join(" ")
+  end
+
+  defp failed(socket, {:error, kind, message}),
+    do: assign(socket, attach_error: message, gone: kind == :gone)
+
+  @longest_wait 30_000
+
+  # Try again by itself, less and less often: a project that stays stopped is asked
+  # twice a minute.
+  defp look_again(socket, tries) do
+    if socket.assigns.looking, do: Process.cancel_timer(socket.assigns.looking)
+    first = Application.get_env(:bt_attach, :look_again_ms, 2_000)
+    wait = min(first * Integer.pow(2, min(tries, 10)), max(first, @longest_wait))
+    assign(socket, :looking, Process.send_after(self(), {:look_again, tries + 1}, wait))
   end
 
   # The names and the transcript are half of the Objects view, so without them
@@ -156,7 +192,7 @@ defmodule BtAttachWeb.NextLive do
     else
       other ->
         WorkspaceSession.abandon(socket.assigns.token, pid)
-        {:error, WorkspaceSession.subscribe_error(other)}
+        {:error, :session, WorkspaceSession.subscribe_error(other)}
     end
   end
 
@@ -203,6 +239,7 @@ defmodule BtAttachWeb.NextLive do
      |> clear_unread()
      |> Code.forget_package()
      |> read()
+     |> Home.keep()
      |> Code.leave_note()
      |> Tests.keep()
      |> Changes.leave()}
@@ -220,6 +257,7 @@ defmodule BtAttachWeb.NextLive do
         erlang: nil,
         alias: nil,
         package: nil,
+        text: nil,
         uses: nil,
         object: nil,
         processes: nil
@@ -232,23 +270,23 @@ defmodule BtAttachWeb.NextLive do
     socket = if place == :object, do: socket, else: Objects.leave(socket)
     socket = if place in [:erlang, :module], do: socket, else: assign(socket, :erlang, nil)
     socket = if place == :alias, do: socket, else: assign(socket, :alias, nil)
-    socket = if place == :package, do: socket, else: assign(socket, :package, nil)
+    socket = if place in [:home, :package], do: socket, else: assign(socket, :package, nil)
+    socket = if place == :text, do: socket, else: assign(socket, :text, nil)
     socket = if @view_of[place] == :objects, do: Objects.load(socket), else: socket
 
     socket |> read(place, params) |> Code.leave_editor() |> Structure.leave()
   end
 
-  # `/next` keeps the class it opened on: another class being loaded is no reason
-  # to move the reader, nor to bring Back somewhere else.
-  defp read(%{assigns: %{rows: rows, home: home} = a} = socket, :home, _params) do
-    class =
-      cond do
-        Enum.any?(rows, &(&1["name"] == home)) -> home
-        unloaded?(a.loading, a.synced, a.project, rows) -> nil
-        true -> Code.first_class(rows)
-      end
+  defp read(%{assigns: %{project: %{name: name}}} = socket, :home, _params),
+    do: read(socket, :package, %{"name" => name})
 
-    socket = assign(socket, :home, class)
+  # Without a project `/next` keeps the class it opened on: another class being loaded is no reason
+  # to move the reader, nor to bring Back somewhere else.
+  defp read(%{assigns: %{rows: rows, home: home}} = socket, :home, _params) do
+    class =
+      if Enum.any?(rows, &(&1["name"] == home)), do: home, else: Code.first_class(rows)
+
+    socket = assign(socket, home: class, package: nil)
 
     if class,
       do: read(socket, :class, %{"class" => class}),
@@ -278,8 +316,13 @@ defmodule BtAttachWeb.NextLive do
   defp read(socket, :alias, %{"name" => name}),
     do: socket |> Aliases.show(name) |> title(name)
 
-  defp read(socket, :package, %{"name" => name}),
-    do: socket |> Packages.show(name) |> title(name)
+  defp read(socket, :package, %{"name" => name}) do
+    socket = socket |> Packages.show(name) |> title(name)
+    if Home.own?(socket.assigns.project, name), do: Home.count(socket), else: socket
+  end
+
+  defp read(socket, :text, %{"name" => name}),
+    do: socket |> Texts.show(name) |> title(name)
 
   defp read(socket, :uses, %{"selector" => selector}),
     do: socket |> Code.show_uses(selector) |> title(selector)
@@ -324,7 +367,15 @@ defmodule BtAttachWeb.NextLive do
   # ── Events ──────────────────────────────────────────────────────────────────
 
   @impl true
-  def handle_event("reconnect", _params, socket), do: {:noreply, socket |> attach() |> read()}
+  # The page may have connected by itself meanwhile.
+  def handle_event("reconnect", _params, %{assigns: %{attached: true}} = socket),
+    do: {:noreply, socket}
+
+  def handle_event("reconnect", _params, socket), do: {:noreply, back(socket, 0)}
+  def handle_event("back_seen", _params, socket), do: {:noreply, assign(socket, :back, nil)}
+
+  def handle_event("start_application", _params, %{assigns: %{role: :owner}} = socket),
+    do: {:noreply, ProjectApplication.start(socket)}
 
   def handle_event("toggle_list", _params, socket),
     do: {:noreply, update(socket, :list_open, &(not &1))}
@@ -731,6 +782,18 @@ defmodule BtAttachWeb.NextLive do
   end
 
   @impl true
+  def handle_async(:look, _result, %{assigns: %{attached: true}} = socket),
+    do: {:noreply, socket}
+
+  def handle_async(:look, {:ok, {tries, :ok}}, socket), do: {:noreply, back(socket, tries)}
+
+  def handle_async(:look, {:ok, {tries, failure}}, socket),
+    do: {:noreply, socket |> failed(failure) |> look_again(tries)}
+
+  def handle_async(:look, {:exit, _reason}, socket), do: {:noreply, look_again(socket, 0)}
+
+  def handle_async(:count_git, result, socket), do: {:noreply, Home.counted(socket, result)}
+
   def handle_async(:find_index, result, socket) do
     {to, socket} = Find.loaded(socket, result)
     {:noreply, if(to, do: push_patch(socket, to: to), else: socket)}
@@ -801,6 +864,9 @@ defmodule BtAttachWeb.NextLive do
        socket.assigns.pending_rest
      )}
   end
+
+  def handle_async(:start_application, result, socket),
+    do: {:noreply, ProjectApplication.started(socket, result)}
 
   def handle_async(:test_op, result, socket) do
     {:noreply, socket} = TestRunner.handle_async(:test_op, result, socket)
@@ -879,6 +945,12 @@ defmodule BtAttachWeb.NextLive do
     end
   end
 
+  # The project's application started, failed to, or is about to (BT-7373).
+  def handle_info({:beamtalk_announcement, _ref, :ApplicationChanged, _handler, _event}, socket) do
+    socket = ProjectApplication.load(socket)
+    {:noreply, if(socket.assigns.view == :objects, do: Objects.refresh(socket), else: socket)}
+  end
+
   # A change was checked against its callers: some may not fit any more, or fit again.
   def handle_info(
         {:beamtalk_announcement, _ref, :ReloadCheckCompleted, _handler, _event},
@@ -921,15 +993,37 @@ defmodule BtAttachWeb.NextLive do
          |> assign(
            attached: false,
            lost: true,
+           # Whether the project still answers is known after the next try.
+           gone: false,
+           attach_error: nil,
            session_pid: nil,
            running: nil,
-           loading: false
+           loading: false,
+           back: nil
          )
-         |> Work.lost()},
+         |> Work.lost()
+         |> look_again(0)},
       else: {:noreply, socket}
   end
 
+  # The page can be used while the answer is waited for.
+  def handle_info({:look_again, tries}, %{assigns: %{attached: false}} = socket),
+    do: {:noreply, start_async(socket, :look, fn -> {tries, WorkspaceSession.reachable()} end)}
+
   def handle_info(_message, socket), do: {:noreply, socket}
+
+  # Connect, and draw the page from what runs now. The session of before may still be
+  # there; if not, the names given in it are gone, which the page then says.
+  defp back(%{assigns: %{lost: lost, session_id: before}} = socket, tries) do
+    socket = attach(socket, tries)
+
+    if socket.assigns.attached do
+      new = lost and socket.assigns.session_id != before
+      socket |> assign(:back, if(new, do: @new_session)) |> read() |> Home.keep()
+    else
+      socket
+    end
+  end
 
   # Only the Workspace panel takes commands, and its box is no tab.
   defp command?(%{"code" => code} = params) when is_binary(code),

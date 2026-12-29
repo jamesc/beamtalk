@@ -16,8 +16,16 @@ use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
 /// The learning guide: its `.md` chapters and its `fixtures/` feed the corpus.
 const LEARNING_DOCS_DIR: &str = "docs/learning";
 
-/// The language reference: its fenced `beamtalk` blocks feed the corpus.
-const LANGUAGE_FEATURES_DOC: &str = "docs/beamtalk-language-features.md";
+/// The language guide's pages, `docs/guide-*.md`: their fenced `beamtalk` blocks feed the corpus.
+const GUIDE_DIR: &str = "docs";
+const GUIDE_PREFIX: &str = "guide-";
+
+/// The guide's name in its entries' titles and tags. The same for every page, so that a search
+/// ranks an example by what it shows and not by the page it is on.
+const GUIDE_NAME: &str = "beamtalk-language-features";
+
+/// The category of the guide's entries.
+const GUIDE_CATEGORY: &str = "language-reference";
 
 /// Usage: `build-corpus [STAGING_SYSROOT]`.
 ///
@@ -88,13 +96,10 @@ fn generate_corpus(root: &Path) -> Corpus {
     extract_bt_dir(root, "examples", None, &mut entries);
 
     // .md learning docs — extract fenced beamtalk code blocks
-    extract_md_files(root, LEARNING_DOCS_DIR, &mut entries);
+    extract_md_files(root, LEARNING_DOCS_DIR, "", &mut entries);
 
-    // beamtalk-language-features.md
-    let lang_features = root.join(LANGUAGE_FEATURES_DOC);
-    if lang_features.exists() {
-        extract_md_code_blocks(root, &lang_features, &mut entries);
-    }
+    // The language guide's pages
+    extract_md_files(root, GUIDE_DIR, GUIDE_PREFIX, &mut entries);
 
     // Add synonym tags for common vocabulary mismatches
     add_synonym_tags(&mut entries);
@@ -243,8 +248,8 @@ fn category_from_path(rel_path: &str) -> String {
         }
     } else if rel_path.starts_with("docs/learning") {
         "learning".to_string()
-    } else if rel_path.contains("language-features") {
-        "language-reference".to_string()
+    } else if rel_path.starts_with("docs/guide-") {
+        GUIDE_CATEGORY.to_string()
     } else {
         "other".to_string()
     }
@@ -358,13 +363,14 @@ fn extract_bt_dir(
 }
 
 /// Extract fenced beamtalk code blocks from markdown files in a directory.
-fn extract_md_files(root: &Path, rel_dir: &str, entries: &mut Vec<CorpusEntry>) {
+fn extract_md_files(root: &Path, rel_dir: &str, prefix: &str, entries: &mut Vec<CorpusEntry>) {
     let dir = root.join(rel_dir);
     let mut md_files: Vec<PathBuf> = Vec::new();
     if let Ok(read_dir) = fs::read_dir(&dir) {
         for entry in read_dir.flatten() {
             let path = entry.path();
-            if path.is_file() && path.extension().is_some_and(|ext| ext == "md") {
+            let named = entry.file_name().to_string_lossy().starts_with(prefix);
+            if named && path.is_file() && path.extension().is_some_and(|ext| ext == "md") {
                 md_files.push(path);
             }
         }
@@ -383,8 +389,12 @@ fn extract_md_code_blocks(root: &Path, path: &Path, entries: &mut Vec<CorpusEntr
         return;
     };
     let rel_path = normalize_path(&path.strip_prefix(root).unwrap_or(path).to_string_lossy());
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let category = category_from_path(&rel_path);
+    let stem = if category == GUIDE_CATEGORY {
+        GUIDE_NAME.into()
+    } else {
+        path.file_stem().unwrap_or_default().to_string_lossy()
+    };
 
     let parser = pulldown_cmark::Parser::new(&content);
 
@@ -564,7 +574,7 @@ mod tests {
     /// ID, so a doc-only change to one must still build in CI before it
     /// merges (BT-4554, BT-4614). `docs_corpus_sources_trigger_full_ci`
     /// enforces it.
-    const DOCS_CORPUS_SOURCE_PATTERNS: &[&str] = &["docs/learning/**", LANGUAGE_FEATURES_DOC];
+    const DOCS_CORPUS_SOURCE_PATTERNS: &[&str] = &["docs/learning/**", "docs/guide-*.md"];
 
     /// Count `- '<pattern>'` list items in a workflow file's `paths:` filters.
     fn path_filter_count(workflow: &str, pattern: &str) -> usize {
@@ -601,9 +611,10 @@ mod tests {
     #[test]
     fn docs_corpus_sources_trigger_full_ci() {
         let learning = format!("{LEARNING_DOCS_DIR}/**");
-        for source in [learning.as_str(), LANGUAGE_FEATURES_DOC] {
+        let guide = format!("{GUIDE_DIR}/{GUIDE_PREFIX}*.md");
+        for source in [&learning, &guide] {
             assert!(
-                DOCS_CORPUS_SOURCE_PATTERNS.contains(&source),
+                DOCS_CORPUS_SOURCE_PATTERNS.contains(&source.as_str()),
                 "corpus source {source} is missing from DOCS_CORPUS_SOURCE_PATTERNS"
             );
         }

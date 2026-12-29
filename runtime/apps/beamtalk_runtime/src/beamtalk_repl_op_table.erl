@@ -53,7 +53,7 @@ both. It is pure data: it never calls a handler module.
 %% so an Observer may call it; `change` compiles, loads or runs code or changes
 %% the image or the ChangeLog, and `save` writes files, the index or history, so
 %% both are Owner-only (ADR 0169 Decision 3); `admin` stops actors or the
-%% workspace. A grant may still say `execute`, which is `change` and `save`
+%% workspace, or says what an agent works on. A grant may still say `execute`, which is `change` and `save`
 %% (`beamtalk_repl_ops:parse_grant/1`). Not `capability_class()`, which says
 %% what a node can do; this says what a caller may do.
 -type access_class() :: read | change | save | admin.
@@ -215,6 +215,15 @@ ops() ->
             <<"`run`: an id that `cancel-tests` can stop the run by. `profile`: true adds a `profile` report (the slowest methods of the run) to the results (BT-6061). `propertySeed`, `propertyCases` and `propertyReplay`: as for `test`.">>
         ),
         e(<<"list-tests">>, beamtalk_repl_ops_dev, [], [], always, read),
+        e(
+            <<"project-tests">>,
+            beamtalk_repl_ops_test_files,
+            [<<"kind">>],
+            [<<"selector">>, <<"class">>],
+            workspace,
+            read,
+            <<"What is in the project's test files, loaded or not. `kind`: `classes`, `senders` (with `selector`), `tests-of` or `class` (with `class`). While `state` is `reading`, ask again a moment later.">>
+        ),
         e(
             <<"load-tests">>,
             beamtalk_repl_ops_dev,
@@ -403,6 +412,20 @@ ops() ->
             >>
         ),
         e(<<"changes">>, beamtalk_repl_ops_state, [], [], always, read),
+        %% `admin`, so that an agent, which has `read` and `change`, can't name its own question.
+        e(
+            <<"agent-turn">>,
+            beamtalk_repl_ops_state,
+            [<<"key">>],
+            [<<"turn">>, <<"owner">>],
+            workspace,
+            admin,
+            <<
+                "Say which question an IDE's agent works on (`turn`, until the process `owner` ends), "
+                "or without `turn` that it works on none. `owner` is a pid, which only a client over "
+                "distribution can send."
+            >>
+        ),
         e(
             <<"info">>,
             beamtalk_repl_ops_state,
@@ -410,7 +433,25 @@ ops() ->
             [],
             always,
             read,
-            <<"Version, node, workspace id and the settings a client needs.">>
+            <<"Version, node, workspace id, the settings a client needs, and how the project's application is.">>
+        ),
+        e(
+            <<"project-text">>,
+            beamtalk_repl_ops_state,
+            [<<"name">>],
+            [],
+            always,
+            read,
+            <<"The project's `README.md` or `AGENTS.md`, whichever `name` says; no other file.">>
+        ),
+        e(
+            <<"start-application">>,
+            beamtalk_repl_ops_state,
+            [],
+            [],
+            workspace,
+            change,
+            <<"Start the project's application if it doesn't run; answers how it is then, as `info` does.">>
         ),
         %% Git working tree (BT-5205): shared by LiveView's Git panel and wire
         %% clients. Every `path` is checked by `beamtalk_repl_paths` first; reads

@@ -248,7 +248,7 @@ enum Command {
         /// `--workspace`, `--persistent`, `--ephemeral` and `--idle-timeout`.
         #[arg(
             long,
-            conflicts_with_all = ["workspace", "persistent", "ephemeral", "idle_timeout"]
+            conflicts_with_all = ["workspace", "persistent", "ephemeral", "idle_timeout", "pass_env"]
         )]
         foreground: bool,
 
@@ -289,6 +289,9 @@ enum Command {
         /// (emergency|alert|critical|error|warning|notice|info|debug)
         #[arg(long, default_value = REPL_DEFAULT_LOG_LEVEL)]
         log_level: String,
+
+        #[command(flatten)]
+        application: commands::workspace::application::ApplicationArgs,
     },
 
     /// Check source files for errors without compiling
@@ -513,6 +516,11 @@ enum Command {
         /// Print the tag name and registry index diff without tagging or pushing anything
         #[arg(long)]
         dry_run: bool,
+
+        /// Record a release whose tag is already on `origin`: make no tag, only
+        /// write the registry index entry, from the `beamtalk.toml` of the tagged commit
+        #[arg(long)]
+        resume: bool,
     },
 
     /// Render the package registry index as a static site
@@ -809,6 +817,7 @@ fn run_remote(command: &Command, env: &beamtalk_cli::env::Env) -> Result<Option<
             bind,
             confirm_network,
             log_level,
+            application,
         } => {
             let options = commands::remote::ReplOptions {
                 port: *port,
@@ -822,6 +831,7 @@ fn run_remote(command: &Command, env: &beamtalk_cli::env::Env) -> Result<Option<
                 bind: bind.clone(),
                 confirm_network: *confirm_network,
                 log_level: (log_level != REPL_DEFAULT_LOG_LEVEL).then(|| log_level.clone()),
+                application: application.clone(),
             };
             Ok(Some(commands::remote::run_repl(
                 env,
@@ -990,6 +1000,7 @@ fn dispatch_command(
             bind,
             confirm_network,
             log_level,
+            application,
         } => commands::repl::run(
             paths,
             env,
@@ -1004,6 +1015,7 @@ fn dispatch_command(
             bind.as_deref(),
             confirm_network,
             &log_level,
+            &application,
         ),
         Command::Check {
             path,
@@ -1064,7 +1076,14 @@ fn dispatch_command(
         Command::Generate { action } => commands::generate::cli::run(env, action),
         Command::Deps { action } => commands::deps::cli::run(env, action),
         Command::Version { args } => commands::version::run(env, &args),
-        Command::Publish { dry_run } => commands::publish::run(env, dry_run),
+        Command::Publish {
+            dry_run,
+            resume: false,
+        } => commands::publish::run(env, dry_run),
+        Command::Publish {
+            dry_run,
+            resume: true,
+        } => commands::publish::resume(env, dry_run),
         Command::Registry { action } => commands::registry::cli::run(env, action),
         Command::Doctor { dev } => commands::doctor::run(env, dev),
         Command::Agents { action } => commands::agents::run(&action),

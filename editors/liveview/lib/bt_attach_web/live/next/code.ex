@@ -39,7 +39,7 @@ defmodule BtAttachWeb.Live.Next.Code do
     %{
       rows: [],
       rows_error: nil,
-      # The workspace's project, `%{name, dependencies}`; nil when it has none.
+      # The workspace's project, as of `BtAttach.Workspace.project/0`.
       project: nil,
       class_filter: "",
       # Where each class stands in the list: `ClassList.places/1`.
@@ -61,6 +61,8 @@ defmodule BtAttachWeb.Live.Next.Code do
       alias: nil,
       # The page of a package (`Packages.show/2`).
       package: nil,
+      # The page of the project's README or AGENTS.md (`Texts.show/2`).
+      text: nil,
       method_filter: "",
       inherited: false,
       uses: nil,
@@ -226,7 +228,11 @@ defmodule BtAttachWeb.Live.Next.Code do
 
       other ->
         assign(socket,
-          page: %{name: class, error: error_text(other)},
+          page: %{
+            name: class,
+            error: error_text(other),
+            unknown: match?({:error, error} when elem(error, 1) == :class_not_found, other)
+          },
           method: nil,
           uses: nil
         )
@@ -773,7 +779,9 @@ defmodule BtAttachWeb.Live.Next.Code do
           {:refused, out_of_date(socket, key, target)}
 
         other ->
-          {:refused, assign(socket, :edit_error, error_text(other))}
+          # The workspace puts an empty line between the errors, here they are lines.
+          text = other |> error_text() |> String.replace("\n\nLine ", "\nLine ")
+          {:refused, assign(socket, :edit_error, text)}
       end
     end
   end

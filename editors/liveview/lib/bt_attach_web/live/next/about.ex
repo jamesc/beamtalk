@@ -4,21 +4,24 @@
 defmodule BtAttachWeb.Live.Next.About do
   @moduledoc """
   *Ask about this* (BT-7359, BT-7346): what goes along with the next question to the agent,
-  because the person said so. It is a run, a class, a method, an unsaved change, or text
-  that they selected.
+  because the person said so. It is a run, a class, a method, an unsaved change, a live object
+  of the Inspector, or text that they selected.
 
   Of a class, a method and a change only the name goes along, and the agent looks up the rest
-  with its tools. All of it stands in front of the question as quoted lines. The agent is told
-  what they are (`BtAttach.Agent.Claude`).
+  with its tools. An object gets a name for the agent (`BtAttach.Agent.Lent`). All of it
+  stands in front of the question as quoted lines. The agent is told what they are
+  (`BtAttach.Agent.Claude`).
   """
 
   use BtAttachWeb, :html
 
   import BtAttachWeb.Live.Next.Components, only: [bubble: 1, cross: 1]
 
+  alias BtAttach.Agent.Lent
   alias BtAttach.Agent.Quoted
   alias BtAttachWeb.Live.Next.Agent
   alias BtAttachWeb.Live.Next.Code
+  alias BtAttachWeb.Live.Next.Objects
   alias BtAttachWeb.Live.Next.Workspace
 
   # How many things go along with a question, and how much of each text of a run and of what
@@ -26,6 +29,12 @@ defmodule BtAttachWeb.Live.Next.About do
   @most 5
   @quoted 2_000
   @selected 4_000
+
+  # The most characters of what the person calls an object.
+  @called 200
+
+  @all_of_it "The agent can read all of it, not only what the page shows, until a new " <>
+               "conversation. Fields declared secret stay hidden"
 
   @type t :: %{:id => integer(), optional(atom()) => term()}
 
@@ -56,6 +65,20 @@ defmodule BtAttachWeb.Live.Next.About do
       else: new(:class, %{name: page.name})
   end
 
+  defp item(%{"what" => "here"}, %{place: :object} = assigns),
+    do: item(%{"what" => "object"}, assigns)
+
+  defp item(%{"what" => "object"} = params, assigns) do
+    with %{term: term, what: what} = found <- Objects.pointed(assigns, params["slot"]) do
+      new(:object, %{
+        name: "#{article(what)} #{what}",
+        from: found.from,
+        pid: found.pid,
+        lent: Lent.new(term)
+      })
+    end
+  end
+
   defp item(%{"what" => "class", "class" => class}, %{rows: rows}),
     do: if(class?(rows, class), do: new(:class, %{name: class}))
 
@@ -84,12 +107,23 @@ defmodule BtAttachWeb.Live.Next.About do
   defp new(kind, item),
     do: Map.merge(item, %{kind: kind, id: System.unique_integer([:positive, :monotonic])})
 
+  # Each has a name of its own. Two places can hold equal values.
+  defp same?(%{kind: :object} = one, %{kind: :object} = other),
+    do: one.from == other.from and one.lent.object.() === other.lent.object.()
+
   defp same?(%{kind: _} = one, %{kind: _} = other),
     do: Map.delete(one, :id) == Map.delete(other, :id)
 
   defp same?(one, other), do: one.id == other.id
 
   defp class?(rows, class), do: Enum.any?(rows, &(&1["name"] == class))
+
+  defp article(<<first, _::binary>>) when first in ~c"AEIOUaeiou", do: "an"
+  defp article(_what), do: "a"
+
+  @doc "The live objects in `about`, to lend them to the agent."
+  @spec objects([t()]) :: [Lent.t()]
+  def objects(about), do: for(%{kind: :object, lent: lent} <- about, do: lent)
 
   defp one_line(text), do: text |> String.split() |> Enum.join(" ") |> String.slice(0, 200)
 
@@ -120,6 +154,13 @@ defmodule BtAttachWeb.Live.Next.About do
   defp told(%{kind: :change, name: name, what: what}),
     do: "About the unsaved change to #{name}#{what && " (#{what})"}"
 
+  # What the person calls it comes last: a key on the way to it can be any text. One that
+  # doesn't show as it is stays out.
+  defp told(%{kind: :object, name: name, lent: lent, pid: pid, from: from}) do
+    called = if Quoted.plain_name?(from), do: ", called #{String.slice(from, 0, @called)}"
+    "About the object #{lent.name}, #{name}#{pid && ", the actor #{pid}"}#{called}"
+  end
+
   # Without a colon after the place, which would read as part of a selector.
   defp told(%{kind: :text} = one) do
     text = one.text <> if(one.cut?, do: " …", else: "")
@@ -143,7 +184,10 @@ defmodule BtAttachWeb.Live.Next.About do
       else: text
   end
 
-  @doc "What went along with a message, and what the person wrote."
+  @doc """
+  What went along with a message, and what the person wrote. An object is called what the
+  person calls it: the name that the IDE lent it by is for the agent.
+  """
   @spec quoted(String.t(), non_neg_integer()) :: {String.t(), String.t()}
   def quoted(text, pictures) do
     {quoted, rest} = Quoted.split(text)
@@ -151,10 +195,20 @@ defmodule BtAttachWeb.Live.Next.About do
     # With nothing after them they are what the person wrote, unless pictures are the question.
     case quoted != [] and Enum.drop_while(rest, &(&1 == "")) do
       rest when is_list(rest) and (rest != [] or pictures > 0) ->
-        {Enum.join(quoted, "\n"), Enum.join(rest, "\n")}
+        {Enum.map_join(quoted, "\n", &by_its_name/1), Enum.join(rest, "\n")}
 
       _ ->
         {"", text}
+    end
+  end
+
+  @object ~r/\AAbout the object asked_[a-z0-9]{12}, (an? .+?)(?:, the actor <[\d.]+>)?(?:, called (.+))?\z/u
+
+  defp by_its_name(line) do
+    case Regex.run(@object, line, capture: :all_but_first) do
+      [what, called] -> "About #{called}, #{what}"
+      [what] -> "About #{what}"
+      nil -> line
     end
   end
 
@@ -188,7 +242,7 @@ defmodule BtAttachWeb.Live.Next.About do
       <li :for={one <- @about} id={"agent-with-#{one.id}"}>
         <span class="mute">{word(one)}</span>
         <span class="what mono" title={hint(one)}>{Agent.visible(label(one))}</span>
-        <span :if={one[:kind] == :text} class="mute from">{one.name}</span>
+        <span :if={one[:kind] in [:text, :object]} class="mute from">{one[:from] || one.name}</span>
         <span :if={one[:cut?]} class="amber">cut</span>
         <button
           type="button"
@@ -207,6 +261,7 @@ defmodule BtAttachWeb.Live.Next.About do
 
   defp word(%{kind: :change}), do: "Change"
   defp word(%{kind: :text}), do: "Selected"
+  defp word(%{kind: :object}), do: "Object"
   defp word(%{kind: _}), do: "About"
   defp word(_run), do: "With"
 
@@ -218,6 +273,7 @@ defmodule BtAttachWeb.Live.Next.About do
     do: "Only the first #{@selected} characters are sent along"
 
   defp hint(%{kind: :text, text: text}), do: Agent.visible(text)
+  defp hint(%{kind: :object}), do: @all_of_it
   defp hint(%{kind: _}), do: "Only its name is sent along. The agent looks up the rest"
   defp hint(_run), do: "Its code and its result are sent along"
 
@@ -226,13 +282,18 @@ defmodule BtAttachWeb.Live.Next.About do
   attr :class, :string, default: nil
   attr :method, :map, default: nil
   attr :change, :map, default: nil
+  attr :object, :string, default: nil, doc: "what the page calls the object on it"
+  attr :slot, :string, default: nil, doc: "what the object holds under this name instead"
 
-  @doc "The button at a class, a method or a change."
+  @doc "The button at a class, a method, a change or a live object."
   def button(assigns) do
     {name, values} =
       case assigns do
         %{change: %{} = change} ->
           {"the change to #{change.name}", %{what: "change", key: change.key}}
+
+        %{object: object, slot: slot} when object != nil ->
+          {slot || object, %{what: "object", slot: slot}}
 
         %{method: %{} = m} ->
           {name(m), %{what: "method", class: m.class, side: m.side, selector: m.selector}}
@@ -244,7 +305,8 @@ defmodule BtAttachWeb.Live.Next.About do
     assigns =
       assign(assigns,
         name: name,
-        title: "Ask about this" <> if(assigns.change, do: "", else: " (⌘J or Ctrl+J)"),
+        title:
+          "Ask about this" <> if(assigns.change || assigns.slot, do: "", else: " (⌘J or Ctrl+J)"),
         click: JS.push("agent_about", value: values)
       )
 

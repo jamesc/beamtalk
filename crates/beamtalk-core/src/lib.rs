@@ -141,6 +141,13 @@ pub struct CompilerOptions {
     /// `None` for REPL sessions and contexts where no package is active.
     pub current_package: Option<String>,
 
+    /// Whether the file is a test source of its package, i.e. lies in the
+    /// package's `test/` folder ([`ffi_type_specs::is_project_test_file`]).
+    /// Nothing outside the package can use what it declares, so its
+    /// signatures may name `internal` classes (no E0402, BT-7390). Set per
+    /// file, not per package. Defaults to false.
+    pub is_test_source: bool,
+
     /// How complete the cross-file knowledge injected into analysis is
     /// (ADR 0100 Rule 2 sequencing guard).
     ///

@@ -314,6 +314,7 @@ dependencies = [
  "base64",
  "beamtalk-env",
  "beamtalk-process",
+ "beamtalk-project",
  "beamtalk-repl-protocol",
  "beamtalk-workspace",
  "dirs",

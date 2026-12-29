@@ -69,9 +69,12 @@ button.group:hover { background: var(--pick); }
 .main { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 5px 10px; min-height: 32px; box-sizing: border-box; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; align-self: center; border: 1.5px solid var(--edge); box-sizing: border-box; }
 .dot.runs { background: var(--good); border-color: var(--good); }
+/* The project is open, but its application does not run. */
+.dot.half { border-color: var(--good); }
 .dot.wrong { background: var(--bad); border-color: var(--bad); }
 .name { font-weight: 600; white-space: nowrap; }
-.path { flex: 1; min-width: 0; color: var(--mute); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Too long, it is cut at its start: its end tells which folder it is. */
+.path { direction: rtl; text-align: left; flex: 1; min-width: 0; color: var(--mute); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side { flex: none; color: var(--mute); font-size: 12.5px; }
 .side.amber { color: var(--amberink); }
 .more { padding: 0 10px 8px 28px; font-size: 13px; }

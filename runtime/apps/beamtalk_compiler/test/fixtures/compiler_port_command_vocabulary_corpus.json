@@ -32,10 +32,12 @@
   "find_definition_selector_spans",
   "build_class_module_index_in_source",
   "module_name_for_path",
+  "outline_source",
   "scan_source_dependencies",
   "project_alias_declarations",
   "check_min_beamtalk",
   "dependency_state",
   "batch_interfaces",
+  "batch_known",
   "unaffected_files"
 ]

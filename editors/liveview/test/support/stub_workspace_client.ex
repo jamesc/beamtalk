@@ -40,6 +40,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # gate and the async git load without a real workspace node.
               autoflush: false,
               project: nil,
+              project_texts: %{},
               # BT-5204: the opts of the most recent `flush/1`, so a test can
               # assert the scope and confirmation the caller sent.
               last_flush_opts: nil,
@@ -66,6 +67,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               run_tests_result: nil,
               load_tests_result: nil,
               load_project_result: nil,
+              application: nil,
+              start_application_result: nil,
               # BT-2598: seeded `reload_file` result (nil = derive class from path)
               # so a test can drive the revert reload error path.
               reload_file_result: nil,
@@ -328,6 +331,11 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       refused ->
         refused
     end
+  end
+
+  def lend(owner, lent) when is_pid(owner) do
+    record({:lend, lent})
+    :ok
   end
 
   @doc "Test helper: what `name_term/3` answers instead of naming the term."
@@ -645,6 +653,29 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   def project, do: get(:project)
 
+  def project_text(name) do
+    case get(:project_texts)[name] do
+      nil ->
+        {:error, {:beamtalk_error, :file_not_found, :Workspace, "The project has no such text"}}
+
+      text ->
+        {:ok, %{text: text, truncated: false}}
+    end
+  end
+
+  @doc "Test helper: the texts that `project_text/1` answers, by name."
+  def set_project_texts(texts), do: put(:project_texts, texts)
+
+  # BT-7373: how the application is; `start_application` answers as scripted.
+  def application, do: get(:application)
+
+  def start_application do
+    record({:start_application})
+    started = get(:start_application_result)
+    with {:ok, application} <- started, do: put(:application, application)
+    started
+  end
+
   # The project `my_app` with one dependency, which needs another, and the library.
   def packages do
     {:ok,
@@ -689,6 +720,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   @doc "Test helper: set the workspace's project, or `nil` for none."
   def set_project(project), do: put(:project, project)
+  def set_application(application), do: put(:application, application)
+  def set_start_application(result), do: put(:start_application_result, result)
 
   @doc "Test helper: set the simulated `autoflush` flag."
   def set_autoflush(flag) when is_boolean(flag), do: put(:autoflush, flag)

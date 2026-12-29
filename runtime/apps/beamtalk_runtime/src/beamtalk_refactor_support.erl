@@ -31,7 +31,7 @@ verbatim.
 -include("beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
--export_type([author/0, session_author/0]).
+-export_type([author/0, session_author/0, save_mark/0]).
 
 %% The audit author of an edit: the name and whether a human or an agent made it
 %% (ADR 0082). Passed to every ChangeLog-recording primitive as an argument
@@ -46,7 +46,16 @@ verbatim.
 %% The same, for a request of a connection whose access grant has no `save' (ADR 0169
 %% Decision 4). The mark is part of who the work is for, so it goes wherever the author goes.
 %% It says that no file may be written for it; it does not stop evaluated code from doing so.
--type session_author() :: person_or_agent() | {no_save, person_or_agent() | undefined}.
+%%
+%% The turn is the question that a hosted agent works on, when its connection said so
+%% (`beamtalk_workspace_turns'). It is inside the mark, so that a node of an older release,
+%% which knows only the mark, keeps that.
+-type session_author() ::
+    person_or_agent()
+    | {no_save, person_or_agent() | {turn, binary(), person_or_agent() | undefined} | undefined}.
+
+%% The mark alone, to give a process that is not to have the author.
+-type save_mark() :: may_save | {no_save, Turn :: binary() | undefined}.
 
 %% The session author an actor message or `fork` carried in (BT-5842).
 -define(PROPAGATED_AUTHOR_KEY, '$beamtalk_propagated_author').
@@ -81,6 +90,10 @@ verbatim.
     propagated_author/0,
     with_session_author/1,
     without_save/1,
+    in_turn/2,
+    turn/0,
+    save_mark/0,
+    with_save_mark/2,
     keep_save_mark/1,
     may_save/0,
     %% The one bound on a client-named audit author (BT-5728, BT-5842).
@@ -455,10 +468,17 @@ session_author() ->
             undefined -> without_mark(Held);
             Named -> Named
         end,
-    case Held of
-        {no_save, _} -> {no_save, Author};
-        _ -> Author
-    end.
+    marked(mark_of(Held), Author).
+
+-spec marked(save_mark(), person_or_agent() | undefined) -> session_author() | undefined.
+marked(may_save, Author) -> Author;
+marked({no_save, undefined}, Author) -> {no_save, Author};
+marked({no_save, Turn}, Author) -> {no_save, {turn, Turn, Author}}.
+
+-spec mark_of(session_author() | undefined) -> save_mark().
+mark_of({no_save, {turn, Turn, _Author}}) -> {no_save, Turn};
+mark_of({no_save, _Author}) -> {no_save, undefined};
+mark_of(_Author) -> may_save.
 
 -spec meta_author(term()) -> person_or_agent() | undefined.
 meta_author(#{kind := <<"mcp">>, author := A}) when is_binary(A) -> {agent, A};
@@ -468,6 +488,7 @@ meta_author(#{author := A}) when is_binary(A) -> A;
 meta_author(_) -> undefined.
 
 -spec without_mark(session_author() | undefined) -> person_or_agent() | undefined.
+without_mark({no_save, {turn, _Turn, Author}}) -> Author;
 without_mark({no_save, Author}) -> Author;
 without_mark(Author) -> Author.
 
@@ -475,31 +496,57 @@ without_mark(Author) -> Author.
 %% Decision 4). `true' for everything that did not come in over a connection.
 -spec may_save() -> boolean().
 may_save() ->
-    case session_author() of
-        {no_save, _} -> false;
-        _ -> true
+    save_mark() =:= may_save.
+
+%% The mark of the work this process does now, for `with_save_mark/2' in another one.
+-spec save_mark() -> save_mark().
+save_mark() ->
+    mark_of(propagated_author()).
+
+%% The question that a hosted agent works on, when the work this process does now is for it.
+-spec turn() -> binary() | undefined.
+turn() ->
+    case save_mark() of
+        {no_save, Turn} -> Turn;
+        may_save -> undefined
     end.
 
 %% `Fun()', for a request of a connection that may not save: the ChangeLog entries it makes are
 %% marked, and so is all the work it hands on together with the session author.
 -spec without_save(fun(() -> T)) -> T when T :: term().
 without_save(Fun) when is_function(Fun, 0) ->
+    with_save_mark({no_save, undefined}, Fun).
+
+%% `Fun()', for a request that belongs to this turn. Only what is marked already can have one:
+%% a turn is a hosted agent's, and its connection holds no `save'.
+-spec in_turn(binary() | undefined, fun(() -> T)) -> T when T :: term().
+in_turn(Turn, Fun) when is_function(Fun, 0) ->
+    case save_mark() of
+        {no_save, _} when Turn =/= undefined -> with_save_mark({no_save, Turn}, Fun);
+        _ -> Fun()
+    end.
+
+%% `Fun()' with this mark. `may_save' leaves the process as it is: a mark is never taken off.
+-spec with_save_mark(save_mark(), fun(() -> T)) -> T when T :: term().
+with_save_mark(may_save, Fun) when is_function(Fun, 0) ->
+    Fun();
+with_save_mark({no_save, _} = Mark, Fun) when is_function(Fun, 0) ->
     Prior = propagated_author(),
-    ok = set_propagated_author({no_save, without_mark(Prior)}),
+    ok = set_propagated_author(marked(Mark, without_mark(Prior))),
     try
         Fun()
     after
         ok = set_propagated_author(Prior)
     end.
 
-%% `Fun', wrapped to run in another process with the `without_save/1' mark that this process
+%% `Fun', wrapped to run in another process with the mark (`save_mark/0') that this process
 %% has, if any, and nothing else: for a process that is not to inherit the author, such as an
 %% edit's job, which gets it as an argument (ADR 0157).
 -spec keep_save_mark(fun(() -> T)) -> fun(() -> T) when T :: term().
 keep_save_mark(Fun) when is_function(Fun, 0) ->
-    case may_save() of
-        true -> Fun;
-        false -> fun() -> without_save(Fun) end
+    case save_mark() of
+        may_save -> Fun;
+        Mark -> fun() -> with_save_mark(Mark, Fun) end
     end.
 
 %% The raw propagated author (BT-5863), for save/restore around a scoped set.
@@ -520,8 +567,15 @@ propagated_author() ->
 %% (`beamtalk_actor:clear_propagated_author/0'), so a `handleInfo:',
 %% `terminate:' or later message never runs under it.
 -spec set_propagated_author(term()) -> ok.
+set_propagated_author({no_save, {turn, Turn, Author}}) ->
+    %% Whatever the name is, the mark stays. A turn that is none is left out.
+    ok = set_propagated_author(Author),
+    Held = without_mark(propagated_author()),
+    case Turn =/= <<>> andalso bound_author(Turn) of
+        {ok, Turn} -> hold_propagated_author({no_save, {turn, Turn, Held}});
+        _ -> hold_propagated_author({no_save, Held})
+    end;
 set_propagated_author({no_save, Author}) ->
-    %% Whatever the name is, the mark stays.
     ok = set_propagated_author(Author),
     hold_propagated_author({no_save, without_mark(propagated_author())});
 set_propagated_author({agent, Name}) when is_binary(Name), Name =/= <<>> ->
