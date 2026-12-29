@@ -33,8 +33,8 @@
 //! results — any sub-trees that parsed successfully still contribute results.
 
 use crate::ast::{
-    CascadeMessage, Expression, Identifier, MessageSelector, MethodDefinition, Module, Pattern,
-    TypeAnnotation,
+    CascadeMessage, ClassDefinition, Expression, Identifier, MessageSelector, MethodDefinition,
+    Module, Pattern, TypeAnnotation,
 };
 use crate::ast_walker::WalkNode;
 use crate::method_source_parse::{METHOD_SCOPE_PREFIX_LINES, ParsedMethodSource};
@@ -1134,6 +1134,22 @@ pub fn find_all_references_in_source(method_source: &str) -> Vec<ReferenceHit> {
             line: line - METHOD_SCOPE_PREFIX_LINES,
         })
         .collect()
+}
+
+/// Every class that the fields of `class` name, on either side, in a type or a
+/// default value. [`find_all_references_in_source`] has those of a method.
+#[must_use]
+pub fn field_references(class: &ClassDefinition) -> Vec<String> {
+    let mut hits = Vec::new();
+    for field in &class.state {
+        if let Some(annotation) = &field.type_annotation {
+            collect_all_type_refs(annotation, &mut hits);
+        }
+        if let Some(value) = &field.default_value {
+            collect_all_references(value, &mut hits);
+        }
+    }
+    hits.into_iter().map(|(class, _)| class).collect()
 }
 
 /// Every class name written in the methods and expressions of `module`, with

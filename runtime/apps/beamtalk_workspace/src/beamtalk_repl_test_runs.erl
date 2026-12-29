@@ -50,7 +50,7 @@ long as the request that started it.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
--export([run/2, cancel/1, cancel/2, job_alias/1]).
+-export([run/2, cancel/1, cancel/2, job_alias/1, run_id/1]).
 -ifdef(TEST).
 -export([job_alias/2]).
 -endif.
@@ -102,6 +102,17 @@ requester, and the stop the run would have consumed is consumed here.
 """.
 -spec cancel(term(), pid() | undefined) -> beamtalk_repl_ops:op_result().
 cancel(Run, SessionPid) ->
+    maybe
+        {ok, RunId} ?= run_id(Run),
+        %% The workspace's own load of the tests ends between two files, and is not killed (BT-7374).
+        true ?= beamtalk_workspace_test_load:stop(RunId),
+        {value, #{<<"stopped">> => 1}}
+    else
+        _ -> cancel_run(Run, SessionPid)
+    end.
+
+-spec cancel_run(term(), pid() | undefined) -> beamtalk_repl_ops:op_result().
+cancel_run(Run, SessionPid) ->
     case run_id(Run) of
         {ok, RunId} ->
             Marked = beamtalk_repl_test_stops:mark(RunId),
@@ -165,6 +176,7 @@ job_alias(_Op, _Params) ->
 interrupt_job(undefined, _RunId) -> false;
 interrupt_job(SessionPid, RunId) -> beamtalk_repl_jobs:interrupt(SessionPid, RunId) =:= ok.
 
+-doc "The id in a `run` param.".
 -spec run_id(term()) -> {ok, binary()} | none | {error, #beamtalk_error{}}.
 run_id(undefined) ->
     none;

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use beamtalk_core::ast::{ClassDefinition, MethodDefinition, StandaloneMethodDefinition};
 use beamtalk_core::method_source_walker::{
-    find_all_references_in_source, find_all_sends_in_source,
+    field_references, find_all_references_in_source, find_all_sends_in_source,
 };
 use beamtalk_core::source_analysis::{Severity, Span, definition_span, lex_with_eof, parse};
 use beamtalk_etf::{atom, binary_from_str as binary, int_term, map_get, term_to_string};
@@ -21,12 +21,14 @@ use crate::respond::error_response;
 /// Request fields:
 /// - `source` (binary): the text of a `.bt` file
 ///
-/// Response: `#{status => ok, complete => Boolean, classes => [Class]}`. `complete` is false when
-/// the file has an error, so that something may be missing. A class is `#{name, line, abstract,
-/// definition, comment, methods, references}`, with `superclass`, without its package, when it has
-/// one. Its methods are also those that the file has outside of it (`Counter >> up => …`). `definition` is its text without the
+/// Response: `#{status => ok, complete => Boolean, shared => Boolean, classes => [Class]}`. `complete`
+/// is false when the file has an error, so that something may be missing. `shared` is true when it
+/// has more than classes (a protocol, a type), which other files can need without naming a class of
+/// it. A class is `#{name, line, abstract, definition, comment, methods, references}`, with
+/// `superclass`, without its package, when it has one. Its methods are also those that the file has
+/// outside of it (`Counter >> up => …`). `definition` is its text without the
 /// methods, `comment` is empty without a doc comment, and `references` has the classes that its
-/// methods name, sorted. A method is `#{selector, class_side, line, source, sends}`, where `source`
+/// methods and fields name, sorted. A method is `#{selector, class_side, line, source, sends}`, where `source`
 /// begins with its doc comment and `sends` are `#{selector, line}` as `find_all_sends_in_source`
 /// counts them. Every line is one of the file.
 pub(crate) fn handle_outline_source(request: &Map) -> Term {
@@ -35,6 +37,9 @@ pub(crate) fn handle_outline_source(request: &Map) -> Term {
     };
     let (module, diagnostics) = parse(lex_with_eof(&source));
     let broken = diagnostics.iter().any(|d| d.severity == Severity::Error);
+    let shared = !(module.protocols.is_empty()
+        && module.type_aliases.is_empty()
+        && module.native_declarations.is_empty());
     let classes: Vec<Term> = module
         .classes
         .iter()
@@ -46,6 +51,7 @@ pub(crate) fn handle_outline_source(request: &Map) -> Term {
             atom("complete"),
             atom(if broken { "false" } else { "true" }),
         ),
+        (atom("shared"), atom(if shared { "true" } else { "false" })),
         (atom("classes"), Term::from(List::from(classes))),
     ]))
 }
@@ -77,6 +83,7 @@ fn class_term(
             method_term(method, class_side, span, source, &mut references)
         })
         .collect();
+    references.extend(field_references(class));
     let references: Vec<Term> = references.iter().map(|name| binary(name)).collect();
     let mut entries = vec![
         (atom("name"), binary(&class.name.name)),

@@ -136,7 +136,23 @@ handle_term(<<"list-tests">>, _Params, _Msg, _SessionPid) ->
     ],
     {value, #{<<"classes">> => Classes}};
 handle_term(<<"load-tests">>, Params, _Msg, _SessionPid) ->
-    beamtalk_repl_test_runs:run(run_param(Params), fun handle_load_tests/0);
+    case Params of
+        #{<<"class">> := Class} when not is_binary(Class) ->
+            {error,
+                beamtalk_repl_errors:make(
+                    argument_error, 'TestRunner', <<"load-tests: `class` must be a class name">>
+                )};
+        #{<<"background">> := true} ->
+            with_project_tests(fun() ->
+                load_tests_in_background(run_param(Params), maps:get(<<"class">>, Params, all))
+            end);
+        #{<<"class">> := Class} ->
+            with_project_tests(fun() ->
+                beamtalk_repl_test_runs:run(run_param(Params), fun() -> handle_load_tests(Class) end)
+            end);
+        #{} ->
+            beamtalk_repl_test_runs:run(run_param(Params), fun() -> handle_load_tests(all) end)
+    end;
 handle_term(<<"describe">>, _Params, _Msg, _SessionPid) ->
     Ops = describe_ops(),
     BeamtalkVsnBin = beamtalk_version:app_vsn(beamtalk_workspace),
@@ -716,15 +732,75 @@ handle_test(Params) ->
             run_test_op(ClassName)
     end.
 
--spec handle_load_tests() -> beamtalk_repl_ops:op_result().
-handle_load_tests() ->
+%% These forms of `load-tests` use processes that only a workspace has, as `project-tests` does. The
+%% op's name alone doesn't tell them from the others (ADR 0125 §1.5).
+-spec with_project_tests(fun(() -> beamtalk_repl_ops:op_result())) -> beamtalk_repl_ops:op_result().
+with_project_tests(Load) ->
+    Subject = <<"The 'load-tests' operation with 'class' or 'background'">>,
+    case beamtalk_capability:check(<<"project-tests">>, 'TestRunner', Subject) of
+        ok -> Load();
+        {error, _} = Refusal -> Refusal
+    end.
+
+%% The workspace's own load: it goes on without the one who asked. `project-tests` with the kind
+%% `load` tells how far it is, `cancel-tests` with this `run` stops it.
+-spec load_tests_in_background(term(), all | binary()) -> beamtalk_repl_ops:op_result().
+load_tests_in_background(Run, Class) ->
+    case beamtalk_repl_test_runs:run_id(Run) of
+        {ok, RunId} ->
+            Load = beamtalk_workspace_test_load:start(RunId, Class, fun(Progress) ->
+                load_tests(Class, Progress)
+            end),
+            {value, #{<<"load">> => beamtalk_repl_ops_test_files:load_row(Load)}};
+        none ->
+            {error,
+                beamtalk_repl_errors:make(
+                    argument_error,
+                    'TestRunner',
+                    <<"load-tests: `background` needs a `run` id to stop it by">>
+                )};
+        {error, _} = Invalid ->
+            Invalid
+    end.
+
+-spec handle_load_tests(all | binary()) -> beamtalk_repl_ops:op_result().
+handle_load_tests(Class) ->
+    {Result, _Left} = load_tests(Class, fun(_, _, _) -> continue end),
+    Result.
+
+%% The answer, and how many files were left because `Progress` said so. All tests, or those that the
+%% test class needs.
+-spec load_tests(all | binary(), beamtalk_workspace_project_sync:progress()) ->
+    {beamtalk_repl_ops:op_result(), non_neg_integer()}.
+load_tests(all, Progress) ->
+    load_test_files(#{progress => Progress});
+load_tests(Class, Progress) ->
+    case beamtalk_workspace_test_index:files_for(Class) of
+        {ok, Files} ->
+            load_test_files(#{
+                progress => Progress,
+                test_files => [beamtalk_native_text:to_native(File) || File <- Files]
+            });
+        unknown ->
+            Message = <<"No test file of the project has the class ", Class/binary>>,
+            {{error, beamtalk_repl_errors:make(class_not_found, 'TestRunner', Message)}, 0}
+    end.
+
+-spec load_test_files(map()) -> {beamtalk_repl_ops:op_result(), non_neg_integer()}.
+load_test_files(Options) ->
+    %% The same project as `project-tests` reads.
+    Project =
+        case beamtalk_repl_paths:project_root() of
+            {ok, Root} -> beamtalk_native_text:to_native(Root);
+            {error, _} -> "."
+        end,
     %% Load the project's `test/` files into the live image so the
     %% cockpit test-runner pane (and the System Browser's "Tests" group) surface
     %% TestCase subclasses without a CLI `beamtalk test` round-trip. Plain
     %% `load-project` defaults to include_tests=false, so opening a project never
     %% loads test files and the runner shows an empty catalogue (the gap this op
     %% closes). Delegates to the shared `sync_project/2` with include_tests=true,
-    %% scoped to the workspace cwd (the project root, as `Workspace sync` assumes).
+    %% scoped to the project root.
     %% Compiles + loads user test code (mutating the image), so the facade gates
     %% it `change` (Owner-only), mirroring `run_tests`/`eval`.
     %%
@@ -742,13 +818,11 @@ handle_load_tests() ->
     %% collision warnings (BT-5839).
     case
         beamtalk_refactor_support:collect_changelog_warnings(fun() ->
-            beamtalk_workspace_project_sync:sync_project(".", #{
-                include_tests => true
-            })
+            beamtalk_workspace_project_sync:sync_project(Project, Options#{include_tests => true})
         end)
     of
-        {{ok, Result}, LoadWarnings} ->
-            {value,
+        {{ok, #{stopped := Left} = Result}, LoadWarnings} ->
+            Value =
                 beamtalk_repl_ops:with_warnings(
                     #{
                         <<"classes">> => maps:get(classes, Result, []),
@@ -757,9 +831,10 @@ handle_load_tests() ->
                         <<"summary">> => maps:get(summary, Result, <<>>)
                     },
                     maps:get(warnings, Result, []) ++ LoadWarnings
-                )};
+                ),
+            {{value, Value}, Left};
         {{error, Err}, _LoadWarnings} ->
-            {error, Err}
+            {{error, Err}, 0}
     end.
 
 -doc """
