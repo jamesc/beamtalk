@@ -14,6 +14,7 @@
 use crate::ast::{Expression, Identifier, Module};
 use crate::ast_walker::walk_expression;
 use crate::semantic_analysis::ClassHierarchy;
+use crate::semantic_analysis::near_names::no_class_message;
 use crate::semantic_analysis::trait_expansion::missing_protocol_diagnostic;
 use crate::source_analysis::Diagnostic;
 use std::collections::HashSet;
@@ -78,7 +79,7 @@ fn other_package_error(
     let owner = hierarchy.get_class(&name.name)?.package.as_deref()?;
     Some(
         Diagnostic::error(
-            format!("Class '{}@{}' not found", pkg.name, name.name),
+            no_class_message(&format!("{}@{}", pkg.name, name.name)),
             pkg.span.merge(name.span),
         )
         .with_hint(format!(
@@ -436,13 +437,13 @@ mod tests {
         ] {
             assert_eq!(
                 class_name_errors(src),
-                ["Class 'json@Ctr' not found"],
+                ["No class is called json@Ctr."],
                 "for {src:?}"
             );
         }
         assert_eq!(
             class_name_errors("json@Integer"),
-            ["Class 'json@Integer' not found"]
+            ["No class is called json@Integer."]
         );
     }
 
@@ -473,7 +474,7 @@ mod tests {
         };
         assert_eq!(
             errors("json@Value subclass: Foo\n  bar => 1"),
-            ["Class 'json@Value' not found"]
+            ["No class is called json@Value."]
         );
         assert_eq!(errors("stdlib@Value subclass: Foo\n  bar => 1"), [""; 0]);
         assert_eq!(errors("json@Unheard subclass: Foo\n  bar => 1"), [""; 0]);
@@ -607,7 +608,7 @@ mod tests {
             .iter()
             // A message may name the superclass as it was written.
             .map(|d| d.message.replace("json@", ""))
-            .filter(|m| !m.ends_with("' not found"))
+            .filter(|m| !m.starts_with("No class is called "))
             .collect::<Vec<_>>()
         };
         for (superclass, rest) in [
@@ -736,7 +737,7 @@ mod tests {
         assert_eq!(errors("stdlib@Integer subclass: X").len(), 1);
         assert_eq!(
             errors("json@Integer subclass: X"),
-            ["Class 'json@Integer' not found"]
+            ["No class is called json@Integer."]
         );
     }
 

@@ -613,7 +613,8 @@ fn generate_boot_module(
          {arg_binding}\
          \x20   case beamtalk_class_registry:class_exists('{class_name}') of\n\
          \x20       false ->\n\
-         \x20           beamtalk_script_harness:write_error(\"Error: class '{class_name}' not found~n\", []),\n\
+         \x20           beamtalk_script_harness:write_error(\"Error: ~ts~n\",\n\
+         \x20               [beamtalk_error:format(beamtalk_error:new(class_not_found, '{class_name}'))]),\n\
          \x20           halt(1);\n\
          \x20       true ->\n\
          \x20           beamtalk_script_harness:dispatch('{class_name}', '{selector}', {dispatch_args})\n\

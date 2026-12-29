@@ -1106,9 +1106,7 @@ group_by_class(Methods) ->
 -spec make_class_not_found_error(atom() | binary()) -> #beamtalk_error{}.
 make_class_not_found_error(ClassName) ->
     Err0 = beamtalk_error:new(class_not_found, 'Beamtalk'),
-    Err1 = beamtalk_error:with_message(
-        Err0, beamtalk_error:generate_message(class_not_found, ClassName, undefined)
-    ),
+    Err1 = beamtalk_error:with_message(Err0, beamtalk_error:no_class_message(ClassName)),
     beamtalk_error:with_near(
         Err1,
         {class, ClassName},

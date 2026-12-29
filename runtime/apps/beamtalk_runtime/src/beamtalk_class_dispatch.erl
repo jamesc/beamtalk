@@ -70,7 +70,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     no_class_error/2,
     raise_undefined_class/1,
     require_class_of_package/3,
-    no_class_hint/2,
+    no_class_hint/1,
     raise_class_gone/2,
     raise_class_loading/3,
     raised_reply/3,
@@ -1095,7 +1095,7 @@ no_class_error(Name, Selector) ->
                 #{renamed_to => NewName}
             );
         _ ->
-            beamtalk_error:with_hint(Error, no_class_hint(Name, undefined))
+            beamtalk_error:with_hint(Error, no_class_hint(Name))
     end.
 
 -doc """
@@ -1136,7 +1136,7 @@ raise_undefined_class(Name) ->
     Define = beamtalk_error:format_text("Define ~ts with: Object subclass: ~ts", [Name, Name]),
     Error = beamtalk_error:new(class_not_found, Name),
     beamtalk_error:raise(
-        case no_class_hint(Name, undefined) of
+        case no_class_hint(Name) of
             undefined -> beamtalk_error:with_near(Error, {class, Name}, Define);
             Hint -> beamtalk_error:with_hint(Error, Hint)
         end
@@ -1153,7 +1153,9 @@ require_class_of_package(Package, Name, Selector) ->
         true ->
             ok;
         false ->
-            Message = beamtalk_error:format_text("No class is called ~ts@~ts.", [Package, Name]),
+            Message = beamtalk_error:no_class_message(
+                <<Package/binary, "@", (atom_to_binary(Name))/binary>>
+            ),
             Hint = beamtalk_error:format_text(
                 "The loaded class ~ts is not from package '~ts'", [Name, Package]
             ),
@@ -1190,17 +1192,17 @@ is_class_of_package(Name, Package) ->
 
 -doc """
 The hint for a class name that no class has, when its module was refused at load or a release
-removed the class; else `Otherwise`.
+removed the class; else `undefined`.
 """.
--spec no_class_hint(atom(), undefined) -> term().
-no_class_hint(Name, Otherwise) ->
+-spec no_class_hint(atom()) -> term().
+no_class_hint(Name) ->
     case beamtalk_class_registry:pending_load_error(Name) of
         {ok, #beamtalk_error{kind = abi_mismatch, message = Message, hint = Hint}} ->
             beamtalk_error:format_text("Its module was refused at load. ~ts. ~ts", [
                 beamtalk_error:render_text(Message), beamtalk_error:render_text(Hint)
             ]);
         _ ->
-            beamtalk_error:removed_class_hint(Name, Otherwise)
+            beamtalk_error:removed_class_hint(Name, undefined)
     end.
 
 -doc """

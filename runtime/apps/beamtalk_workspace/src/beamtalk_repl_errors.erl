@@ -173,7 +173,7 @@ class_not_found(Name, Context) ->
     Err = make(
         class_not_found,
         class_not_found_source(Context),
-        beamtalk_error:format_text("No class is called ~ts.", [NameBin]),
+        beamtalk_error:no_class_message(NameBin),
         class_not_found_hint(Context)
     ),
     beamtalk_error:with_near(

@@ -285,7 +285,7 @@ fn piped_confirmation_answer_is_one_line_bt_5764() {
             "Enter as {name}: the [y/N] prompt's line was not ended\n{both}"
         );
         assert!(
-            both.contains("Class 'Greeter' not found"),
+            both.contains("No class is called Greeter."),
             "Enter as {name}: Greeter was not removed\n{both}"
         );
     }

@@ -53,6 +53,7 @@ See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
     stale_handle/3,
     does_not_understand/2,
     class_does_not_understand/2,
+    no_class_message/1,
     raise_type_error/3,
     raise_type_error/4,
     raise_type_error_message/3,
@@ -986,7 +987,7 @@ generate_message(stdlib_shadowing, Class, Selector) ->
         io_lib:format("Cannot redefine stdlib class '~ts' (via '~ts')", [Class, Selector])
     );
 generate_message(class_not_found, Class, _Selector) ->
-    chars_to_binary(io_lib:format("No class is called ~ts.", [Class]));
+    no_class_message(Class);
 generate_message(no_superclass, Class, undefined) ->
     chars_to_binary(io_lib:format("~ts has no superclass", [Class]));
 generate_message(no_superclass, Class, Selector) ->
@@ -1306,6 +1307,11 @@ stale_handle(Class, Selector, Hint) ->
 -spec does_not_understand(atom(), atom()) -> #beamtalk_error{}.
 does_not_understand(Class, Selector) ->
     new(does_not_understand, Class, Selector, ?DNU_HINT).
+
+-doc "The message for a class name that no class has: a binary when no atom has it.".
+-spec no_class_message(atom() | binary()) -> binary().
+no_class_message(Name) ->
+    format_text("No class is called ~ts.", [Name]).
 
 -doc "`does_not_understand/2` for a message to the class itself.".
 -spec class_does_not_understand(atom(), atom()) -> #beamtalk_error{}.

@@ -160,7 +160,7 @@ dispatch(Selector, _Args, _Self) ->
     beamtalk_error:raise(
         beamtalk_error:with_near(
             Err1,
-            {selector, 'WorkspaceInterface', instance, Selector},
+            {selector, 'Workspace', class, Selector},
             <<"To list available selectors, use: Workspace methods">>
         )
     ).
