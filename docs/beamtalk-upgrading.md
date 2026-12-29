@@ -25,7 +25,7 @@ Nothing changes for a constructor that only computes a value, for `spawn` and it
 
 ### What you see
 
-- From `beamtalk lint`, with 0.11 too: "constructor `…` calls `…`, which creates a resource tied to the process that runs it" (`class-method-process-resource`). The lint can't see everything: [What the lint can't see](guide-classes-and-values.md#class-side-methods) has the list.
+- From `beamtalk lint`, with 0.11 too: "constructor `…` calls `…`, which creates a resource tied to the process that runs it" (`class-method-process-resource`). The lint can't see everything: [What the lint can't see](guide-classes-and-values.md#resources-made-by-mistake) has the list.
 - In the log, when a class that `beamtalk build`, `test`, `run` or the prompt compiled makes one (not in a release, an escript or an `--optimize` build): "`Cache class >> new ran in the calling process <0.123.0> and left there: the ETS table app_cache (…). It ends with that process. Create it in an Actor, which then owns it`". It sees what the lint can't, but only for a constructor that ran, and not a timer. The process that a `startLink` or `startLink:` answers may be linked, so that is not reported.
 - At run time, without the change: a table that is gone when the next process reads it, a port or socket that is closed, a timer that never fires, or a linked process that ends together with a caller that failed.
 

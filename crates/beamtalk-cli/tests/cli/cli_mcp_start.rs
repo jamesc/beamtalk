@@ -206,6 +206,11 @@ impl McpClient {
         unreachable!("ids don't run out")
     }
 
+    /// Leave without waiting for the server.
+    pub(crate) fn close_stdin(&mut self) {
+        drop(self.stdin.take());
+    }
+
     /// Close stdin (ending the session) and require end of output on stdout
     /// and stderr within `limit`: nothing the server started may keep the
     /// client's pipes open.

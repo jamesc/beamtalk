@@ -77,6 +77,9 @@ defmodule BtAttachWeb.Live.Next.Crashes do
   Something runs now: `what` is `:print` in the panel, `:send` on an object's page, or `:load`
   of the project, which is not listed.
   """
+  # The list could not be read yet, so nobody could tell which of them are new.
+  def ran(%{assigns: %{crashes_seen: nil}} = socket, _what), do: assign(socket, :crash_run, nil)
+
   def ran(socket, what) do
     from = newest(socket.assigns.crashes)
     assign(socket, :crash_run, %{what: what, from: from, ended: nil})

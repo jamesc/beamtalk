@@ -2125,7 +2125,7 @@ fn unparse_pattern(pattern: &Pattern) -> Document<'static> {
             docvec![
                 unparse_identifier(binding),
                 " :: ",
-                leaf::ident(&class.name)
+                super::types::unparse_type_class_name(class)
             ]
         }
         Pattern::Tuple { elements, span } => {

@@ -415,6 +415,28 @@ fn match_nil_pattern_round_trips() {
 }
 
 #[test]
+fn package_qualified_types_round_trip() {
+    // BT-7398: the formatter keeps `pkg@` wherever a type can be written.
+    let source = "\
+type Scopes = List(liq@Scope)
+
+Object subclass: A
+  field: s :: liq@Scope | Nil = nil
+
+  class kind: k :: liq@Scope class -> liq@Box(liq@Scope) => k new
+
+  m: x :: Object -> liq@Scope =>
+    y :: liq@Scope := self.s
+    f := [:z :: liq@Scope | z]
+    x match: [
+      t :: liq@Scope -> f value: t;
+      _ -> y
+    ]
+";
+    assert_eq!(unparse_module(&parse_source(source)), source);
+}
+
+#[test]
 fn match_type_pattern_round_trips() {
     // ADR 0107 Phase A: `binding :: ClassName` type pattern round-trips
     // through parse + unparse.

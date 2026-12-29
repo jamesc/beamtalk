@@ -28,7 +28,10 @@ use super::storage::{
 };
 use beamtalk_repl_protocol::handshake::AUTH_REJECTED_PREFIX;
 use beamtalk_repl_protocol::{ReplResponse, RequestBuilder};
+#[cfg(not(unix))]
+use beamtalk_workspace::pid_liveness::kill_process;
 use beamtalk_workspace::pid_liveness::{still_same_process, wait_until_ended};
+use beamtalk_workspace::starts::{self, Start};
 use beamtalk_workspace::unsaved_edits::unsaved_edits_notice;
 
 use crate::commands::protocol::ProtocolClient;
@@ -38,6 +41,9 @@ const EXIT_PROBE_CONNECT_TIMEOUT_MS: u64 = 500;
 
 /// How long to wait for port release after a forced kill, in seconds.
 const FORCE_KILL_WAIT_TIMEOUT_SECS: u64 = 5;
+
+/// How long a killed start may take to be gone.
+const START_END_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Why [`tcp_send_shutdown`] did not get a shutdown accepted.
 ///
@@ -399,6 +405,8 @@ pub(super) fn end_started_node(
 /// never exits after it. Reports "stopped" and forgets the node only once its
 /// process has gone (BT-6894).
 ///
+/// A start that is under way ends too ([`end_starts`]).
+///
 /// Unsaved edits of a running workspace are said first, with the place of their
 /// text (BT-7095). With `confirm`, it is asked with that text and `false` leaves
 /// the workspace running; without it, the text is printed and the stop goes on.
@@ -420,12 +428,56 @@ pub fn stop_workspace(
             None => errln!("{notice}"),
         }
     }
+    let ended_a_start = end_starts(paths, &workspace_id)?;
     let policy = if force {
         ExitPolicy::FORCED
     } else {
         ExitPolicy::GRACEFUL
     };
-    stop_workspace_with(env, paths, name_or_id, force, policy)
+    stop_workspace_with(env, paths, name_or_id, force, policy, ended_a_start)
+}
+
+/// End the starts under way of the workspace, or let one that has begun its node
+/// finish: it holds the workspace's lock, and the stop that waits for that finds the
+/// node (BT-7373). Returns whether there were any.
+fn end_starts(paths: &BeamtalkPaths, workspace_id: &str) -> Result<bool> {
+    let under_way = starts::under_way(&workspace_dir(paths, workspace_id)?);
+    for start in &under_way {
+        if start.pid == std::process::id() {
+            continue;
+        }
+        if start.cancel() {
+            errln!(
+                "Ending the start of workspace '{workspace_id}' (PID {})...",
+                start.pid
+            );
+            kill_start(start)?;
+        } else {
+            errln!("Workspace '{workspace_id}' is starting. It is stopped once it has started...");
+        }
+    }
+    Ok(!under_way.is_empty())
+}
+
+/// End the process of a cancelled `start` and what it runs, such as the compiler.
+fn kill_start(start: &Start) -> Result<()> {
+    let is_target = || still_same_process(start.pid, start.start_time);
+    // On Windows what it runs is in jobs that end with it.
+    #[cfg(unix)]
+    if is_target() {
+        beamtalk_process::descendants::kill_tree(start.pid);
+    }
+    #[cfg(not(unix))]
+    kill_process(start.pid, None, is_target)
+        .map_err(|e| miette!("Failed to end the start (PID {}): {e}", start.pid))?;
+    if wait_until_ended(start.pid, start.start_time, START_END_TIMEOUT) {
+        Ok(())
+    } else {
+        Err(miette!(
+            "The start of the workspace (PID {}) was ended but its process is still there",
+            start.pid
+        ))
+    }
 }
 
 /// What to say about the unsaved edits of a workspace whose node still runs.
@@ -447,6 +499,7 @@ fn stop_workspace_with(
     name_or_id: Option<&str>,
     force: bool,
     policy: ExitPolicy,
+    ended_a_start: bool,
 ) -> Result<()> {
     let workspace_id = super::lifecycle::resolve_workspace_id_or_cwd(paths, name_or_id)?;
 
@@ -457,6 +510,11 @@ fn stop_workspace_with(
     let _lock = acquire_workspace_lock(env, paths, &workspace_id)?;
 
     if !workspace_exists(paths, &workspace_id)? {
+        if ended_a_start {
+            // It removed the workspace that it had created.
+            outln!("Workspace '{workspace_id}' stopped");
+            return Ok(());
+        }
         return Err(match name_or_id {
             Some(name) => miette!("Workspace '{name}' does not exist"),
             None => miette!(
@@ -529,6 +587,10 @@ fn stop_workspace_with(
             force_kill_process(info.pid, info.start_time)?;
             ensure_node_gone(&workspace_id, &info, policy)?;
             cleanup_stale_node_info(paths, &workspace_id)?;
+            outln!("Workspace '{workspace_id}' stopped");
+            Ok(())
+        }
+        _ if ended_a_start => {
             outln!("Workspace '{workspace_id}' stopped");
             Ok(())
         }
@@ -964,7 +1026,7 @@ mod tests {
         let paths = home.paths();
         let node = LingeringNode::new(paths, "lingering");
 
-        stop_workspace_with(env, paths, Some(&node.fixture.id), false, QUICK)
+        stop_workspace_with(env, paths, Some(&node.fixture.id), false, QUICK, false)
             .expect("stop ends the node");
 
         assert!(
@@ -990,7 +1052,7 @@ mod tests {
             ..QUICK
         };
 
-        let err = stop_workspace_with(env, paths, Some(&id), false, no_kill).unwrap_err();
+        let err = stop_workspace_with(env, paths, Some(&id), false, no_kill, false).unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("was not stopped"), "got: {msg}");
         assert!(

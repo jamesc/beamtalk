@@ -150,9 +150,9 @@ type = "hint"
 
 Keys are kebab-case diagnostic categories (`dnu`, `type`, `unused`, `empty-body`, `lint`, `dead-assignment`, `actor-new`, `visibility`, `unresolved-class`, `unresolved-ffi`, `arity-mismatch`, `type-annotation`, `inheritance`, `sendability`, `native-declaration-location`, `file-class-name-mismatch`, `definite-assignment`, `unguarded-late-read`, `match-arm-block`, `class-method-process-resource`, `actor-state-abroad`, `ffi-nested-string`, `binary-string-compare`, `cascade-drops-update`, `discarded-update`, `handleinfo-no-catch-all`, `pending-call-unanswered`, `raw-message-unseen`, `long-line`, `narrowing-cast`). `narrowing-cast` is off unless the table enables it (for example `narrowing-cast = "lint"`); every other category is on by default. Values are one of `"off"` (drop the diagnostic entirely), `"lint"`, `"hint"`, `"warn"`, or `"error"` (fails the build unconditionally, independent of `--warnings-as-errors`).
 
-`definite-assignment` ([ADR 0124](ADR/0124-slots-late-assignment-definite-assignment.md) §6) is the construction-site check that a declared, typed, no-default, non-nilable, non-`late` slot is actually supplied — see [Definite Assignment](guide-types.md#definite-assignment-adr-0124) in the language reference. It has no site-level `@expect` category by design (the exemption is the `late` declaration, not an annotation), so this table is the only way to change its severity per project. Because a Value's `Warning` has no runtime backstop the way an Actor's does, `definite-assignment = "error"` is a more attractive escalation for a Value-heavy package than for most other categories here.
+`definite-assignment` ([ADR 0124](ADR/0124-slots-late-assignment-definite-assignment.md) §6) is the construction-site check that a declared, typed, no-default, non-nilable, non-`late` slot is actually supplied — see [Definite Assignment](guide-types.md#fields-without-a-default) in the language reference. It has no site-level `@expect` category by design (the exemption is the `late` declaration, not an annotation), so this table is the only way to change its severity per project. Because a Value's `Warning` has no runtime backstop the way an Actor's does, `definite-assignment = "error"` is a more attractive escalation for a Value-heavy package than for most other categories here.
 
-`unguarded-late-read` ([ADR 0124](ADR/0124-slots-late-assignment-definite-assignment.md) §4d) warns on a direct `self.slot` read of a `late` slot reachable from `terminate:`/`handleInfo:` (that method itself, or one level of `self`-send it makes within the same class) that isn't guarded by a `(self hasField: #slot) ifTrue: [...]` test on the same slot — see [`late` Slots](guide-types.md#late-slots-adr-0124) in the language reference. `terminate/2`'s dispatch is `try`-wrapped, so an unguarded read in `terminate:` raises `UninitializedStateError` silently and skips the cleanup; in `handleInfo:` the error crashes the server ([ADR 0134](ADR/0134-errors-in-no-reply-handlers-crash-the-actor.md)). Like `definite-assignment`, it has no site-level `@expect` category by design — the exemption is the `hasField:` guard, not an annotation.
+`unguarded-late-read` ([ADR 0124](ADR/0124-slots-late-assignment-definite-assignment.md) §4d) warns on a direct `self.slot` read of a `late` slot reachable from `terminate:`/`handleInfo:` (that method itself, or one level of `self`-send it makes within the same class) that isn't guarded by a `(self hasField: #slot) ifTrue: [...]` test on the same slot — see [`late` Slots](guide-types.md#late-slots) in the language reference. `terminate/2`'s dispatch is `try`-wrapped, so an unguarded read in `terminate:` raises `UninitializedStateError` silently and skips the cleanup; in `handleInfo:` the error crashes the server ([ADR 0134](ADR/0134-errors-in-no-reply-handlers-crash-the-actor.md)). Like `definite-assignment`, it has no site-level `@expect` category by design — the exemption is the `hasField:` guard, not an annotation.
 
 `match-arm-block` warns on a `match:`/`matchExhaustive:` arm whose body is a bare zero-parameter block literal (`#tick -> [ ... ]`): the arm answers the Block as a value and never runs its statements. A match whose every arm is a block literal is read as an intentional dispatch table and stays silent, as do blocks with parameters and `[ ... ] value` arms. The fix is a method call (`#tick -> self tick`) or an in-place evaluation (`#tick -> [ ... ] value`). Suppress a deliberate site with `@expect match_arm_block`.
 
@@ -785,7 +785,7 @@ The `@` separator matches the BEAM module naming convention (`bt@json@parser`) a
 
 ### Where Qualified Names Work
 
-Qualified names are accepted in expressions (message sends) and as the superclass in a class definition. They are not accepted in type annotations yet (`input :: json@Parser` and `-> json@Parser` are parse errors); annotate with the unqualified class name instead.
+Qualified names are accepted wherever a class name is: in expressions (message sends), as the superclass in a class definition, and in types. A type is a parameter, a return type, a field, a local variable, a block parameter, a type alias, a protocol's signature, or the pattern of a `match:` arm. The package can be written on any name in the type, also inside a union (`json@Parser | Nil`) or type arguments (`List(json@Parser)`).
 
 <!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
@@ -795,7 +795,19 @@ json@Parser parse: "\{""key"": ""value""}"
 // Subclassing
 json@Parser subclass: LenientParser
   // ...
+
+// Types
+Object subclass: Loader
+  field: parser :: json@Parser | Nil = nil
+
+  class describe: source :: json@Parser -> String =>
+    source match: [
+      p :: json@LenientParser -> "lenient";
+      _ -> "strict"
+    ]
 ```
+
+In a type, the package only says where the class is from: `json@Parser` and `Parser` are the same type. A protocol and a type alias can be written with their package too.
 
 ### Two Packages, One Class Name
 
@@ -820,6 +832,18 @@ The class must also be that package's. If `json` has no `Ctr` and your package h
 error: Class 'json@Ctr' not found
    = help: The class Ctr is from package 'app', not 'json'. Write Ctr or app@Ctr for it
 ```
+
+In a type, the errors say the same of a class, a protocol or a type alias, and a name that the package doesn't have is an error as well:
+
+```text
+error: Unknown package 'foo' in type 'foo@Bar'
+   = help: Add 'foo' to [dependencies] in beamtalk.toml
+
+error: No class is called json@Parsr.
+   = help: Package 'json' has no public class, protocol or type alias of this name
+```
+
+Writing the package gives no access to an `internal` class: `json@Tokenizer` as a type is the same error as `Tokenizer` when `Tokenizer` is internal to `json`.
 
 Where the compiler does not know which package a class is from, such as at the prompt, the check is made when the code runs and raises the same error (`class_not_found`).
 

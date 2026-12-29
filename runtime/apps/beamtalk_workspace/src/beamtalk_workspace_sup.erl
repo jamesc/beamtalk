@@ -562,6 +562,16 @@ live_development_child_specs() ->
             modules => [beamtalk_workspace_lent_names]
         },
 
+        %% What a person ran in the IDE, encrypted by it (BT-7376).
+        #{
+            id => beamtalk_workspace_kept_runs,
+            start => {beamtalk_workspace_kept_runs, start_link, []},
+            restart => permanent,
+            shutdown => 5000,
+            type => worker,
+            modules => [beamtalk_workspace_kept_runs]
+        },
+
         %% The actors that crashed last, for the IDE's Inspector (BT-7386).
         #{
             id => beamtalk_workspace_crashes,

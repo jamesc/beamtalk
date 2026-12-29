@@ -161,7 +161,7 @@ bin indexOf: <<3, 4>>                    // => 3    // from 1, or nil
 bin indexOf: <<9, 9>>                    // => nil
 ```
 
-**Making one:** `Binary fromBytes:` from a list of bytes, `Binary fromIolist: #("hello", " ", "world")`, `Binary empty`, or [`<<…>>`](guide-pattern-matching.md#match-expression), which also takes binaries apart. `Binary serialize: value` and `Binary deserialize: bin` use Erlang's external term format; `deserializeWithUsed:` answers `{value, number of bytes read}`.
+**Making one:** `Binary fromBytes:` from a list of bytes, `Binary fromIolist: #("hello", " ", "world")`, `Binary empty`, or [`<<…>>`](guide-pattern-matching.md#match), which also takes binaries apart. `Binary serialize: value` and `Binary deserialize: bin` use Erlang's external term format; `deserializeWithUsed:` answers `{value, number of bytes read}`.
 
 ### From Bytes to Text
 

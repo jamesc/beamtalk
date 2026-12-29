@@ -65,7 +65,7 @@ NOT_RUN = {
     "runtime/apps/beamtalk_workspace/test/beamtalk_repl_ops_load_tests.erl":
         "loading a project; the OS only decides whether the disk takes a name that is not UTF-8, which macOS does not",
     "runtime/apps/beamtalk_workspace/test/beamtalk_repl_ops_state_tests.erl":
-        "one symlink refusal, whose rule beamtalk_repl_paths_tests covers",
+        "where README.md and AGENTS.md may link to; beamtalk_repl_paths_tests covers links out of the project",
     "runtime/apps/beamtalk_workspace/test/beamtalk_repl_server_tests.erl":
         "the REPL server; HOME only redirects its port file",
     "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_edit_interleaving_tests.erl":
