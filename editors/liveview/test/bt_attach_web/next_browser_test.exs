@@ -51,7 +51,7 @@ defmodule BtAttachWeb.NextBrowserTest do
       "[...document.querySelectorAll('.bar .project')].filter((e) => e.checkVisibility()).map((e) => e.tagName)"
 
     conn
-    |> visit("/next/code")
+    |> visit("/next")
     |> assert_has(".phx-connected .tab.on", text: "Code")
     |> evaluate(shown, &assert(&1 == ["STRONG"]))
     # What the app's `workspace_window.js` does.
