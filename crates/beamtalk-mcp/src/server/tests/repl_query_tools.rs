@@ -456,6 +456,94 @@ async fn inspect_error() {
     assert_eq!(result.is_error, Some(true));
 }
 
+/// A workspace with two counters and a logger; `<0.9.0>` is gone.
+fn three_actors() -> FakeReplResponder {
+    Box::new(|req| match (req["op"].as_str(), req["actor"].as_str()) {
+        (Some("actors"), _) => serde_json::json!({"actors": [
+            {"pid": "<0.1.0>", "class": "Counter", "module": "bt@counter"},
+            {"pid": "<0.2.0>", "class": "Logger", "module": "bt@logger"},
+            {"pid": "<0.3.0>", "class": "Counter", "module": "bt@counter"},
+        ]}),
+        (Some("inspect"), Some("<0.9.0>")) => {
+            serde_json::json!({"status": ["done", "error"], "error": "no such actor"})
+        }
+        (Some("inspect"), Some(pid)) => serde_json::json!({"state": format!("state of {pid}")}),
+        other => panic!("unexpected request: {other:?}"),
+    })
+}
+
+async fn inspect(actor: &str) -> CallToolResult {
+    let (_fake, mcp) = fake_mcp(three_actors()).await;
+    mcp.inspect(Parameters(InspectParams {
+        actor: actor.to_string(),
+    }))
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn inspect_takes_a_class_and_shows_all_its_actors() {
+    let result = inspect("Counter").await;
+    assert_eq!(result.is_error, Some(false));
+    assert_eq!(
+        call_text(&result),
+        "Counter (<0.1.0>)\nstate of <0.1.0>\n\nCounter (<0.3.0>)\nstate of <0.3.0>"
+    );
+}
+
+#[tokio::test]
+async fn inspect_takes_several_and_shows_each_once() {
+    assert_eq!(
+        call_text(&inspect("<0.3.0>, Logger, <0.3.0>").await),
+        "Counter (<0.3.0>)\nstate of <0.3.0>\n\nLogger (<0.2.0>)\nstate of <0.2.0>"
+    );
+}
+
+#[tokio::test]
+async fn inspect_of_several_keeps_the_others_when_one_is_gone() {
+    let result = inspect("<0.9.0>,<0.1.0>").await;
+    assert_eq!(result.is_error, Some(false));
+    assert_eq!(
+        call_text(&result),
+        "Actor (<0.9.0>)\nError: no such actor\n\nCounter (<0.1.0>)\nstate of <0.1.0>"
+    );
+    assert_eq!(inspect("<0.9.0>,<0.9.0>").await.is_error, Some(true));
+}
+
+#[tokio::test]
+async fn inspect_says_when_a_class_has_no_actor() {
+    let text = call_text(&inspect("Printer").await);
+    assert!(
+        text.starts_with("No actor of class Printer is running."),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn inspect_of_a_class_has_a_limit_and_names_the_rest() {
+    let (_fake, mcp) = fake_mcp(Box::new(|req| {
+        if req["op"] == "actors" {
+            let actors: Vec<_> = (0..30)
+                .map(|n| serde_json::json!({"pid": format!("<0.{n}.0>"), "class": "Counter", "module": "m"}))
+                .collect();
+            serde_json::json!({"actors": actors})
+        } else {
+            serde_json::json!({"state": "x".repeat(3_000)})
+        }
+    }))
+    .await;
+    let result = mcp
+        .inspect(Parameters(InspectParams {
+            actor: "Counter".to_string(),
+        }))
+        .await
+        .unwrap();
+    let text = call_text(&result);
+    assert!(text.len() < 22_000, "{}", text.len());
+    assert!(text.contains("too long: <0.6.0>, <0.7.0>"), "{text}");
+    assert!(text.ends_with("<0.29.0>"), "{text}");
+}
+
 // --- list_actors ---
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::category;
 use crate::corpus::{Corpus, CorpusEntry, bundled_corpus};
 
 /// Maximum number of results that can be returned.
@@ -30,6 +31,9 @@ pub fn search(query: &str, limit: Option<usize>) -> Vec<SearchResult<'static>> {
 /// - category: ×5
 /// - explanation: ×2
 /// - source: ×1
+///
+/// The score of the toolchain's own tests is halved ([`category::is_toolchain_test`]), so
+/// that an example written to be read comes first and a test only where there is none.
 ///
 /// Results are sorted by score descending and truncated to `limit` (max 20).
 pub fn search_in<'a>(
@@ -96,7 +100,17 @@ fn score_entry(entry: &CorpusEntry, keywords: &[String]) -> u32 {
             score += 1;
         }
     }
-    score
+    if score > 1 && category::is_toolchain_test(&entry.category) {
+        score / 2
+    } else {
+        score
+    }
+}
+
+/// The entry with exactly this id.
+#[must_use]
+pub fn find_by_id<'a>(corpus: &'a Corpus, id: &str) -> Option<&'a CorpusEntry> {
+    corpus.entries.iter().find(|entry| entry.id == id)
 }
 
 #[cfg(test)]
@@ -150,6 +164,34 @@ mod tests {
         let corpus = test_corpus();
         let results = search_in(&corpus, "   ", None);
         assert!(results.is_empty());
+    }
+
+    #[test]
+    fn a_toolchain_test_comes_after_an_example_that_matches_as_well() {
+        let mut corpus = test_corpus();
+        let example = corpus.entries[1].clone();
+        for (id, category) in [
+            ("a-test", category::STDLIB_TESTS),
+            ("a-fixture", category::STDLIB_FIXTURES),
+        ] {
+            corpus.entries.push(CorpusEntry {
+                id: id.to_string(),
+                category: category.to_string(),
+                ..example.clone()
+            });
+        }
+        let ids: Vec<_> = search_in(&corpus, "counter", None)
+            .iter()
+            .map(|r| r.entry.id.as_str())
+            .collect();
+        assert_eq!(ids, ["actor-counter", "a-fixture", "a-test"]);
+    }
+
+    #[test]
+    fn find_by_id_takes_the_whole_id() {
+        let corpus = test_corpus();
+        assert!(find_by_id(&corpus, "actor-counter").is_some());
+        assert!(find_by_id(&corpus, "actor").is_none());
     }
 
     #[test]

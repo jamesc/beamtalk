@@ -233,6 +233,82 @@ pub(crate) fn compute_doc_method_categories(
     Some(serde_json::json!({"class": class, "categories": categories_json}))
 }
 
+/// The most bytes of one example's source, or of its explanation, in a search's answer.
+const EXAMPLE_PART_MAX: usize = 2_000;
+/// The most bytes of a class comment in the answer of `search_classes`.
+const CLASS_DOC_MAX: usize = 800;
+/// The most bytes that the results of one search take together.
+const ANSWER_MAX: usize = 10_000;
+/// The most tags shown of one example: a large test class has hundreds.
+const TAGS_MAX: usize = 10;
+
+/// The whole lines of `text` that fit in `max` bytes, or `None` if all of it fits.
+fn cut_at_line(text: &str, max: usize) -> Option<&str> {
+    if text.len() <= max {
+        return None;
+    }
+    let start = &text[..text.floor_char_boundary(max)];
+    Some(start.rfind('\n').map_or(start, |end| &start[..end]))
+}
+
+/// One example in the answer of `search_examples`; one that is cut says so.
+fn example_block(entry: &beamtalk_examples::CorpusEntry, score: u32) -> String {
+    let source = cut_at_line(&entry.source, EXAMPLE_PART_MAX);
+    let explanation = cut_at_line(&entry.explanation, EXAMPLE_PART_MAX);
+    let note = if source.is_some() || explanation.is_some() {
+        format!(
+            "(Cut: this example has {} KB. All of it: search_examples with query={})\n",
+            (entry.source.len() + entry.explanation.len()).div_ceil(1_000),
+            entry.id
+        )
+    } else {
+        String::new()
+    };
+    let tags: Vec<&str> = entry
+        .tags
+        .iter()
+        .take(TAGS_MAX)
+        .map(String::as_str)
+        .collect();
+    let more_tags = if entry.tags.len() > TAGS_MAX {
+        ", ..."
+    } else {
+        ""
+    };
+    format!(
+        "## {} (score: {score})\n**Id:** {} | **Category:** {} | **Tags:** {}{more_tags}\n\n```beamtalk\n{}\n```\n{note}\n{}\n",
+        entry.title,
+        entry.id,
+        entry.category,
+        tags.join(", "),
+        source.unwrap_or(&entry.source),
+        explanation.unwrap_or(&entry.explanation),
+    )
+}
+
+/// Join the named results up to `ANSWER_MAX`, the first one always, and name those that
+/// did not fit. `rest` says how to get one of them.
+fn join_within_limit(blocks: Vec<(&str, String)>, rest: &str) -> String {
+    let mut shown: Vec<String> = Vec::new();
+    let mut left_out: Vec<&str> = Vec::new();
+    let mut size = 0;
+    for (name, block) in blocks {
+        size += block.len();
+        if shown.is_empty() || (left_out.is_empty() && size <= ANSWER_MAX) {
+            shown.push(block);
+        } else {
+            left_out.push(name);
+        }
+    }
+    if !left_out.is_empty() {
+        shown.push(format!(
+            "Not shown, as the answer would be too long: {}. For one of them: {rest}\n",
+            left_out.join(", ")
+        ));
+    }
+    shown.join("\n---\n\n")
+}
+
 #[tool_router(router = docs_tool_router, vis = "pub(crate)")]
 impl BeamtalkMcp {
     /// Get documentation for a Beamtalk class or Erlang module.
@@ -330,6 +406,13 @@ impl BeamtalkMcp {
             merged = beamtalk_examples::merge_corpora(bundled.corpus(), &pkg_corpora);
             &merged
         };
+        // An id, as an answer names it, gives that example whole.
+        if let Some(entry) = beamtalk_examples::find_by_id(corpus_ref, params.query.trim()) {
+            return timer.ok_text(format!(
+                "## {}\n**Id:** {}\n\n```beamtalk\n{}\n```\n\n{}\n",
+                entry.title, entry.id, entry.source, entry.explanation
+            ));
+        }
         let results = beamtalk_examples::search_in(corpus_ref, &params.query, params.limit);
         let duration_us = start.elapsed().as_micros();
 
@@ -372,21 +455,11 @@ impl BeamtalkMcp {
             )]));
         }
 
-        let text = results
+        let blocks = results
             .iter()
-            .map(|r| {
-                format!(
-                    "## {} (score: {})\n**Category:** {} | **Tags:** {}\n\n```beamtalk\n{}\n```\n\n{}\n",
-                    r.entry.title,
-                    r.score,
-                    r.entry.category,
-                    r.entry.tags.join(", "),
-                    r.entry.source,
-                    r.entry.explanation,
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n---\n\n");
+            .map(|r| (r.entry.id.as_str(), example_block(r.entry, r.score)))
+            .collect();
+        let text = join_within_limit(blocks, "query=<id>");
 
         timer.ok_text(text)
     }
@@ -441,7 +514,7 @@ impl BeamtalkMcp {
             return timer.ok_text("No classes found for that query. Try different keywords — e.g. 'http', 'collection', 'file', 'actor', 'subprocess'.",);
         }
 
-        let text = results
+        let blocks = results
             .iter()
             .map(|r| {
                 let sealed = if r.entry.is_sealed { " (sealed)" } else { "" };
@@ -455,6 +528,15 @@ impl BeamtalkMcp {
                     .doc
                     .as_deref()
                     .unwrap_or("No description available.");
+                let doc = match cut_at_line(doc, CLASS_DOC_MAX) {
+                    None => doc.to_string(),
+                    Some(start) => {
+                        format!(
+                            "{start}\n(Cut. All of it: docs with class={})",
+                            r.entry.name
+                        )
+                    }
+                };
                 let methods_display = if r.entry.methods.is_empty() {
                     "  (no methods)".to_string()
                 } else {
@@ -471,7 +553,7 @@ impl BeamtalkMcp {
                 } else {
                     String::new()
                 };
-                format!(
+                let block = format!(
                     "## {}{}{} < {} (score: {})\n{}\n\n**Methods:**\n{}{}\n",
                     r.entry.name,
                     sealed,
@@ -481,10 +563,11 @@ impl BeamtalkMcp {
                     doc,
                     methods_display,
                     more,
-                )
+                );
+                (r.entry.name.as_str(), block)
             })
-            .collect::<Vec<_>>()
-            .join("\n---\n\n");
+            .collect();
+        let text = join_within_limit(blocks, "docs with class=<name>");
 
         timer.ok_text(text)
     }
@@ -708,5 +791,62 @@ mod corpus_discovery_tests {
 
         assert!(examples.is_empty());
         assert!(classes.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod answer_limit_tests {
+    use super::*;
+
+    fn entry(id: &str, source: String) -> beamtalk_examples::CorpusEntry {
+        beamtalk_examples::CorpusEntry {
+            id: id.to_string(),
+            title: id.to_string(),
+            category: "learning".to_string(),
+            tags: (0..30).map(|n| format!("tag{n}")).collect(),
+            source,
+            explanation: "Why.".to_string(),
+        }
+    }
+
+    #[test]
+    fn a_long_example_is_cut_at_a_line_and_says_how_to_get_all() {
+        let block = example_block(&entry("long", "é := 1.\n".repeat(1_000)), 3);
+        assert!(block.len() < EXAMPLE_PART_MAX + 500, "{}", block.len());
+        assert!(
+            block.contains("é := 1.\n```\n(Cut: this example has 10 KB."),
+            "{block}"
+        );
+        assert!(
+            block.contains("search_examples with query=long)"),
+            "{block}"
+        );
+        assert!(
+            block.contains("tag9, ...") && !block.contains("tag10"),
+            "{block}"
+        );
+
+        let block = example_block(&entry("short", "x := 1".to_string()), 3);
+        assert!(!block.contains("Cut"), "{block}");
+    }
+
+    #[test]
+    fn an_answer_has_a_limit_and_names_the_rest() {
+        let blocks = |size: usize| {
+            vec![
+                ("a", "a".repeat(size)),
+                ("b", "b".repeat(size)),
+                ("c", "c".repeat(size)),
+            ]
+        };
+        let text = join_within_limit(blocks(6_000), "query=<id>");
+        assert!(text.len() < ANSWER_MAX, "{}", text.len());
+        assert!(
+            text.contains("too long: b, c. For one of them: query=<id>"),
+            "{text}"
+        );
+        assert!(!join_within_limit(blocks(10), "query=<id>").contains("Not shown"));
+        // The first result is always there.
+        assert!(join_within_limit(blocks(20_000), "query=<id>").starts_with("aaa"));
     }
 }

@@ -1425,7 +1425,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `evaluate` | Run any Beamtalk expression in the workspace (optional `timeout_secs` overrides the default 30 s; `BEAMTALK_MCP_EVAL_TIMEOUT` env var sets the server-wide default; `trace=true` returns per-statement step values). A request is at most 1 MiB; a bigger one is refused, unsent, with a "Request too large" error naming the limit (BT-5780, [REPL protocol § Transport](repl-protocol.md#transport)) |
 | `complete` | Autocompletion suggestions for partial input |
 | `interrupt` | Cancel a running evaluation |
-| `inspect` | Inspect a running actor's state by PID |
+| `inspect` | The state of running actors. `actor` is a PID, a class name for all its running actors, or several of these with commas. Shows at most 20 actors and about 20 KB, and names the rest |
 | `show_codegen` | Show generated Core Erlang for an expression (`code`) or a loaded class (`class`, optional `selector`) |
 | `load_file` | Compile and hot-load a `.bt` file |
 | `load_project` | Load all project files in dependency order |
@@ -1437,8 +1437,8 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `docs` | Query class/method documentation (`class`, or `erlang_module` for Erlang FFI, plus optional selector). Runs no code, so `read` access is enough |
 | `test` | Run tests (all, by `class`, or by `file`; `class` and `file` are mutually exclusive). Returns the run as `structuredContent` (`duration`, `total`, `passed`, `failed`, `skipped`, `tests`), with an `outputSchema`. A `file` with no loaded `TestCase` class is an error. `profile: true` adds a `profile` (`wall_ms` and the top methods by total time) for "why are my tests slow?" (BT-6061) |
 | `lint` | Style and redundancy lint of a file or directory (`path`, `warnings_as_errors`) |
-| `search_examples` | Search the bundled example corpus (offline) |
-| `search_classes` | Search class names and documentation (offline) |
+| `search_examples` | Search the bundled example corpus (offline). The toolchain's own tests count half, so examples written to be read come first. A long example is cut at about 2 KB and the answer at about 10 KB, and both say so; `query` with the id of an example gives all of it |
+| `search_classes` | Search class names and documentation (offline). Shows the start of each class comment; `docs` has all of it |
 | `describe` | Discover the supported REPL operations and protocol version |
 | `list_actors` | List live actors (PID and class) |
 | `supervision_tree` | Snapshot the live supervision tree (`scope`: `default` or `system`) |
