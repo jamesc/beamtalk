@@ -320,8 +320,9 @@ impl CoreErlangGenerator {
         write_of: &dyn Fn(&str) -> LocalWrite,
     ) -> Result<bool> {
         let sources = self.destructure_sources(pattern, frame);
-        let (docs, bound) =
-            self.generate_pattern_extractions_from_var(pattern, rhs_var, "let ", " in ")?;
+        let (docs, bound) = self.with_current_span(span, |this| {
+            this.generate_pattern_extractions_from_var(pattern, rhs_var, "let ", " in ")
+        })?;
         Ok(self.write_destructured_locals(docs, &sources, &bound, frame, span, stmts, write_of))
     }
 
