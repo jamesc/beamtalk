@@ -749,6 +749,9 @@ pub struct StateDeclaration {
     /// [`SlotKind::Eager`] for every declaration that doesn't use the
     /// modifier.
     pub slot_kind: SlotKind,
+    /// Whether this slot is `internal` (ADR 0071): only the package that
+    /// declares it may name it.
+    pub is_internal: bool,
     /// Optional `@expect` directive attached to this declaration.
     ///
     /// When present, diagnostics matching any of these categories that fire
@@ -789,6 +792,7 @@ impl StateDeclaration {
             default_value: None,
             declared_keyword: DeclaredKeyword::default(),
             slot_kind: SlotKind::default(),
+            is_internal: false,
             expect: None,
             comments: CommentAttachment::default(),
             doc_comment: None,

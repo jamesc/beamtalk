@@ -62,6 +62,24 @@ fn bt7388_other_generic_block_results_keep_their_type() {
     }
 }
 
+/// `Block(Integer, List(List(R)))`: the variable is bound two levels down.
+#[test]
+fn bt7388_a_nested_generic_block_result_keeps_its_type() {
+    let run = |declared: &str| {
+        let source = format!(
+            "\ntyped Value subclass: Bt7388Nested\n  \
+             nest: block :: Block(Integer, List(List(R))) -> List(R) => (block value: 1) first\n  \
+             run -> List({declared}) => self nest: [:i | #(#(i printString))]\n"
+        );
+        diags_parse_ok(&source)
+            .iter()
+            .filter(|d| d.message.contains("'run'") && d.message.contains("but body returns"))
+            .count()
+    };
+    assert_eq!(run("String"), 0);
+    assert_eq!(run("Integer"), 1);
+}
+
 /// An empty list has no element type, and one arm of two says nothing about the other.
 #[test]
 fn bt7388_a_result_without_type_arguments_is_not_an_error() {

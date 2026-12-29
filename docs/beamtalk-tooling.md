@@ -408,7 +408,7 @@ Module:'__beamtalk_meta'() ->
         slot_getters          => [],   %% the instance methods generated to answer a slot
         threads_actor_state   => true,
         module_abi            => 10,
-        beamtalk_version      => <<"0.11.0-dev+b057876">>,
+        beamtalk_version      => <<"0.11.2-dev+b057876">>,
         otp_release           => <<"28-16.4">>
         %% plus defines_user_class_new0 and defines_user_class_new1 (both false here)
     }
@@ -563,7 +563,7 @@ beamtalk -C ~/src/app repl   # Run as if started in that directory (like `git -C
 On startup, the REPL prints the version and a help hint:
 
 ```text
-Beamtalk v0.11.0-dev+b057876 (2026-12-14)
+Beamtalk v0.11.2-dev+b057876 (2026-12-14)
 Type :help for available commands, :exit to quit.
 
   Workspace: 2398efd4b2b6 (auto-discovered from /home/you/project)
@@ -575,7 +575,7 @@ Connected to REPL backend on port 45215.
 >
 ```
 
-A release build prints its plain version (for example `Beamtalk v0.11.0`).
+A release build prints its plain version (for example `Beamtalk v0.11.2`).
 
 If a workspace is already running (from a previous session or another terminal), the REPL reconnects to it. All previously loaded classes and running actors are still available.
 
@@ -1199,7 +1199,7 @@ Logging and debug control (`logLevel`, `enableDebug:`, ...) live on `Logger`, no
 <!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
 > Beamtalk version
-"0.11.0-dev+b057876"
+"0.11.2-dev+b057876"
 
 > Beamtalk allClasses
 #(Demo, Counter, Printable, JsonRepresentable, JsonMappable, Enumerable, ...)
@@ -1415,6 +1415,8 @@ Beamtalk includes an MCP (Model Context Protocol) server that gives AI coding ag
 The server binary is `beamtalk-mcp` (generated projects get an `.mcp.json` that runs `beamtalk-mcp --start`, which starts a workspace if none is running, with the `beamtalk` beside `beamtalk-mcp` in the same install, falling back to the one on `PATH` only when there is none). Tool names use underscores, exactly as listed below; `beamtalk-surface-drift` fails CI if this table and the server's tool list disagree.
 
 **Which workspace it attaches to (BT-5080).** `beamtalk-mcp` attaches only to the running workspace of the current project; it never silently attaches to another project's. With no flag and no running workspace for this project, startup fails; if other projects' workspaces are running, the error names them and says to pick one with `--workspace-id <id>`, give a port with `--port`, or start this project's with `--start`. An explicit `--workspace-id` that is not running is an error and never falls back to a different workspace. Tool output shows which workspace a call touched: `describe` starts with a `Workspace: <id>` line, and `flush`, `remove_class` and `rename_class` end with one (`Workspace: (explicit --port)` when the server was given `--port`).
+
+**While the workspace starts, and when it can't (BT-7373).** With `--start` the server answers its client at once and starts the workspace behind that: the first start compiles the project, which can take minutes. A tool call waits up to 45 s for the workspace and then says that it is still starting, so the agent can call again. If the workspace can't start, the call says why, and the next one tries again. If only the project's application doesn't run, for example because a setting is missing, all tools work: the first call says why it doesn't run and how to pass the setting on, and `describe` says so each time. The server never takes a variable of its own environment into the workspace by itself.
 
 Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `test` (file) and `export_traces` are confined to the project root (symlinks and `..` are resolved); pass `--allow-outside-project` to `beamtalk-mcp` to lift that. `--access read,change` limits what the server may do in the workspace to the [access classes](repl-protocol.md#access-classes-bt-5727) named (`read`, `change`, `save`, `admin`; `read` is always included): with `read,change` an agent can run and edit code in memory, and `flush` is refused. It states what the agent is meant to do and does not contain it, as evaluated code can write files itself. `--interrupt-on-disconnect` makes the workspace stop what the server is still evaluating as soon as the server ends, also when it is killed; processes that the evaluated code started, and a method already running in an actor, go on. `--turns <key>` is for an IDE that starts the server for its agent: the ChangeLog then records with each edit which question it was made for (`ChangeEntry turn`). Every edit made on an MCP connection, by a tool or by evaluating code, is recorded in the ChangeLog as an agent's, and so is one made by a block that code forks or by an actor while it handles the session's message. Every tool carries MCP `readOnlyHint`, and every non-read-only tool a `destructiveHint`. `beamtalk-mcp --print-read-only-tools` prints the names of the tools that need no more than `read` access and exits, for a program that asks a person before an agent's other calls.
 

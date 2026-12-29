@@ -1,0 +1,14 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// An actor with internal state, eager and late.
+typed Actor subclass: InternalFieldsMachine
+  state: speed :: Integer = 0
+  internal state: oil :: Integer = 7
+  internal late state: engine :: String
+
+  start -> String => self.engine := "v8"
+
+  engineName -> String => self.engine
+
+  total -> Integer => self.speed + self.oil

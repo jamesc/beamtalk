@@ -27,6 +27,11 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     @impl true
     def handle_call(:snapshot, _from, {_, snapshot} = state), do: {:reply, snapshot, state}
 
+    def handle_call({:questions, turns}, _from, {test, _} = state) do
+      if not Enum.all?(turns, &is_binary/1), do: send(test, {:odd_questions, turns})
+      {:reply, Map.new(turns, &{&1, "Question #{if is_binary(&1), do: &1}"}), state}
+    end
+
     def handle_call(call, _from, {test, _} = state) do
       send(test, {:asked, call})
       {:reply, Application.get_env(:bt_attach, :played_reply, :ok), state}
@@ -277,6 +282,254 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
 
     view |> element("#agent-stop") |> render_click()
     assert_receive {:asked, :stop}
+  end
+
+  describe "what was changed for a question" do
+    alias BtAttach.Agent.Turns
+
+    defp change(seq, selector, over \\ []) do
+      Map.merge(
+        %{
+          seq: seq,
+          className: "Counter",
+          side: "instance",
+          selector: selector,
+          kind: "instance",
+          authorKind: "agent",
+          turn: "q1",
+          loggedAt: seq,
+          active: true
+        },
+        Map.new(over)
+      )
+    end
+
+    defp turns(entries, open \\ [], defined \\ %{}) do
+      undo = for %{active: true, seq: seq} <- entries, into: %{}, do: {seq, [seq]}
+      Turns.read(entries, undo, open, defined)
+    end
+
+    @answered [
+      %{id: 1, kind: :question, text: "Why?", turn: "q1", began: 1},
+      %{id: 2, kind: :text, text: "So."},
+      %{id: 3, kind: :changed, turn: "q1", began: 1, ended: 9}
+    ]
+
+    defp answered(conn), do: open(conn, %{@idle | entries: @answered})
+
+    test "is one line under the answer, with a link and an undo", %{conn: conn} do
+      saved = change(3, "c", active: false, flushed: true)
+      gone = [active: false]
+      before = [change(1, "a"), change(2, "b"), saved]
+      mine = change(4, "b", turn: nil, authorKind: "human")
+      later = [change(1, "a", gone), change(2, "b"), saved, mine]
+      Stub.set_turns(turns(before), turns(later))
+
+      Stub.put_left([
+        %{class: "Counter", selector: "b", reason: "it was edited", edited_by: "human"}
+      ])
+
+      view = answered(conn)
+
+      line = ".said.changed[data-turn=q1]"
+
+      assert has_element?(
+               view,
+               line <> " a[href='/next/changes?turn=q1']",
+               "3 changes in Counter"
+             )
+
+      # It says this already.
+      refute has_element?(view, "#agent-changed")
+      undo = element(view, line <> " button", "Undo")
+      assert render(undo) =~ "not what objects did in the meantime"
+      render_click(undo)
+
+      assert {:revert_entries, [1, 2]} in Stub.calls()
+      assert_receive {:asked, {:undone, "q1", text, told}}
+      assert text =~ "Undone: 1 change in Counter."
+      assert text =~ "Counter » b: you have edited it since"
+      assert text =~ "Counter » c: it is saved already"
+      assert told =~ "what you changed for “Question q1”: Counter » a."
+      assert told =~ "Counter » b: the person has edited it since"
+      assert has_element?(view, line, "3 changes in Counter (1 saved, 1 undone)")
+      # Nothing is left that it could take back.
+      assert has_element?(view, line, "You have edited 1 of them since, it stays.")
+      refute has_element?(view, line <> " button")
+      render_patch(view, "/next/changes?turn=q1")
+      assert has_element?(view, "#of-question", "you have edited 1 of them since, it stays")
+      refute has_element?(view, "#of-question button")
+    end
+
+    test "an undo is told also when the list can't be read after it", %{conn: conn} do
+      Stub.set_turns(turns([change(1, "a"), change(2, "b")]), :unreadable)
+
+      Stub.put_left([
+        %{class: "Counter", selector: "b", reason: "it was edited", edited_by: "human"}
+      ])
+
+      view = answered(conn)
+      view |> element(".said.changed button", "Undo") |> render_click()
+      assert_receive {:asked, {:undone, "q1", text, told}}
+      assert text =~ "Undone: 1 change in Counter."
+      assert text =~ "Counter » b: you have edited it since"
+      assert told =~ ": Counter » a."
+    end
+
+    test "an undo is told also when the workspace's answer to it doesn't come", %{conn: conn} do
+      before = [change(1, "a"), change(2, "b")]
+      Stub.set_turns(turns(before), turns([change(1, "a", active: false), change(2, "b")]))
+      Stub.lose_revert_answer()
+      view = answered(conn)
+      view |> element(".said.changed button", "Undo") |> render_click()
+      assert_receive {:asked, {:undone, "q1", text, told}}
+      assert text =~ "Undone: 1 change in Counter."
+      assert text =~ "Counter » b: it is not certain whether it was undone"
+      # Read once before it, once after it for both lists, and once for the page.
+      calls = Enum.drop_while(Stub.calls(), &(elem(&1, 0) != :revert_entries))
+      assert Enum.count(calls, &(&1 == {:change_history})) == 2
+      assert told =~ ": Counter » a."
+    end
+
+    test "when nobody knows whether it was undone, it says so", %{conn: conn} do
+      Stub.set_turns(turns([change(1, "a")]))
+      Stub.lose_revert_answer()
+      view = answered(conn)
+      view |> element(".said.changed button", "Undo") |> render_click()
+      assert has_element?(view, ".trouble", "it is not certain whether this was undone")
+      refute_received {:asked, {:undone, _, _, _}}
+    end
+
+    test "an address that names no question asks for none", %{conn: conn} do
+      Stub.set_turns(turns([change(1, "a")]))
+      view = answered(conn)
+      render_patch(view, "/next/changes?turn[a]=b")
+      refute has_element?(view, "#of-question")
+      refute_received {:odd_questions, _}
+    end
+
+    test "a question in the middle of a turn has no undo of its own", %{conn: conn} do
+      [first, text, changed] = @answered
+      second = %{id: 4, kind: :question, text: "And that, too?"}
+      more = %{id: 5, kind: :text, text: "Done."}
+      # Before the second one was read, and after it.
+      Stub.set_turns(turns([change(1, "a"), change(8, "b")]))
+      view = open(conn, %{@idle | entries: [first, text, second, more, changed]})
+      assert view |> element(".said.changed") |> render() =~ "2 changes in Counter"
+      view |> element(".said.changed button", "Undo") |> render_click()
+      assert {:revert_entries, [1, 8]} in Stub.calls()
+    end
+
+    test "what stays is said before the click", %{conn: conn} do
+      mine = change(3, "b", turn: nil, authorKind: "human")
+      Stub.set_turns(turns([change(1, "a"), change(2, "b"), mine]))
+      view = answered(conn)
+      assert has_element?(view, ".said.changed button", "Undo")
+      assert has_element?(view, ".said.changed", "You have edited 1 of them since, it stays.")
+      render_patch(view, "/next/changes?turn=q1")
+      assert has_element?(view, "#of-question", "2 changes in Counter; you have edited 1 of them")
+      assert has_element?(view, "#of-question button", "Undo these")
+    end
+
+    test "a class that evaluated code defined is named", %{conn: conn} do
+      defined = %{"q1" => ["Foo"], "q2" => ["Bar"]}
+      Stub.set_turns(turns([change(1, "a")], [], defined), turns([], [], defined))
+      view = answered(conn)
+      assert has_element?(view, ".said.changed", "Also defined Foo, which Undo leaves.")
+      view |> element(".said.changed button", "Undo") |> render_click()
+      assert_receive {:asked, {:undone, "q1", text, _}}
+      assert text =~ "Left as it is:\nFoo: evaluated code defined it"
+      # Without a change there is nothing to undo.
+      assert has_element?(view, ".said.changed", "Defined Foo, not in Changes.")
+      refute has_element?(view, ".said.changed button")
+    end
+
+    test "what is all undone or gone has no undo", %{conn: conn} do
+      Stub.set_turns(turns([change(1, "a", active: false)]))
+      view = answered(conn)
+      assert has_element?(view, ".said.changed", "1 change in Counter, undone")
+      refute has_element?(view, ".said.changed button")
+      refute has_element?(view, ".said.changed a")
+    end
+
+    test "nothing stands there when nothing was changed", %{conn: conn} do
+      refute conn |> answered() |> has_element?(".said.changed")
+    end
+
+    test "it says that there are more which can't be assigned", %{conn: conn} do
+      Stub.set_turns(
+        turns([change(1, "a"), change(5, "b", turn: nil), change(10, "c", turn: nil)])
+      )
+
+      view = answered(conn)
+      assert has_element?(view, ".said.changed", "1 more change by an agent then")
+      view |> element(".said.changed button", "Undo") |> render_click()
+      assert {:revert_entries, [1]} in Stub.calls()
+    end
+
+    test "what the agent works on is not undone", %{conn: conn} do
+      Stub.set_turns(turns([change(1, "a")], ["q1"]))
+      view = answered(conn)
+      view |> element(".said.changed button", "Undo") |> render_click()
+      assert has_element?(view, ".trouble", "Stop it first.")
+      refute Enum.any?(Stub.calls(), &(elem(&1, 0) == :revert_entries))
+      refute_received {:asked, {:undone, _, _, _}}
+    end
+
+    test "a cut list offers no undo, as it may not have them all", %{conn: conn} do
+      Stub.set_turns(turns([change(1, "a")]))
+      Stub.set_changes_truncated(true)
+      view = answered(conn)
+      assert has_element?(view, ".said.changed", "1 change in Counter")
+      refute has_element?(view, ".said.changed button")
+      assert render_hook(view, "agent_undo", %{"turn" => "q1"}) =~ "too many changes"
+    end
+
+    test "Changes names the question, shows its changes alone and undoes them", %{conn: conn} do
+      row = %{
+        class: "Counter",
+        selector: "a",
+        side: "instance",
+        kind: "instance",
+        intent: "durable",
+        flushable: true,
+        flushed: false,
+        author_kind: "agent",
+        diff: nil,
+        agent_seqs: [1],
+        turns: ["q0", "q1"]
+      }
+
+      Stub.seed_change_row(row)
+      Stub.seed_change_row(%{row | selector: "mine", author_kind: "human", turns: []})
+      Stub.set_turns(turns([change(1, "a")]), turns([change(1, "a", active: false)]))
+      view = answered(conn)
+      render_patch(view, "/next/changes")
+      assert has_element?(view, ".change", "Counter » mine")
+
+      assert has_element?(view, ".btn", "Save to disk")
+
+      # Only the latest is named: a method can have had many.
+      refute has_element?(view, ".change a.asked", "“Question q0”")
+      assert has_element?(view, ".change .row", "and 1 question before")
+      view |> element(".change a.asked", "“Question q1”") |> render_click()
+      assert_patch(view, "/next/changes?turn=q1")
+      assert has_element?(view, ".change", "Counter » a")
+      refute has_element?(view, ".change", "Counter » mine")
+      assert has_element?(view, "#of-question", "For “Question q1”: 1 change in Counter")
+      # That would save the others, too.
+      refute has_element?(view, ".btn", "Save to disk")
+
+      view |> element("#of-question button", "Undo these") |> render_click()
+      assert {:revert_entries, [1]} in Stub.calls()
+      assert_receive {:asked, {:undone, "q1", _, _}}
+      assert has_element?(view, ".good", "Undone: Counter » a.")
+
+      view |> element("#of-question a", "Show all") |> render_click()
+      assert_patch(view, "/next/changes")
+      assert has_element?(view, ".change", "Counter » mine")
+      refute has_element?(view, "#of-question")
+    end
   end
 
   test "a tab that is opened while the agent works shows it", %{conn: conn} do

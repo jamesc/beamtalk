@@ -521,6 +521,7 @@ impl CoreErlangGenerator {
             Self::meta_constant_class_methods_entry(class),
             Self::meta_stdlib_trait_methods_entry(provenance.stdlib_trait_methods),
             Self::meta_slot_getters_entry(class),
+            Self::meta_internal_fields_entry(class),
             Self::meta_long_selectors_entry(class),
             match provenance.defines_user_class_new1 {
                 Some(true) => Document::Str(",\n      'defines_user_class_new1' => 'true'"),
@@ -749,6 +750,24 @@ impl CoreErlangGenerator {
         ]
     }
 
+    /// ADR 0071: `'internal_fields' => ['nodes', ...]`, the fields of the class
+    /// that only its own package may name. Omitted when the class has none.
+    fn meta_internal_fields_entry(class: &ClassDefinition) -> Document<'static> {
+        let fields: Vec<String> = class
+            .state
+            .iter()
+            .filter(|slot| slot.is_internal)
+            .map(|slot| slot.name.name.to_string())
+            .collect();
+        if fields.is_empty() {
+            return Document::Nil;
+        }
+        docvec![
+            ",\n      'internal_fields' => ",
+            Self::meta_atom_list(&fields)
+        ]
+    }
+
     /// BT-7296: `'long_selectors' => ~{'kw_919a…' => <<"runId:worker:…">>, ...}~`,
     /// each selector of the class, of either side, that is too long for an atom, by
     /// the atom that stands for it everywhere else ([`safe_atom_name`]). A
@@ -762,6 +781,7 @@ impl CoreErlangGenerator {
                 .iter()
                 .map(|field| beamtalk_core::synthetic_selectors::with_star_selector(field))
                 .chain(auto.keyword_constructor)
+                .chain(auto.public_constructor)
                 .collect()
         });
         let entries: Vec<_> = written
@@ -944,6 +964,12 @@ impl CoreErlangGenerator {
         // seen through this metadata — the REPL's view of an earlier input —
         // types `p withX: …` as the class, not as untyped (BT-4621).
         if let Some(auto) = auto {
+            let is_internal = |field: &String| {
+                class
+                    .state
+                    .iter()
+                    .any(|slot| slot.is_internal && slot.name.name == field.as_str())
+            };
             for field in &auto.getters {
                 let return_type = class
                     .state
@@ -953,7 +979,8 @@ impl CoreErlangGenerator {
                     .map_or(MetaTypeRepr::None, |dt| {
                         Self::declared_type_to_meta_repr(&dt, type_params)
                     });
-                entries.push((field.clone(), 0, return_type, vec![], sealed, false));
+                let internal = is_internal(field);
+                entries.push((field.clone(), 0, return_type, vec![], sealed, internal));
             }
             for field in &auto.setters {
                 let param_type = class
@@ -970,7 +997,7 @@ impl CoreErlangGenerator {
                     Self::synthesized_copy_return_repr(class),
                     vec![param_type],
                     sealed,
-                    false,
+                    is_internal(field),
                 ));
             }
         }
@@ -978,7 +1005,7 @@ impl CoreErlangGenerator {
     }
 
     /// Collects `MethodInfoEntry` tuples for all primary class methods of `class`,
-    /// including the auto-generated keyword constructor for Value subclasses.
+    /// including the auto-generated keyword constructors for Value subclasses.
     pub(super) fn meta_class_method_entries(
         class: &ClassDefinition,
         module: &Module,
@@ -1007,16 +1034,13 @@ impl CoreErlangGenerator {
                 ));
             }
         }
-        if let Some(auto) = auto
-            && let Some(kw_sel) = &auto.keyword_constructor
-        {
-            let arity = class.state.len();
+        for constructor in auto.iter().flat_map(|auto| auto.constructors(class)) {
             entries.push((
-                safe_atom_name(kw_sel),
-                arity,
+                safe_atom_name(constructor.selector),
+                constructor.slots.len(),
                 Self::synthesized_constructor_return_repr(class),
-                class
-                    .state
+                constructor
+                    .slots
                     .iter()
                     .map(|slot| {
                         beamtalk_core::synthetic_selectors::synthesized_constructor_param_type(slot)
@@ -1026,7 +1050,7 @@ impl CoreErlangGenerator {
                     })
                     .collect(),
                 sealed,
-                false,
+                constructor.is_internal(),
             ));
         }
         entries

@@ -195,6 +195,15 @@ impl MethodInfo {
         }
     }
 
+    /// This method, `internal` (ADR 0071) if `is_internal`.
+    #[must_use]
+    pub fn with_internal(self, is_internal: bool) -> Self {
+        Self {
+            is_internal,
+            ..self
+        }
+    }
+
     /// The [`MethodInfo::constant_value`] to record for `method`: its literal
     /// body ([`MethodDefinition::literal_constant_body`]) on the class side,
     /// `None` on the instance side.
@@ -296,6 +305,10 @@ impl SuperclassTypeArg {
 pub struct AutoConstructors {
     /// Synthesized keyword constructor selector (e.g. `x:y:`), if any.
     pub keyword_constructor: Option<EcoString>,
+    /// Synthesized constructor over the public fields of a class with
+    /// `internal` ones (ADR 0071), if any.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub public_constructor: Option<EcoString>,
 }
 
 /// Constructor direct-call eligibility: which static construction sends to a
@@ -419,6 +432,11 @@ pub struct ClassInfo {
     /// cross-file metadata) are treated as [`SlotKind::Eager`] by readers —
     /// see [`ClassHierarchy::state_field_kind`].
     pub state_kinds: HashMap<EcoString, SlotKind>,
+    /// The state fields this class declares `internal` (ADR 0071): only its
+    /// own package may name them. Published as `'internal_fields'` in
+    /// `__beamtalk_meta/0`.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub internal_state: BTreeSet<EcoString>,
     /// Slots this class's *own* `initialize` method definitely assigns —
     /// a must-analysis (intersection over branches/completions, ADR 0124
     /// A2a) over the method body, computed by
@@ -550,6 +568,7 @@ impl ClassInfo {
             state_types: HashMap::new(),
             state_has_default: HashMap::new(),
             state_kinds: HashMap::new(),
+            internal_state: BTreeSet::new(),
             initialize_assigns: BTreeSet::new(),
             has_dynamic_field_writer: false,
             methods: Vec::new(),
@@ -649,6 +668,12 @@ impl ClassInfo {
                 .iter()
                 .map(|s| (s.name.name.clone(), s.slot_kind))
                 .collect(),
+            internal_state: class
+                .state
+                .iter()
+                .filter(|s| s.is_internal)
+                .map(|s| s.name.name.clone())
+                .collect(),
             initialize_assigns: class
                 .methods
                 .iter()
@@ -696,13 +721,13 @@ impl ClassInfo {
     /// (indirect Value subclasses, once the chain is known).
     pub(super) fn synthesize_value_surface(&mut self, class: &ClassDefinition) {
         let written = self.methods.len();
-        let keyword_constructor = ClassHierarchy::add_value_auto_methods(
+        let constructors = ClassHierarchy::add_value_auto_methods(
             class,
             &mut self.methods,
             &mut self.class_methods,
         );
         self.record_slot_getters(written);
-        self.record_constructor_anchor(keyword_constructor);
+        self.record_constructor_anchor(constructors);
     }
 
     /// Record the getters among the methods from index `written` on, which were just generated.
@@ -715,18 +740,50 @@ impl ClassInfo {
         self.slot_getters.extend(getters);
     }
 
+    /// The selector that the generated constructor over the public fields has,
+    /// or would have if every `internal` field (ADR 0071) had a default.
+    /// `None` when the class has no internal field.
+    #[must_use]
+    pub fn public_constructor_selector(&self) -> Option<String> {
+        let public = self
+            .state
+            .iter()
+            .filter(|field| !self.internal_state.contains(*field));
+        let selector =
+            crate::synthetic_selectors::keyword_constructor_selector(public.map(EcoString::as_str));
+        (!self.internal_state.is_empty() && !selector.is_empty()).then_some(selector)
+    }
+
+    /// The `internal` field that the generated method `selector` of this class
+    /// names (ADR 0071): its getter or copier, or, on the class side, the first
+    /// one that the constructor over every field takes.
+    #[must_use]
+    pub fn internal_field_named_by(&self, selector: &str, class_side: bool) -> Option<&EcoString> {
+        let mut internal = self
+            .state
+            .iter()
+            .filter(|field| self.internal_state.contains(*field));
+        if class_side {
+            let all = crate::synthetic_selectors::keyword_constructor_selector(
+                self.state.iter().map(EcoString::as_str),
+            );
+            return internal.next().filter(|_| all == selector);
+        }
+        internal.find(|field| {
+            *field == selector || crate::synthetic_selectors::with_star_selector(field) == selector
+        })
+    }
+
     /// Record the constructor anchor for a class compiled as a Value: its
-    /// synthesized keyword constructor decision (BT-4132). Codegen emits the
+    /// synthesized keyword constructor decisions (BT-4132). Codegen emits the
     /// synthesized `new/0`, `new/1` and keyword constructor for every class
     /// whose post-writeback kind is `Value`, direct or indirect, so the anchor
     /// only makes the class eligible to *try* the direct path; the run-time
     /// guard (BT-4409) decides each send. Callers set it only where the
     /// keyword decision is known; everywhere else the anchor stays `None`
     /// (fail closed: no direct-construction verdicts).
-    pub(super) fn record_constructor_anchor(&mut self, keyword_constructor: Option<EcoString>) {
-        self.auto_ctors = Some(AutoConstructors {
-            keyword_constructor,
-        });
+    pub(super) fn record_constructor_anchor(&mut self, constructors: AutoConstructors) {
+        self.auto_ctors = Some(constructors);
     }
 }
 

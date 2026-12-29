@@ -230,6 +230,7 @@ fn auto_slot_getters_and_setters_are_listed() {
         getters: vec!["x".to_string()],
         setters: vec!["y".to_string()],
         keyword_constructor: None,
+        public_constructor: None,
     };
     let doc = generate_has_method_from_spec(
         &[],

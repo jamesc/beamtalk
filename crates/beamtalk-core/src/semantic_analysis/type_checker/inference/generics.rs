@@ -374,7 +374,8 @@ impl TypeChecker {
 
     /// The names in a `Block(..., Result)` parameter's result slot, each with what
     /// the argument block's result says it is: the whole result for a bare name
-    /// (`R`), the type argument in the same place for a generic (`List(R)`, BT-7388).
+    /// (`R`), the type argument in the same place for a generic (`List(R)`, BT-7388), at
+    /// any depth.
     /// A result of another class, or without type arguments, says nothing: `Dynamic`.
     fn block_result_bindings(
         declared: &DeclaredType,
@@ -391,18 +392,12 @@ impl TypeChecker {
                     } if class_name == base => type_args,
                     _ => &[],
                 };
+                let unknown = InferredType::Dynamic(DynamicReason::Unknown);
                 parameters
                     .iter()
                     .enumerate()
-                    .filter_map(|(i, parameter)| match parameter {
-                        DeclaredType::Simple(name) => Some((
-                            name.clone(),
-                            type_args
-                                .get(i)
-                                .cloned()
-                                .unwrap_or(InferredType::Dynamic(DynamicReason::Unknown)),
-                        )),
-                        _ => None,
+                    .flat_map(|(i, parameter)| {
+                        Self::block_result_bindings(parameter, type_args.get(i).unwrap_or(&unknown))
                     })
                     .collect()
             }

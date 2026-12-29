@@ -32,10 +32,13 @@ defmodule BtAttachWeb.Live.Next.Agent do
   alias BtAttach.Agent.PictureUpload
   alias BtAttach.Agent.Servers
   alias BtAttach.Agent.Tools
+  alias BtAttach.Agent.Turns
   alias BtAttach.Facade
   alias BtAttach.Rbac
   alias BtAttachWeb.Live.Next.About
+  alias BtAttachWeb.Live.Next.Changes
   alias BtAttachWeb.Live.Next.Panel
+  alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.Next.Stream
   alias BtAttachWeb.Live.RequestContext
@@ -218,6 +221,13 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
       :gone ->
         socket |> not_asked() |> gone()
+    end
+  end
+
+  defp handle(socket, "undo", %{"turn" => turn}) when is_binary(turn) do
+    case Changes.undo_turn(socket, turn) do
+      {nil, socket} -> socket
+      {error, socket} -> trouble(socket, error)
     end
   end
 
@@ -1225,6 +1235,60 @@ defmodule BtAttachWeb.Live.Next.Agent do
   @doc false
   def changed(1), do: "1 unsaved change is the agent's"
   def changed(count), do: "#{count} unsaved changes are the agent's"
+
+  attr :entry, :map, required: true
+  attr :turns, :map, required: true
+  attr :cut, :boolean, required: true
+
+  @doc "What was changed for a question, on one line, and *Undo*."
+  def line(assigns) do
+    targets = Map.get(assigns.turns.of, assigns.entry.turn, [])
+
+    assigns =
+      assign(assigns,
+        said: Turns.said(targets),
+        undo?: not assigns.cut and Turns.undoes?(targets),
+        stays: Turns.stays(targets),
+        defines: assigns.turns |> Turns.defined(assigns.entry.turn) |> Turns.defines(targets),
+        waits?: Enum.any?(targets, &(&1.state == :unsaved)),
+        more: Turns.unsure(assigns.turns, assigns.entry.began, assigns.entry.ended)
+      )
+
+    ~H"""
+    <div id={"agent-#{@entry.id}"} class="said changed" data-turn={@entry.turn}>
+      <p :if={@said}>
+        <.link :if={@waits?} patch={Paths.changes(@entry.turn)} class="link">{@said}</.link>
+        <span :if={!@waits?} class="mute">{@said}</span>
+        <button
+          :if={@undo?}
+          type="button"
+          class="link"
+          phx-click="agent_undo"
+          phx-value-turn={@entry.turn}
+          phx-disable-with="Undoing…"
+          title={"Undo what is not saved of this. " <> Turns.keeps()}
+        >
+          Undo<span class="sr"> what was changed for this question</span>
+        </button>
+      </p>
+      <p :if={@stays} class="mute small">{Changes.sentence(@stays)}</p>
+      <p :if={@defines} class="mute small">{Changes.sentence(@defines)}</p>
+      <p :if={@more > 0} class="mute small">{Turns.more(@more)}</p>
+    </div>
+    """
+  end
+
+  @doc "The entries of the conversation that have something to show."
+  def shown(entries, turns) do
+    Enum.reject(entries, fn
+      %{kind: :changed, turn: turn} = entry ->
+        not is_map_key(turns.of, turn) and Turns.defined(turns, turn) == [] and
+          Turns.unsure(turns, entry.began, entry.ended) == 0
+
+      _entry ->
+        false
+    end)
+  end
 
   attr :entry, :map, required: true
   attr :rows, :list, required: true
