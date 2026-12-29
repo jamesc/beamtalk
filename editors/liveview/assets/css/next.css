@@ -562,6 +562,7 @@ a.slot:hover { background: var(--side); }
 @media (max-width: 900px) {
   .bar { flex-wrap: wrap; padding: 8px 12px; gap: 6px 8px; }
   .project { flex: 1 1 auto; }
+  .project.in-app { flex: 0 1 auto; margin-right: auto; }
   .tabs { order: 1; flex: 1; gap: 0; }
   .phone { display: inline-flex; order: 2; }
   .find kbd { display: none; }

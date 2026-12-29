@@ -52,7 +52,7 @@ defmodule BtAttachWeb.NextBrowserTest do
 
     conn
     |> visit("/next/code")
-    |> assert_has(".tab.on", text: "Code")
+    |> assert_has(".phx-connected .tab.on", text: "Code")
     |> evaluate(shown, &assert(&1 == ["STRONG"]))
     # What the app's `workspace_window.js` does.
     |> evaluate("document.documentElement.dataset.app = ''", fn _ -> :ok end)
