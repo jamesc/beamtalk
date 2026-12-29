@@ -895,6 +895,14 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert view |> element(".question .lines") |> render() =~ "&gt; not a quote"
     end
 
+    test "a selected text is drawn as one, without the marks that it is sent with", context do
+      view = open(context.conn)
+      text = "> Selected from Counter » x\n> > one\n> > two\n> About the class Counter\n\nWhy?"
+      publish(view, entries: [%{id: 1, kind: :question, text: text}])
+      assert view |> element(".quoted .text") |> render() =~ ">one\ntwo<"
+      refute view |> element(".quoted") |> render() =~ "&gt;"
+    end
+
     test "a failed run that reads like a question offers the agent, and does nothing alone",
          %{conn: conn} do
       view = open(conn)

@@ -12,8 +12,9 @@ import { copied } from "./code_paint"
 // How long a selection has to stay as it is, so that the button doesn't flicker along.
 const SETTLED_MS = 200
 const GAP = 6
-// Below the handles that a touch screen puts at the end of a selection.
-const TOUCH_GAP = 34
+// Where a tap could miss, or the system shows a menu and handles of its own at the selection:
+// the button stands at the lower edge instead.
+const TAPPED = "(max-width: 900px), (pointer: coarse)"
 
 // The selected text and where it stands, or null if there is none to ask about.
 function selected() {
@@ -35,7 +36,7 @@ function selected() {
 
 export const AskAbout = {
   mounted() {
-    const touch = window.matchMedia("(pointer: coarse)")
+    const tapped = window.matchMedia(TAPPED)
     this.stop = new AbortController()
     const { signal } = this.stop
     const hide = () => {
@@ -54,9 +55,11 @@ export const AskAbout = {
       }
       this.el.hidden = false
       const { offsetWidth: width, offsetHeight: height } = this.el
-      const gap = touch.matches ? TOUCH_GAP : GAP
-      const left = Math.min(end.right - width / 2, seen.right - width - GAP)
-      const top = Math.min(end.bottom + gap, window.innerHeight - height - GAP)
+      const middle = tapped.matches ? (seen.left + seen.right) / 2 : end.right
+      const left = Math.min(middle - width / 2, seen.right - width - GAP)
+      const top = tapped.matches
+        ? seen.bottom - height - GAP
+        : Math.min(end.bottom + GAP, window.innerHeight - height - GAP)
       this.el.style.left = `${Math.max(left, seen.left + GAP, GAP)}px`
       this.el.style.top = `${top}px`
     }

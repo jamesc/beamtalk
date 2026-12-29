@@ -322,8 +322,8 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> click(".bar .phone", "Classes")
     |> assert_has(".list-open .list .item")
     |> evaluate(wide, &assert(&1 == 390))
-    # The class whose page was closed.
-    |> click("#next .list .item[href='/next/code/Collection']", "Collection")
+    # The class whose page was closed. It is under Recent, and once its group opens there, too.
+    |> click("#next .list h2.head + .item[href='/next/code/Collection']", "Collection")
     |> assert_has(".body:not(.shut) #page h1", text: "Collection")
   end
 
@@ -722,7 +722,9 @@ defmodule BtAttachWeb.NextBrowserTest do
     end
 
     @tag browser_context_opts: [viewport: %{width: 390, height: 800}, has_touch: true]
-    test "on a phone the button stands clear of the selection, and in the window", %{conn: conn} do
+    test "on a phone the button stands at the lower edge of the page, clear of what is tapped", %{
+      conn: conn
+    } do
       conn
       |> visit(@method)
       |> assert_has(".phx-connected #open-method .bt-code .ln")
@@ -739,8 +741,12 @@ defmodule BtAttachWeb.NextBrowserTest do
         (() => {
           const button = document.getElementById("ask-selected").getBoundingClientRect()
           const text = getSelection().getRangeAt(0).getBoundingClientRect()
-          return button.left >= 0 && button.right <= innerWidth && button.bottom <= innerHeight &&
-            (button.top >= text.bottom || button.bottom <= text.top)
+          const page = document.getElementById("page").getBoundingClientRect()
+          const close = document.querySelector(".shutter .icon").getBoundingClientRect()
+          const right = document.querySelector("#page .in").getBoundingClientRect().right
+          return button.left >= 0 && button.right <= innerWidth && button.bottom <= page.bottom &&
+            button.bottom > page.bottom - 10 && button.top >= text.bottom &&
+            close.left >= right && close.right <= innerWidth
         })()
         """,
         &assert/1

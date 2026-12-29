@@ -172,6 +172,18 @@ defmodule BtAttachWeb.Live.Next.About do
     end
   end
 
+  @doc "What `quoted/2` found, in parts: the selected texts, without their marks, and the rest."
+  @spec parts(String.t()) :: [{boolean(), String.t()}]
+  def parts(quoted) do
+    quoted
+    |> String.split("\n")
+    |> Enum.chunk_by(&String.starts_with?(&1, "> "))
+    |> Enum.map(fn
+      ["> " <> _ | _] = lines -> {true, Enum.map_join(lines, "\n", &binary_slice(&1, 2..-1//1))}
+      lines -> {false, Enum.join(lines, "\n")}
+    end)
+  end
+
   # ── On the page ─────────────────────────────────────────────────────────────
 
   attr :about, :list, required: true

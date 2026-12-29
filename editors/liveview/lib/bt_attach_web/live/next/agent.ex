@@ -1187,7 +1187,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
     assigns = assign(assigns, quoted: quoted, text: text)
 
     ~H"""
-    <p :if={@quoted != ""} class="quoted mono" phx-no-format>{@quoted}</p>
+    <p :if={@quoted != ""} class="quoted mono" phx-no-format><%= for {text?, part} <- About.parts(@quoted) do %><span class={text? && "text"}>{part}</span><% end %></p>
     <p :if={@text != ""} class="lines" phx-no-format>{@text}</p>
     <p :if={Map.get(@entry, :pictures, 0) > 0} class="mute small">{count(@entry.pictures)}</p>
     """
