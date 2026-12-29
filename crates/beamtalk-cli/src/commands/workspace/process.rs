@@ -33,6 +33,7 @@ use super::node_state::{
 };
 use super::startup_command::build_detached_node_command;
 use super::startup_report;
+use beamtalk_workspace::application::APPLICATION_FILE;
 
 use crate::beam_compiler::escape_erlang_string;
 use crate::commands::protocol::ProtocolClient;
@@ -202,6 +203,7 @@ fn prepare_workspace_paths(
     let ws_dir = workspace_dir(paths, workspace_id)?;
     remove_file_if_exists(&ws_dir.join("startup.log"))?;
     remove_file_if_exists(&ws_dir.join(startup_report::STATUS_FILE))?;
+    remove_file_if_exists(&ws_dir.join(APPLICATION_FILE))?;
 
     // Write the tombstone before spawning the BEAM node.  If startup is
     // interrupted at any point after this, the next call will detect the file
@@ -231,15 +233,13 @@ fn prepare_workspace_paths(
     // Format bind address as Erlang tuple for cowboy socket_opts
     let bind_addr_erl = beamtalk_cli::repl_startup::format_bind_addr_erl(config.bind_addr);
 
-    // ADR 0072: Start hex dep OTP applications before the OTP app supervisor.
-    let hex_deps_start = beamtalk_cli::repl_startup::hex_deps_start_fragment(config.hex_dep_names);
-
-    // If an OTP app name is provided, start it after workspace bootstrap so that
-    // all project classes are registered before the OTP supervisor's init/1 runs.
-    let otp_app_start = match config.otp_app_name {
-        Some(name) => format!("{{ok, _}} = application:ensure_all_started({name}), "),
-        None => String::new(),
-    };
+    let application_boot = beamtalk_cli::repl_startup::ApplicationBoot {
+        app: config.otp_app_name,
+        needs: config.hex_dep_names,
+        start: config.application,
+        log: Some(&startup_log_path_str),
+    }
+    .fragment();
 
     // BT-5418: the project's per-evaluation limits, set before the workspace
     // starts (with the root package; both are pre-start fragments).
@@ -260,8 +260,7 @@ fn prepare_workspace_paths(
         idle_timeout,
         config.log_level,
         &root_package_start,
-        &hex_deps_start,
-        &otp_app_start,
+        &application_boot,
     );
 
     Ok((eval_cmd, project_path))
@@ -390,6 +389,7 @@ pub fn start_detached_node(
         &eval_cmd,
         &project_path,
         config.caller_env,
+        config.pass_env,
     );
 
     let (startup_log_path, startup_log_enabled) =
@@ -905,8 +905,7 @@ fn build_workspace_eval_cmd(
     idle_timeout: u64,
     log_level: &str,
     root_package_start: &str,
-    hex_deps_start: &str,
-    otp_app_start: &str,
+    application_boot: &str,
 ) -> String {
     format!(
         "try \
@@ -924,8 +923,7 @@ fn build_workspace_eval_cmd(
          auto_cleanup => {auto_cleanup}, \
          max_idle_seconds => {idle_timeout}}}), \
          logger:remove_handler(default), \
-         {hex_deps_start}\
-         {otp_app_start}\
+         {application_boot}\
          {{ok, ActualPort}} = beamtalk_repl_server:get_port(), \
          io:format(\"Workspace {workspace_id} started on port ~B~n\", [ActualPort]), \
          ok = beamtalk_boot_report:started(\"{startup_log_path_str}\"), \
@@ -1177,7 +1175,6 @@ mod tests {
             "info",
             "",
             "",
-            "",
         );
 
         assert!(cmd.contains("os:getpid()"));
@@ -1210,28 +1207,21 @@ mod tests {
             3600,
             "warning",
             "beamtalk_package:set_root_package(<<\"my_pkg\">>), ",
-            "{ok, _} = application:ensure_all_started(some_hex_dep), ",
-            "{ok, _} = application:ensure_all_started(my_otp_app), ",
+            "ok = beamtalk_workspace_application:boot(my_application), ",
         );
 
         assert!(cmd.contains("auto_cleanup => false"));
-        assert!(cmd.contains("some_hex_dep"));
-        assert!(cmd.contains("my_otp_app"));
+        let boot_pos = cmd.find("boot(my_application)").unwrap();
         let root_pos = cmd.find("set_root_package").unwrap();
         let sup_pos = cmd.find("beamtalk_workspace_sup:start_link").unwrap();
         assert!(
             root_pos < sup_pos,
             "root package must be recorded before the workspace starts"
         );
-    }
-
-    #[test]
-    fn build_workspace_eval_cmd_omits_optional_fragments_when_empty() {
-        let cmd = build_workspace_eval_cmd(
-            "/ws/pid", "/ws/log", "ws3", "/proj", 1234, "x", true, 100, "debug", "", "", "",
+        assert!(
+            sup_pos < boot_pos,
+            "the application starts once the project's classes are registered"
         );
-        assert!(!cmd.contains("ensure_all_started(some_hex_dep)"));
-        assert!(!cmd.contains("ensure_all_started(my_otp_app)"));
     }
 
     // --- read_pid_file ---
@@ -1295,7 +1285,9 @@ mod tests {
             otp_app_name: None,
             root_package: None,
             hex_dep_names: &[],
+            application: beamtalk_cli::repl_startup::ApplicationStart::Optional,
             caller_env: false,
+            pass_env: &[],
         }
     }
 

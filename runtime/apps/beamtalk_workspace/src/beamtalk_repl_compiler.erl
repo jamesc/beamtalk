@@ -37,6 +37,7 @@ Uses the beamtalk_compiler OTP application (ADR 0022) exclusively.
     compile_file_for_codegen/2,
     compile_method_reload/3,
     known_vars/1,
+    known_vars/2,
     build_class_superclass_index/0,
     build_class_module_index/0,
     build_class_indexes/0,
@@ -136,7 +137,7 @@ results; it does not skip alias *resolution* for the expression itself.
 compile_expression_no_registration(Expression, ModuleName, Bindings) ->
     SourceBin = list_to_binary(Expression),
     ModNameBin = atom_to_binary(ModuleName, utf8),
-    KnownVars = known_vars(Bindings),
+    KnownVars = known_vars(SourceBin, Bindings),
     CompileOpts = with_image_context(add_class_indexes(#{})),
     wrap_compiler_errors(
         fun() ->
@@ -339,6 +340,14 @@ known_vars(Bindings) ->
         is_atom(K),
         not is_internal_key(K)
     ]).
+
+-doc """
+`known_vars/1` for one source text: also the names in it that the IDE lends to its
+agent (`beamtalk_workspace_lent_names`). They are in no list of names.
+""".
+-spec known_vars(binary(), map()) -> [binary()].
+known_vars(SourceBin, Bindings) ->
+    lists:usort(known_vars(Bindings) ++ beamtalk_workspace_lent_names:mentioned(SourceBin)).
 
 -doc "Check if a binding key is internal (not a user variable).".
 -spec is_internal_key(atom()) -> boolean().
@@ -554,7 +563,7 @@ compile_expression_via_port(Expression, ModuleName, Bindings, KnownTypeAliasSour
 compile_expression_via_port(Mode, Expression, ModuleName, Bindings, KnownTypeAliasSources) ->
     SourceBin = list_to_binary(Expression),
     ModNameBin = atom_to_binary(ModuleName, utf8),
-    KnownVars = known_vars(Bindings),
+    KnownVars = known_vars(SourceBin, Bindings),
     CompileOpts0 = with_image_context(add_class_indexes(#{})),
     CompileOpts =
         case KnownTypeAliasSources of

@@ -28,22 +28,34 @@ defmodule BtAttachWeb.Live.WorkspaceSession do
   Connect to the workspace and take this tab's session: the live one the
   registry holds for the socket's `:token`, else a new one.
 
-  Returns `{:ok, session_id, pid, :resumed | :fresh}`, or `{:error, message}`
-  with a message ready to show.
+  Returns `{:ok, session_id, pid, :resumed | :fresh}`, or `{:error, kind, message}`
+  with a message ready to show. The kind is `:gone` when nothing answers there,
+  `:connect` when connecting failed otherwise (a wrong cookie file, a long name), and
+  `:session` when only the session could not be started.
   """
+  @type failure :: {:error, :gone | :connect | :session, String.t()}
   @spec acquire(Phoenix.LiveView.Socket.t()) ::
-          {:ok, String.t(), pid(), :resumed | :fresh} | {:error, String.t()}
+          {:ok, String.t(), pid(), :resumed | :fresh} | failure()
   def acquire(%{assigns: %{token: token}} = socket) do
     case ws_client().connect() do
       :ok ->
         # Resume the tab's existing session if the registry still holds a live
         # one (reconnect within the grace window); otherwise start fresh.
         with {:error, reason} <- resume_or_start(token, session_meta(socket)),
-             do: {:error, "session start failed: #{FacadeError.render(reason)}"}
+             do: {:error, :session, "session start failed: #{FacadeError.render(reason)}"}
 
       {:error, reason} ->
-        {:error, attach_error(reason)}
+        attach_failure(reason)
     end
+  end
+
+  @doc """
+  Whether the workspace can be connected to now: `:ok`, or the failure that
+  `acquire/1` gives. It takes no session, so it may run beside the page.
+  """
+  @spec reachable() :: :ok | failure()
+  def reachable do
+    with {:error, reason} <- ws_client().connect(), do: attach_failure(reason)
   end
 
   # The per-tab token minted in `sessionStorage` (assets/js/app.js) and replayed
@@ -150,6 +162,11 @@ defmodule BtAttachWeb.Live.WorkspaceSession do
         {:error, reason}
     end
   end
+
+  defp attach_failure({:connect_failed, _node, _why} = reason),
+    do: {:error, :gone, attach_error(reason)}
+
+  defp attach_failure(reason), do: {:error, :connect, attach_error(reason)}
 
   # BT-5729: a long-named (e.g. TLS-distributed) target gets the attach
   # front's own explanation; every other connect error renders as before.

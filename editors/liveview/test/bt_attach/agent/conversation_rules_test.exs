@@ -9,7 +9,7 @@ defmodule BtAttach.Agent.ConversationRulesTest do
   """
   use ExUnit.Case, async: true
 
-  alias BtAttach.Agent.{Conversation, Kept, Servers}
+  alias BtAttach.Agent.{Conversation, Kept, Lent, Servers}
 
   @moduletag :tmp_dir
 
@@ -36,7 +36,12 @@ defmodule BtAttach.Agent.ConversationRulesTest do
           now -> {:ok, %{now | on: on?}}
         end)
       end,
-      kept: fn -> Path.join(dir, "kept") end
+      kept: fn -> Path.join(dir, "kept") end,
+      # The test is the workspace, too: it says what is lent to whom, and may refuse.
+      lend: fn owner, lent ->
+        send(test, {:lent, owner, for(one <- lent, do: {one.name, one.object.()})})
+        context[:lends] || :ok
+      end
     ]
 
     server = start_supervised!({Conversation, opts})
@@ -163,7 +168,7 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       worker = ask(server)
       :ok = Conversation.ask(server, "Second")
       id = waiting_id(server, "Second")
-      assert Conversation.take_back(server, id) == {:ok, "Second", []}
+      assert Conversation.take_back(server, id) == {:ok, "Second", [], []}
       assert Conversation.take_back(server, id) == {:error, :gone}
       assert Conversation.release(server, id) == {:error, :gone}
       send(server, {:agent_turn, worker, :ok})
@@ -599,7 +604,7 @@ defmodule BtAttach.Agent.ConversationRulesTest do
 
     assert :ok = Conversation.ask(server, "", [picture])
     assert %{waiting: [%{id: id, text: "", pictures: 1}]} = Conversation.snapshot(server)
-    assert Conversation.take_back(server, id) == {:ok, "", [picture]}
+    assert Conversation.take_back(server, id) == {:ok, "", [picture], []}
 
     :ok = Conversation.ask(server, "", [picture])
     send(server, {:agent_turn, worker, :ok})
@@ -614,6 +619,109 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     assert %{kind: :question, pictures: 1} = last(server)
     file = Path.join(:sys.get_state(server).opts[:kept].(), kept <> ".json")
     refute File.read!(file) =~ "bytes"
+  end
+
+  describe "live objects" do
+    defp ends(owner) do
+      ref = Process.monitor(owner)
+      assert_receive {:DOWN, ^ref, :process, _, _}
+    end
+
+    test "are lent with the question, and given back with the conversation", %{server: server} do
+      counter = Lent.new(%{secret: "s3cret"})
+      worker = ask(server)
+      refute_received {:lent, _, _}
+
+      # Nothing is lent while the message waits, or when it is taken back.
+      :ok = Conversation.ask(server, "One", [], [counter])
+      assert %{waiting: [%{id: id} = waiting]} = Conversation.snapshot(server)
+      refute is_map_key(waiting, :objects)
+      assert {:ok, "One", [], [^counter]} = Conversation.take_back(server, id)
+      :ok = Conversation.ask(server, "One", [], [counter])
+      refute_received {:lent, _, _}
+      send(server, {:agent_turn, worker, :ok})
+      name = counter.name
+      assert_receive {:lent, owner, [{^name, %{secret: "s3cret"}}]}
+      refute inspect(:sys.get_state(server), limit: :infinity) =~ "s3cret"
+
+      send(server, {:agent_turn, worker, :ok})
+      :ok = Conversation.ask(server, "Two", [], [Lent.new(2)])
+      assert_receive {:lent, second, [{_, 2}]}
+      assert Process.alive?(owner)
+      send(server, {:agent_turn, worker, :ok})
+      :ok = Conversation.clear(server)
+      ends(owner)
+      ends(second)
+    end
+
+    test "of the oldest question go when there are more than twenty", %{server: server} do
+      worker = ask(server)
+
+      owners =
+        for _ <- 1..3 do
+          send(server, {:agent_turn, worker, :ok})
+          :ok = Conversation.ask(server, "One", [], for(n <- 1..8, do: Lent.new(n)))
+          assert_receive {:lent, owner, _}
+          owner
+        end
+
+      assert [first, second, third] = owners
+      ends(first)
+      assert Process.alive?(second) and Process.alive?(third)
+    end
+
+    test "are refused before they are sent when they are too many or too big" do
+      assert {:error, "No more than 20" <> _} = Lent.lend(self(), List.duplicate(Lent.new(1), 21))
+      big = Lent.new(String.duplicate("a", 8_000_001))
+      assert {:error, "The object is too big" <> _} = Lent.lend(self(), [big])
+    end
+
+    test "are given back when another conversation is opened, and when this one crashes",
+         %{server: server} do
+      Process.flag(:trap_exit, true)
+      worker = ask(server)
+      send(server, {:agent_turn, worker, :ok})
+      :ok = Conversation.clear(server)
+      :ok = Conversation.ask(server, "One", [], [Lent.new(1)])
+      assert_receive {:lent, owner, _}
+      assert_receive {:worker, worker}
+      send(server, {:agent_turn, worker, :ok})
+      [%{id: kept} | _] = Conversation.older(server)
+      :ok = Conversation.open(server, kept)
+      ends(owner)
+
+      :ok = Conversation.ask(server, "Two", [], [Lent.new(2)])
+      assert_receive {:lent, owner, _}
+      Process.exit(server, :kill)
+      ends(owner)
+    end
+
+    @tag lends: {:error, "The workspace is not reachable."}
+    test "that can't be lent keep their question from being sent", %{server: server} do
+      assert Conversation.ask(server, "One", [], [Lent.new(1)]) ==
+               {:error, {:not_lent, "The workspace is not reachable."}}
+
+      assert_receive {:lent, owner, _}
+      ends(owner)
+      assert %{status: :idle, entries: []} = Conversation.snapshot(server)
+
+      # One that waited goes on waiting.
+      worker = ask(server)
+      :ok = Conversation.ask(server, "Two", [], [Lent.new(1)])
+      send(server, {:agent_turn, worker, :ok})
+
+      assert %{status: :idle, waiting: [%{text: "Two", held: true}]} =
+               Conversation.snapshot(server)
+
+      assert %{kind: :error, text: "A waiting message was not sent: " <> _} = last(server)
+    end
+
+    test "have names of one form, and no two the same" do
+      names = for _ <- 1..200, do: Lent.new(1).name
+      assert Enum.all?(names, &(&1 =~ ~r/\Aasked_[a-z0-9]{12}\z/))
+      assert Enum.uniq(names) == names
+      refute inspect(Lent.new("s3cret")) =~ "s3cret"
+    end
   end
 
   describe "the project's guide" do

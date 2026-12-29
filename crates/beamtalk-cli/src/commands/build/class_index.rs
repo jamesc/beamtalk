@@ -9,7 +9,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use miette::Result;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use tracing::{debug, warn};
+use tracing::{trace, warn};
 
 use super::environment::{BuildEnvironment, DependencyContext, package_identity};
 use super::package_inputs::DependencyInputs;
@@ -183,7 +183,7 @@ pub(crate) fn build_class_index(
         alias_infos: dep_alias_infos,
     } = DependencyInputs::from_resolved(&dep_ctx.resolved_deps);
     for (class_name, module_name) in dep_class_modules {
-        debug!(
+        trace!(
             class = %class_name,
             module = %module_name,
             "Adding dependency class to index"

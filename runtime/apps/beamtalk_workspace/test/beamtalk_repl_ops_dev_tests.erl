@@ -232,6 +232,15 @@ diagnostics_missing_code_returns_empty_term_test() ->
         beamtalk_repl_ops_dev:handle_term(<<"diagnostics">>, #{}, Msg, self())
     ).
 
+diagnostics_non_binary_code_returns_empty_term_test() ->
+    Msg = beamtalk_test_repl:make_msg(<<"diagnostics">>, <<"dg-5">>, undefined),
+    ?assertEqual(
+        {diagnostics, []},
+        beamtalk_repl_ops_dev:handle_term(
+            <<"diagnostics">>, #{<<"code">> => 5}, Msg, self()
+        )
+    ).
+
 diagnostics_non_binary_mode_returns_empty_term_test() ->
     %% A non-binary `mode` (a raw TCP/MCP client could send a JSON
     %% number) degrades to [] at the Erlang boundary via the diagnostics_for/3

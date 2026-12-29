@@ -29,7 +29,8 @@ use beamtalk_cli::repl_startup::{BeamPaths, ErlSpawnDir, beam_pa_args, pa_args};
 ///   (`AWS_*`, `DATABASE_URL`, `SSH_AUTH_SOCK`, etc.) to the BEAM node. With
 ///   `caller_env` (`beamtalk run .`, BT-5389) the node is the user's own
 ///   service and gets the caller's environment instead, less the variables
-///   that change how it boots ([`is_node_boot_var`]).
+///   that change how it boots ([`is_node_boot_var`]). `pass_env` names single
+///   variables the person asked to pass on (`--env`, BT-7373).
 /// - **Cookie from a private home** (BT-5126, BT-5185): `-setcookie`,
 ///   `ERL_AFLAGS` and `-args_file` all expand into the emulator's argv, so the
 ///   node boots with its cookie read from `cookie_home` (a private directory
@@ -52,6 +53,7 @@ pub(super) fn build_detached_node_command(
     eval_cmd: &str,
     project_root: &Path,
     caller_env: bool,
+    pass_env: &[String],
 ) -> Command {
     let (node_flag, node_arg) = if let Some((_local, host)) = node_name.split_once('@') {
         if host.contains('.') {
@@ -77,6 +79,11 @@ pub(super) fn build_detached_node_command(
         paths.root().ok(),
         caller_env.then_some(&is_node_boot_var as &dyn Fn(&std::ffi::OsStr) -> bool),
     );
+    for name in pass_env {
+        if let Some(value) = env.var_os(name) {
+            cmd.env(name, value);
+        }
+    }
 
     // Add initial args, then BEAM code paths via the canonical beam_pa_args helper
     // (same ordering as the foreground REPL startup).
@@ -176,10 +183,10 @@ mod tests {
 
     /// Helper: build a test command and return its env vars and args.
     fn build_test_command(env: &Env) -> Command {
-        build_test_command_with(env, false)
+        build_test_command_with(env, false, &[])
     }
 
-    fn build_test_command_with(env: &Env, caller_env: bool) -> Command {
+    fn build_test_command_with(env: &Env, caller_env: bool, pass_env: &[String]) -> Command {
         let tmp = std::env::temp_dir();
         let paths = test_beam_paths(&tmp.join("test_beam"));
         build_detached_node_command(
@@ -192,6 +199,7 @@ mod tests {
             "ok.",
             &tmp,
             caller_env,
+            pass_env,
         )
     }
 
@@ -215,6 +223,7 @@ mod tests {
             "ok.",
             project.path(),
             false,
+            &[],
         );
         let cwd = cmd.get_current_dir().expect("the spawn sets a cwd");
         assert!(
@@ -258,8 +267,8 @@ mod tests {
             .with("ERL_AFLAGS", "-setcookie leaked")
             .with("ERL_ROOTDIR", "/elsewhere/erlang")
             .with("BEAMTALK_ORIG_HOME", "set:/elsewhere");
-        let service = build_test_command_with(&env, true);
-        let workspace = build_test_command_with(&env, false);
+        let service = build_test_command_with(&env, true, &[]);
+        let workspace = build_test_command_with(&env, false, &[]);
 
         assert_eq!(env_of(&service, "PORT").as_deref(), Some("4517"));
         assert_eq!(env_of(&workspace, "PORT"), None, "the allowlist holds");
@@ -280,6 +289,17 @@ mod tests {
             env_of(&workspace, "ERL_EPMD_ADDRESS"),
             "the epmd pin is unchanged"
         );
+    }
+
+    /// BT-7373: `--env NAME` gives the workspace that one variable.
+    #[test]
+    fn only_the_variables_asked_for_reach_the_workspace() {
+        let env = process_env()
+            .with("SHOP_DB", "shop.db")
+            .with("SHOP_TOKEN", "secret");
+        let cmd = build_test_command_with(&env, false, &["SHOP_DB".to_string()]);
+        assert_eq!(env_of(&cmd, "SHOP_DB").as_deref(), Some("shop.db"));
+        assert_eq!(env_of(&cmd, "SHOP_TOKEN"), None);
     }
 
     #[test]
@@ -412,6 +432,7 @@ mod tests {
             "ok.",
             &tmp,
             false,
+            &[],
         )
     }
 
@@ -481,6 +502,7 @@ mod tests {
             "ok.",
             &tmp,
             false,
+            &[],
         );
         let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy()).collect();
 

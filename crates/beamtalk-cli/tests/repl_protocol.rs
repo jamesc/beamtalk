@@ -374,7 +374,7 @@ fn beam_eval_cmd(cover: bool, cover_dirs: &[&Path], signal: &str, export: &str) 
         )
     } else {
         // Port 0 = OS-assigned ephemeral port; build_eval_cmd already prints BEAMTALK_PORT.
-        repl_startup::build_eval_cmd(0, None, "info", None, None, &[])
+        repl_startup::build_eval_cmd(0, None, "info", None, repl_startup::ApplicationBoot::NONE)
     }
 }
 
@@ -584,7 +584,13 @@ impl ProcessManager {
             assert!(status.success(), "Failed to build runtime");
         }
 
-        let eval_cmd = repl_startup::build_eval_cmd(0, None, "info", None, Some(root_package), &[]);
+        let eval_cmd = repl_startup::build_eval_cmd(
+            0,
+            None,
+            "info",
+            Some(root_package),
+            repl_startup::ApplicationBoot::NONE,
+        );
         let mut pa_args = repl_startup::beam_pa_args(&paths);
         pa_args.push("-pa".into());
         pa_args.push(project_dir.join("_build/dev/ebin").into_os_string());

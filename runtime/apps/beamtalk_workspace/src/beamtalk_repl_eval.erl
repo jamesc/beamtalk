@@ -790,7 +790,7 @@ do_show_codegen(Expression, State) ->
     Bindings = maps:merge(WorkspaceUserBindings, SessionBindings),
     SourceBin = list_to_binary(Expression),
     ModNameBin = iolist_to_binary(["beamtalk_repl_codegen_", integer_to_list(Counter)]),
-    KnownVars = beamtalk_repl_compiler:known_vars(Bindings),
+    KnownVars = beamtalk_repl_compiler:known_vars(SourceBin, Bindings),
     case beamtalk_repl_compiler:compile_for_codegen(SourceBin, ModNameBin, KnownVars) of
         {ok, CoreErlang, Warnings} ->
             {ok, CoreErlang, Warnings, NewState};
