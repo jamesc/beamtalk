@@ -143,7 +143,7 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
         stub_diagnostics,
         native_type_registry,
         ..
-    } = pass2_inputs(&build_env, &dep_ctx, options);
+    } = pass2_inputs(&build_env, &dep_ctx, options)?;
     let options = &pass2_options;
 
     let file_module_pairs = compute_file_module_pairs(&build_env)?;

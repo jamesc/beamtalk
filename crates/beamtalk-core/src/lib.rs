@@ -35,6 +35,9 @@ pub mod ast_walker;
 // `pub`: the one place the `_build/` layout is spelled; reached by the CLI,
 // compiler port, LSP, MCP and `beamtalk-project` (BT-4884).
 pub mod build_layout;
+// `pub`: both readers of the build worker's output check its version here, the
+// one of the specs in this crate and the one of the compile in the CLI (BT-7337).
+pub mod build_worker_protocol;
 pub mod compilation;
 pub mod construct_descriptors;
 pub mod doc_extract;

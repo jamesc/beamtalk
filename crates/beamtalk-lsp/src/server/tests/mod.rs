@@ -61,6 +61,7 @@ pub(crate) fn extracted_type_specs(
         } else {
             vec!["Erlang/OTP: test".to_string()]
         },
+        runtime_mismatch: None,
     }
 }
 

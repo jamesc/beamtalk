@@ -28,6 +28,80 @@ temp_file_matches_shared_conformance_fixture_test() ->
     ).
 
 %%% ---------------------------------------------------------------
+%%% The version of the protocol (BT-7337)
+%%% ---------------------------------------------------------------
+
+protocol_matches_shared_conformance_fixture_test() ->
+    #{
+        <<"first_line">> := FirstLine,
+        <<"compile">> := #{
+            <<"output_dir">> := OutDir, <<"files">> := CoreFiles, <<"request">> := Compile
+        },
+        <<"read_specs">> := #{<<"files">> := BeamFiles, <<"request">> := ReadSpecs},
+        <<"module">> := #{<<"name">> := Name, <<"pid">> := Pid, <<"line">> := ModuleLine}
+    } = beamtalk_test_corpus:load_json_fixture([
+        "tests", "conformance", "build_worker_protocol_conformance.json"
+    ]),
+    Strings = fun(Files) -> [binary_to_list(File) || File <- Files] end,
+    ?assertEqual(
+        <<FirstLine/binary, "\n">>, list_to_binary(beamtalk_build_worker:version_line())
+    ),
+    ?assertEqual(
+        {compile, binary_to_list(OutDir), Strings(CoreFiles)},
+        beamtalk_build_worker:parse_request(Compile)
+    ),
+    ?assertEqual(
+        {read_specs, Strings(BeamFiles)}, beamtalk_build_worker:parse_request(ReadSpecs)
+    ),
+    ?assertEqual(
+        <<ModuleLine/binary, "\n">>,
+        list_to_binary(
+            beamtalk_build_worker:module_line(binary_to_atom(Name), integer_to_list(Pid))
+        )
+    ).
+
+%% The program finds the other version in the answer. Nothing is compiled for it.
+a_request_of_another_build_compiles_nothing_test_() ->
+    {setup, fun setup_temp_dir/0, fun cleanup_temp_dir/1, fun(TmpDir) ->
+        CoreFile = filename:join(TmpDir, "test_build_worker_mod.core"),
+        OutDir = filename:join(TmpDir, "ebin"),
+        Compile = io_lib:format("{~tp,[~tp]}", [OutDir, CoreFile]),
+        ReadSpecs = "{read_specs,[]}",
+        Version = beamtalk_build_worker:version_line(),
+        [
+            {lists:flatten(Request), fun() ->
+                ok = file:write_file(CoreFile, valid_core_erlang_source()),
+                Line = unicode:characters_to_binary([Request, ".\n"]),
+                ?assertEqual(Answer, beamtalk_build_worker:handle_request(Line)),
+                ?assertNot(filelib:is_file(OutDir))
+            end}
+         || {Request, Answer} <- [
+                {["{build_worker,2,", Compile, "}"], Version},
+                {["{build_worker,2,", ReadSpecs, "}"], Version},
+                {"{build_worker,2,{a,later,request}}", Version},
+                %% From before the version: the result line that such a program waits for.
+                {Compile, "beamtalk-compile-result-error\n"},
+                {ReadSpecs, "beamtalk-specs-result-error\n"}
+            ]
+        ]
+    end}.
+
+%% A program from before the version shows what the worker wrote to stderr. `run_main/1' leaves
+%% stdin open, so a second request ends the node: a file name that is no string crashes it.
+an_older_program_is_told_what_to_do_test_() ->
+    {setup, fun setup_temp_dir/0, fun cleanup_temp_dir/1, fun(TmpDir) ->
+        fun() ->
+            {_Status, Output} = run_main(
+                io_lib:format("{read_specs,[]}.~n{build_worker,1,{~tp,[{no_path}]}}.~n", [TmpDir])
+            ),
+            lists:foreach(
+                fun(Part) -> ?assertNotEqual(nomatch, string:find(Output, Part)) end,
+                ["older than its runtime", "beamtalk_build_worker.beam", "just build"]
+            )
+        end
+    end}.
+
+%%% ---------------------------------------------------------------
 %%% compile_core_erlang/1 — pure function, no port or binary needed
 %%% ---------------------------------------------------------------
 
@@ -407,7 +481,9 @@ handle_read_specs_crash_caught_test() ->
 main_ends_the_node_when_a_worker_crashes_test_() ->
     {setup, fun setup_temp_dir/0, fun cleanup_temp_dir/1, fun(TmpDir) ->
         fun() ->
-            {Status, Output} = run_main(io_lib:format("{~tp,[{no_path}]}.~n", [TmpDir])),
+            {Status, Output} = run_main(
+                io_lib:format("{build_worker,1,{~tp,[{no_path}]}}.~n", [TmpDir])
+            ),
             ?assertEqual(1, Status),
             ?assertNotEqual(nomatch, string:find(Output, "the build worker crashed"))
         end

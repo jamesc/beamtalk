@@ -27,10 +27,10 @@
 //! a project root; `beamtalk-cli` additionally wraps this via `BuildLayout`.
 
 use crate::build_layout::BuildLayout;
+use crate::build_worker_protocol::{self, RuntimeMismatch};
 use crate::semantic_analysis::type_checker::{
     NativeTypeRegistry, is_specs_line, is_specs_result_error, is_specs_result_ok, parse_specs_line,
 };
-use beamtalk_cerl_doc::escape::escape_erlang_string;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result, miette};
 use serde::{Deserialize, Serialize};
@@ -596,8 +596,9 @@ pub fn shared_otp_cache_dir(otp_version: &str) -> Option<Utf8PathBuf> {
 ///
 /// # Protocol
 ///
-/// Sends `{read_specs, [BeamFile1, BeamFile2, ...]}.` to the build worker.
-/// Reads `beamtalk-specs-module:<module>:<erlang_term>` lines and a final
+/// Sends `{read_specs, [BeamFile1, BeamFile2, ...]}` with the protocol's version
+/// ([`build_worker_protocol`]) to the build worker. Reads the worker's version,
+/// `beamtalk-specs-module:<module>:<erlang_term>` lines and a final
 /// `beamtalk-specs-result-ok` or `beamtalk-specs-result-error`.
 ///
 /// # Arguments
@@ -964,16 +965,15 @@ fn extract_specs_from_child(
         .take()
         .ok_or_else(|| miette::miette!("Failed to capture spec extraction stderr"))?;
 
-    // Format and send the {read_specs, [BeamFile1, ...]}. input
-    let file_list: Vec<String> = beam_files
+    let files: Vec<String> = beam_files
         .iter()
         .map(|p| {
             let abs = crate::paths::canonicalize(p.as_std_path())
                 .unwrap_or_else(|_| p.as_std_path().to_path_buf());
-            format!("\"{}\"", escape_erlang_string(&abs.to_string_lossy()))
+            abs.to_string_lossy().into_owned()
         })
         .collect();
-    let input = format!("{{read_specs,[{}]}}.\n", file_list.join(","));
+    let input = build_worker_protocol::read_specs_request(&files);
 
     stdin
         .write_all(input.as_bytes())
@@ -1119,7 +1119,8 @@ fn read_specs_protocol(
         lines
     });
 
-    let reader = BufReader::new(stdout);
+    let mut reader = BufReader::new(stdout);
+    build_worker_protocol::check_version(&mut reader)?;
     let mut results = Vec::new();
     let mut complete = false;
     let mut stdin = Some(stdin);
@@ -1803,6 +1804,31 @@ pub struct ExtractedTypeSpecs {
     /// than it should: it must say so, or stop (see
     /// [`missing_types_message`]).
     pub failures: Vec<String>,
+    /// Set if the cause is a runtime from another build than this program. It is
+    /// in `failures` too; a build stops on it, since nothing can be compiled.
+    pub runtime_mismatch: Option<RuntimeMismatch>,
+}
+
+impl ExtractedTypeSpecs {
+    /// The types of the modules `what` from `beam_files`, or none, with the
+    /// reason in `failures`. Starts no worker once the runtime is known to be of
+    /// another build.
+    pub fn read_group(
+        &mut self,
+        what: &str,
+        beam_files: &[Utf8PathBuf],
+        cache_dir: &Utf8Path,
+        shared_cache_dir: Option<&Utf8Path>,
+    ) -> NativeTypeRegistry {
+        if self.runtime_mismatch.is_some() {
+            return NativeTypeRegistry::new();
+        }
+        extract_beam_specs_tiered(beam_files, cache_dir, shared_cache_dir).unwrap_or_else(|e| {
+            self.failures.push(format!("{what}: {e}"));
+            self.runtime_mismatch = e.downcast_ref::<RuntimeMismatch>().cloned();
+            NativeTypeRegistry::new()
+        })
+    }
 }
 
 /// What to tell a user when `failures` ([`ExtractedTypeSpecs::failures`]) is
@@ -1840,15 +1866,17 @@ pub fn extract_type_specs(
     cache_dir: &Utf8Path,
     dependency_ebin_dirs: &[Utf8PathBuf],
 ) -> ExtractedTypeSpecs {
-    let mut failures = Vec::new();
+    let mut specs = ExtractedTypeSpecs::default();
 
     // Discover OTP .beam files and the OTP version (for the shared cache key).
     let otp = discover_otp_beam_files().unwrap_or_else(|e| {
-        failures.push(format!("Erlang/OTP: {e}"));
+        specs.failures.push(format!("Erlang/OTP: {e}"));
         OtpDiscovery::default()
     });
-    if failures.is_empty() && otp.beam_files.is_empty() {
-        failures.push("Erlang/OTP: `erl` names no directory with .beam files".to_string());
+    if specs.failures.is_empty() && otp.beam_files.is_empty() {
+        specs
+            .failures
+            .push("Erlang/OTP: `erl` names no directory with .beam files".to_string());
     }
 
     // De-duplicate OTP beams by module name (file stem); first occurrence wins.
@@ -1881,26 +1909,17 @@ pub fn extract_type_specs(
         debug!(dir = %shared, "Using shared OTP type-spec cache");
     }
 
-    let mut or_failure = |what: &str, extracted: Result<NativeTypeRegistry>| {
-        extracted.unwrap_or_else(|e| {
-            failures.push(format!("{what}: {e}"));
-            NativeTypeRegistry::new()
-        })
-    };
-    let mut otp_registry = or_failure(
-        "Erlang/OTP",
-        extract_beam_specs_tiered(&otp_beams, cache_dir, shared_dir.as_deref()),
-    );
+    let mut otp_registry =
+        specs.read_group("Erlang/OTP", &otp_beams, cache_dir, shared_dir.as_deref());
     otp_registry.trust_all_modules();
-    let mut native_registry = or_failure(
+    let mut native_registry = specs.read_group(
         "the package's own Erlang modules",
-        extract_beam_specs(&native_beams, cache_dir),
+        &native_beams,
+        cache_dir,
+        None,
     );
     native_registry.trust_all_modules();
-    let dep_registry = or_failure(
-        "the dependencies",
-        extract_beam_specs(&dep_beams, cache_dir),
-    );
+    let dep_registry = specs.read_group("the dependencies", &dep_beams, cache_dir, None);
 
     // Merge in order OTP, own native, dependencies; earlier wins on collision.
     let mut registry = otp_registry;
@@ -1911,10 +1930,8 @@ pub fn extract_type_specs(
         "Extracted Erlang FFI type specs"
     );
 
-    ExtractedTypeSpecs {
-        registry: (registry.module_count() > 0).then_some(registry),
-        failures,
-    }
+    specs.registry = (registry.module_count() > 0).then_some(registry);
+    specs
 }
 
 /// `base` (typically [`extract_type_specs`] over OTP alone) extended with
@@ -1937,18 +1954,11 @@ pub fn extend_with_ebin_type_specs(
     cache_dir: &Utf8Path,
 ) -> ExtractedTypeSpecs {
     let mut registry = base.cloned().unwrap_or_default();
-    let mut failures = Vec::new();
+    let mut specs = ExtractedTypeSpecs::default();
     let beams = discover_dependency_beam_files(ebin_dirs);
-    if !beams.is_empty() {
-        match extract_beam_specs(&beams, cache_dir) {
-            Ok(extracted) => registry.merge(extracted),
-            Err(e) => failures.push(format!("the dependencies: {e}")),
-        }
-    }
-    ExtractedTypeSpecs {
-        registry: (registry.module_count() > 0).then_some(registry),
-        failures,
-    }
+    registry.merge(specs.read_group("the dependencies", &beams, cache_dir, None));
+    specs.registry = (registry.module_count() > 0).then_some(registry);
+    specs
 }
 
 #[cfg(test)]
@@ -2241,6 +2251,37 @@ mod tests {
         assert!(cache_dir.exists());
     }
 
+    /// The specs of two modules from a shell script in place of the build worker,
+    /// which runs `answer` once it has the request.
+    #[cfg(unix)]
+    fn specs_from_stand_in(answer: &str) -> Result<Vec<(String, String)>> {
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", &format!("read _; {answer}")])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("sh");
+        let read = extract_specs_from_child(&mut child, &["a.beam".into(), "b.beam".into()]);
+        child.wait().expect("wait");
+        read
+    }
+
+    /// BT-7337: an older worker answers a request that it doesn't know with the
+    /// error line of a compile, which this reader used to skip. Both then waited
+    /// for the other for ever: the stand-ins end when their stdin closes.
+    #[cfg(unix)]
+    #[test]
+    fn a_worker_of_another_build_is_a_runtime_mismatch() {
+        for answer in [
+            "echo beamtalk-compile-result-error; cat",
+            "echo beamtalk-worker-protocol:2; cat",
+        ] {
+            let error = specs_from_stand_in(answer).expect_err(answer);
+            assert!(error.is::<RuntimeMismatch>(), "{answer}: {error}");
+        }
+    }
+
     /// A reader that stops after the first module: its lines are not the whole
     /// answer. As `Ok` they made the caller cache every module after them as
     /// one without specs.
@@ -2248,19 +2289,9 @@ mod tests {
     #[test]
     fn a_reader_that_stops_early_is_an_error() {
         let stops = |end: &str| {
-            let mut child = std::process::Command::new("sh")
-                .args([
-                    "-c",
-                    &format!("read _; echo 'beamtalk-specs-module:a:[]'; {end}"),
-                ])
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .expect("sh");
-            let read = extract_specs_from_child(&mut child, &["a.beam".into(), "b.beam".into()]);
-            child.wait().expect("wait");
-            read
+            specs_from_stand_in(&format!(
+                "echo beamtalk-worker-protocol:1; echo 'beamtalk-specs-module:a:[]'; {end}"
+            ))
         };
 
         let error = stops("echo 'out of memory' >&2; exit 1").expect_err("no result line");

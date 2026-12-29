@@ -1018,7 +1018,7 @@ pub fn run_tests(
         build_packages(env, &mut pipeline)?;
         // Without a package nothing was built, so nothing moved.
         if !pipeline.discovered_packages.is_empty() {
-            refresh_native_analysis_inputs(&mut pipeline);
+            refresh_native_analysis_inputs(&mut pipeline)?;
         }
     }
 
@@ -1116,32 +1116,33 @@ fn discover_packages_with_manifests(
 /// `stdlib/` ancestry.
 pub(super) fn stdlib_target_native_registry(
     test_files: &[Utf8PathBuf],
-) -> Option<std::sync::Arc<NativeTypeRegistry>> {
+) -> Result<Option<std::sync::Arc<NativeTypeRegistry>>> {
     if !test_files
         .iter()
         .any(|f| beamtalk_project::package::is_under_stdlib_dir(f.as_std_path()))
     {
-        return None;
+        return Ok(None);
     }
     let specs = beamtalk_package::native_type_specs::extract_stdlib_type_specs();
-    super::build::warn_missing_types(&specs.failures);
-    specs.registry.map(std::sync::Arc::new)
+    super::build::warn_missing_types(&specs)?;
+    Ok(specs.registry.map(std::sync::Arc::new))
 }
 
 /// Recompute the analysis inputs that read compiled native/hex-dep output
 /// (known Erlang modules, FFI type registry) after `build_packages` has
 /// produced it (BT-4809), reusing the dependencies resolved at the start.
-fn refresh_native_analysis_inputs(pipeline: &mut TestPipeline) {
+fn refresh_native_analysis_inputs(pipeline: &mut TestPipeline) -> Result<()> {
     for package in &mut pipeline.package_inputs {
-        package.refresh_native(NativeScope::Test);
+        package.refresh_native(NativeScope::Test)?;
     }
     pipeline.known_erlang_modules =
         MergedPackageInputs::known_erlang_modules(&pipeline.package_inputs);
     pipeline.native_type_registry = if pipeline.discovered_packages.is_empty() {
-        stdlib_target_native_registry(&pipeline.test_files)
+        stdlib_target_native_registry(&pipeline.test_files)?
     } else {
         MergedPackageInputs::native_type_registry(&pipeline.package_inputs)
     };
+    Ok(())
 }
 
 /// The compiler options a package of this run is built — and its dependencies
@@ -1191,7 +1192,7 @@ fn initialize_pipeline(
         .map(|(pkg_root, pkg)| {
             PackageCompileInputs::for_package(env, pkg_root, pkg, build_options, NativeScope::Test)
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let MergedPackageInputs {
         per_package_index: pkg_class_indexes,
         class_module_index,
@@ -1216,7 +1217,7 @@ fn initialize_pipeline(
     // sources); `run_tests` recomputes both via `refresh_native_analysis_inputs`
     // once `build_packages` has compiled the native/hex deps (BT-4809).
     let native_type_registry = if discovered_packages.is_empty() {
-        stdlib_target_native_registry(&test_files)
+        stdlib_target_native_registry(&test_files)?
     } else {
         MergedPackageInputs::native_type_registry(&package_inputs)
     };

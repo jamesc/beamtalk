@@ -10,6 +10,7 @@
 
 use beamtalk_process::{errln, outln};
 use camino::Utf8Path;
+use miette::Result;
 
 use crate::commands::OutputFormat;
 use beamtalk_core::build_layout::BuildLayout;
@@ -72,32 +73,39 @@ use beamtalk_package::ffi_type_registry::{ResolvedTypeRegistry, StubReport};
 /// lint` passes its own `--format`, so a stub diagnostic streams as a JSON
 /// line under `lint --format=json` the same way every other lint diagnostic
 /// does. `None` renders nothing: a dependency compiled for a downstream
-/// package keeps its diagnostics to itself (BT-4225).
+/// package keeps its diagnostics to itself (BT-4225). Missing types are
+/// reported for it too ([`warn_missing_types`], also for the error).
 pub(crate) fn resolve_package_type_registry(
     package_root: &Utf8Path,
     extracted: ExtractedTypeSpecs,
     resolved_deps: &[crate::commands::deps::path::ResolvedDependency],
     echo: Option<OutputFormat>,
-) -> ResolvedTypeRegistry {
+) -> Result<ResolvedTypeRegistry> {
+    warn_missing_types(&extracted)?;
     let resolved = beamtalk_package::ffi_type_registry::resolve_package_type_registry(
         package_root,
         extracted,
         &dependency_stub_dirs(resolved_deps),
     );
     render_stub_reports(&resolved.reports, echo);
-    if echo.is_some() {
-        warn_missing_types(&resolved.failures);
-    }
-    resolved
+    Ok(resolved)
 }
 
-/// Warns, once per run and text, that the types behind `failures`
-/// ([`ExtractedTypeSpecs::failures`]) are missing. For a command that has more
-/// to do than checking; `lint` stops instead.
-pub(crate) fn warn_missing_types(failures: &[String]) {
+/// Warns, once per run and text, about the types that `specs` lacks
+/// ([`ExtractedTypeSpecs::failures`]). For a command that has more to do than
+/// checking; `lint` stops instead.
+///
+/// # Errors
+///
+/// The runtime is of another build than this program (BT-7337): what comes
+/// after the types needs the same build worker, so the command stops here.
+pub(crate) fn warn_missing_types(specs: &ExtractedTypeSpecs) -> Result<()> {
     static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    let Some(message) = missing_types_message(failures) else {
-        return;
+    if let Some(mismatch) = &specs.runtime_mismatch {
+        return Err(mismatch.clone().into());
+    }
+    let Some(message) = missing_types_message(&specs.failures) else {
+        return Ok(());
     };
     let mut said = SAID
         .lock()
@@ -106,6 +114,7 @@ pub(crate) fn warn_missing_types(failures: &[String]) {
         errln!("warning: {message}");
         said.push(message);
     }
+    Ok(())
 }
 
 /// Each of `resolved_deps`' own package-bundled stub directories (ADR 0075
