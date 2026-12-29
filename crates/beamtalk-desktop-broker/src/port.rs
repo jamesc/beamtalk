@@ -44,6 +44,7 @@ use std::process::Child;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::cancel::Cancel;
 use crate::error::{BrokerError, Result};
 
 /// Env var naming the file the front writes its bound port to — the front
@@ -133,7 +134,7 @@ pub fn remove_port_file(path: &Path) {
 ///
 /// Polls until the file appears (returning the port, and deleting the file),
 /// the child exits (it crashed or was refused during boot — the details are
-/// in its `attach.log`), or `timeout` passes. Liveness is checked before the
+/// in its `attach.log`), `timeout` passes, or `cancel` says to give up. Liveness is checked before the
 /// file on every iteration, so a front that wrote its port and then died is
 /// reported as dead rather than handed back as ready. Removes the port file
 /// on every exit path.
@@ -142,21 +143,31 @@ pub fn remove_port_file(path: &Path) {
 ///
 /// Returns [`BrokerError::FrontExitedBeforeReportingPort`] if the child
 /// exits first, [`BrokerError::PortReportTimedOut`] if `timeout` elapses,
+/// [`BrokerError::Cancelled`] after a cancel,
 /// [`BrokerError::InvalidPortFile`] for a malformed file, or an I/O error
 /// from `try_wait`/reading the file.
 pub fn wait_for_reported_port(
     child: &mut Child,
     port_file: &Path,
     timeout: Duration,
+    cancel: &Cancel,
 ) -> Result<u16> {
-    let result = poll_for_port(child, port_file, timeout);
+    let result = poll_for_port(child, port_file, timeout, cancel);
     remove_port_file(port_file);
     result
 }
 
-fn poll_for_port(child: &mut Child, port_file: &Path, timeout: Duration) -> Result<u16> {
+fn poll_for_port(
+    child: &mut Child,
+    port_file: &Path,
+    timeout: Duration,
+    cancel: &Cancel,
+) -> Result<u16> {
     let deadline = Instant::now() + timeout;
     loop {
+        if cancel.is_cancelled() {
+            return Err(BrokerError::Cancelled);
+        }
         if let Some(status) = child.try_wait()? {
             return Err(BrokerError::FrontExitedBeforeReportingPort {
                 exit_status: status.to_string(),
@@ -287,7 +298,12 @@ mod tests {
         let port_file = tmp.path().join("front.port");
         let mut child = spawn_reporting_child(&port_file, 43_210);
 
-        let port = wait_for_reported_port(&mut child, &port_file, Duration::from_secs(10));
+        let port = wait_for_reported_port(
+            &mut child,
+            &port_file,
+            Duration::from_secs(10),
+            &Cancel::default(),
+        );
         let _ = child.kill();
         let _ = child.wait();
 
@@ -310,7 +326,12 @@ mod tests {
             .unwrap();
 
         let started = Instant::now();
-        let result = wait_for_reported_port(&mut child, &port_file, Duration::from_secs(10));
+        let result = wait_for_reported_port(
+            &mut child,
+            &port_file,
+            Duration::from_secs(10),
+            &Cancel::default(),
+        );
 
         assert!(
             matches!(
@@ -341,7 +362,12 @@ mod tests {
             .unwrap();
         let _ = child.wait();
 
-        let result = wait_for_reported_port(&mut child, &port_file, Duration::from_secs(10));
+        let result = wait_for_reported_port(
+            &mut child,
+            &port_file,
+            Duration::from_secs(10),
+            &Cancel::default(),
+        );
         assert!(
             matches!(
                 result,
@@ -366,7 +392,12 @@ mod tests {
             .spawn()
             .unwrap();
 
-        let result = wait_for_reported_port(&mut child, &port_file, Duration::from_millis(150));
+        let result = wait_for_reported_port(
+            &mut child,
+            &port_file,
+            Duration::from_millis(150),
+            &Cancel::default(),
+        );
         let _ = child.kill();
         let _ = child.wait();
 

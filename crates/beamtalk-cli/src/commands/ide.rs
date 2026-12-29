@@ -22,6 +22,7 @@ use std::time::Duration;
 use beamtalk_cli::env::{BeamtalkPaths, Env};
 use beamtalk_core::ffi_type_specs::RuntimeLayout;
 use beamtalk_desktop_broker::browser::open_browser;
+use beamtalk_desktop_broker::cancel::Cancel;
 use beamtalk_desktop_broker::cli_ops::CLI_PATH_OVERRIDE_ENV;
 use beamtalk_desktop_broker::error::BrokerError;
 use beamtalk_desktop_broker::ide_release::same_build;
@@ -151,17 +152,23 @@ pub fn run(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<()> {
     // From here on an interrupt must stop the IDE first.
     let interrupted = interrupt_flag();
     let port = args.port.unwrap_or(DEFAULT_PORT);
-    let mut front = start_ide(
+    let front = start_ide(
         paths,
         &running_dir,
         &target.workspace_id,
         &ide,
         port,
         installation(env),
+        &interrupted,
     )?;
-    let ready = front.wait_until_ready(paths, &interrupted)?;
+    let ready = match front {
+        Some(mut front) => front
+            .wait_until_ready(paths, &interrupted)?
+            .then_some(front),
+        None => None,
+    };
     drop(starting);
-    if ready {
+    if let Some(mut front) = ready {
         if port != 0 && front.port != port {
             outln!(
                 "Port {port} is taken, so the IDE is on port {}.",
@@ -176,7 +183,6 @@ pub fn run(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<()> {
         }
         front.watch(paths, &interrupted)?;
     }
-    drop(front);
     outln!(
         "\nThe IDE has stopped. The workspace goes on; `beamtalk workspace stop {}` stops it.",
         target.workspace_id
@@ -434,7 +440,8 @@ fn failure(paths: &BeamtalkPaths, workspace_id: &str, what: &str) -> miette::Rep
     }
 }
 
-/// Start `ide` on `wanted_port`, or on a free one if that is taken.
+/// Start `ide` on `wanted_port`, or on a free one if that is taken. `None` if
+/// `interrupted` before it says which one it has.
 fn start_ide(
     paths: &BeamtalkPaths,
     running_dir: &Path,
@@ -442,9 +449,11 @@ fn start_ide(
     ide: &Ide,
     wanted_port: u16,
     installation: Option<PathBuf>,
-) -> Result<RunningIde> {
+    interrupted: &Arc<AtomicBool>,
+) -> Result<Option<RunningIde>> {
     let mut config = LaunchConfig::new(ide.launcher(), workspace_id.to_string());
     config.cli_path = installation;
+    config.cancel = Cancel::from(Arc::clone(interrupted));
     config.port = if is_free(wanted_port) { wanted_port } else { 0 };
     let launched = match launch_front(&config) {
         // Somebody took the port between the look and the start.
@@ -456,6 +465,9 @@ fn start_ide(
         }
         other => other,
     };
+    if matches!(launched, Err(BrokerError::Cancelled)) {
+        return Ok(None);
+    }
     let (front, port) = launched.map_err(|e| {
         let what = match e {
             BrokerError::FrontExitedBeforeReportingPort { exit_status } => {
@@ -491,7 +503,7 @@ fn start_ide(
         port,
     };
     reap::save_record(running_dir, &record).into_diagnostic()?;
-    Ok(running)
+    Ok(Some(running))
 }
 
 /// Whether the IDE can have `port` for its page. Not only whether it can be
@@ -537,6 +549,23 @@ mod tests {
         let wide = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
         assert!(!is_free(wide.local_addr().unwrap().port()));
         assert!(is_free(0));
+    }
+
+    #[test]
+    fn an_interrupt_reaches_the_ide_that_is_being_started() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let paths = BeamtalkPaths::for_root(tmp.path());
+        let ide = Ide {
+            root: tmp.path().join("no-ide-here"),
+            version: None,
+            source_tree: None,
+        };
+        let start = |interrupted| {
+            let interrupted = Arc::new(AtomicBool::new(interrupted));
+            start_ide(&paths, tmp.path(), "abc123", &ide, 0, None, &interrupted)
+        };
+        assert!(start(true).unwrap().is_none());
+        assert!(start(false).is_err());
     }
 
     #[test]
