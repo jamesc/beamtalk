@@ -2013,8 +2013,7 @@ defmodule BtAttach.WorkspaceRpcTest do
 
       err =
         {:beamtalk_error, :does_not_understand, :Counter, :foo,
-         {:beamtalk_string, "Counter has no #foo"},
-         {:beamtalk_string, "Check spelling"}, %{}}
+         {:beamtalk_string, "Counter has no #foo"}, {:beamtalk_string, "Check spelling"}, %{}}
 
       assert Workspace.render_error(err) ==
                "Counter has no #foo\nHint: Check spelling"

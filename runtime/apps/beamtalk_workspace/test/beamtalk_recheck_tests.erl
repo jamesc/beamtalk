@@ -661,7 +661,7 @@ signature_change_finding_and_receiver_filter_test_() ->
                 [Finding] = Findings,
                 ?assertEqual(<<"ReCheckDashboard">>, maps:get(owner, Finding)),
                 ?assertEqual(signature_change, maps:get(classification, Finding)),
-                %% The checker reports "String does not understand '+'"
+                %% The checker reports "String has no +."
                 %% as a Dnu-category diagnostic (an unresolved selector on
                 %% the new return type), not a Type mismatch — see
                 %% beamtalk_recheck's moduledoc.

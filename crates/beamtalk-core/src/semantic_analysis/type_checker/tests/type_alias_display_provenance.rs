@@ -7,8 +7,8 @@
 //! (`compute_hover` is the hover entry point, not part of this crate's
 //! `semantic_analysis::type_checker`). This file covers the diagnostic side:
 //! membership-violation wording naming the alias (with a "did you mean"
-//! suggestion, reusing `validation/`'s `edit_distance` "did you mean"
-//! machinery), and the core `TypeProvenance::Aliased` display mechanics that
+//! suggestion, from the near-name rule),
+//! and the core `TypeProvenance::Aliased` display mechanics that
 //! back both surfaces.
 //!
 //! This also covers the *structural correctness* of the three `EcoString`-

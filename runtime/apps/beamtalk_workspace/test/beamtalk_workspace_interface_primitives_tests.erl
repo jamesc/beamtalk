@@ -726,7 +726,7 @@ resolve_name_nil_local_is_a_hit_test() ->
 %%====================================================================
 
 %% A genuinely unknown class raises class_not_found (NOT undefined_variable),
-%% preserving the existing REPL "Class 'X' not found" error.
+%% preserving the existing REPL "No class is called X." error.
 resolve_class_reference_unknown_raises_class_not_found_test() ->
     cleanup_ets_for(self()),
     ?assertBtError(

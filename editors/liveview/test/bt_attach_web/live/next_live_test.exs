@@ -374,7 +374,7 @@ defmodule BtAttachWeb.NextLiveTest do
       Stub.put_eval_result(
         {:ok, %{errors: [], unchangedCount: 0}, "",
          [
-           %{message: "Unresolved class `Nowhere` in src/a.bt at line 10", hint: "Not defined."},
+           %{message: "No class is called Nowhere. In src/a.bt at line 10", hint: "Not defined."},
            %{message: "Integer has no foo. In src/a.bt at line 9", hint: nil}
          ]}
       )

@@ -532,7 +532,7 @@ do_eval_no_compiler_test() ->
 
 format_formatted_diagnostics_two_items_test() ->
     Result = beamtalk_repl_compiler:format_formatted_diagnostics([<<"A">>, <<"B">>]),
-    ?assertEqual(<<"A\n\nB">>, Result).
+    ?assertEqual(<<"A\nB">>, Result).
 
 %% ===================================================================
 %% compile_expression_via_port catch clauses
