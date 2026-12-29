@@ -145,6 +145,23 @@ starts only that; *Stop and start again* also stops the project. If the versions
 don't fit, *Open in the browser* takes the IDE of your installed Beamtalk, as
 `beamtalk ide` does. Exit codes and the like are in the log (*Show the log*).
 
+### A project whose application doesn't start
+
+The project opens anyway. The list says *without its application*, and a line at the
+top of its window says why, with *Try again* and the whole report. Code, tests, changes
+and the Workspace work as usual, so you can fix the cause and start the application
+from there. The line goes once it runs.
+
+A project that you start in the app gets your `PATH`, but no other setting of your
+shell (see below). If its application needs one, such as `SHOP_DB`, run this in the
+project's folder, while the project is open or before:
+
+```bash
+beamtalk workspace start --env SHOP_DB
+```
+
+It passes on the variables that you name, and starts the application.
+
 ### How long a project runs
 
 A project that you start in the app runs until you stop it, also after you close

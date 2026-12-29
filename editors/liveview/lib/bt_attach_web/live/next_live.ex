@@ -31,6 +31,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.About
   alias BtAttachWeb.Live.Next.Agent
   alias BtAttachWeb.Live.Next.Aliases
+  alias BtAttachWeb.Live.Next.Application
   alias BtAttachWeb.Live.Next.Changes
   alias BtAttachWeb.Live.Next.ClassList
   alias BtAttachWeb.Live.Next.Code
@@ -108,6 +109,7 @@ defmodule BtAttachWeb.NextLive do
       |> assign(Structure.init_assigns())
       |> assign(Tests.init_assigns())
       |> assign(Agent.init_assigns())
+      |> assign(Application.init_assigns())
 
     if connected?(socket),
       do:
@@ -137,6 +139,7 @@ defmodule BtAttachWeb.NextLive do
       |> Code.load_rows()
       |> Changes.load()
       |> Changes.load_findings()
+      |> Application.load()
     else
       {:error, message} -> assign(socket, attached: false, attach_error: message)
     end
@@ -325,6 +328,9 @@ defmodule BtAttachWeb.NextLive do
 
   @impl true
   def handle_event("reconnect", _params, socket), do: {:noreply, socket |> attach() |> read()}
+
+  def handle_event("start_application", _params, %{assigns: %{role: :owner}} = socket),
+    do: {:noreply, Application.start(socket)}
 
   def handle_event("toggle_list", _params, socket),
     do: {:noreply, update(socket, :list_open, &(not &1))}
@@ -799,6 +805,9 @@ defmodule BtAttachWeb.NextLive do
      )}
   end
 
+  def handle_async(:start_application, result, socket),
+    do: {:noreply, Application.started(socket, result)}
+
   def handle_async(:test_op, result, socket) do
     {:noreply, socket} = TestRunner.handle_async(:test_op, result, socket)
     {:noreply, Tests.finish(socket, result)}
@@ -874,6 +883,12 @@ defmodule BtAttachWeb.NextLive do
       Process.send_after(self(), :next_code, @code_refresh_ms)
       {:noreply, assign(socket, :code_stale, true)}
     end
+  end
+
+  # The project's application started, failed to, or is about to (BT-7373).
+  def handle_info({:beamtalk_announcement, _ref, :ApplicationChanged, _handler, _event}, socket) do
+    socket = Application.load(socket)
+    {:noreply, if(socket.assigns.view == :objects, do: Objects.refresh(socket), else: socket)}
   end
 
   # A change was checked against its callers: some may not fit any more, or fit again.

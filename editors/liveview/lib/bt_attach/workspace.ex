@@ -1329,9 +1329,11 @@ defmodule BtAttach.Workspace do
   # matches `{:value, _}`, `run_tests/2` matches `{:test_results, _}`). A new
   # caller must match its op's own result tag, not assume browse-style normalising.
   # A whole test run is bounded by the suite, not a lookup (BT-5129), and a load by the
-  # project (BT-7358); a run id stops either. The other simple ops stay on the long tier.
-  defp simple_op_timeout(op) when op in ["test", "test-all", "load-tests", "load-project"],
-    do: @rpc_test_run_timeout
+  # project (BT-7358); a run id stops either. An application starts in its own time
+  # (BT-7373). The other simple ops stay on the long tier.
+  defp simple_op_timeout(op)
+       when op in ["test", "test-all", "load-tests", "load-project", "start-application"],
+       do: @rpc_test_run_timeout
 
   # BT-5199: a session close runs from a terminating LiveView; against a hung
   # workspace it must give up quickly.
@@ -2407,6 +2409,41 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
+  How the project's application is (BT-7373): its `state` (`"starting"`, `"running"`,
+  `"stopped"`, `"failed"` or `"not_started"`), its `name`, the `reason` in a line and the
+  whole `report` if it doesn't run, and the environment variables that the report says are
+  `missing`. `nil` for a project without one, or when the workspace does not say.
+  """
+  @spec application() :: map() | nil
+  def application do
+    case info() do
+      {:ok, %{application: application}} -> application
+      _other -> nil
+    end
+  end
+
+  @doc """
+  Start the project's application if it doesn't run, through the `start-application`
+  operation. Answers how it is then, as `application/0` does.
+  """
+  @spec start_application() :: {:ok, map() | nil} | {:error, term()}
+  def start_application do
+    case dispatch_simple("start-application", %{}) do
+      {:value, application} when is_map(application) ->
+        {:ok, normalize_application(application)}
+
+      {:error, reason} ->
+        {:error, reason}
+
+      {:badrpc, reason} ->
+        {:error, {:unreachable, reason}}
+
+      other ->
+        {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  @doc """
   The loaded packages, through the `packages` operation (BT-7367): binary-keyed maps with
   `name`, `version`, `class_count`, `dependencies`, and what each says about itself in
   `description`, `licenses`, `repository` and `documentation`. `fetched_from` is the page
@@ -2474,7 +2511,7 @@ defmodule BtAttach.Workspace do
 
   Returns `{:ok, %{version: map, node: binary, workspace_id: binary,
   settings: %{autoflush: boolean}, project: %{name: binary,
-  dependencies: [binary] | nil} | nil}}`
+  dependencies: [binary] | nil} | nil, application: map | nil}}` (`application/0`)
   or `{:error, reason}`. `version` has the
   `beamtalk_version:get/0` keys (`:runtime_version`, `:protocol_version`,
   `:otp_release`, `:erts_version`).
@@ -2510,9 +2547,24 @@ defmodule BtAttach.Workspace do
       node: Map.get(info, "node"),
       workspace_id: Map.get(info, "workspace_id"),
       settings: %{autoflush: Map.get(settings, "autoflush") == true},
-      project: normalize_project(Map.get(info, "project"))
+      project: normalize_project(Map.get(info, "project")),
+      application: normalize_application(Map.get(info, "application"))
     }
   end
+
+  defp normalize_application(%{"state" => state, "name" => name} = application)
+       when is_binary(state) and is_binary(name) do
+    %{
+      state: state,
+      name: name,
+      reason: application["reason"],
+      report: application["report"],
+      missing: application["missing"] || []
+    }
+  end
+
+  # No application, or a workspace too old to say.
+  defp normalize_application(_none), do: nil
 
   # `dependencies` is nil when the workspace is too old to say which ones it has.
   defp normalize_project(%{"name" => name} = project) when is_binary(name) do

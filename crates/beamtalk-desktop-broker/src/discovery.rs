@@ -36,6 +36,7 @@
 
 use std::path::{Path, PathBuf};
 
+use beamtalk_workspace::application::Application;
 use serde::Deserialize;
 
 use crate::error::{BrokerError, Result};
@@ -65,6 +66,9 @@ pub struct WorkspaceSummary {
     /// Whether its last run ended because nobody used it. A Beamtalk before
     /// 0.12 doesn't write that down.
     pub stopped_idle: bool,
+    /// While it is [`Self::alive`] and the project's application is known not
+    /// to run: why, or an empty text if nothing failed (BT-7373).
+    pub no_application: Option<String>,
 }
 
 impl WorkspaceSummary {
@@ -136,6 +140,7 @@ fn parse_metadata(dir_name: &str, content: &str) -> Result<WorkspaceSummary> {
         last_active: raw.last_active,
         started: None,
         stopped_idle: false,
+        no_application: None,
     })
 }
 
@@ -258,6 +263,9 @@ pub fn discover_workspaces() -> Result<Vec<WorkspaceSummary>> {
         let short_name = summary.node_name.split('@').next().unwrap_or("");
         summary.alive = epmd_names.iter().any(|n| n == short_name);
         summary.stopped_idle = !summary.alive && has_stopped_idle(&content, pid.as_deref());
+        summary.no_application = Application::read(&path)
+            .filter(|application| summary.alive && application.is_down())
+            .map(|application| application.reason.unwrap_or_default());
         // Each start writes the file anew.
         summary.started = std::fs::metadata(&pid_path)
             .and_then(|file| file.modified())
@@ -506,6 +514,7 @@ mod tests {
             last_active: None,
             started: None,
             stopped_idle: false,
+            no_application: None,
         }
     }
 

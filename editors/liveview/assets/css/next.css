@@ -116,6 +116,13 @@ html:not([data-app]) .project.in-app, html[data-app] strong.project { display: n
 .find { color: var(--mute); }
 .phone { display: none; }
 .banner { flex: none; padding: 6px 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; background: var(--del); }
+.banner.calm { align-items: flex-start; gap: 0 16px; background: var(--askbg); }
+.banner .why { flex: 1 1 0; min-width: 0; padding: 3px 0; overflow-wrap: anywhere; }
+.banner .wide { flex: 0 0 100%; min-width: 0; padding-bottom: 2px; }
+.banner .wide code { font-size: 12px; overflow-wrap: anywhere; }
+.banner .wide .link { display: inline; min-height: 0; }
+.banner summary { width: fit-content; color: var(--mute); cursor: pointer; }
+.banner pre { margin: 4px 0 0; max-height: 40vh; overflow-y: auto; }
 .body { flex: 1; min-height: 0; display: grid; }
 .list { overflow-y: auto; padding: 8px; background: var(--side); border-right: 1px solid var(--line); }
 .page { overflow-y: auto; padding: 12px 22px 32px; }

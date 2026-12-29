@@ -55,6 +55,12 @@
       Connect again
     </button>
   </div>
+  <Application.banner
+    :if={@attached and @application}
+    application={@application}
+    error={@application_error}
+    owner={@role == :owner}
+  />
 
   <div class={["body", @view, @list_open && "list-open", shut?(assigns) && "shut"]}>
     <nav :if={@view == :code} class="list" aria-label="Classes">

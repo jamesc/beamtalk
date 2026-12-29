@@ -500,6 +500,87 @@ defmodule BtAttachWeb.NextLiveTest do
     end
   end
 
+  describe "the project's application (BT-7373)" do
+    @failed %{
+      state: "failed",
+      name: "bank",
+      reason: "BANK_DB is not set",
+      report: "BANK_DB is not set\nIt was raised in BankSupervisor class >> children",
+      missing: ["BANK_DB"]
+    }
+
+    test "one that did not start is said so, with the reason, and can be tried again", %{
+      conn: conn
+    } do
+      Stub.set_application(@failed)
+      Stub.set_start_application({:ok, %{@failed | state: "running"}})
+      view = open(conn, "/next/changes")
+
+      assert has_element?(view, ".banner.calm", "The application isn't running.")
+      assert has_element?(view, ".banner.calm", "BANK_DB is not set")
+      assert has_element?(view, ".banner code", "beamtalk workspace start --env BANK_DB")
+      assert has_element?(view, ".banner details pre", "BankSupervisor")
+
+      view |> element(".banner button", "set it in the Workspace") |> render_click()
+      assert_push_event(view, "work_add", %{text: ~s|System setEnv: "BANK_DB" value: ""|})
+
+      view |> element(".banner button", "Try again") |> render_click()
+      render_async(view)
+      refute has_element?(view, ".banner")
+      assert {:start_application} in Stub.calls()
+    end
+
+    test "while it starts there is no button, and a new failure stands there after it", %{
+      conn: conn
+    } do
+      Stub.set_application(%{@failed | state: "starting", reason: nil, missing: []})
+      view = open(conn, "/next")
+      assert has_element?(view, ".banner", "The application is starting…")
+      refute has_element?(view, ".banner button")
+
+      Stub.set_application(%{@failed | reason: "The port is taken", report: nil, missing: []})
+      send(view.pid, {:beamtalk_announcement, make_ref(), :ApplicationChanged, nil, %{}})
+      assert has_element?(view, ".banner", "The port is taken")
+      refute has_element?(view, ".banner details")
+      refute has_element?(view, ".banner code")
+
+      Stub.set_application(%{@failed | state: "running"})
+      send(view.pid, {:beamtalk_announcement, make_ref(), :ApplicationChanged, nil, %{}})
+      refute has_element?(view, ".banner")
+    end
+
+    test "a request that failed says why, and the line stays", %{conn: conn} do
+      Stub.set_application(@failed)
+      Stub.set_start_application({:error, {:unreachable, :timeout}})
+      view = open(conn, "/next")
+      view |> element(".banner button", "Try again") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".banner .bad")
+      assert has_element?(view, ".banner button", "Try again")
+    end
+
+    test "one that was not to start, or ended, can be started", %{conn: conn} do
+      for {state, said} <- [
+            {"not_started", "The project was opened without it."},
+            {"stopped", "The application has stopped."}
+          ] do
+        Stub.set_application(%{@failed | state: state, reason: nil, report: nil, missing: []})
+        view = open(conn, "/next")
+        assert has_element?(view, ".banner", said)
+        assert has_element?(view, ".banner button", "Start it")
+      end
+    end
+
+    test "an observer sees why, and cannot start it", %{observer: conn} do
+      Stub.set_application(@failed)
+      view = open(conn, "/next")
+      assert has_element?(view, ".banner", "BANK_DB is not set")
+      refute has_element?(view, ".banner button")
+      render_hook(view, "start_application", %{})
+      refute {:start_application} in Stub.calls()
+    end
+  end
+
   describe "Code" do
     test "opens on the project's first class, with the library folded away", %{conn: conn} do
       view = open(conn, "/next")

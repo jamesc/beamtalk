@@ -13,6 +13,8 @@
 //   version         while it runs, if known: { short, full, differs }
 //   last_open       when it was last open, in seconds since 1970, or null
 //   started         while it runs, since when, in the same way
+//   no_application  while it runs without the project's application: why, "" if
+//                   nothing failed; or null
 //   stopped_idle    whether it stopped by itself because nobody used it
 //   busy            what is being done with it ("starting"), or nothing
 //   lost            whether its open window has lost the connection
@@ -82,7 +84,12 @@ export function side(project, now) {
       .filter(Boolean)
       .join(" · ");
   }
-  return [project.open && "open", ranFor(project.started, now), project.version?.short]
+  return [
+    project.open && "open",
+    project.no_application != null && "without its application",
+    ranFor(project.started, now),
+    project.version?.short,
+  ]
     .filter(Boolean)
     .join(" · ");
 }
@@ -179,7 +186,8 @@ function drawRow(project) {
   const main = button("main", "", "open");
   // The search field keeps the focus, and picks with the arrow keys.
   main.tabIndex = -1;
-  const state = project.failure ? " wrong" : project.running ? " runs" : "";
+  const runs = project.no_application == null ? " runs" : " half";
+  const state = project.failure ? " wrong" : project.running ? runs : "";
   main.append(el("span", `dot${state}`), el("span", "name", project.name));
   const path = [project.path, project.shows_id && project.id]
     .filter(Boolean)
@@ -194,6 +202,7 @@ function drawRow(project) {
     );
     const since = project.started && new Date(project.started * 1000);
     sideEl.title = [
+      project.no_application && `Its application isn't running: ${project.no_application}`,
       since &&
         `Runs since ${since.toLocaleString("en", { dateStyle: "long", timeStyle: "short" })}`,
       project.version && `Beamtalk ${project.version.full}`,
