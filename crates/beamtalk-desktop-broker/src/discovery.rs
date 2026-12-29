@@ -53,12 +53,34 @@ pub struct WorkspaceSummary {
     pub node_name: String,
     /// Whether epmd currently has a registration for `node_name`'s short name.
     pub alive: bool,
+    /// The version of Beamtalk it runs, to be read only while it is
+    /// [`Self::alive`]: a stopped one may name an earlier run than its last.
+    /// `None` if its Beamtalk is too old to write it down.
+    pub version: Option<String>,
+    /// When it was last used, in seconds since 1970.
+    pub last_active: Option<u64>,
+    /// Since when it runs, in seconds since 1970, to be read only while it is
+    /// [`Self::alive`].
+    pub started: Option<u64>,
+    /// Whether its last run ended because nobody used it. A Beamtalk before
+    /// 0.12 doesn't write that down.
+    pub stopped_idle: bool,
 }
 
 impl WorkspaceSummary {
-    /// What a person knows this workspace by: its project's folder, else its id.
+    /// What a person knows this workspace by: its project's package, as the
+    /// project's page calls it, else its [`Self::folder`]. Reads `beamtalk.toml`.
     #[must_use]
     pub fn name(&self) -> String {
+        self.project_path
+            .as_deref()
+            .and_then(beamtalk_project::package::read_package_name)
+            .unwrap_or_else(|| self.folder())
+    }
+
+    /// The name of its project's folder, else its id.
+    #[must_use]
+    pub fn folder(&self) -> String {
         self.project_path
             .as_deref()
             .and_then(Path::file_name)
@@ -82,6 +104,16 @@ struct RawMetadata {
     project_path: Option<PathBuf>,
     #[serde(default)]
     node_name: Option<String>,
+    #[serde(default)]
+    beamtalk_version: Option<String>,
+    /// The process that wrote `beamtalk_version`.
+    #[serde(default)]
+    beamtalk_version_pid: Option<u32>,
+    #[serde(default)]
+    last_active: Option<u64>,
+    /// The process that stopped because nobody used it.
+    #[serde(default)]
+    idle_stop_pid: Option<u32>,
 }
 
 /// The deterministic node name the Rust CLI assigns a workspace at creation
@@ -110,18 +142,68 @@ fn parse_metadata(dir_name: &str, content: &str) -> Result<WorkspaceSummary> {
         project_path: raw.project_path,
         node_name,
         alive: false,
+        version: raw.beamtalk_version,
+        last_active: raw.last_active,
+        started: None,
+        stopped_idle: false,
     })
 }
 
-/// [`WorkspaceSummary::name`] of the workspace `workspace_id`; its id if its
-/// `metadata.json` can't be read.
+/// Whether `metadata` says that the run whose `pid` file says `pid` stopped
+/// because nobody used it. The file stays after that, until the next start.
+fn has_stopped_idle(metadata: &str, pid: Option<&str>) -> bool {
+    let stopped = serde_json::from_str::<RawMetadata>(metadata)
+        .ok()
+        .and_then(|raw| raw.idle_stop_pid);
+    stopped.is_some() && pid.and_then(|pid| pid.trim().parse().ok()) == stopped
+}
+
+/// Whether the version in `metadata` is of the run whose `pid` file says `pid`.
+/// Up to 0.11 a node leaves the version of an earlier run as it was. A node that
+/// `beamtalk run` starts has no `pid` file, and a workspace of its own.
+fn version_is_of_this_run(metadata: &str, pid: Option<&str>) -> bool {
+    let wrote = serde_json::from_str::<RawMetadata>(metadata)
+        .ok()
+        .and_then(|raw| raw.beamtalk_version_pid);
+    pid.is_none_or(|pid| pid.trim().parse().ok() == wrote)
+}
+
+/// What a window or a question calls the workspace `workspace_id`: its
+/// [`WorkspaceSummary::name`], with the folder behind it if another workspace
+/// has the same one. Its id if its `metadata.json` can't be read.
 #[must_use]
 pub fn workspace_name(workspace_id: &str) -> String {
-    beamtalk_workspace::workspace_dir(workspace_id)
-        .ok()
-        .and_then(|dir| std::fs::read_to_string(dir.join("metadata.json")).ok())
-        .and_then(|content| parse_metadata(workspace_id, &content).ok())
-        .map_or_else(|| workspace_id.to_string(), |summary| summary.name())
+    let Ok(base) = beamtalk_workspace::workspaces_base_dir() else {
+        return workspace_id.to_string();
+    };
+    let read = |id: &str| {
+        let dir = beamtalk_workspace::workspace_dir_in(&base, id).ok()?;
+        let content = std::fs::read_to_string(dir.join("metadata.json")).ok()?;
+        parse_metadata(id, &content).ok()
+    };
+    let Some(summary) = read(workspace_id) else {
+        return workspace_id.to_string();
+    };
+    let others = std::fs::read_dir(&base)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|id| id != workspace_id)
+        .filter_map(|id| read(&id));
+    name_among(&summary, others)
+}
+
+fn name_among(
+    summary: &WorkspaceSummary,
+    mut others: impl Iterator<Item = WorkspaceSummary>,
+) -> String {
+    let (name, folder) = (summary.name(), summary.folder());
+    if name != folder && others.any(|other| other.name() == name) {
+        format!("{name} ({folder})")
+    } else {
+        name
+    }
 }
 
 /// Read the Erlang distribution node name for `workspace_id` directly from
@@ -205,8 +287,20 @@ pub fn discover_workspaces() -> Result<Vec<WorkspaceSummary>> {
             tracing::warn!(workspace = dir_name, "skipping unparsable metadata.json");
             continue;
         };
+        let pid_path = path.join("pid");
+        let pid = std::fs::read_to_string(&pid_path).ok();
+        if !version_is_of_this_run(&content, pid.as_deref()) {
+            summary.version = None;
+        }
         let short_name = summary.node_name.split('@').next().unwrap_or("");
         summary.alive = epmd_names.iter().any(|n| n == short_name);
+        summary.stopped_idle = !summary.alive && has_stopped_idle(&content, pid.as_deref());
+        // Each start writes the file anew.
+        summary.started = std::fs::metadata(&pid_path)
+            .and_then(|file| file.modified())
+            .ok()
+            .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|since| since.as_secs());
         summaries.push(summary);
     }
     sort_by_project_path(&mut summaries);
@@ -262,9 +356,33 @@ mod tests {
             Some(PathBuf::from("/bt_test/fixture_project"))
         );
         assert_eq!(sample.node_name, "beamtalk_workspace_fixture_ws@localhost");
+        assert_eq!(sample.version.as_deref(), Some("0.12.0-dev+abc1234"));
+        assert_eq!(sample.last_active, Some(1_700_000_100));
 
         let null_path = parse_metadata("dir", &fixture["null_project_path"].to_string()).unwrap();
         assert_eq!(null_path.project_path, None);
+    }
+
+    #[test]
+    fn a_version_from_an_earlier_run_is_not_the_one_that_runs() {
+        let new = r#"{"beamtalk_version":"0.12.0","beamtalk_version_pid":42}"#;
+        assert!(version_is_of_this_run(new, Some("42\n")));
+        assert!(version_is_of_this_run(new, None));
+        // Then 0.11 ran it, which keeps the keys it does not know.
+        assert!(!version_is_of_this_run(new, Some("43")));
+        let without = r#"{"beamtalk_version":"0.12.0"}"#;
+        assert!(!version_is_of_this_run(without, Some("42")));
+    }
+
+    #[test]
+    fn an_idle_stop_is_told_until_the_next_start() {
+        let metadata = r#"{"idle_stop_pid":42}"#;
+        assert!(has_stopped_idle(metadata, Some("42\n")));
+        // Started again since, or stopped by a person.
+        assert!(!has_stopped_idle(metadata, Some("43")));
+        assert!(!has_stopped_idle(metadata, None));
+        assert!(!has_stopped_idle("{}", None));
+        assert!(!has_stopped_idle("{}", Some("42")));
     }
 
     #[test]
@@ -286,7 +404,7 @@ mod tests {
     }
 
     #[test]
-    fn a_workspace_is_named_by_its_projects_folder() {
+    fn a_workspace_is_named_by_its_package_or_else_its_folder() {
         let named = |json| parse_metadata("abc123", json).unwrap().name();
         assert_eq!(
             named(r#"{"project_path":"/src/beamtalk-factory"}"#),
@@ -295,6 +413,19 @@ mod tests {
         assert_eq!(named(r#"{"project_path":"/"}"#), "abc123");
         assert_eq!(named("{}"), "abc123");
         assert_eq!(workspace_name("no-such-workspace"), "no-such-workspace");
+
+        let folder = tempfile::tempdir().unwrap();
+        let summary = summary_with_path("abc123", folder.path().to_str());
+        assert_eq!(summary.name(), summary.folder());
+        let manifest = "[package]\nname = \"factory\"\nversion = \"0.1.0\"\n";
+        std::fs::write(folder.path().join("beamtalk.toml"), manifest).unwrap();
+        assert_eq!(summary.name(), "factory");
+
+        let other = summary_with_path("def456", Some("/src/factory"));
+        let shown = name_among(&summary, [other.clone()].into_iter());
+        assert_eq!(shown, format!("factory ({})", summary.folder()));
+        assert_eq!(name_among(&other, [summary.clone()].into_iter()), "factory");
+        assert_eq!(name_among(&summary, std::iter::empty()), "factory");
     }
 
     #[test]
@@ -421,6 +552,10 @@ mod tests {
             project_path: path.map(PathBuf::from),
             node_name: default_node_name(id),
             alive: false,
+            version: None,
+            last_active: None,
+            started: None,
+            stopped_idle: false,
         }
     }
 

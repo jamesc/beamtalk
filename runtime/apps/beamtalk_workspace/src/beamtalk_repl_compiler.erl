@@ -37,6 +37,7 @@ Uses the beamtalk_compiler OTP application (ADR 0022) exclusively.
     compile_file_for_codegen/2,
     compile_method_reload/3,
     known_vars/1,
+    known_vars/2,
     build_class_superclass_index/0,
     build_class_module_index/0,
     build_class_indexes/0,
@@ -136,7 +137,7 @@ results; it does not skip alias *resolution* for the expression itself.
 compile_expression_no_registration(Expression, ModuleName, Bindings) ->
     SourceBin = list_to_binary(Expression),
     ModNameBin = atom_to_binary(ModuleName, utf8),
-    KnownVars = known_vars(Bindings),
+    KnownVars = known_vars(SourceBin, Bindings),
     CompileOpts = with_image_context(add_class_indexes(#{})),
     wrap_compiler_errors(
         fun() ->
@@ -339,6 +340,14 @@ known_vars(Bindings) ->
         is_atom(K),
         not is_internal_key(K)
     ]).
+
+-doc """
+`known_vars/1` for one source text: also the names in it that the IDE lends to its
+agent (`beamtalk_workspace_lent_names`). They are in no list of names.
+""".
+-spec known_vars(binary(), map()) -> [binary()].
+known_vars(SourceBin, Bindings) ->
+    lists:usort(known_vars(Bindings) ++ beamtalk_workspace_lent_names:mentioned(SourceBin)).
 
 -doc "Check if a binding key is internal (not a user variable).".
 -spec is_internal_key(atom()) -> boolean().
@@ -554,7 +563,7 @@ compile_expression_via_port(Expression, ModuleName, Bindings, KnownTypeAliasSour
 compile_expression_via_port(Mode, Expression, ModuleName, Bindings, KnownTypeAliasSources) ->
     SourceBin = list_to_binary(Expression),
     ModNameBin = atom_to_binary(ModuleName, utf8),
-    KnownVars = known_vars(Bindings),
+    KnownVars = known_vars(SourceBin, Bindings),
     CompileOpts0 = with_image_context(add_class_indexes(#{})),
     CompileOpts =
         case KnownTypeAliasSources of
@@ -868,7 +877,8 @@ compile_file_with_warnings(Source, Path, StdlibMode, ModuleNameOverride, Indexes
     wrap_compiler_errors(
         fun() ->
             Compile = fun(Opts) -> compile_source(SourceBin, Opts, First) end,
-            case compile_in_own_module(Compile, Options, Replaces, Path) of
+            Ahead = with_module_ahead(First, Options, Replaces, Path),
+            case compile_in_own_module(Compile, Ahead, Replaces, Path) of
                 {ok,
                     #{
                         core_erlang := CoreErlang,
@@ -979,6 +989,26 @@ compile_in_own_module(Compile, Options, Replaces, Path) ->
         Other ->
             Other
     end.
+
+%% A file that was compiled ahead for another module than the usual one is asked for with that one
+%% at once, if it is still the right one.
+-spec with_module_ahead(
+    beamtalk_workspace_compile_first:compiled() | none, map(), [binary()], string() | undefined
+) -> map().
+with_module_ahead(none, Options, _Replaces, _Path) ->
+    Options;
+with_module_ahead(First, #{module_name := Usual} = Options, Replaces, Path) ->
+    case beamtalk_workspace_compile_first:target(First) of
+        {Module, [_ | _] = Defined} when Module =/= Usual ->
+            case beamtalk_repl_module_owner:module_for(Usual, Defined, Replaces, Path) of
+                Module -> Options#{module_name := Module};
+                _ -> Options
+            end;
+        _ ->
+            Options
+    end;
+with_module_ahead(_First, Options, _Replaces, _Path) ->
+    Options.
 
 in_module(Compile, Options, Usual, Classes, Replaces, Path, Compiled) ->
     Defined = beamtalk_repl_loader_support:class_keys(Classes),

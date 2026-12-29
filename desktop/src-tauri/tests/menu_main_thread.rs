@@ -95,12 +95,12 @@ fn main() {
     // item can't simply have its accelerator overridden instead).
     assert!(
         matches!(close_item, tauri::menu::MenuItemKind::MenuItem(_)),
-        "expected a plain MenuItem, not a native PredefinedMenuItem, so ⌘W is free for the \
-         cockpit's own `mod+w` binding"
+        "expected a plain MenuItem, not a native PredefinedMenuItem, so its key can be \
+         changed for the cockpit's own `mod+w` binding"
     );
 
-    // Both keys parse, and the items take them after they are built.
-    menu::set_close_accelerator(&built, "CmdOrCtrl+W").expect("the key can be changed");
+    // `build` has set the usual keys. The others parse too.
+    menu::set_keys(&built, true).expect("the keys can be changed");
 
     println!("menu_main_thread: ok");
 }

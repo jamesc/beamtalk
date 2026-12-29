@@ -28,11 +28,24 @@ defmodule BtAttach.Agent.Worker do
   If the whole front is killed, the watchdog of `beamtalk-exec` ends it.
   """
 
-  alias BtAttach.Agent.{Backend, Choice, Claude, ClosedFiles, Installation, Runtime, Target}
+  alias BtAttach.Agent.{
+    Backend,
+    Choice,
+    Claude,
+    ClosedFiles,
+    Installation,
+    Runtime,
+    Servers,
+    Target
+  }
 
   # A process that waits for the next question holds a few hundred MB. The session is
   # not lost with it: the next question resumes it.
   @idle_ms 30 * 60 * 1000
+
+  # The first wait before asking again for a server that was still connecting. Each further
+  # one is twice as long.
+  @look_ms 2_000
 
   defstruct [
     :conversation,
@@ -42,25 +55,31 @@ defmodule BtAttach.Agent.Worker do
     :turn_ms,
     :idle_ms,
     :began,
+    :servers,
     reading: [],
+    # When to ask for the state of the person's servers again, and how long to wait then.
+    look_at: nil,
+    look_after: nil,
+    look_ms: nil,
     checked: false,
     said: nil
   ]
 
   @doc """
-  Start one that answers `prompt`. `session` is the one to go on with, or nil, and
-  `opts[:given]` the model and the effort, which stay the same as long as it runs.
+  Start one that answers `question`, a text and its pictures. `session` is the one to go on
+  with, or nil, and `opts[:given]` the model and the effort, and `opts[:servers]` the
+  person's own MCP servers. They stay the same as long as it runs.
   """
-  def start(prompt, session, opts \\ []) do
+  def start(question, session, opts \\ []) do
     conversation = self()
     guard = spawn(fn -> guard_start(conversation) end)
-    {pid, ref} = spawn_monitor(fn -> run(conversation, guard, prompt, session, opts) end)
+    {pid, ref} = spawn_monitor(fn -> run(conversation, guard, question, session, opts) end)
     send(guard, {:watch, pid})
     {pid, ref, guard}
   end
 
   @doc "Ask the next question of a worker that has answered the one before."
-  def ask(pid, prompt), do: send(pid, {:ask, prompt})
+  def ask(pid, question), do: send(pid, {:ask, question})
 
   @doc "What the person decided about a question that was told to wait."
   @spec answer(pid(), String.t(), :allow | {:deny, String.t()}) :: term()
@@ -96,17 +115,19 @@ defmodule BtAttach.Agent.Worker do
 
   # ── The worker ───────────────────────────────────────────────────────────
 
-  defp run(conversation, guard, prompt, session, opts) do
+  defp run(conversation, guard, question, session, opts) do
     state = %__MODULE__{
       conversation: conversation,
       guard: guard,
       guard_ref: Process.monitor(guard),
+      servers: Keyword.get_lazy(opts, :servers, &Servers.none/0),
       turn_ms: Keyword.get_lazy(opts, :turn_ms, &default_turn_ms/0),
-      idle_ms: Keyword.get(opts, :idle_ms, @idle_ms)
+      idle_ms: Keyword.get(opts, :idle_ms, @idle_ms),
+      look_ms: Keyword.get(opts, :look_ms, @look_ms)
     }
 
     case start_agent(state, session, opts) do
-      {:ok, state} -> turn(state, prompt)
+      {:ok, state} -> turn(state, question)
       {:error, sentence} -> ended(state, sentence)
     end
   end
@@ -125,10 +146,8 @@ defmodule BtAttach.Agent.Worker do
          {:ok, %Installation{} = installation} <- Runtime.ensure_started(runtime),
          {:ok, reading} <- Installation.reading_tools(installation),
          {:ok, [_ | _] = closed} <- closed(opts),
-         config = Claude.config(claude, installation, target, session, closed, given),
-         nil <- Claude.problem_in_settings(Backend.settings(config), config) do
-      worker = self()
-      backend = Backend.new(target.project, config, &send(worker, {:said, &1}))
+         start = {claude, installation, target, session, closed, given, state.servers},
+         {:ok, backend} <- quietly(fn -> new_backend(start) end) do
       send(state.guard, {:backend, backend, Runtime.whereis()})
 
       # Stopped while the runtime was starting: nobody else would end this one.
@@ -162,6 +181,25 @@ defmodule BtAttach.Agent.Worker do
     end
   end
 
+  # Checks the config, and hands it to a new actor, which starts nothing yet.
+  defp new_backend({claude, installation, target, session, closed, given, servers}) do
+    config = Claude.config(claude, installation, target, session, closed, given, servers)
+
+    with nil <- Claude.problem_in_settings(Backend.settings(config), config) do
+      worker = self()
+      {:ok, Backend.new(target.project, config, &send(worker, {:said, &1}))}
+    end
+  end
+
+  # The config can hold keys. An error in here would carry them into the log, as an argument
+  # of the call that failed.
+  defp quietly(call) do
+    call.()
+  catch
+    _kind, _reason ->
+      {:error, "The agent was not started: its settings could not be handed over."}
+  end
+
   defp closed(opts) do
     case Keyword.fetch(opts, :closed) do
       :error -> ClosedFiles.rules()
@@ -178,8 +216,8 @@ defmodule BtAttach.Agent.Worker do
     end
   end
 
-  defp turn(state, prompt) do
-    case unless_stopped(state, fn -> Backend.ask(state.backend, prompt) end) do
+  defp turn(state, {text, pictures}) do
+    case unless_stopped(state, fn -> Backend.ask(state.backend, text, pictures) end) do
       :ok -> follow(%{state | said: nil, began: now()})
       {:error, error} -> ended(state, explain(state, error, nil))
     end
@@ -191,13 +229,45 @@ defmodule BtAttach.Agent.Worker do
     case relay(state) do
       {:ok, state} ->
         case ended do
-          :more -> if too_long?(state), do: ended(state, too_long(state)), else: follow(state)
-          :ok -> answered(state, :ok)
-          {:error, error} -> failed(state, error)
+          :more ->
+            if too_long?(state),
+              do: ended(state, too_long(state)),
+              else: state |> look_again() |> follow()
+
+          :ok ->
+            answered(state, :ok)
+
+          {:error, error} ->
+            failed(state, error)
         end
 
       {:error, sentence} ->
         ended(state, sentence)
+    end
+  end
+
+  # Which of the tools of the person's servers only read. Until Claude Code has said it, all
+  # of them count as writing.
+  defp look(state) do
+    if Servers.names(state.servers) != [],
+      do: unless_stopped(state, fn -> Backend.ask_mcp_status(state.backend) end)
+
+    %{state | look_at: nil}
+  end
+
+  defp look_again(state) do
+    if state.look_at && now() >= state.look_at, do: look(state), else: state
+  end
+
+  # A server that connects later has no marks in the answer that came before.
+  defp looked(state, message) do
+    states = Map.take(Claude.states(message), Servers.names(state.servers))
+
+    if "pending" in Map.values(states) do
+      wait = state.look_after || state.look_ms
+      %{state | look_at: now() + wait, look_after: wait * 2}
+    else
+      %{state | look_at: nil, look_after: nil}
     end
   end
 
@@ -228,6 +298,8 @@ defmodule BtAttach.Agent.Worker do
   defp explain(state, error, said) do
     if error.kind == "unknown_session", do: send(state.conversation, {:agent_forgot, self()})
     if Claude.model_refused?(said), do: send(state.conversation, {:agent_refused_model, self()})
+    # Not after the sentence is made: it is cut there, and a key with it.
+    {error, said} = Servers.hide(state.servers, [error, said]) |> List.to_tuple()
     Claude.sentence(error, said)
   end
 
@@ -238,7 +310,7 @@ defmodule BtAttach.Agent.Worker do
 
   defp idle(state) do
     receive do
-      {:ask, prompt} -> turn(state, prompt)
+      {:ask, question} -> turn(state, question)
       {:DOWN, ref, :process, _pid, _reason} when ref == state.guard_ref -> :ok
     after
       # Not without telling: the next question may be on its way here.
@@ -272,7 +344,7 @@ defmodule BtAttach.Agent.Worker do
     receive do
       {:said, %{"type" => "system", "subtype" => "init"} = init} ->
         send(state.conversation, {:agent_message, self(), init})
-        problem = Claude.problem_in_init(init)
+        problem = Claude.problem_in_init(init, Servers.names(state.servers))
 
         cond do
           Claude.disconnected?(init) ->
@@ -284,7 +356,7 @@ defmodule BtAttach.Agent.Worker do
             {:error, "The agent was stopped before it did anything: #{problem}."}
 
           true ->
-            relay(%{state | checked: true})
+            relay(look(%{state | checked: true, look_after: nil}))
         end
 
       {:said, %{"type" => type}}
@@ -308,8 +380,12 @@ defmodule BtAttach.Agent.Worker do
         tell(state, id, answer)
         relay(state)
 
-      {:said, message} ->
+      {:said, %{"type" => "mcp_status"} = message} ->
         send(state.conversation, {:agent_message, self(), message})
+        relay(looked(state, message))
+
+      {:said, message} ->
+        send(state.conversation, {:agent_message, self(), Servers.hide(state.servers, message)})
         relay(%{state | said: failure_text(message) || state.said})
     after
       0 -> {:ok, state}

@@ -168,6 +168,16 @@ packages_answers_details() ->
     ?assertEqual(length(eval(<<"Package all">>)), length(Rows)),
     [Stdlib] = [R || #{<<"name">> := <<"stdlib">>} = R <- Rows],
     ?assertMatch(#{<<"version">> := V, <<"dependencies">> := []} when is_binary(V), Stdlib),
+    ?assertMatch(
+        #{
+            <<"description">> := <<_, _/binary>>,
+            <<"licenses">> := [<<"Apache-2.0">>],
+            <<"repository">> := <<"https://", _/binary>>,
+            <<"documentation">> := <<"https://", _/binary>>,
+            <<"fetched_from">> := null
+        },
+        Stdlib
+    ),
     ?assertEqual(
         eval(<<"(Package classes: \"stdlib\") size">>), maps:get(<<"class_count">>, Stdlib)
     ).
@@ -176,10 +186,11 @@ package_classes_answers_as_message() ->
     assert_same(<<"Package classes: \"stdlib\"">>, <<"package-classes">>, #{
         <<"package">> => <<"stdlib">>
     }),
-    %% As the message: an unknown package has no classes.
-    assert_same(<<"Package classes: \"noSuchPackage\"">>, <<"package-classes">>, #{
-        <<"package">> => <<"noSuchPackage">>
-    }).
+    %% As the message, for a package that is not loaded too.
+    ?assertMatch(
+        {error, #beamtalk_error{kind = package_not_found, selector = 'classes:'}},
+        request(<<"package-classes">>, #{<<"package">> => <<"noSuchPackage">>})
+    ).
 
 precheck_installs_nothing() ->
     define_class(<<"ToolsOpsPrecheck">>),

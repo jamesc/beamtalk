@@ -44,6 +44,9 @@ pub mod test_argv;
 /// change log on disk.
 pub mod unsaved_edits;
 
+/// How the project's application is in its workspace (BT-7373).
+pub mod application;
+
 /// Returns the Cargo workspace root for the calling crate: two levels up from
 /// [`CARGO_MANIFEST_DIR`](std::env::var), which cargo sets to the manifest
 /// directory of the crate being compiled or tested.
@@ -110,6 +113,14 @@ pub fn hex_encode(bytes: &[u8]) -> String {
             let _ = write!(s, "{b:02x}");
             s
         })
+}
+
+/// SHA-256 hash of arbitrary bytes, as a lowercase hex string.
+#[must_use]
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hex_encode(&hasher.finalize())
 }
 
 /// Recursively copy the directory tree at `src` into `dst` (created if

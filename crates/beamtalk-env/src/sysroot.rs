@@ -31,6 +31,14 @@ pub fn current_sysroot() -> Option<PathBuf> {
     sysroot_from_exe_path(&exe)
 }
 
+/// The Beamtalk source tree that the binary at `exe` was built in
+/// (`{tree}/target/debug/beamtalk`), if it is still in one.
+#[must_use]
+pub fn source_tree_from_exe_path(exe: &Path) -> Option<PathBuf> {
+    let tree = sysroot_from_exe_path(exe)?.parent()?.to_path_buf();
+    tree.join("runtime/rebar.config").is_file().then_some(tree)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -41,6 +49,22 @@ mod tests {
         assert_eq!(
             sysroot_from_exe_path(&exe),
             Some(PathBuf::from("/opt/beamtalk"))
+        );
+    }
+
+    #[test]
+    fn a_source_tree_is_known_by_its_runtime() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let exe = tmp.path().join("target/debug/beamtalk");
+        assert_eq!(source_tree_from_exe_path(&exe), None);
+        std::fs::create_dir(tmp.path().join("runtime")).unwrap();
+        std::fs::write(tmp.path().join("runtime/rebar.config"), "").unwrap();
+        assert_eq!(source_tree_from_exe_path(&exe).as_deref(), Some(tmp.path()));
+        // `just dist` puts a copy into the tree.
+        let copy = tmp.path().join("dist/bin/beamtalk");
+        assert_eq!(
+            source_tree_from_exe_path(&copy).as_deref(),
+            Some(tmp.path())
         );
     }
 

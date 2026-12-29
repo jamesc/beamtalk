@@ -34,6 +34,9 @@ Completion and hover engines behind the developer read-surface ops (ADR 0085): k
     'perform:withArguments:'
 ]).
 
+%% A line that ends in the name of a package, as far as it is typed.
+-define(PACKAGE_NAME, <<"\\bPackage\\s+(?:classes|named):\\s*\"([^\"]*)$">>).
+
 %% The class a method editor edits and which side (`self`'s receiver kind).
 -type self_context() :: undefined | {atom(), instance | class}.
 -export_type([self_context/0]).
@@ -145,6 +148,22 @@ behaves exactly like `get_context_completions/2`.
 get_context_completions(<<>>, _Bindings, _AliasNames) ->
     [];
 get_context_completions(Line, Bindings, AliasNames) when is_binary(Line) ->
+    case re:run(Line, ?PACKAGE_NAME, [{capture, all_but_first, binary}]) of
+        {match, [Prefix]} -> package_names(Prefix);
+        nomatch -> context_completions(Line, Bindings, AliasNames)
+    end.
+
+%% The loaded packages, inside the String of `Package classes:` or `Package named:`.
+-spec package_names(binary()) -> [binary()].
+package_names(Prefix) ->
+    [
+        Name
+     || {beamtalk_string, Name} <- lists:sort(beamtalk_package:all()),
+        binary:longest_common_prefix([Name, Prefix]) =:= byte_size(Prefix)
+    ].
+
+-spec context_completions(binary(), map(), [binary()]) -> [binary()].
+context_completions(Line, Bindings, AliasNames) ->
     Parsed = beamtalk_repl_editor_context:parse_receiver_and_prefix(Line),
     case type_annotation_prefix(Parsed) of
         {true, TypePrefix} ->

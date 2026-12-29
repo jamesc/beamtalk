@@ -121,7 +121,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
     assign(socket, :autoflush, if(is_boolean(on), do: on, else: :unknown))
   end
 
-  @doc "Whether an accepted edit is written at once, and what stops that."
+  @doc "When an accepted edit gets to its file, where that isn't plain from the page."
   def autoflush(on, changes) do
     cond do
       Enum.any?(changes, & &1.holds_autoflush) ->
@@ -133,8 +133,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
       on ->
         "Autoflush is on: an accepted edit goes to its file at once."
 
-      on == false ->
-        "Autoflush is off: an accepted edit waits here until it is saved."
+      on == false and changes != [] ->
+        "What you accept runs at once, and waits here until you save it."
 
       true ->
         nil
@@ -305,6 +305,10 @@ defmodule BtAttachWeb.Live.Next.Changes do
   end
 
   defp flush(socket, params) do
+    before = load_git(socket).assigns.git
+    # A rename leaves its old file, which the workspace doesn't count as written.
+    waiting = Enum.flat_map(socket.assigns.changes, & &1.files)
+
     case Facade.dispatch(:flush, params, RequestContext.build(socket)) do
       {:ok, summary} ->
         socket
@@ -317,6 +321,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
         )
         |> load()
         |> load_git()
+        |> tick_saved(List.wrap(summary["files"] || summary[:files]), waiting, before)
 
       other ->
         assign(socket, saved: nil, undone: nil, left: [], save_error: Code.error_text(other))
@@ -460,6 +465,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
                 path: path,
                 in: staged,
                 more: staged and worktree not in [:unmodified, nil],
+                deleted: :deleted in [index, worktree],
                 # Git can bring back only a file it knows.
                 discard: worktree not in [:unmodified, :untracked, :ignored, nil]
               }
@@ -492,7 +498,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
   def commit(socket, message) do
     message = String.trim(message)
-    socket = assign(socket, :commit_message, message)
+    socket = socket |> assign(:commit_message, message) |> tick_only_file(message)
 
     cond do
       message == "" ->
@@ -500,7 +506,9 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
       not match?(%{files: _}, socket.assigns.git) or
           not Enum.any?(socket.assigns.git.files, & &1.in) ->
-        assign(socket, :commit_error, "Tick the files to commit first.")
+        if socket.assigns.commit_error,
+          do: socket,
+          else: assign(socket, :commit_error, "Tick the files to commit first.")
 
       true ->
         in_commit = Enum.count(socket.assigns.git.files, & &1.in)
@@ -516,6 +524,58 @@ defmodule BtAttachWeb.Live.Next.Changes do
             )
     end
   end
+
+  # What was just saved goes into the next commit, and so does a file that is gone
+  # because its class got another name. Not a file that Git listed before, unless it was
+  # wholly ticked: there may be something in it that was not made here. If that is so for
+  # the file a class left, nothing is ticked, or the class would be in the commit twice.
+  # Without the whole list of before, nothing either.
+  defp tick_saved(%{assigns: %{git: %{files: files}}} = socket, saved, waiting, %{
+         files: before,
+         cut: false
+       }) do
+    known = for file <- before, not ticked?(file), into: MapSet.new(), do: file.path
+
+    ours =
+      for file <- files,
+          names = if(file.deleted, do: saved ++ waiting, else: saved),
+          Enum.any?(names, &names?(file.path, &1)),
+          do: file
+
+    if Enum.any?(ours, &(&1.deleted and &1.path in known)) do
+      socket
+    else
+      ours
+      |> Enum.reject(&(ticked?(&1) or &1.path in known))
+      |> Enum.reduce_while(socket, fn file, socket ->
+        socket = toggle_file(socket, file.path)
+        # The next one that works would take the message away.
+        {if(socket.assigns.commit_error, do: :halt, else: :cont), socket}
+      end)
+    end
+  end
+
+  defp tick_saved(socket, _saved, _waiting, _before), do: socket
+
+  defp ticked?(file), do: file.in and not file.more
+
+  # Whether Git's `path` is the file `saved`. A folder that is new to Git is listed as
+  # one path, `src/shapes/`.
+  defp names?(path, saved) do
+    saved = "/" <> String.replace(to_string(saved), "\\", "/")
+
+    if String.ends_with?(path, "/"),
+      do: String.contains?(saved, "/" <> path),
+      else: String.ends_with?(saved, "/" <> path)
+  end
+
+  # With one changed file there is nothing to choose.
+  defp tick_only_file(socket, ""), do: socket
+
+  defp tick_only_file(%{assigns: %{git: %{files: [%{in: false} = file], cut: false}}} = s, _),
+    do: toggle_file(s, file.path)
+
+  defp tick_only_file(socket, _message), do: assign(socket, :commit_error, nil)
 
   defp git(socket, reply) do
     case reply do

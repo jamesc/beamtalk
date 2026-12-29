@@ -46,6 +46,13 @@ defmodule BtAttach.Agent.ClosedFilesTest do
         do: assert({:error, "The agent's deny_read can't have" <> _} = ClosedFiles.rules([bad]))
   end
 
+  test "the agent is told what it can't see" do
+    {:ok, always} = ClosedFiles.rules(nil)
+    assert ClosedFiles.about(always) =~ "such as `.npmrc`. If a question"
+    {:ok, rules} = ClosedFiles.rules(["my keys/*", "x"])
+    assert ClosedFiles.about(rules) =~ "such as `.npmrc`, and my keys/*, x. If a question"
+  end
+
   test "which errors are a refusal by a rule" do
     assert ClosedFiles.refused?(
              "File is in a directory that is denied by your permission settings."

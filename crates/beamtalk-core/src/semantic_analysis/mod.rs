@@ -2102,6 +2102,14 @@ fn run_native_and_match_validators(
         &mut result.diagnostics,
     );
 
+    // Warn on a raw message to an actor that never sees it (ADR 0172 § 6).
+    validators::check_raw_messages(
+        module,
+        &result.class_hierarchy,
+        &result.type_map,
+        &mut result.diagnostics,
+    );
+
     // Warn on a `match:` arm whose body is a bare block literal (BT-4028):
     // the arm answers the Block without running it. Skipped when every arm
     // is a block literal (an intentional block-valued match).

@@ -5,9 +5,9 @@
 
 -moduledoc """
 EUnit tests for beamtalk_actor_waits (ADR 0172 §7): the table of messages that an
-actor sent to itself or gets when another one has ended. This module stands in for
-the actor's compiled module. What an actor sees of it is tested in
-`stdlib/test/later_send_test.bt` and `watch_test.bt`.
+actor sent to itself, or gets when another one has ended or has answered. This module
+stands in for the actor's compiled module. What an actor sees of it is tested in
+`stdlib/test/later_send_test.bt`, `watch_test.bt` and `ask_test.bt`.
 """.
 -include("beamtalk.hrl").
 -include_lib("eunit/include/eunit.hrl").
@@ -53,6 +53,21 @@ the_table_is_gone_when_nothing_waits_test() ->
     true = beamtalk_actor_waits:cancel(Second),
     ?assertEqual(undefined, get(?BT_WAITS_KEY)).
 
+%% What another process may read: the selectors, and no argument.
+the_selectors_are_kept_apart_test() ->
+    Selectors = fun() -> beamtalk_actor_waits:selectors(get()) end,
+    ?assertEqual([], Selectors()),
+    {First, _} = beamtalk_actor_waits:later(60000, 'look:', [secret]),
+    {Second, _} = beamtalk_actor_waits:later(60000, 'look:', [secret]),
+    {Third, _} = beamtalk_actor_waits:later(60000, add, []),
+    ?assertEqual([add, 'look:'], Selectors()),
+    true = beamtalk_actor_waits:cancel(First),
+    ?assertEqual([add, 'look:'], Selectors()),
+    true = beamtalk_actor_waits:cancel(Second),
+    ?assertEqual([add], Selectors()),
+    true = beamtalk_actor_waits:cancel(Third),
+    ?assertEqual([], Selectors()).
+
 other_messages_pass_test() ->
     [
         ?assertEqual(pass, beamtalk_actor_waits:intercept(Message, state(), 'Watch'))
@@ -67,6 +82,8 @@ the_end_of_an_actor_arrives_with_it_and_the_reason_test() ->
     Job = job(),
     Ref = in_actor(fun() -> beamtalk_actor_waits:watch(me(), Job, 'ended:reason:') end),
     ?assert(beamtalk_actor_waits:is_waiting(Ref)),
+    %% A reload that removes the method finds it here.
+    ?assertEqual(['ended:reason:'], beamtalk_actor_waits:selectors(get())),
     Pid = element(4, Job),
     exit(Pid, broken),
     Notice = ended_notice(),
@@ -78,6 +95,7 @@ the_end_of_an_actor_arrives_with_it_and_the_reason_test() ->
         beamtalk_actor_waits:intercept(Notice, state(), 'Watch')
     ),
     ?assertNot(beamtalk_actor_waits:is_waiting(Ref)),
+    ?assertEqual([], beamtalk_actor_waits:selectors(get())),
     ?assertEqual(cast, beamtalk_actor_waits:arriving()),
     ?assertEqual({noreply, state()}, beamtalk_actor_waits:intercept(Notice, state(), 'Watch')).
 
@@ -140,8 +158,112 @@ only_in_a_method_of_the_actor_test() ->
     exit(element(4, Job), kill).
 
 %%====================================================================
+%% ask:then:
+%%====================================================================
+
+the_answer_arrives_with_the_extra_arguments_test() ->
+    {Worker, Call} = asked('answered:for:', [ticket]),
+    %% White-box: the handle and the questions hold nothing of the arguments, and the
+    %% extra ones sit with the selector, where a crash report redacts them.
+    Ref = maps:get(asked, Call),
+    ?assertEqual(#{Ref => {'answered:for:', [ticket]}}, get(?BT_WAITS_KEY)),
+    ?assertEqual(
+        nomatch,
+        string:find(beamtalk_error:term_text({Call, get(?BT_QUESTIONS_KEY)}), "my argument")
+    ),
+    Worker ! {answer, {ok, 42}},
+    Message = next(),
+    ?assertEqual(
+        {noreply,
+            {handled, 'answered:for:', [beamtalk_result:from_tagged_tuple({ok, 42}), ticket], #{},
+                {answered, 'Job', 'run:'}}},
+        beamtalk_actor_waits:intercept(Message, state(), 'Watch')
+    ),
+    ?assertNot(beamtalk_actor_waits:is_waiting(Ref)),
+    %% White-box: an actor that waits for nothing has no table.
+    ?assertEqual({undefined, undefined}, {get(?BT_WAITS_KEY), get(?BT_QUESTIONS_KEY)}),
+    ?assertNot(in_actor(fun() -> beamtalk_pending_call:cancel(Call) end)),
+    %% A second answer is no message of this module's.
+    ?assertEqual(pass, beamtalk_actor_waits:intercept(Message, state(), 'Watch')).
+
+%% The same in an actor that is no `Server`, for a receiver that ends.
+an_actor_handles_the_end_of_who_it_asked_test() ->
+    {Worker, _Call} = asked('answered:', []),
+    exit(Worker, kill),
+    ?assertMatch(
+        {noreply,
+            {handled, 'answered:',
+                [
+                    #{
+                        'isOk' := false,
+                        'errReason' := #{error := #beamtalk_error{kind = actor_dead}}
+                    }
+                ],
+                #{}, {answered, 'Job', 'run:'}}},
+        beamtalk_actor:handle_info(next(), state())
+    ).
+
+%% One question is answered and one is taken back; the others go on.
+questions_are_told_apart_test() ->
+    [{First, _}, {Second, Cancelled}, {Third, _}] =
+        [asked(Selector, []) || Selector <- ['first:', 'second:', 'third:']],
+    ?assert(in_actor(fun() -> beamtalk_pending_call:cancel(Cancelled) end)),
+    ?assertNot(in_actor(fun() -> beamtalk_pending_call:cancel(Cancelled) end)),
+    [Worker ! {answer, {ok, Worker}} || Worker <- [Second, Third]],
+    ?assertMatch(
+        {noreply, {handled, 'third:', [#{'okValue' := Third}], _, _}},
+        beamtalk_actor_waits:intercept(next(), state(), 'Watch')
+    ),
+    First ! {answer, {ok, First}},
+    ?assertMatch(
+        {noreply, {handled, 'first:', [#{'okValue' := First}], _, _}},
+        beamtalk_actor_waits:intercept(next(), state(), 'Watch')
+    ),
+    ?assertNoMessage(_, 0).
+
+%% `cancel` is `true` with the answer, or the news of the end, in the mailbox, and
+%% takes it out.
+cancel_takes_the_answer_out_of_the_mailbox_test() ->
+    [
+        begin
+            {Worker, Call} = asked('answered:', []),
+            Worker ! Do,
+            ok = beamtalk_test_wait:until(fun() ->
+                process_info(self(), message_queue_len) =/= {message_queue_len, 0}
+            end),
+            ?assert(in_actor(fun() -> beamtalk_pending_call:cancel(Call) end)),
+            ?assertNoMessage(_, 0)
+        end
+     || Do <- [{answer, {ok, 1}}, stop]
+    ].
+
+%%====================================================================
 %% Helpers
 %%====================================================================
+
+%% This process as an actor has asked a worker `run: "my argument"`. The worker
+%% answers what it is told, or ends.
+asked(Selector, Extra) ->
+    Worker = spawn(fun() ->
+        receive
+            {'$gen_call', From, {'run:', [<<"my argument">>], _}} ->
+                receive
+                    {answer, Reply} -> gen_server:reply(From, Reply);
+                    stop -> ok
+                end
+        end
+    end),
+    Job = #beamtalk_object{class = 'Job', class_mod = none, pid = Worker},
+    Call = in_actor(fun() ->
+        beamtalk_pending_call:ask(me(), Job, Selector, Extra, 'run:', [<<"my argument">>])
+    end),
+    {Worker, Call}.
+
+next() ->
+    receive
+        Message -> Message
+    after 1000 -> error(no_message)
+    end.
 
 handle_cast({cast, Selector, Args, Ctx}, _State) ->
     {noreply, {handled, Selector, Args, Ctx, beamtalk_actor_waits:arriving()}}.

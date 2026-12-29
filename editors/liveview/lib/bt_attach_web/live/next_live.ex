@@ -28,14 +28,19 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttach.Facade
   alias BtAttach.Workspace
   alias BtAttachWeb.Live.FacadeError
+  alias BtAttachWeb.Live.Next.About
   alias BtAttachWeb.Live.Next.Agent
   alias BtAttachWeb.Live.Next.Aliases
   alias BtAttachWeb.Live.Next.Changes
+  alias BtAttachWeb.Live.Next.ClassList
   alias BtAttachWeb.Live.Next.Code
+  alias BtAttachWeb.Live.Next.Commands
   alias BtAttachWeb.Live.Next.Files
   alias BtAttachWeb.Live.Next.Find
   alias BtAttachWeb.Live.Next.Native
   alias BtAttachWeb.Live.Next.Objects
+  alias BtAttachWeb.Live.Next.Packages
+  alias BtAttachWeb.Live.Next.Panel
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.Review
   alias BtAttachWeb.Live.Next.SourceLines
@@ -58,6 +63,7 @@ defmodule BtAttachWeb.NextLive do
     erlang: :code,
     module: :code,
     alias: :code,
+    package: :code,
     uses: :code,
     tests: :code,
     objects: :objects,
@@ -66,6 +72,8 @@ defmodule BtAttachWeb.NextLive do
     transcript: :objects,
     changes: :changes
   }
+
+  @new_session "Connected again, to a new session: names you gave to objects are gone."
 
   # ── The session ─────────────────────────────────────────────────────────────
 
@@ -80,11 +88,19 @@ defmodule BtAttachWeb.NextLive do
         params: %{},
         attached: false,
         attach_error: nil,
+        # Whether nothing answered there, so that starting the project helps.
+        gone: false,
         lost: false,
+        # The timer of the next try to connect, and what to say once it worked.
+        looking: nil,
+        back: nil,
         token: nil,
         session_id: nil,
         session_pid: nil,
         list_open: false,
+        # The address without what follows a `?`, and whether the page there is closed.
+        path: nil,
+        closed: false,
         code_stale: false,
         loading: false,
         synced: false,
@@ -112,7 +128,8 @@ defmodule BtAttachWeb.NextLive do
       else: {:ok, socket}
   end
 
-  defp attach(socket) do
+  # `tries` counts the tries without a click since the running system went away.
+  defp attach(socket, tries \\ 0) do
     with {:ok, session_id, pid, _origin} <- WorkspaceSession.acquire(socket),
          :ok <- subscribe(socket, pid) do
       WorkspaceSession.attach_client(pid)
@@ -129,8 +146,28 @@ defmodule BtAttachWeb.NextLive do
       |> Changes.load()
       |> Changes.load_findings()
     else
-      {:error, message} -> assign(socket, attached: false, attach_error: message)
+      failure -> socket |> assign(:attached, false) |> failed(failure) |> look_again(tries)
     end
+  end
+
+  # What the banner says to whoever points at it.
+  defp lost_detail(lost, error) do
+    names = if lost, do: "Names you gave to objects may be gone."
+    [error, names] |> Enum.reject(&is_nil/1) |> Enum.join(" ")
+  end
+
+  defp failed(socket, {:error, kind, message}),
+    do: assign(socket, attach_error: message, gone: kind == :gone)
+
+  @longest_wait 30_000
+
+  # Try again by itself, less and less often: a project that stays stopped is asked
+  # twice a minute.
+  defp look_again(socket, tries) do
+    if socket.assigns.looking, do: Process.cancel_timer(socket.assigns.looking)
+    first = Application.get_env(:bt_attach, :look_again_ms, 2_000)
+    wait = min(first * Integer.pow(2, min(tries, 10)), max(first, @longest_wait))
+    assign(socket, :looking, Process.send_after(self(), {:look_again, tries + 1}, wait))
   end
 
   # The names and the transcript are half of the Objects view, so without them
@@ -147,7 +184,7 @@ defmodule BtAttachWeb.NextLive do
     else
       other ->
         WorkspaceSession.abandon(socket.assigns.token, pid)
-        {:error, WorkspaceSession.subscribe_error(other)}
+        {:error, :session, WorkspaceSession.subscribe_error(other)}
     end
   end
 
@@ -159,8 +196,24 @@ defmodule BtAttachWeb.NextLive do
 
   # ── Places ──────────────────────────────────────────────────────────────────
 
+  @closed "?page=closed"
+
+  # `?page=closed` is the same place without its page, so Back brings the page back and a
+  # reload keeps it closed. Nothing on the page is read again or given up.
   @impl true
-  def handle_params(params, _uri, socket) do
+  def handle_params(params, uri, socket) do
+    {closed, params} = Map.pop(params, "page")
+    path = URI.parse(uri).path
+    a = socket.assigns
+    only? = a.path == path and a.closed != (closed == "closed")
+    socket = assign(socket, path: path, closed: closed == "closed")
+    # What lies over the page goes all the same.
+    if only?,
+      do: {:noreply, socket |> assign(:list_open, false) |> Find.close()},
+      else: go_to(params, socket)
+  end
+
+  defp go_to(params, socket) do
     place = socket.assigns.live_action
 
     socket =
@@ -176,6 +229,7 @@ defmodule BtAttachWeb.NextLive do
      |> Find.close()
      |> Structure.close()
      |> clear_unread()
+     |> Code.forget_package()
      |> read()
      |> Code.leave_note()
      |> Tests.keep()
@@ -193,6 +247,7 @@ defmodule BtAttachWeb.NextLive do
         method: nil,
         erlang: nil,
         alias: nil,
+        package: nil,
         uses: nil,
         object: nil,
         processes: nil
@@ -205,6 +260,7 @@ defmodule BtAttachWeb.NextLive do
     socket = if place == :object, do: socket, else: Objects.leave(socket)
     socket = if place in [:erlang, :module], do: socket, else: assign(socket, :erlang, nil)
     socket = if place == :alias, do: socket, else: assign(socket, :alias, nil)
+    socket = if place == :package, do: socket, else: assign(socket, :package, nil)
     socket = if @view_of[place] == :objects, do: Objects.load(socket), else: socket
 
     socket |> read(place, params) |> Code.leave_editor() |> Structure.leave()
@@ -241,7 +297,7 @@ defmodule BtAttachWeb.NextLive do
            do: {if(side == "class", do: "class", else: "instance"), selector},
            else: (_ -> nil)
 
-    socket |> Native.show_file(class, method) |> title("#{class} in Erlang")
+    socket |> Native.show_file(class, method) |> Code.reveal(class) |> title("#{class} in Erlang")
   end
 
   defp read(socket, :module, %{"module" => module}),
@@ -249,6 +305,9 @@ defmodule BtAttachWeb.NextLive do
 
   defp read(socket, :alias, %{"name" => name}),
     do: socket |> Aliases.show(name) |> title(name)
+
+  defp read(socket, :package, %{"name" => name}),
+    do: socket |> Packages.show(name) |> title(name)
 
   defp read(socket, :uses, %{"selector" => selector}),
     do: socket |> Code.show_uses(selector) |> title(selector)
@@ -281,14 +340,24 @@ defmodule BtAttachWeb.NextLive do
     do: socket |> Objects.show(path) |> Objects.follow() |> title(List.last(path))
 
   defp read_object(socket, _path, named),
-    do: push_patch(socket, to: Paths.object(named), replace: true)
+    do:
+      push_patch(socket,
+        to: Paths.object(named) <> if(socket.assigns.closed, do: @closed, else: ""),
+        replace: true
+      )
 
-  defp title(socket, title), do: assign(socket, :page_title, title)
+  # No name looks like the sign of a waiting agent, which begins with a dot (`agent_waits.js`).
+  defp title(socket, title), do: assign(socket, :page_title, String.replace(title, "●", ""))
 
   # ── Events ──────────────────────────────────────────────────────────────────
 
   @impl true
-  def handle_event("reconnect", _params, socket), do: {:noreply, socket |> attach() |> read()}
+  # The page may have connected by itself meanwhile.
+  def handle_event("reconnect", _params, %{assigns: %{attached: true}} = socket),
+    do: {:noreply, socket}
+
+  def handle_event("reconnect", _params, socket), do: {:noreply, back(socket, 0)}
+  def handle_event("back_seen", _params, socket), do: {:noreply, assign(socket, :back, nil)}
 
   def handle_event("toggle_list", _params, socket),
     do: {:noreply, update(socket, :list_open, &(not &1))}
@@ -298,12 +367,13 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("filter_classes", %{"q" => q}, socket) when is_binary(q) do
     # Once when a search begins, not again with every key when it can't be read.
     begins = String.trim(q) != "" and String.trim(socket.assigns.class_filter) == ""
-    socket = if begins, do: Code.with_others(socket), else: socket
+    socket = if begins, do: Code.retry_others(socket), else: socket
     {:noreply, assign(socket, :class_filter, q)}
   end
 
-  def handle_event("class_order", %{"order" => order}, socket) when order in ["tree", "az"],
-    do: {:noreply, assign(socket, :class_order, order)}
+  def handle_event("class_order", %{"order" => order}, socket)
+      when order in ["folders", "tree", "az"],
+      do: {:noreply, assign(socket, :class_order, order)}
 
   def handle_event("toggle_group", %{"key" => key}, socket) when is_binary(key),
     do: {:noreply, Code.toggle_group(socket, key)}
@@ -345,7 +415,7 @@ defmodule BtAttachWeb.NextLive do
   # Classes and methods as such: a new class, another name, or gone.
 
   def handle_event("structure", %{"what" => what}, %{assigns: %{role: :owner}} = socket),
-    do: {:noreply, socket |> assign(:list_open, false) |> Structure.open(what)}
+    do: {:noreply, socket |> assign(:list_open, false) |> Structure.open(what) |> page_back()}
 
   def handle_event("structure_close", _params, socket), do: {:noreply, Structure.close(socket)}
 
@@ -361,9 +431,14 @@ defmodule BtAttachWeb.NextLive do
   # The code editor asks for completions, hovers and squiggles under these names.
   # The handler finds the class that `self` means in `:tabs`, by the editor's tab
   # id: here there is one editor, whose class the open edit names.
-  def handle_event(event, params, socket) when event in ["complete", "hover", "diagnostics"],
-    do:
-      SystemBrowser.handle_event(event, params, assign(socket, :tabs, edited_tab(socket.assigns)))
+  def handle_event(event, params, socket) when event in ["complete", "hover", "diagnostics"] do
+    # A command such as `:help Counter` is not code, so nothing is wrong with it.
+    case {event, command?(params)} do
+      {"diagnostics", true} -> {:reply, %{"diagnostics" => []}, socket}
+      {"complete", true} -> complete_command(params, socket)
+      _ -> editor_event(event, params, socket)
+    end
+  end
 
   # ⌘-click in the editor: the class, or everything that has the selector.
   def handle_event("goto_definition", %{"token" => token} = params, socket)
@@ -394,10 +469,8 @@ defmodule BtAttachWeb.NextLive do
     do: {:noreply, Find.search(socket, q)}
 
   def handle_event("find_go", %{"q" => q}, socket) when is_binary(q) do
-    case Find.hits(socket.assigns.find_index, q) do
-      [%{to: to} | _] -> {:noreply, push_patch(socket, to: to)}
-      [] -> {:noreply, Find.search(socket, q)}
-    end
+    {to, socket} = Find.enter(socket, q)
+    {:noreply, if(to, do: push_patch(socket, to: to), else: socket)}
   end
 
   # Objects
@@ -409,20 +482,54 @@ defmodule BtAttachWeb.NextLive do
        |> run(:load, "Workspace sync")
        |> then(&assign(&1, :loading, &1.assigns.running == :load))}
 
-  def handle_event("print", %{"code" => code}, %{assigns: %{running: nil}} = socket)
+  # `enter` is there when the Enter key sent the text, and only then an unfinished
+  # one gets a new line instead: Ctrl-Enter and the button always run.
+  def handle_event("print", %{"code" => code} = params, %{assigns: %{running: running}} = socket)
       when is_binary(code) do
-    case run(socket, :print, code) do
-      %{assigns: %{running: nil}} = socket -> {:noreply, socket}
-      socket -> {:noreply, push_event(socket, "work_set", %{text: ""})}
+    if params["enter"] == "true" and unfinished?(socket, code) do
+      {:noreply, push_event(socket, "work_newline", %{})}
+    else
+      case run(socket, :print, code) do
+        # Nothing to run, or something runs already.
+        %{assigns: %{running: ^running}} = socket -> {:noreply, socket}
+        socket -> {:noreply, push_event(socket, "work_set", %{text: ""})}
+      end
     end
   end
 
   def handle_event("work_fold", _params, socket),
     do: {:noreply, Work.open(socket, not socket.assigns.work_open)}
 
-  def handle_event("panel", %{"side" => side}, socket)
-      when side == "workspace" or (side == "agent" and socket.assigns.agent != nil),
-      do: {:noreply, socket |> assign(:panel, String.to_existing_atom(side)) |> Work.open(true)}
+  def handle_event("page_close", _params, %{assigns: a} = socket) do
+    if work?(a.attached, a.role) and not shut?(a) do
+      socket = socket |> Work.open(true) |> push_event("page_closed", %{})
+      # With the panel folded, the address can say so already. Going there again would read
+      # the place anew, and give up a form that is open.
+      {:noreply, if(a.closed, do: socket, else: push_patch(socket, to: a.path <> @closed))}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("box", %{"mode" => mode}, socket) when mode in ["run", "ask"],
+    do: {:noreply, Panel.box(socket, String.to_existing_atom(mode), move: true)}
+
+  def handle_event("box_switch", _params, socket),
+    do: {:noreply, Panel.box(socket, Panel.other(socket), move: true)}
+
+  # Code of the conversation, in the person's own session. The text in the box stays.
+  def handle_event("run_said", %{"id" => id}, socket) do
+    case Agent.code_of(socket.assigns, id) do
+      nil -> {:noreply, socket}
+      code -> {:noreply, socket |> run(:print, code) |> Panel.box(:run)}
+    end
+  end
+
+  # The panel opens for it, and what it is about must not go because of that.
+  def handle_event("agent_about", params, socket) do
+    socket = if shut?(socket.assigns), do: socket, else: page_back(socket)
+    {:noreply, Agent.event(socket, "about", params)}
+  end
 
   def handle_event("agent_" <> event, params, socket),
     do: {:noreply, Agent.event(socket, event, params)}
@@ -430,10 +537,16 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("work_clear", _params, socket),
     do: {:noreply, Work.clear(socket)}
 
+  def handle_event("work_unfold", %{"id" => id}, socket),
+    do: {:noreply, Work.unfold(socket, id)}
+
   def handle_event("work_again", %{"id" => id}, socket) do
     case Enum.find(socket.assigns.entries, &(to_string(&1.id) == id)) do
-      nil -> {:noreply, socket}
-      entry -> {:noreply, push_event(socket, "work_set", %{text: Work.text(entry)})}
+      nil ->
+        {:noreply, socket}
+
+      entry ->
+        {:noreply, socket |> Panel.box(:run) |> push_event("work_set", %{text: Work.text(entry)})}
     end
   end
 
@@ -443,8 +556,7 @@ defmodule BtAttachWeb.NextLive do
       do:
         {:noreply,
          socket
-         |> assign(:panel, :workspace)
-         |> Work.open(true)
+         |> Panel.box(:run)
          |> push_event("work_add", %{text: code})},
       else: {:noreply, socket}
   end
@@ -479,7 +591,18 @@ defmodule BtAttachWeb.NextLive do
     # nothing to interrupt.
     socket = assign(socket, :work_stopped, true)
 
-    case Facade.dispatch(:interrupt, %{session_pid: pid}, RequestContext.build(socket)) do
+    ctx = RequestContext.build(socket)
+
+    # Files that a command loads, and its tests, do not run in the session.
+    cancelled =
+      if load = socket.assigns.work_load,
+        do: Facade.dispatch(:cancel_tests, %{run: load}, ctx),
+        else: {:ok, 0}
+
+    interrupted = Facade.dispatch(:interrupt, %{session_pid: pid}, ctx)
+
+    # What was not stopped goes on, so it is said, and Stop is still there to press again.
+    case if(match?({:ok, _}, cancelled), do: interrupted, else: cancelled) do
       :ok ->
         {:noreply, socket}
 
@@ -597,15 +720,32 @@ defmodule BtAttachWeb.NextLive do
   defp not_run(%{assigns: %{pending: code, pending_rest: rest}} = socket, why),
     do: socket |> Work.add(%{code: code, error: why}, rest) |> ran()
 
-  # A workspace that cannot tell runs the text as one piece.
+  # A command is no code, and what a workspace cannot tell runs as it is written.
+  defp unfinished?(%{assigns: %{session_pid: pid}} = socket, code) do
+    is_pid(pid) and String.trim(code) != "" and not Commands.command?(code) and
+      Facade.dispatch(
+        :input_finished,
+        %{session_pid: pid, code: code},
+        RequestContext.build(socket)
+      ) == {:ok, false}
+  end
+
+  # A workspace that cannot tell runs the text as one piece. A command is no code.
   defp statements(pid, code, ctx) do
-    case Facade.dispatch(:statements, %{session_pid: pid, code: code}, ctx) do
+    case not Commands.command?(code) and
+           Facade.dispatch(:statements, %{session_pid: pid, code: code}, ctx) do
       {:ok, [_ | _] = statements} -> statements
       _ -> [code]
     end
   end
 
   defp evaluate(pid, kind, code, ctx) do
+    if kind == :print and Commands.command?(code),
+      do: {:command, Commands.ask(pid, code, ctx)},
+      else: evaluate_code(pid, kind, code, ctx)
+  end
+
+  defp evaluate_code(pid, kind, code, ctx) do
     case Facade.dispatch(:eval, %{session_pid: pid, code: code}, ctx) do
       # Every file of the project is loaded, which only a sync can say.
       {:ok, %{errors: [], unchangedCount: _} = term, output, warnings} when kind == :load ->
@@ -624,6 +764,21 @@ defmodule BtAttachWeb.NextLive do
   end
 
   @impl true
+  def handle_async(:look, _result, %{assigns: %{attached: true}} = socket),
+    do: {:noreply, socket}
+
+  def handle_async(:look, {:ok, {tries, :ok}}, socket), do: {:noreply, back(socket, tries)}
+
+  def handle_async(:look, {:ok, {tries, failure}}, socket),
+    do: {:noreply, socket |> failed(failure) |> look_again(tries)}
+
+  def handle_async(:look, {:exit, _reason}, socket), do: {:noreply, look_again(socket, 0)}
+
+  def handle_async(:find_index, result, socket) do
+    {to, socket} = Find.loaded(socket, result)
+    {:noreply, if(to, do: push_patch(socket, to: to), else: socket)}
+  end
+
   # The session it ran in is gone, and the list says so already.
   def handle_async(:run, _result, %{assigns: %{running: nil}} = socket), do: {:noreply, socket}
 
@@ -638,6 +793,26 @@ defmodule BtAttachWeb.NextLive do
   def handle_async(:run, {:ok, {:synced, outcome}}, socket),
     do: handle_async(:run, {:ok, outcome}, assign(socket, :synced, true))
 
+  # One request after the other, so that Stop ends a command between two of them too.
+  def handle_async(:run, {:ok, {:command, %{requests: [_ | _]} = state}}, socket) do
+    if socket.assigns.work_stopped do
+      handle_async(:run, {:ok, {:command, Commands.stopped(state)}}, socket)
+    else
+      ctx = RequestContext.build(socket)
+      load = TestRunner.new_run_id()
+
+      {:noreply,
+       socket
+       |> assign(:work_load, load)
+       |> start_async(:run, fn -> {:command, Commands.step(state, load, ctx)} end)}
+    end
+  end
+
+  def handle_async(:run, {:ok, {:command, state}}, socket) do
+    socket = if state[:synced], do: assign(socket, :synced, true), else: socket
+    listed(socket, Commands.outcome(state), nil)
+  end
+
   def handle_async(:run, {:ok, {ran, result, output, warnings}}, socket) do
     {code, object, answer} =
       case ran do
@@ -648,15 +823,41 @@ defmodule BtAttachWeb.NextLive do
     outcome = %{
       code: code,
       object: object,
+      form: with({:ok, term} <- answer, do: Work.form(code, term)),
       value: with({:ok, value} <- result, do: value, else: (_ -> nil)),
       error: with({:error, error} <- result, do: error, else: (_ -> nil)),
       output: if(is_binary(output) and output != "", do: output),
       warnings: Warnings.block(warnings)
     }
 
+    listed(socket, outcome, answer)
+  end
+
+  def handle_async(:run, {:exit, reason}, socket) do
+    Logger.error("evaluation task crashed: #{inspect(reason)}", domain: [:beamtalk, :liveview])
+
+    {:noreply,
+     socket
+     |> assign(running: nil, loading: false, work_load: nil)
+     |> Work.add(
+       %{code: socket.assigns.pending || "", error: "The evaluation ended unexpectedly."},
+       socket.assigns.pending_rest
+     )}
+  end
+
+  def handle_async(:test_op, result, socket) do
+    {:noreply, socket} = TestRunner.handle_async(:test_op, result, socket)
+    {:noreply, Tests.finish(socket, result)}
+  end
+
+  def handle_async(:test_discover, result, socket),
+    do: TestRunner.handle_async(:test_discover, result, socket)
+
+  # What ran has given `outcome`; the next statement goes on, or nothing runs.
+  defp listed(socket, outcome, answer) do
     # Stop or a mistake ends the row of statements.
     rest = socket.assigns.pending_rest
-    goes_on? = rest != [] and outcome.error == nil and not socket.assigns.work_stopped
+    goes_on? = rest != [] and outcome[:error] == nil and not socket.assigns.work_stopped
 
     socket =
       case socket.assigns.running do
@@ -676,28 +877,8 @@ defmodule BtAttachWeb.NextLive do
     if goes_on?, do: {:noreply, run_next(socket, rest)}, else: {:noreply, ran(socket)}
   end
 
-  def handle_async(:run, {:exit, reason}, socket) do
-    Logger.error("evaluation task crashed: #{inspect(reason)}", domain: [:beamtalk, :liveview])
-
-    {:noreply,
-     socket
-     |> assign(running: nil, loading: false)
-     |> Work.add(
-       %{code: socket.assigns.pending || "", error: "The evaluation ended unexpectedly."},
-       socket.assigns.pending_rest
-     )}
-  end
-
-  def handle_async(:test_op, result, socket) do
-    {:noreply, socket} = TestRunner.handle_async(:test_op, result, socket)
-    {:noreply, Tests.finish(socket, result)}
-  end
-
-  def handle_async(:test_discover, result, socket),
-    do: TestRunner.handle_async(:test_discover, result, socket)
-
   defp ran(socket) do
-    socket = assign(socket, :running, nil)
+    socket = assign(socket, running: nil, work_load: nil)
     if socket.assigns.loading, do: loaded(socket), else: after_run(socket)
   end
 
@@ -783,15 +964,54 @@ defmodule BtAttachWeb.NextLive do
          |> assign(
            attached: false,
            lost: true,
+           # Whether the project still answers is known after the next try.
+           gone: false,
+           attach_error: nil,
            session_pid: nil,
            running: nil,
-           loading: false
+           loading: false,
+           back: nil
          )
-         |> Work.lost()},
+         |> Work.lost()
+         |> look_again(0)},
       else: {:noreply, socket}
   end
 
+  # The page can be used while the answer is waited for.
+  def handle_info({:look_again, tries}, %{assigns: %{attached: false}} = socket),
+    do: {:noreply, start_async(socket, :look, fn -> {tries, WorkspaceSession.reachable()} end)}
+
   def handle_info(_message, socket), do: {:noreply, socket}
+
+  # Connect, and draw the page from what runs now. The session of before may still be
+  # there; if not, the names given in it are gone, which the page then says.
+  defp back(%{assigns: %{lost: lost, session_id: before}} = socket, tries) do
+    socket = attach(socket, tries)
+
+    if socket.assigns.attached do
+      new = lost and socket.assigns.session_id != before
+      socket |> assign(:back, if(new, do: @new_session)) |> read()
+    else
+      socket
+    end
+  end
+
+  # Only the Workspace panel takes commands, and its box is no tab.
+  defp command?(%{"code" => code} = params) when is_binary(code),
+    do: params["tab_id"] == nil and Commands.command?(code)
+
+  defp command?(_params), do: false
+
+  defp complete_command(%{"code" => code} = params, socket) do
+    case Commands.offer(code, RequestContext.build(socket)) do
+      nil -> editor_event("complete", %{params | "code" => Commands.subject(code)}, socket)
+      offered -> {:reply, %{"completions" => offered}, socket}
+    end
+  end
+
+  defp editor_event(event, params, socket),
+    do:
+      SystemBrowser.handle_event(event, params, assign(socket, :tabs, edited_tab(socket.assigns)))
 
   defp edited_tab(%{editing: %{key: {class, side, _}}}),
     do: [%{id: "next", kind: :method, class: class, side: side}]
@@ -812,6 +1032,15 @@ defmodule BtAttachWeb.NextLive do
     """
   end
 
+  # What was just opened stands on the page.
+  defp page_back(%{assigns: %{closed: true, path: path}} = socket),
+    do: push_patch(socket, to: path)
+
+  defp page_back(socket), do: socket
+
+  # Whether the page is closed. Without the panel, or with it folded, nothing would be left.
+  defp shut?(a), do: a.closed and a.work_open and work?(a.attached, a.role)
+
   # Whether the Workspace panel is on the page.
   defp work?(attached, role), do: attached and role == :owner
 
@@ -829,6 +1058,7 @@ defmodule BtAttachWeb.NextLive do
   attr :form, :any, required: true
   attr :structure_error, :any, required: true
   attr :ours, :boolean, required: true
+  attr :ask, :boolean, required: true, doc: "whether there is an agent to ask about it"
 
   # One method, open in place: its comment, its code or the editor, and who has
   # and sends the same name.
@@ -861,6 +1091,7 @@ defmodule BtAttachWeb.NextLive do
       <button type="button" class="btn" phx-click="edit" phx-value-what="method">
         {if @draft, do: "Go on editing", else: "Edit"}
       </button>
+      <About.button :if={@ask} method={@method} />
       <span :if={@draft} class="amber small">You typed something here and did not accept it.</span>
       <span :if={@ours} class="end">
         <button type="button" class="link" phx-click="structure" phx-value-what="rename-method">
@@ -913,20 +1144,24 @@ defmodule BtAttachWeb.NextLive do
   end
 
   # The class whose page, or whose Erlang file, is shown.
+  defp shown_class(%{closed: true} = assigns),
+    do: if(not shut?(assigns), do: shown_class(%{assigns | closed: false}))
+
   defp shown_class(%{page: %{name: class}}), do: class
   defp shown_class(%{erlang: %{class: class}}), do: class
   defp shown_class(_assigns), do: nil
 
   # The address of the row in the class list that is shown.
+  defp shown_row(%{package: %{name: name}}), do: Paths.package(name)
   defp shown_row(%{alias: %{name: name}}), do: Paths.alias(name)
   defp shown_row(%{erlang: %{class: nil, module: module}}), do: Paths.module(module)
 
   defp shown_row(assigns),
     do: with(class when class != nil <- shown_class(assigns), do: Paths.class(class))
 
-  attr :sites, :list, required: true, doc: "methods, those of one class next to each other"
+  attr :sites, :list, required: true, doc: "methods and fields, those of one class together"
 
-  # Methods as links, a row for each class.
+  # Methods as links, a row for each class. A field leads to its class.
   defp by_class(assigns) do
     ~H"""
     <div :for={[%{class: class} | _] = sites <- Enum.chunk_by(@sites, & &1.class)} class="sec">
@@ -934,9 +1169,16 @@ defmodule BtAttachWeb.NextLive do
       <div class="flow">
         <.link
           :for={site <- sites}
+          :if={site.selector}
           patch={Paths.method(site.class, site.side, site.selector)}
           class="sel mono"
         >{if site.side == "class", do: "class "}{site.selector}</.link>
+        <.link
+          :for={site <- sites}
+          :if={site.selector == nil}
+          patch={Paths.class(class)}
+          class="sel mono"
+        >{site.field} <span class="mute">field</span></.link>
       </div>
     </div>
     """
@@ -976,12 +1218,14 @@ defmodule BtAttachWeb.NextLive do
       phx-change="draft"
       phx-hook="KeyboardShortcuts"
       data-shortcuts={Jason.encode!(%{"mod+s" => "submit"})}
+      data-from={About.edited(@editing)}
     >
       <div
         id={"edit-cm-#{@editing.rev}"}
         class="cm-wrap"
         phx-hook="CmEditor"
         data-tab-id="next"
+        data-focus="true"
         data-autocomplete="true"
         data-lint-mode="method"
         data-wrap="true"
@@ -1018,7 +1262,7 @@ defmodule BtAttachWeb.NextLive do
           class="btn go"
           phx-disable-with="Accepting…"
         >
-          Accept <kbd>⌘S</kbd>
+          Accept <.key letter="S" />
         </button>
         <button type="button" class="btn" phx-click="cancel_edit">Cancel</button>
         <span class="mute small">Live as soon as you accept it. On disk when you save.</span>

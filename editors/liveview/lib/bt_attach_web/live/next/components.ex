@@ -25,6 +25,36 @@ defmodule BtAttachWeb.Live.Next.Components do
     """
   end
 
+  @doc "The pencil of a button that puts a text back into its box."
+  def pencil(assigns) do
+    ~H"""
+    <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16">
+      <path
+        d="M10.8 2.7l2.5 2.5L5.6 13H3v-2.6zM9 4.5L11.5 7"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.4"
+        stroke-linejoin="round"
+      />
+    </svg>
+    """
+  end
+
+  @doc "The bubble of a button that asks the agent about something."
+  def bubble(assigns) do
+    ~H"""
+    <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16">
+      <path
+        d="M3 2.7h10a1.3 1.3 0 0 1 1.3 1.3v5.6a1.3 1.3 0 0 1-1.3 1.3H7.6L4.6 13.6v-2.7H3a1.3 1.3 0 0 1-1.3-1.3V4A1.3 1.3 0 0 1 3 2.7Z"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.4"
+        stroke-linejoin="round"
+      />
+    </svg>
+    """
+  end
+
   attr :lines, :list, required: true, doc: "`SourceLines.split/2` lines"
   attr :label, :string, default: nil
 
@@ -38,13 +68,15 @@ defmodule BtAttachWeb.Live.Next.Components do
 
   attr :text, :string, required: true, doc: "a doc comment, or `nil`"
   attr :try, :boolean, required: true, doc: "whether there is a Workspace to put an example in"
-  attr :rows, :list, required: true, doc: "the classes an `@see` line can link to"
+  attr :rows, :list, required: true, doc: "the classes a name can link to"
+  attr :named, :boolean, default: false, doc: "whether code that is a class's name opens it"
 
   @doc "The documentation of a class or a method."
   def doc(assigns) do
     control = if assigns.try, do: &try_it(%{__changed__: nil, code: &1})
     link = &class_link(assigns.rows, &1)
-    html = DocFormat.to_html(assigns.text, control: control, class_link: link)
+    named = if assigns.named, do: &named_class(assigns.rows, &1)
+    html = DocFormat.to_html(assigns.text, control: control, class_link: link, code_link: named)
     assigns = assign(assigns, :html, html)
 
     ~H"""
@@ -58,6 +90,16 @@ defmodule BtAttachWeb.Live.Next.Components do
 
       ~H"""
       <.link patch={Paths.class(@name)} class="link" phx-no-format>{@name}</.link>
+      """
+    end
+  end
+
+  defp named_class(rows, name) do
+    if Enum.any?(rows, &(&1["name"] == name)) do
+      assigns = %{__changed__: nil, name: name}
+
+      ~H"""
+      <.link patch={Paths.class(@name)} class="named-class" phx-no-format><code>{@name}</code></.link>
       """
     end
   end
@@ -82,6 +124,56 @@ defmodule BtAttachWeb.Live.Next.Components do
           stroke-linejoin="round"
         />
       </svg>
+    </button>
+    """
+  end
+
+  @doc "A cross, to take something away."
+  def cross(assigns) do
+    ~H"""
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+      <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.4" />
+    </svg>
+    """
+  end
+
+  attr :letter, :string, required: true
+
+  @doc "A key together with ⌘ or Ctrl, as this computer calls it: `next.css` shows one of the two."
+  def key(assigns) do
+    ~H"""
+    <kbd class="key-cmd">⌘{@letter}</kbd><kbd class="key-ctrl">Ctrl+{@letter}</kbd>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :long, :boolean, required: true, doc: "whether there is anything to fold"
+  attr :open, :boolean, required: true
+
+  attr :click, :string,
+    required: true,
+    doc: "the event that folds and unfolds, with `value` as `id`"
+
+  attr :value, :any, required: true
+  attr :more, :string, required: true, doc: "what the button says while it is folded"
+  slot :inner_block, required: true
+
+  @doc "Something long, of which the beginning shows. All of it is in the page, so a copy has it."
+  def folding(assigns) do
+    ~H"""
+    <div class={["folding", (@long and not @open) && "short"]} id={@id}>
+      {render_slot(@inner_block)}
+    </div>
+    <button
+      :if={@long}
+      type="button"
+      class="link small more"
+      phx-click={@click}
+      phx-value-id={@value}
+      aria-expanded={to_string(@open)}
+      aria-controls={@id}
+    >
+      {if @open, do: "Show less", else: @more}
     </button>
     """
   end

@@ -6,8 +6,9 @@ defmodule BtAttach.Agent.Conversation do
   The one conversation with the agent (ADR 0169 Decision 2, BT-7277).
 
   It belongs to the front and not to a browser tab: closing a tab does not stop the
-  agent, and every tab shows the same conversation. It is kept in memory only.
-  Stopping the front ends it, and the agent with it.
+  agent, and every tab shows the same conversation. Stopping the front ends the agent.
+  With a directory for it (the option `:kept`), the conversation is written down at the
+  start and the end of each turn (`BtAttach.Agent.Kept`), so that it can be opened again.
 
   `snapshot/0` is all there is to show, `subscribe/0` sends `{:agent, snapshot}`
   whenever that changes. A snapshot is a map:
@@ -19,17 +20,48 @@ defmodule BtAttach.Agent.Conversation do
       and `:default` what *Default* stands for in it;
     * `:answered`: the last model that answered with this choice, as Claude Code reports it,
       or nil;
+    * `:used`: the person's own MCP servers that the agent has used in this conversation.
+      From the first on, it asks in `:auto`, too, as others' texts can mislead it. Only
+      what reads still runs without a question, such a server's reading tools included;
     * `:questions`: what the agent waits for, oldest first: `%{id, tool, label, what,
       kind, input}`. `kind` is `:code` if allowing the kind allows all code, else the
       tool, and `input` is all of what the tool would get;
-    * `:entries`, oldest first: `%{id, kind, ...}` with kind `:question`, `:text`,
-      `:error` or `:note` (`:text`), or `:step` (`:label`, `:what`, `:state`,
-      `:result`).
+    * `:waiting`: the messages written while the agent worked, oldest first: `%{id, text,
+      held, pictures}`, with the number of the pictures. Each is sent when the turn before
+      it has ended well. One that is `held` waits for the person: the turn was stopped or
+      failed after it was written;
+    * `:guide`: the project's own text for agents, as it was at the last look, or nil
+      (`BtAttach.Agent.Guide`). It goes along with the first question, and again when it has
+      changed;
+    * `:todo`: the agent's to-do list, as it reports it (`BtAttach.Agent.Todo`). Empty
+      once the turn is over and all is done;
+    * `:memory`: how full its memory is, `%{used, room}` in tokens, or nil while that isn't
+      known (`BtAttach.Agent.Memory`), and `:summing` whether it makes room right now;
+    * `:entries`, oldest first: `%{id, at, kind, ...}` with kind `:question` (`:text`, and
+      `:pictures`, how many went with it, and `:guide` if something was sent along about the
+      guide: its name, with `:guide_gone` once it no longer applies), `:text`, `:error` or
+      `:note` (`:text`), or
+      `:step` (`:label`, `:what`, `:state`, `:result`, and `:code` if it evaluates some).
+      `:at` orders them among other things of this node:
+      `System.unique_integer([:positive, :monotonic])`.
   """
 
   use GenServer
 
-  alias BtAttach.Agent.{Choice, Claude, ClosedFiles, Permission, Worker}
+  alias BtAttach.Agent.{
+    Choice,
+    Claude,
+    ClosedFiles,
+    Guide,
+    Kept,
+    Lent,
+    Memory,
+    Permission,
+    Picture,
+    Servers,
+    Todo,
+    Worker
+  }
 
   require Logger
 
@@ -37,16 +69,37 @@ defmodule BtAttach.Agent.Conversation do
   # The oldest entries go first. Claude Code keeps the whole session itself.
   @max_entries 500
   @max_prompt 100_000
+  @max_waiting 10
 
   defstruct status: :idle,
             entries: [],
             next: 1,
             session: nil,
+            # The file it is kept in, and its first words. Nothing is kept before a question.
+            kept: nil,
+            title: nil,
+            # What this front has last read or written there (`Kept`).
+            version: nil,
             worker: nil,
             mode: :ask,
             questions: [],
+            waiting: [],
+            # The processes that the names of the lent objects belong to (`Lent`), one for each
+            # question that has any, with their number, the newest first.
+            lent: [],
+            todo: %Todo{},
+            memory: %Memory{},
             # The kinds the person allowed for the rest of this turn.
             allowed: MapSet.new(),
+            # The person's own MCP servers that Claude Code has, what it says of each, and
+            # those that the agent has used in this conversation.
+            servers: nil,
+            states: %{},
+            # The states of the program that runs now.
+            reached: %{},
+            used: [],
+            # The notes about them that are shown once in a conversation.
+            told: MapSet.new(),
             choice: Choice.none(),
             default: Choice.none(),
             answered: nil,
@@ -55,18 +108,62 @@ defmodule BtAttach.Agent.Conversation do
             asked: Choice.none(),
             worked: nil,
             refused?: false,
+            # The guide as it is now, and the version that the agent has: nil for none,
+            # `:unknown` in an opened conversation, or `:withdrawn` once it was told that it
+            # no longer applies. A turn that failed or was stopped leaves that uncertain.
+            guide: nil,
+            has_guide: nil,
+            # What it was told that is, and what the person switched it to here if that could
+            # not be remembered. And whether the last look at it failed.
+            guide_name: nil,
+            guide_on: nil,
+            guide_unsure?: false,
+            sure?: true,
             opts: []
 
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
   end
 
-  @doc "Ask a question. One at a time: `{:error, :busy}` while the agent works."
-  @spec ask(GenServer.server(), String.t()) :: :ok | {:error, :busy | :empty | :too_long}
-  def ask(server \\ __MODULE__, prompt) when is_binary(prompt),
-    do: GenServer.call(server, {:ask, String.trim(prompt)})
+  @doc """
+  Ask a question, with pictures or without. While the agent works it waits for the end of
+  the turn.
 
-  @doc "Stop the agent and what it evaluates in the workspace."
+  Claude Code would take it in the middle of a turn, too, and read it after the tool that
+  runs. But then nobody could change it or take it back, or see when it was read.
+
+  `:brings_in` means that it would bring in a text of one of the person's servers with
+  nobody asked (`BtAttach.Agent.Servers.brings_in?/2`).
+
+  `objects` are live objects that the text names (`BtAttach.Agent.Lent`). They are lent to
+  the agent when the message is sent, until this conversation ends. If that fails, nothing
+  is sent, and `{:not_lent, sentence}` says why.
+  """
+  @spec ask(GenServer.server(), String.t(), [Picture.t()], [Lent.t()]) ::
+          :ok
+          | {:error,
+             :empty
+             | :too_long
+             | :too_many
+             | :too_many_pictures
+             | :brings_in
+             | {:not_lent, String.t()}}
+  def ask(server \\ __MODULE__, prompt, pictures \\ [], objects \\ [])
+      when is_binary(prompt) and is_list(pictures) and is_list(objects),
+      do: GenServer.call(server, {:ask, String.trim(prompt), pictures, objects})
+
+  @doc "Take a waiting message back. The reply has its text, its pictures and its objects."
+  @spec take_back(GenServer.server(), pos_integer()) ::
+          {:ok, String.t(), [Picture.t()], [Lent.t()]} | {:error, :gone}
+  def take_back(server \\ __MODULE__, id), do: GenServer.call(server, {:take_back, id})
+
+  @doc "Send a held message after all: now, or when the turn that runs has ended."
+  @spec release(GenServer.server(), pos_integer()) :: :ok | {:error, :gone | :brings_in}
+  def release(server \\ __MODULE__, id), do: GenServer.call(server, {:release, id})
+
+  @doc """
+  Stop the agent and what it evaluates in the workspace. What waits is held, and not sent.
+  """
   @spec stop(GenServer.server()) :: :ok
   def stop(server \\ __MODULE__), do: GenServer.call(server, :stop)
 
@@ -79,8 +176,8 @@ defmodule BtAttach.Agent.Conversation do
   def answer(server \\ __MODULE__, id, answer), do: GenServer.call(server, {:answer, id, answer})
 
   @doc """
-  Change the mode, also in the middle of a turn. `:auto` allows what is being asked, and
-  `:ask` holds from the next call on.
+  Change the mode, also in the middle of a turn. `:auto` allows what is being asked,
+  unless it would ask that, too, and `:ask` holds from the next call on.
   """
   @spec set_mode(GenServer.server(), Permission.mode()) :: :ok
   def set_mode(server \\ __MODULE__, mode) when mode in [:ask, :auto],
@@ -96,9 +193,33 @@ defmodule BtAttach.Agent.Conversation do
         }) :: :ok | {:error, :not_offered}
   def choose(server \\ __MODULE__, change), do: GenServer.call(server, {:choose, change})
 
+  @doc "Look at the project's guide again. Whoever follows the conversation gets it."
+  @spec look_at_guide(GenServer.server()) :: :ok
+  def look_at_guide(server \\ __MODULE__), do: GenServer.call(server, :look_at_guide)
+
+  @doc "Use the project's guide or not, from the next question on."
+  @spec use_guide(GenServer.server(), boolean()) :: :ok | {:error, String.t()}
+  def use_guide(server \\ __MODULE__, on?) when is_boolean(on?),
+    do: GenServer.call(server, {:use_guide, on?})
+
   @doc "Forget the conversation; the next question starts another one."
   @spec clear(GenServer.server()) :: :ok | {:error, :busy}
   def clear(server \\ __MODULE__), do: GenServer.call(server, :clear)
+
+  @doc "The conversations before this one, the latest first (`BtAttach.Agent.Kept`)."
+  @spec older(GenServer.server()) :: [Kept.head()]
+  def older(server \\ __MODULE__), do: GenServer.call(server, :older)
+
+  @doc """
+  Go on with an older conversation instead of this one, which is kept. Messages that wait for
+  the person (`held`) come along, as they do with `clear/1`.
+  """
+  @spec open(GenServer.server(), String.t()) :: :ok | {:error, :busy | :gone}
+  def open(server \\ __MODULE__, id), do: GenServer.call(server, {:open, id})
+
+  @doc "Delete an older conversation. Claude Code's own record of it stays with Claude Code."
+  @spec delete(GenServer.server(), String.t()) :: :ok | {:error, :not_deleted}
+  def delete(server \\ __MODULE__, id), do: GenServer.call(server, {:delete, id})
 
   @spec snapshot(GenServer.server()) :: %{
           status: atom(),
@@ -106,7 +227,16 @@ defmodule BtAttach.Agent.Conversation do
           choice: Choice.t(),
           default: Choice.t(),
           answered: String.t() | nil,
+          used: [String.t()],
+          guide: Guide.t() | nil,
+          servers: [%{name: String.t(), address: String.t(), state: String.t()}],
           questions: [map()],
+          waiting: [
+            %{id: pos_integer(), text: String.t(), held: boolean(), pictures: non_neg_integer()}
+          ],
+          todo: [Todo.task()],
+          memory: %{used: pos_integer(), room: pos_integer()} | nil,
+          summing: boolean(),
           entries: [map()]
         }
   def snapshot(server \\ __MODULE__), do: GenServer.call(server, :snapshot)
@@ -126,68 +256,153 @@ defmodule BtAttach.Agent.Conversation do
     # So that `terminate/2` runs when the front stops.
     Process.flag(:trap_exit, true)
     # After a crash, the pages that show the lost conversation show the new one.
-    {:ok, publish(new(opts))}
+    {:ok, publish(new(opts)), {:continue, :look_at_guide}}
   end
+
+  # Not in `init/1`, which the start of the front waits for.
+  @impl true
+  def handle_continue(:look_at_guide, state), do: {:noreply, look_at(state)}
 
   @impl true
   def handle_call(:snapshot, _from, state), do: {:reply, view(state), state}
 
   def handle_call(:working?, _from, state), do: {:reply, state.status != :idle, state}
 
-  def handle_call({:ask, ""}, _from, state), do: {:reply, {:error, :empty}, state}
+  def handle_call({:ask, "", [], _objects}, _from, state), do: {:reply, {:error, :empty}, state}
 
-  def handle_call({:ask, prompt}, _from, state) when byte_size(prompt) > @max_prompt,
+  def handle_call({:ask, prompt, _, _}, _from, state) when byte_size(prompt) > @max_prompt,
     do: {:reply, {:error, :too_long}, state}
 
-  def handle_call({:ask, prompt}, _from, %{status: :idle} = state) do
-    state = add(state, %{kind: :question, text: prompt})
-    given = Choice.given(state.choice, state.default)
+  def handle_call({:ask, prompt, pictures, objects}, _from, state) do
+    servers = configured(state)
 
-    # A running Claude Code keeps its model. Another one resumes the same conversation.
-    if given != state.given, do: end_worker(state.worker)
+    cond do
+      length(pictures) > Picture.max_count() ->
+        {:reply, {:error, :too_many_pictures}, state}
 
-    worker =
-      case if(given == state.given, do: state.worker) do
-        nil ->
-          Worker.start(prompt, state.session, [given: given] ++ state.opts)
+      Servers.brings_in?(servers, prompt) ->
+        {:reply, {:error, :brings_in}, state}
 
-        {pid, _ref, _guard} = worker ->
-          Worker.ask(pid, prompt)
-          worker
-      end
+      state.status == :idle ->
+        case lend(state, objects) do
+          {:ok, state} -> {:reply, :ok, publish(begin(state, prompt, pictures, servers))}
+          {:error, sentence} -> {:reply, {:error, {:not_lent, sentence}}, state}
+        end
 
-    state = %{state | status: :running, worker: worker, given: given, asked: state.choice}
-    {:reply, :ok, publish(%{state | allowed: MapSet.new(), refused?: false})}
+      length(state.waiting) >= @max_waiting ->
+        {:reply, {:error, :too_many}, state}
+
+      true ->
+        message = %{id: state.next, text: prompt, held: false}
+        message = Map.merge(message, %{pictures: pictures, objects: objects})
+        state = %{state | waiting: state.waiting ++ [message], next: state.next + 1}
+        {:reply, :ok, publish(state)}
+    end
   end
 
-  def handle_call({:ask, _prompt}, _from, state), do: {:reply, {:error, :busy}, state}
+  def handle_call({:take_back, id}, _from, state) do
+    case Enum.split_with(state.waiting, &(&1.id == id)) do
+      {[message], rest} ->
+        reply = {:ok, message.text, message.pictures, message.objects}
+        {:reply, reply, publish(%{state | waiting: rest})}
+
+      {[], _} ->
+        {:reply, {:error, :gone}, state}
+    end
+  end
+
+  def handle_call({:release, id}, _from, state) do
+    message = Enum.find(state.waiting, &(&1.id == id))
+
+    cond do
+      message == nil ->
+        {:reply, {:error, :gone}, state}
+
+      Servers.brings_in?(configured(state), message.text) ->
+        {:reply, {:error, :brings_in}, state}
+
+      true ->
+        waiting = Enum.map(state.waiting, &if(&1.id == id, do: %{&1 | held: false}, else: &1))
+        state = %{state | waiting: waiting}
+        {:reply, :ok, publish(if(state.status == :idle, do: next(state), else: state))}
+    end
+  end
 
   def handle_call(:stop, _from, %{status: :running, worker: {_pid, _ref, guard}} = state) do
     Worker.stop(guard)
-    {:reply, :ok, publish(%{state | status: :stopping, questions: []})}
+    {:reply, :ok, publish(hold(%{state | status: :stopping, questions: []}))}
   end
 
   def handle_call(:stop, _from, state), do: {:reply, :ok, state}
 
   def handle_call(:clear, _from, %{status: :idle} = state) do
     end_worker(state.worker)
-    kept = Map.take(state, [:next, :choice, :worked])
-    {:reply, :ok, publish(struct!(new(state.opts), kept))}
+    {:reply, :ok, publish(another(state))}
   end
 
   def handle_call(:clear, _from, state), do: {:reply, {:error, :busy}, state}
 
+  def handle_call(:older, _from, state),
+    do: {:reply, Enum.reject(Kept.list(dir(state)), &(&1.id == state.kept)), state}
+
+  def handle_call({:open, _id}, _from, %{status: status} = state) when status != :idle,
+    do: {:reply, {:error, :busy}, state}
+
+  def handle_call({:open, id}, _from, %{kept: id} = state), do: {:reply, :ok, state}
+
+  def handle_call({:open, id}, _from, state) do
+    case Kept.load(dir(state), id) do
+      {:ok, head, entries} ->
+        end_worker(state.worker)
+        state = another(state)
+        state = %{state | kept: id, version: head.version, title: head.title}
+        state = %{state | session: head.session, used: Kept.used_by(head)} |> marked()
+        state = with_guide(state, head)
+        {:reply, :ok, publish(Enum.reduce(entries, state, &add(&2, &1)))}
+
+      :error ->
+        {:reply, {:error, :gone}, state}
+    end
+  end
+
+  # The one that is open would be written again.
+  def handle_call({:delete, id}, _from, %{kept: id} = state),
+    do: {:reply, {:error, :not_deleted}, state}
+
+  def handle_call({:delete, id}, _from, state) do
+    case Kept.delete(dir(state), id) do
+      :ok -> {:reply, :ok, state}
+      {:error, _reason} -> {:reply, {:error, :not_deleted}, state}
+    end
+  end
+
   # From the worker, which waits for the reply.
   def handle_call({:may, pid, request, reading}, _from, %{worker: {pid, _, _}} = state)
       when state.status == :running do
-    case Permission.decide(request, state.mode, state.allowed, reading) do
+    # What others wrote can mislead the agent, so from then on Auto asks, too.
+    state = marked(state)
+    mode = if state.mode == :auto and state.used != [], do: :wary, else: state.mode
+    names = Servers.names(state.servers)
+    state = reached(state, request)
+
+    case Permission.decide(request, mode, state.allowed, reading, names) do
       {:ask, kind} ->
         question =
           request["tool_name"]
           |> Claude.step(request["tool_input"])
-          |> Map.merge(%{id: request["request_id"], kind: kind, input: request["tool_input"]})
+          |> Map.merge(%{
+            id: request["request_id"],
+            kind: kind,
+            input: request["tool_input"],
+            reads: Permission.reads?(request)
+          })
 
         {:reply, :wait, publish(%{state | questions: state.questions ++ [question]})}
+
+      :allow ->
+        # Reading is a use of its server, too.
+        used = use_server(state, %{kind: request["tool_name"]})
+        {:reply, :allow, if(used == state, do: state, else: publish(used))}
 
       answer ->
         {:reply, answer, state}
@@ -212,10 +427,12 @@ defmodule BtAttach.Agent.Conversation do
         {:reply, {:error, :gone}, state}
 
       {question, :kind} ->
+        state = use_server(state, question)
         state = %{state | allowed: MapSet.put(state.allowed, question.kind)}
         {:reply, :ok, publish(settle(state, &(&1.kind == question.kind), :allow))}
 
-      {_, :once} ->
+      {question, :once} ->
+        state = use_server(state, question)
         {:reply, :ok, publish(settle(state, &(&1.id == id), :allow))}
 
       {_, {:no, sentence}} ->
@@ -232,22 +449,59 @@ defmodule BtAttach.Agent.Conversation do
       else: {:reply, {:error, :not_offered}, state}
   end
 
+  def handle_call(:look_at_guide, _from, state), do: {:reply, :ok, look_at(state)}
+
+  def handle_call({:use_guide, on?}, _from, state) do
+    remembered = Keyword.get(state.opts, :switch_guide, fn _on? -> :ok end).(on?)
+    # What can't be remembered holds here. And it shows at once, whatever the look gives.
+    guide = state.guide && %{state.guide | on: on?}
+    state = %{state | guide: guide, guide_on: if(remembered != :ok, do: on?)}
+    {:reply, remembered, publish(seen(state))}
+  end
+
   def handle_call({:set_mode, mode}, _from, %{mode: mode} = state), do: {:reply, :ok, state}
 
   def handle_call({:set_mode, :ask}, _from, state),
     do: {:reply, :ok, publish(%{state | mode: :ask})}
 
   def handle_call({:set_mode, :auto}, _from, state) do
-    text = "Auto: the agent can now run any command as you, and nobody asks you first."
-    state = add(%{state | mode: :auto}, %{kind: :note, text: text})
-    {:reply, :ok, publish(settle(state, fn _ -> true end, :allow))}
+    state = marked(state)
+
+    # First the reading of the person's servers, which Auto allows: after it the rest is
+    # still a question.
+    reading? = &(&1.reads and Servers.tool(&1.kind) != nil)
+    read = Enum.filter(state.questions, reading?)
+
+    state =
+      read
+      |> Enum.reduce(%{state | mode: :auto}, &use_server(&2, &1))
+      |> settle(reading?, :allow)
+
+    if state.used == [] do
+      own =
+        case Servers.names(configured(state)) do
+          [] -> ""
+          names -> " Only tools of #{Enum.join(names, " and ")} that can write still ask."
+        end
+
+      text = "Auto: the agent can now run any command as you, and nobody asks you first." <> own
+      state = add(state, %{kind: :note, text: text})
+      # Another tool of one of the person's servers asks in Auto, too.
+      {:reply, :ok, publish(settle(state, &(Servers.tool(&1.kind) == nil), :allow))}
+    else
+      {:reply, :ok, publish(tell_why(state))}
+    end
   end
 
   @impl true
   def handle_info({:agent_message, pid, message}, %{worker: {pid, _, _}} = state) do
     before = state
-    state = if id = message["session_id"], do: %{state | session: id}, else: state
+    state = if id = message["session_id"], do: in_session(state, id), else: state
     state = if model = Claude.answered_by(message), do: answered(state, model), else: state
+    state = if states = Claude.states(message), do: connected(state, states), else: state
+    state = %{state | todo: Todo.take(state.todo, message)}
+    state = %{state | memory: Memory.take(state.memory, message)}
+    state = if Memory.summed_up?(message), do: summed_up(state), else: state
     state = message |> Claude.entries() |> Enum.reduce(state, &take/2)
     {:noreply, if(view(state) == view(before), do: state, else: publish(state))}
   end
@@ -256,74 +510,392 @@ defmodule BtAttach.Agent.Conversation do
     do: {:noreply, publish(%{state | questions: Enum.reject(state.questions, &(&1.id == id))})}
 
   def handle_info({:agent_forgot, pid}, %{worker: {pid, _, _}} = state),
-    do: {:noreply, %{state | session: nil}}
+    do:
+      {:noreply,
+       publish(%{state | session: nil, has_guide: nil, todo: %Todo{}, memory: %Memory{}})}
 
   def handle_info({:agent_refused_model, pid}, %{worker: {pid, _, _}} = state),
     do: {:noreply, %{state | refused?: true}}
 
   def handle_info({:agent_turn, pid, how}, %{worker: {pid, _, _}, status: :running} = state) do
-    state = finish_steps(state)
+    state = finish_steps(%{state | status: :idle})
 
     state =
       case how do
-        :ok -> state
-        {:error, sentence} -> state |> add(%{kind: :error, text: sentence}) |> back()
+        :ok -> next(state)
+        {:error, sentence} -> failed(state, sentence)
       end
 
-    {:noreply, publish(%{state | status: :idle})}
+    {:noreply, publish(keep(state))}
   end
 
   def handle_info({:agent_ended, pid, sentence}, %{worker: {pid, ref, _}, status: :running} = s) do
     Process.demonitor(ref, [:flush])
-    state = finish_steps(%{s | worker: nil})
-    state = state |> add(%{kind: :error, text: sentence}) |> back()
-    {:noreply, publish(%{state | status: :idle})}
+    state = failed(finish_steps(%{s | worker: nil, status: :idle}), sentence)
+    {:noreply, publish(keep(state))}
   end
 
   def handle_info({:DOWN, ref, :process, _pid, reason}, %{worker: {_, ref, _}} = state) do
-    state = finish_steps(%{state | worker: nil})
+    status = state.status
+    state = finish_steps(%{state | worker: nil, status: :idle})
 
     state =
-      case state.status do
+      case status do
         :idle ->
           state
 
         :stopping ->
-          add(state, %{
-            kind: :note,
-            text: "Stopped. What the agent changed until then is under Changes."
-          })
+          state = %{state | sure?: false}
+          text = "Stopped. What the agent changed until then is under Changes."
+          # What was written after the stop is meant to be sent.
+          state |> add(%{kind: :note, text: text}) |> next()
 
         :running ->
           Logger.error("The agent's process ended: #{inspect(reason)}")
 
-          add(state, %{
-            kind: :error,
-            text: "The agent ended unexpectedly. Ask again to start it anew."
-          })
+          failed(state, "The agent ended unexpectedly. Ask again to start it anew.")
       end
 
-    {:noreply, publish(%{state | status: :idle})}
+    {:noreply, publish(if(status == :idle, do: state, else: keep(state)))}
   end
 
   def handle_info(_message, state), do: {:noreply, state}
 
   @impl true
-  def terminate(_reason, state), do: end_worker(state.worker)
+  def terminate(_reason, state) do
+    if state.status != :idle, do: keep(state)
+    end_worker(state.worker)
+  end
+
+  # Another conversation, with what the person chose and wrote.
+  defp another(state) do
+    for {owner, _count} <- state.lent, do: Lent.give_back(owner)
+    kept = Map.take(state, [:next, :choice, :worked, :waiting, :guide, :guide_on])
+    struct!(new(state.opts), kept)
+  end
 
   defp new(opts) do
     %__MODULE__{
       opts: opts,
       default: Keyword.get(opts, :default, Choice.none()),
+      servers: Servers.none(),
       choice: Choice.read(opts[:choice_file])
     }
   end
+
+  # Written down at once: without it nobody can go on, whatever ends the front.
+  defp in_session(%{session: id} = state, id), do: state
+  defp in_session(state, id), do: keep(%{marked(state) | session: id})
+
+  defp dir(state), do: Keyword.get(state.opts, :kept, fn -> nil end).()
+
+  defp keep(%{kept: nil} = state), do: state
+
+  defp keep(state) do
+    state = state |> apart() |> marked()
+    :ok = Kept.mark(dir(state), state.session, state.used)
+    version = Kept.new_id()
+
+    head = %{
+      id: state.kept,
+      at: System.os_time(:second),
+      title: state.title,
+      session: state.session,
+      used: state.used,
+      version: version,
+      # Not only with the question it went with: of a long conversation the first ones go.
+      guide: state.has_guide && state.guide_name,
+      guide_gone: state.has_guide == :withdrawn
+    }
+
+    entries = state.entries |> Enum.reverse() |> Enum.map(&Map.drop(&1, [:id, :at]))
+
+    case Kept.store(dir(state), head, entries) do
+      :ok -> %{state | version: version}
+      {:error, :not_kept} -> state
+    end
+  end
+
+  # Another front of the person has gone on with this conversation. Neither may overwrite the
+  # other, so from here on it is one of its own.
+  defp apart(%{version: version} = state) do
+    case Kept.look(dir(state), state.kept) do
+      {:ok, head} when head.version != version -> %{state | kept: Kept.new_id()}
+      _ -> state
+    end
+  end
+
+  # Another front can go on with the same session of Claude Code, now or later. The texts of
+  # a server that is used there are then in what the agent remembers here, too.
+  defp marked(state) do
+    case Kept.used_in(dir(state), state.session) -- state.used do
+      [] ->
+        state
+
+      new ->
+        state = %{state | used: state.used ++ new, allowed: MapSet.new()}
+        if state.mode == :auto, do: tell_why(state), else: state
+    end
+  end
+
+  # Start a turn. The pictures go with it, and only their number stays here.
+  defp begin(state, prompt, pictures, servers) do
+    had = state.has_guide
+    {state, sent, about} = guided(state, prompt)
+    question = %{kind: :question, text: prompt, pictures: length(pictures)}
+    state = add(state, Map.merge(question, about))
+
+    # In a conversation that goes on: else the mark at the question says enough.
+    state =
+      if is_binary(had) and is_binary(state.has_guide) and had != state.has_guide,
+        do: add(state, %{kind: :note, text: "The agent has #{about.guide} as it is now."}),
+        else: state
+
+    sent = Servers.bring_in_nothing(servers, sent) <> prompt
+
+    title =
+      if pictures != [] and Kept.asked(prompt) == "", do: "A picture", else: Kept.title(prompt)
+
+    state = %{state | kept: state.kept || Kept.new_id(), title: state.title || title}
+    given = Choice.given(state.choice, state.default)
+    same_model? = state.choice.model == state.asked.model
+    state = if same_model?, do: state, else: %{state | memory: Memory.other_model(state.memory)}
+
+    # A running Claude Code keeps its model and its servers, and one that isn't signed in
+    # to a server, or didn't reach it, may stay so. Another one resumes the same conversation.
+    same? =
+      given == state.given and Servers.same?(servers, state.servers) and
+        not Enum.any?(Map.values(state.states), &(&1 in ["needs-auth", "failed"]))
+
+    if not same?, do: end_worker(state.worker)
+
+    worker =
+      case if(same?, do: state.worker) do
+        nil ->
+          opts = [given: given] ++ with_servers(state.opts, servers)
+          Worker.start({sent, pictures}, state.session, opts)
+
+        {pid, _ref, _guard} = worker ->
+          Worker.ask(pid, {sent, pictures})
+          worker
+      end
+
+    state = %{
+      state
+      | status: :running,
+        reached: if(worker == state.worker, do: state.reached, else: %{}),
+        worker: worker,
+        given: given,
+        asked: state.choice,
+        servers: servers,
+        allowed: MapSet.new(),
+        refused?: false
+    }
+
+    keep(
+      Enum.reduce(servers.refused, state, fn {_name, why}, state -> tell_once(state, why, why) end)
+    )
+  end
+
+  # What goes in front of this question about the project's guide, if anything has to.
+  defp guided(state, prompt) do
+    state = seen(state)
+    guide = state.guide
+    version = Guide.version(guide)
+
+    cond do
+      # The look failed, and what the agent has may still be right.
+      state.guide_unsure? ->
+        {state, "", %{}}
+
+      # A command of Claude Code has to come first. The guide goes with the next question.
+      String.starts_with?(prompt, "/") ->
+        {state, "", %{}}
+
+      version != nil and version == state.has_guide and state.sure? ->
+        {state, "", %{}}
+
+      version != nil ->
+        state = %{state | has_guide: version, guide_name: guide.name, sure?: true}
+        {state, Guide.told(guide), %{guide: guide.name}}
+
+      state.has_guide not in [nil, :withdrawn] or
+          (state.has_guide == :withdrawn and not state.sure?) ->
+        gone = %{guide: state.guide_name, guide_gone: true}
+        {%{state | has_guide: :withdrawn, sure?: true}, Guide.withdrawn(gone.guide), gone}
+
+      true ->
+        {state, "", %{}}
+    end
+  end
+
+  defp seen(state) do
+    case Keyword.get(state.opts, :guide, fn -> nil end).() do
+      :unsure -> %{state | guide: chosen(state.guide, state), guide_unsure?: true}
+      guide -> %{state | guide: chosen(guide, state), guide_unsure?: false}
+    end
+  end
+
+  defp chosen(%{} = guide, %{guide_on: on?}) when is_boolean(on?), do: %{guide | on: on?}
+  defp chosen(guide, _state), do: guide
+
+  defp look_at(state) do
+    now = seen(state)
+    if now.guide == state.guide, do: now, else: publish(now)
+  end
+
+  # The agent of an opened conversation may have one, but which isn't known.
+  defp with_guide(state, %{guide: nil}), do: state
+
+  defp with_guide(state, %{guide: name, guide_gone: gone?}) do
+    has = if gone?, do: :withdrawn, else: :unknown
+    %{state | has_guide: has, guide_name: name, sure?: false}
+  end
+
+  # Read each time: a change counts from the next question on.
+  defp configured(state), do: Keyword.get(state.opts, :servers, &Servers.none/0).()
+
+  defp with_servers(opts, servers), do: Keyword.put(opts, :servers, servers)
+
+  # What Claude Code says about the person's servers, at its start and when it is asked.
+  defp connected(state, states) do
+    states = Map.take(states, Servers.names(state.servers))
+    changed = for {name, now} <- Enum.sort(states), state.states[name] != now, do: {name, now}
+    state = %{state | states: states, reached: states}
+
+    Enum.reduce(changed, state, fn {name, now}, state ->
+      case now do
+        "needs-auth" ->
+          add(state, %{
+            kind: :note,
+            text:
+              "You aren't signed in to #{name}, so the agent can't use it. Run " <>
+                "`claude mcp login #{name}` in a terminal, then ask again."
+          })
+
+        "failed" ->
+          add(state, %{
+            kind: :note,
+            text: "#{name} (#{state.servers.addresses[name]}) can't be reached now."
+          })
+
+        _ ->
+          state
+      end
+    end)
+  end
+
+  # Set when a call is allowed, not when its answer comes: nothing can run in between. What
+  # was allowed before was allowed without the texts of this server.
+  defp use_server(state, question) do
+    with {server, _tool} <- Servers.tool(question.kind),
+         true <- server in Servers.names(state.servers),
+         false <- server in state.used do
+      # Kept before the call is allowed: opened again, the conversation still has the texts.
+      state = keep(%{state | used: state.used ++ [server], allowed: MapSet.new()})
+
+      if state.mode == :auto, do: tell_why(state), else: state
+    else
+      _ -> state
+    end
+  end
+
+  # A server that was still connecting is there once one of its tools can be used. For one
+  # without a sign-in a tool proves nothing: there may be one that offers to sign in.
+  defp reached(state, request) do
+    with {server, _tool} <- Servers.tool(request["tool_name"]),
+         true <- state.reached[server] in [nil, "pending"] do
+      %{state | reached: Map.put(state.reached, server, "connected")}
+    else
+      _ -> state
+    end
+  end
+
+  defp tell_why(%{used: [first | _]} = state) do
+    text = "#{first}'s texts can mislead, so Auto asks now."
+    tell_once(state, :why, text)
+  end
+
+  defp tell_once(state, key, text) do
+    if key in state.told,
+      do: state,
+      else: add(%{state | told: MapSet.put(state.told, key)}, %{kind: :note, text: text})
+  end
+
+  # Send the first message that waits for the end of a turn, if there is one.
+  defp next(state) do
+    case Enum.find(state.waiting, &(not &1.held)) do
+      nil ->
+        state
+
+      message ->
+        servers = configured(state)
+
+        # The person may have named another server since it was written.
+        with false <- Servers.brings_in?(servers, message.text),
+             {:ok, state} <- lend(state, message.objects) do
+          state = %{state | waiting: List.delete(state.waiting, message)}
+          begin(state, message.text, message.pictures, servers)
+        else
+          true -> not_sent(state, "it would bring in a server's text by itself.")
+          {:error, sentence} -> not_sent(state, sentence)
+        end
+    end
+  end
+
+  defp not_sent(state, why) do
+    state |> add(%{kind: :error, text: "A waiting message was not sent: #{why}"}) |> hold()
+  end
+
+  # The names belong to this conversation, and go when another one takes its place.
+  defp lend(state, []), do: {:ok, state}
+
+  defp lend(state, objects) do
+    owner = Lent.owner()
+
+    case Keyword.get(state.opts, :lend, &Lent.lend/2).(owner, objects) do
+      :ok ->
+        {:ok, %{state | lent: newest([{owner, length(objects)} | state.lent])}}
+
+      {:error, _} = error ->
+        Lent.give_back(owner)
+        error
+    end
+  end
+
+  # Those of the oldest questions go when there are too many.
+  defp newest(lent) do
+    {kept, _count} =
+      Enum.flat_map_reduce(lent, 0, fn {owner, count} = one, before ->
+        if before + count <= Lent.most() do
+          {[one], before + count}
+        else
+          Lent.give_back(owner)
+          {[], Lent.most()}
+        end
+      end)
+
+    kept
+  end
+
+  # What waits was written for a turn that went on.
+  defp hold(state), do: %{state | waiting: Enum.map(state.waiting, &%{&1 | held: true})}
+
+  # The question may not have reached Claude Code, and what went along with it neither.
+  defp failed(state, sentence),
+    do: %{state | sure?: false} |> add(%{kind: :error, text: sentence}) |> back() |> hold()
 
   defp choose_now(state, choice) do
     Choice.write(state.opts[:choice_file], choice)
     # Who answered belongs to the model that was chosen then.
     answered = if choice.model == state.asked.model, do: state.answered
     %{state | choice: choice, answered: answered}
+  end
+
+  defp summed_up(state) do
+    text = "Claude Code summed the conversation up, to make room in the agent’s memory."
+    # What it had of the project's guide may be gone with the rest.
+    add(%{state | sure?: false}, %{kind: :note, text: text})
   end
 
   defp answered(state, model) do
@@ -365,9 +937,17 @@ defmodule BtAttach.Agent.Conversation do
   defp take({:step, id, step}, state),
     do: add(state, Map.merge(step, %{kind: :step, use: id, state: :running, result: ""}))
 
+  defp take({:step_closed, id}, state) do
+    closed = %{state: :refused, result: ClosedFiles.sentence()}
+    update_steps(state, &(&1.use == id), &Map.merge(&1, closed))
+  end
+
   defp take({:step_done, id, how, result}, state) do
     update_steps(state, &(&1.use == id), fn step ->
       cond do
+        how == :failed and step.state == :refused ->
+          step
+
         how != :failed ->
           %{step | state: how, result: result}
 
@@ -385,9 +965,11 @@ defmodule BtAttach.Agent.Conversation do
   end
 
   # A step whose end was not reported: the agent was stopped or failed in it. Its
-  # question is gone, too.
+  # question is gone, too, and a to-do list that is done.
   defp finish_steps(state) do
-    %{state | questions: []}
+    memory = %{state.memory | summing: false}
+
+    %{state | questions: [], todo: Todo.settle(state.todo), memory: memory}
     |> update_steps(&(&1.state == :running), &%{&1 | state: :stopped})
   end
 
@@ -412,7 +994,12 @@ defmodule BtAttach.Agent.Conversation do
   end
 
   defp add(state, entry) do
-    entries = Enum.take([Map.put(entry, :id, state.next) | state.entries], @max_entries)
+    # As the runs of the person are numbered, to put both in one order (`Next.Stream`).
+    at = System.unique_integer([:positive, :monotonic])
+
+    entries =
+      Enum.take([Map.merge(entry, %{id: state.next, at: at}) | state.entries], @max_entries)
+
     %{state | entries: entries, next: state.next + 1}
   end
 
@@ -423,9 +1010,26 @@ defmodule BtAttach.Agent.Conversation do
       choice: state.choice,
       default: state.default,
       answered: state.answered,
+      used: state.used,
+      guide: state.guide,
+      servers: servers(state),
       questions: state.questions,
+      waiting:
+        for one <- state.waiting do
+          one |> Map.delete(:objects) |> Map.put(:pictures, length(one.pictures))
+        end,
+      todo: state.todo.tasks,
+      # Another model can hold more or less, and says so only with its first answer.
+      memory: if(state.choice.model == state.asked.model, do: Memory.shown(state.memory)),
+      summing: state.memory.summing,
       entries: Enum.reverse(state.entries)
     }
+  end
+
+  # The person's servers that the running program was started with.
+  defp servers(state) do
+    for {name, address} <- Enum.sort(state.servers.addresses),
+        do: %{name: name, address: address, state: state.reached[name] || "pending"}
   end
 
   defp publish(state) do

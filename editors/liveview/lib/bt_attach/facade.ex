@@ -68,6 +68,8 @@ defmodule BtAttach.Facade do
     autoflush: :read,
     # The project's name, for `/next`.
     project: :read,
+    # What the loaded packages say about themselves, for the page of one in `/next`.
+    packages: :read,
     # BT-2598: reload a `.bt` file from disk into the live image after a
     # content-mutating git op (revert) so image == disk (BT-2585). It re-installs
     # code via hot redefinition, so it is `:change` — Owner-only, like `save`.
@@ -76,6 +78,8 @@ defmodule BtAttach.Facade do
     bindings: :read,
     # Gives a live term a name in the caller's session, as an assignment does.
     name_term: :change,
+    # Lends live terms to the agent, by a name that every session knows (BT-7371).
+    lend: :change,
     actors: :read,
     # BT-5825 (ADR 0092): the dock's Processes pane. `processes` is the
     # default-scope supervision-tree snapshot (runtime plumbing filtered), a
@@ -101,6 +105,11 @@ defmodule BtAttach.Facade do
     # BT-7041: what a text is made of, to evaluate it statement by statement. Only
     # parses it.
     statements: :read,
+    input_finished: :read,
+    # BT-7358: what a `:` line means. It does nothing: what the line asks for is
+    # dispatched here again, each op by its own class.
+    command: :read,
+    erlang_help: :read,
     changes: :read,
     # ADR 0096 (BT-2488): the System Browser browse facade — four read-only
     # ops backing the four-pane navigator. They trigger no user code (pure
@@ -172,6 +181,8 @@ defmodule BtAttach.Facade do
     # safe for the Observer role, scoped exactly like `senders`/`implementors`.
     required_methods: :read,
     conforming_classes: :read,
+    # Where a type alias is used: the methods and fields whose types name it (BT-7360).
+    type_users: :read,
     # BT-2669: the reverse of "go to native source" — the Beamtalk callers of a
     # native module, backing the "Callers" affordance on the native-module
     # viewer. Same thin `:read` facade over the `nav-query` channel (kind
@@ -227,6 +238,8 @@ defmodule BtAttach.Facade do
     # the same gate `run_tests`/`eval` use. Populates the test-runner catalogue
     # and the System Browser "Tests" group from an empty (src-only) image.
     load_tests: :change,
+    # BT-7358: `:sync` in the Workspace. It compiles and loads the project's code.
+    load_project: :change,
     # ADR 0082 Amendment 1 (BT-2586): the cockpit git panel — the post-flush,
     # human-facing VCS surface (disk↔HEAD), distinct from the ChangeLog dirty
     # indicator (memory↔disk). Read ops (`git_status`/`git_diff`/`git_log`) are
@@ -278,10 +291,12 @@ defmodule BtAttach.Facade do
     flush: ["flush"],
     autoflush: ["info"],
     project: ["info"],
+    packages: ["packages"],
     reload: ["reload-file"],
     inspect: ["inspect", "process-info", "children"],
     bindings: :local,
     name_term: :local,
+    lend: :local,
     actors: ["actors"],
     processes: ["process-tree"],
     processes_system: ["process-tree-system"],
@@ -290,6 +305,9 @@ defmodule BtAttach.Facade do
     hover: ["hover"],
     diagnostics: ["diagnostics"],
     statements: ["statements"],
+    input_finished: ["input-finished"],
+    command: ["command"],
+    erlang_help: ["erlang-help"],
     changes: ["changes"],
     browse_classes: ["browse-classes"],
     browse_protocols: ["browse-protocols"],
@@ -307,6 +325,7 @@ defmodule BtAttach.Facade do
     implementors: ["nav-query"],
     required_methods: ["nav-query"],
     conforming_classes: ["nav-query"],
+    type_users: ["nav-query"],
     callers_of_native_module: ["nav-query"],
     keyword_selector: ["nav-query"],
     symbols: ["nav-symbols"],
@@ -323,6 +342,7 @@ defmodule BtAttach.Facade do
     run_tests: ["test", "test-all"],
     cancel_tests: ["cancel-tests"],
     load_tests: ["load-tests"],
+    load_project: ["load-project"],
     git_status: ["git-status"],
     git_diff: ["git-diff"],
     git_log: ["git-log"],
@@ -404,6 +424,8 @@ defmodule BtAttach.Facade do
 
   defp invoke(:name_term, %{session_pid: pid, name: name, term: term}, _ctx),
     do: client().name_term(pid, name, term)
+
+  defp invoke(:lend, %{owner: owner, lent: lent}, _ctx), do: client().lend(owner, lent)
 
   defp invoke(:changes, _params, _ctx), do: client().change_history()
 
@@ -577,6 +599,12 @@ defmodule BtAttach.Facade do
       else: {:error, :invalid_params}
   end
 
+  defp invoke(:type_users, %{name: name}, _ctx) do
+    if is_binary(name),
+      do: client().type_users_of(name),
+      else: {:error, :invalid_params}
+  end
+
   # BT-2669: the native-module "Callers" view. `module` is the native (Erlang)
   # module name; routes to the `callers_of_native_module` nav-query kind and
   # returns the live `{:value, _}` term verbatim. Bad params come back as
@@ -677,6 +705,21 @@ defmodule BtAttach.Facade do
 
   defp invoke(:statements, _params, _ctx), do: {:error, :invalid_params}
 
+  defp invoke(:input_finished, %{session_pid: pid, code: code}, _ctx)
+       when is_pid(pid) and is_binary(code),
+       do: client().input_finished(pid, code)
+
+  defp invoke(:input_finished, _params, _ctx), do: {:error, :invalid_params}
+
+  defp invoke(:command, %{line: line}, _ctx) when is_binary(line), do: client().command(line)
+  defp invoke(:command, _params, _ctx), do: {:error, :invalid_params}
+
+  defp invoke(:erlang_help, %{module: module, function: function}, _ctx)
+       when is_binary(module) and (is_binary(function) or is_nil(function)),
+       do: client().erlang_help(module, function)
+
+  defp invoke(:erlang_help, _params, _ctx), do: {:error, :invalid_params}
+
   # BT-2557: the cockpit test-runner pane. `list_tests` discovers test classes
   # (no args, pure reflection). `run_tests` runs all tests (`class` is nil) or a
   # single class (`class` is a binary). A non-binary, non-nil class is a bad
@@ -701,6 +744,13 @@ defmodule BtAttach.Facade do
     if run_id?(run), do: client().load_tests(run), else: {:error, :invalid_params}
   end
 
+  defp invoke(:load_project, %{session_pid: pid} = params, _ctx) when is_pid(pid) do
+    run = Map.get(params, :run)
+    if run_id?(run), do: client().load_project(pid, run), else: {:error, :invalid_params}
+  end
+
+  defp invoke(:load_project, _params, _ctx), do: {:error, :invalid_params}
+
   # BT-5728: Stop. The workspace stops the run started with this `run` id.
   defp invoke(:cancel_tests, %{run: run}, _ctx) when is_binary(run) and run != "",
     do: client().cancel_tests(run)
@@ -724,6 +774,7 @@ defmodule BtAttach.Facade do
 
   # `nil` when there is no project or the workspace does not say, never an error.
   defp invoke(:project, _params, _ctx), do: client().project()
+  defp invoke(:packages, _params, _ctx), do: client().packages()
 
   # `side` is the editor tab's side (BT-5421); a payload without one is the
   # instance side. The ChangeLog author is the signed-in user in `ctx`, never a

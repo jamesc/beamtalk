@@ -170,10 +170,13 @@ pub(crate) fn canonicalize_dep_path(
 /// directly, else the chain of dependencies it is reached through. The
 /// default is a direct dependency. A dependency's class-name clash errors name
 /// it by this position, so they read as the root build prints them (BT-5800).
+///
+/// `fetched_from` is where it came from, as a page for a browser (BT-7367).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GraphPosition {
     pub(crate) is_direct: bool,
     pub(crate) via_chain: Vec<String>,
+    pub(crate) fetched_from: Option<String>,
 }
 
 impl GraphPosition {
@@ -183,6 +186,7 @@ impl GraphPosition {
         Self {
             is_direct: true,
             via_chain: Vec::new(),
+            fetched_from: None,
         }
     }
 }
@@ -272,6 +276,48 @@ pub(crate) fn compile_dependency_in_graph(
         .ok()
         .and_then(|dep_manifest| dep_manifest.stubs_dir(dep_root));
 
+    Ok(ResolvedDependency {
+        name: dep_name.to_string(),
+        root: dep_root.to_path_buf(),
+        ebin_path,
+        class_module_index,
+        class_infos,
+        protocol_infos,
+        protocol_defs,
+        protocol_sources,
+        alias_infos,
+        is_direct: false, // Caller sets this based on graph knowledge
+        via_chain: Vec::new(),
+        stubs_dir,
+    })
+}
+
+/// The `ResolvedDependency` of a dependency whose compiled output is up to date:
+/// its indexes are made from its sources again, which compiles nothing. `prior_deps`
+/// as for [`compile_dependency_in_graph`].
+pub(crate) fn index_compiled_dependency(
+    project_root: &Utf8Path,
+    dep_root: &Utf8Path,
+    dep_name: &str,
+    prior_deps: &[ResolvedDependency],
+) -> Result<ResolvedDependency> {
+    let ebin_path = BuildLayout::new(project_root).dep_ebin_dir(dep_name);
+    // BT-4958: its source-root marker was written when it was compiled. A copied
+    // workspace would keep naming the original tree; refresh it on every build.
+    if ebin_path.is_dir() {
+        write_source_root_marker(&ebin_path, dep_root)?;
+    }
+    let (
+        class_module_index,
+        class_infos,
+        protocol_infos,
+        protocol_defs,
+        alias_infos,
+        protocol_sources,
+    ) = build_dep_class_index(dep_root, dep_name, prior_deps)?;
+    let stubs_dir = manifest::parse_dependency_manifest_full(&dep_root.join("beamtalk.toml"))
+        .ok()
+        .and_then(|dep_manifest| dep_manifest.stubs_dir(dep_root));
     Ok(ResolvedDependency {
         name: dep_name.to_string(),
         root: dep_root.to_path_buf(),
@@ -547,6 +593,7 @@ fn compile_dependency_with_context(
             own_class_module_index: &own_class_module_index,
         },
         &source_files,
+        position.fetched_from.as_deref(),
     )?;
 
     info!(dep = %dep_name, "Dependency compiled successfully");
@@ -756,6 +803,7 @@ fn generate_dependency_app_file(
     module_names: &[String],
     classes: &DepAppClasses<'_>,
     source_files: &[Utf8PathBuf],
+    fetched_from: Option<&str>,
 ) -> Result<()> {
     // A dependency's manifest is read leniently (BT-5133/BT-5186): one written
     // for a newer toolchain may carry keys this one does not know.
@@ -792,6 +840,7 @@ fn generate_dependency_app_file(
             .application
             .as_ref()
             .map(|a| a.supervisor.as_str()),
+        fetched_from,
     )?;
 
     // Generate per-package corpus files for MCP discovery.

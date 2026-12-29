@@ -42,8 +42,8 @@
 # NIFs) — see scripts/ci/sign-macos-nested-binaries.sh for why the latter
 # needs an explicit pass Tauri's own bundler doesn't reliably cover
 # (tauri-apps/tauri#11992). Signing/notarization only runs when the Apple
-# secrets below are configured on this repo; their absence produces an
-# unsigned build instead of failing, so the lane stays exercisable (e.g. a
+# secrets below are configured on this repo; without them the app gets an
+# ad-hoc signature, which names nobody, instead of failing, so the lane stays exercisable (e.g. a
 # fork, or before secrets are provisioned) without every run going red:
 #   APPLE_CERTIFICATE           base64-encoded .p12 signing certificate
 #   APPLE_CERTIFICATE_PASSWORD  password for that .p12
@@ -373,7 +373,9 @@ jobs:
         env:
           # Picked up automatically by the Tauri CLI's macOS bundler when
           # present; on Linux (and on macOS without a configured identity)
-          # these are empty and the bundler produces an unsigned artifact.
+          # these are empty. On macOS the bundler then sets an ad-hoc signature
+          # (`signingIdentity` in tauri.conf.json, BT-7348), which names nobody;
+          # this variable goes before that one.
           APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && steps.apple_cert.outputs.configured == 'true' && secrets.APPLE_SIGNING_IDENTITY || '' }}
           APPLE_ID: ${{ runner.os == 'macOS' && steps.apple_cert.outputs.configured == 'true' && secrets.APPLE_ID || '' }}
           APPLE_PASSWORD: ${{ runner.os == 'macOS' && steps.apple_cert.outputs.configured == 'true' && secrets.APPLE_PASSWORD || '' }}
@@ -382,7 +384,7 @@ jobs:
           # The env block above can only set these to "" when unsigned, and
           # Tauri treats a present-but-empty APPLE_SIGNING_IDENTITY as "sign
           # with identity ''" (fails: "no identity found"). Unset the empty
-          # ones so an unsigned run really is unsigned (BT-5006).
+          # ones so that such a run falls back to it (BT-5006).
           for v in APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             [ -n "${!v:-}" ] || unset "$v"
           done

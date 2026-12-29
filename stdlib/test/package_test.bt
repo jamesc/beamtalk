@@ -24,6 +24,21 @@ TestCase subclass: PackageTest
     // classes includes core classes
     self assert: (pkg classes includes: #Object)
 
+  testStdlibMetadata =>
+    // BT-7367: what [package] says about a package for people
+    pkg := Package named: "stdlib"
+    self assert: pkg description equals: "The standard library of Beamtalk"
+    self assert: pkg licenses equals: #("Apache-2.0")
+    self assert: pkg repository equals: "https://github.com/jamesc/beamtalk"
+    self assert: pkg documentation equals: "https://www.beamtalk.dev/apidocs/"
+
+  testMetadataIsNilWhenNotDeclared =>
+    pkg := Package new
+    self assert: pkg description equals: nil
+    self assert: pkg licenses equals: #()
+    self assert: pkg repository equals: nil
+    self assert: pkg documentation equals: nil
+
   testNamedNotFound =>
     // Package named: with unknown name raises a package_not_found error
     self should: [Package named: "nonexistent_package_xyz_99"] raise: #package_not_found
@@ -36,9 +51,16 @@ TestCase subclass: PackageTest
     self assert: (classes includes: #String)
 
   testClassesUnknown =>
-    // Package classes: with unknown package returns empty collection
-    classes := Package classes: "nonexistent_package_xyz_99"
-    self assert: (classes isEmpty)
+    // Package classes: with unknown package raises what named: does
+    self should: [Package classes: "nonexistent_package_xyz_99"] raise: #package_not_found
+
+  testDependenciesUnknown =>
+    self should: [Package dependencies: "nonexistent_package_xyz_99"] raise: #package_not_found
+
+  testClassGivenAsPackage =>
+    // The name of a class says which package it is from
+    hint := [Package classes: "Integer"] on: Error do: [:e | e hint]
+    self assert: (hint includesSubstring: "Integer is a class of the package stdlib")
 
   testDependenciesStdlib =>
     // Package dependencies: returns dependency package names as a collection

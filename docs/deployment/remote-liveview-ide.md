@@ -67,7 +67,7 @@ identically however you installed it.
 
 The IDE opens at `/next`: the start page, for example `http://localhost:4000`, leads
 there, as `beamtalk ide` does. The screen that was the start page up to 0.11 is at
-`/classic`. *Old screen* at the top goes there, and *New screen* comes back.
+`/classic`. *Old screen* below the list of classes or objects goes there, and *New screen* comes back.
 Both work on the same workspace, with the same sign-in and roles. The old one gets bug
 fixes only and is to be removed later.
 
@@ -75,10 +75,14 @@ fixes only and is to be removed later.
 
 - **Code:** browse classes and methods, with links on class names and sent messages;
   see who has and who sends a message; edit methods; create, rename and remove
-  classes and methods; see which classes conform to a protocol. The type aliases and the
-  Erlang modules of the loaded packages are below the classes, folded; an Erlang module
-  shows its source and the methods that call it. *Go to anything* (Ctrl-K or ⌘K) finds a
-  class, a method, a type alias or an Erlang module.
+  classes and methods; see which classes conform to a protocol. The list has the project
+  on top, then the packages it asks for, those they need, and the standard library. In each
+  are its classes, by the folders of their files if the project has folders, or else as a
+  tree by superclass or from A to Z; then, folded, its type aliases, Erlang modules and
+  tests. An Erlang module shows its source and the methods that call it, and a type alias
+  the class whose file declares it and the methods, fields and aliases that use it. *Go to
+  anything* (Ctrl-K or ⌘K) finds a class, a method, a type alias or an Erlang module, also by the beginnings
+  of the words in its name: "fact store" finds `FactoryStore`.
 - **Inspector:** see which actors are running, whether each is busy and how many messages
   wait, and how much memory one uses; look inside actors and named objects, see which messages they understand and send
   them; stop an actor; see the processes and the transcript.
@@ -89,23 +93,40 @@ fixes only and is to be removed later.
   the same only when the same lines changed and nothing else in any of the methods did.
   When a rename that waits writes to one of their files, that is said instead, because
   the rename can have changed the methods too.
+  A file that you save there is ticked for the next commit, unless Git listed it before:
+  then something else may be in it. A file that is alone needs no tick.
   *Fold all* leaves a line for each class and each such edit.
   *Callers to check* lists the methods that no longer fit what they call, because that
-  changed since; the method itself says so too. The page also says whether autoflush is on.
+  changed since; the method itself says so too. The page also says when an accepted edit goes to its
+  file: at once if autoflush is on, or else when you save it.
 - **Tests:** ▶ beside the name of a test class runs it, and its result is shown there, with
   a link to each test that failed. *Tests* in the list of classes and in Changes leads to
   the page of all test classes, where you can run one or all of them, or load them from disk.
   The tests run in the system you are attached to, not in one of their own. When a
   supervisor of the project is running there, you are asked first, because a test can stop
   or replace what the application started; `beamtalk test` in a terminal runs them apart.
-- **The Workspace panel** beside every page runs code the way a chat does. Enter runs,
-  Shift-Enter makes a new line, and each statement shows its own result. ↑ and ↓ bring
+- **The Workspace panel** beside every page runs code the way a chat does. Enter runs
+  what is finished and makes a new line where it is not, as in the terminal. Shift-Enter
+  always makes a new line, and Ctrl-Enter always runs. Each statement shows its own result. ↑ and ↓ bring
   back what you ran. On a touch keyboard Enter makes a new line; use the Run button.
+  `:help Counter` shows the documentation of a class, `:help Counter increment` that of
+  one method, and `:help Erlang lists` that of an Erlang module.
+  `:test` loads the project's tests and runs them, or those of one class with
+  `:test CounterTest`, and links to each that failed. `:sync` loads what changed on disk,
+  `:bindings` lists the names you gave with their values, and `:clear` forgets
+  them. Type `:` to see them all. The other commands of the
+  terminal are not here; the panel names the page that does the same. A String with several lines is shown with its line breaks, and an answer of more
+  than 15 lines is folded.
   The *Try it* button on a Beamtalk example in the documentation of a class or a method puts
   the example into the panel, ready to run. The panel stays folded or open after a reload and
   in a new tab.
+- **The agent:** on your own machine, Claude Code can work beside the Workspace. It is off
+  by default and not available with sign-in; see [The Agent in the IDE](../beamtalk-ide-agent.md).
 
 Every page has its own address, so back, reload and a copied link work.
+
+When the project stops answering, the page says so and tries again by itself: after two
+seconds, then less and less often, down to twice a minute. An edit you have open stays.
 
 **What only `/classic` has:**
 

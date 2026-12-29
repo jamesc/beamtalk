@@ -19,10 +19,10 @@ defmodule BtAttachWeb.Live.Next.Code do
   alias BtAttach.ClassDefinition
   alias BtAttach.Drafts
   alias BtAttach.Facade
-  alias BtAttachWeb.ClassTree
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.MethodEditor.Signature
   alias BtAttachWeb.Live.Next.Aliases
+  alias BtAttachWeb.Live.Next.ClassList
   alias BtAttachWeb.Live.Next.Native
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
@@ -39,14 +39,19 @@ defmodule BtAttachWeb.Live.Next.Code do
     %{
       rows: [],
       rows_error: nil,
-      # The workspace's project, `%{name}`; nil when it has none.
+      # The workspace's project, `%{name, dependencies}`; nil when it has none.
       project: nil,
       class_filter: "",
-      class_order: "tree",
+      # Where each class stands in the list: `ClassList.places/1`.
+      places: %{},
+      # The order chosen for the list; until then `ClassList.order/2` says.
+      class_order: nil,
       open_groups: MapSet.new(["project"]),
-      # The type aliases and the Erlang modules, as `other/4`; nil until one of them
-      # is looked for, because most visits need neither.
-      others: nil,
+      # The class whose groups were opened last, or `{:package, name}`: see `reveal/2`.
+      revealed: nil,
+      # The type aliases and the Erlang modules by kind, each `{:ok, rows}` as of
+      # `other/4` or `{:error, message}`.
+      others: %{},
       recent: [],
       page: nil,
       method: nil,
@@ -54,6 +59,8 @@ defmodule BtAttachWeb.Live.Next.Code do
       erlang: nil,
       # The page of a type alias (`Aliases.show/2`).
       alias: nil,
+      # The page of a package (`Packages.show/2`).
+      package: nil,
       method_filter: "",
       inherited: false,
       uses: nil,
@@ -71,7 +78,7 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   def load_rows(socket) do
     ctx = RequestContext.build(socket)
-    socket = assign(socket, :project, Facade.dispatch(:project, %{}, ctx))
+    socket = socket |> assign(:project, Facade.dispatch(:project, %{}, ctx)) |> load_others()
 
     case Facade.dispatch(:browse_classes, %{}, ctx) do
       {:value, rows} when is_list(rows) ->
@@ -79,29 +86,16 @@ defmodule BtAttachWeb.Live.Next.Code do
         recent =
           Enum.filter(socket.assigns.recent, fn class -> Enum.any?(rows, &(name(&1) == class)) end)
 
-        socket = assign(socket, rows: rows, rows_error: nil, recent: recent)
-        if socket.assigns.others, do: load_others(socket), else: socket
+        assign(socket,
+          rows: rows,
+          places: ClassList.places(rows),
+          rows_error: nil,
+          recent: recent
+        )
 
       other ->
         assign(socket, rows_error: error_text(other))
     end
-  end
-
-  @doc """
-  Read the type aliases and the Erlang modules, unless that was done already. What
-  could not be read is read again.
-  """
-  def with_others(%{assigns: %{others: nil}} = socket), do: load_others(socket)
-
-  def with_others(socket) do
-    ctx = RequestContext.build(socket)
-
-    update(socket, :others, fn others ->
-      Map.new(others, fn
-        {key, {:error, _message}} -> {key, listed_others(key, ctx)}
-        read -> read
-      end)
-    end)
   end
 
   defp load_others(socket) do
@@ -109,108 +103,27 @@ defmodule BtAttachWeb.Live.Next.Code do
     assign(socket, :others, Map.new(["aliases", "modules"], &{&1, listed_others(&1, ctx)}))
   end
 
+  @doc "Read the type aliases and the Erlang modules again if they could not be read."
+  def retry_others(socket),
+    do: if(others_error(socket.assigns.others), do: load_others(socket), else: socket)
+
   defp listed_others("aliases", ctx), do: Aliases.listed(ctx)
   defp listed_others("modules", ctx), do: Native.listed(ctx)
 
   @doc "The rows of all type aliases and Erlang modules that could be read."
-  def other_rows(others), do: for({_key, {:ok, rows}} <- others || %{}, row <- rows, do: row)
+  def other_rows(others), do: for({_key, {:ok, rows}} <- others, row <- rows, do: row)
 
   @doc "Why some of them could not be read, or `nil`."
   def others_error(others) do
-    Enum.find_value(others || %{}, fn
+    Enum.find_value(others, fn
       {_key, {:error, message}} -> message
       _read -> nil
     end)
   end
 
-  @doc """
-  A row of a type alias or an Erlang module in the class list: with the name of the
-  package when that is a dependency, and with its `kind` where it stands among classes.
-  """
-  def other(row, name, to, kind) do
-    origin = origin(row)
-    package = if origin == "dependency", do: text(row, "package")
-    %{name: name, depth: 0, to: to, kind: kind, note: package, origin: origin}
-  end
-
-  @doc """
-  The class list as groups of `%{key, title, open, rows}`; each row is
-  `%{name, depth, to, note}`. With a filter there is one group, of everything
-  whose name matches; without one, the project's classes come first and the
-  other groups can be folded. The last two are the type aliases and the Erlang
-  modules (`others`), the project's own first; when one is open, those of the
-  standard library are folded below it.
-  """
-  def groups(rows, filter, order, open_groups, others \\ nil) do
-    case String.trim(filter) do
-      "" ->
-        by_origin = Enum.group_by(rows, &origin/1)
-        only_stdlib? = not Map.has_key?(by_origin, "project")
-
-        classes =
-          for {key, title} <- [
-                {"project", "This project"},
-                {"dependency", "Dependencies"},
-                {"stdlib", "Standard library"}
-              ],
-              members = Map.get(by_origin, key, []),
-              members != [] do
-            open = MapSet.member?(open_groups, key) or (only_stdlib? and key == "stdlib")
-
-            %{
-              key: key,
-              title: title,
-              open: open,
-              rows: if(open, do: ordered(members, order), else: [])
-            }
-          end
-
-        classes ++
-          Enum.flat_map([{"aliases", "Type aliases"}, {"modules", "Erlang modules"}], fn
-            {key, title} ->
-              {rows, error} =
-                case others[key] do
-                  {:ok, rows} -> {rows, nil}
-                  {:error, message} -> {[], message}
-                  nil -> {[], nil}
-                end
-
-              {library, own} = Enum.split_with(rows, &(&1.origin == "stdlib"))
-              group = Map.put(other_group(key, title, own, open_groups), :error, error)
-              below = other_group("stdlib-" <> key, "Standard library", library, open_groups)
-              if group.open and library != [], do: [group, below], else: [group]
-          end)
-
-      query ->
-        q = String.downcase(query)
-
-        found =
-          for(row <- rows, do: listed(name(row), 0))
-          |> Enum.concat(for row <- other_rows(others), do: %{row | note: row.kind})
-          |> Enum.filter(&String.contains?(String.downcase(&1.name), q))
-          |> Enum.sort_by(&{not String.starts_with?(String.downcase(&1.name), q), &1.name})
-
-        error = others_error(others)
-        [%{key: "found", title: "Matches", open: true, rows: found, error: error}]
-    end
-  end
-
-  @doc "The groups that `groups/5` puts below another one."
-  def runtime_groups, do: ["stdlib-aliases", "stdlib-modules"]
-
-  defp other_group(key, title, rows, open_groups) do
-    open = MapSet.member?(open_groups, key)
-    rows = if open, do: Enum.sort_by(rows, &{place(&1.origin), &1.name}), else: []
-    %{key: key, title: title, open: open, rows: rows}
-  end
-
-  defp ordered(rows, "az"),
-    do: rows |> Enum.sort_by(&name/1) |> Enum.map(&listed(name(&1), 0))
-
-  defp ordered(rows, _tree),
-    do: for({row, depth} <- ClassTree.hierarchy_rows(rows), do: listed(name(row), depth))
-
-  defp listed(class, depth), do: %{name: class, depth: depth, to: Paths.class(class), note: nil}
+  @doc "A type alias or an Erlang module, for the lists it stands in."
+  def other(row, name, to, kind),
+    do: %{name: name, to: to, kind: kind, origin: origin(row), package: text(row, "package")}
 
   @doc "Where an origin stands in a list: the project first."
   def place("project"), do: 0
@@ -219,8 +132,9 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   defp name(row), do: to_string(Map.get(row, "name"))
 
-  defp origin(%{"source_origin" => origin}) when origin in ["project", "dependency"], do: origin
-  defp origin(_row), do: "stdlib"
+  @doc "Where a class is from: `project`, `dependency` or `stdlib`."
+  def origin(%{"source_origin" => origin}) when origin in ["project", "dependency"], do: origin
+  def origin(_row), do: "stdlib"
 
   @doc """
   The workspace has a project, and no class from a file of it is running: a workspace
@@ -249,12 +163,48 @@ defmodule BtAttachWeb.Live.Next.Code do
   end
 
   def toggle_group(socket, key) do
-    socket = if key in ["aliases", "modules"], do: with_others(socket), else: socket
-
     update(socket, :open_groups, fn open ->
       if MapSet.member?(open, key), do: MapSet.delete(open, key), else: MapSet.put(open, key)
     end)
   end
+
+  @doc """
+  Open the groups in which `class` stands, once when the page turns to it or its file
+  moves. What is open stays open, so that the list does not move under the pointer, and
+  a group that the reader closes again stays closed.
+  """
+  def reveal(%{assigns: %{places: places, revealed: revealed}} = socket, class) do
+    case places[class] do
+      nil ->
+        socket
+
+      place when {class, place} == revealed ->
+        socket
+
+      place ->
+        socket
+        |> update(:open_groups, &MapSet.union(&1, MapSet.new(ClassList.keys_to(places, class))))
+        |> assign(:revealed, {class, place})
+    end
+  end
+
+  @doc """
+  Open the group of the package `name` when the page turns to it. Reading the page again
+  leaves the group as it is: see `forget_package/1`.
+  """
+  def reveal_package(%{assigns: %{revealed: {:package, name}}} = socket, name), do: socket
+
+  def reveal_package(%{assigns: %{project: project}} = socket, name) do
+    socket
+    |> update(:open_groups, &MapSet.put(&1, ClassList.key_of(name, project)))
+    |> assign(:revealed, {:package, name})
+  end
+
+  @doc "The reader goes somewhere: a click on a package's name opens its group again."
+  def forget_package(%{assigns: %{revealed: {:package, _name}}} = socket),
+    do: assign(socket, :revealed, nil)
+
+  def forget_package(socket), do: socket
 
   # ── A class page ────────────────────────────────────────────────────────────
 
@@ -272,10 +222,15 @@ defmodule BtAttachWeb.Live.Next.Code do
         |> assign(uses: nil)
         |> load_inherited()
         |> show_method(class, method)
+        |> reveal(class)
 
       other ->
         assign(socket,
-          page: %{name: class, error: error_text(other)},
+          page: %{
+            name: class,
+            error: error_text(other),
+            unknown: match?({:error, error} when elem(error, 1) == :class_not_found, other)
+          },
           method: nil,
           uses: nil
         )
@@ -536,18 +491,17 @@ defmodule BtAttachWeb.Live.Next.Code do
     do: sites(Facade.dispatch(:implementors, %{selector: selector}, ctx))
 
   @doc """
-  The methods that a reply about senders, implementors or callers names, each once, as
-  `{sites, error}`: what could not be read is not the same as none.
+  The methods that a reply about senders, implementors, callers or users of a type names,
+  each once, as `{sites, error}`: what could not be read is not the same as none. The site
+  of a field has `field`, and no `selector`.
   """
   def sites(reply) do
     case reply do
       {:value, %{"sites" => sites}} when is_list(sites) ->
         found =
-          for %{"class" => class, "method" => method} = site
-              when is_binary(class) and is_binary(method) <- sites do
-            side = if site["class_side"] == true, do: "class", else: "instance"
-            %{class: class, side: side, selector: method}
-          end
+          for %{"class" => class} = site when is_binary(class) <- sites,
+              site = site(class, site),
+              do: site
 
         {found |> Enum.uniq() |> Enum.sort_by(&{&1.class, &1.side, &1.selector}), nil}
 
@@ -555,6 +509,16 @@ defmodule BtAttachWeb.Live.Next.Code do
         {[], error_text(other)}
     end
   end
+
+  defp site(class, %{"method" => method} = row) when is_binary(method) do
+    side = if row["class_side"] == true, do: "class", else: "instance"
+    %{class: class, side: side, selector: method}
+  end
+
+  defp site(class, %{"field" => field}) when is_binary(field),
+    do: %{class: class, side: "field", selector: nil, field: field}
+
+  defp site(_class, _row), do: nil
 
   @doc "Show everything that has or sends `selector`."
   def show_uses(socket, selector) do
@@ -813,7 +777,9 @@ defmodule BtAttachWeb.Live.Next.Code do
           {:refused, out_of_date(socket, key, target)}
 
         other ->
-          {:refused, assign(socket, :edit_error, error_text(other))}
+          # The workspace puts an empty line between the errors, here they are lines.
+          text = other |> error_text() |> String.replace("\n\nLine ", "\nLine ")
+          {:refused, assign(socket, :edit_error, text)}
       end
     end
   end

@@ -65,9 +65,7 @@ use beamtalk_repl_protocol::ActorInfo;
 use crate::commands::workspace;
 use crate::commands::{OutputFormat, human_line};
 
-use beamtalk_core::source_analysis::{
-    entry_line, is_input_complete, leaves_string_open, needs_blank_line_to_complete,
-};
+use beamtalk_core::source_analysis::{entry_line, finished_input, leaves_string_open};
 
 /// Maximum retries when connecting to REPL backend.
 pub(crate) const MAX_CONNECT_RETRIES: u32 = 10;
@@ -306,7 +304,10 @@ pub fn run(
     bind: Option<&str>,
     confirm_network: bool,
     log_level: &str,
+    application: &workspace::application::ApplicationArgs,
 ) -> Result<()> {
+    application.check(env)?;
+
     // Initialize color support
     color::init(env, no_color);
 
@@ -384,7 +385,9 @@ pub fn run(
             otp_app_name: otp_app_name.as_deref(),
             root_package: root_package.as_deref(),
             hex_dep_names: &hex_dep_names,
+            application: application.start(),
             caller_env: false,
+            pass_env: &application.pass_env,
         };
 
         // `_cookie_home` holds the node's private cookie directory until this
@@ -445,7 +448,9 @@ pub fn run(
             otp_app_name: otp_app_name.as_deref(),
             root_package: root_package.as_deref(),
             hex_dep_names: &hex_dep_names,
+            application: application.start(),
             caller_env: false,
+            pass_env: &application.pass_env,
         };
 
         let (node_info, is_new, workspace_id) = workspace::get_or_start_workspace(
@@ -493,6 +498,20 @@ pub fn run(
         // Display workspace info
         if let Ok(metadata) = workspace::get_workspace_metadata(paths, &workspace_id) {
             outln!("  Project:   {}", metadata.project_path.display());
+        }
+
+        let opened = workspace::application::Opened {
+            env,
+            paths,
+            beam_paths: &beam_paths,
+            project_root: &project_root,
+            workspace_id: &workspace_id,
+            node_name: &node_info.node_name,
+            name: workspace_name,
+            app: otp_app_name.as_deref(),
+        };
+        for line in opened.lines(application, is_new)? {
+            outln!("{line}");
         }
 
         // Read workspace cookie for WebSocket authentication (ADR 0020)
@@ -926,23 +945,6 @@ pub(crate) fn repl_loop(
             continue;
         }
 
-        // Blank line while in multi-line mode: force-submit if the buffer
-        // contains a construct that can only be terminated by a blank line
-        // (protocol or class definitions).  For other incomplete input
-        // (unclosed delimiters, trailing operators) the blank line is pushed
-        // onto the buffer below and accumulation continues normally.
-        if line.is_empty() && !line_buffer.is_empty() {
-            let accumulated = line_buffer.join("\n");
-            if needs_blank_line_to_complete(&accumulated) {
-                input.add_history_entry(&accumulated);
-                if eval_with_reconnect(client, &input, &accumulated, &interrupted) {
-                    break;
-                }
-                line_buffer.clear();
-                continue;
-            }
-        }
-
         // First line: check if it's a REPL command (only when not
         // already accumulating a multi-line expression)
         if line_buffer.is_empty() {
@@ -972,15 +974,17 @@ pub(crate) fn repl_loop(
         add_entry_line(&mut line_buffer, &typed);
         let accumulated = line_buffer.join("\n");
 
-        if !is_input_complete(&accumulated) {
+        // A blank line submits a class or protocol definition; it adds to any
+        // other unfinished input (an open bracket, a trailing operator).
+        let Some(entry) = finished_input(&accumulated) else {
             continue;
-        }
+        };
 
         // Input is complete -- add to history as single entry and evaluate
-        input.add_history_entry(&accumulated);
+        input.add_history_entry(entry);
 
         // Evaluate expression (interruptible via Ctrl-C)
-        if eval_with_reconnect(client, &input, &accumulated, &interrupted) {
+        if eval_with_reconnect(client, &input, entry, &interrupted) {
             break;
         }
         line_buffer.clear();
@@ -1035,7 +1039,7 @@ mod tests {
         let mut buffer = Vec::new();
         add_entry_line(&mut buffer, "c := $   ");
         assert_eq!(buffer, ["c := $ "]);
-        assert!(is_input_complete(&buffer.join("\n")));
+        assert_eq!(finished_input(&buffer.join("\n")), Some("c := $ "));
     }
 
     /// A comment and an `@expect` typed above a method are sent with it (BT-7103).
@@ -1044,11 +1048,30 @@ mod tests {
         let mut buffer = Vec::new();
         for line in ["/// Doc.", "@expect unused"] {
             add_entry_line(&mut buffer, line);
-            assert!(!is_input_complete(&buffer.join("\n")), "{buffer:?}");
-            assert!(needs_blank_line_to_complete(&buffer.join("\n")));
+            assert_eq!(finished_input(&buffer.join("\n")), None, "{buffer:?}");
         }
         add_entry_line(&mut buffer, "Cart >> one => 1");
-        assert!(is_input_complete(&buffer.join("\n")));
+        let entry = buffer.join("\n");
+        assert_eq!(finished_input(&entry), Some(entry.as_str()));
+    }
+
+    /// A line of spaces is a blank one: it submits a class without methods, and
+    /// is not part of what runs. Inside a bracket it is one more line (BT-7358).
+    #[test]
+    fn a_blank_line_submits_a_definition_and_nothing_else() {
+        let mut buffer = Vec::new();
+        for line in ["Object subclass: Cart", "   "] {
+            add_entry_line(&mut buffer, line);
+        }
+        assert_eq!(
+            finished_input(&buffer.join("\n")),
+            Some("Object subclass: Cart")
+        );
+        let mut buffer = Vec::new();
+        for line in ["#(1,", ""] {
+            add_entry_line(&mut buffer, line);
+        }
+        assert_eq!(finished_input(&buffer.join("\n")), None);
     }
 
     #[test]

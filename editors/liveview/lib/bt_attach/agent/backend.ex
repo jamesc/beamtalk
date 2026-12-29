@@ -46,10 +46,20 @@ defmodule BtAttach.Agent.Backend do
   def start_session(backend, timeout_ms),
     do: result(patiently(backend, timeout_ms, :startSession, []))
 
-  @doc "Send a question; `step/1` follows the answer."
-  def ask(backend, prompt) do
-    question = Enum.map(["", prompt, "IDE"], &to_beamtalk/1)
-    result(patiently(backend, 15_000, :"startTurn:prompt:title:", question))
+  @doc "Send a question with its pictures; `step/1` follows the answer."
+  @spec ask(t(), String.t(), [BtAttach.Agent.Picture.t()]) :: :ok | {:error, map()}
+  def ask(backend, prompt, pictures) do
+    # Bytes are a plain binary in Beamtalk, too.
+    pictures =
+      for %{data: data, kind: kind} <- pictures do
+        :beamtalk_class_dispatch.class_send(:AgentPicture, :"bytes:mediaType:", [
+          data,
+          to_beamtalk(kind)
+        ])
+      end
+
+    question = [to_beamtalk(""), to_beamtalk(prompt), pictures, to_beamtalk("IDE")]
+    result(patiently(backend, 15_000, :"startTurn:prompt:pictures:title:", question))
   end
 
   @doc "Wait up to a second for the next message: `:more`, or how the turn ended."
@@ -74,6 +84,25 @@ defmodule BtAttach.Agent.Backend do
       :ok -> :ok
       {:error, %{kind: "unknown_request"}} -> :ok
       {:error, %{kind: kind}} -> Logger.warning("The agent did not get an answer: #{kind}")
+    end
+  end
+
+  @doc """
+  Ask which MCP servers there are, and which of their tools only read. The answer is a
+  message of type `mcp_status`, if there is one, and from then on a permission question
+  about such a tool has `"read_only"`. A program that has ended is reported by `step/1`.
+  """
+  @spec ask_mcp_status(t()) :: :ok
+  def ask_mcp_status(backend) do
+    case result(patiently(backend, 15_000, :askMcpStatus, [])) do
+      :ok ->
+        :ok
+
+      {:error, %{kind: "not_running"}} ->
+        :ok
+
+      {:error, %{kind: kind}} ->
+        Logger.warning("The agent was not asked for its servers: #{kind}")
     end
   end
 

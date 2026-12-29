@@ -59,8 +59,8 @@
 //! what it adds into source order.
 
 use crate::ast::{
-    BinarySegment, CascadeMessage, Expression, ExpressionStatement, MessageSelector, Module,
-    Pattern, StringSegment, TypeAnnotation,
+    BinarySegment, CascadeMessage, Expression, ExpressionStatement, MessageSelector,
+    MethodDefinition, Module, Pattern, StringSegment, TypeAnnotation,
 };
 use crate::source_analysis::Span;
 
@@ -758,6 +758,39 @@ pub enum SendSite {
     /// A cascade's second or later message, which the AST stores as a bare
     /// selector and arguments; it never appears as a node of its own.
     CascadeLater,
+}
+
+/// Every method in `module`, of either side, with the name of its class: those
+/// declared in a class body and standalone `Foo >> bar => ...` definitions.
+pub fn methods(module: &Module) -> impl Iterator<Item = (&str, &MethodDefinition, bool)> {
+    let declared = module.classes.iter().flat_map(|class| {
+        let name = class.name.name.as_str();
+        let instance_side = class
+            .methods
+            .iter()
+            .map(move |method| (name, method, false));
+        instance_side.chain(
+            class
+                .class_methods
+                .iter()
+                .map(move |method| (name, method, true)),
+        )
+    });
+    let standalone = module.method_definitions.iter().map(|def| {
+        (
+            def.class_name.name.as_str(),
+            &def.method,
+            def.is_class_method,
+        )
+    });
+    declared.chain(standalone)
+}
+
+/// The instance methods of [`methods`].
+pub fn instance_methods(module: &Module) -> impl Iterator<Item = (&str, &MethodDefinition)> {
+    methods(module)
+        .filter(|(_, _, class_side)| !class_side)
+        .map(|(class_name, method, _)| (class_name, method))
 }
 
 /// One message send, with the receiver it is actually sent to: for a cascade

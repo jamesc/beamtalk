@@ -42,8 +42,12 @@
 //! beamtalk repl                         # Auto-detect/create workspace
 //! ```
 
+/// The application of the project in a workspace: options, and what to say of it.
+pub(crate) mod application;
 /// CLI subcommands for workspace management (`workspace list`, `workspace stop`, etc.).
 pub mod cli;
+/// A short-lived hidden node that calls into a running workspace.
+pub(crate) mod client;
 /// Project root discovery and workspace auto-detection.
 /// epmd client: TCP NAMES_REQ protocol, deregistration polling, conflict detection.
 mod epmd;
@@ -92,6 +96,8 @@ pub struct WorkspaceConfig<'a> {
     pub log_level: &'a str,
     /// OTP application to start after workspace bootstrap (e.g. project app).
     pub otp_app_name: Option<&'a str>,
+    /// Whether that application is started, and what its failure means.
+    pub application: beamtalk_cli::repl_startup::ApplicationStart,
     /// The program's root package (from the Rust-parsed manifest), recorded as
     /// the `root_package` runtime fact before the workspace starts (BT-3651).
     pub root_package: Option<&'a str>,
@@ -105,6 +111,10 @@ pub struct WorkspaceConfig<'a> {
     /// script run already is (BT-5389). Has no effect on a workspace that is
     /// already running.
     pub caller_env: bool,
+    /// Without `caller_env`: names of variables of this process that a newly
+    /// started node gets besides the allowlist, because the person asked for
+    /// each (`--env`, BT-7373).
+    pub pass_env: &'a [String],
 }
 
 /// Resolve a workspace ID from a project path and optional name.
@@ -1188,7 +1198,9 @@ mod tests {
             otp_app_name: None,
             root_package: None,
             hex_dep_names: &[],
+            application: beamtalk_cli::repl_startup::ApplicationStart::Optional,
             caller_env: false,
+            pass_env: &[],
         }
     }
 
@@ -1705,7 +1717,9 @@ mod tests {
                         otp_app_name: None,
                         root_package: None,
                         hex_dep_names: &[],
+                        application: beamtalk_cli::repl_startup::ApplicationStart::Optional,
                         caller_env: false,
+                        pass_env: &[],
                     };
                     barrier.wait();
                     get_or_start_workspace(
@@ -2268,5 +2282,54 @@ mod tests {
             err.contains("not running"),
             "Error should indicate workspace is not running, got: {err}"
         );
+    }
+
+    /// BT-7352: a node of another version was left running, and the start waited
+    /// for it for over a minute. The versions are compared before a node is started
+    /// (`get_or_start_workspace`), so this starts one directly.
+    #[test]
+    #[ignore = "integration test — requires Erlang/OTP runtime"]
+    #[serial(workspace_integration)]
+    fn test_a_started_node_of_another_version_is_stopped_at_once_integration() {
+        let env = &crate::commands::test_support::node_env();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let tw = TestWorkspace::new(paths, "integ_other_version");
+        let project_path = crate::commands::test_support::stable_project_dir();
+        create_workspace(env, paths, &project_path, Some(&tw.id)).unwrap();
+
+        let mut beam_paths = beam_dirs_for_tests();
+        let ebin = tempfile::TempDir::new().unwrap();
+        for file in fs::read_dir(&beam_paths.workspace_ebin).unwrap() {
+            let file = file.unwrap();
+            fs::copy(file.path(), ebin.path().join(file.file_name())).unwrap();
+        }
+        let app = ebin.path().join("beamtalk_workspace.app");
+        let version = beamtalk_repl_protocol::handshake::beamtalk_version();
+        let text = fs::read_to_string(&app).unwrap();
+        assert!(text.contains(version), "the runtime is of this version");
+        fs::write(&app, text.replace(version, "0.0.0-stale")).unwrap();
+        beam_paths.workspace_ebin = ebin.path().to_path_buf();
+
+        let error = start_detached_node(
+            env,
+            paths,
+            &tw.id,
+            &beam_paths,
+            &[],
+            &test_workspace_config(),
+        )
+        .expect_err("the node refuses this command")
+        .to_string();
+        assert!(error.starts_with("Version mismatch: "), "{error}");
+        assert!(error.contains("0.0.0-stale"), "{error}");
+        assert!(error.contains("it was stopped again"), "{error}");
+        assert!(get_node_info(paths, &tw.id).unwrap().is_none());
+        assert!(
+            !tw.dir().join("pid").exists(),
+            "nothing is left of the start"
+        );
+        let node_name = beamtalk_workspace::workspace_node_name(&tw.id);
+        assert!(!beamtalk_workspace::epmd::is_registered(&node_name).unwrap());
     }
 }

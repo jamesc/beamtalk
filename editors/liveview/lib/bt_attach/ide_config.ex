@@ -134,6 +134,20 @@ defmodule BtAttach.IdeConfig do
   def agent_effort(path \\ default_path()),
     do: lookup("effort", "BT_IDE_AGENT_EFFORT", agent_table(path))
 
+  @doc """
+  The person's own MCP servers for the agent: `[agent]` / `mcp = ["linear"]` in `ide.toml`,
+  as it is written there, else `nil`, or `{:error, why}` for a file that can't be read.
+  `BtAttach.Agent.Servers` reads it before each question, unlike the other settings.
+  """
+  @spec agent_mcp(String.t()) :: term() | {:error, String.t()}
+  def agent_mcp(path \\ default_path()) do
+    case read_file(path) do
+      {:ok, %{"agent" => %{"mcp" => names}}} -> names
+      {:ok, _} -> nil
+      {:error, why} -> {:error, why}
+    end
+  end
+
   defp agent_table(path),
     do: with({:ok, %{"agent" => %{} = table}} <- read_file(path), do: table, else: (_ -> %{}))
 

@@ -483,7 +483,17 @@ info_shape() ->
     ?assertEqual(atom_to_binary(node(), utf8), maps:get(<<"node">>, Info)),
     ?assert(is_binary(maps:get(<<"workspace_id">>, Info))),
     ?assertNotEqual(<<>>, maps:get(<<"workspace_id">>, Info)),
-    ?assertEqual(#{<<"autoflush">> => false}, maps:get(<<"settings">>, Info)).
+    ?assertEqual(#{<<"autoflush">> => false}, maps:get(<<"settings">>, Info)),
+    NoApplication = #{
+        <<"state">> => <<"none">>,
+        <<"name">> => null,
+        <<"reason">> => null,
+        <<"report">> => null,
+        <<"unset">> => [],
+        <<"missing">> => []
+    },
+    ?assertEqual(NoApplication, maps:get(<<"application">>, Info)),
+    ?assertEqual({value, NoApplication}, request(<<"start-application">>, #{})).
 
 info_project(#{workspace_id := WorkspaceId}) ->
     ?assertMatch({value, #{<<"project">> := null}}, request(<<"info">>, #{})),
@@ -495,12 +505,33 @@ info_project(#{workspace_id := WorkspaceId}) ->
             mode => run
         }),
         try
-            {value, #{<<"project">> := Project}} = request(<<"info">>, #{}),
-            ?assertEqual(#{<<"name">> => <<"bank">>}, Project)
+            Project = fun() -> maps:get(<<"project">>, element(2, request(<<"info">>, #{}))) end,
+            ?assertEqual(#{<<"name">> => <<"bank">>, <<"dependencies">> => null}, Project()),
+            %% `teller` needs `ledger`, and `bank` asks for `teller` only.
+            [
+                ok = load_package(App, Applications)
+             || {App, Applications} <- [
+                    {ledger, []}, {teller, [ledger]}, {bank, [teller]}
+                ]
+            ],
+            ?assertEqual(
+                #{<<"name">> => <<"bank">>, <<"dependencies">> => [<<"teller">>]}, Project()
+            )
         after
+            [application:unload(App) || App <- [bank, teller, ledger]],
             beamtalk_test_proc:stop(Pid)
         end
     end).
+
+load_package(App, Applications) ->
+    Package = atom_to_binary(App, utf8),
+    application:load(
+        {application, App, [
+            {vsn, "1.0.0"},
+            {applications, [kernel, stdlib | Applications]},
+            {env, [{classes, [#{name => 'Any', module => 'bt@any', package => Package}]}]}
+        ]}
+    ).
 
 info_autoflush() ->
     ok = beamtalk_workspace_meta:set_setting(autoflush, true),

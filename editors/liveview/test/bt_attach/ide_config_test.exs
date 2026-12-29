@@ -347,6 +347,15 @@ defmodule BtAttach.IdeConfigTest do
       assert IdeConfig.agent_deny_read(write!(tmp, "[agent]\n")) == nil
     end
 
+    test "the person's own MCP servers", %{tmp: tmp} do
+      path = write!(tmp, ~s([agent]\nmcp = ["linear", "github"]\n))
+      assert IdeConfig.agent_mcp(path) == ["linear", "github"]
+      assert IdeConfig.agent_mcp(write!(tmp, "[agent]\n")) == nil
+      # A list over several lines, which this reader doesn't know.
+      assert {:error, "ide.toml parse error" <> _} =
+               IdeConfig.agent_mcp(write!(tmp, ~s([agent]\nmcp = [\n  "linear",\n]\n)))
+    end
+
     test "the model and the effort", %{tmp: tmp} do
       on_exit(fn -> for n <- ~w(MODEL EFFORT), do: System.delete_env("BT_IDE_AGENT_#{n}") end)
       path = write!(tmp, ~s([agent]\nmodel = "sonnet"\neffort = "low"\n))

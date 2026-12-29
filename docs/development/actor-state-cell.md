@@ -234,7 +234,8 @@ through one runtime helper, `beamtalk_actor_state:call_foreign/3`:
 - a native method clause (`native:` and `self delegate`, ADR 0056);
 - the default arm's hierarchy walk, `beamtalk_dispatch:super/5`, which
   reaches inherited runtime methods on `Object` and `ProtoObject`, the
-  reflective `fieldAt:put:` among them;
+  reflective `fieldAt:put:` among them, and an inherited
+  `doesNotUnderstand:args:`;
 - the `doesNotUnderstand:args:` fallback.
 
 Phase 2a adds a test that drives every arm of a generated `dispatch/4` and

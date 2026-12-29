@@ -96,7 +96,9 @@ pub struct AliasMetadata {
 /// - `{applications, [kernel, stdlib, ...bt_deps..., ...hex_deps..., beamtalk_runtime, beamtalk_workspace]}`
 /// - `{mod, {beamtalk_{appname}_app, []}}` when `app_callback_module` is `Some`
 /// - `{env, [{classes, [...]}]}` class→module mapping, plus `{supervisor, 'X'}`
-///   when `supervisor_class` is `Some` (the `[application] supervisor` class)
+///   when `supervisor_class` is `Some` (the `[application] supervisor` class),
+///   and `{package_metadata, #{...}}` ([`format_package_metadata_entry`], also
+///   for `fetched_from`)
 #[allow(clippy::too_many_arguments)]
 pub fn generate_app_file(
     build_dir: &Utf8Path,
@@ -109,6 +111,7 @@ pub fn generate_app_file(
     hex_dep_names: &[String],
     alias_metadata: &[AliasMetadata],
     supervisor_class: Option<&str>,
+    fetched_from: Option<&str>,
 ) -> Result<()> {
     let app_content = format_app_file(
         manifest,
@@ -120,6 +123,7 @@ pub fn generate_app_file(
         hex_dep_names,
         alias_metadata,
         supervisor_class,
+        fetched_from,
     );
     let app_path = build_dir.join(format!("{}.app", manifest.name));
 
@@ -142,6 +146,7 @@ fn format_app_file(
     hex_dep_names: &[String],
     alias_metadata: &[AliasMetadata],
     supervisor_class: Option<&str>,
+    fetched_from: Option<&str>,
 ) -> String {
     let description = escape_erlang_string(
         manifest
@@ -167,6 +172,13 @@ fn format_app_file(
     let type_aliases_entry = format_type_aliases_entry(alias_metadata);
     let applications_list = format_applications_list(bt_dep_names, hex_dep_names);
     let supervisor_entry = format_supervisor_entry(supervisor_class);
+    let package_metadata_entry = format_package_metadata_entry(
+        manifest.description.as_deref(),
+        manifest.licenses.as_deref().unwrap_or_default(),
+        manifest.repository.as_deref(),
+        manifest.documentation.as_deref(),
+        fetched_from,
+    );
 
     let mod_entry = match app_callback_module {
         Some(cb_module) => format!("\n    {{mod, {{{cb_module}, []}}}},"),
@@ -181,7 +193,7 @@ fn format_app_file(
     {{registered, []}},
     {{applications, [{applications}]}},{mod_entry}
     {{env, [
-        {{classes, [{classes}]}}{native_modules}{type_aliases}{supervisor}
+        {{classes, [{classes}]}}{native_modules}{type_aliases}{supervisor}{package_metadata}
     ]}}
 ]}}.
 "#,
@@ -196,6 +208,7 @@ fn format_app_file(
         native_modules = native_modules_entry,
         type_aliases = type_aliases_entry,
         supervisor = supervisor_entry,
+        package_metadata = package_metadata_entry,
     )
 }
 
@@ -209,6 +222,53 @@ fn format_supervisor_entry(supervisor_class: Option<&str>) -> String {
     supervisor_class.map_or_else(String::new, |class_name| {
         format!(",\n        {{supervisor, '{class_name}'}}")
     })
+}
+
+/// Format the `{package_metadata, #{...}}` entry for the `.app` `env` section
+/// (BT-7367): what `[package]` says about the package for people, with only the
+/// keys it declares. `(Package named: "http") repository` and its siblings read
+/// it back. It is in `env` because OTP drops unknown keys of the application
+/// itself (such as `licenses`) when it loads one.
+///
+/// `fetched_from` is not the package's word: it is the page of the Git
+/// repository that `beamtalk.lock` names for a dependency, for a reader who
+/// wants to see the source of a package without a `repository`.
+///
+/// Returns an empty string when there is none of them.
+///
+/// `pub(crate)`: the stdlib build writes the same entry.
+pub(crate) fn format_package_metadata_entry(
+    description: Option<&str>,
+    licenses: &[String],
+    repository: Option<&str>,
+    documentation: Option<&str>,
+    fetched_from: Option<&str>,
+) -> String {
+    let binary = |text: &str| format!("<<\"{}\"/utf8>>", escape_erlang_string(text));
+    let mut entries: Vec<String> = Vec::new();
+    if let Some(description) = description {
+        entries.push(format!("description => {}", binary(description)));
+    }
+    if !licenses.is_empty() {
+        let items: Vec<String> = licenses.iter().map(|l| binary(l)).collect();
+        entries.push(format!("licenses => [{}]", items.join(", ")));
+    }
+    if let Some(repository) = repository {
+        entries.push(format!("repository => {}", binary(repository)));
+    }
+    if let Some(documentation) = documentation {
+        entries.push(format!("documentation => {}", binary(documentation)));
+    }
+    if let Some(fetched_from) = fetched_from {
+        entries.push(format!("fetched_from => {}", binary(fetched_from)));
+    }
+    if entries.is_empty() {
+        return String::new();
+    }
+    format!(
+        ",\n        {{package_metadata, #{{{}}}}}",
+        entries.join(", ")
+    )
 }
 
 /// Format the `{applications, [...]}` list for the `.app` file.
@@ -389,6 +449,8 @@ mod tests {
             version: version.to_string(),
             description: description.map(String::from),
             licenses: None,
+            repository: None,
+            documentation: None,
             strict_deps: false,
             min_beamtalk: None,
         }
@@ -398,7 +460,7 @@ mod tests {
     fn test_format_app_file_writes_licenses() {
         let mut manifest = test_manifest("my_app", "0.1.0", None);
         manifest.licenses = Some(vec!["Apache-2.0".to_string(), "MIT".to_string()]);
-        let result = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &[], None);
+        let result = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &[], None, None);
         assert!(
             result.contains("{licenses, [\"Apache-2.0\", \"MIT\"]},"),
             "{result}"
@@ -414,8 +476,46 @@ mod tests {
             &[],
             &[],
             None,
+            None,
         );
         assert!(!none.contains("licenses"), "{none}");
+    }
+
+    #[test]
+    fn test_format_app_file_writes_where_a_dependency_was_fetched_from() {
+        let manifest = test_manifest("http", "0.1.0", None);
+        let page = Some("https://example.test/http");
+        let result = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &[], None, page);
+        assert!(
+            result.contains(
+                "{package_metadata, #{fetched_from => <<\"https://example.test/http\"/utf8>>}}"
+            ),
+            "{result}"
+        );
+    }
+
+    #[test]
+    fn test_format_app_file_writes_package_metadata() {
+        let format = |manifest: &PackageManifest| {
+            format_app_file(manifest, &[], &[], None, &[], &[], &[], &[], None, None)
+        };
+        let mut manifest = test_manifest("my_app", "0.1.0", Some("Say \"hé\""));
+        manifest.licenses = Some(vec!["MIT".to_string()]);
+        manifest.repository = Some("https://example.test/my_app".to_string());
+        manifest.documentation = Some("https://docs.example.test/".to_string());
+        let result = format(&manifest);
+        assert!(
+            result.contains(
+                "{package_metadata, #{description => <<\"Say \\\"hé\\\"\"/utf8>>, \
+                 licenses => [<<\"MIT\"/utf8>>], \
+                 repository => <<\"https://example.test/my_app\"/utf8>>, \
+                 documentation => <<\"https://docs.example.test/\"/utf8>>}}"
+            ),
+            "{result}"
+        );
+        // The default description of the application is not the package's.
+        let none = format(&test_manifest("my_app", "0.1.0", None));
+        assert!(!none.contains("package_metadata"), "{none}");
     }
 
     #[test]
@@ -437,6 +537,7 @@ mod tests {
             &[],
             &[],
             None,
+            None,
         );
 
         assert!(result.contains("{application, my_app, ["));
@@ -456,7 +557,7 @@ mod tests {
     #[test]
     fn test_format_app_file_default_description() {
         let manifest = test_manifest("my_app", "0.1.0", None);
-        let result = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &[], None);
+        let result = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &[], None, None);
 
         assert!(result.contains("{description, \"A beamtalk package\"}"));
     }
@@ -483,6 +584,7 @@ mod tests {
             &[],
             &[],
             &[],
+            None,
             None,
         );
 
@@ -536,6 +638,7 @@ mod tests {
             &[],
             &[],
             &[],
+            None,
             None,
         )
         .unwrap();
@@ -594,7 +697,7 @@ mod tests {
     #[test]
     fn test_format_app_file_escapes_description() {
         let manifest = test_manifest("my_app", "0.1.0", Some(r#"A "quoted" app"#));
-        let result = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &[], None);
+        let result = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &[], None, None);
         assert!(result.contains(r#"{description, "A \"quoted\" app"}"#));
     }
 
@@ -610,6 +713,7 @@ mod tests {
             &[],
             &[],
             &[],
+            None,
             None,
         );
         assert!(result.contains("{mod, {beamtalk_my_app_app, []}}"));
@@ -628,16 +732,17 @@ mod tests {
             &[],
             &[],
             Some("AppSup"),
+            None,
         );
         assert!(with.contains("{supervisor, 'AppSup'}"), "got: {with}");
-        let without = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &[], None);
+        let without = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &[], None, None);
         assert!(!without.contains("{supervisor,"));
     }
 
     #[test]
     fn test_format_app_file_without_mod_entry() {
         let manifest = test_manifest("my_app", "0.1.0", None);
-        let result = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &[], None);
+        let result = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &[], None, None);
         assert!(!result.contains("{mod,"));
     }
 
@@ -660,6 +765,7 @@ mod tests {
             &[],
             &[],
             &[],
+            None,
             None,
         )
         .unwrap();
@@ -713,6 +819,7 @@ mod tests {
             &[],
             &[],
             None,
+            None,
         );
 
         assert!(
@@ -728,7 +835,7 @@ mod tests {
     #[test]
     fn test_format_app_file_without_native_modules_unchanged() {
         let manifest = test_manifest("my_app", "0.1.0", Some("No native"));
-        let result = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &[], None);
+        let result = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &[], None, None);
 
         assert!(
             !result.contains("native_modules"),
@@ -781,7 +888,18 @@ mod tests {
         let manifest = test_manifest("http", "0.1.0", Some("HTTP package"));
         let hex_deps = vec!["gun".to_string(), "cowboy".to_string()];
 
-        let result = format_app_file(&manifest, &[], &[], None, &[], &[], &hex_deps, &[], None);
+        let result = format_app_file(
+            &manifest,
+            &[],
+            &[],
+            None,
+            &[],
+            &[],
+            &hex_deps,
+            &[],
+            None,
+            None,
+        );
 
         assert!(
             result.contains("{applications, [kernel, stdlib, cowboy, gun, beamtalk_runtime, beamtalk_workspace]}"),
@@ -804,6 +922,7 @@ mod tests {
             &[],
             &hex_deps,
             &[],
+            None,
             None,
         );
 
@@ -994,7 +1113,18 @@ mod tests {
             internal: false,
             recursive: false,
         }];
-        let result = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &aliases, None);
+        let result = format_app_file(
+            &manifest,
+            &[],
+            &[],
+            None,
+            &[],
+            &[],
+            &[],
+            &aliases,
+            None,
+            None,
+        );
         assert!(
             result.contains("{type_aliases, ["),
             "Should contain type_aliases entry. Got: {result}"
@@ -1005,7 +1135,7 @@ mod tests {
     #[test]
     fn test_format_app_file_without_type_aliases_unchanged() {
         let manifest = test_manifest("my_app", "0.1.0", Some("No aliases"));
-        let result = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &[], None);
+        let result = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &[], None, None);
         assert!(
             !result.contains("type_aliases"),
             "Should not contain type_aliases when empty. Got: {result}"

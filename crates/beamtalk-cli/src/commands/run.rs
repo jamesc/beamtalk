@@ -20,8 +20,7 @@ use beamtalk_cli::env::BeamtalkPaths;
 use beamtalk_cli::env::Env;
 use beamtalk_process::{errln, out};
 use std::ffi::OsString;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use camino::Utf8PathBuf;
 use miette::{Result, miette};
@@ -30,9 +29,9 @@ use tracing::{info, instrument};
 use beamtalk_cli::repl_startup;
 
 use super::beam_environment::BeamEnvironment;
-use super::cookie_env;
-use super::util::to_forward_slash;
 use super::workspace;
+use super::workspace::application::{Opened, Started};
+use super::workspace::client::{WorkspaceClient, keep_running_fragment};
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_package::manifest;
 
@@ -718,7 +717,6 @@ fn run_package_as_otp_application(
     // Unified BEAM environment for service mode
     let beam_env = BeamEnvironment::from_layout(&layout, project_root)?;
     let extra_code_paths = beam_env.code_paths_std();
-    let ebin_dir: PathBuf = layout.ebin_dir().into_std_path_buf();
 
     let ws_config = workspace::WorkspaceConfig {
         port: 0,                // ephemeral port: OS assigns
@@ -727,10 +725,12 @@ fn run_package_as_otp_application(
         max_idle_seconds: None, // use workspace default
         log_level: "info",
         otp_app_name: Some(&pkg.name),
+        application: repl_startup::ApplicationStart::Required,
         root_package: Some(&pkg.name),
         hex_dep_names: &beam_env.otp_apps,
         // BT-5389: the service sees the caller's environment (`$PORT`, …).
         caller_env: true,
+        pass_env: &[],
     };
 
     let (node_info, is_new, workspace_id) = match workspace::get_or_start_workspace(
@@ -747,18 +747,25 @@ fn run_package_as_otp_application(
     };
 
     if !is_new {
-        let already_running = ensure_otp_app_in_workspace(
+        let opened = Opened {
             env,
             paths,
-            &node_info.node_name,
-            &workspace_id,
-            &pkg.name,
-            &ebin_dir,
-            &beam_paths,
-            project_root.as_std_path(),
-        )?;
+            beam_paths: &beam_paths,
+            project_root: project_root.as_std_path(),
+            workspace_id: &workspace_id,
+            node_name: &node_info.node_name,
+            name: None,
+            app: Some(&pkg.name),
+        };
+        let started = opened.start_service()?;
 
-        if already_running {
+        if started == Started::Failed {
+            for line in opened.notice() {
+                errln!("{line}");
+            }
+            std::process::exit(1);
+        }
+        if started == Started::Already {
             errln!(
                 "{} v{} is already running (REPL port {})\nConnect with: beamtalk repl",
                 pkg.name,
@@ -797,6 +804,9 @@ fn run_package_as_otp_application(
 fn report_startup_failure(app_name: &str, error: miette::Report) -> Result<()> {
     let ended = error.downcast::<workspace::StartupEnded>()?;
     errln!("{}", ended.message(app_name));
+    if ended.ending != workspace::Ending::Exited(0) {
+        errln!("To open the project without it: beamtalk repl");
+    }
     match ended.ending {
         workspace::Ending::Exited(0) => Ok(()),
         workspace::Ending::Exited(status) => beamtalk_process::console::exit(i32::from(status)),
@@ -804,70 +814,10 @@ fn report_startup_failure(app_name: &str, error: miette::Report) -> Result<()> {
     }
 }
 
-/// Choose `-sname` or `-name` based on the node name's host part.
-///
-/// Short hostnames (e.g. `localhost`) require `-sname`; fully qualified
-/// hostnames (containing `.`) require `-name`. Using `-name` with `localhost`
-/// causes Erlang to reject it as "illegal".
-fn node_name_flag(node_name: &str) -> &'static str {
-    if let Some((_local, host)) = node_name.split_once('@') {
-        if host.contains('.') {
-            "-name"
-        } else {
-            "-sname"
-        }
-    } else {
-        "-sname"
-    }
-}
-
-/// Run the `erl -noshell -hidden` command for a short-lived named client
-/// node that RPCs into the workspace (`args` carries its `-sname`/`-name`
-/// and an `-eval` that begins with `cookie_env::restore_then`), and wait for
-/// it.
-///
-/// A named node starts epmd if none is running, so this goes through
-/// `ErlCommand::node` (the resolved real `erl`, BT-5185), which pins
-/// epmd's bind address (BT-3987).
-fn run_hidden_client(
-    paths: &BeamtalkPaths,
-    env: &Env,
-    args: &[OsString],
-    project_root: &std::path::Path,
-    cookie: &str,
-) -> std::io::Result<std::process::Output> {
-    // BT-5126 / BT-5185: the node boots its cookie from a private home, never
-    // from argv; the guard outlives the node.
-    let cookie_home = cookie_env::CookieHome::new(cookie)?;
-    hidden_client_command(paths, env, args, project_root, &cookie_home).output()
-}
-
-/// The command [`run_hidden_client`] runs.
-fn hidden_client_command(
-    paths: &BeamtalkPaths,
-    env: &Env,
-    args: &[OsString],
-    project_root: &std::path::Path,
-    cookie_home: &cookie_env::CookieHome,
-) -> Command {
-    let mut cmd = beamtalk_process::erl::ErlCommand::node(env, paths.root().ok());
-    cmd.arg("-noshell")
-        .arg("-hidden")
-        .args(args)
-        // BT-5127: pin this client's distribution listener to loopback too.
-        .args(beamtalk_process::erl::loopback_dist_args(env))
-        // BT-5756: a named client starts epmd when none answers; spawned in
-        // the project, that epmd would hold the project directory open on
-        // Windows. The client only makes RPCs with absolute paths, so it
-        // needs no project cwd of its own.
-        .current_dir(repl_startup::ErlSpawnDir::for_project(env, project_root).cwd());
-    cookie_home.apply(&mut cmd, env);
-    cmd.into_command()
-}
-
 /// Probe whether the named OTP application is already running in the project's workspace.
 ///
-/// Returns `Some(port)` if the application is running, `None` otherwise.
+/// Returns `Some(port)` if the application is running, `None` otherwise. Its
+/// workspace then runs until it is stopped ([`keep_running_fragment`]).
 /// Failures are swallowed — callers fall through to the normal startup path.
 fn probe_running_workspace_app(
     env: &Env,
@@ -884,10 +834,6 @@ fn probe_running_workspace_app(
     let repl_startup::DiscoveredRuntime {
         paths: beam_paths, ..
     } = repl_startup::discover_beam_paths().ok()?;
-    let cookie = workspace::read_workspace_cookie(paths, &workspace_id).ok()?;
-    let pid = std::process::id();
-    let client_node = format!("beamtalk_run_probe_{pid}@localhost");
-
     let eval_cmd = format!(
         "Apps = rpc:call('{node}', application, which_applications, [], 30000), \
          Names = case Apps of \
@@ -895,19 +841,21 @@ fn probe_running_workspace_app(
              L when is_list(L) -> [element(1, A) || A <- L] \
          end, \
          case lists:member('{app_name}', Names) of \
-             true -> io:format(\"running~n\"), halt(0); \
+             true -> {keep_running}, io:format(\"running~n\"), halt(0); \
              false -> io:format(\"not_running~n\"), halt(0) \
          end.",
         node = node_info.node_name,
+        keep_running = keep_running_fragment(&node_info.node_name),
     );
-
-    let mut args = repl_startup::beam_pa_args(&beam_paths);
-    args.push(OsString::from(node_name_flag(&client_node)));
-    args.push(OsString::from(&client_node));
-    args.push(OsString::from("-eval"));
-    args.push(OsString::from(cookie_env::restore_then(&eval_cmd)));
-
-    let output = run_hidden_client(paths, env, &args, project_root, &cookie).ok()?;
+    let output = WorkspaceClient {
+        env,
+        paths,
+        beam_paths: &beam_paths,
+        project_root,
+        workspace_id: &workspace_id,
+    }
+    .eval(&eval_cmd)
+    .ok()?;
 
     if output.status.success()
         && String::from_utf8_lossy(&output.stdout)
@@ -917,71 +865,6 @@ fn probe_running_workspace_app(
         Some(node_info.port)
     } else {
         None
-    }
-}
-
-/// Ensure the named OTP application is running inside an existing workspace node.
-///
-/// Returns `true` if the app was already running, `false` if it was just started.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the resolved Env and BeamtalkPaths travel as two explicit arguments (BT-6056)"
-)]
-fn ensure_otp_app_in_workspace(
-    env: &Env,
-    paths: &BeamtalkPaths,
-    workspace_node: &str,
-    workspace_id: &str,
-    app_name: &str,
-    ebin_dir: &std::path::Path,
-    beam_paths: &repl_startup::BeamPaths,
-    project_root: &std::path::Path,
-) -> Result<bool> {
-    let cookie = workspace::read_workspace_cookie(paths, workspace_id)?;
-
-    let pid = std::process::id();
-    let client_node = format!("beamtalk_run_rpc_{pid}@localhost");
-
-    let ebin_escaped =
-        crate::beam_compiler::escape_erlang_string(&to_forward_slash(&ebin_dir.to_string_lossy()));
-    let project_path_escaped = crate::beam_compiler::escape_erlang_string(&to_forward_slash(
-        &project_root.to_string_lossy(),
-    ));
-
-    let eval_cmd = format!(
-        "rpc:call('{workspace_node}', code, add_path, [\"{ebin_escaped}\"]), \
-         rpc:call('{workspace_node}', beamtalk_workspace_bootstrap, activate_project_modules, [<<\"{project_path_escaped}\"/utf8>>], 30000), \
-         Result = rpc:call('{workspace_node}', application, ensure_all_started, ['{app_name}'], 30000), \
-         case Result of \
-             {{ok, []}} -> io:format(\"already~n\"), halt(0); \
-             {{ok, _}} -> io:format(\"started~n\"), halt(0); \
-             _ -> io:format(\"error: ~tp~n\", [Result]), halt(1) \
-         end."
-    );
-
-    let mut args = repl_startup::beam_pa_args(beam_paths);
-    args.push(OsString::from(node_name_flag(&client_node)));
-    args.push(OsString::from(&client_node));
-    args.push(OsString::from("-eval"));
-    args.push(OsString::from(cookie_env::restore_then(&eval_cmd)));
-
-    let output = run_hidden_client(paths, env, &args, project_root, &cookie)
-        .map_err(|e| miette!("{}", beamtalk_process::erl::spawn_failure(env, "erl", &e)))?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-
-    if output.status.success() {
-        Ok(stdout.trim().starts_with("already"))
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        miette::bail!(
-            "Failed to start OTP application '{app_name}' in existing workspace.\n\
-             The workspace may be in an incompatible state.\n\
-             Try stopping the workspace first with: beamtalk workspace stop\n\
-             stdout: {}\n\
-             stderr: {stderr}",
-            stdout.trim()
-        )
     }
 }
 
@@ -1444,106 +1327,6 @@ mod tests {
             "Eval should halt(1) on class-not-found: {cmd}"
         );
         assert!(cmd.ends_with("end."), "Eval should end with 'end.': {cmd}");
-    }
-
-    #[test]
-    fn test_node_name_flag_short_hostname() {
-        assert_eq!(node_name_flag("beamtalk_run_probe_1@localhost"), "-sname");
-        assert_eq!(node_name_flag("beamtalk_workspace_abc@myhost"), "-sname");
-    }
-
-    #[test]
-    fn test_node_name_flag_fqdn() {
-        assert_eq!(node_name_flag("node@host.example.com"), "-name");
-    }
-
-    #[test]
-    fn test_node_name_flag_no_host() {
-        assert_eq!(node_name_flag("beamtalk_workspace_abc"), "-sname");
-    }
-
-    #[test]
-    fn test_hidden_client_command_is_not_spawned_in_the_project_bt_5756() {
-        let home = crate::commands::test_support::TestHome::new();
-        let paths = home.paths();
-        let env = &beamtalk_cli::env::Env::from_process();
-        let project = tempfile::TempDir::new().unwrap();
-        let home = cookie_env::CookieHome::new("c").unwrap();
-        let cmd = hidden_client_command(paths, env, &[], project.path(), &home);
-        let cwd = cmd.get_current_dir().expect("the spawn sets a cwd");
-        assert!(
-            !cwd.starts_with(project.path()),
-            "the hidden client must not be spawned inside the project: {}",
-            cwd.display()
-        );
-    }
-
-    #[test]
-    fn test_hidden_client_command_pins_epmd_address() {
-        let home = crate::commands::test_support::TestHome::new();
-        let paths = home.paths();
-        let env = &beamtalk_cli::env::Env::from_process();
-        // BT-3987: the probe/RPC client is a named node, so it must hand erl
-        // an explicit epmd address (the value rule is beamtalk_workspace's).
-        let args = [OsString::from("-sname"), OsString::from("probe@localhost")];
-        let home = cookie_env::CookieHome::new("c").unwrap();
-        let cmd = hidden_client_command(paths, env, &args, std::path::Path::new("."), &home);
-        let epmd = cmd
-            .get_envs()
-            .find(|(k, _)| *k == std::ffi::OsStr::new("ERL_EPMD_ADDRESS"))
-            .and_then(|(_, v)| v);
-        assert!(epmd.is_some(), "ERL_EPMD_ADDRESS must be set");
-    }
-
-    /// BT-5127: the client node's distribution listener is pinned to loopback
-    /// (unless the operator opted out with a non-loopback `ERL_EPMD_ADDRESS`).
-    #[test]
-    fn test_hidden_client_command_pins_dist_interface() {
-        let home = crate::commands::test_support::TestHome::new();
-        let paths = home.paths();
-        let env = &beamtalk_cli::env::Env::from_process();
-        let args = [OsString::from("-sname"), OsString::from("probe@localhost")];
-        let home = cookie_env::CookieHome::new("c").unwrap();
-        let cmd = hidden_client_command(paths, env, &args, std::path::Path::new("."), &home);
-        let cmd_argv: Vec<_> = cmd
-            .get_args()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect();
-        let pinned = cmd_argv.iter().any(|a| a == "inet_dist_use_interface");
-        assert_eq!(
-            pinned,
-            beamtalk_process::erl::loopback_dist_args(env).contains(&"inet_dist_use_interface")
-        );
-    }
-
-    /// BT-5126 / BT-5185: the probe/RPC client carries no cookie in argv
-    /// (not even a placeholder) or the environment; it boots from the private
-    /// cookie home.
-    #[test]
-    fn test_hidden_client_command_keeps_cookie_out_of_argv() {
-        let home = crate::commands::test_support::TestHome::new();
-        let paths = home.paths();
-        let env = &beamtalk_cli::env::Env::from_process();
-        let args = [OsString::from("-sname"), OsString::from("probe@localhost")];
-        let home = cookie_env::CookieHome::new("s3cr3t-cookie").unwrap();
-        let cmd = hidden_client_command(paths, env, &args, std::path::Path::new("."), &home);
-        assert!(
-            cmd.get_args().all(|a| {
-                let a = a.to_string_lossy();
-                !a.contains("s3cr3t") && a != "-setcookie"
-            }),
-            "no cookie in argv"
-        );
-        assert!(
-            cmd.get_envs()
-                .all(|(_, v)| v.is_none_or(|v| !v.to_string_lossy().contains("s3cr3t"))),
-            "no cookie in the environment"
-        );
-        let env = cmd
-            .get_envs()
-            .find(|(k, _)| *k == std::ffi::OsStr::new(cookie_env::COOKIE_HOME_ENV))
-            .and_then(|(_, v)| v);
-        assert_eq!(env, Some(home.path().as_os_str()));
     }
 
     #[test]

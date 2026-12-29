@@ -1,0 +1,21 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0172 §7 fixture: a question that waits through reloads. See
+// cases/ask_reload.btscript. The worker is in pending_reload_worker.bt.
+
+typed Actor subclass: AskReload
+  state: call :: PendingCall | Nil = nil
+  state: got :: List = #()
+
+  start: worker :: Actor -> Nil =>
+    self.call := (self ask: worker then: #answered:for: withArguments: #("ticket")) park
+    nil
+
+  got -> List => self.got
+
+  version -> Integer => 1
+
+  answered: answer :: Result(Dynamic, Exception) for: name :: String -> Nil =>
+    self.got := self.got add: {1, name, answer unwrap}
+    nil

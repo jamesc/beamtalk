@@ -45,10 +45,10 @@ function loadBridge() {
 test("invoke passes the command and its arguments straight through", async () => {
   const { ipc, calls } = loadBridge();
   assert.equal(await ipc.invoke("attach", { workspaceId: "abc" }), "ok");
-  assert.equal(await ipc.invoke("quit"), "ok");
+  assert.equal(await ipc.invoke("list_workspaces"), "ok");
   assert.deepEqual(calls, [
     { cmd: "attach", args: { workspaceId: "abc" } },
-    { cmd: "quit", args: {} },
+    { cmd: "list_workspaces", args: {} },
   ]);
 });
 
@@ -76,8 +76,9 @@ test("listen registers a callback for any target and returns an unlisten", async
 test("the picker loads the bridge before main.js and never uses window.__TAURI__", () => {
   const html = readFileSync(new URL("index.html", uiDir), "utf8");
   const bridgeAt = html.indexOf('<script src="tauri-bridge.js"></script>');
-  const mainAt = html.indexOf('<script src="main.js"></script>');
+  const mainAt = html.indexOf('<script type="module" src="main.js"></script>');
   assert.ok(bridgeAt >= 0 && mainAt > bridgeAt);
   const main = readFileSync(new URL("main.js", uiDir), "utf8");
-  assert.doesNotMatch(main, /__TAURI__\./);
+  const list = readFileSync(new URL("list.js", uiDir), "utf8");
+  assert.doesNotMatch(main + list, /__TAURI__\./);
 });

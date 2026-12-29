@@ -22,13 +22,13 @@
 //! cockpit's existing `mod+w` handler takes it from there — no new JS
 //! plumbing needed (see the issue's Context for this reasoning).
 //!
-//! At `/next` there are no tabs to close, so there ⌘W closes the window like in
-//! any other app ([`CloseKey`], BT-7338): the item's accelerator follows the
-//! window that has the focus and the page it shows.
+//! Only the old screens need that, so in every other window ⌘W closes the window
+//! like in any other app, and ⌘P (*Print it* there) shows the list of projects
+//! ([`Keys`]): the accelerators follow the window that has the focus and the page
+//! it shows.
 //!
-//! Nothing else changes: the traffic-light button and this same item (now
-//! under ⇧⌘W) still both close a window, and ⌘Q ([`QUIT_ITEM_ID`]) still quits
-//! the app, the way its own Quit button does.
+//! The traffic-light button closes a window too, and ⌘Q ([`QUIT_ITEM_ID`]) quits
+//! the app.
 //!
 //! Windows/Linux: `PredefinedMenuItem::close_window` binds Ctrl+W there too,
 //! so the same swap applies uniformly by construction — *if* this menu ever
@@ -68,24 +68,44 @@ pub const CLOSE_WINDOW_ITEM_ID: &str = "beamtalk-close-window";
 /// Id of the app menu's "Quit" (⌘Q), which `main.rs` handles.
 pub const QUIT_ITEM_ID: &str = "beamtalk-quit";
 
-/// Accelerator for the custom close-window item: ⌘W minus the OS-menu claim
-/// moved to ⇧⌘W, freeing plain ⌘W for the cockpit's own `mod+w` binding (see
-/// this module's doc comment).
-const CLOSE_WINDOW_ACCELERATOR: &str = "CmdOrCtrl+Shift+W";
+/// Id of "Open a Folder…" (⌘O), which `main.rs` handles.
+pub const OPEN_FOLDER_ITEM_ID: &str = "beamtalk-open-folder";
 
-/// The accelerator of the same item while the focused window shows a page that
-/// has no use for ⌘W itself.
-const CLOSE_WINDOW_ACCELERATOR_PLAIN: &str = "CmdOrCtrl+W";
+/// Id of "Projects…", the list of projects, which `main.rs` handles.
+pub const PROJECTS_ITEM_ID: &str = "beamtalk-projects";
 
-/// Which key closes the window that has the focus: ⌘W at `/next`, ⇧⌘W where
-/// ⌘W closes a tab (the old screens) or would quit the app (the picker).
-#[derive(Debug, Default)]
-pub struct CloseKey {
-    focused: Option<String>,
-    at_next: HashSet<String>,
+/// The keys of the custom items while the focused window shows an old screen, which
+/// uses ⌘W and ⌘P itself (see this module's doc comment), and the usual ones.
+const KEYS: [(&str, KeyPair); 2] = [
+    (
+        CLOSE_WINDOW_ITEM_ID,
+        KeyPair {
+            old_screen: "CmdOrCtrl+Shift+W",
+            usual: "CmdOrCtrl+W",
+        },
+    ),
+    (
+        PROJECTS_ITEM_ID,
+        KeyPair {
+            old_screen: "CmdOrCtrl+Shift+P",
+            usual: "CmdOrCtrl+P",
+        },
+    ),
+];
+
+struct KeyPair {
+    old_screen: &'static str,
+    usual: &'static str,
 }
 
-impl CloseKey {
+/// Which windows of projects are open, and which of them show an old screen.
+#[derive(Debug, Default)]
+pub struct Keys {
+    focused: Option<String>,
+    old_screens: HashSet<String>,
+}
+
+impl Keys {
     fn focus(&mut self, label: &str, focused: bool) {
         if focused {
             self.focused = Some(label.to_string());
@@ -96,63 +116,69 @@ impl CloseKey {
 
     fn page(&mut self, label: &str, path: &str) {
         if path == "/next" || path.starts_with("/next/") {
-            self.at_next.insert(label.to_string());
+            self.old_screens.remove(label);
         } else {
-            self.at_next.remove(label);
+            self.old_screens.insert(label.to_string());
         }
     }
 
-    fn accelerator(&self) -> &'static str {
-        match &self.focused {
-            Some(label) if self.at_next.contains(label) => CLOSE_WINDOW_ACCELERATOR_PLAIN,
-            _ => CLOSE_WINDOW_ACCELERATOR,
-        }
+    fn at_old_screen(&self) -> bool {
+        self.focused
+            .as_ref()
+            .is_some_and(|label| self.old_screens.contains(label))
     }
 }
 
 /// The window `label` got the focus or lost it.
 pub fn focus_changed<R: Runtime>(app_handle: &AppHandle<R>, label: &str, focused: bool) {
-    change_close_key(app_handle, |key| key.focus(label, focused));
+    change_keys(app_handle, |keys| keys.focus(label, focused));
 }
 
 /// The window `label` shows the page at `path` now.
 pub fn page_shown<R: Runtime>(app_handle: &AppHandle<R>, label: &str, path: &str) {
-    change_close_key(app_handle, |key| key.page(label, path));
+    change_keys(app_handle, |keys| keys.page(label, path));
 }
 
-fn change_close_key<R: Runtime>(app_handle: &AppHandle<R>, change: impl FnOnce(&mut CloseKey)) {
+fn change_keys<R: Runtime>(app_handle: &AppHandle<R>, change: impl FnOnce(&mut Keys)) {
     // Only macOS has a menu, see `main.rs`.
-    let (Some(state), Some(menu)) = (app_handle.try_state::<Mutex<CloseKey>>(), app_handle.menu())
+    let (Some(state), Some(menu)) = (app_handle.try_state::<Mutex<Keys>>(), app_handle.menu())
     else {
         return;
     };
     let (before, after) = {
-        let mut key = state.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = key.accelerator();
-        change(&mut key);
-        (before, key.accelerator())
+        let mut keys = state.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = keys.at_old_screen();
+        change(&mut keys);
+        (before, keys.at_old_screen())
     };
     if before != after
-        && let Err(e) = set_close_accelerator(&menu, after)
+        && let Err(e) = set_keys(&menu, after)
     {
-        tracing::warn!(error = %e, "could not change the key of Close Window");
+        tracing::warn!(error = %e, "could not change the keys of the menu");
     }
 }
 
-/// Give every "Close Window" item of `menu` the key `accelerator`.
-pub fn set_close_accelerator<R: Runtime>(menu: &Menu<R>, accelerator: &str) -> tauri::Result<()> {
-    for item in menu.items()? {
-        if let Some(MenuItemKind::MenuItem(close)) = item
-            .as_submenu()
-            .and_then(|submenu| submenu.get(CLOSE_WINDOW_ITEM_ID))
-        {
-            close.set_accelerator(Some(accelerator))?;
+/// Give the items of `menu` their keys, for an old screen or not. Always one for
+/// another: on macOS an item can't lose its key (muda ignores `None`).
+pub fn set_keys<R: Runtime>(menu: &Menu<R>, old_screen: bool) -> tauri::Result<()> {
+    for submenu in menu.items()? {
+        let Some(submenu) = submenu.as_submenu() else {
+            continue;
+        };
+        for (id, keys) in &KEYS {
+            if let Some(MenuItemKind::MenuItem(item)) = submenu.get(*id) {
+                item.set_accelerator(Some(if old_screen {
+                    keys.old_screen
+                } else {
+                    keys.usual
+                }))?;
+            }
         }
     }
     Ok(())
 }
 
-/// A fresh "Close Window" item bound to [`CLOSE_WINDOW_ACCELERATOR`]. Called
+/// A fresh "Close Window" item; [`set_keys`] gives it its key. Called
 /// once per submenu that needs one (below), not shared — same pattern
 /// Tauri's own `Menu::default()` uses for `PredefinedMenuItem::close_window`,
 /// since a native menu item can't be attached to two submenus at once. On
@@ -169,9 +195,24 @@ pub fn set_close_accelerator<R: Runtime>(menu: &Menu<R>, accelerator: &str) -> t
 fn close_window_item<R: Runtime>(
     app_handle: &AppHandle<R>,
 ) -> tauri::Result<impl tauri::menu::IsMenuItem<R>> {
-    MenuItemBuilder::with_id(CLOSE_WINDOW_ITEM_ID, "Close Window")
-        .accelerator(CLOSE_WINDOW_ACCELERATOR)
-        .build(app_handle)
+    MenuItemBuilder::with_id(CLOSE_WINDOW_ITEM_ID, "Close Window").build(app_handle)
+}
+
+fn edit_menu<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<Submenu<R>> {
+    Submenu::with_items(
+        app_handle,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app_handle, None)?,
+            &PredefinedMenuItem::redo(app_handle, None)?,
+            &PredefinedMenuItem::separator(app_handle)?,
+            &PredefinedMenuItem::cut(app_handle, None)?,
+            &PredefinedMenuItem::copy(app_handle, None)?,
+            &PredefinedMenuItem::paste(app_handle, None)?,
+            &PredefinedMenuItem::select_all(app_handle, None)?,
+        ],
+    )
 }
 
 /// Build the app-wide menu. Passed to `tauri::Builder::menu` in `main.rs` in
@@ -213,7 +254,7 @@ pub fn build<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         ],
     )?;
 
-    Menu::with_items(
+    let menu = Menu::with_items(
         app_handle,
         &[
             #[cfg(target_os = "macos")]
@@ -248,25 +289,17 @@ pub fn build<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                 "File",
                 true,
                 &[
+                    &MenuItemBuilder::with_id(PROJECTS_ITEM_ID, "Projects…").build(app_handle)?,
+                    &MenuItemBuilder::with_id(OPEN_FOLDER_ITEM_ID, "Open a Folder…")
+                        .accelerator("CmdOrCtrl+O")
+                        .build(app_handle)?,
+                    &PredefinedMenuItem::separator(app_handle)?,
                     &close_window_item(app_handle)?,
                     #[cfg(not(target_os = "macos"))]
                     &PredefinedMenuItem::quit(app_handle, None)?,
                 ],
             )?,
-            &Submenu::with_items(
-                app_handle,
-                "Edit",
-                true,
-                &[
-                    &PredefinedMenuItem::undo(app_handle, None)?,
-                    &PredefinedMenuItem::redo(app_handle, None)?,
-                    &PredefinedMenuItem::separator(app_handle)?,
-                    &PredefinedMenuItem::cut(app_handle, None)?,
-                    &PredefinedMenuItem::copy(app_handle, None)?,
-                    &PredefinedMenuItem::paste(app_handle, None)?,
-                    &PredefinedMenuItem::select_all(app_handle, None)?,
-                ],
-            )?,
+            &edit_menu(app_handle)?,
             #[cfg(target_os = "macos")]
             &Submenu::with_items(
                 app_handle,
@@ -277,11 +310,13 @@ pub fn build<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &window_menu,
             &help_menu,
         ],
-    )
+    )?;
+    set_keys(&menu, false)?;
+    Ok(menu)
 }
 
-/// Handle a menu-bar click: the only custom item this app's menu has is
-/// [`CLOSE_WINDOW_ITEM_ID`], so close whichever window currently has focus —
+/// Handle a click on [`CLOSE_WINDOW_ITEM_ID`], the one custom item that is left to
+/// this module: close whichever window currently has focus —
 /// the same target the native "Close Window" item it replaces would have
 /// acted on. Uses [`tauri::WebviewWindow::close`], not `.destroy()`: `close()`
 /// goes through the normal `WindowEvent::CloseRequested` path, so a
@@ -341,22 +376,23 @@ mod tests {
     // library. See that file's doc comment for the full reasoning.
 
     #[test]
-    fn the_close_key_follows_the_focused_windows_page() {
-        let mut key = CloseKey::default();
-        assert_eq!(key.accelerator(), CLOSE_WINDOW_ACCELERATOR);
-        key.focus("ws-a", true);
-        key.page("ws-a", "/next/code/Counter");
-        assert_eq!(key.accelerator(), CLOSE_WINDOW_ACCELERATOR_PLAIN);
-        // The old screen closes a tab with it, the picker would quit the app.
-        key.page("ws-a", "/");
-        assert_eq!(key.accelerator(), CLOSE_WINDOW_ACCELERATOR);
-        key.page("ws-a", "/next");
-        key.focus("picker", true);
-        assert_eq!(key.accelerator(), CLOSE_WINDOW_ACCELERATOR);
+    fn the_keys_follow_the_focused_windows_page() {
+        let mut keys = Keys::default();
+        assert!(!keys.at_old_screen(), "no window at all");
+        keys.focus("ws-a", true);
+        keys.page("ws-a", "/next/code/Counter");
+        assert!(!keys.at_old_screen());
+        keys.page("ws-a", "/classic");
+        assert!(keys.at_old_screen());
         // The order in which two windows report the change doesn't matter.
-        key.focus("ws-a", true);
-        key.focus("picker", false);
-        assert_eq!(key.accelerator(), CLOSE_WINDOW_ACCELERATOR_PLAIN);
+        keys.focus("picker", true);
+        keys.focus("ws-a", false);
+        assert!(!keys.at_old_screen(), "the list uses neither key itself");
+        keys.focus("ws-a", true);
+        keys.focus("picker", false);
+        assert!(keys.at_old_screen());
+        keys.page("ws-a", "/next");
+        assert!(!keys.at_old_screen());
     }
 
     #[test]

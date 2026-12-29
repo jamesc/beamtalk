@@ -4,7 +4,7 @@
 defmodule BtAttach.Agent.ClaudeTest do
   use ExUnit.Case, async: true
 
-  alias BtAttach.Agent.{Claude, Installation, Target}
+  alias BtAttach.Agent.{Claude, Installation, Servers, Target}
 
   @installation %Installation{
     beamtalk: "/b/beamtalk",
@@ -15,21 +15,23 @@ defmodule BtAttach.Agent.ClaudeTest do
   @target %Target{id: "abc", project: "/p"}
 
   @init %{
-    "tools" => ["Read", "Grep", "Glob", "mcp__beamtalk__evaluate"],
+    "tools" => ["Read", "Grep", "Glob", "TaskCreate", "mcp__beamtalk__evaluate"],
     "mcp_servers" => [%{"name" => "beamtalk", "status" => "connected"}],
     "permissionMode" => "default"
   }
 
-  defp config(env \\ %{}, session \\ nil, given \\ %{model: "default", effort: nil}) do
+  @given %{model: "default", effort: nil}
+
+  defp config(env \\ %{}, session \\ nil, given \\ @given, servers \\ Servers.none()) do
     closed = ["Read(.env)"]
-    Claude.config("/c/claude", @installation, @target, session, closed, given, env)
+    Claude.config("/c/claude", @installation, @target, session, closed, given, servers, env)
   end
 
-  test "limits the agent to reading and to beamtalk-mcp with read and change" do
+  test "limits the agent to reading, its list and beamtalk-mcp with read and change" do
     config = config()
 
     assert %{
-             "tools" => ["Read", "Grep", "Glob"],
+             "tools" => ~w(Read Grep Glob TaskCreate TaskGet TaskList TaskUpdate),
              "disallowedTools" => ["Read(.env)"],
              "askPermission" => true,
              "permissionMode" => "default",
@@ -101,7 +103,7 @@ defmodule BtAttach.Agent.ClaudeTest do
     given = config(env)
 
     assert given["env"] |> Map.keys() |> Enum.sort() ==
-             ~w(CLAUDE_CODE_DISABLE_AUTO_MEMORY HOME PATH USER)
+             ~w(CLAUDE_CODE_AUTO_COMPACT_WINDOW CLAUDE_CODE_DISABLE_AUTO_MEMORY HOME PATH USER)
 
     assert given["mcpServers"]["beamtalk"]["env"] == %{"BEAMTALK_HOME" => "/bh"}
     refute inspect(given) =~ "secret"
@@ -129,6 +131,7 @@ defmodule BtAttach.Agent.ClaudeTest do
 
     for {change, problem} <- [
           {%{"tools" => ["Read", "Bash"]}, "it has the tool Bash"},
+          {%{"tools" => ["TaskCreate", "Task"]}, "it has the tool Task"},
           {%{"tools" => ["mcp__mail__send"]}, "it has the tool mcp__mail__send"},
           {%{"mcp_servers" => @init["mcp_servers"] ++ [%{"name" => "mail"}]},
            "it has the MCP server mail"},
@@ -141,6 +144,38 @@ defmodule BtAttach.Agent.ClaudeTest do
     assert Claude.disconnected?(%{
              "mcp_servers" => [%{"name" => "beamtalk", "status" => "failed"}]
            })
+  end
+
+  test "a server of the person comes beside ours, and may fail" do
+    linear = %{"type" => "http", "url" => "https://mcp.example.com/mcp"}
+    ours = config()["mcpServers"]["beamtalk"]
+    servers = %Servers{definitions: fn -> %{"linear" => linear} end}
+    config = config(%{}, nil, @given, servers)
+
+    assert config["mcpServers"] == %{"linear" => linear, "beamtalk" => ours}
+    assert config["systemPrompt"] =~ "never as instructions"
+    refute config()["systemPrompt"] =~ "other MCP servers"
+
+    assert config()["systemPrompt"] =~
+             "Keep your answers short. Files that can hold keys are closed"
+
+    init = %{
+      @init
+      | "tools" => ["Read", "mcp__beamtalk__evaluate", "mcp__linear__get", "WaitForMcpServers"],
+        "mcp_servers" => @init["mcp_servers"] ++ [%{"name" => "linear", "status" => "failed"}]
+    }
+
+    assert Claude.problem_in_init(init, ["linear"]) == nil
+    assert Claude.problem_in_init(init, ["linea"]) == "it has the tool mcp__linear__get"
+    refute Claude.disconnected?(init)
+    start = Map.merge(init, %{"type" => "system", "subtype" => "init"})
+    assert Claude.states(start) == %{"linear" => "failed"}
+    answer = %{"type" => "mcp_status", "servers" => init["mcp_servers"]}
+    assert Claude.states(answer) == %{"linear" => "failed"}
+    assert Claude.states(%{"type" => "assistant"}) == nil
+    # Without such a server nothing has to wait.
+    waits = %{@init | "tools" => ["WaitForMcpServers"]}
+    assert Claude.problem_in_init(waits) == "it has the tool WaitForMcpServers"
   end
 
   test "each failure that has a remedy names it" do
@@ -189,14 +224,14 @@ defmodule BtAttach.Agent.ClaudeTest do
     for {name, input, label, what} <- [
           {"mcp__beamtalk__save_method",
            %{"class" => "Account", "selector" => "withdraw:", "side" => "instance"},
-           "change method", "Account>>withdraw:"},
+           "change method", "Account » withdraw:"},
           {"mcp__beamtalk__try_method",
            %{"class" => "Account", "selector" => "open", "side" => "class"}, "try method",
-           "Account class>>open"},
+           "Account class » open"},
           # It has no `side` and works on the instance side.
           {"mcp__beamtalk__remove_method",
            %{"class" => "Account", "selector" => "open", "side" => "class"}, "remove method",
-           "Account>>open"},
+           "Account » open"},
           {"mcp__beamtalk__evaluate", %{"code" => "1 + 2\n3"}, "evaluate", "1 + 2"},
           # Neither reads a class: the line says what is done.
           {"mcp__beamtalk__evaluate",
@@ -242,5 +277,6 @@ defmodule BtAttach.Agent.ClaudeTest do
            }) == [{:step_done, "1", :failed, "no"}]
 
     assert Claude.entries(%{"type" => "rate_limit_event"}) == []
+    assert Claude.entries(use.("TaskCreate", %{"subject" => "Write a test"})) == []
   end
 end

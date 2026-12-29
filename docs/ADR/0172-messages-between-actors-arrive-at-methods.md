@@ -1,7 +1,7 @@
 # ADR 0172: Every Message Between Actors Arrives at a Method
 
 ## Status
-Accepted (2026-12-28), BT-7285. Proposed 2026-12-27. Steps 1 and 2 are built with BT-7317, except for step 2's lints (§6) and its warning at a reload (§5). Step 3 is built with BT-7318; step 4 is not.
+Implemented (2026-12-28), BT-7317 (steps 1 and 2) and BT-7318 (steps 3 and 4). Accepted 2026-12-28, BT-7285. Proposed 2026-12-27.
 
 The owner accepted it with three decisions on the points this ADR raised:
 
@@ -59,7 +59,7 @@ typed Server subclass: Reviewer
     nil
 ```
 
-**After** (proposed; `after:` and `ask:then:` don't exist yet):
+**After:**
 
 ```beamtalk
 typed Actor subclass: Reviewer
@@ -228,7 +228,7 @@ self watch: job then: #jobEnded:reason:
 job run!
 ```
 
-An actor that ends itself with `stopWith: #killed` or `stopWith: #noproc` looks killed or gone. Erlang can't tell them apart either.
+An actor that ends itself with `stopWith: #killed`, `stopWith: #noproc` or `stopWith: #noconnection` looks killed, gone or disconnected. Erlang can't tell them apart either.
 
 `ref demonitor` ends the watch. For a reference from `watch:then:` it is final. A plain `monitor` keeps today's behaviour, where a notice that has arrived still comes.
 
@@ -258,7 +258,7 @@ We built this as a prototype on a plain `Actor` and ran it. The two rows marked 
 
 **An actor that waits for an answer has no limit by itself.** If the receiver never answers, neither does anything else. Use `after:`, as at the top.
 
-**`PendingCall send:to:withArguments:` and `answerIn:`** are deprecated once this exists, with a fix-it. The class stays as the handle, with `cancel` and `timeoutError`. The latter is for a method like `tooSlow`: it is the error that a sync send would raise now, and it says so if the receiver is suspended after a failed migration.
+**`PendingCall send:to:withArguments:` and `answerIn:`** are deprecated, with a fix-it. Beamtalk has no deprecation warning (BT-5113), so their doc comments say it, and an editor offers the rewrite at each `PendingCall send:to:` in an actor. The class stays as the handle, with `cancel` and `timeoutError`. The latter is for a method like `tooSlow`: it is the error that a sync send would raise now, and it says so if the receiver is suspended after a failed migration.
 
 ### 5. A message that the actor doesn't know
 
@@ -271,7 +271,7 @@ A cast that the receiver doesn't understand is **an error in the log, and the re
 | Timer, notice, answer, unknown | (new) | the same as the cast |
 | `continueWith:`, unknown | crashes | crashes: a step of the actor's own work is missing, now |
 | Error **inside** the method, also an unknown message sent there | crashes | crashes |
-| Class with its own `doesNotUnderstand:args:` | gets it; an error in it crashes | the same |
+| Class with a `doesNotUnderstand:args:`, its own or inherited | gets it; an error in it crashes | the same |
 
 Why:
 
@@ -298,6 +298,8 @@ It stays, as the lower level for Erlang processes. For an actor it is the wrong 
 
 - `anActor pid send: …`: *"send a message: `anActor news: x!`"*.
 - `Timer send: … to: self` and `x monitor` in an `Actor`: points to `after:` and `watch:then:`. In a plain actor these do nothing at all today, silently.
+
+Built (BT-7317), it warns only where the actor never sees a raw message: in a plain `Actor`, or a `Server` that isn't abstract and has no `handleInfo:` of its own, inherited, or in a known subclass. A `Server` with `handleInfo:` is the place for raw messages and may use all three.
 
 It can't see a `Pid` that came in a slot. A class that means an actor should hold the actor, not its `Pid`.
 

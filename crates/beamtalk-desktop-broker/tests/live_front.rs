@@ -267,9 +267,13 @@ fn bad_cookie_readiness_resolves_within_the_default_budget() {
         .spawn()
         .expect("front should spawn even with a bad cookie");
     let mut guard = KillOnDrop(child);
-    let port =
-        port::wait_for_reported_port(&mut guard.0, &port_file, port::DEFAULT_PORT_REPORT_TIMEOUT)
-            .expect("front should report its port even with a bad cookie");
+    let port = port::wait_for_reported_port(
+        &mut guard.0,
+        &port_file,
+        port::DEFAULT_PORT_REPORT_TIMEOUT,
+        &beamtalk_desktop_broker::cancel::Cancel::default(),
+    )
+    .expect("front should report its port even with a bad cookie");
 
     let timeouts = ProbeTimeouts::default_local();
     let start = Instant::now();

@@ -1290,7 +1290,45 @@ init_persists_node_name_immediately_test() ->
         beamtalk_test_wait:dead(Pid),
         Persisted = json:decode(Bin),
         ?assertEqual(atom_to_binary(node(), utf8), maps:get(<<"node_name">>, Persisted, missing)),
+        %% BT-7347: lists of workspaces show the version from here.
+        ?assertEqual(
+            beamtalk_version:app_vsn(beamtalk_runtime),
+            maps:get(<<"beamtalk_version">>, Persisted, missing)
+        ),
+        %% BT-7348: and of which run it is.
+        ?assertEqual(
+            list_to_integer(os:getpid()),
+            maps:get(<<"beamtalk_version_pid">>, Persisted, missing)
+        ),
         ?assertEqual(<<"fixture_pkg">>, maps:get(<<"project_fingerprint">>, Persisted))
+    after
+        _ = file:delete(MetaFile)
+    end.
+
+an_idle_stop_is_written_down_with_its_process_test() ->
+    stop_if_running(),
+    WsId = <<"idle_stop_", (list_to_binary(beamtalk_test_unique:id()))/binary>>,
+    MetaFile = metadata_path_for(WsId),
+    Read = fun() ->
+        {ok, Bin} = file:read_file(MetaFile),
+        maps:get(<<"idle_stop_pid">>, json:decode(Bin), missing)
+    end,
+    try
+        {ok, Pid} = beamtalk_workspace_meta:start_link(#{
+            workspace_id => WsId, created_at => 1700000000
+        }),
+        ?assertEqual(missing, Read()),
+        ok = beamtalk_workspace_meta:stopping_idle(),
+        ?assertEqual(list_to_integer(os:getpid()), Read()),
+        gen_server:stop(Pid),
+        beamtalk_test_wait:dead(Pid),
+        ?assertEqual(ok, beamtalk_workspace_meta:stopping_idle()),
+        {ok, Later} = beamtalk_workspace_meta:start_link(#{
+            workspace_id => WsId, created_at => 1700000000
+        }),
+        ?assertEqual(missing, Read()),
+        gen_server:stop(Later),
+        beamtalk_test_wait:dead(Later)
     after
         _ = file:delete(MetaFile)
     end.

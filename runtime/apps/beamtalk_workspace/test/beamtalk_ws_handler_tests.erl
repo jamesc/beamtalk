@@ -2464,7 +2464,7 @@ job_alias_is_the_run_id_of_a_test_op_test() ->
     Params = #{<<"run">> => <<"r-9">>},
     [
         ?assertEqual(<<"r-9">>, beamtalk_repl_test_runs:job_alias(Op, Params))
-     || Op <- [<<"test">>, <<"test-all">>, <<"load-tests">>]
+     || Op <- [<<"test">>, <<"test-all">>, <<"load-tests">>, <<"load-project">>]
     ],
     ?assertEqual(undefined, beamtalk_repl_test_runs:job_alias(<<"describe">>, Params)),
     ?assertEqual(undefined, beamtalk_repl_test_runs:job_alias(<<"test">>, #{})),

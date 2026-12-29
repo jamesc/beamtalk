@@ -131,7 +131,7 @@ fn of_file_at(path: &Utf8Path, now: SystemTime) -> Option<Arc<FileDeclarations>>
     }
     let found = std::fs::read_to_string(path)
         .ok()
-        .map(|source| Arc::new(parse(&source)));
+        .map(|source| Arc::new(of_source(&source)));
     let mut files = remembered();
     match (stamp, &found) {
         (Some(stamp), Some(declarations)) if !stamp.is_fresh(now) => {
@@ -147,7 +147,9 @@ fn of_file_at(path: &Utf8Path, now: SystemTime) -> Option<Arc<FileDeclarations>>
     found
 }
 
-fn parse(source: &str) -> FileDeclarations {
+/// What a file with the text `source` declares.
+#[must_use]
+pub fn of_source(source: &str) -> FileDeclarations {
     let tokens = beamtalk_core::source_analysis::lex_with_eof(source);
     let (module, diagnostics) = beamtalk_core::source_analysis::parse(tokens);
     let name = |name: &beamtalk_core::ast::Identifier| name.name.to_string();

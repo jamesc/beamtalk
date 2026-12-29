@@ -30,6 +30,52 @@ defmodule BtAttach.Agent.PermissionTest do
     end
   end
 
+  test "a tool of a named server is asked in both modes, and only that tool is then allowed" do
+    get = "mcp__linear__get_issue"
+
+    ask = fn tool, mode, allowed ->
+      request = %{"tool_name" => tool, "tool_input" => %{"id" => "1"}}
+      Permission.decide(request, mode, MapSet.new(allowed), @reading, ["linear"])
+    end
+
+    for mode <- [:ask, :auto] do
+      assert ask.(get, mode, []) == {:ask, get}
+      assert ask.(get, mode, [:code, "get_issue"]) == {:ask, get}
+      assert ask.(get, mode, [get]) == :allow
+      assert ask.("mcp__linear__close", mode, [get]) == {:ask, "mcp__linear__close"}
+      assert {:deny, _} = ask.("mcp__linea__get_issue", mode, [])
+      assert {:deny, _} = ask.("mcp__github__get_issue", mode, [])
+    end
+
+    # What the server marks as reading runs in Auto, and only a real `true` is a mark.
+    marked = fn mark, mode, servers ->
+      request = %{"tool_name" => get, "tool_input" => %{}, "read_only" => mark}
+      Permission.decide(request, mode, MapSet.new(), @reading, servers)
+    end
+
+    for mode <- [:auto, :wary], do: assert(marked.(true, mode, ["linear"]) == :allow)
+    assert marked.(true, :ask, ["linear"]) == {:ask, get}
+    assert {:deny, _} = marked.(true, :auto, ["github"])
+
+    for mark <- [false, nil, "true", 1],
+        do: assert(marked.(mark, :auto, ["linear"]) == {:ask, get})
+
+    # For a tool of the workspace the mark means nothing.
+    request = %{"tool_name" => "mcp__beamtalk__save_method", "read_only" => true}
+    assert Permission.decide(request, :wary, MapSet.new(), @reading) == {:ask, "save_method"}
+
+    # A name that a tool of the workspace has, too, is still the server's.
+    assert ask.("mcp__linear__read_method", :auto, []) == {:ask, "mcp__linear__read_method"}
+  end
+
+  test "its to-do list is its own, in both modes" do
+    for mode <- [:ask, :auto],
+        tool <- ~w(TaskCreate TaskGet TaskList TaskUpdate),
+        do: assert(decide(tool, mode) == :allow)
+
+    for tool <- ~w(Task TaskStop TaskOutput), do: assert({:deny, _} = decide(tool, :auto))
+  end
+
   test "allowing a kind allows that kind" do
     assert decide("mcp__beamtalk__save_method", :ask, ["save_method"]) == :allow
     assert decide("mcp__beamtalk__rename_class", :ask, ["save_method"]) == {:ask, "rename_class"}

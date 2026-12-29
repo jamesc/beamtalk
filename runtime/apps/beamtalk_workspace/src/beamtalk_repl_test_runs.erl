@@ -8,7 +8,7 @@
 -moduledoc """
 Test runs a client can stop (BT-5728).
 
-`test`, `test-all` and `load-tests` take an optional `run` param, a client-chosen
+`test`, `test-all`, `load-tests` and `load-project` take an optional `run` param, a client-chosen
 id. With one, the work runs in its own process, registered under that id in the
 node-local `pg` scope (`beamtalk_local_pg`), and the request waits for it. The
 `cancel-tests` op with the same `run` kills that process, and the request
@@ -144,7 +144,12 @@ job_alias(Msg) ->
     job_alias(beamtalk_repl_protocol:get_op(Msg), beamtalk_repl_protocol:get_params(Msg)).
 
 -spec job_alias(binary(), map()) -> binary() | undefined.
-job_alias(Op, Params) when Op =:= <<"test">>; Op =:= <<"test-all">>; Op =:= <<"load-tests">> ->
+job_alias(Op, Params) when
+    Op =:= <<"test">>;
+    Op =:= <<"test-all">>;
+    Op =:= <<"load-tests">>;
+    Op =:= <<"load-project">>
+->
     case run_id(maps:get(<<"run">>, Params, undefined)) of
         {ok, RunId} -> RunId;
         _ -> undefined

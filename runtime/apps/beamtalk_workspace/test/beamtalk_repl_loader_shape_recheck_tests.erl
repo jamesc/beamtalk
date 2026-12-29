@@ -662,6 +662,149 @@ row5_instances_suspended_test_() ->
             end)
         ]}}.
 
+%% BT-7317 (ADR 0172 §5): a reload removes a method that an instance waits for.
+%% The one that waits for a method that is still there is not named.
+instances_waiting_test_() ->
+    {timeout, 30,
+        {foreach, fun shape_loader_setup/0, fun shape_loader_teardown/1, [
+            ?_test(begin
+                beamtalk_test_recheck_fixtures:subscribe_self_to_reload_check(),
+                Path = filename:join(
+                    beamtalk_test_fs:base_dir(),
+                    "loader_shape_waiting_" ++ beamtalk_test_unique:id() ++ ".bt"
+                ),
+                Class = [
+                    "Actor subclass: LoaderShapeWaiting\n",
+                    "  start: name => (self after: 60000) perform: name\n",
+                    "  stay => nil\n"
+                ],
+                ok = file:write_file(Path, [Class, "  look => nil\n"]),
+                {ok, _, State1} = beamtalk_repl_loader:handle_load(
+                    Path, state0(), beamtalk_repl_compiler:build_class_indexes()
+                ),
+                [Waiting, Staying, _Idle] = [
+                    beamtalk_class_dispatch:class_send('LoaderShapeWaiting', spawn, [])
+                 || _ <- [1, 2, 3]
+                ],
+                _ = beamtalk_message_dispatch:send(Waiting, 'start:', [look]),
+                _ = beamtalk_message_dispatch:send(Staying, 'start:', [stay]),
+                ok = file:write_file(Path, Class),
+                {ok, _, _} = beamtalk_repl_loader:handle_load(
+                    Path, State1, beamtalk_repl_compiler:build_class_indexes()
+                ),
+                Event = receive_shape_reload_findings_announcement(),
+                Finding = find_finding(instances_waiting, maps:get(findings, Event)),
+                ?assertEqual(warning, maps:get(severity, Finding)),
+                ?assertEqual([Waiting#beamtalk_object.pid], maps:get(pids, Finding))
+            end),
+            %% A class that answers what it has no method for gets the message, so there is
+            %% nothing to warn about, also if it inherits its `doesNotUnderstand:args:`
+            %% (BT-7345). The cast shows what holds.
+            ?_test(begin
+                Load = fun(Source, State) ->
+                    Path = filename:join(
+                        beamtalk_test_fs:base_dir(),
+                        "loader_shape_proxy_" ++ beamtalk_test_unique:id() ++ ".bt"
+                    ),
+                    ok = file:write_file(Path, Source),
+                    {ok, _, Next} = beamtalk_repl_loader:handle_load(
+                        Path, State, beamtalk_repl_compiler:build_class_indexes()
+                    ),
+                    Next
+                end,
+                Loaded = Load(
+                    [
+                        "Actor subclass: LoaderShapeProxy\n",
+                        "  state: seen = nil\n",
+                        "  seen => self.seen\n",
+                        "  start: name => (self after: 60000) perform: name\n",
+                        "  doesNotUnderstand: selector args: _args =>\n",
+                        "    self.seen := selector\n",
+                        "    nil\n"
+                    ],
+                    state0()
+                ),
+                _ = Load("LoaderShapeProxy subclass: LoaderShapeProxyHeir\n", Loaded),
+                [
+                    begin
+                        Actor = beamtalk_class_dispatch:class_send(Class, spawn, []),
+                        Pid = Actor#beamtalk_object.pid,
+                        _ = beamtalk_message_dispatch:send(Actor, 'start:', [refresh]),
+                        ok = beamtalk_message_dispatch:cast(Actor, refresh, []),
+                        Seen = beamtalk_message_dispatch:send(Actor, seen, []),
+                        Lost = beamtalk_actor_waits:without_method(Class, [Pid]),
+                        ?assertEqual({Class, Outcome}, {Class, {Seen, [S || {_, S} <- Lost]}})
+                    end
+                 || {Class, Outcome} <- [
+                        {'LoaderShapeProxy', {refresh, []}},
+                        {'LoaderShapeProxyHeir', {refresh, []}}
+                    ]
+                ]
+            end),
+            %% BT-7345: a reload of a superclass adds and removes its `doesNotUnderstand:args:`. A
+            %% running actor of a subclass, whose own module stays as it was, follows with its next
+            %% message and keeps its state.
+            ?_test(begin
+                Base = filename:join(
+                    beamtalk_test_fs:base_dir(),
+                    "loader_shape_dnu_" ++ beamtalk_test_unique:id()
+                ),
+                Load = fun(Name, Source, State) ->
+                    Path = Base ++ Name ++ ".bt",
+                    ok = file:write_file(Path, Source),
+                    {ok, _, Next} = beamtalk_repl_loader:handle_load(
+                        Path, State, beamtalk_repl_compiler:build_class_indexes()
+                    ),
+                    Next
+                end,
+                Without = [
+                    "Actor subclass: LoaderShapeDnu\n",
+                    "  state: seen = 0\n",
+                    "  seen => self.seen\n",
+                    "  later => (self after: 0) refresh\n"
+                ],
+                With = fun(Step) ->
+                    [
+                        Without,
+                        "  doesNotUnderstand: _selector args: _args =>\n",
+                        "    self.seen := self.seen + ",
+                        Step,
+                        "\n"
+                    ]
+                end,
+                State1 = Load("base", Without, state0()),
+                State2 = Load("heir", "LoaderShapeDnu subclass: LoaderShapeDnuHeir\n", State1),
+                Actor = beamtalk_class_dispatch:class_send('LoaderShapeDnuHeir', spawn, []),
+                Module = Actor#beamtalk_object.class_mod,
+                Md5 = Module:module_info(md5),
+                Send = fun(Selector) -> beamtalk_message_dispatch:send(Actor, Selector, []) end,
+                %% The send, the cast and the timer's message each count.
+                All = fun() ->
+                    _ = Send(refresh),
+                    ok = beamtalk_message_dispatch:cast(Actor, refresh, []),
+                    Before = Send(seen),
+                    _ = Send(later),
+                    beamtalk_test_wait:until(fun() -> Send(seen) > Before end),
+                    Send(seen)
+                end,
+                Nothing = fun(Seen) ->
+                    ?assertBtError(does_not_understand, Send(refresh)),
+                    ok = beamtalk_message_dispatch:cast(Actor, refresh, []),
+                    ?assertEqual(Seen, Send(seen))
+                end,
+                Nothing(0),
+                State3 = Load("base", With("1"), State2),
+                ?assertEqual(3, All()),
+                State4 = Load("base", With("10"), State3),
+                ?assertEqual(33, All()),
+                State5 = Load("base", Without, State4),
+                Nothing(33),
+                _ = Load("base", With("1"), State5),
+                ?assertEqual(36, All()),
+                ?assertEqual(Md5, Module:module_info(md5))
+            end)
+        ]}}.
+
 %% BT-6766: a busy instance does not hold the reload up, is reported as
 %% `instances_busy` next to how many were upgraded, and is upgraded once it is
 %% free, before it answers a message sent after the reload.

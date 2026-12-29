@@ -1,6 +1,19 @@
 <div id="next" class="next" phx-hook="NextPage">
+  <div
+    :if={@agent}
+    id="agent-waits"
+    phx-hook="AgentWaits"
+    data-waits={to_string(@agent.questions != [])}
+    hidden
+  >
+  </div>
   <header class="bar">
-    <strong class="project">{if @project, do: @project.name, else: "Beamtalk"}</strong>
+    <strong class="project">{@project[:name] || "Beamtalk"}</strong>
+    <%!-- In the desktop app, which opens its list of projects for this address
+    (`links.rs`). The app marks the page; a browser shows only the name. --%>
+    <a class="project in-app" href="beamtalk-app:projects" target="_blank">
+      {@project[:name] || "Beamtalk"} <span aria-hidden="true">▾</span>
+    </a>
     <nav class="tabs" aria-label="Views">
       <.tab to={Paths.code()} on={@view == :code}>Code</.tab>
       <.tab to={Paths.objects()} on={@view == :objects}>Inspector</.tab>
@@ -18,7 +31,6 @@
       {if @list_open, do: "Close list", else: if(@view == :code, do: "Classes", else: "List")}
     </button>
     <span :if={@role != :owner} class="mute small">Look only</span>
-    <a class="link old" href={~p"/classic"}>Old screen</a>
     <.logout current_user={assigns[:current_user]} class="link" />
     <button
       type="button"
@@ -29,21 +41,36 @@
       data-scope="window"
       data-shortcuts={Jason.encode!(%{"mod+k" => "find"})}
     >
-      <span>Go to anything</span><kbd>⌘K</kbd>
+      <span>Go to anything</span><.key letter="K" />
     </button>
   </header>
 
   <div :if={@lost or @attach_error} class="banner" role="alert">
-    <span :if={@lost}>
-      The running system went away. What you see may be out of date, and names you gave to objects may be gone.
+    <span :if={@gone} title={lost_detail(@lost, @attach_error)}>
+      The project doesn't answer{if @lost, do: ", so what you see may be out of date"}.
+      <span class="in-app">
+        If it has stopped, pick it in
+        <a class="link" href="beamtalk-app:projects" target="_blank">the list of projects</a>
+        to start it again.
+      </span>
+      <span :if={not BtAttachWeb.Auth.oidc_enabled?()} class="in-browser">
+        If it has stopped, <code>beamtalk ide</code> in its folder starts it again.
+      </span>
     </span>
-    <span :if={@attach_error}>Not connected. {@attach_error}</span>
+    <span :if={not @gone}>
+      Not connected{if @lost, do: ", so what you see may be out of date"}. {@attach_error}
+    </span>
     <button type="button" class="btn" phx-click="reconnect" phx-disable-with="Connecting…">
       Connect again
     </button>
   </div>
 
-  <div class={["body", @view, @list_open && "list-open"]}>
+  <p :if={@back} class="banner calm" role="status">
+    <span>{@back}</span>
+    <button type="button" class="btn" phx-click="back_seen">Close</button>
+  </p>
+
+  <div class={["body", @view, @list_open && "list-open", shut?(assigns) && "shut"]}>
     <nav :if={@view == :code} class="list" aria-label="Classes">
       <.filter
         id="class-filter"
@@ -52,23 +79,27 @@
         value={@class_filter}
         event="filter_classes"
       />
-      <div :if={@recent != [] and @class_filter == ""} class="group">
+      <div
+        :if={@recent not in [[], [shown_class(assigns)]] and @class_filter == ""}
+        class="group"
+      >
         <h2 class="head">Recent</h2>
         <.link
           :for={class <- @recent}
           patch={Paths.class(class)}
           class={["item", class == shown_class(assigns) && "on"]}
+          title={class}
         >
-          {class}
+          <span class="cut">{class}</span>
         </.link>
       </div>
       <div class="order">
         <div class="seg" role="group" aria-label="Order">
           <button
-            :for={{order, label} <- [{"tree", "Tree"}, {"az", "A to Z"}]}
+            :for={{order, label} <- ClassList.orders(@places)}
             type="button"
-            class={@class_order == order && "on"}
-            aria-pressed={to_string(@class_order == order)}
+            class={ClassList.order(@class_order, @places) == order && "on"}
+            aria-pressed={to_string(ClassList.order(@class_order, @places) == order)}
             phx-click="class_order"
             phx-value-order={order}
           >
@@ -83,64 +114,57 @@
             phx-click="structure"
             phx-value-what="new-class"
           >
-            New class
+            New<span class="sr"> class</span>
           </button>
-          <.link patch={Paths.tests()} class="link" aria-current={@place == :tests && "page"}>
+          <.link
+            patch={Paths.tests()}
+            class="link"
+            aria-current={(@place == :tests and not shut?(assigns)) && "page"}
+          >
             Tests
           </.link>
         </span>
       </div>
       <p :if={@rows_error} class="trouble" role="alert">{@rows_error}</p>
-      <div
-        :for={group <- Code.groups(@rows, @class_filter, @class_order, @open_groups, @others)}
-        class={["group", group.key in Code.runtime_groups() && "below"]}
-      >
-        <h2 class="head">
-          <span :if={group.key == "found"}>{group.title}</span>
-          <button
-            :if={group.key != "found"}
-            type="button"
-            class="fold"
-            phx-click="toggle_group"
-            phx-value-key={group.key}
-            aria-expanded={to_string(group.open)}
-          >
-            <.chevron />{group.title}
-          </button>
-        </h2>
-        <.link
-          :for={row <- group.rows}
-          patch={row.to}
-          class={["item", row.to == shown_row(assigns) && "on"]}
-          style={"--d:#{row.depth}"}
-        >
-          {row.name} <span :if={row.note} class="note">{row.note}</span>
-        </.link>
-        <p :if={group.key == "found" and group.rows == [] and group.error == nil} class="mute pad">
-          Nothing matches.
-        </p>
-        <p
-          :if={
-            group.key in ["aliases", "modules"] and group.open and group.rows == [] and
-              group.error == nil
-          }
-          class="mute pad"
-        >
-          None.
-        </p>
-        <p :if={group.open and group[:error]} class="trouble" role="alert">{group.error}</p>
-      </div>
+      <ClassList.list
+        rows={@rows}
+        places={@places}
+        filter={@class_filter}
+        chosen={@class_order}
+        open={@open_groups}
+        project={@project}
+        others={@others}
+        shown={
+          if not shut?(%{
+               closed: @closed,
+               work_open: @work_open,
+               attached: @attached,
+               role: @role
+             }),
+             do: shown_row(%{package: @package, alias: @alias, erlang: @erlang, page: @page})
+        }
+      />
+      <a class="link small old" href={~p"/classic"}>Old screen</a>
     </nav>
 
     <nav :if={@view == :objects} class="list" aria-label="Objects">
       <div class="group">
-        <.link patch={Paths.objects()} class={["item", @place == :objects && "on"]}>
+        <.link
+          patch={Paths.objects()}
+          class={["item", (not shut?(assigns) and @place == :objects) && "on"]}
+        >
           Everything
         </.link>
-        <.link patch={Paths.processes()} class={["item", @place == :processes && "on"]}>
+        <.link
+          patch={Paths.processes()}
+          class={["item", (not shut?(assigns) and @place == :processes) && "on"]}
+        >
           Processes
         </.link>
-        <.link patch={Paths.transcript()} class={["item", @place == :transcript && "on"]}>
+        <.link
+          patch={Paths.transcript()}
+          class={["item", (not shut?(assigns) and @place == :transcript) && "on"]}
+        >
           Transcript
         </.link>
       </div>
@@ -149,7 +173,10 @@
         <.link
           :for={actor <- elem(Objects.listed(@actors, []), 0)}
           patch={Objects.path(actor)}
-          class={["item", @object && Objects.running([actor], @object[:term]) && "on"]}
+          class={[
+            "item",
+            not shut?(assigns) && @object && Objects.running([actor], @object[:term]) && "on"
+          ]}
         >
           <span class={actor.name && "mono"}>{actor.name || actor.class}</span>
           <span class={["note", !actor.name && "mono"]}>
@@ -163,15 +190,35 @@
         <.link
           :for={name <- Objects.values(@names, @actors)}
           patch={Paths.object([name.name])}
-          class={["item", match?(%{path: [root | _]} when root == name.name, @object) && "on"]}
+          class={[
+            "item",
+            not shut?(assigns) && match?(%{path: [root | _]} when root == name.name, @object) &&
+              "on"
+          ]}
         >
           <span class="mono">{name.name}</span><span class="note">{name.what}</span>
         </.link>
         <p :if={Objects.values(@names, @actors) == []} class="mute pad small">None.</p>
       </div>
+      <a class="link small old" href={~p"/classic"}>Old screen</a>
     </nav>
 
+    <%!-- Without a list in front of it, the panel would be put in anew when one comes, and
+    that takes its lists back to their start. --%>
+    <nav :if={@view == :changes} hidden></nav>
+
     <main class="page" id="page" tabindex="-1">
+      <div :if={work?(@attached, @role)} class="shutter">
+        <button
+          type="button"
+          class="icon"
+          phx-click="page_close"
+          title="Close the page (Esc)"
+          aria-label="Close the page"
+        >
+          <.cross />
+        </button>
+      </div>
       <div class="in">
         <p :if={not @attached and not @lost and @attach_error == nil} class="mute">Connecting…</p>
 
@@ -184,7 +231,7 @@
         <section
           :if={
             @view == :code and @place != :tests and @page == nil and @uses == nil and
-              @erlang == nil and @alias == nil and @attached
+              @erlang == nil and @alias == nil and @package == nil and @attached
           }
           class="empty"
         >
@@ -211,10 +258,16 @@
         <section :if={@view == :code and match?(%{error: error} when is_binary(error), @page)}>
           <h1>{@page.name}</h1>
           <.trouble>{@page.error}</.trouble>
+          <p :if={@page[:unknown] and String.ends_with?(@page.name, "Test")} class="mute">
+            Test classes are loaded only when you ask for them, under <.link
+              patch={Paths.tests()}
+              class="link"
+            >Tests</.link>.
+          </p>
           <.drafts drafts={Enum.filter(Code.open_drafts(@drafts), &(&1.class == @page.name))} />
         </section>
 
-        <section :if={@view == :code and match?(%{sections: _}, @page)}>
+        <section :if={@view == :code and match?(%{sections: _}, @page)} data-from={@page.name}>
           <nav :if={@page.line != []} class="crumbs" aria-label="Superclasses">
             <%= for class <- @page.line do %>
               <.link patch={Paths.class(class)} class="link mono">{class}</.link><span
@@ -225,14 +278,19 @@
           </nav>
           <div class="title">
             <h1>{@page.name}</h1>
+            <About.button :if={@agent} class={@page.name} />
             <%= if Tests.test_class?(@rows, @page.name) do %>
               <Tests.control of={@page.name} id="run-class" state={assigns} />
               <Tests.outcome of={@page.name} state={assigns} />
             <% end %>
             <span :if={@page.origin != "project"} class="mute">
-              {if @page.origin == "stdlib",
-                do: "Standard library",
-                else: @page.package || "Dependency"}
+              <%= if name = if(@page.origin == "stdlib", do: "stdlib", else: @page.package) do %>
+                <.link patch={Paths.package(name)} class="link">
+                  {if @page.origin == "stdlib", do: "Standard library", else: name}
+                </.link>
+              <% else %>
+                Dependency
+              <% end %>
             </span>
             <span :if={@page.erlang} class="mute">
               In Erlang:
@@ -401,6 +459,7 @@
               :if={section.from == nil and Enum.any?(section.methods, &same_method?(@method, &1))}
               class="open"
               id="open-method"
+              data-from={About.name(@method)}
             >
               <.method
                 method={@method}
@@ -416,6 +475,7 @@
                 form={if match?(%{kind: :rename_method}, @form), do: @form}
                 structure_error={@structure_error}
                 ours={@page.origin == "project"}
+                ask={@agent != nil}
               />
             </div>
           </div>
@@ -430,7 +490,7 @@
 
         <%!-- ── Code: a type alias ───────────────────────────────────── --%>
         <section :if={@view == :code and @alias}>
-          <h1 class="mono">{@alias.name}</h1>
+          <h1>{@alias.name}</h1>
           <.trouble :if={@alias.error}>{@alias.error}</.trouble>
           <div :for={a <- @alias.declared}>
             <p class="mute">
@@ -450,12 +510,46 @@
               phx-mounted={JS.ignore_attributes(["open"])}
               class="def"
             >
-              <summary>Its file, <span class="mono">{a.path}</span></summary>
+              <summary>Source, <span class="mono">{a.path}</span></summary>
               <.code lines={a.file} label={"Source of #{a.path}"} />
             </details>
-            <p :if={a.file == nil and a.path} class="mute small mono path">{a.path}</p>
+            <p :if={a.class} class="mute">
+              Declared in
+              <.link patch={Paths.class(a.class)} class="link mono" title={a.path}>{a.class}</.link>
+            </p>
+            <p :if={a.class == nil and a.file == nil and a.path} class="mute small mono path">
+              {a.path}
+            </p>
+          </div>
+          <div :if={@alias.declared != []} class="own">
+            <h2 class="part">Used in</h2>
+            <.trouble :if={@alias.used_error}>{@alias.used_error}</.trouble>
+            <.by_class sites={@alias.used} />
+            <div :if={@alias.aliases != []} class="sec">
+              <h3>Type aliases</h3>
+              <div class="flow">
+                <.link
+                  :for={name <- @alias.aliases}
+                  patch={Paths.alias(name)}
+                  class="sel mono"
+                >{name}</.link>
+              </div>
+            </div>
+            <p
+              :if={@alias.used == [] and @alias.aliases == [] and @alias.used_error == nil}
+              class="mute"
+            >
+              Nothing found. Uses in the shape of a map, in a protocol, or inside a method are not
+              looked for.
+            </p>
           </div>
         </section>
+
+        <Packages.page
+          :if={@view == :code and @package}
+          package={@package}
+          listed={ClassList.count(@places, @package.name, @project)}
+        />
 
         <%!-- ── Code: an Erlang file ─────────────────────────────────── --%>
         <section :if={@view == :code and @erlang}>
@@ -588,6 +682,7 @@
               {@object.what}
             </.link>
             <span :if={!@object.about.known} class="mute">{@object.what}</span>
+            <About.button :if={@agent} object={@object.name} />
             <button
               :if={@object.actor and @role == :owner}
               type="button"
@@ -625,10 +720,11 @@
           </p>
           <p :if={@object.printed} class="printed mono">{@object.printed}</p>
           <div :if={@object.rows != []} class="rows">
-            <div :for={row <- @object.rows} class="slot">
+            <div :for={row <- @object.rows} class={["slot", @agent && "asks"]}>
               <span class="mono mute">{row.name}</span>
               <.link :if={row.to} patch={row.to} class="mono ref">{row.value}</.link>
               <span :if={row.to == nil} class="mono">{row.value}</span>
+              <About.button :if={@agent && row.asks} object={@object.name} slot={row.name} />
             </div>
           </div>
           <p :if={@object.rows == [] and @object.actor and @object.note == nil} class="mute">
@@ -860,6 +956,7 @@
             rows={@rows}
             closed={@closed_changes}
             role={@role}
+            ask={@agent != nil}
           />
           <p
             :if={said = @changes_error == nil && Changes.autoflush(@autoflush, @changes)}
@@ -974,29 +1071,50 @@
       </div>
     </main>
 
-    <Work.panel
+    <div
       :if={work?(@attached, @role)}
+      id="work-line"
+      hidden={not @work_open or shut?(assigns)}
+      class="work-line"
+      phx-hook="SplitDrag"
+      data-split="next-work"
+      data-axis="x"
+      data-edge="end"
+      data-var="--work-w"
+      data-root="true"
+      data-min="320"
+      data-min-other="620"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Width of the Workspace"
+      tabindex="0"
+      title="Drag to move. Double-click for the usual width"
+    >
+    </div>
+    <Panel.panel
+      :if={work?(@attached, @role)}
+      rows={@rows}
       entries={@entries}
       dropped={@entries_dropped}
       open={@work_open}
       running={@running}
       pending={@pending}
       owner={WorkspaceSession.scope_token("work", @current_user)}
-      side={@panel}
+      box={@box}
       agent={@agent}
-    >
-      <Agent.conversation
-        :if={@agent}
-        agent={@agent}
-        parts={@agent_parts}
-        whole={@agent_whole}
-        error={@agent_error}
-        open={@work_open and @panel == :agent}
-        rows={@rows}
-        changed={Enum.count(@changes, &(&1.by == "Agent"))}
-      />
-    </Work.panel>
+      about={@agent_about}
+      parts={@agent_parts}
+      whole={@agent_whole}
+      unfolded={@agent_unfolded}
+      error={@agent_error}
+      older={@agent_older}
+      pictures={@agent_pictures}
+      upload={assigns[:uploads][:agent_pictures]}
+      changed={Enum.count(@changes, &(&1.by == "Agent"))}
+    />
   </div>
+
+  <About.selected :if={@agent} />
 
   <div :if={@finding} class="over" phx-window-keydown="find_close" phx-key="escape">
     <.focus_wrap
@@ -1041,7 +1159,7 @@
         :if={@hits == [] and String.trim(@find_query) != "" and @find_error == nil}
         class="mute pad"
       >
-        Nothing matches.
+        {if @find_index, do: "Nothing matches.", else: "Reading the names…"}
       </p>
     </.focus_wrap>
   </div>

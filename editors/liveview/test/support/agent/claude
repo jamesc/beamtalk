@@ -10,6 +10,8 @@ config itself, so `mcp ...` goes through the real beamtalk-mcp. It asks for perm
 before each tool.
 """
 
+import base64
+import hashlib
 import json
 import os
 import signal
@@ -21,7 +23,7 @@ HERE = os.path.dirname(os.path.realpath(sys.argv[0]))
 FIXED = [
     "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
     "--permission-prompt-tool", "stdio", "--permission-mode", "default",
-    "--tools=Read,Grep,Glob",
+    "--tools=Read,Grep,Glob,TaskCreate,TaskGet,TaskList,TaskUpdate",
 ]  # fmt: skip
 
 
@@ -104,6 +106,19 @@ def allowed(name, given, use_id):
     return answer["message"]
 
 
+def servers_asked(config, own, status="connected"):
+    """The IDE asks for the servers after each `init`. The answer holds their settings, as that
+    of Claude Code does. `read` is marked as reading, `look` says nothing."""
+    request = json.loads(sys.stdin.readline())
+    assert request["request"] == {"subtype": "mcp_status"}, request
+    tools = [{"name": "read", "annotations": {"readOnly": True}}, {"name": "look"}]
+    if status == "pending":
+        tools = []
+    servers = [{"name": name, "status": status, "config": config["mcpServers"][name], "tools": tools} for name in own]
+    response = {"subtype": "success", "request_id": request["request_id"], "response": {"mcpServers": servers}}
+    say({"type": "control_response", "response": response})
+
+
 def step(name, given, run):
     """One use of a tool: announced, asked about, and run if that is allowed."""
     use = {"type": "tool_use", "id": f"use-{time.time_ns()}", "name": name, "input": given}
@@ -114,30 +129,63 @@ def step(name, given, run):
     say({"type": "user", "message": {"content": [done]}})
 
 
+def keep_task(name, given, result):
+    """A use of a tool for the to-do list. Nothing says if Claude Code asks about them, so this does."""
+    use = {"type": "tool_use", "id": f"use-{time.time_ns()}", "name": name, "input": given}
+    say({"type": "assistant", "message": {"content": [use]}})
+    assert allowed(name, given, use["id"]) is None
+    done = {"type": "tool_result", "tool_use_id": use["id"], "content": "Done", "is_error": False}
+    say({"type": "user", "message": {"content": [done]}, "tool_use_result": result})
+
+
 def refused(model):
     """The models that the account can't use are in a file beside this one."""
     path = os.path.join(HERE, "refused")
     return os.path.exists(path) and model in open(path).read().split()
 
 
-def answer(question, session, config, model):
+def answer(content, session, config, model):
+    # With pictures it is a list of blocks. The answer names what came of each.
+    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
+    question = " ".join(block["text"] for block in blocks if block["type"] == "text")
+    pictures = [block["source"] for block in blocks if block["type"] == "image"]
+    seen = [f"{p['media_type']} {hashlib.md5(base64.b64decode(p['data'])).hexdigest()}" for p in pictures]
+    # What the IDE sends along of the project's own text is not what was asked.
+    if question.startswith("> The project's file"):
+        guide, _, question = question.partition("\n\n")
+        record("guide.json", guide)
     word, _, rest = question.partition(" ")
     init = {
         "type": "system",
         "subtype": "init",
         "session_id": session,
         "permissionMode": "default",
-        "tools": ["Glob", "Grep", "Read", "mcp__beamtalk__evaluate"],
+        "tools": ["Glob", "Grep", "Read", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "mcp__beamtalk__evaluate"],
         "mcp_servers": [{"name": "beamtalk", "status": "connected"}],
     }
+    # The person's own servers. Nothing is started for them: `tool mcp__NAME__TOOL {}` uses one.
+    own = [name for name in config["mcpServers"] if name != "beamtalk"]
+    init["tools"] += [f"mcp__{name}__look" for name in own]
+    init["mcp_servers"] += [{"name": name, "status": "connected"} for name in own]
     mcp = None
     if word == "mcp":  # mcp TOOL {arguments}
         mcp = Mcp(config)
         init["tools"] = ["Read"] + ["mcp__beamtalk__" + name for name in mcp.tools]
     elif word == "init":  # init {fields}
         init.update(json.loads(rest))
+    init["tools"] += [f"mcp__{name}__read" for name in own]
     if word != "noinit":
         say(init)
+        if own and word == "late":  # late NAME {arguments}: a tool of a server that connects later
+            servers_asked(config, own, "pending")
+            began = time.monotonic()
+        if own and word == "connecting":  # connecting N: still so after N answers, to the turn's end
+            for _ in range(int(rest)):
+                servers_asked(config, own, "pending")
+        elif own:
+            servers_asked(config, own)
+        if own and word == "late":
+            record("asked_after.json", time.monotonic() - began)
 
     if word == "mcp":
         for call in rest.split(" then "):  # mcp TOOL {arguments} then TOOL {arguments}
@@ -146,7 +194,7 @@ def answer(question, session, config, model):
             step("mcp__beamtalk__" + tool, given, lambda: mcp.request("tools/call", name=tool, arguments=given))
         mcp.process.stdin.close()
         mcp.process.wait()
-    elif word == "tool":  # tool NAME {arguments}, one of Claude Code's own
+    elif word in ("tool", "late"):  # tool NAME {arguments}, one that is not beamtalk-mcp's
         tool, _, given = rest.partition(" ")
         step(tool, json.loads(given), lambda: {"content": "it ran"})
     elif word == "fails":  # fails NAME TEXT: ends in an error, and nobody was asked
@@ -154,6 +202,17 @@ def answer(question, session, config, model):
         use = {"type": "tool_use", "id": f"use-{time.time_ns()}", "name": tool, "input": {}}
         say({"type": "assistant", "message": {"content": [use]}})
         say({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": use["id"], "content": text, "is_error": True}]}})
+    elif word == "todo":  # todo pending in_progress completed: a task in each of these states
+        for n, state in enumerate(rest.split(), 1):
+            keep_task("TaskCreate", {"subject": f"Task {n}", "description": "", "activeForm": f"Doing {n}"}, {"task": {"id": str(n), "subject": f"Task {n}"}})
+            if state != "pending":
+                keep_task("TaskUpdate", {"taskId": str(n), "status": state}, {"success": True, "taskId": str(n)})
+        time.sleep(1)
+    elif word == "sums":  # sums N HOLDS: the memory gets full, and then N tokens are left in it
+        say({"type": "system", "subtype": "status", "status": "compacting", "session_id": session})
+        time.sleep(2)
+        say({"type": "system", "subtype": "status", "status": None, "session_id": session})
+        say({"type": "system", "subtype": "compact_boundary", "session_id": session, "compact_metadata": {"trigger": "auto", "pre_tokens": 1}})
     elif word == "withdraw":
         ask = {"subtype": "can_use_tool", "tool_name": "mcp__beamtalk__evaluate", "input": {"code": "1"}, "tool_use_id": "t1"}
         say({"type": "control_request", "request_id": "ask-w", "request": ask})
@@ -167,6 +226,11 @@ def answer(question, session, config, model):
             time.sleep(1)
     elif word == "exit":
         sys.exit(3)
+    elif word == "leaks":  # an error that repeats the definitions of its servers
+        text = json.dumps([config["mcpServers"][name] for name in own])
+        say({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
+        print(text, file=sys.stderr, flush=True)
+        return result(session, is_error=True, result=text)
     elif word == "error":
         return result(session, is_error=True, result=rest)
 
@@ -177,9 +241,16 @@ def answer(question, session, config, model):
         return result(session, is_error=True, result=said)
 
     name = model if model.startswith("claude-") else f"claude-{model}-9-20990101"
-    text = [{"type": "text", "text": f"You said: {question}"}]
-    say({"type": "assistant", "message": {"model": name, "content": text}})
-    result(session, result="done")
+    text = [{"type": "text", "text": " ".join([f"You said: {question}"] + seen)}]
+    said = {"model": name, "content": text}
+    if word not in ("memory", "sums"):
+        say({"type": "assistant", "message": said})
+        return result(session, result="done")
+    # memory N HOLDS: the model has read N tokens, and can hold so many
+    used, holds = map(int, rest.split())
+    said["usage"] = {"input_tokens": 3, "cache_creation_input_tokens": 0, "cache_read_input_tokens": used - 3, "output_tokens": 9}
+    say({"type": "assistant", "message": said})
+    result(session, result="done", modelUsage={name: {"contextWindow": holds}})
 
 
 def main():

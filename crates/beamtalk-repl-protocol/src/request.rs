@@ -42,11 +42,13 @@ pub fn next_msg_id() -> String {
 /// the connection dropped and must be sent at most once. Pinned to the `access`
 /// column of the shared op-table fixture by
 /// `read_only_ops_match_the_op_table_access_class`.
-pub const READ_ONLY_OPS: [&str; 47] = [
+pub const READ_ONLY_OPS: [&str; 49] = [
     "complete",
     "hover",
     "diagnostics",
     "statements",
+    "input-finished",
+    "command",
     "show-codegen",
     "erlang-help",
     "erlang-complete",
@@ -767,6 +769,16 @@ impl RequestBuilder {
             req["function"] = serde_json::Value::String(func.to_owned());
         }
         req
+    }
+
+    /// Build a `command` request: what a `:` line means (BT-7358).
+    #[must_use]
+    pub fn command(line: &str) -> serde_json::Value {
+        serde_json::json!({
+            "op": "command",
+            "id": next_msg_id(),
+            "line": line
+        })
     }
 
     // --- What a Beamtalk message answers, without evaluating it (BT-7274) ---
@@ -1891,6 +1903,7 @@ mod tests {
                 },
             ),
             RequestBuilder::profile("c", Some(1)),
+            RequestBuilder::command(":help"),
             RequestBuilder::erlang_help("m", Some("f")),
             RequestBuilder::describe(),
             RequestBuilder::health(),

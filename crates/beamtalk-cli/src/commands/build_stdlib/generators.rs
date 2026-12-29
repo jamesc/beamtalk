@@ -53,6 +53,18 @@ fn format_stdlib_classes_list(class_metadata: &[ClassMeta], separator: &str) -> 
         .join(separator)
 }
 
+/// What `(Package named: "stdlib")` answers for the standard library, which has
+/// no `beamtalk.toml` of its own.
+fn stdlib_package_metadata_entry() -> String {
+    app_file::format_package_metadata_entry(
+        Some("The standard library of Beamtalk"),
+        &[env!("CARGO_PKG_LICENSE").to_string()],
+        Some(env!("CARGO_PKG_REPOSITORY")),
+        Some("https://www.beamtalk.dev/apidocs/"),
+        None,
+    )
+}
+
 /// Generate the `beamtalk_stdlib.app` file in the ebin directory.
 ///
 /// Lists all modules — the class modules *and* the app's Erlang modules
@@ -97,6 +109,7 @@ pub(super) fn generate_app_file(
     // build` pipeline emits (`app_file::format_type_aliases_entry`) — empty
     // string (no key at all) when stdlib declares no aliases.
     let type_aliases_entry = app_file::format_type_aliases_entry(alias_metadata);
+    let package_metadata_entry = stdlib_package_metadata_entry();
 
     let version = env!("BEAMTALK_VERSION");
     let app_content = format!(
@@ -108,7 +121,7 @@ pub(super) fn generate_app_file(
          \x20   {{applications, [kernel, stdlib, crypto, beamtalk_runtime]}},\n\
          \x20   {{env, [\n\
          \x20       {{classes, [{classes_list}]}},\n\
-         \x20       {{protocol_modules, [{protocol_modules_list}]}}{type_aliases_entry}\n\
+         \x20       {{protocol_modules, [{protocol_modules_list}]}}{type_aliases_entry}{package_metadata_entry}\n\
          \x20   ]}}\n\
          ]}}.\n"
     );
@@ -141,6 +154,7 @@ pub(super) fn generate_app_src_file(
 
     // See `generate_app_file`'s doc.
     let type_aliases_entry = app_file::format_type_aliases_entry(alias_metadata);
+    let package_metadata_entry = stdlib_package_metadata_entry();
 
     let app_src_content = format!(
         "{{application, beamtalk_stdlib, [\n\
@@ -153,7 +167,7 @@ pub(super) fn generate_app_src_file(
          \x20       {{classes, [\n\
          \x20           {classes_list}\n\
          \x20       ]}},\n\
-         \x20       {{protocol_modules, [{protocol_modules_list}]}}{type_aliases_entry}\n\
+         \x20       {{protocol_modules, [{protocol_modules_list}]}}{type_aliases_entry}{package_metadata_entry}\n\
          \x20   ]}}\n\
          ]}}.\n"
     );

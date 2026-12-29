@@ -151,6 +151,12 @@ pub fn find_runtime_dir() -> Result<PathBuf> {
 
 /// Like [`find_runtime_dir`] but also returns the detected [`RuntimeLayout`].
 ///
+/// A command that was installed with a runtime of its own (`<prefix>/bin` beside
+/// `<prefix>/lib/beamtalk`) uses that one, wherever it runs and even if the
+/// prefix is a checkout's `dist/`: the runtime of a checkout may be of another
+/// version, which refuses this command (BT-7352). `BEAMTALK_RUNTIME_DIR` still
+/// goes first.
+///
 /// For an installed layout this also removes the modules an older version left
 /// there ([`crate::install_modules`]), so no caller can put them on a code path.
 ///
@@ -175,6 +181,16 @@ pub fn find_runtime_dir_with_layout() -> Result<(PathBuf, RuntimeLayout)> {
         return Err(miette!(
             "BEAMTALK_RUNTIME_DIR is set but does not contain a valid runtime (no rebar.config)"
         ));
+    }
+
+    // The runtime this command was installed with
+    if let Some(installed_root) = std::env::current_exe()
+        .ok()
+        .as_deref()
+        .and_then(installed_runtime_of)
+    {
+        crate::install_modules::ensure_no_leftovers(&installed_root)?;
+        return Ok((installed_root, RuntimeLayout::Installed));
     }
 
     // Dev-mode candidates (checked via rebar.config)
@@ -213,22 +229,30 @@ pub fn find_runtime_dir_with_layout() -> Result<(PathBuf, RuntimeLayout)> {
         }
     }
 
-    // Installed-mode candidate: {exe_dir}/../lib/beamtalk/
-    // Validated by checking for .beam files in the runtime ebin dir
-    if let Some(installed_root) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|p| p.join("../lib/beamtalk")))
-        .and_then(|p| crate::paths::canonicalize(p).ok())
-        && has_beam_files(&installed_root.join("lib/beamtalk_runtime/ebin"))
-    {
-        crate::install_modules::ensure_no_leftovers(&installed_root)?;
-        return Ok((installed_root, RuntimeLayout::Installed));
-    }
-
     Err(miette!(
         "Could not find Beamtalk runtime directory.\n\
         Please run from the repository root or set BEAMTALK_RUNTIME_DIR."
     ))
+}
+
+/// The runtime that was installed with the command `exe`,
+/// `{exe_dir}/../lib/beamtalk/`, if there is one: its `beamtalk_runtime` has
+/// compiled modules.
+#[must_use]
+pub fn installed_runtime_of(exe: &Path) -> Option<PathBuf> {
+    let root = crate::paths::canonicalize(exe.parent()?.join("../lib/beamtalk")).ok()?;
+    has_beam_files(&root.join("lib/beamtalk_runtime/ebin")).then_some(root)
+}
+
+/// The checkout whose `dist/` (made by `just dist`) the command `exe` is in.
+#[must_use]
+pub fn dist_checkout(exe: &Path) -> Option<PathBuf> {
+    let runtime = installed_runtime_of(exe)?;
+    // <checkout>/dist/lib/beamtalk
+    let prefix = runtime.ancestors().nth(2)?;
+    let checkout = prefix.parent()?;
+    (prefix.ends_with("dist") && checkout.join("runtime/rebar.config").exists())
+        .then(|| checkout.to_path_buf())
 }
 
 /// Check whether a directory contains compiled `.beam` files.

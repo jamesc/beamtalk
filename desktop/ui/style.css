@@ -1,243 +1,87 @@
 /* Copyright 2026 James Casey */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+/* The colours, type and controls of the IDE (`/next`):
+   editors/liveview/assets/css/next.css. */
 :root {
+  --bg: #fff; --side: #f4f5f7; --lift: #fff; --ink: #17191c; --mute: #565d66;
+  --line: #dfe2e6; --edge: #868d96; --pick: #e6e9ed;
+  --amber: #ffb224; --amberink: #8a4b00; --onamber: #1d1400;
+  --good: #1d7044; --bad: #b0263c; --shade: rgb(20 23 28 / 34%);
+  --mono: "JetBrains Mono", ui-monospace, monospace;
   color-scheme: light dark;
-  --fg: #1a1a1a;
-  --bg: #ffffff;
-  --muted: #6b6b6b;
-  --border: #d8d8d8;
-  --accent: #2f6fed;
-  --danger: #b3261e;
 }
-
 @media (prefers-color-scheme: dark) {
   :root {
-    --fg: #e8e8e8;
-    --bg: #1d1d1f;
-    --muted: #9a9a9a;
-    --border: #3a3a3c;
-    --accent: #5b9dff;
-    --danger: #ff6b60;
+    --bg: #15171a; --side: #1b1e22; --lift: #22262b; --ink: #eceef0; --mute: #a4abb4;
+    --line: #33383f; --edge: #757d87; --pick: #2b3037;
+    --amberink: #ffbe4d; --good: #74d39c; --bad: #ff95a3; --shade: rgb(0 0 0 / 60%);
   }
 }
 
-* {
-  box-sizing: border-box;
-}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, sans-serif; }
+h1, h2, p { margin: 0; }
+button, input { font: inherit; color: inherit; }
+button { border: 0; background: none; padding: 0; cursor: pointer; text-align: left; }
+:focus-visible { outline: 2px solid var(--amberink); outline-offset: 2px; }
+::placeholder { color: var(--mute); opacity: 1; }
+kbd { font: inherit; font-size: 12px; color: var(--mute); }
+code { font-family: var(--mono); font-size: 13px; }
+.mute { color: var(--mute); } .bad { color: var(--bad); } .amber { color: var(--amberink); }
+.btn { min-height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--lift); white-space: nowrap; }
+.btn:hover { background: var(--pick); }
+.btn.go { background: var(--amber); border-color: var(--amber); color: var(--onamber); font-weight: 600; }
+.link { color: var(--amberink); min-height: 24px; } .link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.field { width: 100%; box-sizing: border-box; min-height: 32px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 7px; background: var(--lift); outline-offset: 1px; }
 
-body {
-  margin: 0;
-  font-family:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color: var(--fg);
-  background: var(--bg);
-}
+/* The window: the list fills it, alone or over an IDE. What is being opened, or
+   failed, stands below a bar instead, and the list opens over that. */
+.bar { flex: none; min-height: 40px; padding: 0 12px; display: flex; align-items: center; background: var(--side); border-bottom: 1px solid var(--line); }
+.now { min-height: 28px; max-width: 100%; padding: 0 8px; border-radius: 7px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.now:hover, .now[aria-expanded="true"] { background: var(--pick); }
+#message { flex: 1; min-height: 0; overflow-y: auto; width: min(460px, calc(100% - 64px)); margin: 0 auto; padding: 16px 8px; display: grid; align-content: safe center; gap: 12px; }
+#message h1 { font-size: 22px; font-weight: 600; overflow-wrap: anywhere; }
+#message p { white-space: pre-wrap; overflow-wrap: anywhere; }
+p:empty, .acts:empty { display: none; }
+#panel { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--lift); }
+#panel header { flex: none; padding: 10px 10px 4px; }
+#panel footer { flex: none; border-top: 1px solid var(--line); padding: 8px 18px; display: flex; gap: 16px; }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 8px; }
+body:not(.told) .bar, body:not(.told) #message { display: none; }
+.told #panel { position: absolute; top: 38px; left: 12px; width: min(500px, calc(100% - 24px)); max-height: calc(100% - 50px); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 40px var(--shade); }
+.told:not(.panel) #panel { display: none; }
+.over #panel { border: 1px solid var(--edge); }
+/* The app rounds the window itself there (`src/mac.rs`). */
+.mac.over #panel { border-color: var(--line); border-radius: 10px; }
+.note { padding: 10px 10px 0; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.75rem 1rem;
-  border-bottom: 1px solid var(--border);
-}
+/* The list of projects (list.js) */
+.rows { list-style: none; margin: 0; padding: 0; }
+.group { padding: 10px 10px 2px; font-size: 12.5px; color: var(--mute); }
+button.group { display: flex; gap: 6px; align-items: center; width: 100%; box-sizing: border-box; border-radius: 7px; padding: 4px 10px; margin-top: 6px; }
+button.group:hover { background: var(--pick); }
+.row { border-radius: 7px; }
+.row.on, .row:hover { background: var(--pick); }
+.main { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 5px 10px; min-height: 32px; box-sizing: border-box; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; align-self: center; border: 1.5px solid var(--edge); box-sizing: border-box; }
+.dot.runs { background: var(--good); border-color: var(--good); }
+.dot.wrong { background: var(--bad); border-color: var(--bad); }
+.name { font-weight: 600; white-space: nowrap; }
+/* Too long, it is cut at its start: its end tells which folder it is. */
+.path { direction: rtl; text-align: left; flex: 1; min-width: 0; color: var(--mute); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side { flex: none; color: var(--mute); font-size: 12.5px; }
+.side.amber { color: var(--amberink); }
+.more { padding: 0 10px 8px 28px; font-size: 13px; }
+[hidden] { display: none !important; }
+/* What Beamtalk itself said can be long. */
+.more p { margin-bottom: 4px; max-height: 160px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-header h1 {
-  font-size: 1rem;
-  margin: 0;
-}
-
-.header-actions {
-  display: flex;
-  gap: 0.5rem;
-}
-
-main {
-  padding: 1rem;
-}
-
-.status {
-  color: var(--muted);
-}
-
-#empty-state {
-  text-align: center;
-  padding: 2rem 1rem;
-  color: var(--muted);
-}
-
-#empty-state input[type="text"] {
-  padding: 0.4rem;
-  margin-right: 0.5rem;
-}
-
-#workspace-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.workspace-filters:not([hidden]) {
-  display: flex;
-  gap: 0.4rem;
-  margin-bottom: 0.75rem;
-}
-
-.filter-button {
-  background: transparent;
-  color: var(--muted);
-  border-color: var(--border);
-  padding: 0.25rem 0.6rem;
-  font-size: 0.8rem;
-}
-
-.filter-button.active {
-  background: var(--accent);
-  color: white;
-  border-color: var(--accent);
-}
-
-/* BT-3246: inline "Show all" affordance inside the filter-empty message
-   (e.g. "No running workspaces — 2 stopped workspaces.") — styled small and
-   understated like `.filter-button` rather than the bold solid `button`
-   default, since it's a secondary escape hatch next to a status line, not
-   a primary action. */
-.filter-empty-show-all {
-  background: transparent;
-  color: var(--accent);
-  border-color: var(--border);
-  padding: 0.15rem 0.5rem;
-  font-size: 0.8rem;
-}
-
-.workspace-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.6rem 0.25rem;
-  border-bottom: 1px solid var(--border);
-  gap: 0.5rem;
-}
-
-.workspace-main {
-  min-width: 0;
-}
-
-.workspace-note {
-  color: var(--muted);
-  font-size: 0.8rem;
-}
-
-.workspace-note.error,
-.status.error {
-  color: var(--danger);
-}
-
-#missing {
-  margin: 0 0 0.75rem;
-}
-
-.workspace-info {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
-}
-
-.workspace-name {
-  white-space: nowrap;
-  font-weight: 600;
-}
-
-.workspace-id {
-  color: var(--muted);
-  font-size: 0.75rem;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-}
-
-.workspace-path {
-  color: var(--muted);
-  font-size: 0.8rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.badge {
-  font-size: 0.7rem;
-  padding: 0.1rem 0.4rem;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-}
-
-.badge-alive {
-  color: #1a7f37;
-  border-color: #1a7f37;
-}
-
-.badge-dead {
-  color: var(--muted);
-}
-
-.badge-warning {
-  color: var(--danger);
-  border-color: var(--danger);
-}
-
-button {
-  font: inherit;
-  padding: 0.35rem 0.75rem;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--accent);
-  color: white;
-  cursor: pointer;
-}
-
-button:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-#quit-button,
-#logs-button {
-  background: transparent;
-  color: var(--fg);
-}
-
-#log-panel {
-  position: fixed;
-  inset: 0;
-  z-index: 10;
-  flex-direction: column;
-  background: var(--bg);
-}
-
-/* `#log-panel` alone (specificity 100) would otherwise beat the browser's
-   built-in `[hidden] { display: none }` UA rule (specificity 10) and stay
-   visible — covering the whole window, workspace list included — even with
-   the `hidden` attribute set. `display` only turns on here, scoped to the
-   non-hidden case, so `hidden` wins when present. */
-#log-panel:not([hidden]) {
-  display: flex;
-}
-
-.log-panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.75rem 1rem;
-  border-bottom: 1px solid var(--border);
-  font-weight: 600;
-}
-
-#log-output {
-  flex: 1;
-  margin: 0;
-  padding: 0.75rem 1rem;
-  overflow-y: auto;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 0.75rem;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
+dialog { max-width: min(520px, calc(100vw - 48px)); padding: 18px 20px; border: 1px solid var(--edge); border-radius: 10px; background: var(--lift); color: var(--ink); }
+dialog::backdrop { background: rgb(0 0 0 / 40%); }
+dialog h1 { margin: 0 0 8px; font-size: 15px; }
+dialog p { margin: 0 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+dialog .acts { justify-content: flex-end; }

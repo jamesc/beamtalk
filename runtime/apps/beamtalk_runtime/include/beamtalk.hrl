@@ -215,8 +215,15 @@
 %% Shared with `beamtalk_actor_redaction`, which redacts the arguments of a
 %% secret selector's entry in a crash report.
 -define(BT_WAITS_KEY, '$bt_waits').
+%% How often each selector is in that table, `Selector => Count`: what another
+%% process may read, without copying an argument.
+-define(BT_WAITED_SELECTORS_KEY, '$bt_waited_selectors').
 -define(BT_LATER_TAG, '$bt_later').
 -define(BT_ENDED_TAG, '$bt_ended').
+%% The questions of `(self ask: actor then: selector) message` that have no answer
+%% yet: a `gen_server:request_id_collection()`. A question's selector and extra
+%% arguments are in the table above, under the reference in its label.
+-define(BT_QUESTIONS_KEY, '$bt_questions').
 
 %% @doc What a view, a log or a printed text shows in place of a secret
 %% (`beamtalk_actor_redaction`, `beamtalk_value_redaction`).

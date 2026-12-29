@@ -1,0 +1,18 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Has only the `doesNotUnderstand:args:` of its superclass (BT-7345).
+Bt7345Proxy subclass: Bt7345Heir
+  state: count = 0
+
+  count => self.count
+
+  /// The write before the unknown send has to survive it, and the other way round.
+  countAround =>
+    self.count := self.count + 1
+    answer := self perform: #between
+    self.count := self.count + 1
+    answer
+
+  /// A `super` send never reaches an override.
+  superUnknown => super nobodyKnowsThis

@@ -204,6 +204,42 @@ defmodule BtAttach.WorkspaceRpcTest do
     end
   end
 
+  describe "lend/2 — live terms for the agent (BT-7371)" do
+    test "lends all of them, or says why not" do
+      pairs = [{"asked_k7q2m9x4ab01", 3}]
+      test = self()
+
+      mock_rpc(%{
+        {:beamtalk_repl_ops, :lend} => fn args ->
+          send(test, args)
+          :ok
+        end
+      })
+
+      assert Workspace.lend(self(), pairs) == :ok
+      assert_received [^test, ^pairs]
+
+      error = {:beamtalk_error, :not_lent, :REPL, :undefined, "No.", :undefined, %{}}
+      mock_rpc(%{{:beamtalk_repl_ops, :lend} => {:error, error}})
+      assert Workspace.lend(self(), pairs) == {:error, error}
+    end
+
+    test "never passes on what a failed call came with: it can have the terms in it" do
+      stack = [{:beamtalk_repl_ops, :lend, [self(), [{"asked_k7q2m9x4ab01", "s3cret"}]], []}]
+
+      for {reply, reason} <- [
+            {{:badrpc, {:EXIT, {:undef, stack}}}, :workspace_too_old},
+            {{:badrpc, {:EXIT, {:badarg, stack}}}, :noconnection},
+            {{:badrpc, :timeout}, :timeout},
+            {{:badrpc, :nodedown}, :noconnection},
+            {{:odd, stack}, :noconnection}
+          ] do
+        mock_rpc(%{{:beamtalk_repl_ops, :lend} => reply})
+        assert Workspace.lend(self(), []) == {:error, reason}
+      end
+    end
+  end
+
   describe "start_session/1,2 — session creation (all rpc branches)" do
     test "start_session/2 returns the remote session pid on success" do
       pid = self()
@@ -532,6 +568,15 @@ defmodule BtAttach.WorkspaceRpcTest do
       )
 
       assert Workspace.browse_native_modules() == {:value, []}
+    end
+
+    test "packages dispatches packages, and says when the reply is none" do
+      asks = fn decoded -> assert %{"op" => "packages"} = decoded end
+      mock_rpc(decode_asserting(asks, {:value, %{"packages" => [%{"name" => "http"}]}}))
+      assert Workspace.packages() == {:ok, [%{"name" => "http"}]}
+
+      mock_rpc(decode_asserting(asks, {:value, []}))
+      assert Workspace.packages() == {:error, {:unexpected_reply, {:value, []}}}
     end
 
     test "browse_type_aliases dispatches browse-type-aliases" do
@@ -1515,6 +1560,88 @@ defmodule BtAttach.WorkspaceRpcTest do
       end
     end
 
+    test "command/1 gives what the line means, with nil for null" do
+      mock_rpc(
+        decode_asserting(
+          fn request -> assert request == %{"op" => "command", "line" => ":x"} end,
+          {:value, %{"kind" => "unknown", "command" => ":x", "nearest" => :null}}
+        )
+      )
+
+      assert Workspace.command(":x") ==
+               {:ok, %{"kind" => "unknown", "command" => ":x", "nearest" => nil}}
+
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, :unknown_op}))
+      assert Workspace.command(":x") == {:error, :unknown_op}
+    end
+
+    test "load_project/2 sends load-project for the session, on the long timeout" do
+      test_pid = self()
+      error = %{"path" => "some_dep", "message" => "failed"}
+
+      :meck.expect(:erpc, :call, fn _node, :beamtalk_repl_ops, :request, args, timeout ->
+        send(test_pid, {:sent, args, timeout})
+        {:load_project, ["Counter"], [error], "Reloaded 1 of 1 files", ["a warning"]}
+      end)
+
+      assert Workspace.load_project(test_pid, "r1") ==
+               {:ok,
+                %{
+                  "classes" => ["Counter"],
+                  "errors" => [error],
+                  "summary" => "Reloaded 1 of 1 files",
+                  "warnings" => ["a warning"]
+                }}
+
+      # A project may take longer to compile than a lookup or an evaluation.
+      assert_received {:sent, ["load-project", %{"run" => "r1"}, ^test_pid], 600_000}
+
+      for {reply, answer} <- [
+            {{:error, :denied}, {:error, :denied}},
+            {{:badrpc, :timeout}, {:error, {:unreachable, :timeout}}},
+            {:odd, {:error, {:unexpected_reply, :odd}}}
+          ] do
+        mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, reply))
+        assert Workspace.load_project(test_pid) == answer
+      end
+    end
+
+    test "erlang_help/2 gives the text of a module or a function" do
+      for {function, sent} <- [{nil, %{}}, {"reverse", %{"function" => "reverse"}}] do
+        expected = Map.merge(%{"op" => "erlang-help", "module" => "lists"}, sent)
+
+        mock_rpc(
+          decode_asserting(fn request -> assert request == expected end, {:docs, "the text"})
+        )
+
+        assert Workspace.erlang_help("lists", function) == {:ok, "the text"}
+      end
+
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, :gone}))
+      assert Workspace.erlang_help("lists", nil) == {:error, :gone}
+    end
+
+    test "input_finished/2 gives the answer, or says why there is none" do
+      mock_rpc(
+        decode_asserting(
+          fn request -> assert request == %{"op" => "input-finished", "code" => "1 +"} end,
+          {:value, %{"finished" => false}}
+        )
+      )
+
+      assert Workspace.input_finished(self(), "1 +") == {:ok, false}
+
+      for {reply, answer} <- [
+            {{:value, %{"finished" => true}}, {:ok, true}},
+            {{:error, :unknown_op}, {:error, :unknown_op}},
+            {{:badrpc, :timeout}, {:error, {:unreachable, :timeout}}},
+            {{:value, %{}}, {:error, {:unexpected_reply, {:value, %{}}}}}
+          ] do
+        mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, reply))
+        assert Workspace.input_finished(self(), "1") == answer
+      end
+    end
+
     test "reload_findings/0 dispatches `reload-findings` and normalizes each finding + its sites" do
       finding = %{
         "owner" => "Greeter",
@@ -1773,7 +1900,7 @@ defmodule BtAttach.WorkspaceRpcTest do
       "node" => "workspace@host",
       "workspace_id" => "ws-1",
       "settings" => %{"autoflush" => true},
-      "project" => %{"name" => "bank"}
+      "project" => %{"name" => "bank", "dependencies" => ["http"]}
     }
 
     test "info/0 dispatches `info` and keeps the version report's atom keys" do
@@ -1798,13 +1925,22 @@ defmodule BtAttach.WorkspaceRpcTest do
                node: "workspace@host",
                workspace_id: "ws-1",
                settings: %{autoflush: true},
-               project: %{name: "bank"}
+               project: %{name: "bank", dependencies: ["http"]}
              }
     end
 
     test "project/0 answers the project, or nil when there is none or it cannot be told" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, @info}))
-      assert Workspace.project() == %{name: "bank"}
+      assert Workspace.project() == %{name: "bank", dependencies: ["http"]}
+
+      # A workspace that is too old to say, or cannot.
+      for project <- [%{"name" => "bank"}, %{"name" => "bank", "dependencies" => nil}] do
+        mock_rpc(
+          decode_ok({:beamtalk_repl_ops, :request}, {:value, %{@info | "project" => project}})
+        )
+
+        assert Workspace.project() == %{name: "bank", dependencies: nil}
+      end
 
       for reply <- [
             {:value, %{@info | "project" => nil}},

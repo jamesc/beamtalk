@@ -29,7 +29,12 @@
 //     size = containerEnd − pointer. Used by the right column (inspector width),
 //     whose seam is on its LEFT but which grows to the RIGHT.
 //
-// The CSS var is set on `this.el.parentElement` (the `.browser-split` /
+// With `data-root` the size is that of a part of the window: the var is on the root
+// element, where a page can read it before it is drawn (next_root.html.heex). A gutter
+// with a `tabindex` also moves with the arrow keys, and a double click takes the saved
+// size away.
+//
+// Otherwise the CSS var is set on `this.el.parentElement` (the `.browser-split` /
 // `.right-split` / `.cockpit` container the gutter lives in). The server never
 // renders that var, so a LiveView re-render can't clobber the inline value.
 
@@ -47,7 +52,7 @@ export const SplitDrag = {
     this.varName = this.el.dataset.var
     this.min = parseInt(this.el.dataset.min || "80", 10)
     this.minOther = parseInt(this.el.dataset.minOther || "80", 10)
-    this.target = this.el.parentElement
+    this.target = this.el.dataset.root ? document.documentElement : this.el.parentElement
 
     // Drag state — null when not dragging.
     this.drag = null
@@ -57,6 +62,10 @@ export const SplitDrag = {
     this.onUp = () => this.end()
 
     this.el.addEventListener("mousedown", this.onDown)
+    if (this.el.hasAttribute("tabindex")) {
+      this.el.addEventListener("keydown", (e) => this.step(e))
+      this.el.addEventListener("dblclick", () => this.reset())
+    }
 
     // Re-apply any size the user saved in a previous session. The CSS default
     // (50% / 286px / 348px) renders first; this overrides it once on mount.
@@ -119,10 +128,33 @@ export const SplitDrag = {
     this.target.style.setProperty(this.varName, saved)
   },
 
+  // An arrow key moves the gutter that way.
+  step(e) {
+    const by = { ArrowLeft: -20, ArrowUp: -20, ArrowRight: 20, ArrowDown: 20 }[e.key]
+    const axis = /Up|Down/.test(e.key) ? "y" : "x"
+    if (!by || axis !== this.axis) return
+    e.preventDefault()
+    const rect = this.el.getBoundingClientRect()
+    this.begin()
+    this.to((this.axis === "x" ? rect.left + rect.width / 2 : rect.top + rect.height / 2) + by)
+    this.end()
+  },
+
+  reset() {
+    this.write(null)
+    this.target.style.removeProperty(this.varName)
+  },
+
   start(e) {
     if (e.button !== 0) return
     e.preventDefault()
+    this.begin()
+    document.body.classList.add(this.axis === "x" ? "col-resizing" : "row-resizing")
+    document.addEventListener("mousemove", this.onMove)
+    document.addEventListener("mouseup", this.onUp)
+  },
 
+  begin() {
     const rect = this.target.getBoundingClientRect()
     // The container's extent along the drag axis, and the bounds within which the
     // controlled size may move — `min` for this pane, `minOther` (plus the gutter)
@@ -135,17 +167,16 @@ export const SplitDrag = {
       end: this.axis === "x" ? rect.right : rect.bottom,
       size: null,
     }
-
-    document.body.classList.add(this.axis === "x" ? "col-resizing" : "row-resizing")
-    document.addEventListener("mousemove", this.onMove)
-    document.addEventListener("mouseup", this.onUp)
   },
 
   move(e) {
     if (!this.drag) return
     e.preventDefault()
 
-    const pointer = this.axis === "x" ? e.clientX : e.clientY
+    this.to(this.axis === "x" ? e.clientX : e.clientY)
+  },
+
+  to(pointer) {
     const raw = this.edge === "end" ? this.drag.end - pointer : pointer - this.drag.start
     const size = Math.round(clamp(raw, this.drag.lo, this.drag.hi))
 
@@ -177,7 +208,8 @@ export const SplitDrag = {
 
   write(value) {
     try {
-      window.localStorage.setItem(STORE_PREFIX + this.key, value)
+      if (value === null) window.localStorage.removeItem(STORE_PREFIX + this.key)
+      else window.localStorage.setItem(STORE_PREFIX + this.key, value)
     } catch (_e) {
       // Storage unavailable (private mode / quota) — the drag still worked for
       // this session; only persistence is lost.

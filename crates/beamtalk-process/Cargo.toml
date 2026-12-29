@@ -19,6 +19,8 @@ categories = ["development-tools"]
 beamtalk-env.workspace = true
 # why: BT-6055 — a warning when the real `erl` cannot be resolved
 tracing.workspace = true
+# why: `file_lock`, the advisory lock that the CLI and the desktop app share (BT-7348)
+fs2.workspace = true
 # why: BT-6655 — the ssh stdout guard reads the MCP client's `initialize` id and
 # answers it with a JSON-RPC error
 serde_json.workspace = true

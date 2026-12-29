@@ -339,8 +339,8 @@ statements(trace, #{step_assignments := StepAssignments, step_classes := StepCla
 -doc """
 Intercept `:help <Alias>` before compilation (ADR 0108 Phase 8).
 
-`:help <Name>` is client-side sugar (`crates/beamtalk-cli/src/commands/repl/mod.rs`'s
-`handle_help_topic`) for evaluating `Beamtalk help: <Name>`, ordinarily routed
+`:help <Name>` is client-side sugar (`crates/beamtalk-cli/src/commands/repl/handlers.rs`'s
+`handle_workspace_command`) for evaluating `Beamtalk help: <Name>`, ordinarily routed
 through `beamtalk_interface:handle_help/1` — which only resolves *global*
 `beamtalk_class_registry` entries. A REPL-session-declared type alias has no
 live BEAM class or process to register there (aliases erase entirely at
@@ -790,7 +790,7 @@ do_show_codegen(Expression, State) ->
     Bindings = maps:merge(WorkspaceUserBindings, SessionBindings),
     SourceBin = list_to_binary(Expression),
     ModNameBin = iolist_to_binary(["beamtalk_repl_codegen_", integer_to_list(Counter)]),
-    KnownVars = beamtalk_repl_compiler:known_vars(Bindings),
+    KnownVars = beamtalk_repl_compiler:known_vars(SourceBin, Bindings),
     case beamtalk_repl_compiler:compile_for_codegen(SourceBin, ModNameBin, KnownVars) of
         {ok, CoreErlang, Warnings} ->
             {ok, CoreErlang, Warnings, NewState};

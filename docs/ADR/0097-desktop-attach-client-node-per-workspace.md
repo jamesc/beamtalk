@@ -511,7 +511,8 @@ the spike's no-shell coordinator comparison effectively subsumes it.
   private surface with no versioned protocol; the dist protocol itself must
   also stay OTP-compatible across the gap. The `/readiness` handshake (Impl
   §1c) is the mitigation: the workspace reports a runtime/protocol version and
-  the front refuses or warns on mismatch.
+  the front refuses or warns on mismatch. *(Amended 2026-12-28, BT-7348: see
+  [Amendment](#amendment-2026-12-28-the-ide-fits-the-workspace-bt-7348).)*
 - **The broker inherits security-critical responsibilities the BEAM release
   won't enforce for it:** forcing a loopback bind (the prod default is
   all-interfaces), refusing OIDC config, and pinning `check_origin`. Get one
@@ -607,8 +608,200 @@ CI release lanes. **Not** affected: the wire/RPC/eval layer, the Rust toolchain.
 
 **Status:** Complete — all issues above are Done (epic BT-2982 closed 2026-08-07; BT-3616 closed 2026-09-24).
 
+## Amendment 2026-12-28: the IDE fits the workspace (BT-7348)
+
+The decision above has the app run the one `bt_attach` it bundles. It still
+bundles one, but runs it only for a workspace that it fits, or that no other
+fits. For all others the app runs the IDE of the workspace's own version, from
+the places `beamtalk ide` uses: the source tree that the installed `beamtalk`
+was built in, `~/.beamtalk/ide/<version>`, or the archive published for that
+version, downloaded into that folder after asking.
+
+- **Skew** between front and workspace is gone where there is such an IDE. What
+  remains is the app's own check of the protocol, which refuses a workspace of
+  another protocol version.
+- **What runs is no longer all inside the app.** The app already runs the
+  installed `beamtalk` from the person's home; the IDE beside it is no weaker a
+  place. The checks are those of `beamtalk ide`, in one implementation
+  (`beamtalk-desktop-broker::ide_source`): HTTPS only, the checksum before
+  anything is unpacked, the version after it. `BEAMTALK_ATTACH_LAUNCHER` stays
+  ignored in release builds.
+- The local-only posture is unchanged: the broker starts whichever IDE it is
+  with the same loopback bind, and refuses OIDC configuration.
+
+## Amendment 2026-12-29: the app opens the last project, and the list opens over the IDE (BT-7349)
+
+Until now the list of projects was the app's main window: the app started with
+it, and closing it quit the app (BT-3252), because nothing could bring it back.
+The owner decided on 2026-12-28 (BT-7338) that the app is to be their everyday
+way into the IDE. So it starts with a project, and the list becomes something one
+opens over the IDE and puts away again. One window and one front per project stay.
+What changes is what starts, what ends the app, and how the IDE asks for the list.
+
+### 1. What starts
+
+The app opens the project that the person opened or chose last in it, starting its
+workspace if it doesn't run, as a click in the list does. Meanwhile the app's own
+window says so, and the list can be opened there to pick another one. If the
+project can't be opened, that window says why and offers what may help. With no
+last project it shows the list or, with no project at all, how to get one.
+
+- It tries one project, once: no second try, no other project instead, and no
+  restart of a workspace that nobody asked for.
+- `beamtalk ide --app` names a project, which takes the last one's place. If the
+  last one is being opened already, both open.
+- **A project that the person stopped by hand** (*Stop* in the list) isn't started
+  again because the app opens; else *Stop* and *Quit* would undo each other. The app
+  shows the list, with that project first and picked, one Enter away. If another
+  project's window was still open then, that one was in use later and is the last. The
+  mark is in the app's own memory, and any later use of the project ends it. Tests:
+  the mark and what ends it, which project is the last, and its place in the list.
+- Projects that were taken off the list, or whose workspace was deleted, don't
+  count.
+- A click on the Dock's icon (macOS) and a second start of the app bring the
+  project's window that was used last to the front. With none, they do what a start
+  does or, while something is being opened, show the window that says so.
+
+### 2. What ends the app
+
+Closing the list only hides it. A project's front ends with the project's window,
+as before, so hiding the list hides no front; that was the reason against it in
+BT-3252.
+
+| | The last window closes | The app ends with |
+|---|---|---|
+| macOS | the app stays in the Dock, as apps do there | ⌘Q, the Dock's *Quit*, logging out |
+| Linux, Windows | the app ends: nothing on the screen would show that it runs | its last window |
+
+- **The last window** is the last one that can be seen or is minimised. While the app
+  does something with a project (opening it here or in the browser, creating, starting,
+  stopping or restarting it) or asks something, it doesn't end by itself. If that leaves
+  no window, or fails with the list hidden, the list comes back and says what happened.
+- **The list over an IDE** needs that IDE's window. When the window goes, the list
+  becomes an ordinary window. As such, Escape doesn't hide it, and closing it counts
+  like closing any other.
+- **Every way of ending the app stops all fronts,** also one that is still being
+  started. Until now such a front could outlive a quick quit; that matters more now
+  that each start opens a project. *Open in the browser* is treated alike, and on
+  macOS what it started now outlives the last window, until the app ends.
+- **If the app dies uncleanly,** its next start sweeps up the fronts, as before. An
+  IDE in the browser belongs to a `beamtalk ide` of its own, which on Windows ends with
+  the app and elsewhere goes on until somebody ends it, as before.
+- **No way of ending the app stops a project's workspace.**
+- **The question before a working agent is stopped** comes when its window closes and
+  when the app quits, as before, also when the last window ends the app and the agent
+  works in an IDE in the browser; the Dock's *Quit* and logging out don't ask, as
+  before. A question belongs to a window that can be seen, never to the hidden list:
+  a ⌘Q must not wait for an answer that nobody is asked for. With no such window the
+  list is shown for it, and stays if the answer keeps the app.
+
+### 3. How the IDE asks for the list
+
+The IDE's page shows the project's name as a link to `beamtalk-app:projects`. The
+app already decides about each address that a project's window wants to go to or to
+open (`desktop/src-tauri/src/links.rs`). It refuses this one too, and shows the list
+over that window.
+
+- **The page gets no access to the app's commands.** The capability stays with the
+  window `picker` alone, and so do the tests that a project's window is refused every
+  command (BT-5194). The address is compared as a whole and carries no argument. The
+  page gets no answer; it can notice only that it lost the focus.
+- **Anything that runs in the page can use the link too,** at any moment and again and
+  again. So the app follows it only from the window that has the focus, and the list
+  opens, starts and stops nothing in the first moment after it appears: a click or an
+  Enter that was meant for the page must not hit it. After that a person chooses, and
+  stopping asks if edits or an agent's turn would be lost, as before. A page that keeps
+  calling the list is a nuisance that ends with its window.
+- **The list is the app's own window, not a part of the page:** the window `picker`,
+  without a frame, below the project's name. There is one list (`desktop/ui/list.js`).
+  It is put away by Escape, by the name or the key once more, when a project's window
+  gets the focus, and when a project opens. That the list itself loses the focus is no
+  reason: its own dialogs take it. A page may be suspended while its window is hidden,
+  so what goes on then, such as stopping and starting again, is done by the app.
+- **⌘P on macOS, Ctrl+P elsewhere,** do the same at `/next`, in the app only. In a
+  browser the key prints. In the old screens it is *Print it*, so there it is ⇧⌘P or
+  Ctrl+Shift+P. macOS has the menu's *File → Projects…* too.
+- **In a browser the name is plain text.** The page has both forms, and the app marks
+  each page it shows (`desktop/src-tauri/src/workspace_window.js`), which makes the
+  link the visible one. The mark grants nothing: Tauri's own objects already tell a page
+  that it is in an app. An IDE from before the link shows the name as before, and the
+  key works there too.
+
+### Alternatives
+
+- **The last window ends the app on macOS too.** One rule for all systems, no app
+  without a window, nothing to do for the Dock's icon. Rejected: a person who closes
+  one project to open the next would have to start the app again in between, which on a
+  Mac nobody expects.
+- **The list stays the main window beside the IDE,** and only the start changes. Much
+  less to build, and no window that looks like a part of another. Rejected by the
+  owner's choice of design: it leaves a second window around all day.
+- **The page draws the list itself** and asks the app for its contents. A real part of
+  the IDE, with no seams. Rejected: a page that shows a workspace's content would need
+  the app's commands, which BT-5194 took from it, or the list would exist twice.
+- **A second webview inside the project's window.** No seams either, and the page still
+  gets nothing. Rejected for now: Tauri has it only behind its `unstable` flag, which
+  changes how every window of the app is made.
+
+### Consequences
+
+- **The strongest argument against this:** the list was the one window that depended on
+  no project working. Now the app begins with the part that is most likely to be slow,
+  outdated or broken, and the way to the repair tools leads through it. That is why the
+  first window is the app's own until the project is really there, why the list can be
+  opened in it at once, why a failure ends there and is not tried again, and why the key
+  works on every page of the IDE, the old screens included.
+- **Starting the app starts a program.** A project runs again because the app was
+  opened, though not one that the person stopped by hand, with the code that is in its folder
+  now, and it runs until somebody stops it. It is only ever the project they chose last
+  here, and the list shows what runs and for how long. `beamtalk ide --app` or *Remove
+  from the list* avoid it.
+- **The list only looks like a part of the IDE.** It has square corners
+  except on macOS, and doesn't move
+  with the IDE's window (moving that puts the list away). On Wayland an app can't place
+  its windows, so there it appears where the system puts it. Over a macOS window in full
+  screen it opens as an ordinary window. Its size and place are not remembered.
+- On macOS, a person used to closing the list to quit now has an app that stays in the
+  Dock until ⌘Q.
+
+## Amendment 2026-12-29: a sign while an agent waits (BT-7346)
+
+**Status:** Accepted (2026-12-28, with the issue).
+
+An agent in the IDE asks before it changes the program. Whoever is in another window by
+then does not see the question. The app can show a sign: on the Dock in macOS, on the
+taskbar elsewhere. Only the page knows that a question waits, and the page has no access to
+the app's commands (Amendment BT-7349, §3).
+
+**The page changes its title, and the app reads it.** While the page is in the background
+and a question waits, its title begins with `● Waiting for you · `. That is useful in a
+browser's tab, too. Tauri tells the app when a page's title changes, on all three systems
+(`desktop/src-tauri/src/waits.rs`).
+
+- **The page asks for nothing and gets nothing,** not even a refused address as for the list.
+  A page can do that only when somebody clicks, and here nobody does.
+- **The app compares with one form,** the beginning of the title. The IDE takes the dot out of
+  every name that it puts into a title, so that no class or project can look like it. A test
+  of the app compares its text with the IDE's.
+- **The worst that a wrong title can do** is to show the sign of its own window, or to miss
+  it. It opens nothing, brings no window forward, and its text is shown nowhere else in the
+  app.
+- **It goes** when the question is answered, when the window gets the focus, when the
+  connection to the server is lost, when the page loads anew, and with the window.
+- **macOS:** the number of windows that wait, on the app's icon in the Dock. **Windows and
+  Linux:** the window's button on the taskbar asks for attention; some Linux desktops show
+  nothing. There is no sound and no notification, so the system asks for no permission.
+
+### Alternatives
+
+- **A refused address,** as for the list: a page can't open one without a click, and one that
+  it goes to by itself disturbs its connection to the server.
+- **The app asks the front:** a second way into the front for one bit, with a key to keep.
+- **The system's notifications:** they need a permission and interrupt. They can come later if
+  the sign is too quiet.
+
 ## References
-- Related issues: BT-2982 (Epic), BT-2983–BT-2989 (see Implementation Tracking above)
+- Related issues: BT-2982 (Epic), BT-2983–BT-2989 (see Implementation Tracking above), BT-7348 and BT-7349 (amendments)
 - Related ADRs:
   [ADR 0017](0017-browser-connectivity-to-running-workspaces.md) (LiveView IDE),
   [ADR 0091](0091-remote-workspace-access-phoenix-authenticated-front.md) (Attach topology + cookie boundary),

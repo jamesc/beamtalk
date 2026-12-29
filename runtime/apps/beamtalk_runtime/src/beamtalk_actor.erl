@@ -222,7 +222,10 @@ decode/encode helpers and the pending-action helpers.
 
 %% ADR 0172: sent to `self` in the actor's own process only, where no message is
 %% involved.
--define(IS_ONLY_FOR_SELF_SELECTOR(S), (S =:= 'after:' orelse S =:= 'watch:then:')).
+-define(IS_ONLY_FOR_SELF_SELECTOR(S),
+    (S =:= 'after:' orelse S =:= 'watch:then:' orelse S =:= 'ask:then:' orelse
+        S =:= 'ask:then:withArguments:')
+).
 
 %% The `perform:` forms restricted_target/2 unwraps, and (BT-4265) every
 %% selector restricted_target/2 can answer other than `none` for — the
@@ -1226,14 +1229,14 @@ mailbox_continuation_check(Selector, Args) ->
 
 -doc """
 Whether `Selector` is one that an actor only sends to itself (`continueWith:`,
-`deferReply`, `after:`, `watch:then:`), or a `perform:`.
+`deferReply`, `after:`, `watch:then:`, `ask:then:`), or a `perform:`.
 """.
 -spec is_restricted_or_perform(atom()) -> boolean().
 is_restricted_or_perform(Selector) ->
     ?IS_RESTRICTED_OR_PERFORM_SELECTOR(Selector).
 
 %% The restricted selector a message requests — a continuation selector,
-%% BT-4090's `deferReply` or ADR 0172's `after:` and `watch:then:` — unwrapping
+%% BT-4090's `deferReply` or ADR 0172's `after:`, `watch:then:` and `ask:then:` — unwrapping
 %% nested `perform:` forms
 %% (`perform: #perform:withArguments: withArguments: #(#continueWith:, ...)`),
 %% or `none`. All are in-process-only sends (`self continueWith:`,
@@ -1877,10 +1880,16 @@ handle_info({{?BT_ENDED_TAG, _Selector}, Ref, process, _, Reason}, State) when i
     %% ... and one about an actor that it watched with `watch:then:`.
     beamtalk_actor_waits:ended(Ref, Reason, State);
 handle_info(Msg, State) ->
-    case handle_linked_exit(Msg, State) of
+    %% ... or the answer to what it asked with `(self ask: actor then: ...) ...`.
+    case beamtalk_actor_waits:answered(Msg, State) of
         pass ->
-            %% Ignore unknown info messages by default
-            {noreply, State};
+            case handle_linked_exit(Msg, State) of
+                pass ->
+                    %% Ignore unknown info messages by default
+                    {noreply, State};
+                Result ->
+                    Result
+            end;
         Result ->
             Result
     end.

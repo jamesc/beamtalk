@@ -12,10 +12,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use beamtalk_cli::repl_startup::BeamPaths;
+use beamtalk_cli::repl_startup::{ApplicationStart, BeamPaths};
+use beamtalk_workspace::application::{Application, ApplicationState};
 
 use miette::{IntoDiagnostic, Result, miette};
 use serde::Serialize;
+
+use crate::commands::runtime_version::require_matching_runtime;
 
 use super::epmd::{
     EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS, EPMD_CONFLICT_MAX_RETRIES,
@@ -295,6 +298,12 @@ pub fn get_or_start_workspace(
     // The lock is released when `_lock` is dropped at end of scope (including error paths).
     let _lock = acquire_workspace_lock(env, paths, &workspace_id)?;
 
+    // A start that is refused (BT-7352, see below) leaves no new workspace behind:
+    // `workspace stop` in this project would find it instead of the running one.
+    if !workspace_exists(paths, &workspace_id)? {
+        require_matching_runtime(env, beam_paths)?;
+    }
+
     // Create workspace if it doesn't exist (under lock)
     create_workspace_impl(paths, &workspace_id, project_path)?;
 
@@ -314,6 +323,9 @@ pub fn get_or_start_workspace(
         errln!("Cleaning up orphaned workspace: {workspace_id}");
         cleanup_stale_node_info(paths, &workspace_id)?;
     }
+
+    // BT-7352: a node of another version would refuse this command.
+    require_matching_runtime(env, beam_paths)?;
 
     // BT-5396 / BT-5398: a node of this name may still hold its epmd
     // registration — one still exiting (a `stop` that just returned, a node
@@ -361,6 +373,27 @@ pub fn get_or_start_workspace(
         ) {
             Ok(node_info) => return Ok((node_info, true, workspace_id)),
             Err(e) => {
+                if config.application == ApplicationStart::Optional
+                    && application_ended_node(paths, &workspace_id, &e)
+                {
+                    let _ = wait_for_epmd_deregistration(
+                        &node_name,
+                        EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS,
+                    );
+                    let without = super::WorkspaceConfig {
+                        application: ApplicationStart::EndedNode,
+                        ..config.clone()
+                    };
+                    return start_detached_node(
+                        env,
+                        paths,
+                        &workspace_id,
+                        beam_paths,
+                        extra_code_paths,
+                        &without,
+                    )
+                    .map(|node_info| (node_info, true, workspace_id));
+                }
                 if attempt < EPMD_CONFLICT_MAX_RETRIES
                     && is_epmd_name_conflict(paths, &workspace_id)
                 {
@@ -380,6 +413,20 @@ pub fn get_or_start_workspace(
     Err(last_err.unwrap_or_else(|| {
         miette!("Failed to start workspace node after {EPMD_CONFLICT_MAX_RETRIES} attempts")
     }))
+}
+
+/// Whether the node of the start that failed with `error` ended while it started
+/// the project's application (`Erlang erlang halt: 1`, BT-7373).
+fn application_ended_node(
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+    error: &miette::Report,
+) -> bool {
+    error.is::<super::StartupEnded>()
+        && super::storage::workspace_dir(paths, workspace_id)
+            .ok()
+            .and_then(|dir| Application::read(&dir))
+            .is_some_and(|application| application.state == ApplicationState::Starting)
 }
 
 /// The error for a workspace whose node name another node already holds in

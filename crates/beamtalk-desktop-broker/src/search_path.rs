@@ -58,7 +58,10 @@ fn wanted() -> [&'static str; 3] {
 }
 
 /// The `PATH` for the person's programs: that of `env` if they are all on it,
-/// else with the directories of the login shell and the usual places.
+/// else with the directories of the login shell before it (after it if it has
+/// `beamtalk`) and the usual places last. A directory that is in several of them
+/// keeps its first place, so that the person's own order holds, on macOS as on
+/// Linux.
 ///
 /// May take [`SHELL_LIMIT`]; call it once, and not on a thread that draws.
 #[must_use]
@@ -107,11 +110,11 @@ fn find(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
         .find(|program| program.is_file())
 }
 
-/// Whether the program `name` (without an extension) is on `path`.
+/// The program `name` (without an extension) on `path`.
 #[must_use]
-pub fn has_program(path: &std::ffi::OsStr, name: &str) -> bool {
+pub fn program(path: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
     let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    find(&dirs_of(path), &name).is_some()
+    find(&dirs_of(path), &name)
 }
 
 /// Stands around the answer: a profile may print something of its own.
@@ -140,6 +143,10 @@ fn shell_path(env: &Env, home: Option<&Path>, limit: Duration) -> Option<OsStrin
         .args(["-ilc"])
         .arg(format!("echo {MARK}; /usr/bin/printenv PATH; echo {MARK}"))
         .env("TERM", "dumb");
+    // What the start files add to is the PATH of `env`, as `SHELL` is its shell.
+    if let Some(path) = env.var_os("PATH") {
+        command.env("PATH", path);
+    }
     if let Some(home) = home {
         command.current_dir(home);
     }
@@ -192,15 +199,7 @@ mod tests {
     #[cfg(unix)]
     mod unix {
         use super::*;
-        use std::os::unix::fs::PermissionsExt;
-
-        fn program(dir: &Path, name: &str, content: &str) -> PathBuf {
-            std::fs::create_dir_all(dir).unwrap();
-            let path = dir.join(name);
-            std::fs::write(&path, content).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-            path
-        }
+        use crate::test_program::write as program;
 
         /// A home with a shell that prints a greeting and then runs its
         /// command with `tools` before its PATH.
@@ -224,17 +223,26 @@ mod tests {
         }
 
         #[test]
-        fn the_shells_directories_come_first_and_the_usual_ones_last() {
-            let (home, env) = home_with_shell(r#"/bin/sh -c "$2""#);
+        fn the_shells_directories_come_first_then_the_own_then_the_usual_ones() {
+            // The shell has `/opt/homebrew/bin` itself, as on a Mac with Homebrew:
+            // it keeps the place that the shell gives it.
+            let (home, env) = home_with_shell("PATH=/opt/homebrew/bin:$PATH\n/bin/sh -c \"$2\"");
             let path = resolve(&env, Some(home.path()));
-            let dirs = dirs_of(&path);
-            assert_eq!(dirs[0], home.path().join("tools"));
-            assert_eq!(dirs.last().unwrap(), Path::new("/opt/homebrew/bin"));
-            assert!(dirs.contains(&PathBuf::from("/usr/bin")));
-            assert!(dirs.contains(&home.path().join(".beamtalk/bin")));
-            let mut unique = dirs.clone();
-            unique.dedup();
-            assert_eq!(unique, dirs);
+            let of_home = |dir: &str| home.path().join(dir);
+            assert_eq!(
+                dirs_of(&path),
+                [
+                    PathBuf::from("/opt/homebrew/bin"),
+                    of_home("tools"),
+                    PathBuf::from("/usr/bin"),
+                    PathBuf::from("/bin"),
+                    of_home(".beamtalk/bin"),
+                    of_home(".cargo/bin"),
+                    of_home(".local/bin"),
+                    of_home(".local/share/mise/shims"),
+                    PathBuf::from("/usr/local/bin"),
+                ]
+            );
             assert!(!path.to_string_lossy().contains("secret"));
         }
 
@@ -257,8 +265,8 @@ mod tests {
             let own = bin.to_str().unwrap();
             let env = Env::from_pairs([("PATH", own), ("SHELL", "/nonexistent/shell")]);
             assert_eq!(resolve(&env, Some(home.path())), own);
-            assert!(has_program(own.as_ref(), "erl"));
-            assert!(!has_program("/nonexistent".as_ref(), "erl"));
+            assert!(super::program(own.as_ref(), "erl").is_some());
+            assert_eq!(super::program("/nonexistent".as_ref(), "erl"), None);
         }
 
         #[test]

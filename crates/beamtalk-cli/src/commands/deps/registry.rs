@@ -130,6 +130,12 @@ pub struct RegistryRelease {
     /// toolchain supports ([`super::toolchain`]); the J9 canaries read it to
     /// skip a tag newer than the candidate.
     pub min_beamtalk: Option<String>,
+    /// The page of the package's source that this release names (BT-7367).
+    /// Only shown on the registry site: `git` is what is fetched. Third-party
+    /// data that nobody has checked.
+    pub repository: Option<String>,
+    /// The page of its documentation, likewise.
+    pub documentation: Option<String>,
 }
 
 /// A parsed index entry — one package and all of its published releases.
@@ -189,6 +195,10 @@ struct TomlIndexRelease {
     tag: Option<String>,
     #[serde(default, rename = "min-beamtalk")]
     min_beamtalk: Option<String>,
+    #[serde(default)]
+    repository: Option<String>,
+    #[serde(default)]
+    documentation: Option<String>,
 }
 
 /// Parse an index entry from TOML text.
@@ -223,6 +233,8 @@ pub fn parse_index_entry(expected_name: &str, content: &str) -> Result<RegistryE
             version: r.version,
             git: r.git,
             min_beamtalk: r.min_beamtalk,
+            repository: r.repository,
+            documentation: r.documentation,
         })
         .collect();
 

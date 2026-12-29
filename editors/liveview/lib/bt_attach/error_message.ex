@@ -94,7 +94,7 @@ defmodule BtAttach.ErrorMessage do
     do: "Could not connect to the workspace node #{node}: this app's node is not distributed."
 
   def render({:connect_failed, node, _}),
-    do: "Could not connect to the workspace node #{node}. Is the workspace running?"
+    do: "The running system #{node} does not answer."
 
   def render(:workspace_too_old),
     do:

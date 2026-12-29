@@ -33,32 +33,10 @@ pub fn same_build(ide_version: &str, version: &str) -> bool {
             .is_some_and(|(base, _)| base == ide_version)
 }
 
-/// What to tell about the desktop app's IDE, started by `launcher`, in a
-/// workspace that runs Beamtalk `runtime`; `None` if they fit.
+/// The version of the IDE that `launcher` starts; `None` if it doesn't say.
 #[must_use]
-pub fn mismatch_note(launcher: &Path, runtime: &str, workspace_id: &str) -> Option<String> {
-    let ide = launcher
-        .parent()
-        .and_then(Path::parent)
-        .and_then(embedded_version);
-    if ide.as_deref().is_some_and(|ide| same_build(ide, runtime)) {
-        return None;
-    }
-    let ide = ide.unwrap_or_else(|| "of an unknown version".to_string());
-    Some(format!(
-        "Runs Beamtalk {runtime}, this app's IDE is {ide}: some things may not work. If so, \
-         detach and use {}.",
-        own_ide(workspace_id)
-    ))
-}
-
-/// The way around an IDE that doesn't fit: this command takes the IDE of the
-/// installed Beamtalk.
-/// Only for a workspace this app is not attached to, as `beamtalk ide` opens an
-/// IDE that runs already.
-#[must_use]
-pub fn own_ide(workspace_id: &str) -> String {
-    format!("`beamtalk ide --workspace {workspace_id}`")
+pub fn launcher_version(launcher: &Path) -> Option<String> {
+    embedded_version(launcher.parent()?.parent()?)
 }
 
 #[cfg(test)]
@@ -74,18 +52,12 @@ mod tests {
     }
 
     #[test]
-    fn a_workspace_of_another_version_gets_a_note() {
+    fn a_launcher_belongs_to_an_ide_of_a_version() {
         let root = tempfile::TempDir::new().unwrap();
         let launcher = root.path().join(crate::spawn::LAUNCHER_IN_RELEASE);
-        let note = |runtime| mismatch_note(&launcher, runtime, "w1");
-        assert!(note("0.12.0").unwrap().contains("unknown version"));
-
+        assert_eq!(launcher_version(&launcher), None);
         std::fs::create_dir_all(root.path().join("releases")).unwrap();
         std::fs::write(version_file(root.path()), "15.2 0.12.0").unwrap();
-        assert_eq!(note("0.12.0"), None);
-        assert_eq!(note("0.12.0-dev+abc1234"), None);
-        let other = note("0.11.0").unwrap();
-        assert!(other.contains("0.11.0") && other.contains("0.12.0"));
-        assert!(other.contains("`beamtalk ide --workspace w1`"));
+        assert_eq!(launcher_version(&launcher).as_deref(), Some("0.12.0"));
     }
 }

@@ -29,8 +29,12 @@ import { Prec } from "@codemirror/state"
 // time, and the trailing `:` is part of the candidate the backend returns).
 const TOKEN = /[A-Za-z0-9_]*/
 
+// A command, such as `:test`, begins its line and is replaced with its colon.
+const COMMAND = /^\s*:[\w-]*/
+
 // Build the autocompletion extension(s). `requestCompletions(linePrefix)` must
-// return a Promise<string[]> — the candidates for the line up to the caret.
+// return a Promise of the candidates for the line up to the caret: strings, or
+// `{label, detail}`.
 //
 // Returns an ARRAY: the completion config plus the completion keymap at HIGH
 // precedence, so when the popup is open Enter/Tab accept the selection and ↑/↓
@@ -51,13 +55,21 @@ export function backendCompletion(requestCompletions) {
         const linePrefix = context.state.sliceDoc(line.from, context.pos)
 
         // The word under the caret tells CodeMirror which range to replace.
-        const word = context.matchBefore(TOKEN)
+        const command = context.matchBefore(COMMAND)
+        const word = command
+          ? { from: command.to - command.text.trimStart().length, to: command.to }
+          : context.matchBefore(TOKEN)
         const atTokenStart = word && word.from === word.to
 
         // Implicit (typing) activation: only fire when there is a token being
         // typed, or right after a receiver-trailing space (the "all selectors of
         // the receiver" case). An explicit invoke (Ctrl-Space) always fires.
-        if (!context.explicit && atTokenStart && !/\s$/.test(linePrefix)) {
+        // So does the name of a package, which begins with a quote.
+        if (
+          !context.explicit &&
+          atTokenStart &&
+          !/\s$|\bPackage\s+\w+:\s*"$/.test(linePrefix)
+        ) {
           return null
         }
 
@@ -73,8 +85,9 @@ export function backendCompletion(requestCompletions) {
 
         return {
           from,
-          options: candidates.map((label, i) => ({
-            label,
+          options: candidates.map((candidate, i) => ({
+            // A command comes with one line of help.
+            ...(typeof candidate === "string" ? { label: candidate } : candidate),
             // Preserve the server's ranking: first candidate gets the highest
             // boost so CodeMirror keeps the backend order.
             boost: candidates.length - i,

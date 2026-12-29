@@ -29,7 +29,7 @@ use beamtalk_package::ffi_type_registry::ResolvedTypeRegistry;
 use beamtalk_project::dependency_inputs;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::Result;
-use tracing::{debug, error, info, instrument};
+use tracing::{debug, error, info, instrument, trace};
 
 use crate::beam_compiler::{ClassHierarchyContext, CompileContext};
 use crate::commands::deps::toolchain::explain_manifest_error;
@@ -85,7 +85,8 @@ pub(crate) use sources::compile_file;
 pub(crate) use sources::compile_file_with_surface;
 pub use sources::{collect_formattable_files_from_dir, collect_source_files_from_dir};
 pub(crate) use sources::{
-    compile_to_beam, compute_file_module_pairs, compute_relative_module, package_module_name,
+    compile_to_beam, compute_file_module_pairs, compute_relative_module, find_source_files,
+    package_module_name,
 };
 pub(crate) use stubs::{
     dependency_stub_dirs, extract_type_specs, render_stub_reports, resolve_package_type_registry,
@@ -108,8 +109,6 @@ pub(crate) use native::{
     compile_native_erlang_with_deps, generate_class_header, generate_rebar_config,
     native_lock_state, prepare_rebar_lock, rebar3_path, validate_native_class_references,
 };
-#[cfg(test)]
-pub(crate) use sources::find_source_files;
 
 /// Results from the two compilation passes (class index + source compilation).
 /// Produced by [`execute_build_passes`].
@@ -842,7 +841,7 @@ impl<'a> UnitSink<'a> for BuildSink<'_, 'a, '_> {
         }
 
         if let Some(cached_diags) = self.files.previous_diagnostics.get(file.as_str()) {
-            debug!(file = %file, "Skipping unchanged file (diagnostics replayed from cache)");
+            trace!(file = %file, "Skipping unchanged file (diagnostics replayed from cache)");
             flush_provision_on_error(
                 self.files.replay_cached_diagnostics(file, cached_diags),
                 self.files.compile_ctx,

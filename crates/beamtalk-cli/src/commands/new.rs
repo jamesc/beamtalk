@@ -9,11 +9,13 @@ use beamtalk_process::outln;
 use beamtalk_project::min_beamtalk::release;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
+use std::fmt::Write as _;
 use std::fs;
 
-use beamtalk_package::manifest::{format_name_error, validate_package_name};
+use beamtalk_package::manifest::{format_name_error, validate_package_name, web_address_of_remote};
 
 use super::build_stamp::current_beamtalk_version;
+use super::git_exec;
 
 /// Whether the project is a library or an application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,8 +160,11 @@ min-beamtalk = "{min_beamtalk}"
 "#
     );
 
+    if let Some(repository) = repository_of(path) {
+        writeln!(content, "repository = \"{repository}\"").unwrap();
+    }
+
     if kind == ProjectKind::Application {
-        use std::fmt::Write;
         let supervisor = to_class_name(name, "AppSup");
         write!(content, "\n[application]\nsupervisor = \"{supervisor}\"\n").unwrap();
     }
@@ -169,6 +174,17 @@ min-beamtalk = "{min_beamtalk}"
     fs::write(path.join("beamtalk.toml"), content)
         .into_diagnostic()
         .wrap_err("Failed to create beamtalk.toml")
+}
+
+/// The page of the Git repository that the new project is in: that of its
+/// `origin`, if a browser can open it. `None` outside of a repository, and
+/// without Git.
+fn repository_of(path: &Utf8Path) -> Option<String> {
+    let args = ["remote", "get-url", "origin"];
+    let output = git_exec::run_local_unchecked(&args, path.as_std_path()).ok()?;
+    output
+        .success
+        .then(|| web_address_of_remote(output.stdout_trimmed()))?
 }
 
 /// Render scaffolded Beamtalk source in its canonical formatted form.
@@ -538,6 +554,37 @@ mod tests {
             !content.contains("[application]"),
             "library should not contain [application] section"
         );
+    }
+
+    #[test]
+    #[serial(cwd)]
+    fn test_new_writes_the_repository_of_the_git_remote() {
+        let manifest = |remote: Option<&str>| {
+            let temp = TempDir::new().unwrap();
+            let git = |args: &[&str]| {
+                let done = git_exec::run_local_unchecked(args, temp.path()).unwrap();
+                assert!(done.success, "{args:?}: {}", done.stderr);
+            };
+            git(&["init", "--quiet"]);
+            if let Some(remote) = remote {
+                git(&["remote", "add", "origin", remote]);
+            }
+            beamtalk_workspace::test_cwd::with_cwd(temp.path(), || {
+                new_project("my_lib", true).unwrap();
+            });
+            let path = Utf8PathBuf::from_path_buf(temp.path().join("my_lib")).unwrap();
+            // What is written is a manifest that Beamtalk accepts.
+            beamtalk_package::manifest::parse_manifest(&path.join("beamtalk.toml")).unwrap()
+        };
+        assert_eq!(
+            manifest(Some("git@github.com:me/my_lib.git"))
+                .repository
+                .as_deref(),
+            Some("https://github.com/me/my_lib")
+        );
+        for remote in [None, Some("/srv/git/my_lib.git")] {
+            assert_eq!(manifest(remote).repository, None, "{remote:?}");
+        }
     }
 
     #[test]

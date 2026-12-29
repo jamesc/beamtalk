@@ -35,6 +35,14 @@ beamtalk-process.workspace = true
 # than a second copy of the number.
 beamtalk-repl-protocol.workspace = true
 dirs.workspace = true
+# why: the list names a project as its page does, by its package (BT-7370)
+beamtalk-project.workspace = true
+# why: `ide_source` finds the source tree that the CLI was built in (BT-7348)
+beamtalk-env.workspace = true
+# why: `ide_source` unpacks the published IDE archives (.tar.gz) (BT-7348)
+flate2.workspace = true
+tar.workspace = true
+tempfile.workspace = true
 miette.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -54,7 +62,6 @@ rand.workspace = true
 base64.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
 # why: BT-4382 — shared `closed_port()` test helper (no async deps). The
 # dependency itself is a normal one (see above); this adds the test feature.
 beamtalk-repl-protocol = { workspace = true, features = ["test-ports"] }

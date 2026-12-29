@@ -39,6 +39,8 @@ It is an error in the log, and the actor that got it carries on (ADR 0172 §5). 
 that no test passes over one, the relay keeps those of its test
 (`beamtalk_unknown_cast:report_to/1`), and `judge/2` fails a test that would have
 passed. A test that means it names the selector with `allowUnknownCast:`.
+An actor that `setUpOnce` started has the relay of the class, so a cast to it is
+only in the log: it can't be told which test sent it.
 
 Tests that a test runs (`TestRunner run:`) are part of that test and are not
 reported on their own.

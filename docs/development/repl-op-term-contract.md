@@ -52,7 +52,7 @@ matches on the `beamtalk_error` record tag, so no shared `.hrl` is required.
 | children | `{children, #{<<"children">> => [Row], <<"truncated">> => boolean()}}` | `children` |
 | inspect | `{inspect, map() \| binary()}` | `inspect` |
 | status | `{status, ok}` | `kill`, `interrupt`, `close`, `shutdown` |
-| value | `{value, JsonValue}` | `nav-query`, `nav-symbols`, `export-traces`, `list-tests`, `reload-findings`, `statements` |
+| value | `{value, JsonValue}` | `nav-query`, `nav-symbols`, `export-traces`, `list-tests`, `reload-findings`, `statements`, `input-finished`, `command` |
 | loaded | `{loaded, [LoadedClass], Warnings}` | `load-source` |
 | load_project | `{load_project, Classes, Errors, Summary, Warnings}` | `load-project` |
 | sessions | `{sessions, [SessionMeta]}` | `sessions` |
@@ -139,13 +139,14 @@ stream is line-rate and stays bespoke on the `TranscriptStream` actor (ADR 0093
 
 `ChangeLogChanged` (no fields) means that a write to the ChangeLog can now be read. An edit
 announces `ClassLoaded` before its ChangeLog entry is written, so read the ChangeLog on
-`ChangeLogChanged`. The WebSocket sends no frame for it.
+`ChangeLogChanged`. `ApplicationChanged` (no fields) means that the project's application has
+started, or has not: ask `info` how it is (BT-7373). The WebSocket sends no frame for either.
 
 | Stream | Announcement class(es) | Native push message |
 |--------|------------------------|---------------------|
 | `transcript` | _(bespoke, not on the bus)_ | `{transcript_output, Text :: binary()}` |
 | `actors` | `ActorSpawned`, `ActorStopped` | `{beamtalk_announcement, SubRef, Class, Handler, Event}` |
-| `classes` | `ClassLoaded`, `ClassRemoved`, `ChangeLogChanged` | `{beamtalk_announcement, SubRef, Class, Handler, Event}` |
+| `classes` | `ClassLoaded`, `ClassRemoved`, `ChangeLogChanged`, `ApplicationChanged` | `{beamtalk_announcement, SubRef, Class, Handler, Event}` |
 | `bindings` | `BindingChanged` | `{beamtalk_announcement, SubRef, 'BindingChanged', Handler, Event}` |
 | `flush` | `FlushCompleted` | `{beamtalk_announcement, SubRef, 'FlushCompleted', Handler, Event}` |
 

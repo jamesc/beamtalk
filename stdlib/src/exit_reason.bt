@@ -15,8 +15,9 @@
 /// | `#gone` | it had ended before the watch began |
 /// | `#disconnected` | its node can't be reached; it may still run |
 ///
-/// An actor that ends itself with `stopWith: #killed` or `stopWith: #noproc`
-/// looks killed or gone: Erlang can't tell them apart.
+/// An actor that ends itself with `stopWith: #killed`, `stopWith: #noproc` or
+/// `stopWith: #noconnection` looks killed, gone or disconnected: Erlang can't tell
+/// them apart.
 ///
 /// A test can call the method itself, with an ExitReason of its own.
 ///

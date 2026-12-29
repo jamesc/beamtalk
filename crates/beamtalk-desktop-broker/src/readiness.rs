@@ -258,6 +258,13 @@ pub fn require_protocol(state: ReadinessState, expected: &str) -> ReadinessState
     }
 }
 
+/// The version of Beamtalk that this program is built from, whose protocol
+/// [`require_matching_protocol`] requires.
+#[must_use]
+pub fn own_version() -> &'static str {
+    beamtalk_repl_protocol::handshake::beamtalk_version()
+}
+
 /// [`require_protocol`] against the protocol version this build speaks
 /// (`beamtalk_repl_protocol::handshake::PROTOCOL_VERSION`, the constant the
 /// REPL, MCP and LSP lock on). What the desktop shell calls after

@@ -1199,7 +1199,7 @@ is_class_of_package(Name, Package) ->
             case beamtalk_module_name:package_of(Defining) of
                 undefined ->
                     beamtalk_package:root_package_name() =:= Package orelse
-                        lists:member(Name, beamtalk_package:classes(Package));
+                        lists:member(Name, beamtalk_package:classes_if_loaded(Package));
                 Owner ->
                     Owner =:= Package
             end;

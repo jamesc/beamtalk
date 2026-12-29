@@ -171,17 +171,21 @@ defmodule BtAttachWeb.NextLiveTest do
 
   # A workspace that runs on this machine, with its directory below `home`.
   defp workspace_directory(home) do
-    before = Map.new(["BEAMTALK_HOME", "BT_WORKSPACE_NODE"], &{&1, System.get_env(&1)})
+    names = ["BEAMTALK_HOME", "BT_WORKSPACE_NODE", "BT_WORKSPACE_COOKIE_FILE"]
+    before = Map.new(names, &{&1, System.get_env(&1)})
     on_exit(fn -> System.put_env(before) end)
+
+    dir = Path.join([home, "workspaces", "abc"])
 
     System.put_env(%{
       "BEAMTALK_HOME" => home,
-      "BT_WORKSPACE_NODE" => "beamtalk_workspace_abc@localhost"
+      "BT_WORKSPACE_NODE" => "beamtalk_workspace_abc@localhost",
+      "BT_WORKSPACE_COOKIE_FILE" => Path.join(dir, "cookie")
     })
 
-    dir = Path.join([home, "workspaces", "abc"])
     File.mkdir_p!(dir)
     File.write!(Path.join(dir, "metadata.json"), "{}")
+    File.write!(Path.join(dir, "cookie"), "cookie of abc")
     dir
   end
 
@@ -328,7 +332,9 @@ defmodule BtAttachWeb.NextLiveTest do
       ])
 
       view = open(conn, "/next")
-      assert has_element?(view, ".project", "bank")
+      assert has_element?(view, "strong.project", "bank")
+      # The app's list, which the app shows for this address and nothing else.
+      assert has_element?(view, ~s|a.in-app[href="beamtalk-app:projects"]|, "bank")
       assert has_element?(view, ".empty", "No file of bank is loaded yet")
 
       # The stub evaluates nothing, so the loaded classes come from here.
@@ -421,14 +427,14 @@ defmodule BtAttachWeb.NextLiveTest do
     test "a workspace without a project opens on the first class there is", %{conn: conn} do
       Stub.set_project(nil)
       view = open(conn, "/next")
-      assert has_element?(view, ".project", "Beamtalk")
+      assert has_element?(view, "strong.project", "Beamtalk")
       assert has_element?(view, "h1", "Counter")
     end
 
     test "a workspace that is not there is said so, and Connect again gets in", %{conn: conn} do
       Application.put_env(:bt_attach, :workspace_client, Unreachable)
       view = open(conn, "/next")
-      assert has_element?(view, ".banner", "Not connected")
+      assert has_element?(view, ".banner", "doesn't answer")
 
       Application.put_env(:bt_attach, :workspace_client, Stub)
       view |> element(".banner button") |> render_click()
@@ -453,7 +459,7 @@ defmodule BtAttachWeb.NextLiveTest do
       lose_session(view)
       render_patch(view, "/next/code/Integer")
       refute has_element?(view, "h1", "Counter")
-      assert has_element?(view, ".banner", "went away")
+      assert has_element?(view, ".banner", "Not connected, so what you see")
     end
 
     test "going back to /next opens what it opened on, not the class left", %{conn: conn} do
@@ -479,18 +485,73 @@ defmodule BtAttachWeb.NextLiveTest do
       alice = BtAttachWeb.Live.WorkspaceSession.scope_token("work", %{"sub" => "alice"})
       assert has_element?(view, ~s(#work-cm[data-owner="#{alice}"]))
       lose_session(view)
-      assert has_element?(view, ".banner", "went away")
+      assert has_element?(view, ".banner", "Not connected, so what you see")
       refute has_element?(view, "#print-form")
+    end
+
+    # Answers `connect/0` as the application's environment says.
+    defmodule Restarting do
+      use BtAttachWeb.StubClientOverrides
+
+      def connect do
+        send(Application.fetch_env!(:bt_attach, :restarting_test), :asked)
+        Application.fetch_env!(:bt_attach, :restarting)
+      end
+    end
+
+    test "connects again by itself once the project is back", %{conn: conn} do
+      gone = {:error, {:connect_failed, :ws@host, false}}
+
+      put = &Application.put_env(:bt_attach, &1, &2)
+      long = Application.fetch_env!(:bt_attach, :look_again_ms)
+
+      on_exit(fn ->
+        put.(:look_again_ms, long)
+        for key <- [:restarting, :restarting_test], do: Application.delete_env(:bt_attach, key)
+      end)
+
+      put.(:restarting_test, self())
+      put.(:restarting, :ok)
+      put.(:look_again_ms, 20)
+      put.(:workspace_client, Restarting)
+
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      typed = "increment => self.value := 7"
+      render_change(view, "draft", %{"source" => typed})
+      assert_receive :asked
+
+      put.(:restarting, gone)
+      lose_session(view)
+      for _ <- 1..3, do: assert_receive(:asked, 2_000)
+      assert has_element?(view, ".banner", "If it has stopped")
+
+      put.(:restarting, :ok)
+      assert eventually(fn -> has_element?(view, ".banner.calm", "names you gave") end)
+      refute has_element?(view, ".banner", "doesn't answer")
+      # What was typed is still there, in the open editor.
+      assert :sys.get_state(view.pid).socket.assigns.editing.text == typed
+
+      # A click that was on its way when the page connected by itself.
+      render_click(view, "reconnect")
+      assert has_element?(view, ".banner.calm", "names you gave")
+
+      view |> element(".banner.calm button") |> render_click()
+      refute has_element?(view, ".banner")
+    end
+
+    defp eventually(check, tries \\ 200) do
+      check.() or (tries > 0 and Process.sleep(10) == :ok and eventually(check, tries - 1))
     end
 
     test "news of a dead session's objects does not take the page down", %{conn: conn} do
       view = open(conn, "/next/objects")
       lose_session(view)
-      assert has_element?(view, ".banner", "went away")
+      assert has_element?(view, ".banner", "Not connected, so what you see")
 
       send(view.pid, :next_object)
       send(view.pid, {:beamtalk_announcement, nil, :BindingChanged, nil, %{}})
-      assert has_element?(view, ".banner", "went away")
+      assert has_element?(view, ".banner", "Not connected, so what you see")
     end
   end
 
@@ -520,6 +581,57 @@ defmodule BtAttachWeb.NextLiveTest do
       note = "The field probe has a default that is not shown"
       assert conn |> open("/next/code/Sampled") |> has_element?("details.def p", note)
       refute conn |> open("/next/code/Counter") |> has_element?("details.def p")
+    end
+
+    test "a project with folders opens on the one of its class, and a dependency on its package",
+         %{conn: conn} do
+      {:value, rows} = Stub.browse_classes()
+
+      Stub.set_browse_classes(
+        for row <- rows do
+          if row["name"] == "Ledger",
+            do: %{row | "source_file" => "src/books/ledger.bt"},
+            else: row
+        end
+      )
+
+      fold = &~s(.fold[phx-value-key="#{&1}"][aria-expanded="#{&2}"])
+      view = open(conn, "/next")
+      assert has_element?(view, ".order .on", "Folders")
+      assert has_element?(view, ".list .item", "Counter")
+      assert has_element?(view, fold.("project/books", false), "1")
+
+      # Opened for the class on the page, once: what the reader closes stays closed.
+      view = open(conn, "/next/code/Ledger")
+      assert has_element?(view, ".below .item.on", "Ledger")
+      view |> element(fold.("project/books", true)) |> render_click()
+      send(view.pid, :next_code)
+      assert has_element?(view, fold.("project/books", false))
+
+      # Its file moves: the row goes with it, and stays in sight.
+      Stub.set_browse_classes(
+        for row <- rows do
+          if row["name"] == "Ledger",
+            do: %{row | "source_file" => "src/old/ledger.bt"},
+            else: row
+        end
+      )
+
+      send(view.pid, :next_code)
+      assert has_element?(view, fold.("project/old", true))
+      assert has_element?(view, ".below .item.on", "Ledger")
+
+      # The choice outlives the next class.
+      view |> element(".order button", "A–Z") |> render_click()
+      view |> element(~s(.list .item[style][href="/next/code/Counter"])) |> render_click()
+      assert has_element?(view, ".order .on", "A–Z")
+      refute has_element?(view, ".fold", "old")
+
+      view = open(conn, "/next/code/HttpClient")
+      assert has_element?(view, fold.("package:HTTP", true))
+      assert has_element?(view, ".below .item.on", "HttpClient")
+      view |> form("#class-filter", q: "httpc") |> render_change()
+      assert has_element?(view, ".list .item .note", "HTTP")
     end
 
     test "the class filter looks in every group", %{conn: conn} do
@@ -958,7 +1070,37 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, @increment)
       view |> element("#open-method button", "Edit") |> render_click()
       view |> form("#open-method form.edit") |> render_change(%{source: "increment => 42"})
-      assert File.ls!(dir) == ["metadata.json"]
+      assert Enum.sort(File.ls!(dir)) == ["cookie", "metadata.json"]
+    end
+
+    @tag :tmp_dir
+    test "a workspace elsewhere with the id of one here neither reads nor writes its drafts", %{
+      conn: conn,
+      tmp_dir: home
+    } do
+      dir = workspace_directory(home)
+      Application.delete_env(:bt_attach, :oidc)
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "increment => 42"})
+      kept = File.read!(Path.join(dir, "ide-drafts.json"))
+
+      # Through a tunnel it is at `localhost` as well; only its cookie is another.
+      cookie = Path.join(home, "cookie-of-the-other")
+      File.write!(cookie, "another cookie")
+      here = Map.new(["BT_WORKSPACE_NODE", "BT_WORKSPACE_COOKIE_FILE"], &{&1, System.get_env(&1)})
+
+      for elsewhere <- [
+            %{"BT_WORKSPACE_NODE" => "beamtalk_workspace_abc@elsewhere"},
+            %{"BT_WORKSPACE_COOKIE_FILE" => cookie}
+          ] do
+        System.put_env(Map.merge(here, elsewhere))
+        refute has_element?(open(conn, "/next/changes"), ".draft")
+        view = open(conn, @increment)
+        view |> element("#open-method button", "Edit") |> render_click()
+        view |> form("#open-method form.edit") |> render_change(%{source: "increment => 7"})
+        assert File.read!(Path.join(dir, "ide-drafts.json")) == kept
+      end
     end
 
     test "discarding the text of the open editor closes it", %{conn: conn} do
@@ -1183,6 +1325,13 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, ".list a", "Gone")
     end
 
+    test "the class on the page alone is no list of recent ones", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      refute has_element?(view, ".list .head", "Recent")
+      view |> element(".list .item", "Ledger") |> render_click()
+      assert has_element?(view, ".list .head", "Recent")
+    end
+
     test "a class gets another name", %{conn: conn} do
       view = open(conn, "/next/code/Counter")
       view |> element(".title button", "Rename") |> render_click()
@@ -1262,6 +1411,77 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "h1", "Integer")
       refute has_element?(view, "button", "Rename")
       refute has_element?(view, "button", "Remove")
+    end
+  end
+
+  describe "a closed page" do
+    test "leaves the list, marks nothing there, and comes back with what is opened", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      assert has_element?(view, ".list .item.on", "Counter")
+      view |> element("[aria-label='Close the page']") |> render_click()
+      assert_patch(view, "/next/code/Counter?page=closed")
+      assert has_element?(view, ".body.shut .list")
+      refute has_element?(view, ".list .item.on")
+
+      # Back is the same address without it.
+      render_patch(view, "/next/code/Counter")
+      refute has_element?(view, ".body.shut")
+      assert has_element?(view, ".list .item.on", "Counter")
+
+      render_hook(view, "page_close", %{})
+
+      view
+      |> element(".list .order ~ .group a[href='/next/code/Counter']")
+      |> render_click()
+
+      refute has_element?(view, ".body.shut")
+    end
+
+    test "stays closed when it is loaded again, and opens for a new class", %{conn: conn} do
+      view = open(conn, "/next/objects?page=closed")
+      assert has_element?(view, ".body.shut")
+      refute has_element?(view, ".list .item.on")
+
+      view = open(conn, "/next/code/Counter?page=closed")
+      render_click(view, "structure", %{"what" => "new-class"})
+      assert_patch(view, "/next/code/Counter")
+      assert has_element?(view, "#page h2", "New class")
+      # Closed and opened again, what is half done is still there.
+      render_hook(view, "page_close", %{})
+      render_patch(view, "/next/code/Counter")
+      assert has_element?(view, "#page h2", "New class")
+    end
+
+    test "comes back without what lay over it, when the same place is opened", %{conn: conn} do
+      view = open(conn, "/next/code/Counter?page=closed")
+      render_click(view, "find", %{})
+      render_click(view, "toggle_list", %{})
+      assert has_element?(view, "#find-form")
+      render_patch(view, "/next/code/Counter")
+      refute has_element?(view, ".body.shut")
+      refute has_element?(view, "#find-form")
+      refute has_element?(view, ".list-open")
+    end
+
+    test "keeps a form that is open, also when it is closed with the panel folded", context do
+      view = open(context.conn, "/next/code/Counter")
+      render_click(view, "structure", %{"what" => "new-class"})
+      render_click(view, "page_close", %{})
+      view |> element(".work .fold") |> render_click()
+      assert has_element?(view, "#page h2", "New class")
+      render_click(view, "page_close", %{})
+      assert has_element?(view, ".body.shut")
+      assert has_element?(view, "#page h2", "New class")
+    end
+
+    test "is shown while the panel is folded, or something would be missing", %{conn: conn} do
+      view = open(conn, "/next/code/Counter?page=closed")
+      view |> element(".work .fold") |> render_click()
+      refute has_element?(view, ".body.shut")
+      assert has_element?(view, ".list .item.on", "Counter")
+      # Closing it opens the panel.
+      view |> element("[aria-label='Close the page']") |> render_click()
+      assert has_element?(view, ".body.shut .work:not(.folded)")
     end
   end
 
@@ -1397,6 +1617,16 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/objects/c")
       render_click(view, "stop_object")
       refute {:kill_actor, term} in Stub.calls()
+    end
+
+    test "the page of an actor stays closed on the way to its name", %{conn: conn} do
+      {term, row} = actor("Counter")
+      Stub.put_bindings([{"c", term}])
+      Stub.put_actors([row])
+
+      view = open(conn, "/next/objects/0.901.0?page=closed")
+      assert has_element?(view, "#page h1", "c")
+      assert has_element?(view, ".body.shut")
     end
 
     test "an actor without a name gets one before it is written to", %{conn: conn} do
@@ -1647,6 +1877,304 @@ defmodule BtAttachWeb.NextLiveTest do
       refute Enum.any?(Stub.calls(), &match?({:name_term, _, _}, &1))
     end
 
+    @help """
+    == Counter >> increment ==
+    [sealed]
+      increment -> Integer
+
+    Add *one*.
+
+    @see Counter
+
+    ## Examples
+    ```beamtalk
+    Counter spawn increment
+    ```\
+    """
+
+    test "help is shown as documentation, however it is asked for", %{conn: conn} do
+      asked = "Beamtalk help: Counter selector: #increment"
+      Stub.put_eval_result({:ok, {:beamtalk_string, @help}, "", []})
+      view = open(conn, "/next")
+      run_command(view, ":help Counter increment")
+      run_code(view, asked)
+
+      # The command is listed as it was typed.
+      assert has_element?(view, ".entry:nth-child(1) .ran", ":help Counter increment")
+
+      for n <- 1..2 do
+        entry = ".entry:nth-child(#{n}) .doc"
+        assert has_element?(view, "#{entry} h4", "Counter >> increment")
+        assert has_element?(view, "#{entry} pre", "increment -> Integer")
+        assert has_element?(view, "#{entry} em", "one")
+        assert has_element?(view, "#{entry} h4", "Examples")
+        assert has_element?(view, "#{entry} .try")
+        assert has_element?(view, ~s|#{entry} a[href="/next/code/Counter"]|)
+      end
+
+      refute has_element?(view, ".entry .value")
+      assert Enum.filter(Stub.calls(), &match?({:eval, _}, &1)) == [eval: asked, eval: asked]
+    end
+
+    # Each request of a command is a task of its own.
+    defp run_command(view, code) do
+      run_code(view, code)
+      for _ <- 1..3, do: render_async(view)
+      refute has_element?(view, "#work-stop")
+    end
+
+    defp last(selector \\ ""), do: ".entry:last-child #{selector}"
+
+    test "`:help` alone lists the commands of the box", %{conn: conn} do
+      view = open(conn, "/next")
+      run_command(view, ":help")
+
+      for name <- ~w(:help :test :sync :bindings :clear),
+          do: assert(has_element?(view, last("dt"), name))
+
+      refute has_element?(view, last("dt"), ":unload")
+    end
+
+    test "`:help Erlang` shows the documentation of a function", %{conn: conn} do
+      view = open(conn, "/next")
+      run_command(view, ":help Erlang lists reverse")
+      assert has_element?(view, last(".doc h4"), "lists")
+      assert {:erlang_help, "lists", "reverse"} in Stub.calls()
+    end
+
+    test "`:test` loads the tests, runs them, and names those that failed", %{conn: conn} do
+      Stub.set_run_tests(
+        {:ok,
+         %{
+           "total" => 2,
+           "passed" => 1,
+           "failed" => 1,
+           "skipped" => 0,
+           "tests" => [
+             %{"name" => "testInc", "class" => "CounterTest", "status" => "pass", "detail" => ""},
+             %{
+               "name" => "testDec",
+               "class" => "CounterTest",
+               "status" => "fail",
+               "detail" => "Expected 1, got 2"
+             }
+           ]
+         }}
+      )
+
+      view = open(conn, "/next")
+      run_command(view, ":test")
+      assert has_element?(view, last(".bad"), "2 tests, 1 passed, 1 failed")
+
+      assert has_element?(
+               view,
+               last(~s|.failed a[href="/next/code/CounterTest/instance/testDec"]|),
+               "CounterTest » testDec"
+             )
+
+      assert has_element?(view, last(".failed p"), "Expected 1, got 2")
+      assert {:load_tests} in Stub.calls()
+      assert {:run_tests, nil} in Stub.calls()
+
+      none = %{"total" => 0, "passed" => 0, "failed" => 0, "skipped" => 0, "tests" => []}
+      Stub.set_run_tests({:ok, none})
+      run_command(view, ":t  CounterTest ")
+      assert has_element?(view, last(".note"), "There are no tests.")
+      refute has_element?(view, last(".bad"))
+      assert {:run_tests, "CounterTest"} in Stub.calls()
+    end
+
+    test "the tests run although a file did not load, and it is said", %{conn: conn} do
+      errors = [%{"path" => "test/a_test.bt", "line" => 3, "message" => "Unexpected token"}]
+      Stub.set_load_tests({:ok, %{"classes" => [], "errors" => errors}})
+      view = open(conn, "/next")
+      run_command(view, ":test")
+      assert has_element?(view, last(".bad"), "test/a_test.bt:3: Unexpected token")
+      assert has_element?(view, last(".failed"))
+    end
+
+    test "no tests run when the load has not answered, as it may still go on", %{conn: conn} do
+      Stub.set_load_tests({:error, {:unreachable, :timeout}})
+      view = open(conn, "/next")
+      run_command(view, ":test")
+      assert has_element?(view, last(".bad"))
+      refute Enum.any?(Stub.calls(), &match?({:run_tests, _}, &1))
+    end
+
+    test "Stop ends a command that loads, and its tests do not run", %{conn: conn} do
+      Stub.hold_load_tests(self())
+      view = open(conn, "/next")
+      view |> form("#print-form", code: ":test") |> render_submit()
+      assert_receive {:loading, loader}, 1_000
+      assert has_element?(view, "#entry-now", ":test")
+      # The box can still be written in.
+      assert has_element?(view, "#work-cm")
+      view |> element("#work-stop") |> render_click()
+      send(loader, :go_on)
+      for _ <- 1..2, do: render_async(view)
+      assert has_element?(view, last(".bad"), "Stopped.")
+      refute Enum.any?(Stub.calls(), &match?({:run_tests, _}, &1))
+      assert {:cancel_tests, Stub.last_test_run_id()} in Stub.calls()
+    end
+
+    test "a Stop that did not reach the command says so and can be pressed again", %{conn: conn} do
+      Stub.set_cancel_tests({:error, {:unreachable, :timeout}})
+      Stub.hold_load_tests(self())
+      view = open(conn, "/next")
+      view |> form("#print-form", code: ":test") |> render_submit()
+      assert_receive {:loading, loader}, 1_000
+      view |> element("#work-stop") |> render_click()
+      assert has_element?(view, ".entry .bad")
+      assert has_element?(view, "#work-stop")
+      send(loader, :go_on)
+      for _ <- 1..2, do: render_async(view)
+    end
+
+    test "`:sync` says what it loaded in words", %{conn: conn} do
+      synced = fn classes, errors ->
+        {:ok,
+         %{
+           "summary" => "Reloaded #{length(classes)} of 5 files",
+           "classes" => classes,
+           "errors" => errors,
+           "warnings" => ["Counter was in another package"]
+         }}
+      end
+
+      Stub.set_load_project(synced.(["Greeter", "Counter"], []))
+      view = open(conn, "/next")
+      run_command(view, ":sync")
+      assert has_element?(view, last(".note"), "Reloaded 2 of 5 files")
+      assert has_element?(view, last(~s|.names a[href="/next/code/Counter"]|))
+      assert has_element?(view, last(), "Counter was in another package")
+
+      # What did not load, a dependency too.
+      error = %{"path" => "some_dep", "message" => "No such class"}
+      Stub.set_load_project(synced.([], [error]))
+      run_command(view, ":sync")
+      assert has_element?(view, last(".bad"), "some_dep: No such class")
+
+      stopped = {:beamtalk_error, :interrupted, :TestRunner, nil, "Test run stopped", nil, %{}}
+      Stub.set_load_project({:error, stopped})
+      run_command(view, ":sync")
+      assert has_element?(view, last(".bad"), "Stopped.")
+
+      run_command(view, ":sync now")
+      assert has_element?(view, last(".bad"), "takes no arguments")
+      assert evals() == []
+    end
+
+    test "`:bindings` lists the names with their values, each a link", %{conn: conn} do
+      view = open(conn, "/next")
+      run_command(view, ":b")
+      assert has_element?(view, last(".note"), "No names yet.")
+
+      Stub.put_bindings([{"n", 42}, {"s", {:beamtalk_string, "a"}}])
+      run_command(view, ":bindings")
+      assert has_element?(view, last(~s|dt a[href="/next/objects/n"]|), "n")
+      assert has_element?(view, last("dd"), "42")
+      assert evals() == []
+    end
+
+    test "`:clear` forgets the names, as in the terminal, and keeps the list", %{conn: conn} do
+      view = open(conn, "/next")
+      Stub.put_bindings([{"n", 1}, {"m", 2}])
+      run_code(view, "n := 1")
+      run_command(view, ":clear")
+      assert evals() == ["n := 1", "Session current clear"]
+      assert has_element?(view, last(".note"), "Forgot 2 names. The Clear button above")
+      assert has_element?(view, ".entry:first-child", "n := 1")
+
+      Stub.put_bindings([{"n", 1}])
+      run_command(view, ":clear")
+      assert has_element?(view, last(".note"), "Forgot 1 name.")
+
+      Stub.put_bindings([])
+      run_command(view, ":clear")
+      assert has_element?(view, last(".note"), "There were no names to forget.")
+
+      Stub.put_eval_result({:error, "It broke", "", []})
+      run_command(view, ":clear")
+      assert has_element?(view, last(".bad"), "It broke")
+      refute has_element?(view, last(".note"))
+    end
+
+    test "a command that is not of the box says where it is, or what is near", %{conn: conn} do
+      view = open(conn, "/next")
+      run_command(view, ":tset")
+      assert has_element?(view, last(".bad"), "There is no command :tset. Did you mean :test?")
+      run_command(view, ":xyzzy")
+      assert has_element?(view, last(".bad"), "There is no command :xyzzy. :help lists them.")
+      run_command(view, ":flush")
+      assert has_element?(view, last(~s|.note a[href="/next/changes"]|), "Changes")
+      run_command(view, ":remove-class Counter")
+      assert has_element?(view, last(".note"), "the page of the class")
+      run_command(view, ":show-codegen 1")
+      assert has_element?(view, last(".note"), "a command of the terminal only")
+      run_command(view, ":quit")
+      assert has_element?(view, last(".note"), "nothing to leave")
+
+      Stub.put_command_error({:beamtalk_error, :unknown_op, :REPL, nil, "Unknown", nil, %{}})
+      run_command(view, ":sync")
+      assert has_element?(view, last(".bad"), "older Beamtalk")
+      assert evals() == []
+    end
+
+    test "a colon offers the commands, and what they are about is completed as code", %{
+      conn: conn
+    } do
+      view = open(conn, "/next")
+      render_hook(view, "complete", %{"code" => ":"})
+      assert_reply(view, %{"completions" => [%{"label" => ":help", "detail" => _} | _] = all})
+      assert length(all) == 5
+      render_hook(view, "complete", %{"code" => ":te"})
+      assert_reply(view, %{"completions" => [%{"label" => ":test"}]})
+
+      render_hook(view, "complete", %{"code" => ":help Counter si"})
+      assert_reply(view, %{"completions" => _})
+      assert {:complete, "Counter si"} in Stub.calls()
+
+      render_hook(view, "diagnostics", %{"code" => ":help Counter"})
+      assert_reply(view, %{"diagnostics" => []})
+      refute Enum.any?(Stub.calls(), &match?({:diagnostics, _}, &1))
+    end
+
+    test "a String with several lines is shown with them, folded when it is long", %{conn: conn} do
+      long = Enum.map_join(1..40, "\n", &"line #{&1}")
+      written = &{:ok, {:beamtalk_string, &1}, "", []}
+
+      Stub.put_eval_results(%{
+        "short" => written.("a\nb \\n c"),
+        "long" => written.(long),
+        "one" => written.("no lines")
+      })
+
+      view = open(conn, "/next")
+      for code <- ~w(short long one), do: run_code(view, code)
+
+      lines = fn n ->
+        view
+        |> element(".entry:nth-child(#{n}) .string-lines")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.text()
+      end
+
+      # As the value is written without a workspace. A backslash of the text is still one.
+      assert lines.(1) == ~s({:beamtalk_string, "a\nb \\\\n c"})
+      refute has_element?(view, ".entry:nth-child(1) .more")
+      assert has_element?(view, ".entry:nth-child(3) .value", ~s("no lines"))
+      refute has_element?(view, ".entry:nth-child(3) .string-lines")
+
+      # All of it is in the page, for a copy.
+      assert lines.(2) == ~s({:beamtalk_string, "#{long}"})
+      assert has_element?(view, ".entry:nth-child(2) .short")
+      more = element(view, ".entry:nth-child(2) .more", "Show all 40 lines")
+      render_click(more)
+      refute has_element?(view, ".entry:nth-child(2) .short")
+      assert has_element?(view, ~s|.more[aria-expanded="true"]|, "Show less")
+    end
+
     test "a result that has a name leads to its page", %{conn: conn} do
       Stub.put_bindings([{"n", 5}])
       view = open(conn, "/next")
@@ -1655,6 +2183,14 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ~s|.entry:nth-child(2) .value a[href="/next/objects/n"]|)
       refute has_element?(view, ".entry:nth-child(3) .value a")
       refute has_element?(view, ".entry:nth-child(4) .value a")
+
+      # Also when it is shown with its lines, or as help.
+      Stub.put_bindings([{"s", {:beamtalk_string, "a\nb"}}])
+      Stub.put_eval_result({:ok, {:beamtalk_string, "a\nb"}, "", []})
+      run_code(view, "s := text\ns := Beamtalk help: Counter\ntext copy")
+      assert has_element?(view, ~s|.entry:nth-child(5) .string-lines a[href="/next/objects/s"]|)
+      assert has_element?(view, ~s|.entry:nth-child(6) a.more[href="/next/objects/s"]|)
+      refute has_element?(view, ".entry:nth-child(7) .string-lines a")
 
       # Statements that ran as one: the value is the last one's.
       assert Work.object(1.5, "n := 1.5") == "/next/objects/n"
@@ -1673,6 +2209,34 @@ defmodule BtAttachWeb.NextLiveTest do
       render_async(view)
       assert has_element?(view, ".entry:last-child .bad")
       assert has_element?(view, ".entry:first-child .value", "stub-result")
+    end
+
+    test "Enter on an unfinished text makes a new line, and nothing else does", %{conn: conn} do
+      view = open(conn, "/next")
+      print = &(view |> form("#print-form", code: &1) |> render_submit(%{"enter" => &2}))
+
+      print.("Package classes:", "true")
+      assert_push_event(view, "work_newline", %{})
+      refute has_element?(view, ".entry")
+
+      # Ctrl-Enter and the button run what is written.
+      print.("Package classes:", "")
+      assert_push_event(view, "work_set", %{text: ""})
+      render_async(view)
+      assert has_element?(view, ".entry", "Package classes:")
+
+      # So does Enter where the workspace cannot tell.
+      Stub.put_input_finished({:error, :unknown_op})
+      print.("later at:", "true")
+      assert_push_event(view, "work_set", %{text: ""})
+      render_async(view)
+      assert has_element?(view, ".entry", "later at:")
+
+      # A command is no code, so nobody is asked.
+      Stub.put_input_finished({:ok, false})
+      print.(":help", "true")
+      assert_push_event(view, "work_set", %{text: ""})
+      refute_push_event(view, "work_newline", %{}, 50)
     end
 
     test "statements typed together run in order, each with its own result", %{conn: conn} do
@@ -2345,7 +2909,9 @@ defmodule BtAttachWeb.NextLiveTest do
     end
 
     test "the page says whether an accepted edit is saved at once", %{observer: conn} do
-      assert conn |> open("/next/changes") |> has_element?("p", "Autoflush is off")
+      refute conn |> open("/next/changes") |> has_element?("p", "waits here")
+      Stub.seed_change_row(row([]))
+      assert conn |> open("/next/changes") |> has_element?("p", "waits here until you save it")
       Stub.set_autoflush(true)
       assert conn |> open("/next/changes") |> has_element?("p", "Autoflush is on: an accepted")
 
@@ -2454,7 +3020,10 @@ defmodule BtAttachWeb.NextLiveTest do
            ahead: 0,
            behind: 0,
            truncated: false,
-           files: [%{path: "src/counter.bt", index: index, worktree: :modified}]
+           files: [
+             %{path: "src/counter.bt", index: index, worktree: :modified},
+             %{path: "src/other.bt", index: :unmodified, worktree: :modified}
+           ]
          }}
       end
 
@@ -2463,7 +3032,7 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> form("#commit-form", message: "Count by two") |> render_submit()
       assert has_element?(view, ".trouble", "Tick the files")
 
-      view |> element(".file input") |> render_click()
+      view |> element(~s(.file input[phx-value-path="src/counter.bt"])) |> render_click()
       assert {:git_stage, "src/counter.bt"} in Stub.calls()
 
       Stub.set_git_status(status.(:modified))
@@ -2475,6 +3044,140 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> form("#commit-form", message: "Count by two") |> render_submit()
       assert {:git_commit, "Count by two"} in Stub.calls()
       assert has_element?(view, ".good", "Committed 1 file")
+    end
+
+    # Git sees a file only once it has been saved.
+    defmodule SavedToGit do
+      use BtAttachWeb.StubClientOverrides
+
+      def flush(opts) do
+        file = &%{path: &1, index: :unmodified, worktree: :modified}
+        files = Enum.map(["src/counter.bt", "src/mixed.bt", "notes.md"], file)
+        Stub.set_git_status({:ok, %{branch: "main", truncated: false, files: files}})
+        Stub.flush(opts)
+      end
+    end
+
+    # `shapes` is a new folder, which Git lists as one path.
+    defmodule RenamedToGit do
+      use BtAttachWeb.StubClientOverrides
+
+      def flush(opts) do
+        files = [
+          %{path: "src/counter.bt", index: :unmodified, worktree: :deleted},
+          %{path: "src/other.bt", index: :unmodified, worktree: :deleted},
+          %{path: "src/shapes/", index: :untracked, worktree: :untracked}
+        ]
+
+        Stub.set_git_status({:ok, %{branch: "main", truncated: false, files: files}})
+        Stub.flush(opts)
+      end
+    end
+
+    test "what was saved is ticked, unless something else was in the file", %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, SavedToGit)
+      git_file("src/mixed.bt", :unmodified, :modified)
+      files = ["/home/ada/bank/src/counter.bt", "/home/ada/bank/src/mixed.bt"]
+      Stub.put_flush_summary(%{flushed: 2, files: files, conflicts: [], skipped: []})
+      Stub.seed_change_row(row([]))
+
+      view = open(conn, "/next/changes")
+      view |> element("button", "Save to disk") |> render_click()
+      assert has_element?(view, ".good", "Saved. 2 files written.")
+      assert ticked() == ["src/counter.bt"]
+    end
+
+    # Two classes in history, or one that nothing defines: a rename goes in whole.
+    test "a renamed class is ticked with the file it left", %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, RenamedToGit)
+      moved = ["/home/ada/bank/src/counter.bt"]
+      Stub.put_flush_summary(%{flushed: 1, files: ["/home/ada/bank/src/shapes/tally.bt"]})
+      Stub.seed_change_row(row(selector: "(class)", kind: "rename-class", files: moved))
+
+      view = open(conn, "/next/changes")
+      view |> element("button", "Rename it on disk") |> render_click()
+      assert ticked() == ["src/counter.bt", "src/shapes/"]
+    end
+
+    test "nothing is ticked when Git's list of before is not whole", %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, SavedToGit)
+      Stub.set_git_status({:ok, %{branch: "main", truncated: true, files: []}})
+      Stub.put_flush_summary(%{flushed: 1, files: ["/home/ada/bank/src/counter.bt"]})
+      Stub.seed_change_row(row([]))
+
+      view = open(conn, "/next/changes")
+      view |> element("button", "Save to disk") |> render_click()
+      assert has_element?(view, ".good", "Saved.")
+      assert ticked() == []
+    end
+
+    # Git's entry for the file it left keeps what was in the next commit before.
+    defmodule RenamedAgain do
+      use BtAttachWeb.StubClientOverrides
+
+      def flush(opts) do
+        {:ok, %{files: before}} = Stub.git_status()
+        index = Enum.find_value(before, :unmodified, & &1.index)
+
+        files = [
+          %{path: "src/counter.bt", index: index, worktree: :deleted},
+          %{path: "src/tally.bt", index: :untracked, worktree: :untracked}
+        ]
+
+        Stub.set_git_status({:ok, %{branch: "main", truncated: false, files: files}})
+        Stub.flush(opts)
+      end
+
+      def git_stage("src/counter.bt" = path) do
+        if Application.get_env(:bt_attach, :git_locked),
+          do: {:error, "index.lock is there"},
+          else: Stub.git_stage(path)
+      end
+
+      def git_stage(path), do: Stub.git_stage(path)
+    end
+
+    defp rename_counter(conn) do
+      Application.put_env(:bt_attach, :workspace_client, RenamedAgain)
+      Stub.put_flush_summary(%{flushed: 1, files: ["/home/ada/bank/src/tally.bt"]})
+      files = ["/home/ada/bank/src/counter.bt"]
+      Stub.seed_change_row(row(selector: "(class)", kind: "rename-class", files: files))
+      view = open(conn, "/next/changes")
+      view |> element("button", "Rename it on disk") |> render_click()
+      view
+    end
+
+    test "a renamed class that was ticked before is ticked again", %{conn: conn} do
+      git_file("src/counter.bt", :modified, :unmodified)
+      rename_counter(conn)
+      assert ticked() == ["src/counter.bt", "src/tally.bt"]
+    end
+
+    test "a renamed class with other changes in its file is not ticked at all", %{conn: conn} do
+      git_file("src/counter.bt", :unmodified, :modified)
+      rename_counter(conn)
+      assert ticked() == []
+    end
+
+    test "a file that could not be ticked is said so, and the rest is left", %{conn: conn} do
+      Application.put_env(:bt_attach, :git_locked, true)
+      on_exit(fn -> Application.delete_env(:bt_attach, :git_locked) end)
+      view = rename_counter(conn)
+      assert has_element?(view, ".page", "index.lock is there")
+      assert ticked() == []
+    end
+
+    defp ticked, do: Enum.sort(for {:git_stage, path} <- Stub.calls(), do: path)
+
+    test "a file that is alone needs no tick", %{conn: conn} do
+      git_file("src/counter.bt", :unmodified, :modified)
+      view = open(conn, "/next/changes")
+
+      view |> form("#commit-form", message: " ") |> render_submit()
+      refute {:git_stage, "src/counter.bt"} in Stub.calls()
+
+      view |> form("#commit-form", message: "Count by two") |> render_submit()
+      assert {:git_stage, "src/counter.bt"} in Stub.calls()
     end
 
     defp git_file(path, index, worktree) do
@@ -3041,7 +3744,7 @@ defmodule BtAttachWeb.NextLiveTest do
 
       lose_session(view)
       view |> element(".banner button") |> render_click()
-      refute has_element?(view, ".banner")
+      assert has_element?(view, ".banner.calm", "new session")
       assert has_element?(view, @all <> "[aria-label^='Run all tests']:not([disabled])")
     end
 
@@ -3074,21 +3777,136 @@ defmodule BtAttachWeb.NextLiveTest do
     end
   end
 
+  describe "a package" do
+    defp fact(view, label) do
+      view
+      |> render()
+      |> Floki.parse_document!()
+      |> Floki.find(".facts .sec")
+      |> Enum.find_value(fn sec ->
+        if sec |> Floki.find("h2") |> Floki.text() == label,
+          do: sec |> Floki.find("p") |> Floki.text(sep: " ") |> String.split()
+      end)
+    end
+
+    test "its name in the list leads to its page and opens it, the arrow only folds",
+         %{conn: conn} do
+      view = open(conn, "/next")
+      fold = &~s(.fold[phx-value-key="package:HTTP"][aria-expanded="#{&1}"])
+      view |> element(".list .to", "HTTP") |> render_click()
+      assert_patch(view, "/next/package/HTTP")
+      assert has_element?(view, ".list .to.on", "HTTP")
+      # For a screen reader the row says that it is a package, and is not a folder's.
+      assert has_element?(view, ".list .to .sr", "Package")
+      assert has_element?(view, ~s(.fold[aria-label="Contents of the package HTTP"]))
+      assert has_element?(view, ".list .item", "HttpClient")
+
+      # What the reader folds stays so when the page is read again.
+      view |> element(fold.(true)) |> render_click()
+      send(view.pid, :next_code)
+      assert has_element?(view, fold.(false))
+      assert has_element?(view, "h1", "HTTP")
+
+      # A click on the name opens it again, on its page and after another one.
+      view |> element(".list .to", "HTTP") |> render_click()
+      assert has_element?(view, fold.(true))
+      view |> element(fold.(true)) |> render_click()
+      render_patch(view, "/next/tests")
+      assert has_element?(view, fold.(false))
+      view |> element(".list .to", "HTTP") |> render_click()
+      assert has_element?(view, fold.(true))
+
+      view |> element(".list .to", "Standard library") |> render_click()
+      assert_patch(view, "/next/package/stdlib")
+      # The same number as in the list, not the one of its application file.
+      [classes] = fact(view, "Classes")
+      assert has_element?(view, ".list .to.on .tally", classes)
+      refute classes == "133"
+      assert has_element?(view, ~s(.fold[phx-value-key="stdlib"][aria-expanded="true"]))
+    end
+
+    test "says what it is, what it needs and who needs it", %{observer: conn} do
+      view = open(conn, "/next/package/HTTP")
+      assert has_element?(view, ".title", "0.3.0")
+      assert has_element?(view, ".facts", "An HTTP client.")
+      assert fact(view, "Licenses") == ["Apache-2.0,", "MIT"]
+      assert fact(view, "Needs") == ["json"]
+      assert fact(view, "Needed by") == ["my_app"]
+      assert fact(view, "Classes") == ["1"]
+
+      assert has_element?(
+               view,
+               ~s(.facts a[href="https://example.test/me/http"][rel~="noopener"])
+             )
+
+      assert has_element?(view, ~s(.facts a[href="https://docs.example.test/http/"]))
+      assert fact(view, "Fetched from") == nil
+
+      # Without an address of its own there is the one it came from.
+      view |> element(".facts a", "json") |> render_click()
+      assert_patch(view, "/next/package/json")
+      assert ["example.test/me/json" | _] = fact(view, "Fetched from")
+      assert fact(view, "Source") == nil
+
+      for label <- ["License", "Licenses", "Needs", "Documentation"],
+          do: refute(fact(view, label))
+    end
+
+    test "only an https address is a link", %{conn: conn} do
+      on_exit(fn -> Stub.set_packages(nil) end)
+
+      for address <- [
+            "javascript:alert(1)",
+            "http://example.test/x",
+            "https://me:pw@example.test/x",
+            "https:///x",
+            "https://a b/"
+          ] do
+        # A workspace that is too old says no more than this.
+        Stub.set_packages([%{"name" => "http", "version" => "1.0.0", "repository" => address}])
+        view = open(conn, "/next/package/http")
+        assert fact(view, "Source") == String.split(address)
+        refute has_element?(view, ".facts a")
+      end
+    end
+
+    test "that isn't loaded, or can't be read, says so", %{conn: conn} do
+      view = open(conn, "/next/package/nope")
+      assert has_element?(view, ".trouble", "No package with this name is loaded.")
+      refute has_element?(view, ".facts")
+
+      Stub.fail_lists(true)
+      on_exit(fn -> Stub.fail_lists(false) end)
+      view = open(conn, "/next/package/HTTP")
+      assert has_element?(view, "section .trouble")
+      refute has_element?(view, ".trouble", "No package with this name is loaded.")
+    end
+
+    test "is one click from a class of it", %{conn: conn} do
+      view = open(conn, "/next/code/HttpClient")
+      view |> element(".title a", "HTTP") |> render_click()
+      assert_patch(view, "/next/package/HTTP")
+      refute has_element?(view, "h1", "HttpClient")
+    end
+  end
+
   describe "type aliases and Erlang modules" do
-    test "are folded below the classes, the project's first", %{conn: conn} do
+    test "are folded in the package they are from", %{conn: conn} do
       Stub.clear_calls()
       view = open(conn, "/next")
-      assert has_element?(view, ".fold", "Type aliases")
+      fold = &(view |> element(~s(.fold[phx-value-key="#{&1}"])) |> render_click())
+      assert has_element?(view, ~s(.fold[phx-value-key="project#aliases"]), "Type aliases")
       refute has_element?(view, ".list .item", "RestartStrategy")
 
-      view |> element(".fold", "Type aliases") |> render_click()
-      refute has_element?(view, ".list .item", "TimeoutMs")
-      view |> element(".below .fold", "Standard library") |> render_click()
+      fold.("project#aliases")
+      assert has_element?(view, ".list .item", "RestartStrategy")
+      refute has_element?(view, ".list .item", "JsonValue")
+      fold.("package:json")
+      fold.("package:json#aliases")
+      assert has_element?(view, ".list .item", "JsonValue")
 
-      assert code(view, ".list .item") |> Enum.take(-4) |> Enum.map(&hd(String.split(&1))) ==
-               ["RestartStrategy", "Tree", "JsonValue", "TimeoutMs"]
-
-      view |> element(".fold", "Erlang modules") |> render_click()
+      fold.("package:http")
+      fold.("package:http#modules")
       view |> element(".list .item", "beamtalk_http_client") |> render_click()
       assert_patch(view, "/next/module/beamtalk_http_client")
       assert has_element?(view, ".list .item.on", "beamtalk_http_client")
@@ -3098,7 +3916,6 @@ defmodule BtAttachWeb.NextLiveTest do
       Stub.fail_lists(true)
       on_exit(fn -> Stub.fail_lists(false) end)
       view = open(conn, "/next")
-      view |> element(".fold", "Type aliases") |> render_click()
       assert has_element?(view, ".list .trouble")
       refute has_element?(view, ".list", "None.")
 
@@ -3107,6 +3924,7 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, ".list", "Nothing matches.")
       view |> form("#class-filter", q: "") |> render_change()
       view |> element("#find-open") |> render_click()
+      render_async(view)
       view |> form("#find-form", q: "restart") |> render_change()
       assert has_element?(view, "#find .trouble")
       refute has_element?(view, "#find", "Nothing matches.")
@@ -3122,13 +3940,11 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, ".list .trouble")
     end
 
-    test "a name that two packages have stands with the project", %{conn: conn} do
+    test "a name that two packages have stands in both", %{conn: conn} do
       Stub.shadow_alias(true)
       on_exit(fn -> Stub.shadow_alias(false) end)
       view = open(conn, "/next")
       view |> element(".fold", "Type aliases") |> render_click()
-      assert has_element?(view, ".list .group:not(.below) .item", "Tree")
-
       view |> element(".list .item", "Tree") |> render_click()
       assert [first, second] = code(view, ".open .bt-code")
       assert first =~ "List" and second =~ "Integer"
@@ -3137,9 +3953,10 @@ defmodule BtAttachWeb.NextLiveTest do
     test "are found by the class filter and by Go to anything", %{conn: conn} do
       view = open(conn, "/next")
       view |> form("#class-filter", q: "restart") |> render_change()
-      assert has_element?(view, ".list .item", "Type alias")
+      assert has_element?(view, ".list .item .note", "Alias")
 
       view |> element("#find-open") |> render_click()
+      render_async(view)
       view |> form("#find-form", q: "http_cl") |> render_change()
       view |> element(".hit", "Erlang") |> render_click()
       assert_patch(view, "/next/module/beamtalk_http_client")
@@ -3164,6 +3981,55 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "#page [role=alert]", "no type alias with this name")
       view |> element(".list .item", "Counter") |> render_click()
       refute has_element?(view, "h1", "Nope")
+    end
+
+    test "an alias leads to the class in its file, and to what names it", %{conn: conn} do
+      {:value, rows} = Stub.browse_classes()
+
+      Stub.set_browse_classes(
+        for row <- rows do
+          case row["name"] do
+            "Ledger" -> %{row | "source_file" => "/home/me/my_app/src/restart_strategy.bt"}
+            # Another package has a file of that name.
+            "HttpClient" -> %{row | "source_file" => "/deps/http/src/json_value.bt"}
+            _ -> row
+          end
+        end
+      )
+
+      view = open(conn, "/next/alias/RestartStrategy")
+      assert has_element?(view, ~s(#page p a[title="src/restart_strategy.bt"]), "Ledger")
+      refute has_element?(view, "#page details")
+
+      assert code(view, "#page .own h3") == ["Ledger", "HttpClient"]
+      assert has_element?(view, ~s(#page .own a[href="/next/code/Ledger"]), "strategy")
+      assert has_element?(view, "#page .own a", "class with:")
+      view |> element("#page .own a", "restart:") |> render_click()
+      assert_patch(view, "/next/code/HttpClient/instance/restart%3A")
+
+      view = open(conn, "/next/alias/JsonValue")
+      refute has_element?(view, "#page", "Declared in")
+      assert has_element?(view, "#page .path", "src/json_value.bt")
+      assert has_element?(view, "#page .own", "Nothing found.")
+      refute has_element?(view, "#page .own h3")
+    end
+
+    test "an alias leads to the aliases that are declared with it", %{conn: conn} do
+      row = fn name, expansion, origin ->
+        %{"name" => name, "expansion" => expansion, "source_origin" => origin}
+      end
+
+      Stub.add_aliases([
+        row.("Reply", "json@JsonValue | Nil", "dependency"),
+        row.("Body", "\#{#value => JsonValue}", "project"),
+        row.("JsonValues", "#JsonValue | JsonValueKind", "project")
+      ])
+
+      view = open(conn, "/next/alias/JsonValue")
+      assert code(view, "#page .own .sel") == ["Body", "Reply"]
+      refute has_element?(view, "#page .own", "Nothing found.")
+      view |> element("#page .own a", "Reply") |> render_click()
+      assert_patch(view, "/next/alias/Reply")
     end
 
     test "a module shows its file and who calls it", %{observer: conn} do
@@ -3267,6 +4133,7 @@ defmodule BtAttachWeb.NextLiveTest do
     test "a name many classes have is one result", %{conn: conn} do
       view = open(conn, "/next")
       view |> element("#find-open") |> render_click()
+      render_async(view)
       view |> form("#find-form", q: "do") |> render_change()
       assert has_element?(view, ".hit", "In 2 classes")
 
@@ -3278,14 +4145,46 @@ defmodule BtAttachWeb.NextLiveTest do
     test "a name one class has opens that method; a class opens itself", %{conn: conn} do
       view = open(conn, "/next")
       view |> element("#find-open") |> render_click()
+      render_async(view)
       view |> form("#find-form", q: "incr") |> render_change()
       view |> element(".hit") |> render_click()
       assert_patch(view, @increment)
 
       view |> element("#find-open") |> render_click()
+      render_async(view)
       view |> form("#find-form", q: "nothing") |> render_submit()
       assert has_element?(view, "#find", "Nothing matches")
       view |> form("#find-form", q: "ledger") |> render_submit()
+      assert_patch(view, "/next/code/Ledger")
+    end
+
+    test "opens before the names are read, and goes on with what was typed", %{conn: conn} do
+      Stub.hold_symbols(self())
+      on_exit(fn -> Stub.hold_symbols(nil) end)
+      view = open(conn, "/next")
+
+      view |> element("#find-open") |> render_click()
+      assert_receive {:symbols_wait, names}
+      view |> form("#find-form", q: "led") |> render_change()
+      assert has_element?(view, "#find", "Reading the names")
+      send(names, :go_on)
+      render_async(view)
+      assert has_element?(view, ".hit", "Ledger")
+      view |> element("#find button", "Close") |> render_click()
+
+      # Enter waits for the names too, but not once the box is closed.
+      view |> element("#find-open") |> render_click()
+      assert_receive {:symbols_wait, names}
+      view |> form("#find-form", q: "ledger") |> render_submit()
+      view |> element("#find button", "Close") |> render_click()
+      send(names, :go_on)
+      render_async(view)
+      refute has_element?(view, "h1", "Ledger")
+
+      view |> element("#find-open") |> render_click()
+      assert_receive {:symbols_wait, names}
+      view |> form("#find-form", q: "ledger") |> render_submit()
+      send(names, :go_on)
       assert_patch(view, "/next/code/Ledger")
     end
   end

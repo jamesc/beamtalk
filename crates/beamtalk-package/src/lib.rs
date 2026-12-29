@@ -13,7 +13,7 @@
 //! - [`lint_pipeline`] — the `beamtalk lint` analysis pipeline
 //! - [`content_hash`] — the shared SHA-256 hex digest
 
-pub mod content_hash;
+pub use beamtalk_project::content_hash;
 pub mod dependency_classes;
 // Lives in `beamtalk-project` so the LSP applies the same rule (BT-4611).
 pub use beamtalk_project::dependency_aliases;

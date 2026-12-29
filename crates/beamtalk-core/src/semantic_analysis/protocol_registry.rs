@@ -145,7 +145,8 @@ pub struct ProtocolInfo {
 
 impl ProtocolInfo {
     /// Build a `ProtocolInfo` from a parsed `ProtocolDefinition` AST node.
-    fn from_definition(def: &ProtocolDefinition) -> Self {
+    #[must_use]
+    pub fn from_definition(def: &ProtocolDefinition) -> Self {
         let make_req = |sig: &crate::ast::ProtocolMethodSignature| {
             ProtocolMethodRequirement::from_signature(
                 &sig.selector,

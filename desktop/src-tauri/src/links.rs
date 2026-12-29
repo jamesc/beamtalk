@@ -9,6 +9,13 @@ use beamtalk_desktop_broker::browser::open_browser;
 use beamtalk_process::erl::Env;
 use tauri::Url;
 
+/// What the project's name in the IDE links to (`BtAttachWeb.NextLive`): the list of
+/// projects. The app shows the list and goes nowhere. The address is compared as a
+/// whole, so that a page can ask for nothing else (ADR 0097).
+pub fn is_to_the_list(to: &Url) -> bool {
+    to.as_str() == "beamtalk-app:projects"
+}
+
 /// Whether the window whose page is `home` may go to `to` itself. If not, it is
 /// opened outside.
 pub fn stays_or_opens_outside(home: &Url, to: &Url) -> bool {
@@ -62,6 +69,22 @@ mod tests {
         ] {
             assert!(!may_open(&url(no)), "{no}");
         }
+    }
+
+    #[test]
+    fn the_link_to_the_list_carries_nothing() {
+        assert!(is_to_the_list(&url("beamtalk-app:projects")));
+        for no in [
+            "beamtalk-app:projects?id=a",
+            "beamtalk-app:projects#a",
+            "beamtalk-app:projects/a",
+            "beamtalk-app://projects",
+            "http://localhost:4000/beamtalk-app:projects",
+        ] {
+            assert!(!is_to_the_list(&url(no)), "{no}");
+        }
+        // Where it is not caught, it is refused like any other.
+        assert!(!may_open(&url("beamtalk-app:projects")));
     }
 
     #[test]

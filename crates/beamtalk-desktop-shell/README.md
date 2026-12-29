@@ -1,8 +1,7 @@
 # beamtalk-desktop-shell
 
 Desktop picker shell-agnostic logic (ADR 0097, BT-2986): attach-twice /
-focus-existing decisions, window-per-workspace label bookkeeping, and
-first-run empty-state classification.
+focus-existing decisions and window-per-workspace label bookkeeping.
 
 This is a plain Rust library — no GUI dependency, same posture as
 [`beamtalk-desktop-broker`](../beamtalk-desktop-broker). It sits between the
@@ -13,7 +12,7 @@ for why and what that means for verification).
 
 The split exists so the decision logic that most needs to be *correct* —
 "does clicking Attach twice spawn a second front or focus the existing
-window", "is zero-workspaces a real empty state or a bug" — is unit-tested by
+window" — is unit-tested by
 `just test`/`just ci` without requiring a Tauri toolchain, `webkit2gtk`
 headers, or a display server, none of which are guaranteed to be available in
 every environment this crate is built in.
@@ -23,7 +22,6 @@ every environment this crate is built in.
 | Module | Responsibility |
 |---|---|
 | `attach` | `AttachManager`: attach-twice / focus-existing decisions, window-per-workspace label bookkeeping |
-| `empty_state` | First-run empty-state classification (workspace list vs "create a workspace" vs setup instructions) |
 
 ## What this crate does not do
 

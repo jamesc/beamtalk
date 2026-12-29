@@ -73,8 +73,8 @@ pub const REMOVED_METHODS: &[RemovedMethod] = &[
 pub const REMOVED_CLASSES: &[RemovedClass] = &[RemovedClass {
     class: "Future",
     version: "0.10.0",
-    advice: "Use Parallel to run work side by side, or PendingCall in a Server to get an \
-             answer later.",
+    advice: "Use Parallel to run work side by side, or \
+             '(self ask: anActor then: #answered:) message' in an actor to get an answer later.",
 }];
 
 /// The help for a String method sent to a `Binary`, shared with the runtime.

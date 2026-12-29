@@ -55,11 +55,11 @@ wrWatch seen first
 // => {3, true, #normal}
 
 // ---------------------------------------------------------------------------
-// A reload that removes the method: the end is logged and has no effect.
+// A reload that removes the method warns. The end is logged and has no effect.
 // ---------------------------------------------------------------------------
 
 :load tests/repl-protocol/fixtures/watch_reload_v4.bt
-// => Loaded: WatchReload
+// => WARNING: 1 instance(s) of WatchReload wait for a message that the class has no method for any more: `ended:reason:`
 
 (wrJobs at: 2) stop
 // => _

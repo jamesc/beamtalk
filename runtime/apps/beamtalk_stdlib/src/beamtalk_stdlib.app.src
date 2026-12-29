@@ -157,6 +157,7 @@
             #{name => 'SupervisorChildStatus', expansion => "#running | #restarting | #stopped", doc => "Whether a supervised child is running, being restarted by OTP, or stopped\nwith its spec still held (terminated, not yet restarted or deleted).", source_file => "stdlib/src/supervisor_child.bt", internal => false},
             #{name => 'TimeUnit', expansion => "#second | #millisecond | #microsecond | #nanosecond | #native", doc => "The time unit for `Time monotonic:`, `Time systemTime:` and\n`Time convertTime:from:to:` — Erlang's five canonical units.", source_file => "stdlib/src/time.bt", internal => false},
             #{name => 'Timeout', expansion => "Integer | #infinity", doc => "A `gen_server:call` timeout in milliseconds, or `#infinity` to wait forever.\n\n@see Actor#withTimeout:", source_file => "stdlib/src/timeout_proxy.bt", internal => false},
-            #{name => 'TlsVerify', expansion => "#verify_peer | #verify_none", doc => "The verify policies `Tls clientOptions:alpn:verify:` accepts.", source_file => "stdlib/src/tls.bt", internal => false}]}
+            #{name => 'TlsVerify', expansion => "#verify_peer | #verify_none", doc => "The verify policies `Tls clientOptions:alpn:verify:` accepts.", source_file => "stdlib/src/tls.bt", internal => false}]},
+        {package_metadata, #{description => <<"The standard library of Beamtalk"/utf8>>, licenses => [<<"Apache-2.0"/utf8>>], repository => <<"https://github.com/jamesc/beamtalk"/utf8>>, documentation => <<"https://www.beamtalk.dev/apidocs/"/utf8>>}}
     ]}
 ]}.

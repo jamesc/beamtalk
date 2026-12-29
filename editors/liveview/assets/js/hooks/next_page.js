@@ -4,9 +4,10 @@
 // NextPage — the hook on the root of `/next` (ADR 0169). It paints the code on
 // the page again after every change to it, puts plain code on the clipboard, and
 // starts a newly opened place at its top. It also keeps in the browser whether the
-// Workspace panel is folded.
+// Workspace panel is folded, and closes the page.
 
 import { copied, paint } from "./code_paint"
+import { claimedByWindowKeydown } from "./keyboard_shortcuts"
 
 const LEAVING = ["click", "submit", "keydown"]
 
@@ -47,6 +48,8 @@ export const NextPage = {
     })
 
     this.observer.observe(this.el, { childList: true, subtree: true, characterData: true })
+    // The page comes back where it was, once it is shown again.
+    this.observer.observe(this.el.querySelector(".body"), { attributeFilter: ["class"] })
     paint(this.el)
 
     this.onCopy = (event) => {
@@ -56,6 +59,19 @@ export const NextPage = {
       event.preventDefault()
     }
     this.el.addEventListener("copy", this.onCopy)
+
+    // Escape on the page closes it, unless something there has a use for it.
+    scroller().addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.repeat) return
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      if (event.target.closest("input, textarea, select, [contenteditable=true], .cm-editor")) return
+      if (!claimedByWindowKeydown("escape")) this.pushEvent("page_close", {})
+    })
+    // What had the focus is gone. On a touch screen the keyboard would come up.
+    this.handleEvent("page_closed", () => {
+      if (window.matchMedia("(pointer: coarse)").matches) return
+      document.querySelector(".work-form:not([hidden]) :is(.cm-content, #agent-in)")?.focus()
+    })
 
     // Opening a method on the class already shown keeps the place, so the list the
     // reader clicked in does not jump away. Any other place starts at its top, or
@@ -90,6 +106,13 @@ export const NextPage = {
     for (const type of LEAVING) window.removeEventListener(type, this.keep, true)
     window.removeEventListener("phx:navigate", this.onNavigate)
   },
+}
+
+// What had the focus is gone, and nothing else has it: the keys are for the page again,
+// where the arrows scroll and Escape closes it.
+export function focusPage() {
+  if (document.activeElement && document.activeElement !== document.body) return
+  scroller()?.focus({ preventScroll: true })
 }
 
 function scroller() {

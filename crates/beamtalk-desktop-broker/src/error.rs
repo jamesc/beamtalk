@@ -71,6 +71,11 @@ pub enum BrokerError {
     #[error("the front did not report its HTTP port within {timeout:?}")]
     PortReportTimedOut { timeout: Duration },
 
+    /// The app quits: what was being started was stopped again
+    /// ([`crate::cancel::Cancel`]).
+    #[error("the app is quitting")]
+    Cancelled,
+
     /// The front's port file exists but doesn't hold a single non-zero port
     /// number. The front writes it atomically, so this means a foreign or
     /// incompatible writer, never a half-written file.

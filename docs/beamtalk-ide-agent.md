@@ -22,20 +22,103 @@ provider = "claude"
 ```
 
 For one start, `BT_IDE_AGENT=claude` does the same, and `BT_IDE_AGENT=off` switches it
-off. In `/next`, the panel on the right now has two sides, *Workspace* and *Agent*.
+off. In `/next`, the box of the panel on the right now has a switch, *Run* and *Ask*.
 
 It stays off if the IDE has a sign-in (OIDC) or listens beyond your own machine. The
 IDE's log then says so when it starts.
 
+## One box: Run or Ask
+
+What you run, what you ask, and what the agent says and does stand in one list, in the
+order in which it happened. The box below it does what its switch says:
+
+- ***Run*** evaluates the text as Beamtalk, in your own session.
+- ***Ask*** sends the text to the agent.
+
+⌘. or Ctrl+. switches. The box stays as it is until you switch it, and what you have
+written comes along. It never guesses. If you run a sentence and it fails, a link offers
+*Ask the agent instead*, and at a question that looks like code one offers *Run it
+instead*. Nothing happens until you click.
+
+- **The agent doesn't get what you run**, unless you want that. Point at an entry and click
+  *Ask about this*: its code and its result go along with your next question. A line above
+  the box says so, and the cross there leaves it out.
+- ***Ask about this* is also at a class, a method and a change** (the speech bubble). Only the
+  name goes along, and the agent looks up the rest. If you select text on the page or in the
+  list, a button comes up beside it, on a phone at the lower edge: that text goes along, 4,000 characters of it at most, with
+  the place it is from. ⌘J or Ctrl+J does it from the keyboard, and takes what is open on
+  the page if nothing is selected. Up to 5 things go along with a question. What you have
+  written stays in the box.
+- **In the Inspector it takes the object itself**, or one value that it holds: the speech
+  bubble is beside the object's class, and on the row of a value when you point at it. When
+  you send the question, the agent gets a name for the object, such as `asked_7fk2q9xw3mpt`,
+  and can work with it in code, which asks you first as always. A few things to know:
+  - **It can read all of the object**, not only what the page shows, and what it reads goes to
+    the model's provider. In *Auto*, nobody asks you before code runs.
+  - **Fields declared secret stay out.** One that is declared with `secretFields` reads
+    `[redacted]` in what the agent gets, and one of an actor (`secretState`) has no speech bubble. A
+    method of an actor can still answer it.
+  - **You and the agent have a name each for it.** The conversation shows yours, which goes along
+    so that the agent can say it. Code that the agent runs has the other one.
+  - **An actor is live.** It can have changed or ended when the agent looks. A value is as it
+    was when you clicked.
+  - **The name lasts as long as the conversation.** With *New conversation*, another
+    conversation, or the end of the IDE it is gone, and an older conversation says so: click
+    the bubble again. A conversation keeps the last 20, and
+    one that is very big can't go along. They are in none of your lists of
+    names.
+- **You and the agent have sessions of your own.** A name you give a value is unknown to the
+  agent, and the other way round. Open a step that ran code and click *Run it here* to
+  run the same in yours. Classes, methods and actors are the same for both, and *Ask about
+  this* gives the agent one object of yours.
+- **The round button at the top clears what you ran** from the list. *New conversation* starts
+  an empty one with the agent; what you ran stays.
+- **You can run code while the agent works.**
+- **The page beside it can go.** The cross at its top, or Esc on the page, closes it, and the
+  conversation has the room. Open anything, or go back in the browser, and the page is there
+  again. The line between the two can be moved; a double click puts it back.
+- **On a phone** the conversation is below the page, and has more room while the agent asks for
+  permission. Closing the page gives it the whole screen.
+
 ## Work with it
 
-- **Enter sends**, Shift+Enter makes a new line. While the agent works, the round button
-  stops it.
-- **Each step is one line.** Click it to see what came back.
+- **Enter sends**, Shift+Enter makes a new line. While the agent works, the
+  square button stops it.
+- **You can write on while it works.** The message stands above the box as *Next* and goes
+  out when the turn has ended. Until then the pencil puts it back into the box, and the
+  cross takes it back. If you stop the agent, or a turn fails, it is *Not sent*: send it
+  with the arrow, change it, or take it back. To say something at once, stop the agent first.
+- **If you are elsewhere when it asks something,** the title of the page begins with *● Waiting
+  for you*, so the browser's tab shows it. The desktop app also shows a sign on the Dock or
+  the taskbar. It makes no sound, and goes when you come back or have answered.
+- **Pictures go with a question:** paste one, drop it on the box, or choose it with the
+  picture button. The cross takes it off again. Up to 5, each of 3.75 MB and 8000 pixels
+  on a side at most, as PNG, JPEG, GIF or WebP. They leave the IDE when the question is
+  sent, and the list then says how many there were. Claude Code keeps them in its own record.
+- **Each step is one line,** and steps that follow each other become one line when the agent
+  goes on. Click it to see them, and a step to see what came back. A long answer is
+  folded when you send your next question.
+- **A class the agent names as code is a link** that opens it on the page, if it is loaded.
+- **For longer work the agent keeps a to-do list.** It is one line above the box, with what
+  it does now and how many are done. Click it for all of them. The list is the agent's: it
+  decides whether to keep one, and it goes when the turn is over and all is done.
+- **A small ring beside the model shows how full its memory is,** once the first answer is
+  there. It turns amber and says the number when it is nearly full. Claude Code then sums
+  the conversation up by itself and goes on; the conversation says when it did, and details
+  can get lost. For something new, start a new conversation: click the ring, or use
+  *New conversation* above.
 - **Closing the tab stops nothing.** Open `/next` again and the conversation is there,
-  also with an open question. Stopping the IDE ends the agent and forgets the
-  conversation. In the desktop app closing the window stops the IDE, so
+  also with an open question. Stopping the IDE ends the agent; the conversation is
+  then among the older ones. In the desktop app closing the window stops the IDE, so
   the app asks first if the agent is at work.
+- **The clock at the top lists the older conversations** of this workspace, the latest 50.
+  Click one to read it, and ask to go on with it; it starts in *Confirm* again. The cross
+  deletes one. They are files in `ide-conversations` in the directory of the workspace,
+  readable by you only, and go when the workspace is deleted. What the agent remembers is
+  in Claude Code's own record, which it deletes after 30 days if you haven't set another
+  time. An older conversation can then still be read, but the agent doesn't know it any
+  more. Deleting one here doesn't delete that record.
+  A file with the names of your own servers that the agent used stays, too.
 - **What it changed is under *Changes***, marked *Agent*. A change is live at once and
   not saved. Undo one change, or all of the agent's with *Undo the agent's changes*.
   What you edited or tried out afterwards stays, and the page lists what it left and why.
@@ -44,16 +127,17 @@ IDE's log then says so when it starts.
   undo your try first, then the agent's changes. If you switched autoflush on, it waits
   until the agent's changes are saved or undone.
 
-## Ask and Auto
+## Confirm and Auto
 
-The switch in the input box says what the agent may do on its own:
+This switch, in the box while it is on *Ask*, says what the agent may do on its own. Where
+there is little room, one button names what is on; click it to switch.
 
 | | Reads | Changes the program, runs code | Saves to disk with its tools |
 |---|---|---|---|
-| **Ask** (normal) | yes | you decide each time | no |
+| **Confirm** (normal) | yes | you decide each time | no |
 | **Auto** | yes | yes | no |
 
-In *Ask* the agent stops and shows what it wants to do: the code, or an edit as a
+In *Confirm* the agent stops and shows what it wants to do: the code, or an edit as a
 difference to the method that runs now. You can
 
 - **allow it once**;
@@ -63,14 +147,14 @@ difference to the method that runs now. You can
 
 If the code is long, you have to open all of it before you can allow it. A question
 waits as long as you like. Switching to Auto also allows what is being asked at that
-moment.
+moment, except for [your own servers](#your-own-servers-linear-and-github).
 
 A turn ends after 30 minutes of work; waiting for you doesn't count. Set another limit
 with `turn_minutes = "60"` under `[agent]`, or with `BT_IDE_AGENT_TURN_MINUTES`.
 
 ## Model and effort
 
-Beside Ask and Auto the box says which model answers, and how hard it thinks. Click it to
+Beside Confirm and Auto the box says which model answers, and how hard it thinks. Click it to
 choose: *Opus*, *Sonnet* or *Haiku*, and an effort from *Low* to *Max*. *Default* is what
 your account uses. The change counts from your next message on, and the conversation goes
 on. The IDE remembers your choice for this machine, in `~/.beamtalk/ide-agent.json`.
@@ -97,6 +181,80 @@ effort = "high"
 For one start there are `BT_IDE_AGENT_MODEL` and `BT_IDE_AGENT_EFFORT`. The settings you
 made for Claude Code in the terminal don't count here: the IDE doesn't read them.
 
+## The project's AGENTS.md
+
+If the project's folder has an `AGENTS.md`, or without one a `CLAUDE.md`, the agent gets it.
+It says how to work in this project: its style, its commands, what is where. The page symbol
+in the box shows it. Click it to read what goes along, or to switch it off. The IDE remembers
+that for this project.
+
+- **It goes along with your first question, not with each.** It goes again when it has
+  changed, when you switch it back on, when you open an older conversation, after Claude Code
+  has summed the conversation up, and after a turn that failed or was stopped, because then
+  the IDE can't be sure that the agent has it. The question says *With AGENTS.md* each time.
+- **If you change it during a conversation,** the new text goes with your next question, and
+  the list says so. If you switch it off or delete it, the agent is told that it no longer
+  applies. It still knows what it has read; for a clean start take a new conversation.
+  The symbol shows the file as it was when you opened the page or clicked into the box. If it
+  changes after that, the question says that the new text went along.
+- **It counts in the agent's memory,** and so in the ring: about 1,000 tokens for each 4 KB.
+  At most 40 KB go along, counted with the mark before each line. If it is longer, the symbol turns amber and the agent is told to
+  read the rest itself.
+- **`@docs/style.md` in it brings in that file, too,** and so on: 20 files at most,
+  and the first 100 names. Files outside the project and [files with
+  keys](#what-to-know-about-safety) are left out, also behind a link. The symbol says so. An
+  `@name` that is no file and doesn't end in `.md` is taken for a name and not mentioned.
+- **It can't allow anything.** The file may be somebody else's. The agent is told that it
+  comes from the project and not from you. What the agent may do, and what you are asked,
+  is decided by the IDE, which doesn't take it from any text. In *Auto* you are not asked
+  before a change, so look at the `AGENTS.md` of a project you don't know first, or switch
+  it off.
+
+Only the file in the project's own folder counts, not one in a folder below or above it, and
+not your own `~/.claude/CLAUDE.md`.
+
+## Your own servers: Linear and GitHub
+
+If your Claude Code in the terminal can use Linear or GitHub, the agent in the IDE can,
+too. Name the servers in `ide.toml`, as `claude mcp list` shows them, all on one line:
+
+```toml
+[agent]
+provider = "claude"
+mcp = ["linear", "github"]
+```
+
+Then ask "look at BT-1234 and show me where that happens in the running program". If you
+don't have such a server yet, add it in a terminal, for all projects, and sign in:
+
+```bash
+claude mcp add --transport http --scope user linear https://mcp.linear.app/mcp
+claude mcp login linear
+```
+
+- **Each use is a question,** unless you allowed that tool for the turn. It names the server
+  and the tool and shows all that is sent. Each step shows it, too; open it where it is long.
+- **In Auto, a tool that only reads runs without a question.** Which ones those are, the
+  server says itself, and nobody checks it. A tool that says nothing about it asks.
+- **After the first use, reading included, the agent asks in Auto, too,** before it runs code
+  or changes something, until you start a new conversation, and again if you open
+  this one later. Anyone who can write an issue or a comment
+  can put instructions into it, and the agent might follow them. What you allowed for the
+  turn before that is asked again.
+- **You still have to look.** Code can look harmless, and "allow all code for this turn"
+  covers what comes after it. If your server has a mode that only reads, use that. GitHub's
+  has one, and another that leaves out what strangers write.
+- **Only remote servers** (`http` or `sse`, with an `https` address), and only those you added yourself, for this
+  project or for all. One that is a program on your machine, one from a project's
+  `.mcp.json` or from your claude.ai account doesn't count, nor one whose settings have a
+  variable (`${…}`) or a command that makes its key. The panel says why it left one out.
+- **Your keys stay where they are.** The IDE reads the servers you named from Claude Code's
+  settings and gives them to Claude Code only. Code that the agent runs could read that file.
+- `/linear:…` and `@linear:…` are not sent: they would bring in a text without asking you.
+
+A change counts from your next message on. The menu below the box, where you choose the model,
+shows whether each server was reached.
+
 ## This is no wall
 
 The agent can't save with its tools, and it has no shell. That keeps it on the path you
@@ -104,7 +262,7 @@ want, but **it doesn't protect your machine**. Code it runs in your program can 
 everything you can: write and delete files, start programs, use the network. So:
 
 - In **Auto**, let it work only where you would let it run any command as you.
-- In **Ask**, read the code before you allow it. A method you allow as a change runs
+- In **Confirm**, read the code before you allow it. A method you allow as a change runs
   later without another question, whenever something calls it.
 - What it reads (code, live values, the Transcript) goes to Anthropic, under the terms
   of your Claude account. Keep real secrets out of the program, or
@@ -135,8 +293,10 @@ What stays open:
 
 - **Code.** What the agent runs in your program can open these files too.
 - **Searching.** The IDE gives these rules to Claude Code, which keeps to them when it
-  opens a file. For searching (`Grep`, `Glob`) its makers promise a best effort only. The
-  IDE sees what a search found, but not before Claude Code does.
+  opens a file. For searching (`Grep`, `Glob`) its makers promise a best effort only. Tried
+  once on macOS in December 2026, searches over a whole project left `.env` out. The agent
+  is told that such files are closed, so it should say so instead of "not found". The IDE
+  sees what a search found, but not before Claude Code does.
 - **Copies.** A key in another file, or in the program's state, is not recognized.
 - **Capitals.** Don't count on `SERVER.PEM` being recognized.
 
