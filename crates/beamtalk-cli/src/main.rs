@@ -624,10 +624,12 @@ enum Command {
 /// everything there so every platform gets the same headroom.
 const STACK_SIZE: usize = 8 * 1024 * 1024;
 
-/// Crates (as `tracing` targets) that `-v` turns on: this binary and every
-/// in-process Beamtalk library that emits events. Targets are Rust module
-/// paths — `beamtalk=…` would only match `beamtalk::*`.
+/// The `tracing` targets that `-v` turns on: this binary's own modules and
+/// every in-process Beamtalk library that emits events. A target is a Rust
+/// module path, and the filter matches it by its first characters:
+/// `beamtalk::` is this binary alone, `beamtalk` would be every library too.
 const VERBOSE_TRACING_TARGETS: &[&str] = &[
+    "beamtalk::",
     "beamtalk_cli",
     "beamtalk_core",
     "beamtalk_codegen",
@@ -1149,6 +1151,12 @@ mod tests {
             );
         }
         assert!(verbose_filter_directive(2).contains("beamtalk_core=trace"));
+        // This binary's own modules, such as this one (BT-7375).
+        assert!(
+            VERBOSE_TRACING_TARGETS
+                .iter()
+                .any(|target| module_path!().starts_with(target))
+        );
     }
 
     // --- sysroot_from_exe_path_or_fallback ---

@@ -38,8 +38,7 @@ impl SlowStart {
             if std::io::stderr().is_terminal() {
                 errln!("{line}");
             } else {
-                // `-v` turns on the library's target, not that of this binary's modules.
-                debug!(target: "beamtalk_cli", "{line}");
+                debug!("{line}");
             }
         }
     }
