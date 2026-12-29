@@ -1772,7 +1772,8 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "button", "Stop it…")
 
       Stub.put_actors([])
-      Stub.seed_pid_stats("Counter", %{"alive" => false})
+      Stub.refuse_pid("Counter")
+      Stub.set_supervision({:error, :not_inspectable})
       crashes(view, [crash(%{pids: [pid]})])
       assert has_element?(view, "#ended-why", "blown")
 
@@ -1788,6 +1789,15 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "p", ended)
       refute has_element?(view, "button", "Stop it")
       refute has_element?(view, "#ended-why")
+    end
+
+    test "a system actor that runs has not ended", %{conn: conn} do
+      {term, _row} = actor("TranscriptStream")
+      Stub.put_bindings([{"t", term}])
+      Stub.refuse_pid("TranscriptStream")
+      view = open(conn, "/next/objects/t")
+      refute has_element?(view, "p", "has ended")
+      assert has_element?(view, "h1", "t")
     end
 
     test "a mark says that an actor crashed since the Inspector was open", %{conn: conn} do

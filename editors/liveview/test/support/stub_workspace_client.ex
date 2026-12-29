@@ -1998,6 +1998,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def pid_stats({:beamtalk_object, class, _module, pid} = _term) when is_pid(pid) do
     case Map.get(get(:pid_stats_by_class) || %{}, to_string(class)) do
       nil -> {:ok, %{}}
+      {:error, _} = refused -> refused
       stats -> {:ok, stats}
     end
   end
@@ -2013,6 +2014,15 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   """
   def seed_pid_stats(class, stats) when is_map(stats) do
     update(:pid_stats_by_class, fn map -> Map.put(map || %{}, to_string(class), stats) end)
+  end
+
+  @doc """
+  Test helper (BT-7386): `pid_stats/1` of an actor of `class` refuses its pid, as the node
+  does when the actor has ended, and for a system actor that runs.
+  """
+  def refuse_pid(class) do
+    refused = {:error, %{kind: :unknown_actor, message: "Invalid actor PID: <0.971.0>"}}
+    update(:pid_stats_by_class, fn map -> Map.put(map || %{}, to_string(class), refused) end)
   end
 
   # ── Pure utilities (delegated to real Workspace) ─────────────────────────
