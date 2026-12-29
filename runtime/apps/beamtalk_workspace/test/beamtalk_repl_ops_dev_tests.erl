@@ -1322,7 +1322,7 @@ handle_test_unknown_class_returns_class_not_found_test() ->
     Decoded = json:decode(Result),
     ?assert(maps:is_key(<<"error">>, Decoded)),
     ErrMsg = maps:get(<<"error">>, Decoded),
-    ?assertNotEqual(nomatch, binary:match(ErrMsg, <<"Unknown class">>)).
+    ?assertNotEqual(nomatch, binary:match(ErrMsg, <<"No class is called">>)).
 
 %%====================================================================
 %% handle/4 -- list-classes filter validation

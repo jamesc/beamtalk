@@ -92,9 +92,12 @@ pub(crate) async fn check_every_tool(repl: ReplClient) -> Result<(), Box<dyn std
     let mut problems = Vec::new();
     for tool in client.list_all_tools().await? {
         let name = tool.name.to_string();
-        let unknown = format!("Error: Unknown class: {UNKNOWN}\nHint: {}", hint(&name));
+        let unknown = format!(
+            "Error: No class is called `{UNKNOWN}`.\nHint: {}",
+            hint(&name)
+        );
         let other = format!(
-            "Error: Unknown class: {OTHER_PACKAGE}\n\
+            "Error: No class is called `{OTHER_PACKAGE}`.\n\
              Hint: The loaded class Integer is not from package 'bt7398_other'"
         );
         let asked_for = |class, expected| {

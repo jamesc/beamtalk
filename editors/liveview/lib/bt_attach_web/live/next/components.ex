@@ -14,6 +14,7 @@ defmodule BtAttachWeb.Live.Next.Components do
   use BtAttachWeb, :html
 
   alias BtAttach.DocFormat
+  alias BtAttachWeb.Live.Next.Near
   alias BtAttachWeb.Live.Next.Paths
 
   @doc """
@@ -341,6 +342,20 @@ defmodule BtAttachWeb.Live.Next.Components do
     </div>
     """
   end
+
+  attr :text, :string, required: true
+
+  @doc "What the workspace or the compiler said, its names in backticks as code."
+  def words(assigns) do
+    ~H|<.word :for={part <- Near.parts(@text)} part={part} />|
+  end
+
+  defp word(%{part: {_, name}} = assigns) do
+    assigns = assign(assigns, :name, name)
+    ~H|<code>{@name}</code>|
+  end
+
+  defp word(assigns), do: ~H|{@part}|
 
   slot :inner_block, required: true
   attr :role, :string, default: "alert"

@@ -180,7 +180,7 @@ ops_refuse_another_package() ->
             {Op,
                 {error, #beamtalk_error{
                     kind = class_not_found,
-                    message = {beamtalk_string, <<"Unknown class: json@Integer">>},
+                    message = {beamtalk_string, <<"No class is called `json@Integer`.">>},
                     hint =
                         {beamtalk_string, <<"The loaded class Integer is not from package 'json'">>}
                 }}},

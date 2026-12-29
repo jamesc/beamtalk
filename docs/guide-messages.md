@@ -279,8 +279,8 @@ Annotate a field that holds numbers: `state: count :: Integer = 0`. Arithmetic o
 3 < 5                // => true
 "apple" < "banana"   // => true
 #apple < #banana     // => true
-nil < 5              // => ERROR: UndefinedObject does not understand '<'
-3 <= nil             // => ERROR: UndefinedObject does not understand 'lessOrEqualFromNumber:'
+nil < 5              // => ERROR: nil has no `<`
+3 <= nil             // => ERROR: nil has no `lessOrEqualFromNumber:`
 3 == nil             // => false  // equality works between all objects
 "a" < 5              // => ERROR: cannot order a String against Integer
 ```
@@ -361,8 +361,8 @@ aRoute := Route stops: #("Oslo")
 aRoute ++ "Bergen" ++ "Voss"   // => Route(stops: #("Oslo", "Bergen", "Voss"))
 (Angle degrees: 370) % 360     // => Angle(degrees: 10)
 (Angle degrees: 370) -> "north"    // => #(370, "north")
-2.5 % 2                        // => ERROR: Float does not understand '%'
-nil ++ "x"                     // => ERROR: UndefinedObject does not understand '++'
+2.5 % 2                        // => ERROR: Float has no `%`
+nil ++ "x"                     // => ERROR: nil has no `++`
 ```
 
 - The receiver decides at run time, whether its type is known or not. In a chain, each answer is the receiver of the next message.
@@ -402,7 +402,7 @@ aVector + 5   // => Vector(components: #(6, 7, 8))
 aVector - 5   // => Vector(components: #(-4, -3, -2))
 5 - aVector   // => Vector(components: #(4, 3, 2))
 5 / aVector   // => ERROR: Cannot divide a number by a Vector
-5 + "text"    // => ERROR: String does not understand 'plusFromNumber:'
+5 + "text"    // => ERROR: String has no `plusFromNumber:`
 ```
 
 - **Mind the order.** `self` is the right operand and `n` the left one: `minusFromNumber: n` computes `n - self`.

@@ -6,8 +6,8 @@
 //! **DDD Context:** Semantic Analysis
 
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
+use crate::semantic_analysis::near_names::{near_names, no_method_message, with_near_names};
 use crate::semantic_analysis::removed_names;
-use crate::semantic_analysis::string_utils::edit_distance;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Severity, Span};
 use ecow::EcoString;
 
@@ -160,14 +160,14 @@ impl TypeChecker {
     /// the message shape and "did you mean" suggestion identical between a
     /// bare receiver's DNU and a union's single-culprit DNU.
     ///
-    /// `context_suffix`, when `Some`, is appended verbatim after the "does
-    /// not understand '<selector>'" clause — the union call site
+    /// `context_suffix`, when `Some`, is put verbatim before the full stop of
+    /// "A has no <selector>." — the union call site
     /// uses it for `" (in union A | B)"` so a union's single-culprit DNU
     /// keeps the same receiver context every other union DNU carries; every
     /// other caller passes `None`.
     ///
     /// `fallback_hint`, when `Some`, is attached verbatim whenever
-    /// [`Self::find_similar_selector`] finds no "did you mean" suggestion —
+    /// [`Self::similar_selectors`] finds no "did you mean" suggestion —
     /// this keeps every DNU shape carrying actionable advice: the union
     /// multi-culprit branch a few lines below always attaches the generic
     /// `respondsTo:`/`@expect` hint, and a single-culprit union DNU should
@@ -186,10 +186,34 @@ impl TypeChecker {
         context_suffix: Option<&str>,
         fallback_hint: Option<&str>,
     ) {
-        let side = if is_class_side { " class" } else { "" };
-        let suffix = context_suffix.unwrap_or("");
-        let message: EcoString =
-            format!("{display_name}{side} does not understand '{selector}'{suffix}").into();
+        // A removed method, or a String method sent to a Binary, has an answer
+        // better than a guess (BT-7096). Otherwise the message gives the similar
+        // selectors, and without one the caller's generic hint, if any.
+        let known_answer =
+            if let Some(removed) = removed_names::removed_method(class_name, selector) {
+                Some(removed.hint())
+            } else if !is_class_side
+                && class_name == "Binary"
+                && hierarchy.resolves_selector("String", selector)
+            {
+                Some(removed_names::BINARY_IS_NOT_A_STRING.to_string())
+            } else {
+                None
+            };
+        let near = if known_answer.is_some() {
+            Vec::new()
+        } else {
+            Self::similar_selectors(class_name, selector, hierarchy, is_class_side)
+        };
+        let message = with_near_names(
+            &no_method_message(
+                display_name,
+                is_class_side,
+                selector,
+                context_suffix.unwrap_or(""),
+            ),
+            &near,
+        );
 
         let mut diag = match severity {
             Severity::Warning => Diagnostic::warning(message, span),
@@ -199,23 +223,11 @@ impl TypeChecker {
         .with_subject(DiagnosticSubject::UnknownSelector {
             selector: selector.into(),
         });
-
-        // A removed method, or a String method sent to a Binary, has an answer
-        // better than a guess (BT-7096). Otherwise try to suggest similar
-        // selectors; fall back to the caller-supplied generic hint, if any, when
-        // no suggestion was found.
-        if let Some(removed) = removed_names::removed_method(class_name, selector) {
-            diag = diag.with_hint(removed.hint());
-        } else if !is_class_side
-            && class_name == "Binary"
-            && hierarchy.resolves_selector("String", selector)
+        if let Some(hint) = known_answer {
+            diag = diag.with_hint(hint);
+        } else if near.is_empty()
+            && let Some(hint) = fallback_hint
         {
-            diag = diag.with_hint(removed_names::BINARY_IS_NOT_A_STRING);
-        } else if let Some(suggestion) =
-            Self::find_similar_selector(class_name, selector, hierarchy, is_class_side)
-        {
-            diag = diag.with_hint(format!("Did you mean '{suggestion}'?"));
-        } else if let Some(hint) = fallback_hint {
             diag = diag.with_hint(hint);
         }
 
@@ -237,31 +249,18 @@ impl TypeChecker {
         }
     }
 
-    /// Find a similar selector for "did you mean" hints.
-    fn find_similar_selector(
+    /// The selectors the receiver has that `selector` is probably a slip of.
+    fn similar_selectors(
         class_name: &EcoString,
         selector: &str,
         hierarchy: &ClassHierarchy,
         is_class_side: bool,
-    ) -> Option<EcoString> {
+    ) -> Vec<EcoString> {
         let methods = if is_class_side {
             hierarchy.all_class_methods(class_name)
         } else {
             hierarchy.all_methods(class_name)
         };
-
-        let mut best: Option<(EcoString, usize)> = None;
-        for method in &methods {
-            let dist = edit_distance(selector, method.selector.as_str());
-            // Only suggest if distance ≤ 3 and less than half the selector length
-            if dist <= 3
-                && dist < selector.len() / 2 + 1
-                && best.as_ref().is_none_or(|(_, d)| dist < *d)
-            {
-                best = Some((method.selector.clone(), dist));
-            }
-        }
-
-        best.map(|(sel, _)| sel)
+        near_names(selector, methods.iter().map(|method| &method.selector))
     }
 }

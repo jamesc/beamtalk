@@ -61,11 +61,11 @@ undefinedVar + 5
 
 // Wrong number of block arguments (too few)
 [:x :y | x + y] value: 5
-// => ERROR: Wrong number of arguments: block expects 2 but was called with 1
+// => ERROR: This block takes 2 arguments, but got 1.
 
 // Wrong number of block arguments (too many)
 [:x | x + 1] value: 5 value: 10
-// => ERROR: Wrong number of arguments: block expects 1 but was called with 2
+// => ERROR: This block takes 1 argument, but got 2.
 
 // ===========================================================================
 // NEAR-MISS SYNTAX ERRORS
@@ -130,7 +130,7 @@ obj foo:
 
 // Invalid number with letter - lexed as integer 123 + unary message abc
 123abc
-// => ERROR: does not understand
+// => ERROR: has no 
 
 // Number followed by invalid character sequence (tests lexer error recovery)
 42$
@@ -161,7 +161,7 @@ obj foo:
 // (BT-2709) and the block does not understand it — a structured DNU rather
 // than a raw arithmetic error.
 [:x :y | ] + 1
-// => ERROR: does not understand
+// => ERROR: has no 
 
 // Multiple syntax errors in sequence
 ] + [ + )
@@ -223,11 +223,11 @@ thisIsAVeryLongIdentifierNameThatGoesOnAndOnAndOnButShouldStillBeValid := 42
 
 // Accessing undefined class
 UndefinedClassXyz123 class
-// => ERROR: Class 'UndefinedClassXyz123' not found
+// => ERROR: No class is called `UndefinedClassXyz123`.
 
 // Sending message to undefined class (hits class_send defense-in-depth)
 UndefinedClassXyz123 new
-// => ERROR: not found
+// => ERROR: No class is called
 
 // BT-6138: bare `=` is not an operator (equality is `=:=` / `==`), so
 // comparing characters with it is a parse error rather than a codepoint.
@@ -236,4 +236,4 @@ $A = $A
 
 // Defining a method on a class that is not there (BT-7298)
 UndefinedClassXyz123 >> foo => 1
-// => ERROR: Unknown class: UndefinedClassXyz123
+// => ERROR: No class is called `UndefinedClassXyz123`.

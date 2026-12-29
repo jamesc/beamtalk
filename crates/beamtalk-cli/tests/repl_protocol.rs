@@ -2556,7 +2556,7 @@ fn e2e_sync_checks_files_against_each_others_new_version() {
         "\"outcome\""
     );
     let refused = client.eval("start value").unwrap_err();
-    assert!(refused.contains("does not understand"), "{refused}");
+    assert!(refused.contains(" has no "), "{refused}");
 
     write(&[
         (
@@ -4265,7 +4265,7 @@ fn e2e_help_finds_project_alias_after_load_project_on_projectless_node() {
         .eval("Beamtalk help: LoadedPair")
         .expect_err(":help before load must not find the alias");
     assert!(
-        before.contains("not found"),
+        before.contains("No class is called `LoadedPair`."),
         "no project is loaded yet: {before}"
     );
     let response = client

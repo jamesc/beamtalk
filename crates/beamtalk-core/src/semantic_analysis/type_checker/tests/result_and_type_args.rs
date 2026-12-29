@@ -67,7 +67,7 @@ fn test_result_isok_narrowing_true_branch() {
     let warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         warnings.is_empty(),
@@ -109,7 +109,7 @@ fn test_result_isok_narrowing_false_branch() {
     let warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         warnings.is_empty(),
@@ -155,7 +155,7 @@ fn test_result_isok_narrowing_both_branches() {
     let warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         warnings.is_empty(),
@@ -196,7 +196,7 @@ fn test_result_iserror_narrowing_true_branch() {
     let warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         warnings.is_empty(),
@@ -239,7 +239,7 @@ fn test_result_narrowing_non_result_no_narrowing() {
     let warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     // Should have DNU for 'isOk' on Integer and 'unknownThing' on Integer
     assert!(
@@ -289,9 +289,7 @@ fn test_result_narrowing_does_not_leak() {
     let warnings: Vec<_> = checker
         .diagnostics()
         .iter()
-        .filter(|d| {
-            d.message.contains("does not understand") && d.message.contains("unknownMethod")
-        })
+        .filter(|d| d.message.contains(" has no ") && d.message.contains("unknownMethod"))
         .collect();
     assert_eq!(
         warnings.len(),
@@ -512,7 +510,7 @@ fn union_dnu_all_missing_emits_warning() {
         .checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("not understand"))
+        .filter(|d| d.message.contains(" no "))
         .collect();
     assert_eq!(
         dnu_diags.len(),
@@ -553,7 +551,7 @@ fn union_dnu_partial_missing_emits_hint() {
         .checker
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains("not understand"))
+        .filter(|d| d.message.contains(" no "))
         .collect();
     assert_eq!(
         dnu_diags.len(),

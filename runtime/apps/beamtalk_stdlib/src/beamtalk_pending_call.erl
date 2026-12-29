@@ -298,7 +298,7 @@ down(#{receiver := Receiver, selector := Selector, class := Class, name := Name}
         end,
     Dest =
         case Receiver of
-            undefined -> {?NOBODY, node()};
+            undefined -> undefined;
             _ -> Receiver
         end,
     beamtalk_actor_send:receiver_down(Reason, Dest, Selector, Class, NoProc).
@@ -332,11 +332,16 @@ says so if the receiver is suspended by a failed migration. Asks the receiver's
 node, for a short time only, and leaves the call waiting.
 """.
 -spec 'timeoutError'(t()) -> beamtalk_error:t().
-'timeoutError'(#{?BT_CLASS_TAG_KEY := 'PendingCall', receiver := Receiver, selector := Selector}) ->
+'timeoutError'(#{
+    ?BT_CLASS_TAG_KEY := 'PendingCall',
+    receiver := Receiver,
+    selector := Selector,
+    class := Class
+}) ->
     Error =
         case Receiver of
-            undefined -> beamtalk_error:actor_timeout(Selector);
-            _ -> beamtalk_migration_status:timeout_error(Receiver, Selector)
+            undefined -> beamtalk_error:actor_timeout(Class, Selector, undefined);
+            _ -> beamtalk_migration_status:timeout_error(Receiver, Selector, Class)
         end,
     beamtalk_exception_handler:ensure_wrapped(Error).
 

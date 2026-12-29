@@ -754,13 +754,13 @@ Raises a structured error if the class is not registered.
 discover_methods_via_registry(ClassName) ->
     case beamtalk_class_registry:class_exists(ClassName) of
         false ->
-            Msg = beamtalk_error:chars_to_binary(
-                io_lib:format("Class '~ts' not found in class registry", [ClassName])
-            ),
+            Msg = beamtalk_error:generate_message(class_not_found, ClassName, undefined),
             Error0 = beamtalk_error:new(class_not_found, 'TestRunner'),
             Error1 = beamtalk_error:with_selector(Error0, 'run:'),
             Error2 = beamtalk_error:with_message(Error1, Msg),
-            beamtalk_error:raise(Error2);
+            beamtalk_error:raise(
+                beamtalk_error:with_near(Error2, {class, ClassName}, undefined)
+            );
         true ->
             %% Own and inherited (below TestCase) selectors: BT-3768.
             beamtalk_test_case:class_test_plan(ClassName)

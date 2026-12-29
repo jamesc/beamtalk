@@ -145,13 +145,13 @@ TestCase subclass: StringConcatTest
     bin := Binary fromIolist: #("b")
     self
       assert: (self errorOf: [self cat: 3 with: "a"])
-      equals: "RuntimeError Integer does not understand '++'"
+      equals: "RuntimeError Integer has no `++`."
     self
       assert: (self errorOf: [self cat: nil with: "a"])
-      equals: "RuntimeError UndefinedObject does not understand '++'"
+      equals: "RuntimeError nil has no `++`."
     self
       assert: (self errorOf: [self cat: bin with: "a"])
-      equals: "RuntimeError Binary does not understand '++'"
+      equals: "RuntimeError Binary has no `++`."
 
   testDoesNotUnderstandHintSaysHowToMakeAString =>
     // BT-6919: the same help from `a ++ b` and from `perform:`.
@@ -186,7 +186,7 @@ TestCase subclass: StringConcatTest
       equals: "TypeError Argument 1 of '++' on String expects String, got Integer"
     self
       assert: (self errorOf: [self cat: 3 with: "a" with: "b"])
-      equals: "RuntimeError Integer does not understand '++'"
+      equals: "RuntimeError Integer has no `++`."
     self
       assert: (self errorOf: [self litCat: 3 with: "b"])
       equals: "TypeError Argument 1 of '++' on String expects String, got Integer"

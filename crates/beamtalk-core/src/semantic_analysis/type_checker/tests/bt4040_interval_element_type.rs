@@ -20,7 +20,7 @@ use super::common::*;
 fn assert_no_dynamic_block_params(diagnostics: &[crate::source_analysis::Diagnostic], what: &str) {
     let dnu_warnings: Vec<_> = diagnostics
         .iter()
-        .filter(|d| d.message.contains("does not understand"))
+        .filter(|d| d.message.contains(" has no "))
         .collect();
     assert!(
         dnu_warnings.is_empty(),

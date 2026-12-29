@@ -42,6 +42,7 @@ See also: docs/internal/design-self-as-object.md Section 3.3
     symbol_literal/1,
     display_string/1,
     process_label/1,
+    identity_inner/1,
     pid_label/1,
     block_label/1,
     is_object/1,
@@ -1129,14 +1130,7 @@ reflects_by_send(_) -> false.
 dispatch_via_module(X, Selector, Args) ->
     case module_for_value(X, Selector) of
         undefined ->
-            beamtalk_error:raise(
-                beamtalk_error:new(
-                    does_not_understand,
-                    class_of(X),
-                    Selector,
-                    <<"Primitive type does not support this message">>
-                )
-            );
+            beamtalk_error:raise(beamtalk_error:does_not_understand(class_of(X), Selector));
         Mod ->
             Mod:dispatch(Selector, Args, X)
     end.
@@ -1594,14 +1588,7 @@ module_less_chain_send(Self, Class, Start, Selector, Args) ->
             Result;
         {error, #beamtalk_error{}} ->
             %% A walk miss (no definer, or an unregistered class).
-            beamtalk_error:raise(
-                beamtalk_error:new(
-                    does_not_understand,
-                    Class,
-                    Selector,
-                    <<"Value type does not understand this message">>
-                )
-            );
+            beamtalk_error:raise(beamtalk_error:does_not_understand(Class, Selector));
         {error, Error} ->
             beamtalk_exception_handler:reraise(Error)
     end.

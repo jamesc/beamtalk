@@ -287,7 +287,7 @@ a_strange_stack_does_not_hide_the_crash() ->
 a_reason_of_an_unknown_actor_is_shown() ->
     Exception = beamtalk_exception_handler:wrap(beamtalk_error:actor_dead(unknown, foo)),
     Stack = [{beamtalk_actor_send, send, 3, []}],
-    ?assertMatch(#{reason := <<"Cannot send", _/binary>>}, ended_with({Exception, Stack})).
+    ?assertMatch(#{reason := <<"This actor has ended", _/binary>>}, ended_with({Exception, Stack})).
 
 arguments_in_a_nested_stack_are_not_shown() ->
     Frame = {m, f, [<<"arg-marker">>], []},
