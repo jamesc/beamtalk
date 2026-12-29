@@ -159,9 +159,18 @@ ops_read_a_class_with_its_package() ->
             {<<"browse-protocols">>, #{<<"side">> => <<"instance">>}},
             {<<"nav-query">>, #{<<"kind">> => <<"references">>}}
         ]
-    ].
+    ],
+    ListClasses = fun(Filter) -> request(<<"list-classes">>, #{<<"filter">> => Filter}) end,
+    ?assertEqual(ListClasses(<<"Integer">>), ListClasses(<<"stdlib@Integer">>)).
 
 ops_refuse_another_package() ->
+    ?assertMatch(
+        {error, #beamtalk_error{
+            kind = argument_error,
+            message = {beamtalk_string, <<"Unknown filter: 'json@Integer'", _/binary>>}
+        }},
+        request(<<"list-classes">>, #{<<"filter">> => <<"json@Integer">>})
+    ),
     Key = fun
         (<<"unload">>) -> <<"module">>;
         (_) -> <<"class">>

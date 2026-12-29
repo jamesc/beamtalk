@@ -1329,7 +1329,7 @@ handle_test_unknown_class_returns_class_not_found_test() ->
 %%====================================================================
 
 handle_list_classes_unknown_filter_returns_error_test() ->
-    %% A filter that is not stdlib/user and not an existing atom -> argument error.
+    %% A filter that is not stdlib/user and not a loaded class -> argument error.
     Msg = beamtalk_test_repl:make_msg(<<"list-classes">>, <<"lc-1">>, undefined),
     Result = beamtalk_repl_ops_dev:handle(
         <<"list-classes">>,
@@ -1984,7 +1984,7 @@ list_classes_superclass_filter() ->
         <<"list-classes">>, #{<<"filter">> => <<"WidgetDevBase">>}, Msg, self()
     ),
     Decoded = json:decode(Result),
-    %% Success (not an error) — the filter resolves to an existing atom.
+    %% Success (not an error) — the filter resolves to a loaded class.
     ?assertEqual(false, maps:is_key(<<"error">>, Decoded)),
     ClassList = maps:get(<<"class_list">>, Decoded),
     Names = [maps:get(<<"name">>, C) || C <- ClassList],

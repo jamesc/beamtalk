@@ -1490,9 +1490,9 @@ validate_list_classes_filter(<<"stdlib">>) ->
 validate_list_classes_filter(<<"user">>) ->
     <<"user">>;
 validate_list_classes_filter(FilterBin) when is_binary(FilterBin) ->
-    case beamtalk_repl_errors:safe_to_existing_atom(FilterBin) of
-        {ok, Atom} -> {superclass, Atom};
-        {error, badarg} -> {error, FilterBin}
+    case beamtalk_runtime_api:find_class(FilterBin) of
+        {ok, Class} -> {superclass, Class};
+        _ -> {error, FilterBin}
     end;
 validate_list_classes_filter(Other) ->
     {error, beamtalk_error:term_text(Other)}.
