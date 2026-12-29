@@ -133,6 +133,15 @@ pub(crate) fn compute_file_module_pairs(build_env: &BuildEnvironment) -> Result<
             // ADR 0026: Package mode uses bt@{package}@{relative_path} naming
             // ADR 0016: Single-file mode uses bt@{module} naming
             if let Some(pkg) = pkg_manifest {
+                // Only `check` has test files here (BT-7340). Named as `beamtalk test` does.
+                if let Ok(relative) = file.strip_prefix(build_env.project_root.join("test")) {
+                    return beamtalk_core::semantic_analysis::module_name_for_path(
+                        relative,
+                        &pkg.name,
+                        beamtalk_core::semantic_analysis::ModuleRootKind::Test,
+                    )
+                    .into_diagnostic();
+                }
                 package_module_name(file, build_env.source_root.as_deref(), &pkg.name)
             } else {
                 Ok(crate::commands::util::bt_module_name_from_stem(stem))
