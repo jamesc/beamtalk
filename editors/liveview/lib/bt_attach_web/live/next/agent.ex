@@ -264,7 +264,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp quotes([]), do: ""
 
   defp quotes(runs) do
-    for(run <- runs, line <- run |> told() |> String.split("\n"), do: "> #{line}\n")
+    for(run <- runs, line <- run |> told() |> String.split(~r/\r\n|\r|\n/), do: "> #{line}\n")
     |> Enum.join()
     |> Kernel.<>("\n")
   end
@@ -290,8 +290,14 @@ defmodule BtAttachWeb.Live.Next.Agent do
     {quoted, rest} =
       text |> String.split("\n") |> Enum.split_while(&String.starts_with?(&1, "> "))
 
-    rest = if quoted == [], do: rest, else: Enum.drop_while(rest, &(&1 == ""))
-    {Enum.map_join(quoted, "\n", &String.slice(&1, 2..-1//1)), Enum.join(rest, "\n")}
+    # Nothing after them: they are what the person wrote.
+    case quoted != [] and Enum.drop_while(rest, &(&1 == "")) do
+      [_ | _] = rest ->
+        {Enum.map_join(quoted, "\n", &String.slice(&1, 2..-1//1)), Enum.join(rest, "\n")}
+
+      _ ->
+        {"", text}
+    end
   end
 
   # The box sends nothing more until it has an answer.
