@@ -4519,6 +4519,42 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(second, "h1", "Ledger")
     end
 
+    test "says that the application runs, and leaves the rest to the banner", %{conn: conn} do
+      application = %{
+        state: "running",
+        name: "my_app",
+        reason: nil,
+        report: nil,
+        missing: [],
+        workspace: nil
+      }
+
+      changed = fn view, now ->
+        Stub.set_application(now)
+        send(view.pid, {:beamtalk_announcement, nil, :ApplicationChanged, nil, %{}})
+        # Until it has read that.
+        render(view)
+      end
+
+      view = open(conn, "/next")
+      assert row(view, "Application") == nil
+
+      changed.(view, application)
+      assert row(view, "Application") == [{"Processes", "/next/processes"}]
+      assert has_element?(view, ".facts .sec", "Running")
+      refute has_element?(view, ".banner.app")
+
+      changed.(view, %{application | state: "stopped"})
+      assert row(view, "Application") == nil
+      assert has_element?(view, ".banner.app", "The application has stopped.")
+
+      changed.(view, application)
+      # While it can't be read, what is known stays.
+      changed.(view, {:error, {:unreachable, :timeout}})
+      assert row(view, "Application") != nil
+      refute conn |> open("/next/package/HTTP") |> row("Application")
+    end
+
     test "goes on with a page that was opened while the project didn't answer", %{conn: conn} do
       view = open(conn, "/next")
       lose_session(view)
