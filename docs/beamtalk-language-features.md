@@ -3571,7 +3571,7 @@ passed through a self-send to an actor loses `^` and captured-local writes
 its one requirement is `elements -> List(E)`, and every provision
 (`size`, `isEmpty`, `isNotEmpty`, `do:`, `inject:into:`, `select:`,
 `collect:`, `reject:`, `detect:`, `detect:ifNone:`, `anySatisfy:`,
-`allSatisfy:`, `noneSatisfy:`, `includes:`, `count:`) forwards to the
+`allSatisfy:`, `noneSatisfy:`, `includes:`, `count:`, `flatMap:`) forwards to the
 matching `List` primitive over that snapshot — no block ever crosses a
 self-send, so every provision runs in the *caller's* process regardless of
 whether the receiver is a `Value` or an `Actor`.

@@ -35,12 +35,31 @@ fn bt7388_flat_map_keeps_the_element_type() {
 }
 
 #[test]
-fn bt7388_result_and_then_takes_the_type_of_the_block() {
-    let body = "(Result ok: 1) andThen: [:i | Result ok: i printString]";
-    assert_eq!(
-        mismatches("Result(String, Error)", body),
-        Vec::<String>::new()
-    );
+fn bt7388_other_generic_block_results_keep_their_type() {
+    for (class, args, body) in [
+        (
+            "Result",
+            ", Error",
+            "(Result ok: 1) andThen: [:i | Result ok: i printString]",
+        ),
+        (
+            "Arbitrary",
+            "",
+            "Arbitrary integer bind: [:i | Arbitrary constant: i printString]",
+        ),
+    ] {
+        assert_eq!(
+            mismatches(&format!("{class}(String{args})"), body),
+            Vec::<String>::new(),
+            "{body}"
+        );
+        let wrong = mismatches(&format!("{class}(Integer{args})"), body);
+        assert_eq!(wrong.len(), 1, "{body}: {wrong:?}");
+        assert!(
+            wrong[0].contains(&format!("{class}(String")),
+            "{body}: {wrong:?}"
+        );
+    }
 }
 
 /// An empty list has no element type, and one arm of two says nothing about the other.
