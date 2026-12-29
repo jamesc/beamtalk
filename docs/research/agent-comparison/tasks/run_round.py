@@ -204,9 +204,12 @@ def line(name):
 def names(): return sorted(f[:-10] for f in os.listdir(T + "/results") if re.fullmatch(r"\w-\w\w-\w+-\d+\.meta\.json", f))
 def spent():
     """Every attempt that left a transcript: finished, invalid, interrupted, or still at work."""
+    jsonl = lambda: sorted(f for f in os.listdir(T + "/results") if f.endswith(".jsonl"))
     while True:
-        try: return sum(read(f[:-6]).get("usd") or 0 for f in os.listdir(T + "/results") if f.endswith(".jsonl"))
-        except FileNotFoundError: pass                              # an attempt was just given its new name: look again
+        files = jsonl()                                             # outside the try: a missing folder fails at once
+        try: total = sum(read(f[:-6]).get("usd") or 0 for f in files)
+        except FileNotFoundError: continue
+        if jsonl() == files: return total                           # else an attempt got its new name meanwhile: look again
 
 if __name__ == "__main__":
     a = sys.argv[1:]
