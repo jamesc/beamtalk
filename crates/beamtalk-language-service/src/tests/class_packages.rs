@@ -44,7 +44,7 @@ fn a_class_of_the_project_itself_is_not_another_packages() {
     roots(&mut service);
     update(&mut service, CTR, ctr("Ctr"));
     update(&mut service, USER, user("json@Ctr"));
-    assert_eq!(not_found(&service), ["No class is called json@Ctr."]);
+    assert_eq!(not_found(&service), ["No class is called `json@Ctr`."]);
 
     update(&mut service, USER, user("app@Ctr"));
     assert_eq!(not_found(&service), Vec::<String>::new());
@@ -56,7 +56,7 @@ fn a_dependencys_class_is_not_the_projects() {
     roots(&mut service);
     update(&mut service, DEP_CTR, ctr("Ctr"));
     update(&mut service, USER, user("app@Ctr"));
-    assert_eq!(not_found(&service), ["No class is called app@Ctr."]);
+    assert_eq!(not_found(&service), ["No class is called `app@Ctr`."]);
 
     update(&mut service, USER, user("json@Ctr"));
     assert_eq!(not_found(&service), Vec::<String>::new());
@@ -71,7 +71,7 @@ fn the_report_follows_the_other_file() {
     assert_eq!(not_found(&service), Vec::<String>::new());
 
     update(&mut service, CTR, ctr("Ctr"));
-    assert_eq!(not_found(&service), ["No class is called json@Ctr."]);
+    assert_eq!(not_found(&service), ["No class is called `json@Ctr`."]);
 
     update(&mut service, CTR, ctr("Other"));
     assert_eq!(not_found(&service), Vec::<String>::new());
@@ -83,7 +83,7 @@ fn a_file_indexed_before_the_roots_are_known_gets_its_package_from_them() {
     update(&mut service, CTR, ctr("Ctr"));
     update(&mut service, USER, user("json@Ctr"));
     roots(&mut service);
-    assert_eq!(not_found(&service), ["No class is called json@Ctr."]);
+    assert_eq!(not_found(&service), ["No class is called `json@Ctr`."]);
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn a_nested_root_registered_later_takes_its_files_over() {
     let known = ["app", "json", "stdlib"].map(String::from).into();
     service.set_root_qualifier_packages(vec![(Utf8PathBuf::from("app"), known)]);
 
-    assert_eq!(not_found(&service), ["No class is called json@Ctr."]);
+    assert_eq!(not_found(&service), ["No class is called `json@Ctr`."]);
     update(&mut service, USER, user("app@Ctr"));
     assert_eq!(not_found(&service), Vec::<String>::new());
 }
@@ -110,5 +110,5 @@ fn a_file_marked_as_stdlib_after_indexing_gets_its_package() {
     update(&mut service, CTR, ctr("Ctr"));
     update(&mut service, USER, user("app@Ctr"));
     service.mark_stdlib_file(Utf8PathBuf::from(CTR));
-    assert_eq!(not_found(&service), ["No class is called app@Ctr."]);
+    assert_eq!(not_found(&service), ["No class is called `app@Ctr`."]);
 }

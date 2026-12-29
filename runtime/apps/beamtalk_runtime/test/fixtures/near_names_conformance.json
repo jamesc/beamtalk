@@ -25,13 +25,13 @@
   {"target": "anything", "candidates": [], "near": []}
  ],
  "messages": [
-  {"class": "Acount", "selector": null, "class_side": false, "near": ["Account"], "text": "No class is called Acount. Did you mean Account?"},
-  {"class": "Foo", "selector": null, "class_side": false, "near": [], "text": "No class is called Foo."},
-  {"class": "Account", "selector": "depositt:", "class_side": false, "near": ["deposit:"], "text": "Account has no depositt:. Did you mean deposit:?"},
-  {"class": "Account", "selector": "foo", "class_side": false, "near": ["boo", "zoo"], "text": "Account has no foo. Did you mean boo or zoo?"},
-  {"class": "Account", "selector": "foo", "class_side": false, "near": ["aoo", "boo", "coo"], "text": "Account has no foo. Did you mean aoo, boo or coo?"},
-  {"class": "Account", "selector": "spwan", "class_side": true, "near": ["spawn"], "text": "Account class has no spwan. Did you mean spawn?"},
-  {"class": "UndefinedObject", "selector": "foo", "class_side": false, "near": [], "text": "nil has no foo."},
-  {"class": "UndefinedObject", "selector": "foo", "class_side": true, "near": [], "text": "UndefinedObject class has no foo."}
+  {"class": "Acount", "selector": null, "class_side": false, "near": ["Account"], "text": "No class is called `Acount`. Did you mean `Account`?"},
+  {"class": "Foo", "selector": null, "class_side": false, "near": [], "text": "No class is called `Foo`."},
+  {"class": "Account", "selector": "depositt:", "class_side": false, "near": ["deposit:"], "text": "Account has no `depositt:`. Did you mean `deposit:`?"},
+  {"class": "Account", "selector": "foo", "class_side": false, "near": ["boo", "zoo"], "text": "Account has no `foo`. Did you mean `boo` or `zoo`?"},
+  {"class": "Account", "selector": "foo", "class_side": false, "near": ["aoo", "boo", "coo"], "text": "Account has no `foo`. Did you mean `aoo`, `boo` or `coo`?"},
+  {"class": "Account", "selector": "spwan", "class_side": true, "near": ["spawn"], "text": "Account class has no `spwan`. Did you mean `spawn`?"},
+  {"class": "UndefinedObject", "selector": "foo", "class_side": false, "near": [], "text": "nil has no `foo`."},
+  {"class": "UndefinedObject", "selector": "foo", "class_side": true, "near": [], "text": "UndefinedObject class has no `foo`."}
  ]
 }

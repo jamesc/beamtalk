@@ -68,7 +68,7 @@ ReplRenameClassRenamed new greet
 
 // The old name no longer resolves.
 ReplRenameClassDemo
-// => ERROR: No class is called ReplRenameClassDemo.
+// => ERROR: No class is called `ReplRenameClassDemo`.
 
 // renameTo: logged a durable `rename-class` ChangeLog entry (ADR 0114 Phase
 // 2, BT-3278) — filtered by className because REPL-protocol cases share one

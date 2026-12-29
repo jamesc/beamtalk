@@ -32,7 +32,7 @@ fn a_class_found_by_name_makes_instances() {
 fn other_unknown_selectors_are_still_reported() {
     assert_eq!(
         dnus("c isNil ifTrue: [^0]\n    c zzfrobnicate"),
-        ["Class has no zzfrobnicate."]
+        ["Class has no `zzfrobnicate`."]
     );
 }
 

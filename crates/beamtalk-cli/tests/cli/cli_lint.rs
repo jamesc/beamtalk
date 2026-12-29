@@ -556,11 +556,11 @@ fn lint_resolves_cross_file_trait_provided_method_bt_3673() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("has no bogus."),
+        stderr.contains("has no `bogus`."),
         "control: `bogus` must be reported as DNU, got:\n{stderr}"
     );
     assert!(
-        !stderr.contains("has no tag."),
+        !stderr.contains("has no `tag`."),
         "provided method `tag` must resolve on a cross-file trait user, got:\n{stderr}"
     );
 }

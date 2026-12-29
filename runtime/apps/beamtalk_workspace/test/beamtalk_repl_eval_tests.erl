@@ -357,7 +357,7 @@ inject_output_error_test() ->
 a_warning_the_error_tells_is_left_out_test_() ->
     Class = fun(Name) ->
         #{
-            message => <<"No class is called ", Name/binary, ". Did you mean X?">>,
+            message => <<"No class is called `", Name/binary, "`. Did you mean `X`?">>,
             subject => #{kind => unresolved_class, class => Name}
         }
     end,

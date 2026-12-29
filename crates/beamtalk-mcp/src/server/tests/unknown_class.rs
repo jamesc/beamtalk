@@ -90,7 +90,7 @@ pub(crate) async fn check_every_tool(repl: ReplClient) -> Result<(), Box<dyn std
     for tool in client.list_all_tools().await? {
         let name = tool.name.to_string();
         let expected = format!(
-            "Error: No class is called {UNKNOWN}.\nHint: {}",
+            "Error: No class is called `{UNKNOWN}`.\nHint: {}",
             hint(&name)
         );
         for arguments in calls(&tool) {

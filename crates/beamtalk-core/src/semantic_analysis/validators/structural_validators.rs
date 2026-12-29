@@ -942,7 +942,11 @@ mod tests {
         check_unresolved_classes(&module, &hierarchy, &ProtocolRegistry::new(), &mut diags);
 
         assert_eq!(diags.len(), 1);
-        assert!(diags[0].message.contains("No class is called NonExistent."));
+        assert!(
+            diags[0]
+                .message
+                .contains("No class is called `NonExistent`.")
+        );
         assert_eq!(diags[0].category, Some(DiagnosticCategory::UnresolvedClass));
     }
 
@@ -1028,7 +1032,7 @@ mod tests {
             let src = format!("{sup} subclass: Holder\n  state: items = Lsit new\n");
             assert_eq!(
                 unresolved_names(&src),
-                vec!["No class is called Lsit. Did you mean List?".to_string()],
+                vec!["No class is called `Lsit`. Did you mean `List`?".to_string()],
                 "{sup} subclass state default"
             );
         }
@@ -1038,12 +1042,12 @@ mod tests {
     fn unresolved_class_in_class_method_and_protocol_provided_method() {
         assert_eq!(
             unresolved_names("Object subclass: Holder\n  class limit => Lsit new\n"),
-            vec!["No class is called Lsit. Did you mean List?".to_string()],
+            vec!["No class is called `Lsit`. Did you mean `List`?".to_string()],
             "class-side constant"
         );
         assert_eq!(
             unresolved_names("Protocol define: Greeter\n  greet => Lsit new\n"),
-            vec!["No class is called Lsit. Did you mean List?".to_string()],
+            vec!["No class is called `Lsit`. Did you mean `List`?".to_string()],
             "unused protocol provided method"
         );
     }
@@ -1073,7 +1077,7 @@ mod tests {
             if let Expression::ClassReference { name, .. } = e {
                 let n = name.name.as_str();
                 if !hierarchy.has_class(n) && !registry.has_protocol(n) {
-                    seen.insert(format!("No class is called {n}."));
+                    seen.insert(format!("No class is called `{n}`."));
                 }
             }
         });

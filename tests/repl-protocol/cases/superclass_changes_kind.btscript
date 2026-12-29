@@ -145,7 +145,7 @@ json@Bt7128Pkg subclass: Bt7128PkgKid
 // It is not json's, which is known only now.
 Value subclass: Bt7128Pkg
   t => 1
-// => WARNING: No class is called json@Bt7128Pkg.
+// => WARNING: No class is called `json@Bt7128Pkg`.
 
 // ===========================================================================
 // THE REPLY SAYS THAT RUNNING ACTORS ARE SUSPENDED (BT-7179)

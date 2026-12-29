@@ -24,7 +24,7 @@ fn in_method(body: &str) -> Vec<(String, bool)> {
 }
 
 const NO_ZORK: &str = "Undefined variable: zork";
-const SELF_ZORK: &str = "Nothing is called zork here. Did you mean self zork?";
+const SELF_ZORK: &str = "Nothing is called `zork` here. Did you mean `self zork`?";
 
 #[test]
 fn a_method_of_the_class_is_suggested_on_its_side() {
@@ -38,7 +38,7 @@ fn a_method_of_the_class_is_suggested_on_its_side() {
         [
             ("Undefined variable: make".into(), true),
             (
-                "Nothing is called make here. Did you mean self make?".into(),
+                "Nothing is called `make` here. Did you mean `self make`?".into(),
                 false
             )
         ]

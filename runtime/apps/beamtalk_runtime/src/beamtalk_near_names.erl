@@ -177,9 +177,9 @@ row([C | Cs], CBefore, {Char, CharBefore} = Chars, Skipped, [B0 | Bs], [P0, P1 |
 with_near(Message, []) ->
     Message;
 with_near(Message, [Name]) ->
-    <<Message/binary, " Did you mean ", Name/binary, "?">>;
+    <<Message/binary, " Did you mean `", Name/binary, "`?">>;
 with_near(Message, Names) ->
     {Others, [Last]} = lists:split(length(Names) - 1, Names),
     iolist_to_binary([
-        Message, <<" Did you mean ">>, lists:join(<<", ">>, Others), <<" or ">>, Last, <<"?">>
+        Message, <<" Did you mean `">>, lists:join(<<"`, `">>, Others), <<"` or `">>, Last, <<"`?">>
     ]).

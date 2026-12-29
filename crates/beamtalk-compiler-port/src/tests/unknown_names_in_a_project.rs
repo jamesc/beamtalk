@@ -68,7 +68,7 @@ fn about_gone_in(root: &Path, path: &str, source: &str) -> [Vec<String>; 2] {
 #[test]
 fn an_unknown_class_is_reported_from_the_first_file_on() {
     for found in about_gone(project(&[]).path()) {
-        assert_eq!(found, ["No class is called Gone."]);
+        assert_eq!(found, ["No class is called `Gone`."]);
     }
 }
 

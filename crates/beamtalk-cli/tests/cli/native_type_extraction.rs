@@ -175,7 +175,7 @@ fn check_reports_bt_errors_when_native_compile_fails() {
         .failure()
         .stderr(
             predicates::str::contains("could not compile native Erlang sources")
-                .and(predicates::str::contains("has no frobnicate.")),
+                .and(predicates::str::contains("has no `frobnicate`.")),
         );
 }
 

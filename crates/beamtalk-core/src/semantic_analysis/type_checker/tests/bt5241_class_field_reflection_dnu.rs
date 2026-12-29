@@ -39,7 +39,7 @@ Object subclass: User
         );
         let d = dnus(&source);
         assert_eq!(d.len(), 1, "{send}: {d:#?}");
-        assert!(d[0].contains(&format!("has no {sel}.")), "{send}: {d:#?}");
+        assert!(d[0].contains(&format!("has no `{sel}`.")), "{send}: {d:#?}");
     }
 }
 
@@ -53,7 +53,7 @@ fn self_in_class_method_warns() {
         );
         let d = dnus(&source);
         assert_eq!(d.len(), 1, "{send}: {d:#?}");
-        assert!(d[0].contains(&format!("has no {sel}.")), "{send}: {d:#?}");
+        assert!(d[0].contains(&format!("has no `{sel}`.")), "{send}: {d:#?}");
     }
 }
 
@@ -69,7 +69,7 @@ Object subclass: User
         );
         let d = dnus(&source);
         assert_eq!(d.len(), 1, "{send}: {d:#?}");
-        assert!(d[0].contains(&format!("has no {sel}.")), "{send}: {d:#?}");
+        assert!(d[0].contains(&format!("has no `{sel}`.")), "{send}: {d:#?}");
     }
 }
 

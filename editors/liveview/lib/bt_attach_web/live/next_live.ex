@@ -1097,9 +1097,9 @@ defmodule BtAttachWeb.NextLive do
       erlang={@method.erlang}
       to={Paths.erlang(@method.class, @method.side, @method.selector)}
     />
-    <.trouble :if={@method.error}>{@method.error}</.trouble>
-    <p :for={said <- @behind} class="amber lines">{said}</p>
-    <p :if={@note && !@editing} class="amber lines" role="status">{@note}</p>
+    <.trouble :if={@method.error}><.words text={@method.error} /></.trouble>
+    <p :for={said <- @behind} class="amber lines" phx-no-format><.words text={said} /></p>
+    <p :if={@note && !@editing} class="amber lines" role="status" phx-no-format><.words text={@note} /></p>
     <.structure_form :if={@form} form={@form} error={Structure.error(@structure_error, :form)} />
     <.trouble :if={why = Structure.error(@structure_error, :method)}>{why}</.trouble>
     <div :if={@owner and @method.source != nil and !@editing and !@form} class="line">
@@ -1445,8 +1445,8 @@ defmodule BtAttachWeb.NextLive do
         {@outcome.value}
       </.link>
       <span :if={@outcome[:value] && !@outcome[:object]} class="value">{@outcome.value}</span>
-      <span :if={@outcome[:error]} class="bad">{@outcome.error}</span>
-      <span :if={@outcome[:warnings]} class="amber">{@outcome.warnings}</span>
+      <span :if={@outcome[:error]} class="bad"><.words text={@outcome.error} /></span>
+      <span :if={@outcome[:warnings]} class="amber"><.words text={@outcome.warnings} /></span>
     </div>
     """
   end

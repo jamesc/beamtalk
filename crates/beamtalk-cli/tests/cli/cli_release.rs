@@ -1982,7 +1982,7 @@ fn release_launcher_rpc_resolves_own_class_straight_after_ping_test() {
     assert_eq!(missing.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&missing.stderr);
     assert!(
-        stderr.contains("No class is called NoSuchReleaseClass."),
+        stderr.contains("No class is called `NoSuchReleaseClass`."),
         "stderr: {stderr}"
     );
     for banned in ["repl", "--connect", "beamtalk run", "workspace"] {

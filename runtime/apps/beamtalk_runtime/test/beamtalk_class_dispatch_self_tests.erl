@@ -74,7 +74,7 @@ fallthrough_dnu_test_() ->
                 bt5430Missing,
                 fun(Error) ->
                     ?assertEqual(
-                        <<"BT5430Class class has no bt5430Missing.">>,
+                        <<"BT5430Class class has no `bt5430Missing`.">>,
                         beamtalk_error:format(Error)
                     )
                 end,

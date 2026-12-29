@@ -51,7 +51,7 @@ fn sample_reload_finding() -> crate::runtime::ReloadFinding {
         classification: "signature_change".to_string(),
         severity: "warning".to_string(),
         category: Some("Dnu".to_string()),
-        message: "String has no +.".to_string(),
+        message: "String has no `+`.".to_string(),
         note: None,
         sites: vec![crate::runtime::ReloadSite {
             method: "refresh".to_string(),

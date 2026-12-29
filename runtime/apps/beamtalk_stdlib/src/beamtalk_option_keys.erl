@@ -45,7 +45,7 @@ refuse(Class, Selector, Known, Key) ->
         end,
     Message = beamtalk_near_names:with_near(
         beamtalk_error:format_text(
-            "Unknown option ~ts for ~ts '~ts'.", [shown(Key), Class, Selector]
+            "Unknown option `~ts` for ~ts `~ts`.", [shown(Key), Class, Selector]
         ),
         [<<"#", Name/binary>> || Name <- Near]
     ),

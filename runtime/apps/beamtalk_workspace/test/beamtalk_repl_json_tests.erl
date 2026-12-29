@@ -426,7 +426,7 @@ format_error_beamtalk_error_with_selector_test() ->
     ErrorWithSelector = beamtalk_error:with_selector(Error, super),
     Message = beamtalk_repl_json:format_error_message(ErrorWithSelector),
     ?assert(binary:match(Message, <<"Counter">>) =/= nomatch),
-    ?assert(binary:match(Message, <<" has no super.">>) =/= nomatch).
+    ?assert(binary:match(Message, <<" has no `super`.">>) =/= nomatch).
 
 format_error_beamtalk_error_with_hint_test() ->
     Error0 = beamtalk_error:new(does_not_understand, 'Integer'),
@@ -620,7 +620,7 @@ format_error_message_method_not_found_test() ->
     ),
     ?assertEqual(
         <<
-            "Bt7377NoClass has no increment.\n"
+            "Bt7377NoClass has no `increment`.\n"
             "Hint: Use :help Bt7377NoClass to see available methods."
         >>,
         Msg
@@ -644,7 +644,7 @@ format_error_message_eval_error_beamtalk_error_test() ->
         beamtalk_error:new(does_not_understand, 'Integer'), nonExistentMethod
     ),
     Msg = beamtalk_repl_json:format_error_message({eval_error, error, Error}),
-    ?assertEqual(<<"Integer has no nonExistentMethod.">>, Msg).
+    ?assertEqual(<<"Integer has no `nonExistentMethod`.">>, Msg).
 
 format_error_message_eval_error_beamtalk_error_with_hint_test() ->
     Error0 = beamtalk_error:new(instantiation_error, 'Actor'),

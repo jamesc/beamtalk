@@ -3816,7 +3816,7 @@ withTimeout: ms :: Integer | #infinity => ...
 restart: policy :: #temporary | #transient | #permanent => ...
 ```
 
-A singleton receiver resolves methods against `Symbol`'s protocol — `#infinity asString` infers `String`, and an unknown selector produces a warning naming the singleton (e.g. `#infinity has no frobnicate.`). Equality comparisons (`=:=`, `==`, `/=`, `=/=`) are excluded from this redirect so statically-decidable comparison hints still fire.
+A singleton receiver resolves methods against `Symbol`'s protocol — `#infinity asString` infers `String`, and an unknown selector produces a warning naming the singleton (e.g. ``#infinity has no `frobnicate`.``). Equality comparisons (`=:=`, `==`, `/=`, `=/=`) are excluded from this redirect so statically-decidable comparison hints still fire.
 
 Discriminate a singleton union with `=:=` (identity) and the branches narrow — see [Control Flow Narrowing](#control-flow-narrowing).
 
@@ -4800,7 +4800,7 @@ actor's code ran, and the mistake is the sender's. It is an error in the log, wi
 the class and the selector, and the actor carries on with its state:
 
 ```text
-[error] Counter has no incremnt, sent with !. It had no effect
+[error] Counter has no `incremnt`, sent with !. It had no effect
 ```
 
 - The compiler checks a cast like the same send without `!`: a wrong name, a
@@ -4901,7 +4901,7 @@ An `Actor subclass:`'s public method set *is* its message protocol — the check
    (db withTimeout: 30000) query: sql    // resolves query:'s real return, not Dynamic
 
    logger := Logger spawn
-   logger logg: "hi"                     // ⚠️ Logger has no logg:. Did you mean log:?
+   logger logg: "hi"                     // ⚠️ Logger has no `logg:`. Did you mean `log:`?
    ```
 
 See [ADR 0104](ADR/0104-typed-actor-protocols.md) for the full rationale, prior art, and the metaclass-aware constructor inference (ADR 0083) that types `spawn` / `spawnWith:`.
@@ -7291,7 +7291,7 @@ too. A rename is recorded under the new name: after `Foo renameTo: #Bar`, `:flus
 applies it. `Logger disableAllDebug` turns its debug target off, with all others.
 
 A comparison sends nothing to `Foo`: `x class == Foo` answers `false` when no class `Foo` exists,
-also when `Foo` has been renamed. The compiler warns `No class is called Foo.` about such a name.
+also when `Foo` has been renamed. The compiler warns ``No class is called `Foo`.`` about such a name.
 
 A subclass that is defined while its superclass is being renamed becomes a subclass of the renamed class.
 
@@ -7545,7 +7545,7 @@ at `Hint` severity (ADR 0100 Rule 1 — a single closed-complete receiver):
 
 ```text
 ℹ reload check: Counter>>reset was removed; 1 caller re-checked, 1 stale
-   AdminPanel>>onClick (line 9): Counter has no reset.
+   AdminPanel>>onClick (line 9): Counter has no `reset`.
    (Hint severity per ADR 0100 Rule 1 — single closed receiver)
 ```
 
@@ -7849,7 +7849,7 @@ continues on a wrong-shaped map, and nothing is lost in the meantime. The
 error is a `#timeout` like any other, and its hint says why there is no answer:
 
 ```text
-Cart <0.412.0> is suspended because its migration failed during a reload: Cart class >> migrateFromV1: raised Dictionary has no item. Fix it and reload Cart, or end the actor with 'kill'
+Cart <0.412.0> is suspended because its migration failed during a reload: Cart class >> migrateFromV1: raised Dictionary has no `item`. Fix it and reload Cart, or end the actor with 'kill'
 ```
 
 Instances also stay suspended when their class is redefined as one that is no
@@ -10439,7 +10439,7 @@ Each raises a structured `does_not_understand` whose hint names the bit size:
 <!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 tail size
-// => does_not_understand: Bitstring has no size.
+// => does_not_understand: Bitstring has no `size`.
 //    Hint: a Bitstring is not byte-aligned (5 bits); use 'bitSize'/'toBits',
 //    or 'asBinary' to check alignment
 ```

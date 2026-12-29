@@ -96,7 +96,7 @@ the_names_are_looked_for_when_the_error_is_shown_test() ->
 
 the_names_of_a_text_are_given_with_it_test() ->
     ?assertMatch(
-        {<<"Integer has no nosuch.">>, none},
+        {<<"Integer has no `nosuch`.">>, none},
         beamtalk_error:format_with_near(beamtalk_error:does_not_understand('Integer', nosuch))
     ),
     Error = beamtalk_error:with_message(
@@ -112,7 +112,7 @@ a_near_name_stands_in_for_the_hint_test() ->
     Error = beamtalk_error:new(class_not_found, 'Bt7377Missing'),
     Marked = beamtalk_error:with_near(Error, {class, 'Bt7377Missing'}, <<"Define it">>),
     ?assertEqual(
-        <<"No class is called Bt7377Missing.\nHint: Define it">>, beamtalk_error:format(Marked)
+        <<"No class is called `Bt7377Missing`.\nHint: Define it">>, beamtalk_error:format(Marked)
     ),
     %% The mark is not the program's business.
     Wrapped = beamtalk_exception_handler:wrap(Marked),
@@ -121,7 +121,7 @@ a_near_name_stands_in_for_the_hint_test() ->
 %% A hint about just this error stays, and no guess is put beside it.
 a_hint_that_knows_better_stays_test() ->
     Error = beamtalk_error:new(does_not_understand, 'Integer', iszero, <<"Ask the zero">>),
-    ?assertEqual(<<"Integer has no iszero.\nHint: Ask the zero">>, beamtalk_error:format(Error)).
+    ?assertEqual(<<"Integer has no `iszero`.\nHint: Ask the zero">>, beamtalk_error:format(Error)).
 
 an_ended_actor_is_named_test() ->
     Pid = spawn(fun() -> ok end),

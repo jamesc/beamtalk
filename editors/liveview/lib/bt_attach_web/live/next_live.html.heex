@@ -257,7 +257,7 @@
 
         <section :if={@view == :code and match?(%{error: error} when is_binary(error), @page)}>
           <h1>{@page.name}</h1>
-          <.trouble>{@page.error}</.trouble>
+          <.trouble><.words text={@page.error} /></.trouble>
           <p :if={@page[:unknown] and String.ends_with?(@page.name, "Test")} class="mute">
             Test classes are loaded only when you ask for them, under <.link
               patch={Paths.tests()}
@@ -919,7 +919,7 @@
                 {finding.class}
               </.link>
               <span class="places"><.site_links sites={finding.sites} /></span>
-              <p class="small lines">{Changes.said(finding)}</p>
+              <p class="small lines" phx-no-format><.words text={Changes.said(finding)} /></p>
             </div>
             <p :if={length(@findings) > 50} class="mute small">
               and {length(@findings) - 50} more

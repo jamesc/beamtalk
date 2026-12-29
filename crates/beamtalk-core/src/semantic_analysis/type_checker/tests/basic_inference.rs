@@ -456,7 +456,10 @@ fn a_near_selector_is_in_the_message() {
     let checker = check(&module, &hierarchy);
     assert_eq!(checker.diagnostics().len(), 1);
     let diag = &checker.diagnostics()[0];
-    assert_eq!(diag.message, "String has no lenght. Did you mean length?");
+    assert_eq!(
+        diag.message,
+        "String has no `lenght`. Did you mean `length`?"
+    );
     assert_eq!(diag.hint, None);
 }
 

@@ -59,7 +59,7 @@ methodHelp isEmpty
 
 // help: with unknown class name raises class_not_found error
 Beamtalk help: #NoSuchClass
-// => ERROR: No class is called NoSuchClass.
+// => ERROR: No class is called `NoSuchClass`.
 
 // ===========================================================================
 // HELP:SELECTOR: — ERROR: METHOD NOT FOUND

@@ -542,7 +542,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
       )
 
     ~H"""
-    <Components.trouble :if={@error}>{@error}</Components.trouble>
+    <Components.trouble :if={@error}><Components.words text={@error} /></Components.trouble>
     <div :for={test <- @failures} class="failed">
       <.link :if={test.to} patch={test.to} class="link mono">{if @of == :all and
                                                                    test.name != test.class,

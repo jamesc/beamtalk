@@ -3,7 +3,7 @@
 
 defmodule BtAttachWeb.Live.Next.Near do
   @moduledoc """
-  The near names of an error in the panel of `/next` (BT-7377): "Did you mean Account?",
+  The near names of an error in the panel of `/next` (BT-7377): "Did you mean `Account`?",
   where a click on the name corrects what was run.
 
   The workspace looks for the names and gives them with the error
@@ -42,8 +42,9 @@ defmodule BtAttachWeb.Live.Next.Near do
   defp words(name), do: Regex.scan(~r/[^:]+:?/, name) |> List.flatten()
 
   defp replaced(code, from, to) do
-    # Not a part of a longer name, nor `x:` of `x:=`.
-    ends = if String.ends_with?(from, ":"), do: "(?!=)", else: "(?![\\w:])"
+    # Not a part of a longer name, nor `x:` of `x:=`, nor a variable that is assigned: the
+    # statements after it still use its name.
+    ends = if String.ends_with?(from, ":"), do: "(?!=)", else: "(?![\\w:]|\\s*:=)"
     word = Regex.compile!("(?<![\\w])" <> Regex.escape(from) <> ends, "u")
 
     if Regex.match?(word, code),
@@ -51,22 +52,22 @@ defmodule BtAttachWeb.Live.Next.Near do
       else: {:halt, nil}
   end
 
-  @doc "`text` in pieces: each of `names` after its \"Did you mean\" as `{:name, name}`."
-  @spec parts(String.t(), [String.t()]) :: [String.t() | {:name, String.t()}]
-  def parts(text, names) do
-    case String.split(text, "Did you mean ", parts: 2) do
-      [said, asked] -> [said <> "Did you mean " | Enum.reject(pieces(asked, names), &(&1 == ""))]
-      [_] -> [text]
-    end
-  end
+  @doc """
+  `text` in pieces: each name between backticks as `{:code, name}`, and as `{:name, name}`
+  when it is one of `names` and follows the "Did you mean".
+  """
+  @spec parts(String.t(), [String.t()]) :: [String.t() | {:code | :name, String.t()}]
+  def parts(text, names \\ []) do
+    {pieces, _asked?} =
+      ~r/`[^`\n]+`/
+      |> Regex.split(text, include_captures: true, trim: true)
+      |> Enum.map_reduce(false, fn piece, asked? ->
+        case Regex.run(~r/\A`([^`\n]+)`\z/, piece) do
+          [_, name] -> {{if(asked? and name in names, do: :name, else: :code), name}, asked?}
+          nil -> {piece, asked? or piece =~ "Did you mean "}
+        end
+      end)
 
-  defp pieces(text, []), do: [text]
-
-  # The text has the names in this order.
-  defp pieces(text, [name | names]) do
-    case String.split(text, name, parts: 2) do
-      [before, rest] -> [before, {:name, name} | pieces(rest, names)]
-      [_] -> pieces(text, names)
-    end
+    pieces
   end
 end

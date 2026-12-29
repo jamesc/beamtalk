@@ -219,7 +219,11 @@ fn union_receiver_warns_when_non_nil_member_lacks_selector() {
         .iter()
         .filter(|d| d.message.contains(" has no "))
         .collect();
-    assert_eq!(dnu_hints.len(), 1, "Should warn that Integer has no trim.");
+    assert_eq!(
+        dnu_hints.len(),
+        1,
+        "Should warn that Integer has no `trim`."
+    );
     assert!(
         dnu_hints[0].message.contains("Integer"),
         "Warning should mention which member lacks the selector"
@@ -364,7 +368,7 @@ fn union_receiver_single_culprit_dnu_keeps_union_context_and_did_you_mean() {
     );
     assert_eq!(
         dnu[0].message.as_str(),
-        "String has no reverssed (in union String | Nil). Did you mean reversed?",
+        "String has no `reverssed` (in union String | Nil). Did you mean `reversed`?",
         "the single-culprit message must keep the same union-context \
          suffix every union DNU carries — see the multi-culprit branch's \
          message shape just below in the same function"
@@ -678,7 +682,11 @@ fn union_receiver_non_responding_member_does_not_widen_return_type() {
         .iter()
         .filter(|d| d.message.contains(" has no "))
         .collect();
-    assert_eq!(dnu_hints.len(), 1, "Should warn that Integer has no size.");
+    assert_eq!(
+        dnu_hints.len(),
+        1,
+        "Should warn that Integer has no `size`."
+    );
 }
 
 /// When NO union members respond, return Dynamic as fallback.

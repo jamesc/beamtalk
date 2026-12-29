@@ -80,7 +80,7 @@ defmodule BtAttachWeb.WorkspaceReloadFindingsTest do
       classification: Keyword.get(opts, :classification, :signature_change),
       severity: Keyword.get(opts, :severity, "warning"),
       category: Keyword.get(opts, :category, "Dnu"),
-      message: Keyword.get(opts, :message, "String has no +."),
+      message: Keyword.get(opts, :message, "String has no `+`."),
       note: Keyword.get(opts, :note),
       sites: Keyword.get(opts, :sites, [%{method: "refresh", line: 14}])
     }
@@ -119,7 +119,7 @@ defmodule BtAttachWeb.WorkspaceReloadFindingsTest do
           classification: "signature_change",
           severity: "warning",
           category: "Dnu",
-          message: "String has no +.",
+          message: "String has no `+`.",
           note: nil,
           sites: [%{method: "refresh", line: 14}]
         }
@@ -165,7 +165,7 @@ defmodule BtAttachWeb.WorkspaceReloadFindingsTest do
           classification: "signature_change",
           severity: "warning",
           category: "Dnu",
-          message: "String has no +.",
+          message: "String has no `+`.",
           note: nil,
           sites: [%{method: "refresh", line: 14}]
         }

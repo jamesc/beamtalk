@@ -1551,11 +1551,11 @@ impl Parser {
             let sent = code_to
                 .get(self.current - start - 1)
                 .map_or(selector.as_str(), |&end| &code[..end]);
-            format!("Did you mean self {sent}?")
+            format!("Did you mean `self {sent}`?")
         } else {
             "Put the object in front of it.".to_string()
         };
-        let message: EcoString = format!("{selector} has no receiver. {advice}").into();
+        let message: EcoString = format!("`{selector}` has no receiver. {advice}").into();
         self.diagnostics
             .insert(at, Diagnostic::error(message.clone(), first));
         Expression::Error { message, span }

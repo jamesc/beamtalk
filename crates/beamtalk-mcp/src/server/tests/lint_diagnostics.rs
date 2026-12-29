@@ -588,11 +588,11 @@ fn run_lint_structured_resolves_cross_file_trait_provided_method_bt_3673() {
         .map(|d| d.message.as_str())
         .collect();
     assert!(
-        messages.iter().any(|m| m.contains("has no bogus.")),
+        messages.iter().any(|m| m.contains("has no `bogus`.")),
         "control: `bogus` must be reported as DNU, got: {messages:?}"
     );
     assert!(
-        !messages.iter().any(|m| m.contains("has no tag.")),
+        !messages.iter().any(|m| m.contains("has no `tag`.")),
         "provided method `tag` must resolve on a cross-file trait user, got: {messages:?}"
     );
 }
@@ -651,7 +651,9 @@ fn run_lint_structured_package_comparable_shadows_the_stdlib_one_bt_3915() {
         "the package's own Comparable must resolve, got: {messages:?}"
     );
     assert!(
-        messages.iter().any(|m| m.contains("has no between:and:.")),
+        messages
+            .iter()
+            .any(|m| m.contains("has no `between:and:`.")),
         "Rank must not gain the stdlib Comparable's provisions, got: {messages:?}"
     );
 }

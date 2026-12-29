@@ -30,7 +30,7 @@ new3_creates_error_with_selector_test() ->
     ?assertEqual('foo', Error#beamtalk_error.selector),
     ?assertEqual(undefined, Error#beamtalk_error.hint),
     ?assertEqual(
-        {beamtalk_string, <<"Integer has no foo.">>}, Error#beamtalk_error.message
+        {beamtalk_string, <<"Integer has no `foo`.">>}, Error#beamtalk_error.message
     ).
 
 %%% Test: Create error with new/4
@@ -42,7 +42,7 @@ new4_creates_error_with_selector_and_hint_test() ->
     ?assertEqual('foo', Error#beamtalk_error.selector),
     ?assertEqual({beamtalk_string, Hint}, Error#beamtalk_error.hint),
     ?assertEqual(
-        {beamtalk_string, <<"Integer has no foo.">>}, Error#beamtalk_error.message
+        {beamtalk_string, <<"Integer has no `foo`.">>}, Error#beamtalk_error.message
     ).
 
 %%% Test: with_selector/2 adds selector and updates message
@@ -51,7 +51,7 @@ with_selector_adds_selector_test() ->
     Error = beamtalk_error:with_selector(Error0, 'foo'),
     ?assertEqual('foo', Error#beamtalk_error.selector),
     ?assertMatch(
-        {beamtalk_string, <<"Integer has no foo.">>}, Error#beamtalk_error.message
+        {beamtalk_string, <<"Integer has no `foo`.">>}, Error#beamtalk_error.message
     ).
 
 %%% Test: with_hint/2 adds hint
@@ -105,7 +105,7 @@ format_without_hint_test() ->
     Error = beamtalk_error:with_selector(Error0, 'foo'),
     Formatted = beamtalk_error:format(Error),
     ?assert(is_binary(Formatted)),
-    ?assertEqual(<<"Integer has no foo.">>, Formatted).
+    ?assertEqual(<<"Integer has no `foo`.">>, Formatted).
 
 %%% Test: format/1 includes hint when present and always returns binary (not iolist)
 format_with_hint_test() ->
@@ -117,7 +117,7 @@ format_with_hint_test() ->
     Formatted = beamtalk_error:format(Error),
     ?assert(is_binary(Formatted)),
     Expected =
-        <<"Integer has no foo.">>,
+        <<"Integer has no `foo`.">>,
     ?assertEqual(Expected, Formatted).
 
 %%% Test: Pipeline style error construction
@@ -142,7 +142,7 @@ does_not_understand_message_test() ->
 
     Error2 = beamtalk_error:with_selector(Error1, 'foo'),
     ?assertEqual(
-        {beamtalk_string, <<"Integer has no foo.">>}, Error2#beamtalk_error.message
+        {beamtalk_string, <<"Integer has no `foo`.">>}, Error2#beamtalk_error.message
     ).
 
 %%% Test: immutable_value message generation
@@ -196,7 +196,7 @@ does_not_understand_with_hint_test() ->
     ?assertEqual('Integer', Error#beamtalk_error.class),
     ?assertEqual('foo', Error#beamtalk_error.selector),
     ?assertEqual(
-        {beamtalk_string, <<"Integer has no foo.">>}, Error#beamtalk_error.message
+        {beamtalk_string, <<"Integer has no `foo`.">>}, Error#beamtalk_error.message
     ),
     ?assertEqual(
         {beamtalk_string, <<"Check spelling or use 'respondsTo:' to verify method exists">>},
@@ -206,7 +206,7 @@ does_not_understand_with_hint_test() ->
 
     Formatted = iolist_to_binary(beamtalk_error:format(Error)),
     Expected =
-        <<"Integer has no foo.">>,
+        <<"Integer has no `foo`.">>,
     ?assertEqual(Expected, Formatted).
 
 %%% Tests for new error kinds
@@ -214,11 +214,11 @@ does_not_understand_with_hint_test() ->
 class_not_found_message_test() ->
     Error = beamtalk_error:new(class_not_found, 'Counter'),
     ?assertEqual(
-        {beamtalk_string, <<"No class is called Counter.">>}, Error#beamtalk_error.message
+        {beamtalk_string, <<"No class is called `Counter`.">>}, Error#beamtalk_error.message
     ),
     ErrorWithSel = beamtalk_error:with_selector(Error, increment),
     ?assertEqual(
-        {beamtalk_string, <<"No class is called Counter.">>},
+        {beamtalk_string, <<"No class is called `Counter`.">>},
         ErrorWithSel#beamtalk_error.message
     ).
 
@@ -430,7 +430,7 @@ format_reason_with_exception_tagged_map_test() ->
     Wrapped = #{'$beamtalk_class' => 'NoSuchMethodError', error => Error1},
     Result = beamtalk_error:format_reason(error, Wrapped),
     ?assert(is_binary(Result)),
-    ?assertEqual(<<"String has no push:. (String:does_not_understand)">>, Result).
+    ?assertEqual(<<"String has no `push:`. (String:does_not_understand)">>, Result).
 
 format_reason_with_arbitrary_term_test() ->
     Result = beamtalk_error:format_reason(error, {badmatch, 42}),
@@ -758,7 +758,7 @@ concat_dnu_hint_test_() ->
 removed_method_hint_test_() ->
     [
         ?_assertEqual(
-            <<"Float has no isNaN.\nHint: ",
+            <<"Float has no `isNaN`.\nHint: ",
                 (maps:get({'Float', isNaN}, ?BT_REMOVED_METHODS))/binary>>,
             beamtalk_error:format(beamtalk_error:does_not_understand('Float', isNaN))
         ),
@@ -778,7 +778,7 @@ removed_class_hint_test() ->
         beamtalk_error:format(beamtalk_class_dispatch:no_class_error('Future', new))
     end,
     ?assertEqual(
-        <<"No class is called Future.\nHint: ", Hint/binary>>, Format()
+        <<"No class is called `Future`.\nHint: ", Hint/binary>>, Format()
     ),
     %% A class of that name of the user's own, whose module was refused at load.
     Refused = beamtalk_error:new(abi_mismatch, 'Future', undefined, <<"rebuild it">>),
@@ -813,7 +813,7 @@ non_await_dnu_hint_unchanged_test() ->
     #beamtalk_error{hint = {beamtalk_string, Hint}} =
         Error = beamtalk_error:does_not_understand('Integer', foo),
     ?assertEqual(<<"Check spelling or use 'respondsTo:' to verify method exists">>, Hint),
-    ?assertEqual(<<"Integer has no foo.">>, beamtalk_error:format(Error)).
+    ?assertEqual(<<"Integer has no `foo`.">>, beamtalk_error:format(Error)).
 
 %%% ---------------------------------------------------------------------------
 %%% raise_arg_type/6 (ADR 0160 decisions 4 and 5)
@@ -1052,12 +1052,12 @@ slow_actor_and_block_arity_test_() ->
     Shown = fun beamtalk_error:format/1,
     [
         ?_assertEqual(
-            <<"This Account did not answer slow in time (", Identity/binary,
+            <<"This Account did not answer `slow` in time (", Identity/binary,
                 "). It may be busy, or waiting for another actor.">>,
             Shown(beamtalk_error:actor_timeout('Account', slow, self()))
         ),
         ?_assertEqual(
-            <<"This actor did not answer slow in time. It may be busy, or waiting for another actor.">>,
+            <<"This actor did not answer `slow` in time. It may be busy, or waiting for another actor.">>,
             Shown(beamtalk_error:actor_timeout(slow))
         ),
         ?_assertMatch(

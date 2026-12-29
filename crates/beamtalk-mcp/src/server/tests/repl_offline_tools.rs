@@ -405,7 +405,7 @@ async fn profile_sends_code_and_returns_the_report() {
 
 #[tokio::test]
 async fn profile_reports_an_error_in_the_code() {
-    let (_fake, mcp) = fake_mcp(respond_error("Counter has no nope.")).await;
+    let (_fake, mcp) = fake_mcp(respond_error("Counter has no `nope`.")).await;
     let result = mcp
         .profile(Parameters(ProfileParams {
             code: "Counter nope".to_string(),

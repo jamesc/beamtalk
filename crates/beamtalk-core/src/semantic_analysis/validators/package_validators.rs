@@ -437,13 +437,13 @@ mod tests {
         ] {
             assert_eq!(
                 class_name_errors(src),
-                ["No class is called json@Ctr."],
+                ["No class is called `json@Ctr`."],
                 "for {src:?}"
             );
         }
         assert_eq!(
             class_name_errors("json@Integer"),
-            ["No class is called json@Integer."]
+            ["No class is called `json@Integer`."]
         );
     }
 
@@ -474,7 +474,7 @@ mod tests {
         };
         assert_eq!(
             errors("json@Value subclass: Foo\n  bar => 1"),
-            ["No class is called json@Value."]
+            ["No class is called `json@Value`."]
         );
         assert_eq!(errors("stdlib@Value subclass: Foo\n  bar => 1"), [""; 0]);
         assert_eq!(errors("json@Unheard subclass: Foo\n  bar => 1"), [""; 0]);
@@ -737,7 +737,7 @@ mod tests {
         assert_eq!(errors("stdlib@Integer subclass: X").len(), 1);
         assert_eq!(
             errors("json@Integer subclass: X"),
-            ["No class is called json@Integer."]
+            ["No class is called `json@Integer`."]
         );
     }
 

@@ -180,7 +180,7 @@ Bt3277WidgetUser new makeWidget sayHi
 
 // The old class name no longer resolves.
 Bt3277Widget
-// => ERROR: No class is called Bt3277Widget.
+// => ERROR: No class is called `Bt3277Widget`.
 
 // ===========================================================================
 // STEP 5 — :flush-destructive #Bt3277Doohickey MOVES THE FILE AND REWRITES
@@ -256,7 +256,7 @@ Bt3277WidgetUser new makeWidget sayHi
 // The renamed class's old name resolves to nothing, even after reload — the
 // old `Bt3277Widget.bt` file is gone, so nothing could reload it back.
 Bt3277Widget
-// => ERROR: No class is called Bt3277Widget.
+// => ERROR: No class is called `Bt3277Widget`.
 
 // ===========================================================================
 // CLEANUP

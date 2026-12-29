@@ -115,15 +115,18 @@ pub(crate) fn with_near_names(message: &str, names: &[EcoString]) -> EcoString {
         return message.into();
     };
     if others.is_empty() {
-        ecow::eco_format!("{message} Did you mean {last}?")
+        ecow::eco_format!("{message} Did you mean `{last}`?")
     } else {
-        ecow::eco_format!("{message} Did you mean {} or {last}?", others.join(", "))
+        ecow::eco_format!(
+            "{message} Did you mean `{}` or `{last}`?",
+            others.join("`, `")
+        )
     }
 }
 
 /// What a class name that no class has is answered with.
 pub(crate) fn no_class_message(name: &str) -> EcoString {
-    ecow::eco_format!("No class is called {name}.")
+    ecow::eco_format!("No class is called `{name}`.")
 }
 
 /// What a send that nothing answers is answered with. `receiver` is the class of the
@@ -146,7 +149,7 @@ pub(crate) fn no_method_message(
     let receiver = names.join(", ");
     let side = if class_side { " class" } else { "" };
     let verb = if names.len() > 1 { "have" } else { "has" };
-    ecow::eco_format!("{receiver}{side} {verb} no {selector}{context}.")
+    ecow::eco_format!("{receiver}{side} {verb} no `{selector}`{context}.")
 }
 
 #[cfg(test)]
@@ -156,8 +159,8 @@ mod tests {
     #[test]
     fn nil_is_written_as_in_the_source_in_a_union_too() {
         let said = |receiver| no_method_message(receiver, false, "size", " (in union A | Nil)");
-        assert_eq!(said("Nil"), "nil has no size (in union A | Nil).");
-        assert_eq!(said("A, Nil"), "A, nil have no size (in union A | Nil).");
+        assert_eq!(said("Nil"), "nil has no `size` (in union A | Nil).");
+        assert_eq!(said("A, Nil"), "A, nil have no `size` (in union A | Nil).");
     }
 
     fn corpus() -> serde_json::Value {

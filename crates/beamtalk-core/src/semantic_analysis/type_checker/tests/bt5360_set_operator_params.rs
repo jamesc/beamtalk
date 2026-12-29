@@ -259,7 +259,7 @@ fn send_to_an_intersection_receiver_is_checked_for_dnu() {
         .map(|d| d.message.to_string())
         .filter(|m| m.contains(" has no "))
         .collect();
-    assert_eq!(dnus, vec!["Collection has no frobnicate.".to_string()]);
+    assert_eq!(dnus, vec!["Collection has no `frobnicate`.".to_string()]);
 }
 
 #[test]

@@ -77,7 +77,7 @@ TestCase subclass: ValueDnuOverrideTest
   testOverrideCanRefuse =>
     p := self untyped: Bt6727EchoProxy new
     e := [p refused] on: RuntimeError do: [:ex | ex]
-    self assert: e message equals: "Bt6727EchoProxy has no refused."
+    self assert: e message equals: "Bt6727EchoProxy has no `refused`."
 
   testErrorRaisedInOverrideSurfaces =>
     p := self untyped: Bt6727EchoProxy new

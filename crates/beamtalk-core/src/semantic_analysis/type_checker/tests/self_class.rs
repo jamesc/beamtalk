@@ -154,7 +154,7 @@ fn basic_new_is_not_understood() {
         let messages = dnu_diags(&format!(
             "typed {receiver} subclass: Tag\n  class make -> Tag => self basicNew\n"
         ));
-        assert_eq!(messages, ["Tag class has no basicNew."], "{receiver}");
+        assert_eq!(messages, ["Tag class has no `basicNew`."], "{receiver}");
     }
 }
 

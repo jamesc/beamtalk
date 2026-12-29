@@ -272,8 +272,8 @@ uninitialized-field check) or not (a `native:` backing's `{stop, Error}`). A cla
 -spec start_reason_hint(term()) -> term().
 start_reason_hint(#beamtalk_error{} = Error) ->
     %% Made when the start fails, not when it is shown, so without the near names.
-    {Message, Hint, none} = shown_parts(Error, fun(_Query) -> [] end),
-    format_parts(Message, Hint);
+    {Text, none} = format_with_near(Error, fun(_Query) -> [] end),
+    Text;
 start_reason_hint(#{?BT_CLASS_TAG_KEY := _, error := #beamtalk_error{} = Error}) ->
     start_reason_hint(Error);
 start_reason_hint({undef, [{Module, init, _Args, _Location} | _]} = Reason) ->
@@ -369,12 +369,9 @@ value): callers that surface it to `.bt` as text must wrap it via
 
 Example:
   beamtalk_error:format(Error)
-  % => <<"Integer has no iszero. Did you mean isZero?">>
+  % => <<"Integer has no `iszero`. Did you mean `isZero`?">>
 """.
 -spec format(#beamtalk_error{}) -> binary().
-format(#beamtalk_error{message = Message, hint = Hint, details = #{signal_reason := Reason}}) ->
-    %% BT-4159: `signal:reason:` — show the reason in uncaught reports.
-    <<(format_parts(Message, Hint))/binary, "\nReason: ", (format_reason_term(Reason))/binary>>;
 format(#beamtalk_error{} = Error) ->
     {Text, _Near} = format_with_near(Error),
     Text.
@@ -384,10 +381,19 @@ format(#beamtalk_error{} = Error) ->
 clickable: `none` when the text has none, else the name that is wrong and those names.
 """.
 -spec format_with_near(#beamtalk_error{}) -> {binary(), near()}.
-format_with_near(#beamtalk_error{details = #{signal_reason := _}} = Error) ->
-    {format(Error), none};
-format_with_near(#beamtalk_error{} = Error) ->
-    {Message, Hint, Near} = shown_parts(Error, fun beamtalk_near_names:find/1),
+format_with_near(Error) ->
+    format_with_near(Error, fun beamtalk_near_names:find/1).
+
+-spec format_with_near(#beamtalk_error{}, fun((beamtalk_near_names:query()) -> [binary()])) ->
+    {binary(), near()}.
+format_with_near(
+    #beamtalk_error{message = Message, hint = Hint, details = #{signal_reason := Reason}}, _Find
+) ->
+    %% BT-4159: `signal:reason:` — show the reason in uncaught reports.
+    Text = format_parts(Message, Hint),
+    {<<Text/binary, "\nReason: ", (format_reason_term(Reason))/binary>>, none};
+format_with_near(#beamtalk_error{} = Error, Find) ->
+    {Message, Hint, Near} = shown_parts(Error, Find),
     {format_parts(Message, Hint), Near}.
 
 %% The message and the hint as they are shown, and the near names in the message. A hint
@@ -912,9 +918,9 @@ The words for a class and for a method that is not there are the compiler's too:
 generate_message(does_not_understand, Class, undefined) ->
     chars_to_binary(io_lib:format("~ts does not understand message", [Class]));
 generate_message(does_not_understand, 'UndefinedObject', Selector) ->
-    chars_to_binary(io_lib:format("nil has no ~ts.", [Selector]));
+    chars_to_binary(io_lib:format("nil has no `~ts`.", [Selector]));
 generate_message(does_not_understand, Class, Selector) ->
-    chars_to_binary(io_lib:format("~ts has no ~ts.", [Class, Selector]));
+    chars_to_binary(io_lib:format("~ts has no `~ts`.", [Class, Selector]));
 generate_message(immutable_value, Class, undefined) ->
     chars_to_binary(io_lib:format("Cannot mutate ~ts (immutable value)", [Class]));
 generate_message(immutable_value, Class, Selector) ->
@@ -1297,7 +1303,7 @@ actor_timeout(Selector) ->
 
 -doc """
 The `timeout` error for an actor that did not answer the send of `Selector` in time:
-`This Account did not answer slow in time (0.1668.0). It may be busy, or waiting for another
+"This Account did not answer `slow` in time (0.1668.0). It may be busy, or waiting for another
 actor.` `Class` and `Receiver` are as in `actor_dead/3`; `Receiver` may be `undefined`.
 """.
 -spec actor_timeout(atom(), atom(), pid() | {atom(), node()} | undefined) -> #beamtalk_error{}.
@@ -1317,7 +1323,7 @@ slow_actor(#beamtalk_error{selector = Selector} = Error, Class, Receiver, More) 
             _ -> [" (", actor_identity(Receiver), ")"]
         end,
     Message = [
-        [actor_words(Class), " did not answer ", atom_to_binary(Selector), " in time"],
+        [actor_words(Class), " did not answer `", atom_to_binary(Selector), "` in time"],
         [Which, ".", More]
     ],
     with_message(Error, chars_to_binary(Message)).
@@ -1377,12 +1383,12 @@ does_not_understand(Class, Selector) ->
 -doc "The message for a class name that no class has: a binary when no atom has it.".
 -spec no_class_message(atom() | binary()) -> binary().
 no_class_message(Name) ->
-    format_text("No class is called ~ts.", [Name]).
+    format_text("No class is called `~ts`.", [Name]).
 
 -doc """
 The error of a question about a method that `Class` does not have on its class side, or on
-neither side, such as `:help Counter foo`. `Selector` is a binary when no atom of that name exists. `Hint` is shown
-when no name is near.
+neither side, such as `:help Counter foo`. `Selector` is a binary when no atom of that
+name exists. `Hint` is shown when no name is near.
 """.
 -spec method_not_there(atom(), both | class, atom() | binary(), binary()) ->
     #beamtalk_error{}.
@@ -1402,7 +1408,7 @@ method_not_there(Class, Side, Selector, Hint) ->
 
 -spec class_has_no(atom(), atom() | binary()) -> binary().
 class_has_no(Class, Selector) ->
-    format_text("~ts class has no ~ts.", [Class, Selector]).
+    format_text("~ts class has no `~ts`.", [Class, Selector]).
 
 -doc "`does_not_understand/2` for a message to the class itself.".
 -spec class_does_not_understand(atom(), atom()) -> #beamtalk_error{}.
@@ -1411,4 +1417,4 @@ class_does_not_understand(Class, Selector) ->
     Error = with_message(
         does_not_understand(Class, Selector), class_has_no(Class, Selector)
     ),
-    with_details(Error, #{?BT_NEAR_KEY => {selector, Class, class, Selector}}).
+    with_details(Error, #{side => class, ?BT_NEAR_KEY => {selector, Class, class, Selector}}).

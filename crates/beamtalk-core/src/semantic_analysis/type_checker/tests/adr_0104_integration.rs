@@ -452,7 +452,7 @@ Object subclass: Client
         .expect("an unknown selector on a known Actor must emit a DNU diagnostic");
     assert_eq!(
         dnu.message.as_str(),
-        "Logger has no logg:. Did you mean log:?",
+        "Logger has no `logg:`. Did you mean `log:`?",
         "cross-process DNU wording must match the unified local-send format"
     );
     assert_eq!(dnu.hint, None);

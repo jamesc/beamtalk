@@ -44,7 +44,7 @@ fn expression_warning_without_hint_has_no_hint_key() {
     // A selector with no near miss to suggest: the warning has no hint.
     let source = "Object subclass: Bt4449A\n  foo => \"abc\" zzqxwv\n";
     let response = handle_compile_expression(&compile_expression_request(source));
-    let w = warning_containing(&response, "has no zzqxwv.");
+    let w = warning_containing(&response, "has no `zzqxwv`.");
     assert_eq!(w.hint, None);
 }
 
@@ -66,7 +66,7 @@ fn file_compile_warning_carries_its_hint() {
 fn file_compile_warning_without_hint_has_no_hint_key() {
     let source = "Object subclass: Bt4449C\n  run => \"abc\" zzqxwv\n";
     let response = handle_compile(&compile_request(source));
-    let w = warning_containing(&response, "has no zzqxwv.");
+    let w = warning_containing(&response, "has no `zzqxwv`.");
     assert_eq!(w.hint, None);
 }
 
@@ -75,7 +75,7 @@ fn file_compile_warning_without_hint_has_no_hint_key() {
 fn near_names_are_in_the_message() {
     let response = handle_compile_expression(&compile_expression_request("\"abc\" sizee"));
     let w = warning_containing(&response, "sizee");
-    assert_eq!(w.message, "String has no sizee. Did you mean size?");
+    assert_eq!(w.message, "String has no `sizee`. Did you mean `size`?");
     assert_eq!(w.hint, None);
 }
 
@@ -83,7 +83,10 @@ fn near_names_are_in_the_message() {
 #[test]
 fn file_compile_warning_carries_its_line() {
     let source = "Object subclass: Bt6983A\n\n  run => \"abc\" zzqxwv\n";
-    let w = warning_containing(&handle_compile(&compile_request(source)), "has no zzqxwv.");
+    let w = warning_containing(
+        &handle_compile(&compile_request(source)),
+        "has no `zzqxwv`.",
+    );
     assert_eq!((w.line, w.file), (Some(3), None));
 }
 

@@ -1983,7 +1983,7 @@ require_class_of_package_test_() ->
                 class_not_found,
                 'Integer',
                 foo,
-                {beamtalk_string, <<"No class is called json@Integer.">>},
+                {beamtalk_string, <<"No class is called `json@Integer`.">>},
                 require(<<"json">>, 'Integer', foo)
             ),
             ?assertBtErrorHint(
@@ -1999,7 +1999,7 @@ require_class_of_package_test_() ->
                 class_not_found,
                 'Integer',
                 undefined,
-                {beamtalk_string, <<"No class is called json@Integer.">>},
+                {beamtalk_string, <<"No class is called `json@Integer`.">>},
                 require(<<"json">>, 'Integer', undefined)
             )
         end},

@@ -29,7 +29,7 @@ typed Value subclass: Source
 ",
     );
     assert!(
-        dnu_on(&diags, "#ok has no foo."),
+        dnu_on(&diags, "#ok has no `foo`."),
         "the cached `#ok` return should drive a DNU on the caller, got: {diags:#?}"
     );
 }
@@ -49,7 +49,7 @@ typed Value subclass: Source
 ",
     );
     assert!(
-        dnu_on(&diags, "#ok has no bar."),
+        dnu_on(&diags, "#ok has no `bar`."),
         "`A` should bind to `#ok`, got: {diags:#?}"
     );
 }
@@ -69,7 +69,7 @@ typed Value subclass: Source
 ",
     );
     assert!(
-        dnu_on(&diags, "#ok has no baz."),
+        dnu_on(&diags, "#ok has no `baz`."),
         "the `#ok` binding should survive a Dynamic sibling, got: {diags:#?}"
     );
 }

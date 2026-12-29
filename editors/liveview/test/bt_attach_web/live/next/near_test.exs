@@ -27,7 +27,12 @@ defmodule BtAttachWeb.Live.Next.NearTest do
 
   test "only the whole name is replaced" do
     assert offers("cnt := b cnt. cntr", "cnt", ["count"]) ==
-             [{"count", "count := b count. cntr"}]
+             [{"count", "cnt := b count. cntr"}]
+
+    # The variable that is assigned keeps its name: the next statement uses it.
+    assert offers("cnt:= b cnt\ncnt + 1", "cnt", ["count"]) == [
+             {"count", "cnt:= b count\ncount + 1"}
+           ]
 
     assert offers("x cnt: 1", "cnt", ["count"]) == []
     assert offers("cnt:=1", "cnt:", ["count:"]) == []
@@ -41,9 +46,15 @@ defmodule BtAttachWeb.Live.Next.NearTest do
   end
 
   test "the names after the question are pieces of their own" do
-    assert Near.parts("No a. Did you mean at:, at:put: or b?\nHint: x", ["at:", "at:put:", "b"]) ==
+    assert Near.parts("No `a`. Did you mean `at:`, `at:put:` or `b`?\nHint: x", [
+             "at:",
+             "at:put:",
+             "b"
+           ]) ==
              [
-               "No a. Did you mean ",
+               "No ",
+               {:code, "a"},
+               ". Did you mean ",
                {:name, "at:"},
                ", ",
                {:name, "at:put:"},
@@ -55,5 +66,7 @@ defmodule BtAttachWeb.Live.Next.NearTest do
 
   test "a text without the question is one piece" do
     assert Near.parts("No Account.", ["Account"]) == ["No Account."]
+    assert Near.parts("No `Account`.", ["Account"]) == ["No ", {:code, "Account"}, "."]
+    assert Near.parts("a ` b\n` c") == ["a ` b\n` c"]
   end
 end

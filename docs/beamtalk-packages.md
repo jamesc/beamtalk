@@ -803,7 +803,7 @@ A transitive dependency must be declared directly to be named in a qualifier. Si
 The class must also be that package's. If `json` has no `Ctr` and your package has one, `json@Ctr` is an error, not your `Ctr`:
 
 ```text
-error: No class is called json@Ctr.
+error: No class is called `json@Ctr`.
    = help: The class Ctr is from package 'app', not 'json'. Write Ctr or app@Ctr for it
 ```
 

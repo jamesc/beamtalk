@@ -170,7 +170,7 @@ method_not_there(ClassName, Side, Selector) ->
 -doc """
 The one constructor for a `class_not_found` error, used by every op.
 
-The message is always `No class is called Name.` and `details` carries the class
+The message is always "No class is called `Name`." and `details` carries the class
 name. The hint depends on where the lookup failed (`Context`):
 
 - `repl`: point at `Workspace classes`

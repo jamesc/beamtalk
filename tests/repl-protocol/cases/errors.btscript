@@ -223,7 +223,7 @@ thisIsAVeryLongIdentifierNameThatGoesOnAndOnAndOnButShouldStillBeValid := 42
 
 // Accessing undefined class
 UndefinedClassXyz123 class
-// => ERROR: No class is called UndefinedClassXyz123.
+// => ERROR: No class is called `UndefinedClassXyz123`.
 
 // Sending message to undefined class (hits class_send defense-in-depth)
 UndefinedClassXyz123 new
@@ -236,4 +236,4 @@ $A = $A
 
 // Defining a method on a class that is not there (BT-7298)
 UndefinedClassXyz123 >> foo => 1
-// => ERROR: No class is called UndefinedClassXyz123.
+// => ERROR: No class is called `UndefinedClassXyz123`.

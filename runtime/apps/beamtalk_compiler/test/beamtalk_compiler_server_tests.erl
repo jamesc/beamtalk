@@ -1044,7 +1044,7 @@ api_compile_expression_warning_hint() ->
     ?assertMatch(
         [
             #{
-                message := <<"String has no sizee. Did you mean size?">>,
+                message := <<"String has no `sizee`. Did you mean `size`?">>,
                 subject := #{kind := unknown_selector, selector := <<"sizee">>}
             }
         ],
@@ -1055,7 +1055,7 @@ api_compile_expression_warning_hint() ->
     ?assertMatch(
         [
             #{
-                message := <<"No class is called NoSuchBt4449.">>,
+                message := <<"No class is called `NoSuchBt4449`.">>,
                 hint := <<"If it exists", _/binary>>
             }
         ],

@@ -12,7 +12,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   use BtAttachWeb, :html
 
   import BtAttachWeb.Live.Next.Components,
-    only: [bubble: 1, code: 1, doc: 1, folding: 1, pencil: 1]
+    only: [bubble: 1, code: 1, doc: 1, folding: 1, pencil: 1, words: 1]
 
   import Phoenix.LiveView, only: [connected?: 1, get_connect_params: 1, push_event: 3]
 
@@ -263,6 +263,11 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     """
   end
 
+  defp piece(%{part: {:code, name}} = assigns) do
+    assigns = assign(assigns, :name, name)
+    ~H|<code>{@name}</code>|
+  end
+
   defp piece(assigns), do: ~H|{@part}|
 
   attr :running, :any, required: true
@@ -442,10 +447,11 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   # One thing a run gave. A long one is cut: the page has to stay usable.
   defp given(assigns) do
     {text, cut?} = shown(assigns.text)
-    assigns = assign(assigns, text: text, cut?: cut?)
+    # What the program gave is shown as it is, backticks too.
+    assigns = assign(assigns, text: text, cut?: cut?, said?: assigns.class in ["bad", "amber"])
 
     ~H"""
-    <p class={["given mono", @class]} phx-no-format><span :if={@mark} class="mute" aria-hidden="true">{@mark}</span><.link :if={@to} patch={@to} class="link">{@text}</.link><span :if={!@to}>{@text}</span></p>
+    <p class={["given mono", @class]} phx-no-format><span :if={@mark} class="mute" aria-hidden="true">{@mark}</span><.link :if={@to} patch={@to} class="link">{@text}</.link><span :if={!@to}><.words :if={@said?} text={@text} />{if !@said?, do: @text}</span></p>
     <.cut :if={@cut?} />
     """
   end

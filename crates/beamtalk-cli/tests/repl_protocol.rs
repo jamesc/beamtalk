@@ -4265,7 +4265,7 @@ fn e2e_help_finds_project_alias_after_load_project_on_projectless_node() {
         .eval("Beamtalk help: LoadedPair")
         .expect_err(":help before load must not find the alias");
     assert!(
-        before.contains("No class is called LoadedPair."),
+        before.contains("No class is called `LoadedPair`."),
         "no project is loaded yet: {before}"
     );
     let response = client

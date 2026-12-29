@@ -27,7 +27,7 @@ typed Value subclass: Tv
 ";
     let dnus = dnu_messages(source);
     assert!(
-        dnus.iter().any(|m| m.contains("Number has no bitAnd:.")),
+        dnus.iter().any(|m| m.contains("Number has no `bitAnd:`.")),
         "expected `Number has no bitAnd:`, got: {dnus:?}"
     );
 }
@@ -84,7 +84,7 @@ typed Value subclass: TvNum
 ";
     let dnus = dnu_messages(source);
     assert!(
-        dnus.iter().any(|m| m.contains("Number has no bitAnd:.")),
+        dnus.iter().any(|m| m.contains("Number has no `bitAnd:`.")),
         "got: {dnus:?}"
     );
 }
@@ -128,7 +128,7 @@ typed Value subclass: TvDyn
     assert!(
         dnu_messages(dynamic)
             .iter()
-            .any(|m| m.contains("Number has no bitAnd:.")),
+            .any(|m| m.contains("Number has no `bitAnd:`.")),
         "an untyped step must keep the Number parameter"
     );
     let negative = r"

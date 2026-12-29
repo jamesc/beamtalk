@@ -1454,7 +1454,7 @@ Clients subscribe automatically on connection.
         "classification": "signature_change",
         "severity": "warning",
         "category": "Dnu",
-        "message": "String has no +.",
+        "message": "String has no `+`.",
         "note": null,
         "sites": [{"method": "refresh", "classSide": false, "line": 14}],
         "start": 0,
@@ -1498,7 +1498,7 @@ Errors are reported with structured messages:
 ```json
 {
   "id": "msg-001",
-  "error": "Integer has no foo.",
+  "error": "Integer has no `foo`.",
   "error_kind": "does_not_understand",
   "status": ["done", "error"]
 }

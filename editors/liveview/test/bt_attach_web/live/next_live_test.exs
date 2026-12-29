@@ -374,8 +374,11 @@ defmodule BtAttachWeb.NextLiveTest do
       Stub.put_eval_result(
         {:ok, %{errors: [], unchangedCount: 0}, "",
          [
-           %{message: "No class is called Nowhere. In src/a.bt at line 10", hint: "Not defined."},
-           %{message: "Integer has no foo. In src/a.bt at line 9", hint: nil}
+           %{
+             message: "No class is called `Nowhere`. In src/a.bt at line 10",
+             hint: "Not defined."
+           },
+           %{message: "Integer has no `foo`. In src/a.bt at line 9", hint: nil}
          ]}
       )
 
@@ -384,7 +387,7 @@ defmodule BtAttachWeb.NextLiveTest do
       render_async(view)
 
       assert view |> element(".entry .amber") |> render() =~
-               "Warning: No class is called Nowhere. In src/a.bt at line 10\nHint: Not defined.\n" <>
+               "Warning: No class is called `Nowhere`. In src/a.bt at line 10\nHint: Not defined.\n" <>
                  "Warning: Integer has no"
     end
 
@@ -1164,13 +1167,13 @@ defmodule BtAttachWeb.NextLiveTest do
     end
 
     test "a new class shows the compiler's warnings on lines of their own", %{conn: conn} do
-      Stub.put_save_warnings(["No class is called Nowhere.", "Unused variable x"])
+      Stub.put_save_warnings(["No class is called `Nowhere`.", "Unused variable x"])
       view = open(conn, "/next")
       view |> element(".list button", "New class") |> render_click()
       view |> form("#structure-form", name: "EventStore", superclass: "Object") |> render_submit()
 
       assert view |> element(".amber.lines[role=status]") |> render() =~
-               "when you save.\nWarning: No class is called Nowhere.\nWarning: Unused variable x"
+               "when you save.\nWarning: No class is called `Nowhere`.\nWarning: Unused variable x"
     end
 
     test "what is not a class name never reaches the workspace", %{conn: conn} do
@@ -2102,7 +2105,13 @@ defmodule BtAttachWeb.NextLiveTest do
     test "a command that is not of the box says where it is, or what is near", %{conn: conn} do
       view = open(conn, "/next")
       run_command(view, ":tset")
-      assert has_element?(view, last(".bad"), "There is no command :tset. Did you mean :test?")
+
+      assert has_element?(
+               view,
+               last(".bad"),
+               "There is no command :tset. Did you mean :test? :help lists them."
+             )
+
       run_command(view, ":xyzzy")
       assert has_element?(view, last(".bad"), "There is no command :xyzzy. :help lists them.")
       run_command(view, ":flush")
@@ -2271,9 +2280,9 @@ defmodule BtAttachWeb.NextLiveTest do
     test "a near name of an error corrects what was run, and the rest stays", %{conn: conn} do
       error =
         {:beamtalk_error, :class_not_found, :Acount, :spawn,
-         {:beamtalk_string, "No class is called Acount."}, :undefined,
+         {:beamtalk_string, "No class is called `Acount`."}, :undefined,
          %{
-           formatted: "No class is called Acount. Did you mean Account or Count?",
+           formatted: "No class is called `Acount`. Did you mean `Account` or `Count`?",
            near: %{name: "Acount", near: ["Account", "Count"]}
          }}
 
@@ -2288,6 +2297,8 @@ defmodule BtAttachWeb.NextLiveTest do
              |> render()
              |> LazyHTML.from_fragment()
              |> LazyHTML.text() =~ "No class is called Acount. Did you mean Account or Count?"
+
+      assert has_element?(view, ".entry:last-child .bad code", "Acount")
 
       view |> element(".entry:last-child .bad button", "Account") |> render_click()
       assert_push_event(view, "work_set", %{text: "b := Account spawn\nb balance"})

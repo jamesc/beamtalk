@@ -1312,7 +1312,7 @@ mod tests {
                     "classification": "signature_change",
                     "severity": "warning",
                     "category": "Dnu",
-                    "message": "String has no +.",
+                    "message": "String has no `+`.",
                     "note": null,
                     "sites": [{"method": "refresh", "line": 14}],
                     "start": 0,
@@ -1322,7 +1322,7 @@ mod tests {
             let notice = format_reload_check_notice(&data).expect("notice");
             assert_eq!(
                 notice,
-                "⚠ reload check: Counter>>getCount signature changed; 2 callers re-checked, 1 stale\n   Dashboard>>refresh (line 14): String has no +."
+                "⚠ reload check: Counter>>getCount signature changed; 2 callers re-checked, 1 stale\n   Dashboard>>refresh (line 14): String has no `+`."
             );
         }
 
@@ -1343,7 +1343,7 @@ mod tests {
                     "classification": "removal",
                     "severity": "hint",
                     "category": "Dnu",
-                    "message": "'Counter' has no reset.",
+                    "message": "'Counter' has no `reset`.",
                     "note": "removed by the reload of Counter",
                     "sites": [{"method": "onClick", "line": 9}],
                     "start": 0,

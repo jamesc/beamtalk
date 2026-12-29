@@ -702,7 +702,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     submit_and_settle(view, "#eval-form", %{expr: "#{name2} := #{class} spawn"})
 
     dnu_html = submit_and_settle(view, "#eval-form", %{expr: "#{name2} triple"})
-    assert dnu_html =~ "has no triple."
+    assert dnu_html =~ "has no `triple`."
 
     # The LiveView is still live and interactive after the removal (no crash /
     # disconnect): a follow-up eval still round-trips.
@@ -972,7 +972,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     assert tripled_html =~ "3"
 
     dnu_html = submit_and_settle(view, "#eval-form", %{expr: "#{name2} triple"})
-    assert dnu_html =~ "has no triple."
+    assert dnu_html =~ "has no `triple`."
 
     # The LiveView is still live and interactive after the rename.
     assert submit_and_settle(view, "#eval-form", %{expr: "6 * 7"}) =~ "42"
@@ -1165,7 +1165,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     name = "rrm_#{suffix}"
     submit_and_settle(view, "#eval-form", %{expr: "#{name} := #{class} spawn"})
     dnu_html = submit_and_settle(view, "#eval-form", %{expr: "#{name} greeting"})
-    assert dnu_html =~ "has no greeting."
+    assert dnu_html =~ "has no `greeting`."
 
     # BT-3194: before this fix, `"remove-method"` was missing from the revert
     # button's `c.kind in [...]` gate (workspace_live.ex), so this row rendered

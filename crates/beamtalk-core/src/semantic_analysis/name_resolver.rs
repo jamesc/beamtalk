@@ -274,7 +274,7 @@ impl NameResolver {
             if answered {
                 let diagnostic = &mut self.diagnostics[diagnostic];
                 diagnostic.message =
-                    format!("Nothing is called {name} here. Did you mean self {name}?").into();
+                    format!("Nothing is called `{name}` here. Did you mean `self {name}`?").into();
                 diagnostic.hint = None;
             }
         }

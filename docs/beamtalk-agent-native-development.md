@@ -243,7 +243,7 @@ The agent must parse this string, guess the cause, locate the relevant code.
 <!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 42 foo
-// Error: Integer has no foo.
+// Error: Integer has no `foo`.
 ```
 
 The error is a structured object (`#beamtalk_error{}`), not a string. It carries `kind`, `class`, `selector`, and `hint` fields — machine-readable, not text to parse.
@@ -252,7 +252,7 @@ The error is a structured object (`#beamtalk_error{}`), not a string. It carries
 ```beamtalk
 // Agent can catch and inspect errors as objects
 [42 foo] on: RuntimeError do: [:e |
-  e message     // => "Integer has no foo."
+  e message     // => "Integer has no `foo`."
 ]
 
 // Or prevent errors entirely via reflection:

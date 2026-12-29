@@ -1082,7 +1082,7 @@ fn run_names_actor_frames_for_a_dnu_in_an_actor_method_bt_4850() {
             .args(extra)
             .assert()
             .failure()
-            .stderr(contains("DnuActor has no noSuchThing."))
+            .stderr(contains("DnuActor has no `noSuchThing`."))
             .stderr(contains("  at DnuActor>>inner (src/DnuActor.bt:11)"))
             .stderr(contains("  at DnuActor>>outer (src/DnuActor.bt:7)"))
             .stderr(contains("  at DnuActor>>dispatch").not());

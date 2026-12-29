@@ -361,7 +361,7 @@ class_side_error_looks_on_the_class_side_test() ->
 make_method_not_found_error_quotes_selector_test() ->
     Error = beamtalk_interface:make_method_not_found_error('Counter', increment),
     ?assertEqual(
-        {beamtalk_string, <<"Counter has no increment.">>},
+        {beamtalk_string, <<"Counter has no `increment`.">>},
         Error#beamtalk_error.message
     ),
     ?assertEqual(increment, Error#beamtalk_error.selector),
