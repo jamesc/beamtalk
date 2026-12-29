@@ -1041,24 +1041,26 @@ kept_classes_follow() ->
     beamtalk_compiler_server:register_class('Bt7374Kept', kept_class('Integer')),
     ?assertEqual([0, 0], [kept_findings(true) || _ <- [1, 2]]).
 
-%% One request fails, as the compiler can't answer it. The next has the classes again.
+%% A request that has new classes does not get to the compiler. The next one gives them again.
 kept_classes_lost() ->
     beamtalk_compiler_server:clear_classes(),
     beamtalk_compiler_server:register_class('Bt7374Kept', kept_class('Integer')),
     ?assertEqual(0, kept_findings(true)),
-    %% White-box: only the server's process may use its port, which gets other classes here.
-    _ = sys:replace_state(beamtalk_compiler_server, fun(State) ->
-        [Port] = [Element || Element <- tuple_to_list(State), is_port(Element)],
-        _ = beamtalk_compiler_port:resolve_completion_type(Port, <<"1">>, {keep, 99, #{}}),
-        State
-    end),
-    ?assertMatch(
-        {error, [_]},
-        beamtalk_compiler_server:diagnostics(
-            ?USES_KEPT, <<"expression">>, #{class_hierarchy => true}
+    beamtalk_compiler_server:register_class('Bt7374Kept', kept_class('String')),
+    Lost = {error, [#{message => <<"lost">>}]},
+    ok = meck:new(beamtalk_compiler_port, [passthrough, no_link]),
+    try
+        ok = meck:expect(beamtalk_compiler_port, port_roundtrip, fun(_, _, _, _, _, _) -> Lost end),
+        ?assertEqual(
+            Lost,
+            beamtalk_compiler_server:diagnostics(
+                ?USES_KEPT, <<"expression">>, #{class_hierarchy => true}
+            )
         )
-    ),
-    ?assertEqual(0, kept_findings(true)).
+    after
+        meck:unload(beamtalk_compiler_port)
+    end,
+    ?assert(kept_findings(true) > 0).
 
 kept_classes_survive_an_overlay() ->
     beamtalk_compiler_server:clear_classes(),
