@@ -62,7 +62,7 @@ pub(super) fn ready(
     }
     let program = search_path::program(env.var_os("PATH").unwrap_or_default(), PROGRAM)
         .or_else(|| installed_on_windows(env))
-        .ok_or_else(|| not_installed(std::env::consts::OS, version))?;
+        .ok_or_else(|| not_installed(std::env::consts::OS, std::env::consts::ARCH, version))?;
     if !browser::has_screen(env) {
         miette::bail!("there is no screen to open the desktop app on");
     }
@@ -84,7 +84,13 @@ fn installed_on_windows(env: &Env) -> Option<PathBuf> {
 }
 
 /// What to do where this command can't install the app.
-fn not_installed(os: &str, version: &str) -> miette::Report {
+fn not_installed(os: &str, arch: &str, version: &str) -> miette::Report {
+    if os == "linux" && arch != "x86_64" {
+        return with_help(
+            miette!("there is no desktop app for Linux on this processor ({arch})"),
+            "without the app, `beamtalk ide` opens your browser",
+        );
+    }
     let from = match release_number(version) {
         Some(_) => format!("{RELEASES}/tag/v{version}"),
         None => format!("{RELEASES}/latest"),
@@ -728,10 +734,13 @@ mod tests {
 
     #[test]
     fn where_it_cannot_install_the_command_says_so() {
-        let said = help(&not_installed("linux", "0.12.0"));
+        let said = help(&not_installed("linux", "x86_64", "0.12.0"));
         assert!(said.contains("releases/tag/v0.12.0"), "{said}");
-        let said = help(&not_installed("windows", "0.12.0-dev+abc1234"));
+        let said = help(&not_installed("windows", "x86_64", "0.12.0-dev+abc1234"));
         assert!(said.contains("releases/latest"), "{said}");
+        let on_arm = not_installed("linux", "aarch64", "0.12.0");
+        assert!(on_arm.to_string().contains("no desktop app"), "{on_arm}");
+        assert!(!help(&on_arm).contains("releases/"), "{on_arm}");
     }
 
     #[test]

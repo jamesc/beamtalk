@@ -583,10 +583,10 @@ install_beamtalk() {
     ATTEMPT=1
     while ! fetch_and_verify; do
         if [ "${ATTEMPT}" -ge "${MAX_ATTEMPTS}" ]; then
-            # BT-7443: older releases have no package for it.
+            # BT-7443: older releases have no package for it, and a newer one may lack it.
             if [ "${PLATFORM}" = "linux-arm64" ] && [ "${NIGHTLY}" != "1" ]; then
-                echo "  Releases before 0.12.0 have no package for linux-arm64. Use --nightly to install"
-                echo "  the latest nightly build."
+                echo "  If this release has no package for linux-arm64 (none before 0.12.0 has one):"
+                echo "  Use --nightly to install the latest nightly build."
             fi
             exit 1
         fi

@@ -90,7 +90,7 @@ The repository variable `RELEASE_PUBLISH_MODE` is the owner's kill switch. `scri
 A failure of this job is red but holds nothing back for the other platforms:
 
 - **Nightly:** `publish-nightly` waits for the job. Without its package the nightly is published for the other platforms, and `install.sh --nightly` finds nothing for linux-arm64 until the next good nightly.
-- **Release:** `notify-uat` waits for the job, so that a package that was built is in the payload. Without it the release goes on to the gate, and `release-complete` is red. To add the package, use "Re-run failed jobs": GitHub then runs `notify-uat` again too. It has to, as `promote.yml` refuses a release with a file that the gate has not seen.
+- **Release:** `notify-uat` waits for the job, so that a package that was built is in the payload. Without it the release goes on to the gate, and `release-complete` is red. To add the package, use "Re-run failed jobs" **before the promotion**: GitHub then runs `notify-uat` again too. It has to, as `promote.yml` refuses a release with a file that the gate has not seen. After the promotion, don't re-run it: the job would add files that the gate has not seen to the published release. The package then comes with the next release.
 
 When the job has been green in the nightly for a week, it has to pass for a release: add `needs.linux-arm64.result == 'success'` to the condition of `notify-uat` in `release.yml`, and raise the count in `liveview-release.yml`'s publish check from 3 to 4.
 
