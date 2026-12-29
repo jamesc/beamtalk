@@ -89,7 +89,7 @@ A reload of the block's class has two effects, and neither stops the load:
   timer process monitors it and logs its end (`block_ended/3`). It then exits with the
   same reason, so the caller gets the exit signal as before. To live long enough for
   that, the timer process traps exits, and passes on any other exit signal
-  as an untrapped one would (`{'EXIT', _, _}` in `wait_or_cancel/3` and `await_block/4`).
+  as an untrapped one would (`{'EXIT', _, _}` in `wait_or_cancel/3` and `await_block/5`).
 
 ## FFI Shims
 
@@ -115,10 +115,8 @@ colon stripped. The colon-free functions (`'after'/2`, `every/2`, `sleep/1`,
 -endif.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk_max_timeout.hrl").
 -include_lib("kernel/include/logger.hrl").
-
-%% Largest delay `erlang:send_after/3` and `receive ... after` accept.
--define(MAX_TIMEOUT_MS, 4294967295).
 
 -type t() :: #{?BT_CLASS_TAG_KEY := 'Timer', atom() => term()}.
 -export_type([t/0]).

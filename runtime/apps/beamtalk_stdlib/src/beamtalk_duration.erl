@@ -37,6 +37,7 @@ without dispatching (ADR 0002). `>`, `<=` and `>=` come from `Comparable`.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk_max_timeout.hrl").
 
 %% Class methods
 -export([milliseconds/1, seconds/1, minutes/1, hours/1, days/1]).
@@ -54,9 +55,6 @@ without dispatching (ADR 0002). `>`, `<=` and `>=` come from `Comparable`.
 
 -type t() :: #{?BT_CLASS_TAG_KEY := 'Duration', millis := integer()}.
 -export_type([t/0]).
-
-%% The largest timeout that `receive ... after` accepts.
--define(MAX_TIMEOUT_MS, 4294967295).
 
 -define(MS_PER_SECOND, 1000).
 -define(MS_PER_MINUTE, 60000).
