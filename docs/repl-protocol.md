@@ -345,7 +345,7 @@ Two errors are about a changed dependency. Nothing was loaded then, and the prev
 
 ### Naming a class
 
-An op's `class` parameter (and `module` of `unload`) names a loaded class: `Parser`, or `json@Parser` for the class only if it is from package `json`. If there is no such class, or it is another package's, the op answers a `class_not_found` error, except where its section says otherwise. See [Naming a Class to a Tool](beamtalk-packages.md#naming-a-class-to-a-tool).
+An op's `class` parameter (and `module` of `unload`) names a loaded class: `Parser`, or `json@Parser` for the class only if it is from package `json`. If there is no such class, or it is another package's, the op answers a `class_not_found` error, except where its section says otherwise. `flush` for a class that was removed or renamed takes the bare name only: nothing tells its package any more. See [Naming a Class to a Tool](beamtalk-packages.md#naming-a-class-to-a-tool).
 
 ### Session Operations
 
@@ -944,7 +944,7 @@ cold-file mode) can't see either.
 | Field                     | Type                       | Description                                                                                                                                       |
 |---------------------------|----------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
 | `classes[].name`          | string                     | Bare class name — no `(class)` suffix; consumers add disambiguators.                                                                              |
-| `classes[].package`       | string \| null             | The package the class is from; `null` when nothing tells.                                                                                        |
+| `classes[].package`       | string \| null             | The package the class is from; `null` when nothing tells. A class that a session typed or redefined with `ClassBuilder` counts as the project's, also if it replaced a dependency's; `package@Name` finds it under both.                                                                                        |
 | `classes[].source_file`   | string \| null             | Absolute path of the `.bt` file backing the class, or `null` for stdlib / bootstrap / `ClassBuilder` (dynamic) classes.                           |
 | `classes[].line`          | integer \| null            | 1-based line number of the class header in `source_file` (best-effort — minimum known method line). `null` when no xref entry resolves a line.    |
 | `classes[].methods`       | array                      | One entry per locally-defined selector (instance + class-side combined). Inherited selectors are not included — mirrors `Behaviour methods`.      |

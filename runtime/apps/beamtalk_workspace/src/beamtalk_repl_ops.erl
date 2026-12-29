@@ -585,8 +585,10 @@ unqualify_class(Op, Handler, Params) ->
                         {ok, Name} ->
                             {ok, Params#{Key := atom_to_binary(Name)}};
                         _ ->
-                            Context = class_context(Handler),
-                            {error, beamtalk_repl_errors:class_not_found(Text, Context)}
+                            Error = beamtalk_repl_errors:class_not_found(
+                                Text, class_context(Handler)
+                            ),
+                            {error, hint_for_gone_class(Op, Text, Error)}
                     end;
                 false ->
                     {ok, Params}
@@ -594,6 +596,27 @@ unqualify_class(Op, Handler, Params) ->
         _ ->
             {ok, Params}
     end.
+
+%% A class that was removed or renamed can still have changes to flush. Nothing tells its package
+%% then, so only the bare name can ask for them.
+-spec hint_for_gone_class(binary(), binary(), #beamtalk_error{}) -> #beamtalk_error{}.
+hint_for_gone_class(<<"flush">>, Text, Error) ->
+    [_Package, Name] = binary:split(Text, <<"@">>),
+    case
+        beamtalk_runtime_api:find_class(Name) =:= not_found andalso
+            beamtalk_workspace_changelog_views:class_or_entries_exist(Name)
+    of
+        true ->
+            Hint = beamtalk_error:format_text(
+                "The class is gone, but has changes to flush: ask for ~ts, without the package",
+                [Name]
+            ),
+            beamtalk_error:with_hint(Error, Hint);
+        false ->
+            Error
+    end;
+hint_for_gone_class(_Op, _Text, Error) ->
+    Error.
 
 %% `unload` takes its class as `module`.
 -spec class_param(binary()) -> binary().

@@ -546,11 +546,6 @@ mod completion_word_boundary_tests {
     }
 }
 
-/// The class-name corpus shared with the Erlang runtime (BT-5728):
-/// `beamtalk_class_refactor:is_valid_class_name/1` checks `renameTo:`'s new
-/// name without the compiler port, so both sides read
-/// `class_name_conformance.json` and a change to either rule fails the other
-/// side's test.
 #[cfg(test)]
 mod class_reference_tests {
     use super::split_class_reference;
@@ -577,6 +572,11 @@ mod class_reference_tests {
     }
 }
 
+/// The class-name corpus shared with the Erlang runtime (BT-5728):
+/// `beamtalk_class_refactor:is_valid_class_name/1` checks `renameTo:`'s new
+/// name without the compiler port, so both sides read
+/// `class_name_conformance.json` and a change to either rule fails the other
+/// side's test.
 #[cfg(test)]
 mod class_name_conformance_tests {
     use super::is_valid_class_name;

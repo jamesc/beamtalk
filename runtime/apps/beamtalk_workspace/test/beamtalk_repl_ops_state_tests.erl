@@ -215,6 +215,19 @@ flush_destructive_gate(#{proj_dir := ProjDir}) ->
     ok = beamtalk_test_class_row:delete('Other'),
     ?assertEqual(0, maps:get(<<"flushed">>, S3)),
     ?assert(filelib:is_regular(File)),
+    %% With a package the class can't be checked any more: refused, and the hint says how to ask.
+    ?assertMatch(
+        {error, #beamtalk_error{
+            kind = class_not_found,
+            hint =
+                {beamtalk_string,
+                    <<"The class is gone, but has changes to flush: ask for Gone, without the package">>}
+        }},
+        request(<<"flush">>, #{
+            <<"class">> => <<"json@Gone">>, <<"confirm_destructive">> => true
+        })
+    ),
+    ?assert(filelib:is_regular(File)),
     %% Scoped and confirmed: applied.
     {value, S4} = request(<<"flush">>, #{
         <<"class">> => <<"Gone">>, <<"confirm_destructive">> => true
