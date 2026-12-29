@@ -31,7 +31,6 @@
       {if @list_open, do: "Close list", else: if(@view == :code, do: "Classes", else: "List")}
     </button>
     <span :if={@role != :owner} class="mute small">Look only</span>
-    <a class="link old" href={~p"/classic"}>Old screen</a>
     <.logout current_user={assigns[:current_user]} class="link" />
     <button
       type="button"
@@ -42,7 +41,7 @@
       data-scope="window"
       data-shortcuts={Jason.encode!(%{"mod+k" => "find"})}
     >
-      <span>Go to anything</span><kbd>⌘K</kbd>
+      <span>Go to anything</span><.key letter="K" />
     </button>
   </header>
 
@@ -50,7 +49,17 @@
     <span :if={@lost}>
       The running system went away. What you see may be out of date, and names you gave to objects may be gone.
     </span>
-    <span :if={@attach_error}>Not connected. {@attach_error}</span>
+    <span :if={@attach_error}>
+      Not connected. {@attach_error}
+      <span class="in-app">
+        If it has stopped, pick it in
+        <a class="link" href="beamtalk-app:projects" target="_blank">the list of projects</a>
+        to start it again.
+      </span>
+      <span class="in-browser">
+        If it has stopped, <code>beamtalk ide</code> in its folder starts it again.
+      </span>
+    </span>
     <button type="button" class="btn" phx-click="reconnect" phx-disable-with="Connecting…">
       Connect again
     </button>
@@ -130,6 +139,7 @@
              do: shown_row(%{package: @package, alias: @alias, erlang: @erlang, page: @page})
         }
       />
+      <a class="link small old" href={~p"/classic"}>Old screen</a>
     </nav>
 
     <nav :if={@view == :objects} class="list" aria-label="Objects">
@@ -185,6 +195,7 @@
         </.link>
         <p :if={Objects.values(@names, @actors) == []} class="mute pad small">None.</p>
       </div>
+      <a class="link small old" href={~p"/classic"}>Old screen</a>
     </nav>
 
     <%!-- Without a list in front of it, the panel would be put in anew when one comes, and
@@ -242,6 +253,12 @@
         <section :if={@view == :code and match?(%{error: error} when is_binary(error), @page)}>
           <h1>{@page.name}</h1>
           <.trouble>{@page.error}</.trouble>
+          <p :if={String.ends_with?(@page.name, "Test")} class="mute">
+            Test classes are loaded only when you ask for them, under <.link
+              patch={Paths.tests()}
+              class="link"
+            >Tests</.link>.
+          </p>
           <.drafts drafts={Enum.filter(Code.open_drafts(@drafts), &(&1.class == @page.name))} />
         </section>
 
@@ -1137,7 +1154,7 @@
         :if={@hits == [] and String.trim(@find_query) != "" and @find_error == nil}
         class="mute pad"
       >
-        Nothing matches.
+        {if @find_index, do: "Nothing matches.", else: "Reading the names…"}
       </p>
     </.focus_wrap>
   </div>

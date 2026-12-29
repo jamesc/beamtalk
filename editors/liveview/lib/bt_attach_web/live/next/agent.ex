@@ -1333,15 +1333,20 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   @doc "Several steps on one line."
   def steps(assigns) do
+    count = Enum.count(assigns.steps, &(&1.state == assigns.state))
+
     assigns =
-      assign(assigns, :names, assigns.steps |> Enum.map(& &1.label) |> Enum.uniq())
+      assign(assigns,
+        names: assigns.steps |> Enum.map(& &1.label) |> Enum.uniq(),
+        count: if(count == 1, do: "one", else: count)
+      )
 
     ~H"""
     <span class="step">
       <span class={["dot", @state]} title={state(@state)}></span><span class="sr">{state(@state)}: </span>
       <span>{length(@steps)} steps</span>
       <span class="mono mute">{Enum.join(@names, ", ")}</span>
-      <span :if={word = word(@state)} class={["small", @state == :failed && "bad"]}>one {word}</span>
+      <span :if={word = word(@state)} class={["small", @state == :failed && "bad"]}>{@count} {word}</span>
     </span>
     """
   end

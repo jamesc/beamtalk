@@ -798,6 +798,10 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert line =~ "2 steps"
       assert line =~ "one gave an error"
       assert has_element?(view, ".steps #step-2")
+
+      failed = [step(2, %{state: :failed}), step(3, %{state: :failed})]
+      publish(view, status: :running, entries: [@asked | failed] ++ [done])
+      assert has_element?(view, ".steps > summary", "2 gave an error")
     end
 
     test "a long answer is folded once the next question is sent, and stays open if opened", %{

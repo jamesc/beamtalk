@@ -365,15 +365,56 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> click("#find-open", "Go to anything")
     |> type("#find-in", "coll")
     # Each key searched, and new results mark their first one: wait for the last.
-    |> assert_has(".hit.on", text: "collect:")
-    |> assert_has(".hit", text: "parallelCollect:")
+    |> assert_has(".hit.on", text: "Collection")
+    |> assert_has(".hit", text: "collect:")
     |> press("#find-in", "ArrowDown")
     |> evaluate(
       "[...document.querySelectorAll('.hit')].findIndex((hit) => hit.classList.contains('on'))",
       fn at -> assert at == 1 end
     )
+    |> press("#find-in", "ArrowUp")
     |> press("#find-in", "Enter")
     |> assert_has("h1", text: "Collection")
+    # The box is gone, and the keys are for the page.
+    |> refute_has("#find")
+    |> evaluate("document.activeElement.id", &assert(&1 == "page"))
+  end
+
+  test "Edit puts the cursor into the method", %{conn: conn} do
+    conn
+    |> visit(@method)
+    |> assert_has(".phx-connected #open-method button", text: "Edit")
+    |> click("#open-method button", "Edit")
+    |> assert_has("#open-method .cm-focused")
+    |> click("#open-method button", "Cancel")
+    |> refute_has("#open-method .cm-content")
+    |> evaluate("document.activeElement.id", &assert(&1 == "page"))
+  end
+
+  test "the cross that closes the page lies on nothing", %{conn: conn} do
+    box = &"document.querySelector('#{&1}').getBoundingClientRect()"
+
+    conn
+    |> visit("/next/tests")
+    |> assert_has(".phx-connected .title .end")
+    |> evaluate(
+      "#{box.(".title .end")}.right <= #{box.(".shutter .icon")}.left",
+      &assert(&1 == true)
+    )
+  end
+
+  @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
+  test "on a phone the Workspace takes little room until something is in it", %{conn: conn} do
+    high = "document.querySelector('.work').getBoundingClientRect().height"
+
+    conn
+    |> visit("/next/code/Collection")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> evaluate(high, &assert(&1 < 250))
+    |> type("#work-cm .cm-content", "3 + 4")
+    |> press("#work-cm .cm-content", "Control+Enter")
+    |> assert_has(".entry .value", text: "7")
+    |> evaluate(high, &assert(&1 > 300))
   end
 
   test "a test class runs by keyboard, and a double click does not stop it", %{conn: conn} do
@@ -625,7 +666,7 @@ defmodule BtAttachWeb.NextBrowserTest do
       conn
       |> visit("/next")
       |> assert_has(".phx-connected #box")
-      |> evaluate(height, &assert(&1 == 360))
+      |> evaluate(height, &assert(&1 < 250))
       |> to_agent()
       |> type("#agent-in", ~s(mcp evaluate {"code": "#{code}"}))
       |> press("#agent-in", "Enter")

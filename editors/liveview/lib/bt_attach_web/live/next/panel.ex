@@ -75,7 +75,14 @@ defmodule BtAttachWeb.Live.Next.Panel do
       )
 
     ~H"""
-    <section class={["work", !@open && "folded"]} aria-label="Workspace">
+    <section
+      class={[
+        "work",
+        !@open && "folded",
+        @blocks == [] && @pending == nil && @older == nil && "fresh"
+      ]}
+      aria-label="Workspace"
+    >
       <div class="work-bar">
         <button
           type="button"

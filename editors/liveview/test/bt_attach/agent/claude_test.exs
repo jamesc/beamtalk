@@ -224,14 +224,14 @@ defmodule BtAttach.Agent.ClaudeTest do
     for {name, input, label, what} <- [
           {"mcp__beamtalk__save_method",
            %{"class" => "Account", "selector" => "withdraw:", "side" => "instance"},
-           "change method", "Account>>withdraw:"},
+           "change method", "Account » withdraw:"},
           {"mcp__beamtalk__try_method",
            %{"class" => "Account", "selector" => "open", "side" => "class"}, "try method",
-           "Account class>>open"},
+           "Account class » open"},
           # It has no `side` and works on the instance side.
           {"mcp__beamtalk__remove_method",
            %{"class" => "Account", "selector" => "open", "side" => "class"}, "remove method",
-           "Account>>open"},
+           "Account » open"},
           {"mcp__beamtalk__evaluate", %{"code" => "1 + 2\n3"}, "evaluate", "1 + 2"},
           # Neither reads a class: the line says what is done.
           {"mcp__beamtalk__evaluate",

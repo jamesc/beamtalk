@@ -455,7 +455,7 @@ defmodule BtAttach.Agent.Claude do
     line =
       case {subject(tool), named} do
         {["class", "selector"], [class, selector]} ->
-          "#{class}#{if class_side?(tool, input), do: " class"}>>#{selector}"
+          "#{class}#{if class_side?(tool, input), do: " class"} » #{selector}"
 
         _ ->
           Enum.map_join(named, ", ", &(&1 |> String.split("\n", trim: true) |> List.first("")))
