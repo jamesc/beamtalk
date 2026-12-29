@@ -154,7 +154,7 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 /* Every line of a String begins where its first one does, after the arrow. */
 .entry .given.lined { padding-left: calc(8px + 2ch); text-indent: -2ch; }
 .entry .folding .doc { padding: 0 8px; }
-.entry .doc pre.doc-code { background: var(--bg); }
+.work .doc pre.doc-code { background: var(--bg); }
 .folding.short { max-height: 300px; overflow: hidden; mask-image: linear-gradient(#000 75%, transparent); }
 .said .folding.short { max-height: 200px; }
 .entry .more { padding: 2px 8px; }
