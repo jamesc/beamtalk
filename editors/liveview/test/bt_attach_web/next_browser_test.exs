@@ -181,7 +181,6 @@ defmodule BtAttachWeb.NextBrowserTest do
     """)
     |> press("#work-cm .cm-content", "Enter")
     |> assert_has("#work-cm .cm-line", count: 2)
-    |> evaluate("document.querySelector('#work-cm').cmView.focus()")
     |> type("#work-cm .cm-content", "2)")
     |> evaluate(
       "document.querySelector('#work-cm').cmView.state.doc.toString()",
