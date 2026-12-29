@@ -70,8 +70,9 @@ defmodule BtAttach.DocFormat do
   function answers for its text, or as code when that is `nil`. `beamtalk doc` has no such
   links, so this is for other texts than doc-comments.
 
-  With `comments: true`, an HTML comment is shown as text, too, for a text whose reader
-  must see all that an agent would read in it.
+  With `comments: true`, an HTML comment is shown as text, too. A few other things are left
+  out all the same, such as the title of a link, a cell without a heading and what is
+  behind the language of a fence. `plain/1` leaves out nothing.
 
   The author can be anyone, and a small text can be made so that laying it out takes
   minutes or gigabytes. So a text over #{@small} bytes is laid out in a process of its own,
@@ -107,13 +108,23 @@ defmodule BtAttach.DocFormat do
 
   defp lay_out(doc, opts), do: doc |> lines() |> blocks([]) |> render(opts)
 
+  @doc "The text as it is written, as safe HTML."
+  @spec plain(binary()) :: {:safe, iodata()}
+  def plain(doc), do: {:safe, as_written(doc)}
+
   defp as_written(doc), do: ["<div class=\"doc-plain\">", escape(doc), "</div>"]
 
   # What `make` answers, as a binary, or `nil` if it takes too much of anything.
   defp limited(make) do
     task =
       Task.Supervisor.async_nolink(BtAttach.TaskSupervisor, fn ->
-        Process.flag(:max_heap_size, %{size: @most_words, kill: true, error_logger: false})
+        Process.flag(:max_heap_size, %{
+          size: @most_words,
+          kill: true,
+          error_logger: false,
+          include_shared_binaries: true
+        })
+
         IO.iodata_to_binary(make.())
       end)
 

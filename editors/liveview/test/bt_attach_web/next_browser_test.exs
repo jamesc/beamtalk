@@ -17,6 +17,12 @@ defmodule BtAttachWeb.NextBrowserTest do
 
   @method "/next/code/Collection/instance/collect%3A"
 
+  # A window begins with what was run before in this workspace.
+  setup do
+    :ok = BtAttach.Workspace.connect()
+    :ok = BtAttachWeb.Live.Next.Runs.forget(%{role: :owner})
+  end
+
   test "code is coloured without touching its text, and copies as it is written", %{conn: conn} do
     conn
     |> visit(@method)
@@ -95,6 +101,21 @@ defmodule BtAttachWeb.NextBrowserTest do
     filter.dispatchEvent(new Event("input", { bubbles: true }))
     """)
     |> assert_has("#open-method .cm-content", text: "// typed")
+  end
+
+  test "a window opened later lists what was run, as text, and does not run it", %{conn: conn} do
+    conn
+    |> visit(@method)
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> type("#work-cm .cm-content", "kept := 6 * 7")
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has(".entry:nth-child(1) .value a", text: "42")
+    # What tells the front that it is the same tab.
+    |> evaluate("sessionStorage.clear()")
+    |> visit(@method)
+    |> assert_has(".phx-connected .entry:nth-child(1) .value", text: "42 · kept is gone")
+    |> refute_has(".entry .value a")
+    |> refute_has(".entry:nth-child(2)")
   end
 
   test "what is written in the Workspace runs, and unsent text outlives a reload", %{conn: conn} do

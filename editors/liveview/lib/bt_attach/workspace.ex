@@ -127,7 +127,8 @@ defmodule BtAttach.Workspace do
   #     not keep the session busy.
   @rpc_timeout 10_000
   @rpc_interactive_timeout 5_000
-  # The conversation with the agent waits for it, and pages wait for the conversation.
+  # The conversation with the agent waits for it, and pages wait for the conversation. Also
+  # for what a page asks as it opens and can do without.
   @rpc_lend_timeout 3_000
   @rpc_long_timeout 60_000
   @rpc_eval_timeout 35_000
@@ -421,14 +422,16 @@ defmodule BtAttach.Workspace do
   it), `queue_depth`, the messages that wait for it, and `doing`, the function
   it is in, or `null` while it only waits for a message. Answers `{:ok, actors}` or `{:error, reason}`.
   """
-  def actors do
-    case dispatch_simple("actors", %{}) do
-      {:actors, actors} when is_list(actors) -> {:ok, actors}
-      {:error, reason} -> {:error, reason}
-      {:badrpc, reason} -> {:error, {:unreachable, reason}}
-      other -> {:error, {:unexpected_reply, other}}
-    end
-  end
+  def actors, do: actors_reply(dispatch_simple("actors", %{}))
+
+  @doc "`actors/0` for a page that can do without: it waits 3 s at most."
+  def actors_soon,
+    do: actors_reply(request_op("actors", %{}, self(), @rpc_lend_timeout))
+
+  defp actors_reply({:actors, actors}) when is_list(actors), do: {:ok, actors}
+  defp actors_reply({:error, reason}), do: {:error, reason}
+  defp actors_reply({:badrpc, reason}), do: {:error, {:unreachable, reason}}
+  defp actors_reply(other), do: {:error, {:unexpected_reply, other}}
 
   @doc """
   Check whether a workspace session pid is still alive (BT-2410 Wave 4).
@@ -1784,6 +1787,22 @@ defmodule BtAttach.Workspace do
       _ -> {:error, :noconnection}
     end
   end
+
+  @doc "Keep an encrypted run (`BtAttachWeb.Live.Next.Runs`, BT-7376)."
+  def keep_run(sealed) when is_binary(sealed),
+    do: runs(rpc(:beamtalk_repl_ops, :keep_run, [sealed], @rpc_lend_timeout))
+
+  @doc "The encrypted runs that are kept, the oldest first."
+  def kept_runs, do: runs(rpc(:beamtalk_repl_ops, :kept_runs, [], @rpc_lend_timeout))
+
+  @doc "Forget the runs that are kept."
+  def forget_runs, do: runs(rpc(:beamtalk_repl_ops, :forget_runs, [], @rpc_lend_timeout))
+
+  defp runs(:ok), do: :ok
+  defp runs({:ok, kept}) when is_list(kept), do: {:ok, kept}
+  defp runs({:error, reason}), do: {:error, reason}
+  defp runs({:badrpc, {:EXIT, {:undef, _stack}}}), do: {:error, :workspace_too_old}
+  defp runs(_other), do: {:error, :noconnection}
 
   @doc """
   List the current workspace bindings for `session_pid` as `{name, term}` pairs.

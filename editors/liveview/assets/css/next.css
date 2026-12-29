@@ -417,6 +417,8 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 /* A text of the project is long, so its levels differ in size. */
 .project-text h3.doc-h { font-size: 20px; margin-top: 18px; }
 .project-text h4.doc-h { font-size: 17px; margin-top: 14px; }
+.written { margin-top: 18px; }
+.written summary { width: fit-content; color: var(--mute); cursor: pointer; }
 .doc :is(ul, ol) { margin: 5px 0 0; padding-left: 20px; }
 .doc li > :is(ul, ol) { margin-top: 0; }
 .doc li > * + *, .doc li > :is(p, pre, div) { margin-top: 5px; }

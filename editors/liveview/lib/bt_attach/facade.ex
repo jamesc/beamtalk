@@ -82,6 +82,10 @@ defmodule BtAttach.Facade do
     name_term: :change,
     # Lends live terms to the agent, by a name that every session knows (BT-7371).
     lend: :change,
+    # What the person ran, encrypted by the front, kept in the workspace (BT-7376).
+    keep_run: :change,
+    kept_runs: :read,
+    forget_runs: :change,
     actors: :read,
     # BT-5825 (ADR 0092): the dock's Processes pane. `processes` is the
     # default-scope supervision-tree snapshot (runtime plumbing filtered), a
@@ -305,6 +309,9 @@ defmodule BtAttach.Facade do
     bindings: :local,
     name_term: :local,
     lend: :local,
+    keep_run: :local,
+    kept_runs: :local,
+    forget_runs: :local,
     actors: ["actors"],
     processes: ["process-tree"],
     processes_system: ["process-tree-system"],
@@ -438,6 +445,12 @@ defmodule BtAttach.Facade do
 
   defp invoke(:lend, %{owner: owner, lent: lent}, _ctx), do: client().lend(owner, lent)
 
+  defp invoke(:keep_run, %{sealed: sealed}, _ctx),
+    do: client().keep_run(sealed)
+
+  defp invoke(:kept_runs, _params, _ctx), do: client().kept_runs()
+  defp invoke(:forget_runs, _params, _ctx), do: client().forget_runs()
+
   defp invoke(:changes, %{turns: true}, _ctx), do: client().changes_and_turns()
   defp invoke(:changes, _params, _ctx), do: client().change_history()
 
@@ -445,6 +458,7 @@ defmodule BtAttach.Facade do
   # wire operation of the same name through `beamtalk_repl_ops`. `kill` is
   # `:admin` (Owner-only); `actors` is an Observer read.
   defp invoke(:kill, %{term: term}, _ctx), do: client().kill_actor(term)
+  defp invoke(:actors, %{soon: true}, _ctx), do: client().actors_soon()
   defp invoke(:actors, _params, _ctx), do: client().actors()
 
   # BT-5825 (ADR 0092): the Processes pane's supervision tree, each scope its

@@ -1054,7 +1054,7 @@ defmodule BtAttachWeb.NextLive do
 
     if socket.assigns.attached do
       new = lost and socket.assigns.session_id != before
-      socket |> assign(:back, if(new, do: @new_session)) |> read() |> Home.keep()
+      socket |> assign(:back, if(new, do: @new_session)) |> read() |> Home.keep_new()
     else
       socket
     end

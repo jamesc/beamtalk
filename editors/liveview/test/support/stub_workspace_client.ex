@@ -88,6 +88,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # Inspect → children-render → drill-through path against the stub. `[]`
               # = no bindings (the default, matching a fresh session).
               bindings: [],
+              # What `keep_run/1` was given (BT-7376), and what the three calls fail with.
+              kept_runs: [],
+              kept_runs_error: nil,
               # BT-2636: seeded net-vs-disk diff strings per `{class, selector}`,
               # surfaced by `change_history` so the Changes-pane disclosure caret +
               # structured diff render can be driven without a real workspace.
@@ -233,8 +236,13 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   def actors do
     record(:actors)
-    {:ok, get(:actors) || []}
+    with nil <- get(:actors_failure), do: {:ok, get(:actors) || []}
   end
+
+  def actors_soon, do: actors()
+
+  @doc "Test helper: `actors` answers this error, or as ever after `nil`."
+  def fail_actors(error), do: put(:actors_failure, error)
 
   # BT-5825: the Processes pane's supervision tree (per scope) and node list.
   def supervision_tree, do: tree("default")
@@ -343,6 +351,20 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     record({:lend, lent})
     :ok
   end
+
+  # As `beamtalk_workspace_kept_runs` does, without its limits.
+  def keep_run(sealed) do
+    get(:kept_runs_error) || update(:kept_runs, &(&1 ++ [sealed]))
+  end
+
+  def kept_runs, do: get(:kept_runs_error) || {:ok, get(:kept_runs)}
+  def forget_runs, do: get(:kept_runs_error) || put(:kept_runs, [])
+
+  @doc "Test helper: what the workspace answers when it is asked for the kept runs."
+  def set_kept_runs(runs), do: put(:kept_runs, runs)
+
+  @doc "Test helper: what each call about the kept runs fails with."
+  def fail_kept_runs(error), do: put(:kept_runs_error, error)
 
   @doc "Test helper: what `name_term/3` answers instead of naming the term."
   def put_name_term_result(result), do: put(:name_term_result, result)
