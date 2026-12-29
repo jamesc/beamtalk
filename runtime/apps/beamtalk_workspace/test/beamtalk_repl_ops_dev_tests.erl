@@ -673,7 +673,7 @@ hover_markdown_pins_the_help_method_layout_test() ->
         'Fetcher',
         <<"fetch:options:">>,
         'Object',
-        {<<"fetch: url options: opts">>, DocText, true, true}
+        {<<"fetch: url options: opts">>, DocText, [internal, sealed]}
     ),
     Md = beamtalk_repl_ops_dev_complete:hover_markdown(method, Help),
     [Head, Doc] = binary:split(Md, <<"\n\n">>),

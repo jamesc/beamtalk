@@ -120,7 +120,7 @@ format_method_output_internal_method_test() ->
         'HttpClient',
         <<"buildHeaders:">>,
         'HttpClient',
-        {<<"buildHeaders: request">>, <<"Builds HTTP headers.">>, false, true}
+        {<<"buildHeaders: request">>, <<"Builds HTTP headers.">>, [internal]}
     ),
     ?assert(binary:match(Result, <<"== HttpClient >> buildHeaders: ==">>) =/= nomatch),
     ?assert(binary:match(Result, <<"[internal]">>) =/= nomatch),
@@ -131,26 +131,26 @@ format_method_output_internal_and_sealed_method_test() ->
         'HttpClient',
         <<"coreImpl:">>,
         'HttpClient',
-        {<<"coreImpl: data">>, none, true, true}
+        {<<"coreImpl: data">>, none, [internal, sealed]}
     ),
     ?assert(binary:match(Result, <<"[internal]">>) =/= nomatch),
     ?assert(binary:match(Result, <<"[sealed]">>) =/= nomatch).
 
 %% ADR 0071 Phase 5: format_method_line tests
 format_method_line_plain_test() ->
-    Result = beamtalk_repl_docs:format_method_line({foo, <<"foo">>, none, false, false}),
+    Result = beamtalk_repl_docs:format_method_line({foo, <<"foo">>, none, []}),
     ?assertEqual(<<"  foo">>, Result).
 
 format_method_line_sealed_test() ->
-    Result = beamtalk_repl_docs:format_method_line({foo, <<"foo">>, none, true, false}),
+    Result = beamtalk_repl_docs:format_method_line({foo, <<"foo">>, none, [sealed]}),
     ?assertEqual(<<"  foo [sealed]">>, Result).
 
 format_method_line_internal_test() ->
-    Result = beamtalk_repl_docs:format_method_line({foo, <<"foo">>, none, false, true}),
+    Result = beamtalk_repl_docs:format_method_line({foo, <<"foo">>, none, [internal]}),
     ?assertEqual(<<"  foo [internal]">>, Result).
 
 format_method_line_internal_and_sealed_test() ->
-    Result = beamtalk_repl_docs:format_method_line({foo, <<"foo">>, none, true, true}),
+    Result = beamtalk_repl_docs:format_method_line({foo, <<"foo">>, none, [internal, sealed]}),
     ?assertEqual(<<"  foo [internal] [sealed]">>, Result).
 
 %%====================================================================
@@ -317,8 +317,8 @@ format_class_output_with_module_doc_test() ->
 
 format_class_output_with_own_methods_test() ->
     OwnDocs = [
-        {'+', <<"+ other">>, <<"Add two numbers.">>, false, false},
-        {'-', <<"- other">>, none, false, false}
+        {'+', <<"+ other">>, <<"Add two numbers.">>, []},
+        {'-', <<"- other">>, none, []}
     ],
     Result = beamtalk_repl_docs:format_class_output(
         'Integer',
@@ -406,8 +406,8 @@ format_class_output_abstract_class_test() ->
 
 format_class_output_sealed_method_test() ->
     OwnDocs = [
-        {'+', <<"+ other">>, none, true, false},
-        {'-', <<"- other">>, none, false, false}
+        {'+', <<"+ other">>, none, [sealed]},
+        {'-', <<"- other">>, none, []}
     ],
     Result = beamtalk_repl_docs:format_class_output(
         'Integer',
@@ -459,7 +459,7 @@ format_method_output_own_method_test() ->
         'Integer',
         <<"+">>,
         'Integer',
-        {<<"+ other: Integer -> Integer">>, <<"Adds numbers.">>, false, false}
+        {<<"+ other: Integer -> Integer">>, <<"Adds numbers.">>, []}
     ),
     ?assert(binary:match(Result, <<"== Integer >> + ==">>) =/= nomatch),
     ?assert(binary:match(Result, <<"+ other: Integer -> Integer">>) =/= nomatch),
@@ -471,7 +471,7 @@ format_method_output_own_method_test() ->
 
 format_method_output_inherited_method_test() ->
     Result = beamtalk_repl_docs:format_method_output(
-        'Integer', <<"class">>, 'Object', {<<"class">>, <<"Returns the class.">>, false, false}
+        'Integer', <<"class">>, 'Object', {<<"class">>, <<"Returns the class.">>, []}
     ),
     ?assert(binary:match(Result, <<"== Integer >> class ==">>) =/= nomatch),
     ?assert(binary:match(Result, <<"(inherited from Object)">>) =/= nomatch),
@@ -479,7 +479,7 @@ format_method_output_inherited_method_test() ->
 
 format_method_output_no_doc_test() ->
     Result = beamtalk_repl_docs:format_method_output(
-        'Counter', <<"increment">>, 'Counter', {<<"increment">>, none, false, false}
+        'Counter', <<"increment">>, 'Counter', {<<"increment">>, none, []}
     ),
     ?assert(binary:match(Result, <<"== Counter >> increment ==">>) =/= nomatch),
     ?assert(binary:match(Result, <<"increment">>) =/= nomatch).
@@ -489,7 +489,7 @@ format_method_output_sealed_method_test() ->
         'Integer',
         <<"+">>,
         'Integer',
-        {<<"+ other: Integer -> Integer">>, <<"Adds numbers.">>, true, false}
+        {<<"+ other: Integer -> Integer">>, <<"Adds numbers.">>, [sealed]}
     ),
     ?assert(binary:match(Result, <<"== Integer >> + ==">>) =/= nomatch),
     ?assert(binary:match(Result, <<"[sealed]">>) =/= nomatch),
@@ -497,14 +497,14 @@ format_method_output_sealed_method_test() ->
 
 format_method_output_signature_with_types_test() ->
     Result = beamtalk_repl_docs:format_method_output(
-        'List', <<"collect:">>, 'List', {<<"collect: block: Block -> List">>, none, false, false}
+        'List', <<"collect:">>, 'List', {<<"collect: block: Block -> List">>, none, []}
     ),
     ?assert(binary:match(Result, <<"== List >> collect: ==">>) =/= nomatch),
     ?assert(binary:match(Result, <<"collect: block: Block -> List">>) =/= nomatch).
 
 format_method_output_unary_with_return_type_test() ->
     Result = beamtalk_repl_docs:format_method_output(
-        'List', <<"size">>, 'List', {<<"size -> Integer">>, none, false, false}
+        'List', <<"size">>, 'List', {<<"size -> Integer">>, none, []}
     ),
     ?assert(binary:match(Result, <<"== List >> size ==">>) =/= nomatch),
     ?assert(binary:match(Result, <<"size -> Integer">>) =/= nomatch).
@@ -519,7 +519,7 @@ format_method_output_class_method_with_signature_test() ->
         'MyWidget',
         <<"create:">>,
         'MyWidget',
-        {<<"create: name: String -> MyWidget">>, none, false, false}
+        {<<"create: name: String -> MyWidget">>, none, []}
     ),
     ?assert(binary:match(Result, <<"== MyWidget >> create: ==">>) =/= nomatch),
     ?assert(binary:match(Result, <<"create: name: String -> MyWidget">>) =/= nomatch).

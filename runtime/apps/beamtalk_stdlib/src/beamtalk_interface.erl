@@ -50,10 +50,12 @@ dictionary or ETS state is required.
     make_method_not_found_error/2,
     validated_own_categories/2,
     instance_selectors/1,
-    method_sig_line/2,
     render_own_methods_part/2
 ]).
 -endif.
+
+%% An own method in a class's help: its selector, its signature and its modifiers.
+-type own_method() :: {atom(), binary(), [beamtalk_hierarchy_docs:method_tag()]}.
 
 %%% ============================================================================
 %%% Direct exports for Erlang FFI (called via ErlangModule proxy from sealed Object)
@@ -549,8 +551,8 @@ format_class_help(ClassName) ->
         fun(Selector, {DefClass, MethodInfo}, {OwnAcc, InhAcc}) ->
             case DefClass of
                 ClassName ->
-                    MethodSealed = maps:get(is_sealed, MethodInfo, false),
-                    {[{Selector, MethodSealed} | OwnAcc], InhAcc};
+                    Tags = beamtalk_hierarchy_docs:method_tags(MethodInfo),
+                    {[{Selector, Tags} | OwnAcc], InhAcc};
                 _ ->
                     {OwnAcc, [{Selector, DefClass} | InhAcc]}
             end
@@ -560,12 +562,11 @@ format_class_help(ClassName) ->
     ),
 
     OwnSelectors = lists:sort([S || {S, _} <- Own]),
-    SealedMap = maps:from_list(Own),
+    OwnTags = maps:from_list(Own),
     OwnDocs = lists:map(
         fun(Sel) ->
             {Sig, _Doc} = get_method_sig(ClassName, Sel),
-            IsSealedMethod = maps:get(Sel, SealedMap, false),
-            {Sel, Sig, IsSealedMethod}
+            {Sel, Sig, maps:get(Sel, OwnTags)}
         end,
         OwnSelectors
     ),
@@ -577,7 +578,7 @@ format_class_help(ClassName) ->
     OwnCategories =
         case OwnDocs of
             [] -> undefined;
-            _ -> own_method_categories(ClassName, SealedMap)
+            _ -> own_method_categories(ClassName, OwnTags)
         end,
 
     InheritedGrouped = group_by_class(lists:sort(Inherited)),
@@ -663,7 +664,7 @@ method_hint(Receiver) ->
 Collect the class-side methods for `format_class_help/1`.
 
 Returns `{OwnDocs, InheritedGrouped}`: `OwnDocs` is `[{Selector, Sig,
-Sealed}]` for the class methods `ClassName` itself defines (sorted by
+Tags}]` for the class methods `ClassName` itself defines (sorted by
 selector), with `Sig` the method's `__signature__` (falling back to the bare
 selector); `InheritedGrouped` is the class methods inherited from ancestors,
 grouped by defining class via `group_by_class/1`. The hierarchy walk is the
@@ -671,7 +672,7 @@ one the `inherited-methods` ws op shares
 (`beamtalk_hierarchy_docs:collect_flattened_class_methods/1`).
 """.
 -spec class_side_methods(atom()) ->
-    {[{atom(), binary(), boolean()}], [{atom(), [atom()]}]}.
+    {[own_method()], [{atom(), [atom()]}]}.
 class_side_methods(ClassName) ->
     Flat = beamtalk_hierarchy_docs:collect_flattened_class_methods(ClassName),
     {Own, Inherited} = maps:fold(
@@ -688,37 +689,32 @@ class_side_methods(ClassName) ->
     {OwnDocs, group_by_class(lists:sort(Inherited))}.
 
 -doc """
-Signature line data for one class-side method: `{Selector, Sig, Sealed}`.
+Signature line data for one class-side method: `{Selector, Sig, Tags}`.
 `Sig` is the method's compiled `__signature__` (e.g. `fromBytes: bytes ::
 List(Integer) -> Binary`), or the bare selector when it carries none.
 """.
--spec class_method_sig(atom(), atom()) -> {atom(), binary(), boolean()}.
+-spec class_method_sig(atom(), atom()) -> own_method().
 class_method_sig(ClassName, Selector) ->
     SelBin = atom_to_binary(Selector, utf8),
     case beamtalk_object_class_read:compiled_method_safe(ClassName, class, Selector) of
         MethodObj when is_map(MethodObj) ->
             Sig = method_signature(MethodObj, Selector),
-            Sealed =
-                case maps:get('__method_info__', MethodObj, #{}) of
-                    Info when is_map(Info) -> maps:get(is_sealed, Info, false);
-                    _ -> false
-                end,
-            {Selector, Sig, Sealed};
+            {Selector, Sig, method_object_tags(MethodObj)};
         _ ->
-            {Selector, SelBin, false}
+            {Selector, SelBin, []}
     end.
 
 -doc """
 Render `format_class_help/1`'s `Class methods:` section — one indented
 signature line per own class method, `<<>>` when there are none.
 """.
--spec render_own_class_methods_part([{atom(), binary(), boolean()}]) -> binary().
+-spec render_own_class_methods_part([own_method()]) -> binary().
 render_own_class_methods_part([]) ->
     <<>>;
 render_own_class_methods_part(OwnClassDocs) ->
     Lines = [
-        iolist_to_binary([<<"  ">>, method_sig_line(Sig, Sealed)])
-     || {_Sel, Sig, Sealed} <- OwnClassDocs
+        iolist_to_binary([<<"  ">>, beamtalk_hierarchy_docs:append_tags(Sig, Tags)])
+     || {_Sel, Sig, Tags} <- OwnClassDocs
     ],
     iolist_to_binary([<<"\nClass methods:\n">>, lists:join(<<"\n">>, Lines)]).
 
@@ -767,19 +763,7 @@ format_method_help(ClassName, SelectorAtom, DefiningClass, MethodObj) ->
 
     Header = iolist_to_binary([<<"== ">>, NameBin, <<" >> ">>, SelectorBin, <<" ==">>]),
 
-    IsSealed =
-        case maps:get('__method_info__', MethodObj, #{}) of
-            MethodInfo when is_map(MethodInfo) ->
-                maps:get(is_sealed, MethodInfo, false);
-            _ ->
-                false
-        end,
-
-    SealedLine =
-        case IsSealed of
-            true -> <<"\n[sealed]">>;
-            false -> <<>>
-        end,
+    TagLine = beamtalk_hierarchy_docs:tag_line(method_object_tags(MethodObj)),
 
     InheritedPart =
         case DefiningClass of
@@ -810,7 +794,7 @@ format_method_help(ClassName, SelectorAtom, DefiningClass, MethodObj) ->
             DocBin when is_binary(DocBin) -> iolist_to_binary([<<"\n\n">>, DocBin])
         end,
 
-    iolist_to_binary([Header, SealedLine, InheritedPart, SignatureLine, DocPart]).
+    iolist_to_binary([Header, TagLine, InheritedPart, SignatureLine, DocPart]).
 
 -doc """
 Compute source-divider method categories for `ClassName''s own
@@ -831,10 +815,10 @@ the flat listing anyway, so there is no point in a lone "(uncategorized)"
 header.
 
 Otherwise returns `[{Name :: binary() | undefined, [atom()]}]` — every
-instance-side selector from `SealedMap`, grouped and ordered exactly as
+instance-side selector from `OwnTags`, grouped and ordered exactly as
 `beamtalk_core::source_analysis::categorize_methods' would (source order,
 `undefined' name for the implicit leading category of methods before the
-first divider), **plus** any live selector `SealedMap' has that the
+first divider), **plus** any live selector `OwnTags' has that the
 on-disk categories never mentioned — a `Value subclass:`'s
 compiler-generated slot accessors, an in-file standalone `ClassName >>
 selector' method, or an unflushed `>>' patch's added method —
@@ -843,7 +827,7 @@ a live method is never silently hidden.
 """.
 -spec own_method_categories(atom(), map()) ->
     undefined | [{binary() | undefined, [atom()]}].
-own_method_categories(ClassName, SealedMap) ->
+own_method_categories(ClassName, OwnTags) ->
     try
         ModName = beamtalk_object_class:module_name_safe(ClassName),
         case beamtalk_reflection:source_file_from_module(ModName) of
@@ -855,7 +839,7 @@ own_method_categories(ClassName, SealedMap) ->
                         NameBin = atom_to_binary(ClassName, utf8),
                         case beamtalk_compiler:categorize_methods(SourceBin, NameBin) of
                             {ok, Categories} ->
-                                validated_own_categories(Categories, SealedMap);
+                                validated_own_categories(Categories, OwnTags);
                             {error, _Reason, _Message} ->
                                 undefined
                         end;
@@ -868,17 +852,17 @@ own_method_categories(ClassName, SealedMap) ->
     end.
 
 %% Partial-trust reconciliation between the on-disk categorized
-%% selectors and the live `SealedMap`. Filters the raw compiler-port
+%% selectors and the live `OwnTags`. Filters the raw compiler-port
 %% `Categories` shape to instance-side methods, converts each selector to
 %% its atom, and — the safety property that matters — keeps a
 %% category-mentioned selector only when it is actually a key of
-%% `SealedMap`; a selector the live image doesn't have (e.g. a brand-new
+%% `OwnTags`; a selector the live image doesn't have (e.g. a brand-new
 %% `>>` patch method not yet flushed/reloaded) is silently dropped rather
 %% than ever being invented into the rendered output. Category buckets left
 %% empty after that filtering (all class-side, or entirely unflushed) are
 %% dropped.
 %%
-%% Any `SealedMap` key that no category ends up covering — a `Value
+%% Any `OwnTags` key that no category ends up covering — a `Value
 %% subclass:`'s compiler-generated slot accessors, an in-file standalone
 %% `ClassName >> selector` method (neither has a method
 %% declaration in the AST `categorize_methods_in_source` walks), or an
@@ -895,15 +879,15 @@ own_method_categories(ClassName, SealedMap) ->
 %% lone "(uncategorized)" header no one asked for.
 -spec validated_own_categories([map()], map()) ->
     undefined | [{binary() | undefined, [atom()]}].
-validated_own_categories(Categories, SealedMap) ->
+validated_own_categories(Categories, OwnTags) ->
     Grouped0 = lists:filtermap(
         fun(Category) ->
             Methods = maps:get(methods, Category, []),
             %% Never invent an entry for a selector the live image doesn't
-            %% have — only a selector that is also a `SealedMap` key is kept.
+            %% have — only a selector that is also an `OwnTags` key is kept.
             Selectors = [
                 Sel
-             || Sel <- instance_selectors(Methods), maps:is_key(Sel, SealedMap)
+             || Sel <- instance_selectors(Methods), maps:is_key(Sel, OwnTags)
             ],
             case Selectors of
                 [] -> false;
@@ -913,7 +897,7 @@ validated_own_categories(Categories, SealedMap) ->
         Categories
     ),
     Covered = lists:append([Selectors || {_Name, Selectors} <- Grouped0]),
-    Uncovered = lists:sort(maps:keys(SealedMap) -- Covered),
+    Uncovered = lists:sort(maps:keys(OwnTags) -- Covered),
     Grouped1 = fold_uncovered(Grouped0, Uncovered),
     case Grouped1 of
         [] -> undefined;
@@ -921,7 +905,7 @@ validated_own_categories(Categories, SealedMap) ->
         _ -> Grouped1
     end.
 
-%% Folds selectors present in `SealedMap` but not covered by any category
+%% Folds selectors present in `OwnTags` but not covered by any category
 %% (see `validated_own_categories/2`'s doc) into the grouped-bucket list:
 %% appended into the leading bucket when it is already the implicit unnamed
 %% one, else appended as a new trailing unnamed bucket. A no-op when there
@@ -939,9 +923,9 @@ fold_uncovered(Grouped, Uncovered) ->
 %% atoms, in source order. A selector that isn't a live atom (should be
 %% unreachable — every selector came from the class's own compiled method
 %% table) is dropped rather than crashing this call; even if it weren't,
-%% `validated_own_categories/2`'s `SealedMap`-membership filter would drop
+%% `validated_own_categories/2`'s `OwnTags`-membership filter would drop
 %% it right after, since a selector with no live atom can never be a
-%% `SealedMap` key either.
+%% `OwnTags` key either.
 -spec instance_selectors([map()]) -> [atom()].
 instance_selectors(Methods) ->
     lists:filtermap(
@@ -960,17 +944,14 @@ instance_selectors(Methods) ->
         Methods
     ).
 
--doc "Render one method's signature line, with an optional `[sealed]' suffix.".
--spec method_sig_line(binary(), boolean()) -> binary().
-method_sig_line(Sig, true) ->
-    iolist_to_binary([Sig, <<" [sealed]">>]);
-method_sig_line(Sig, false) ->
-    Sig.
+-spec method_object_tags(map()) -> [beamtalk_hierarchy_docs:method_tag()].
+method_object_tags(MethodObj) ->
+    beamtalk_hierarchy_docs:method_tags(maps:get('__method_info__', MethodObj, #{})).
 
 -doc """
 Render `format_class_help/1''s `Instance methods:' section.
 
-`OwnDocs' is `[{Selector, Sig, Sealed}]` (own instance methods, sorted
+`OwnDocs' is `[{Selector, Sig, Tags}]` (own instance methods, sorted
 alphabetically). `OwnCategories' is `undefined' (render flat) or
 `[{Name :: binary() | undefined, [atom()]}]` from
 `own_method_categories/2` (render grouped, source order). Every method
@@ -982,7 +963,7 @@ independent of a live class/compiler-port round trip (see
 `beamtalk_interface_tests:render_own_methods_part_*`).
 """.
 -spec render_own_methods_part(
-    [{atom(), binary(), boolean()}],
+    [own_method()],
     undefined
     | [
         {binary() | undefined, [atom()]}
@@ -995,8 +976,8 @@ render_own_methods_part(OwnDocs, undefined) ->
     %% dividers, or a disk/live-image mismatch) — render exactly as before:
     %% one flat, alphabetical list.
     Lines = [
-        iolist_to_binary([<<"  ">>, method_sig_line(Sig, Sealed)])
-     || {_Sel, Sig, Sealed} <- OwnDocs
+        iolist_to_binary([<<"  ">>, beamtalk_hierarchy_docs:append_tags(Sig, Tags)])
+     || {_Sel, Sig, Tags} <- OwnDocs
     ],
     iolist_to_binary([<<"\nInstance methods:\n">>, lists:join(<<"\n">>, Lines)]);
 render_own_methods_part(OwnDocs, Categories) ->
@@ -1004,7 +985,7 @@ render_own_methods_part(OwnDocs, Categories) ->
     %% in source order — `Categories` is already validated
     %% (own_method_categories/2) to cover exactly `OwnDocs`'s selectors, so
     %% every `maps:get/2` below is total.
-    SigOf = maps:from_list([{Sel, {Sig, Sealed}} || {Sel, Sig, Sealed} <- OwnDocs]),
+    SigOf = maps:from_list([{Sel, {Sig, Tags}} || {Sel, Sig, Tags} <- OwnDocs]),
     CategoryParts = lists:map(
         fun({Name, Selectors}) ->
             Header =
@@ -1014,8 +995,8 @@ render_own_methods_part(OwnDocs, Categories) ->
                 end,
             MethodLines = [
                 begin
-                    {Sig, Sealed} = maps:get(Sel, SigOf),
-                    iolist_to_binary([<<"  ">>, method_sig_line(Sig, Sealed)])
+                    {Sig, Tags} = maps:get(Sel, SigOf),
+                    iolist_to_binary([<<"  ">>, beamtalk_hierarchy_docs:append_tags(Sig, Tags)])
                 end
              || Sel <- Selectors
             ],

@@ -143,7 +143,7 @@ reported there.
 
 Beamtalk classes and methods are **public by default** — visible to any package. The `internal` modifier restricts visibility to the defining package only. Enforcement is **compile-time only**, with zero runtime overhead.
 
-**Core principle:** Visibility controls *dependency*, not *knowledge*. Internal classes and methods are fully visible to browsing, reflection, and documentation tools — you just cannot name them in compiled code from outside the package. The REPL's `:help <Class>` and `:help <Class> <selector>` (and `Beamtalk help:`) work on internal items normally.
+**Core principle:** Visibility controls *dependency*, not *knowledge*. Internal classes and methods are fully visible to browsing, reflection, and documentation tools — you just cannot name them in compiled code from outside the package. The REPL's `:help <Class>` and `:help <Class> <selector>` (and `Beamtalk help:`) work on internal items normally, and mark an internal method with `[internal]`.
 
 #### Class-Level `internal`
 

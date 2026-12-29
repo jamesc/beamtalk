@@ -48,12 +48,44 @@ that is renamed during the walk is followed, and one that is removed ends it. Th
     find_defining_class_method/2,
     collect_flattened_methods/1,
     collect_flattened_class_methods/1,
-    metaclass_method_doc/1
+    metaclass_method_doc/1,
+    method_tags/1,
+    append_tags/2,
+    tag_line/1
 ]).
+
+-export_type([method_tag/0]).
+
+-doc "A modifier of a method, as every help text writes it.".
+-type method_tag() :: internal | sealed.
 
 %%% ============================================================================
 %%% Public API
 %%% ============================================================================
+
+-doc """
+The modifiers of a method that a help text shows, from its `__method_info__`
+(ADR 0071: internal methods are listed, and marked). Anything but a map has none.
+""".
+-spec method_tags(term()) -> [method_tag()].
+method_tags(MethodInfo) when is_map(MethodInfo) ->
+    [internal || maps:get(visibility, MethodInfo, public) =:= internal] ++
+        [sealed || maps:get(is_sealed, MethodInfo, false) =:= true];
+method_tags(_) ->
+    [].
+
+-doc "`Text` with ` [tag]` for each tag after it.".
+-spec append_tags(binary(), [method_tag()]) -> binary().
+append_tags(Text, Tags) ->
+    iolist_to_binary([Text | [[<<" [">>, atom_to_binary(Tag, utf8), <<"]">>] || Tag <- Tags]]).
+
+-doc "The line with the tags under the title of a method's help, or nothing.".
+-spec tag_line([method_tag()]) -> binary().
+tag_line([]) ->
+    <<>>;
+tag_line(Tags) ->
+    <<" ", Line/binary>> = append_tags(<<>>, Tags),
+    <<"\n", Line/binary>>.
 
 -doc """
 Find which class in the hierarchy (starting at `Class`) defines Selector as
