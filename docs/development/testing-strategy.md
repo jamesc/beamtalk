@@ -1801,9 +1801,9 @@ branch-protection rule changes.
   fails on a gap, an overlap or a stray test. It is `check-rust-partition
   FILTERSET MODE N`, the check `check-rust-platform-partition` (macOS and Windows) also uses.
 - **Where the extras run.** Doctests, which nextest cannot partition, run in the
-  `build-rust-tests` job, for every package. Shard 1 runs `just run-test-hermetic-home` (the
-  archived `beamtalk-cli` test binaries, no compile). Shard 2 also runs the
-  corpus-tier fixture readers. `run-check-cli-reference` runs in the `build` job.
+  `build-rust-tests` job, for every package. `test-integration-b` runs `just run-test-hermetic-home`
+  (the archived `beamtalk-cli` test binaries, no compile): it ends before the shards do, and the check was
+  a minute of the slowest one (BT-6158). Shard 2 also runs the corpus-tier fixture readers. `run-check-cli-reference` runs in the `build` job.
 - **A test must not set a shard's floor.** Nextest runs one process per test, so
   the longest test bounds the fastest possible shard. The construct matrix that
   compiles through `erlc` (`generated_sources.rs`, BT-4020) was one 182-second
@@ -1825,7 +1825,7 @@ even if an earlier one failed, and dumps epmd state and workspace startup logs o
 | Job | Suites (recipes) |
 |---|---|
 | `test-integration-a` | REPL protocol (`just run-test-repl-protocol`) |
-| `test-integration-b` | MCP (`just run-test-mcp`), workspace integration (`just run-test-integration`), parity (`just run-test-parity`), learning guide and reference pages (`just run-test-learn`) and the stdlib `///` examples (`just run-test-stdlib-docs`), these two only when the `learn` path gate is true (see Documentation Examples); on a pull request also the generated -spec attributes (`just run-dialyzer-specs`) |
+| `test-integration-b` | MCP (`just run-test-mcp`), workspace integration (`just run-test-integration`), parity (`just run-test-parity`), the CLI tests with an empty `HOME` (`just run-test-hermetic-home`), learning guide and reference pages (`just run-test-learn`) and the stdlib `///` examples (`just run-test-stdlib-docs`), these two only when the `learn` path gate is true (see Documentation Examples); on a pull request also the generated -spec attributes (`just run-dialyzer-specs`) |
 
 Both are `needs` of `ci-ok` and carry the `changes.outputs.code` gate of the
 single job they replaced; `scripts/ci/ci_tool/tests/test_ci_ok.py` checks both. The grouping is by
@@ -2062,7 +2062,8 @@ when something got worse; there is none now.
   slowest job against its budget, and every job's median and 90th percentile. It counts a run that
   succeeded on its first attempt (a re-run's timings span two attempts) and ran `test-rust` (so a docs-only
   run is out). Wall-clock is the run's start to its last update, so it includes time spent waiting for a
-  runner; runner-minutes are the sum of the jobs' durations. `ci-budget.yml` (its own workflow, so a red Nightly means the build or tests broke) runs it once a day and writes the
+  runner; runner-minutes are the sum of the jobs' durations. Below the wall-clock it prints its two parts: how long
+  the jobs that set it waited for a runner, and the rest. Only the rest says whether the tests or the build got slower. `ci-budget.yml` (its own workflow, so a red Nightly means the build or tests broke) runs it once a day and writes the
   table to the job summary. It exits 1 when either median is more than 10% over target (the wall-clock one over the interim target
   while there is one), and `ci-triage.yml`
   files an issue for the failed CI Budget run, as it does for any other. It is **not** a required check, not a
@@ -2094,7 +2095,7 @@ is the source of truth.
 | `test-runtime` | 10 | 20 | p90 7.5, 13 runs (BT-6084: EUnit in node groups); was 15 / 30 in one node |
 | `test-beam` | 8 | 35 (`generous`: steps of 12 and, for a cold PLT, 20) | p90 5.8 with Dialyzer, 13 runs; two jobs until 2026-12-24 |
 | `test-integration-a` | 10 | 20 | p90 9.6 until 2026-12-24; provisional: an estimated 7.4 without the learning guide and stdlib examples, which moved to `-b` (BT-6158) |
-| `test-integration-b` | 8 | 16 | provisional: an estimated p90 of 5.7 with them; 3.5 without |
+| `test-integration-b` | 8 | 16 | provisional: a p90 of 7.1 with them and the hermetic-home check, 259 runs of 2026-12-27 to 29 |
 | `test-desktop` | 5 | 30, kept (`generous`: a cold Tauri build) | p90 4.3 |
 | `core-diff-modes` | 13 | 30, kept (`generous`: a cold build) | p90 9.7, 3 runs; four jobs until 2026-12-24 |
 | `test-corpus` | 15 | 30 | not measured (a PR runs it only with `ci:corpus`): half the timeout |
@@ -2107,7 +2108,8 @@ test pyramid) or, when the target itself is wrong for the suite as it now is, ch
 `ci-budget.toml` in a pull request that says why. Do not raise a `timeout-minutes` on its own: change the budget
 and the timeout together, so the file and the workflow agree. Re-measure the budgets after each ADR 0159 step
 (`just ci-budget --runs 40`, then read the per-job p90). Wall-clock includes runner queue time, so
-a day with many open pull requests reads slower than the suite is.
+a day with many open pull requests reads slower than the suite is: compare the report's `without waiting` line with
+the target first. When that is under it, no job needs work; too many jobs wanted a runner at once.
 
 ### The CI tool (`bt-ci`)
 

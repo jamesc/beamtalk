@@ -13,8 +13,8 @@ across N jobs. These tests pin that:
 * ci.yml's Linux `test-rust` job (BT-6076) is a matrix of shards 1..N, N being
   the `test-rust` row of scripts/ci/ci-table.toml (which the Justfile's
   `linux_rust_shards` reads too), each running `just test-rust-shard`,
-  with the doctests' shard, the partition proof and the hermetic-home check
-  each in exactly one shard;
+  with the partition proof in exactly one shard, and the hermetic-home check
+  once, in test-integration-b;
 * `bt-ci nextest-partition` (scripts/ci/ci_tool/nextest_partition.py) rejects a gap, an overlap or a stray
   test, and scripts/ci/nextest_slowest.py reads a nextest JUnit report;
 * nightly.yml's Windows legs together run every suite once, and `publish-nightly`
@@ -192,8 +192,14 @@ class LinuxRustShards(unittest.TestCase):
             r'(?m)^run-check-rust-linux-partition: \(run-check-rust-partition fast_filterset "slice" linux_rust_shards\)$',
         )
 
-    def test_the_hermetic_home_check_runs_in_one_shard(self):
-        self.assertEqual(linux_step("CLI tests do not touch the real HOME")["if"], "matrix.shard == 1")
+    def test_the_hermetic_home_check_runs_once(self):
+        # BT-6158: in a job that ends before the shards, not in one of them; never behind a path gate.
+        jobs = yaml.safe_load(CI_YML.read_text())["jobs"]
+        runs = [(name, step) for name, job in jobs.items() for step in job.get("steps", [])
+                if "run-test-hermetic-home" in step.get("run", "")]
+        self.assertEqual([name for name, _ in runs], ["test-integration-b"])
+        self.assertEqual(runs[0][1]["run"], "just run-test-hermetic-home")
+        self.assertEqual(runs[0][1]["if"], "${{ !cancelled() }}")
 
     def test_the_doctests_run_once_in_the_rust_test_build(self):
         # The run-only forms run no doctests (nextest and a bare test binary cannot), so the

@@ -601,10 +601,10 @@ jobs:
   # count is the `test-rust` row of scripts/ci/ci-table.toml (BT-6086), which the Justfile's
   # `linux_rust_shards` reads too; the matrix below is built from it. What runs where:
   #   build-rust-tests job: the doctests; build job: the CLI reference check;
-  #   shard 1: the hermetic-home check;
   #   shard 2: the proof that the shards cover every test once, the slow-tier names check and
   #            the corpus-tier fixture readers;
-  #   shards 3 and 4: nothing extra.
+  #   shards 1, 3 and 4: nothing extra;
+  #   test-integration-b: the hermetic-home check.
   test-rust:
     needs: [changes, build, build-rust-tests]
     # Skipped (not failed) when `build` fails, so the red job is `build`; `ci-ok` is red either way.
@@ -665,13 +665,6 @@ jobs:
       - name: Corpus-tier tests that read the shared runtime fixtures
         if: matrix.shard == 2 && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.fixture_readers == 'true'
         run: just run-test-fixture-readers
-
-      # BT-5035: the CLI unit tests with HOME at an empty directory; fails if a
-      # test writes under it instead of a BeamtalkPaths temp home. Runs the
-      # archived beamtalk-cli test binaries directly: no compile.
-      - name: CLI tests do not touch the real HOME
-        if: matrix.shard == 1
-        run: just run-test-hermetic-home
 
       - name: Slowest tests (nextest JUnit)
         # Where the shard's time goes, so the shard count is chosen from a
@@ -814,8 +807,8 @@ jobs:
   # job is split that would be the longest job on a PR. The two halves are
   # balanced by measured suite time (see testing-strategy.md):
   #   integration-a: REPL protocol
-  #   integration-b: MCP, workspace integration, parity, learning guide, stdlib examples; on a
-  #                  pull request the generated -spec attributes too
+  #   integration-b: MCP, workspace integration, parity, the CLI tests with an empty HOME, learning
+  #                  guide, stdlib examples; on a pull request the generated -spec attributes too
   # Every suite runs even when an earlier one failed (`!cancelled()`), so one red suite
   # never hides another's verdict. Both jobs carry the same gate and the same failure dump.
   #
@@ -892,6 +885,14 @@ jobs:
       - name: Test parity (REPL / MCP / CLI / LSP)
         if: ${{ !cancelled() }}
         run: just run-test-parity
+
+      # BT-5035: the CLI unit tests with HOME at an empty directory; fails if a
+      # test writes under it instead of a BeamtalkPaths temp home. Runs the
+      # archived beamtalk-cli test binaries: no compile. Here and not in a `test-rust`
+      # shard because those end last: it was a minute of the slowest one (BT-6158).
+      - name: CLI tests do not touch the real HOME
+        if: ${{ !cancelled() }}
+        run: just run-test-hermetic-home
 
       # Generated -spec attributes are OTP-independent, but the Dialyzer that judges them is not.
       # A PR validates them once, here, on the .tool-versions OTP (BT-4379); a push to main /

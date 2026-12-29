@@ -53,6 +53,12 @@ opt-level = 3
 [profile.dev.package.eetf]
 opt-level = 3
 
+# Not for the port's own unit tests: `cargo test` and `cargo nextest` build only their test binary,
+# never the port that a workspace runs (it has no integration tests), and at level 3 that one binary
+# took 53 s of the build that every Rust test in CI waits for (BT-6158). `cargo build` is unaffected.
+[profile.test.package.beamtalk-compiler-port]
+opt-level = 0
+
 # beamtalk-build is both a workspace member and a build-dependency of
 # beamtalk-core/-cli/-compiler-port. `cargo build --all-targets` builds it as a
 # root lib with the dev profile's debuginfo and lets the build scripts share

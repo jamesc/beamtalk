@@ -25,6 +25,11 @@ the `changes` job skips it for a docs-only change). Wall-clock is the run's star
 its last update; runner-minutes are the sum of its jobs' durations (every job runs
 on Linux in `ci.yml`; a macOS or Windows runner would be excluded here).
 
+The report splits the wall-clock in two (`queue_minutes`): the time the jobs that set it waited
+for a runner, and the rest, which is what the jobs themselves take. On a day with many open pull
+requests only the first grows. The split changes no verdict: the check compares the whole
+wall-clock with the target.
+
   bt-ci ci-budget [--repo OWNER/NAME] [--runs 20] [--budget FILE]
 """
 
@@ -46,6 +51,7 @@ PER_PAGE = 100
 MAX_PAGES = 10  # a hard stop: 1,000 runs back is not "the last 20"
 # A run touched code when one of these jobs ran (not skipped) in it.
 CODE_JOB_PREFIX = "test-rust"
+CREATED_SLACK_MINUTES = 0.1  # see `queue_minutes`
 
 Get = Callable[[str, Mapping[str, Any]], Any]
 
@@ -93,6 +99,23 @@ def touched_code(jobs: Sequence[Mapping[str, Any]]) -> bool:
     return any(j["name"].startswith(CODE_JOB_PREFIX) and ran(j) for j in jobs)
 
 
+def queue_minutes(jobs: Sequence[Mapping[str, Any]]) -> float:
+    """How long the jobs that set the run's wall-clock waited for a runner.
+
+    The chain is followed back from the job that ended last: GitHub creates a job when the last job it
+    `needs` has ended, so the one before it is the last to end by then. Each job of the chain
+    waited from `created_at` to `started_at`. Waits beside the chain delayed nothing and don't count.
+    """
+    rest = sorted((j for j in jobs if ran(j)), key=lambda j: parse_time(j["completed_at"]))
+    waited = 0.0
+    while rest:
+        job = rest.pop()
+        waited += max(0.0, minutes_between(job["created_at"], job["started_at"]))
+        # The stamps are whole seconds from two clocks: a job can seem to be created just before the end it waited for.
+        rest = [j for j in rest if minutes_between(j["completed_at"], job["created_at"]) > -CREATED_SLACK_MINUTES]
+    return waited
+
+
 def run_stats(run: Mapping[str, Any], jobs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """One run's wall-clock, runner-minutes and per-job minutes (jobs that ran)."""
     durations = {j["name"]: minutes_between(j["started_at"], j["completed_at"]) for j in jobs if ran(j)}
@@ -100,6 +123,7 @@ def run_stats(run: Mapping[str, Any], jobs: Sequence[Mapping[str, Any]]) -> dict
         "id": run["id"],
         "started": run["run_started_at"],
         "wall": minutes_between(run["run_started_at"], run["updated_at"]),
+        "queue": queue_minutes(jobs),
         "runner": sum(durations.values()),
         "jobs": durations,
     }
@@ -218,6 +242,8 @@ def render(stats: Sequence[Mapping[str, Any]], budget: Mapping[str, Any]) -> tup
         lines.append(f"{'wall-clock (real)':20} {wall:8.1f} {real_wall:8.1f}   {distance}")
         if budget["targets"].get("interim_ends"):
             lines.append(f"  interim ends: {budget['targets']['interim_ends']}")
+    lines.append(f"{'  waiting for runners':20} {median([s['queue'] for s in stats]):7.1f}")
+    lines.append(f"{'  without waiting':20} {median([s['wall'] - s['queue'] for s in stats]):8.1f}")
     lines.append(f"{'runner-minutes':20} {runner:8.1f} {targets['runner_minutes']:8.1f}   {run_status}")
     name, med, _, jb = rows[0]
     lines.append(f"slowest job: {name}  {med:.1f} min  (budget {jb:g})" if jb is not None
