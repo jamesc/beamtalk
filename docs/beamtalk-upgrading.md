@@ -100,6 +100,12 @@ Loading a class again works while one of its constructors runs, also in a releas
 
 An actor that is gone or doesn't answer raises a `ConcurrencyError`, a subclass of `RuntimeError`. Handlers with `on: RuntimeError do:` and `on: Error do:` keep working. Code that compares `e class` with `RuntimeError` or `Error` should use `e isKindOf: RuntimeError`. A timeout and a missing name used to be a plain `Error`, so `on: RuntimeError do:` catches them now, too.
 
+## A workspace that goes on running
+
+From 0.12 on, `beamtalk repl` connects to a running workspace of another version, older or newer, as long as both speak the same protocol. It says which version the workspace runs. What you enter and what `:sync` loads is compiled and run with the workspace's version. The project in `_build` stays as it is. `beamtalk run .` in a project whose workspace is of another version builds nothing and says so. `beamtalk build` and `beamtalk test` still build when you ask them to; wait with those until you have stopped the older workspace, as it loads its code from the same files.
+
+Both sides need this change: a workspace that 0.11 started still refuses a 0.12 command ("Version mismatch"), so stop it before you install, as above. The reasons are in [the REPL protocol](repl-protocol.md#version-lock-bt-4327-bt-7416).
+
 ## Releases
 
 An upgrade is a restart. Build with 0.12, and compare with the release that runs now:

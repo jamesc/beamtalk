@@ -938,6 +938,25 @@ defmodule BtAttach.WorkspaceRpcTest do
     end
   end
 
+  describe "crashes/0 and subscribe_crashes/1 (BT-7386)" do
+    test "the list comes as it is, and an older workspace has none" do
+      mock_rpc(%{{:beamtalk_repl_ops, :crashes} => %{entries: [%{id: 1}], left_out: 0}})
+      assert Workspace.crashes() == {:ok, [%{id: 1}]}
+
+      mock_rpc(%{{:beamtalk_repl_ops, :crashes} => {:badrpc, {:EXIT, {:undef, []}}}})
+      assert {:error, _} = Workspace.crashes()
+
+      mock_rpc(%{{:beamtalk_repl_ops, :crashes} => {:error, :unavailable}})
+      assert {:error, _} = Workspace.crashes()
+    end
+
+    test "the page's process is told of the next one" do
+      me = self()
+      mock_rpc(%{{:beamtalk_repl_subscriptions, :subscribe_crashes} => fn [^me] -> :ok end})
+      assert Workspace.subscribe_crashes(me) == :ok
+    end
+  end
+
   describe "test-runner surface: list_tests/0, run_tests/2, load_tests/1, cancel_tests/1 (BT-2557)" do
     test "list_tests/0 returns the discovered classes" do
       mock_rpc(

@@ -6,8 +6,9 @@
 //!
 //! **DDD Context:** CLI
 //!
-//! A node refuses a client of another version, so starting one only to be
-//! refused by it is of no use: the versions are compared before the start.
+//! A command may use a running workspace of another build (BT-7416), but starts
+//! none: its build and the node would be of two compilers and libraries. The
+//! versions are compared before the start.
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -17,11 +18,12 @@ use beamtalk_cli::repl_startup::{self, BeamPaths};
 use beamtalk_repl_protocol::handshake;
 use miette::{Result, miette};
 
-/// Fails if a node started from `runtime` would refuse this command.
+/// Fails if a node started from `runtime` would be of another build.
 ///
-/// Reads the version that the node compares (`beamtalk_ws_handler:check_client_versions/1`):
+/// Reads the version that the node says it is of:
 /// the `vsn` of its `beamtalk_workspace` application. A runtime that does not say
-/// is left to the node.
+/// is asked once it has started (`wait_for_tcp_ready`, and `repl --foreground`
+/// when it connects).
 ///
 /// # Errors
 /// The two versions differ. The message names both and the command that helps.

@@ -398,7 +398,7 @@ The actors that crashed last (BT-7386): `beamtalk_workspace_crashes`.
 Term-only, for the IDE's Inspector: not an operation of the REPL's protocol, so that
 `beamtalk-mcp` gets no more than before.
 """.
--spec crashes() -> beamtalk_workspace_crashes:crashes().
+-spec crashes() -> beamtalk_workspace_crashes:crashes() | {error, unavailable}.
 crashes() ->
     beamtalk_workspace_crashes:list().
 
@@ -797,7 +797,9 @@ grant_classes(<<"admin">>) -> [admin];
 grant_classes(_) -> [error].
 
 %% A decoded frame's `op` can be any JSON value, so a non-String op is named
-%% with `~p` rather than crashing the caller.
+%% with `~p` rather than crashing the caller. A client of a newer build may ask
+%% for an op that this one does not have (BT-7416), so the message says which
+%% build this is.
 -spec unknown_op(term()) -> op_result().
 unknown_op(Op) ->
     Err0 = beamtalk_error:new(unknown_op, 'REPL'),
@@ -808,7 +810,13 @@ unknown_op(Op) ->
         end,
     Err1 = beamtalk_error:with_message(
         Err0,
-        iolist_to_binary([<<"Unknown operation: ">>, Name])
+        iolist_to_binary([
+            <<"Unknown operation: ">>,
+            Name,
+            <<". This workspace runs Beamtalk ">>,
+            beamtalk_version:app_vsn(beamtalk_workspace),
+            <<", which doesn't have it.">>
+        ])
     ),
     {error, Err1}.
 

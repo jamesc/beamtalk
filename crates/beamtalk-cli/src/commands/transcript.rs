@@ -159,6 +159,10 @@ impl TranscriptClient {
             cookie,
             Some(Duration::from_millis(READ_TIMEOUT_MS)),
         )?;
+        // Stdout is the transcript.
+        if let Some(note) = inner.other_build_note("this command") {
+            errln!("{note}");
+        }
         Ok(Self { inner })
     }
 

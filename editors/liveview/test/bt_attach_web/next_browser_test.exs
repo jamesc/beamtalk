@@ -519,6 +519,59 @@ defmodule BtAttachWeb.NextBrowserTest do
     )
   end
 
+  for {where, width} <- [{"beside the page", 1280}, {"on a phone", 390}] do
+    @tag browser_context_opts: [viewport: %{width: width, height: 800}]
+    @tag width: width
+    test "the name of a crashed actor stays whole #{where}, and the reason is cut", %{
+      conn: conn,
+      width: width
+    } do
+      long = "NextFuse" <> String.duplicate("Long", 20)
+      # Its name shows if a class in this workspace declares a secret, and else the text.
+      error = "NextBlown" <> String.duplicate("Blown", 20)
+
+      # Each as `[name whole, reason whole, its lines]`, and whether the row is as wide as the list.
+      rows = """
+      [...document.querySelectorAll("#ended-list .item")].slice(0, 2).map((row) => {
+        const [name, why] = row.children
+        return [name.scrollWidth <= name.clientWidth, why.scrollWidth <= why.clientWidth,
+          row.scrollWidth <= row.clientWidth && row.clientHeight < 50, name.textContent]
+      })
+      """
+
+      seen = fn [long_one, short_one] ->
+        assert [false, false, true, ^long] = long_one
+        assert [true, false, true, "NextFuse"] = short_one
+      end
+
+      crash = fn conn, class ->
+        conn
+        |> type("#work-cm .cm-content", "Actor subclass: #{class}")
+        |> press("#work-cm .cm-content", "Shift+Enter")
+        |> type("#work-cm .cm-content", ~s|  blow => #{error} signal: "#{error}"|)
+        |> press("#work-cm .cm-content", "Enter")
+        |> assert_has(".entry .value", text: class)
+        |> type("#work-cm .cm-content", "#{class} spawn blow!")
+        |> press("#work-cm .cm-content", "Enter")
+        |> assert_has(".crashed", text: class)
+      end
+
+      conn
+      |> visit("/next/objects")
+      |> assert_has(".phx-connected #work-cm .cm-content")
+      |> type("#work-cm .cm-content", "Error subclass: #{error}")
+      |> press("#work-cm .cm-content", "Shift+Enter")
+      |> type("#work-cm .cm-content", "  volts => 230")
+      |> press("#work-cm .cm-content", "Enter")
+      |> assert_has(".entry .value", text: error)
+      |> crash.("NextFuse")
+      |> crash.(long)
+      |> then(&if width < 700, do: click(&1, ".bar .phone", "List"), else: &1)
+      |> assert_has("#ended-list .item:nth-of-type(2)", text: "NextFuse")
+      |> evaluate(rows, seen)
+    end
+  end
+
   @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
   test "in a narrow window the list has the whole width, and what one opens shows", %{conn: conn} do
     wide = "document.querySelector('.list').getBoundingClientRect().width"
