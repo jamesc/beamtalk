@@ -749,6 +749,7 @@ fresh as the AST one.
 | `references`    | `class`      | One site per call site that mentions the class name.    |
 | `required_methods` | `class` (a protocol name) | The methods the protocol requires.   |
 | `conforming_classes` | `class` (a protocol name) | The classes that conform to the protocol. |
+| `type_users` | `class` (a type alias or a class) | The methods and fields whose types name it. A row of a field has `field`, and `method` is `null`. A type inside a method's body is not found, nor one in the shape of a map (it is compiled to `Dictionary`) or in the signature of a protocol. |
 | `callers_of_native_module` | `module` | Call sites that call into the native (Erlang) module. |
 | `keyword_selector` | `code`, optional `before`, `suffix` | The keyword selector under the cursor, from the editor context (as for `hover`). |
 
@@ -1086,7 +1087,7 @@ one after the other, in one session, for the result of each. Together they do wh
 does not parse is one part, so that nothing of it runs. So is a class definition,
 and everything from a statement with a `^` that would end the evaluation.
 
-**What a message answers, without `eval` (BT-7274).** `help`, `packages`, `package-classes`, `precheck-method` and `recheck-image` answer what `Beamtalk help:` / `erlangHelp:`, `Package all`, `Package classes:`, `aClass precheckCompile:source:` and `Workspace recheckImage` do, and `try-method`, `reload-class` and `load-path` do what `aClass tryCompile:source:`, `aClass reload` and `Workspace load:` do. The names and the source are params, never code to evaluate, so the first five need `read` only. All but `packages` answer `value` and `value_type` as the `eval` of the message would. `help` takes one of `class` and `module`; a `class` can also name a type alias of the session. `packages` answers `{"packages": [{"name", "version", "class_count", "dependencies"}]}`.
+**What a message answers, without `eval` (BT-7274).** `help`, `packages`, `package-classes`, `precheck-method` and `recheck-image` answer what `Beamtalk help:` / `erlangHelp:`, `Package all`, `Package classes:`, `aClass precheckCompile:source:` and `Workspace recheckImage` do, and `try-method`, `reload-class` and `load-path` do what `aClass tryCompile:source:`, `aClass reload` and `Workspace load:` do. The names and the source are params, never code to evaluate, so the first five need `read` only. All but `packages` answer `value` and `value_type` as the `eval` of the message would. `package-classes` fails with `package_not_found` for a package that is not loaded. `help` takes one of `class` and `module`; a `class` can also name a type alias of the session. `packages` answers `{"packages": [{"name", "version", "class_count", "dependencies"}]}`.
 
 `diagnostics` with no `source_path` and `mode` `expression` (the default) checks
 `code` as the session would evaluate it: names bound in the session or with

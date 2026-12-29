@@ -19,6 +19,7 @@ import sys
 
 PAGE = "docs/development/environment-variables.md"
 CARGO_EXEMPT = {"OUT_DIR", "CARGO_MANIFEST_DIR", "CARGO_PKG_VERSION",
+                "CARGO_PKG_LICENSE", "CARGO_PKG_REPOSITORY",
                 "CARGO_CFG_TARGET_OS", "CARGO_CFG_TARGET_ENV"}
 NAME = r'"([A-Z][A-Z0-9_]{2,})"'
 READS = [

@@ -660,15 +660,16 @@ async fn package_classes_rejects_invalid_package_name() {
 }
 
 #[tokio::test]
-async fn package_classes_empty_package_reports_not_loaded() {
-    let (_fake, mcp) = fake_mcp(respond_value(serde_json::json!("nil"))).await;
+async fn package_classes_reports_a_package_that_is_not_loaded() {
+    let (_fake, mcp) = fake_mcp(respond_error("Package not found: missing_pkg")).await;
     let result = mcp
         .package_classes(Parameters(PackageClassesParams {
             package: "missing_pkg".to_string(),
         }))
         .await
         .unwrap();
-    assert!(call_text(&result).contains("No classes found"));
+    assert_eq!(result.is_error, Some(true));
+    assert!(call_text(&result).contains("Package not found: missing_pkg"));
 }
 
 #[tokio::test]

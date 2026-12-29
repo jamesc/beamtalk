@@ -244,6 +244,24 @@ defmodule BtAttach.DocFormatTest do
     end
   end
 
+  test "`:code_link` makes a link of a span of code, and of nothing else" do
+    link = &if &1 == "Actor", do: {:safe, ["[", &1, "]"]}
+
+    html = fn text ->
+      {:safe, html} = DocFormat.to_html(text, code_link: link)
+      IO.iodata_to_binary(html)
+    end
+
+    assert html.("An `Actor`, an Actor and `Actor spawn`") =~
+             "An [Actor], an Actor and <code>Actor spawn</code>"
+
+    assert html.("- `Actor`") =~ "[Actor]"
+    assert html.("| a |\n|---|\n| `Actor` |") =~ "[Actor]"
+    refute html.("```\nActor\n```") =~ "["
+    # A link has no other link in it.
+    assert html.("[`Actor`](https://a.example)") =~ "<code>Actor</code></a>"
+  end
+
   describe "lists" do
     test "an item goes on in the next line, indented by any amount or not at all" do
       for indent <- ["", " ", "  ", "    ", "        ", "\t"] do

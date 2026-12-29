@@ -53,13 +53,15 @@ defmodule BtAttachWeb.Live.Next.Components do
 
   attr :text, :string, required: true, doc: "a doc comment, or `nil`"
   attr :try, :boolean, required: true, doc: "whether there is a Workspace to put an example in"
-  attr :rows, :list, required: true, doc: "the classes an `@see` line can link to"
+  attr :rows, :list, required: true, doc: "the classes a name can link to"
+  attr :named, :boolean, default: false, doc: "whether code that is a class's name opens it"
 
   @doc "The documentation of a class or a method."
   def doc(assigns) do
     control = if assigns.try, do: &try_it(%{__changed__: nil, code: &1})
     link = &class_link(assigns.rows, &1)
-    html = DocFormat.to_html(assigns.text, control: control, class_link: link)
+    named = if assigns.named, do: &named_class(assigns.rows, &1)
+    html = DocFormat.to_html(assigns.text, control: control, class_link: link, code_link: named)
     assigns = assign(assigns, :html, html)
 
     ~H"""
@@ -73,6 +75,16 @@ defmodule BtAttachWeb.Live.Next.Components do
 
       ~H"""
       <.link patch={Paths.class(@name)} class="link" phx-no-format>{@name}</.link>
+      """
+    end
+  end
+
+  defp named_class(rows, name) do
+    if Enum.any?(rows, &(&1["name"] == name)) do
+      assigns = %{__changed__: nil, name: name}
+
+      ~H"""
+      <.link patch={Paths.class(@name)} class="named-class" phx-no-format><code>{@name}</code></.link>
       """
     end
   end
@@ -97,6 +109,38 @@ defmodule BtAttachWeb.Live.Next.Components do
           stroke-linejoin="round"
         />
       </svg>
+    </button>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :long, :boolean, required: true, doc: "whether there is anything to fold"
+  attr :open, :boolean, required: true
+
+  attr :click, :string,
+    required: true,
+    doc: "the event that folds and unfolds, with `value` as `id`"
+
+  attr :value, :any, required: true
+  attr :more, :string, required: true, doc: "what the button says while it is folded"
+  slot :inner_block, required: true
+
+  @doc "Something long, of which the beginning shows. All of it is in the page, so a copy has it."
+  def folding(assigns) do
+    ~H"""
+    <div class={["folding", (@long and not @open) && "short"]} id={@id}>
+      {render_slot(@inner_block)}
+    </div>
+    <button
+      :if={@long}
+      type="button"
+      class="link small more"
+      phx-click={@click}
+      phx-value-id={@value}
+      aria-expanded={to_string(@open)}
+      aria-controls={@id}
+    >
+      {if @open, do: "Show less", else: @more}
     </button>
     """
   end

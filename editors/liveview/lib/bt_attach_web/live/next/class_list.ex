@@ -140,6 +140,8 @@ defmodule BtAttachWeb.Live.Next.ClassList do
   defp package_key(name), do: "package:#{name}"
 
   defp folder_key(key, nil), do: key
+  # No folder has this key, also not one that is called `elsewhere`.
+  defp folder_key(key, special) when is_atom(special), do: "#{key}//#{special}"
   defp folder_key(key, folder), do: "#{key}/#{folder}"
 
   # ── The groups ──────────────────────────────────────────────────────────────

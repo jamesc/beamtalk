@@ -32,9 +32,10 @@ defmodule BtAttach.Agent.Conversation do
       once the turn is over and all is done;
     * `:memory`: how full its memory is, `%{used, room}` in tokens, or nil while that isn't
       known (`BtAttach.Agent.Memory`), and `:summing` whether it makes room right now;
-    * `:entries`, oldest first: `%{id, kind, ...}` with kind `:question`, `:text`,
+    * `:entries`, oldest first: `%{id, at, kind, ...}` with kind `:question`, `:text`,
       `:error` or `:note` (`:text`), or `:step` (`:label`, `:what`, `:state`,
-      `:result`).
+      `:result`, and `:code` if it evaluates some). `:at` orders them among other things
+      of this node: `System.unique_integer([:positive, :monotonic])`.
   """
 
   use GenServer
@@ -668,7 +669,12 @@ defmodule BtAttach.Agent.Conversation do
   end
 
   defp add(state, entry) do
-    entries = Enum.take([Map.put(entry, :id, state.next) | state.entries], @max_entries)
+    # As the runs of the person are numbered, to put both in one order (`Next.Stream`).
+    at = System.unique_integer([:positive, :monotonic])
+
+    entries =
+      Enum.take([Map.merge(entry, %{id: state.next, at: at}) | state.entries], @max_entries)
+
     %{state | entries: entries, next: state.next + 1}
   end
 
