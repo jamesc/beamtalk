@@ -160,7 +160,7 @@ The MCP server `beamtalk` gives you a live workspace. Try things in it instead o
 
 - A class or method: `docs` with `class` and `selector`, or `:help List join:` in the REPL.
 - Which class does it: `search_classes` with two or three key words ("remove duplicates", not a sentence).
-- How something is written: `search_examples`, with `limit: 2`, since its answers can be very long.
+- How something is written: `search_examples`.
 - The language guide: https://www.beamtalk.dev/docs/language-features lists its pages, one per subject. Read the page you need. Patterns, binary data (`<<...>>`), protocols and `late` are there in full.
 
 <!-- beamtalk:template end -->
