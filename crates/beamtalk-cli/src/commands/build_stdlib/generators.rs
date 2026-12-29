@@ -61,6 +61,7 @@ fn stdlib_package_metadata_entry() -> String {
         &[env!("CARGO_PKG_LICENSE").to_string()],
         Some(env!("CARGO_PKG_REPOSITORY")),
         Some("https://www.beamtalk.dev/apidocs/"),
+        None,
     )
 }
 

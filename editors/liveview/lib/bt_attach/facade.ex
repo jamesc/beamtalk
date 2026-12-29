@@ -68,6 +68,8 @@ defmodule BtAttach.Facade do
     autoflush: :read,
     # The project's name, for `/next`.
     project: :read,
+    # What the loaded packages say about themselves, for the page of one in `/next`.
+    packages: :read,
     # BT-2598: reload a `.bt` file from disk into the live image after a
     # content-mutating git op (revert) so image == disk (BT-2585). It re-installs
     # code via hot redefinition, so it is `:change` — Owner-only, like `save`.
@@ -280,6 +282,7 @@ defmodule BtAttach.Facade do
     flush: ["flush"],
     autoflush: ["info"],
     project: ["info"],
+    packages: ["packages"],
     reload: ["reload-file"],
     inspect: ["inspect", "process-info", "children"],
     bindings: :local,
@@ -733,6 +736,7 @@ defmodule BtAttach.Facade do
 
   # `nil` when there is no project or the workspace does not say, never an error.
   defp invoke(:project, _params, _ctx), do: client().project()
+  defp invoke(:packages, _params, _ctx), do: client().packages()
 
   # `side` is the editor tab's side (BT-5421); a payload without one is the
   # instance side. The ChangeLog author is the signed-in user in `ctx`, never a

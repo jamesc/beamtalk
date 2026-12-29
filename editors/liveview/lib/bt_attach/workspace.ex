@@ -2322,6 +2322,21 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
+  The loaded packages, through the `packages` operation (BT-7367): binary-keyed maps with
+  `name`, `version`, `class_count`, `dependencies`, and what each says about itself in
+  `description`, `licenses`, `repository` and `documentation`. `fetched_from` is the page
+  of the repository that a dependency came from. An older workspace has only the first four.
+  """
+  @spec packages() :: {:ok, [map()]} | {:error, term()}
+  def packages do
+    case dispatch_browse("packages", %{}) do
+      {:value, %{"packages" => rows}} when is_list(rows) -> {:ok, rows}
+      {:error, _} = error -> error
+      other -> {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  @doc """
   Snapshot the live supervision tree (ADR 0092) for the dock's Processes pane
   (BT-5825).
 

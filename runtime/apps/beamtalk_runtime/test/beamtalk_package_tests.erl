@@ -469,6 +469,26 @@ named_reads_package_metadata_test() ->
         Info([])
     ).
 
+%% BT-7367: the page of the repository in the lock file, for a dependency.
+fetched_from_test() ->
+    setup(),
+    App = bt_fake_fetched_pkg,
+    Page = <<"https://example.test/p">>,
+    load_fake_app(App, [
+        {env, [
+            {type_aliases, [#{name => 'J', internal => false}]},
+            {package_metadata, #{fetched_from => Page}}
+        ]}
+    ]),
+    try
+        ?assertEqual(Page, beamtalk_package:fetched_from(<<"bt_fake_fetched_pkg">>)),
+        ?assertMatch(#{repository := nil}, beamtalk_package:named(<<"bt_fake_fetched_pkg">>))
+    after
+        _ = application:unload(App)
+    end,
+    ?assertEqual(undefined, beamtalk_package:fetched_from(<<"stdlib">>)),
+    ?assertEqual(undefined, beamtalk_package:fetched_from(<<"bt_fake_fetched_pkg">>)).
+
 %% package_name_for_app/1 must NOT fall through to type_aliases when classes
 %% is non-empty but malformed (no `package` key on any entry) — a non-empty
 %% classes env means "not types-only", even if type_aliases is also present.
