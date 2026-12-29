@@ -536,7 +536,7 @@ fn compile_dependency_with_context(
             dep_root,
             prior_deps,
             otp_specs,
-        ),
+        )?,
         // ADR 0100 Rule 3: neither the root package's nor the dependency's own
         // `[diagnostics]` table applies here, so a library with
         // `type = "error"` cannot fail the builds of the packages that use it
@@ -654,24 +654,19 @@ fn dependency_compile_options(
 /// that compiles nothing extracts nothing.
 #[derive(Default)]
 pub(crate) struct OtpTypeSpecs(
-    std::cell::OnceCell<Option<beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry>>,
+    std::cell::OnceCell<beamtalk_core::ffi_type_specs::ExtractedTypeSpecs>,
 );
 
 impl OtpTypeSpecs {
     fn get(
         &self,
         layout: &BuildLayout,
-    ) -> Option<&beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry> {
-        self.0
-            .get_or_init(|| {
-                let specs = beamtalk_core::ffi_type_specs::extract_type_specs(
-                    &layout.type_cache_dir(),
-                    &[],
-                );
-                crate::commands::build::warn_missing_types(&specs.failures);
-                specs.registry
-            })
-            .as_ref()
+    ) -> Result<Option<&beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry>> {
+        let specs = self.0.get_or_init(|| {
+            beamtalk_core::ffi_type_specs::extract_type_specs(&layout.type_cache_dir(), &[])
+        });
+        crate::commands::build::warn_missing_types(specs)?;
+        Ok(specs.registry.as_ref())
     }
 }
 
@@ -730,18 +725,20 @@ fn dependency_type_registry(
     dep_root: &Utf8Path,
     prior_deps: &[ResolvedDependency],
     otp_specs: &OtpTypeSpecs,
-) -> Option<std::sync::Arc<beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry>> {
+) -> Result<
+    Option<std::sync::Arc<beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry>>,
+> {
     let layout = BuildLayout::new(project_root);
     let prior_ebins: Vec<Utf8PathBuf> = prior_deps.iter().map(|d| d.ebin_path.clone()).collect();
     let extracted = beamtalk_core::ffi_type_specs::extend_with_ebin_type_specs(
-        otp_specs.get(&layout),
+        otp_specs.get(&layout)?,
         &prior_ebins,
         &layout.type_cache_dir(),
     );
-    crate::commands::build::warn_missing_types(&extracted.failures);
-    crate::commands::build::resolve_package_type_registry(dep_root, extracted, prior_deps, None)
-        .registry
-        .map(std::sync::Arc::new)
+    let resolved = crate::commands::build::resolve_package_type_registry(
+        dep_root, extracted, prior_deps, None,
+    )?;
+    Ok(resolved.registry.map(std::sync::Arc::new))
 }
 
 /// The Erlang module a dependency's source file compiles to.
@@ -1519,6 +1516,7 @@ mod tests {
 
         let registry =
             dependency_type_registry(&project_root, &dep_root, &[], &OtpTypeSpecs::default())
+                .unwrap()
                 .expect("the dependency's own stubs/ tier must seed its registry");
         assert!(
             registry.lookup("dep_nif", "echo", 1).is_some(),
@@ -1597,7 +1595,8 @@ mod tests {
             &dep_root,
             std::slice::from_ref(&prior),
             &OtpTypeSpecs::default(),
-        ) else {
+        )
+        .unwrap() else {
             eprintln!("skipping: no build worker to extract specs in this environment");
             return;
         };

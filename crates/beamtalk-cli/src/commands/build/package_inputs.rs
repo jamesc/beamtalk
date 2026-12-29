@@ -19,6 +19,7 @@
 
 use beamtalk_cli::env::Env;
 use beamtalk_core::build_layout::BuildLayout;
+use beamtalk_core::build_worker_protocol::RuntimeMismatch;
 use beamtalk_core::ffi_type_specs::KnownErlangModules;
 use beamtalk_core::semantic_analysis::alias_registry::AliasInfo;
 use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
@@ -140,11 +141,15 @@ pub(crate) enum NativeScope {
 /// the dependency, package-bundled and project-local stub tiers
 /// ([`super::resolve_package_type_registry`]). `deps` must already be resolved
 /// (and compiled) — extraction scans their `.beam` files.
+///
+/// # Errors
+///
+/// The runtime is of another build than this program.
 pub(crate) fn resolve_native_registry(
     root: &Utf8Path,
     scope: NativeScope,
     deps: &[ResolvedDependency],
-) -> ResolvedTypeRegistry {
+) -> miette::Result<ResolvedTypeRegistry> {
     let layout = BuildLayout::new(root);
     let extracted = match scope {
         NativeScope::Build {
@@ -217,16 +222,22 @@ impl PackageCompileInputs {
     ///
     /// A dependency that fails to resolve is warned about and leaves the
     /// dependency-side inputs empty; the build that follows reports it.
+    ///
+    /// # Errors
+    ///
+    /// The runtime is of another build than this program: nothing that follows
+    /// can work, and a warning would only say it a second time.
     pub(crate) fn for_package(
         env: &Env,
         root: &Utf8Path,
         package: &manifest::PackageManifest,
         options: &beamtalk_core::CompilerOptions,
         scope: NativeScope,
-    ) -> Self {
+    ) -> miette::Result<Self> {
         let mut resolve_failed = false;
         let resolved_deps = match crate::commands::deps::ensure_deps_resolved(env, root, options) {
             Ok(deps) => deps,
+            Err(e) if e.is::<RuntimeMismatch>() => return Err(e),
             Err(e) => {
                 resolve_failed = true;
                 warn!(
@@ -283,8 +294,8 @@ impl PackageCompileInputs {
             native_type_registry: None,
             known_modules: HashSet::new(),
         };
-        inputs.refresh_native(scope);
-        inputs
+        inputs.refresh_native(scope)?;
+        Ok(inputs)
     }
 
     /// Resolves the dependencies again when the first attempt in
@@ -308,10 +319,11 @@ impl PackageCompileInputs {
     /// (known Erlang modules, FFI type registry) — call it after the package
     /// build has produced that output (BT-4809). Reuses the dependencies
     /// resolved by [`Self::for_package`].
-    pub(crate) fn refresh_native(&mut self, scope: NativeScope) {
+    pub(crate) fn refresh_native(&mut self, scope: NativeScope) -> miette::Result<()> {
         self.known_modules = project_known_modules(&self.root, scope);
         self.native_type_registry =
-            resolve_native_registry(&self.root, scope, &self.resolved_deps).registry;
+            resolve_native_registry(&self.root, scope, &self.resolved_deps)?.registry;
+        Ok(())
     }
 }
 

@@ -1438,10 +1438,10 @@ lint-beamtalk: fmt-check-beamtalk
 # stdlib/test is read as example Beamtalk code. Its deliberately non-idiomatic
 # codegen inputs are exempted by stdlib/test/.beamtalk-lint-exempt; anything else
 # gets a commented per-site `@expect lint "reason"`.
-# The lint reads the types of the runtime's Erlang functions from its `.beam` files. CI's lint job
-# has them from a cache that a change to runtime/rebar.config* or rebar.lock misses (BT-7091).
-lint-beamtalk-stdlib:
-    @{{ if path_exists("runtime/_build/default/lib/beamtalk_compiler/ebin/beamtalk_build_worker.beam") == "true" { "echo '♻️  The Erlang runtime is built'" } else { "just build-erlang" } }}
+# The lint reads the types of the runtime's Erlang functions from its `.beam` files, through the
+# runtime's build worker. CI's lint job has both from a cache, or not at all (BT-7091). What the cache
+# holds can be older than the program, which then refuses to work with it (BT-7337), so this always builds.
+lint-beamtalk-stdlib: build-erlang
     @echo "📋 Linting stdlib/src and stdlib/test..."
     @cargo run --bin beamtalk --quiet -- lint stdlib/src
     @cargo run --bin beamtalk --quiet -- lint stdlib/test

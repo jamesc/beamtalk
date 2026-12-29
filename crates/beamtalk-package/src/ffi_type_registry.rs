@@ -157,6 +157,7 @@ pub fn resolve_package_type_registry(
     let ExtractedTypeSpecs {
         registry: auto_extract,
         failures,
+        ..
     } = extracted;
     let dependency_layer = load_dependency_stub_registries(
         dependency_stubs,
@@ -216,8 +217,9 @@ pub fn lint_type_registry(
         .iter()
         .any(|f| beamtalk_project::package::is_under_stdlib_dir(f.as_std_path()))
     {
-        let ExtractedTypeSpecs { registry, failures } =
-            crate::native_type_specs::extract_stdlib_type_specs();
+        let ExtractedTypeSpecs {
+            registry, failures, ..
+        } = crate::native_type_specs::extract_stdlib_type_specs();
         ResolvedTypeRegistry {
             registry,
             failures,
@@ -465,6 +467,7 @@ mod tests {
             let extracted = ExtractedTypeSpecs {
                 registry: Some(NativeTypeRegistry::new()),
                 failures: failures.iter().map(ToString::to_string).collect(),
+                runtime_mismatch: None,
             };
             resolve_package_type_registry(root, extracted, &[])
         };

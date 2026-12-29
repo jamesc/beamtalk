@@ -1,0 +1,34 @@
+{
+  "description": "The line protocol between the `beamtalk` program and beamtalk_build_worker, the Erlang node of its runtime that compiles and reads specs. The two can come from different builds, so every request carries the protocol's `version`, and the worker answers with `first_line` before it does anything else; if the versions differ it does nothing more. These two shapes, `{build_worker, Version, Request}` and `beamtalk-worker-protocol:<Version>`, must never change: they are how builds that know nothing of each other notice it. Whoever changes any other line or request, also one that is not listed here, raises `version` on both sides. Rust build_worker_protocol.rs and beam_compiler.rs, and Erlang beamtalk_build_worker both read this file.",
+  "version": 1,
+  "first_line": "beamtalk-worker-protocol:1",
+  "compile": {
+    "output_dir": "/out/ebin",
+    "files": ["/out/a.core", "/out/b \"q\".core"],
+    "request": "{build_worker,1,{\"/out/ebin\",[\"/out/a.core\",\"/out/b \\\"q\\\".core\"]}}.\n"
+  },
+  "read_specs": {
+    "files": ["/lib/lists.beam", "/lib/maps.beam"],
+    "request": "{build_worker,1,{read_specs,[\"/lib/lists.beam\",\"/lib/maps.beam\"]}}.\n"
+  },
+  "module": {
+    "name": "demo@app@counter",
+    "pid": 14259,
+    "line": "beamtalk-compile-module:demo@app@counter:14259"
+  },
+  "specs_module": {
+    "name": "lists",
+    "specs": "[]",
+    "line": "beamtalk-specs-module:lists:[]"
+  },
+  "results": {
+    "compile": {
+      "ok": "beamtalk-compile-result-ok",
+      "error": "beamtalk-compile-result-error"
+    },
+    "read_specs": {
+      "ok": "beamtalk-specs-result-ok",
+      "error": "beamtalk-specs-result-error"
+    }
+  }
+}
