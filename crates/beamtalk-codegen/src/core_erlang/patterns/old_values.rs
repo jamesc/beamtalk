@@ -122,9 +122,18 @@ impl CoreErlangGenerator {
         let rhs = || leaf::var(rhs_var.to_string());
         if matches!(key, MapPatternKey::StringLit(_)) {
             // BT-7064: nothing may read the name.
-            return leaf::compiler_generated(form::call("erlang", "map_get", [key_doc, rhs()]));
+            return self.compiler_generated_at_send(form::call(
+                "erlang",
+                "map_get",
+                [key_doc, rhs()],
+            ));
         }
         let held = self.fresh_temp_var("Held");
+        let read_or_raise = self.annotate_current_send_call(form::call(
+            VALUE_SHAPE_MODULE,
+            "pattern_key",
+            [key_doc.clone(), rhs()],
+        ));
         form::case_of(
             rhs(),
             [
@@ -137,12 +146,7 @@ impl CoreErlangGenerator {
                     leaf::var(held),
                     Layout::Flat,
                 ),
-                form::clause(
-                    [Document::Str("_")],
-                    None,
-                    form::call(VALUE_SHAPE_MODULE, "pattern_key", [key_doc, rhs()]),
-                    Layout::Flat,
-                ),
+                form::clause([Document::Str("_")], None, read_or_raise, Layout::Flat),
             ],
             Layout::Flat,
         )
