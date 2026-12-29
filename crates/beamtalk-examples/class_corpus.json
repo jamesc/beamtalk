@@ -2454,6 +2454,7 @@
       "includes:",
       "inject:into:",
       "collect:",
+      "flatMap:",
       "parallelCollect:",
       "parallelCollect:maxConcurrency:",
       "select:",
@@ -2529,6 +2530,11 @@
         "selector": "collect:",
         "signature": "collect: block",
         "doc": "Collect results of evaluating `block` on each element.\n\nReturns a collection of the same type as the receiver (species pattern),\ntyped `Self(R)`: the receiver's class with the block's result type as\nits element type, so a `List(Integer)` mapped to strings is a\n`List(String)`. Builds the result in reverse using `addFirst:` then\nconverts via `species withAll:`.\n\n## Examples\n```beamtalk\n#(1, 2, 3) collect: [:x | x * 2]  // => #(2, 4, 6)\n```"
+      },
+      {
+        "selector": "flatMap:",
+        "signature": "flatMap: block",
+        "doc": "Map each element to a List with `block`, and answer all of them as one List.\n\nThe answer is a `List` for every receiver, unlike `collect:`, because the\nresults need not fit the receiver's class: an Interval holds no arbitrary\nelements, a Set would drop equal ones, and a Dictionary has one value per\nkey. As in `collect:`, the block gets a Dictionary's values. Send `asArray`\nor `asSet` to the answer for another class.\n\n## Examples\n```beamtalk\n(1 to: 3) flatMap: [:i | #(i, i)]            // => #(1, 1, 2, 2, 3, 3)\n#[1, 2] flatMap: [:x | #(x, x * 10)]         // => #(1, 10, 2, 20)\n#{#a => 1} flatMap: [:v | #(v, v + 1)]       // => #(1, 2)\n```"
       },
       {
         "selector": "parallelCollect:",
