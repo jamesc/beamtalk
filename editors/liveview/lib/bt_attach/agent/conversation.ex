@@ -30,9 +30,10 @@ defmodule BtAttach.Agent.Conversation do
       waits for the person: the turn was stopped or failed after it was written;
     * `:todo`: the agent's to-do list, as it reports it (`BtAttach.Agent.Todo`). Empty
       once the turn is over and all is done;
-    * `:entries`, oldest first: `%{id, kind, ...}` with kind `:question`, `:text`,
+    * `:entries`, oldest first: `%{id, at, kind, ...}` with kind `:question`, `:text`,
       `:error` or `:note` (`:text`), or `:step` (`:label`, `:what`, `:state`,
-      `:result`).
+      `:result`, and `:code` if it evaluates some). `:at` orders them among other things
+      of this node: `System.unique_integer([:positive, :monotonic])`.
   """
 
   use GenServer
@@ -652,7 +653,12 @@ defmodule BtAttach.Agent.Conversation do
   end
 
   defp add(state, entry) do
-    entries = Enum.take([Map.put(entry, :id, state.next) | state.entries], @max_entries)
+    # As the runs of the person are numbered, to put both in one order (`Next.Stream`).
+    at = System.unique_integer([:positive, :monotonic])
+
+    entries =
+      Enum.take([Map.merge(entry, %{id: state.next, at: at}) | state.entries], @max_entries)
+
     %{state | entries: entries, next: state.next + 1}
   end
 

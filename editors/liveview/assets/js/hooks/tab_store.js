@@ -9,6 +9,9 @@
 const OWNER = "work:owner"
 export const TEXT = "work:text"
 export const PAST = "work:past"
+export const QUESTION = "work:question"
+// What the box of the panel does: "run" or "ask".
+export const BOX = "work:box"
 
 export function readTab(key) {
   try {
@@ -28,7 +31,7 @@ export function writeTab(key, text) {
 export function openTab(owner) {
   if (readTab(OWNER) === owner) return
   try {
-    for (const key of [TEXT, PAST]) window.sessionStorage.removeItem(key)
+    for (const key of [TEXT, PAST, QUESTION, BOX]) window.sessionStorage.removeItem(key)
   } catch {}
   writeTab(OWNER, owner)
 }
