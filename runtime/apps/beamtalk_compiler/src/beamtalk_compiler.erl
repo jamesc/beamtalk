@@ -41,6 +41,7 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     find_all_sends_in_source/1,
     find_names_in_source/2,
     statement_texts/2,
+    input_finished/2,
     find_field_readers_in_source/2,
     find_field_writers_in_source/2,
     find_ffi_sites_in_source/4,
@@ -356,6 +357,15 @@ evaluating the text does. Backs the `statements` op (BT-7041).
 -spec statement_texts(binary(), pos_integer()) -> {ok, [binary()]} | {error, [map()]}.
 statement_texts(Source, TimeoutMs) ->
     beamtalk_compiler_server:statement_texts(Source, TimeoutMs).
+
+-doc """
+Whether a text typed to be run needs no further line, waiting at most `TimeoutMs`
+for the compiler. The rule is the one of the terminal's prompt, blank line
+included. Backs the `input-finished` op (BT-7358).
+""".
+-spec input_finished(binary(), pos_integer()) -> {ok, boolean()} | {error, [map()]}.
+input_finished(Source, TimeoutMs) ->
+    beamtalk_compiler_server:input_finished(Source, TimeoutMs).
 
 -doc """
 Find every `announce:' emission in a single method's source.

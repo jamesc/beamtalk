@@ -81,7 +81,7 @@ pub use method_category::{
 pub use method_span::{MethodSide, SpanResolveError, resolve_method_span};
 pub use parser::{
     Diagnostic, DiagnosticCategory, DiagnosticNote, DiagnosticSubject, ProvisionOrigin, Severity,
-    equality_operator_is_negated, is_equality_operator, is_input_complete,
+    equality_operator_is_negated, finished_input, is_equality_operator, is_input_complete,
     merge_provision_diagnostics, needs_blank_line_to_complete, parse, parse_method,
 };
 pub(crate) use parser::{expect_line_length, parse_integer_literal};

@@ -101,8 +101,9 @@ fixes only and is to be removed later.
   The tests run in the system you are attached to, not in one of their own. When a
   supervisor of the project is running there, you are asked first, because a test can stop
   or replace what the application started; `beamtalk test` in a terminal runs them apart.
-- **The Workspace panel** beside every page runs code the way a chat does. Enter runs,
-  Shift-Enter makes a new line, and each statement shows its own result. ↑ and ↓ bring
+- **The Workspace panel** beside every page runs code the way a chat does. Enter runs
+  what is finished and makes a new line where it is not, as in the terminal. Shift-Enter
+  always makes a new line, and Ctrl-Enter always runs. Each statement shows its own result. ↑ and ↓ bring
   back what you ran. On a touch keyboard Enter makes a new line; use the Run button.
   `:help Counter` shows the documentation of a class, `:help Counter increment` that of
   one method, and `:help Erlang lists` that of an Erlang module; it is the only `:` command

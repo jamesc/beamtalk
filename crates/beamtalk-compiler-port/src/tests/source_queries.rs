@@ -179,6 +179,26 @@ fn statement_texts_missing_source_is_error() {
     assert_error(&handle_statement_texts(&Map::from([])));
 }
 
+// ─── handle_input_finished ──────────────────────────────────────────────────
+
+#[test]
+fn input_finished_follows_the_prompt_of_the_terminal() {
+    for (source, finished) in [
+        ("3 + 4", "true"),
+        ("Package classes:", "false"),
+        ("Object subclass: Cart", "false"),
+        ("Object subclass: Cart\n", "true"),
+    ] {
+        let response = handle_input_finished(&Map::from([(atom("source"), binary(source))]));
+        assert_eq!(
+            map_get(assert_ok(&response), "finished"),
+            Some(&atom(finished)),
+            "{source:?}"
+        );
+    }
+    assert_error(&handle_input_finished(&Map::from([])));
+}
+
 // ─── handle_find_announce_sites_in_source ────────────────────────────────────
 
 #[test]

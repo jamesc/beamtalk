@@ -255,9 +255,10 @@ defmodule BtAttachWeb.Live.Next.Workspace do
         data-run="true"
         data-owner={@owner}
         data-placeholder={@placeholder}
-        data-label="Code to run. Enter runs it and Shift-Enter makes a new line; on a touch device Enter makes a new line and Control-Enter runs. To leave with the Tab key, press Escape first."
+        data-label="Code to run. Enter runs it, or makes a new line while it is unfinished; Shift-Enter makes a new line and Control-Enter runs; on a touch device Enter always makes a new line. To leave with the Tab key, press Escape first."
       >
         <textarea id="work-src" name="code" class="cm-field" phx-update="ignore"></textarea>
+        <input id="work-enter" type="hidden" name="enter" phx-update="ignore" />
         <div id="work-host" class="cm-host" phx-update="ignore"></div>
         <.run_button :if={@inner_block == []} running={@running} />
       </div>

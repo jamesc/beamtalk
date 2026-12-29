@@ -753,6 +753,43 @@ fn non_protocol_define_is_complete() {
     assert!(is_input_complete("myObj define: something"));
 }
 
+// === finished_input tests ===
+
+#[test]
+fn input_is_finished_when_complete_or_after_the_blank_line_of_a_definition() {
+    for (source, finished) in [
+        ("", Some("")),
+        ("3 + 4", Some("3 + 4")),
+        ("x := 1\nx + 1", Some("x := 1\nx + 1")),
+        ("3 + 4\n", Some("3 + 4\n")),
+        ("Package classes:", None),
+        ("Package classes:\n", None),
+        ("[:x |\n  x foo\n\n", None),
+        ("\"abc\n\n", None),
+        ("Actor subclass: Counter", None),
+        (
+            "Actor subclass: Counter\n  state: n = 0\n",
+            Some("Actor subclass: Counter\n  state: n = 0"),
+        ),
+        (
+            "Actor subclass: Counter\n  ",
+            Some("Actor subclass: Counter"),
+        ),
+        (
+            "Protocol define: Greetable\n  greet -> String\n",
+            Some("Protocol define: Greetable\n  greet -> String"),
+        ),
+        ("/// Doc.\n", Some("/// Doc.")),
+        // A method may be without a body.
+        ("Cart >> total =>", None),
+        ("Cart >> total =>\n", Some("Cart >> total =>")),
+        ("Cart >> total =>\n  3", Some("Cart >> total =>\n  3")),
+        ("#{1 =>\n", None),
+    ] {
+        assert_eq!(finished_input(source), finished, "{source:?}");
+    }
+}
+
 // === needs_blank_line_to_complete tests ===
 
 #[test]

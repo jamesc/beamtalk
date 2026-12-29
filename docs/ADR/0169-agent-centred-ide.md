@@ -308,7 +308,7 @@ As of 2026-12-28 (BT-7339), for conditions 1 and 5. "Yes" means that the new scr
 | New class, rename and remove, with the checks of names and the questions before | Yes |
 | ⌘-click on names, senders and implementors, search over classes and selectors | Yes |
 | *Do it*, *Print it*, *Inspect it* on a selection | One way to run: each statement has its result below it, and a result that is an object leads to its page. **Dropped:** running a selection, and results inside the text |
-| The REPL tab: history, results in a list, Stop, statements that wait | Yes: the Workspace panel. **Dropped:** `:help`, `:bindings` and `:test`; the pages do this |
+| The REPL tab: history, results in a list, Stop, statements that wait | Yes: the Workspace panel, and in it `:help`, `:test`, `:sync`, `:bindings` and `:clear` *(amended 2026-12-29, BT-7358: the first version dropped the commands because the pages do this. The pages stay, but the owner uses the box like the terminal and wants the same words to work in it. The workspace says what a command means, for the terminal too. The commands that ask before they change something are not in the box yet)* |
 | Transcript, bindings, running actors, process tree | Yes: Inspector |
 | Inspector: following references and back, sending a message, stopping an actor, children of a supervisor, live values | Yes. **Dropped:** freezing it, and the flash of a value that changed |
 | Inspector windows that float, are dragged and stacked | **Dropped:** a second browser tab shows a second object |

@@ -1874,6 +1874,15 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper: what every later `statements/2` answers, or a function of the text."
   def put_statements(reply), do: put(:statements, reply)
 
+  # BT-7358: a text that ends in a colon goes on, or what `put_input_finished/1`
+  # says. The real rule is the compiler's.
+  def input_finished(_pid, code) do
+    get(:input_finished) || {:ok, not String.ends_with?(code, ":")}
+  end
+
+  @doc "Test helper: what every later `input_finished/2` answers."
+  def put_input_finished(reply), do: put(:input_finished, reply)
+
   # BT-4583: with a `source_path` the stub answers one info diagnostic naming
   # the path, so a LiveView test can see which file the request was scoped to.
   def diagnostics(_pid, _code, _mode, source_path),

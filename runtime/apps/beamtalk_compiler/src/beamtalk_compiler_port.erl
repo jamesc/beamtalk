@@ -27,6 +27,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     find_all_sends_in_source/2,
     find_names_in_source/2,
     statement_texts/2,
+    input_finished/2,
     find_field_readers_in_source/3,
     find_field_writers_in_source/3,
     find_ffi_sites_in_source/5,
@@ -541,6 +542,24 @@ statement_texts(Port, Source) when is_binary(Source) ->
     );
 statement_texts(_Port, _Source) ->
     {error, [#{message => <<"statement_texts: source must be a binary">>}]}.
+
+-doc """
+Whether a text typed to be run needs no further line: it is complete, or ends in
+the blank line that submits a definition. Returns `{ok, Finished}' or
+`{error, [Diagnostic]}'.
+""".
+-spec input_finished(port(), binary()) -> {ok, boolean()} | {error, [map()]}.
+input_finished(Port, Source) when is_binary(Source) ->
+    port_roundtrip(
+        Port,
+        #{command => input_finished, source => Source},
+        input_finished,
+        ?PORT_TIMEOUT_MS,
+        fun handle_input_finished_response/1,
+        diag
+    );
+input_finished(_Port, _Source) ->
+    {error, [#{message => <<"input_finished: source must be a binary">>}]}.
 
 -doc """
 Find every `announce:' emission within a single method's source.
@@ -1801,6 +1820,7 @@ reply_atoms() ->
         'false',
         fields,
         file,
+        finished,
         from,
         hint,
         instance,
@@ -2252,6 +2272,15 @@ handle_statements_response(#{status := error, diagnostics := Diagnostics}) ->
     {error, normalize_diagnostics(Diagnostics)};
 handle_statements_response(Other) ->
     unexpected_diag_response("Unexpected statements response", Other).
+
+-doc "Handle ETF response from an input_finished request.".
+-spec handle_input_finished_response(map()) -> {ok, boolean()} | {error, [map()]}.
+handle_input_finished_response(#{status := ok, finished := Finished}) when is_boolean(Finished) ->
+    {ok, Finished};
+handle_input_finished_response(#{status := error, diagnostics := Diagnostics}) ->
+    {error, normalize_diagnostics(Diagnostics)};
+handle_input_finished_response(Other) ->
+    unexpected_diag_response("Unexpected input-finished response", Other).
 
 -doc """
 Handle ETF response from a find_announce_sites_in_source request.

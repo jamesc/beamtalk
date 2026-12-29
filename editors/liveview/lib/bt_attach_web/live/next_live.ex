@@ -452,11 +452,18 @@ defmodule BtAttachWeb.NextLive do
        |> run(:load, "Workspace sync")
        |> then(&assign(&1, :loading, &1.assigns.running == :load))}
 
-  def handle_event("print", %{"code" => code}, %{assigns: %{running: nil}} = socket)
+  # `enter` is there when the Enter key sent the text, and only then an unfinished
+  # one gets a new line instead: Ctrl-Enter and the button always run.
+  def handle_event("print", %{"code" => code} = params, %{assigns: %{running: running}} = socket)
       when is_binary(code) do
-    case run(socket, :print, code) do
-      %{assigns: %{running: nil}} = socket -> {:noreply, socket}
-      socket -> {:noreply, push_event(socket, "work_set", %{text: ""})}
+    if params["enter"] == "true" and unfinished?(socket, code) do
+      {:noreply, push_event(socket, "work_newline", %{})}
+    else
+      case run(socket, :print, code) do
+        # Nothing to run, or something runs already.
+        %{assigns: %{running: ^running}} = socket -> {:noreply, socket}
+        socket -> {:noreply, push_event(socket, "work_set", %{text: ""})}
+      end
     end
   end
 
@@ -665,6 +672,16 @@ defmodule BtAttachWeb.NextLive do
   # End the row of statements before the pending one.
   defp not_run(%{assigns: %{pending: code, pending_rest: rest}} = socket, why),
     do: socket |> Work.add(%{code: code, error: why}, rest) |> ran()
+
+  # A command is no code, and what a workspace cannot tell runs as it is written.
+  defp unfinished?(%{assigns: %{session_pid: pid}} = socket, code) do
+    is_pid(pid) and String.trim(code) != "" and HelpText.command(code) == nil and
+      Facade.dispatch(
+        :input_finished,
+        %{session_pid: pid, code: code},
+        RequestContext.build(socket)
+      ) == {:ok, false}
+  end
 
   # A workspace that cannot tell runs the text as one piece. A command is no code.
   defp statements(pid, code, ctx) do

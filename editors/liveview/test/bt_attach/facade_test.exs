@@ -132,6 +132,8 @@ defmodule BtAttach.FacadeTest do
 
     def statements(pid, code), do: record({:statements, pid, code}) && {:ok, [code]}
 
+    def input_finished(pid, code), do: record({:input_finished, pid, code}) && {:ok, false}
+
     # BT-2556: parse-only diagnostics for the CodeMirror editors. BT-2569: `mode`
     # selects the parse grammar ("expression" | "method").
     def diagnostics(pid, code, mode),
@@ -773,6 +775,13 @@ defmodule BtAttach.FacadeTest do
     assert Facade.dispatch(:statements, %{session_pid: self(), code: "1"}) == {:ok, ["1"]}
     assert {:statements, self(), "1"} in RecordingClient.calls()
     assert Facade.dispatch(:statements, %{session_pid: self()}) == {:error, :invalid_params}
+  end
+
+  test "input_finished routes to the client, for the Observer too (BT-7358)" do
+    assert Facade.capability(:input_finished) == :read
+    assert Facade.dispatch(:input_finished, %{session_pid: self(), code: "1 +"}) == {:ok, false}
+    assert {:input_finished, self(), "1 +"} in RecordingClient.calls()
+    assert Facade.dispatch(:input_finished, %{session_pid: self()}) == {:error, :invalid_params}
   end
 
   describe "parse-only diagnostics (BT-2556)" do
