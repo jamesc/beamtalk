@@ -1,0 +1,13 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Reads its own slot by name, which raises while the slot has no value (BT-7386).
+Actor subclass: CallNodeLineActor
+  late state: slot :: Integer
+
+  readSlot =>
+    self fieldAt: #slot
+    nil
+
+  /// The stack of the error, which a method of this actor raised.
+  traceOfRead => [self readSlot] on: Exception do: [:e | e stackTrace]

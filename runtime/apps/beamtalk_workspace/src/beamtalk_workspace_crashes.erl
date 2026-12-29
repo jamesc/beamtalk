@@ -113,7 +113,9 @@ list() ->
 Send `Subscriber` the message `beamtalk_crashes_changed` when the list has changed. To subscribe
 again changes nothing. The subscription ends with the subscriber, but also, without a word to it,
 when this process restarts or the connection to the subscriber's node is lost, and one made while
-this process is down is lost. So a client subscribes again whenever it reads the list.
+this process is down is lost. No message comes then, so a client must not wait for one: it
+subscribes again when it opens its view and when it connects again, each time before it reads
+the list, so that no crash falls in between.
 """.
 -spec subscribe(pid()) -> ok.
 subscribe(Subscriber) when is_pid(Subscriber) ->
@@ -192,7 +194,7 @@ init([]) ->
 -doc false.
 handle_call(list, _From, #{entries := Entries, counter := Counter} = State) ->
     Crashes = #{
-        entries => [Entry || {_Key, Entry, _Reasons} <- Entries],
+        entries => shown([Entry || {_Key, Entry, _Reasons} <- Entries]),
         left_out => atomics:get(Counter, ?LEFT_OUT)
     },
     {reply, Crashes, State};
@@ -228,6 +230,29 @@ terminate(_Reason, _State) ->
     ok.
 
 %%% The list
+
+%% A crash with its text is from a time when nothing was declared secret. If something is by
+%% now, that text may quote it, and what the actor held may be it.
+-spec shown([entry()]) -> [entry()].
+shown(Entries) ->
+    case
+        lists:any(fun has_text/1, Entries) andalso beamtalk_runtime_api:project_may_have_secrets()
+    of
+        true ->
+            [
+                case has_text(Entry) of
+                    true -> Entry#{reason := hidden, held := []};
+                    false -> Entry
+                end
+             || Entry <- Entries
+            ];
+        false ->
+            Entries
+    end.
+
+-spec has_text(entry()) -> boolean().
+has_text(#{reason := Reason}) ->
+    Reason =/= hidden.
 
 -spec note(integer(), beamtalk_actor_crash:crash(), state()) -> state().
 note(At, #{pid := Pid, error := Error, reason := Reason} = Crash, #{last := Last} = State) ->

@@ -140,9 +140,15 @@ bare({Kind, Stack}) when is_atom(Kind), is_list(Stack) -> Kind;
 bare(Kind) when is_atom(Kind) -> Kind;
 bare(_Reason) -> error.
 
+%% Only the name of a class that is known here: a term can be made with any other in its place,
+%% and this is shown also if the text is hidden.
 -spec class_name(map()) -> binary().
 class_name(Exception) ->
-    atom_to_binary(beamtalk_tagged_map:class_of(Exception, 'Error')).
+    Class = beamtalk_tagged_map:class_of(Exception, 'Error'),
+    case beamtalk_class_metadata:lookup_module(Class) of
+        {ok, _Module} -> atom_to_binary(Class);
+        not_found -> <<"Error">>
+    end.
 
 -spec raise_stack(map(), term()) -> list().
 raise_stack(Exception, Raw) ->

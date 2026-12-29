@@ -142,6 +142,7 @@ dictionary, which the report lists, holds the child class (BT-6798).
     class_has_secrets/1,
     module_has_secrets/1,
     may_name_secrets/2,
+    project_may_have_secrets/0,
     redact_process_state/2,
     redact_start_failure/2,
     redact_supervisor_state/1
@@ -239,6 +240,18 @@ instance_side(Class) ->
     case string:split(atom_to_binary(Class), <<" class">>, trailing) of
         [Name, <<>>] -> binary_to_existing_atom(Name);
         _ -> Class
+    end.
+
+-doc """
+Whether a class of the project, or of a package it uses, declares anything secret, or that
+can't be told. Then the text of any error may quote a secret. Never raises.
+""".
+-spec project_may_have_secrets() -> boolean().
+project_may_have_secrets() ->
+    try
+        project_has_secrets()
+    catch
+        _:_ -> true
     end.
 
 -spec project_has_secrets() -> boolean().

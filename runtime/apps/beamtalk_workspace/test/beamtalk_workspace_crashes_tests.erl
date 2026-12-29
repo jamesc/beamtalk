@@ -50,6 +50,7 @@ crashes_test_() ->
         fun other_reasons_of_one_entry_are_counted/0,
         fun two_children_of_a_supervisor_are_two_entries/0,
         fun the_list_is_short/0,
+        fun a_later_declaration_hides_the_texts_from_before/0,
         fun a_storm_is_counted_and_not_described/0,
         fun a_subscriber_is_told_and_not_flooded/0,
         fun an_ended_subscriber_is_forgotten/0,
@@ -137,6 +138,19 @@ the_list_is_short() ->
     ?assertEqual(20, length(Entries)),
     ?assertMatch([#{id := 25} | _], Entries),
     ?assertMatch(#{id := 6}, lists:last(Entries)).
+
+a_later_declaration_hides_the_texts_from_before() ->
+    note(1, #{held => [{<<"value">>, <<"3">>}]}),
+    ?assertMatch([#{reason := <<"blown">>, held := [_]}], entries()),
+    _ = beamtalk_test_class:fixture('bt@secret_vault_actor'),
+    try
+        ?assertMatch([#{error := <<"Error">>, reason := hidden, held := []}], entries()),
+        %% One from after it has its secrets replaced already.
+        note(2, #{reason => hidden, held => [{<<"value">>, <<"3">>}]}),
+        ?assertMatch([#{held := [_]}, #{held := []}], entries())
+    after
+        beamtalk_test_class:forget_secrets()
+    end.
 
 %% More than two seconds' worth, so that a new second in between changes nothing.
 a_storm_is_counted_and_not_described() ->
