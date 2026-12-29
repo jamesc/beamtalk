@@ -371,6 +371,51 @@ fn outline(source: &str) -> (bool, Vec<Map>) {
     (complete, maps(&m, "classes"))
 }
 
+#[test]
+fn outline_source_has_methods_outside_of_the_class_and_a_superclass_with_its_package() {
+    let (complete, classes) = outline(
+        "stdlib@TestCase subclass: ATest\n  one => 1\n\n\
+         /// Two.\nATest >> testTwo => Helper new go\n\n\
+         ATest class >> make => self new\n",
+    );
+    assert!(complete);
+    let class = &classes[0];
+    assert_eq!(
+        map_get(class, "superclass"),
+        Some(&binary("TestCase")),
+        "{class:?}"
+    );
+    assert_eq!(
+        map_get(class, "references"),
+        Some(&Term::from(List::from(vec![binary("Helper")])))
+    );
+    let methods = maps(class, "methods");
+    let names: Vec<_> = methods
+        .iter()
+        .map(|m| (map_get(m, "selector"), map_get(m, "class_side")))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (Some(&binary("one")), Some(&atom("false"))),
+            (Some(&binary("testTwo")), Some(&atom("false"))),
+            (Some(&binary("make")), Some(&atom("true"))),
+        ]
+    );
+    assert_eq!(map_get(&methods[1], "line"), Some(&beamtalk_etf::int_term(5)));
+    assert_eq!(
+        map_get(&methods[1], "source"),
+        Some(&binary("/// Two.\nATest >> testTwo => Helper new go\n"))
+    );
+    let sends = maps(&methods[1], "sends");
+    assert_eq!(sends.len(), 2, "{sends:?}");
+    assert!(
+        sends
+            .iter()
+            .all(|s| map_get(s, "line") == Some(&beamtalk_etf::int_term(5)))
+    );
+}
+
 fn maps(of: &Map, key: &str) -> Vec<Map> {
     let Some(Term::List(list)) = map_get(of, key) else {
         panic!("missing {key}: {of:?}");

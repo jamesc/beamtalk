@@ -72,6 +72,10 @@ project() ->
             "  testShared => self assert: (Bt7374Target new go) equals: 1\n"},
         {"test/deep/two_test.bt", "Bt7374Base subclass: Bt7374TwoTest\n  helper => 2\n"},
         {"test/three_test.bt", "Bt7374Shared subclass: Bt7374ThreeTest\n  helper => 2\n"},
+        %% A superclass with its package, and a test outside of the class.
+        {"test/four_test.bt",
+            "stdlib@TestCase subclass: Bt7374FourTest\n  helper => 1\n\n"
+            "Bt7374FourTest >> testFour => self assert: true\n"},
         {"test/empty_test.bt", "TestCase subclass: Bt7374EmptyTest\n  helper => 3\n"},
         {"test/helper.bt", "Object subclass: Bt7374Helper\n  testLike => Bt7374Target new\n"},
         {"test/fixtures/sample.bt",
@@ -101,6 +105,7 @@ same_tests_as_a_run(#{project := Dir}) ->
     Known = [{Name, Tests} || #{<<"name">> := Name, <<"tests">> := [_ | _] = Tests} <- Classes],
     ?assertEqual(
         [
+            {<<"Bt7374FourTest">>, [<<"testFour">>]},
             {<<"Bt7374OneTest">>, [<<"testGo">>]},
             {<<"Bt7374ThreeTest">>, [<<"testInSource">>]},
             {<<"Bt7374TwoTest">>, [<<"testShared">>]}
@@ -128,6 +133,7 @@ classes(#{project := Dir}) ->
         [
             <<"Bt7374Base">>,
             <<"Bt7374EmptyTest">>,
+            <<"Bt7374FourTest">>,
             <<"Bt7374Helper">>,
             <<"Bt7374OneTest">>,
             <<"Bt7374Sample">>,

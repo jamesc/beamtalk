@@ -445,11 +445,28 @@ Whether a file is in a `fixtures` folder below the `test` folder of its project,
 """.
 -spec is_sample_file(binary()) -> boolean().
 is_sample_file(File) ->
-    Folders = lists:droplast(
-        binary:split(File, [<<"/">>, <<"\\">>], [global])
-    ),
-    BelowTest = lists:takewhile(fun(Folder) -> Folder =/= <<"test">> end, lists:reverse(Folders)),
-    length(BelowTest) < length(Folders) andalso lists:member(<<"fixtures">>, BelowTest).
+    Folders = lists:droplast(folders(File)),
+    lists:member(
+        <<"fixtures">>,
+        lists:dropwhile(fun(Folder) -> Folder =/= <<"test">> end, in_project(Folders))
+    ).
+
+%% Without the folders of the project, which is where the workspace and a test run are at home. They
+%% can have these names too.
+-spec in_project([binary()]) -> [binary()].
+in_project(Folders) ->
+    maybe
+        {ok, Cwd} ?= file:get_cwd(),
+        Root = folders(unicode:characters_to_binary(Cwd)),
+        true ?= lists:prefix(Root, Folders),
+        lists:nthtail(length(Root), Folders)
+    else
+        _ -> Folders
+    end.
+
+-spec folders(binary()) -> [binary()].
+folders(Path) ->
+    binary:split(Path, [<<"/">>, <<"\\">>], [global]).
 
 -doc "Whether a method with this selector is a test.".
 -spec is_test_selector(binary()) -> boolean().

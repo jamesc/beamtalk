@@ -1055,7 +1055,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `test` | — | `class`, `file`, `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `test-all` | — | `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `list-tests` | — | — | `always` | `read` | `beamtalk_repl_ops_dev` |
-| `project-tests` | `kind` | `selector`, `class` | `always` | `read` | `beamtalk_repl_ops_test_files` |
+| `project-tests` | `kind` | `selector`, `class` | `workspace` | `read` | `beamtalk_repl_ops_test_files` |
 | `load-tests` | — | `run` | `compiler` | `change` | `beamtalk_repl_ops_dev` |
 | `cancel-tests` | `run` | — | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `load-source` | `source` | — | `compiler` | `change` | `beamtalk_repl_ops_load` |

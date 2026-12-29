@@ -220,7 +220,7 @@ ops() ->
             beamtalk_repl_ops_test_files,
             [<<"kind">>],
             [<<"selector">>, <<"class">>],
-            always,
+            workspace,
             read,
             <<"What is in the project's test files, loaded or not. `kind`: `classes`, `senders` (with `selector`), `tests-of` or `class` (with `class`). While `state` is `reading`, ask again a moment later.">>
         ),
