@@ -538,7 +538,9 @@ pub fn check_dependency_collisions(
             .with_hint(format!(
                 "A running system has one class per name, so one '{class_name}' \
                  would silently replace the other, even where no code names it. \
-                 {}, or ask the package author to rename the class.",
+                 {}, or ask the package author to rename the class. Or rename it in your \
+                 own copy of {}, and put the copy in its place under [overrides] in \
+                 beamtalk.toml.",
                 if let [only] = removable.as_slice() {
                     format!("Remove the dependency on {only}")
                 } else {
@@ -546,7 +548,12 @@ pub fn check_dependency_collisions(
                         "Remove one of the dependencies ({})",
                         removable.join(" or ")
                     )
-                }
+                },
+                packages
+                    .iter()
+                    .map(|export| format!("'{}'", export.package))
+                    .collect::<Vec<_>>()
+                    .join(" or ")
             )),
         );
     }
@@ -1023,6 +1030,16 @@ mod tests {
             "Class 'Parser' is defined by more than one package in the dependency \
              graph: 'json' (json@Parser, declared in bt@json@parser); \
              'utils' (utils@Parser, declared in bt@utils@parser)"
+        );
+        assert_eq!(
+            diagnostics[0].hint.as_deref(),
+            Some(
+                "A running system has one class per name, so one 'Parser' would silently \
+                 replace the other, even where no code names it. Remove one of the \
+                 dependencies ('json' or 'utils'), or ask the package author to rename the \
+                 class. Or rename it in your own copy of 'json' or 'utils', and put the copy \
+                 in its place under [overrides] in beamtalk.toml."
+            )
         );
     }
 
