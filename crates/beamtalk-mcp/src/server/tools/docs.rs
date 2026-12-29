@@ -19,7 +19,7 @@ use crate::server::params::{
     SearchExamplesParams,
 };
 use crate::server::{
-    BeamtalkMcp, InternalErr, MCP_OUTPUT_MODE, ToolTimer, check_response, pretty_json,
+    BeamtalkMcp, InternalErr, MCP_OUTPUT_MODE, OfflineTools, ToolTimer, check_response, pretty_json,
 };
 use crate::server::{validate_class_name, validate_erlang_module_name, validate_selector};
 
@@ -326,80 +326,8 @@ fn join_within_limit(blocks: Vec<(&str, String)>, rest: &str) -> String {
     shown.join("\n---\n\n")
 }
 
-#[tool_router(router = docs_tool_router, vis = "pub(crate)")]
-impl BeamtalkMcp {
-    /// Get documentation for a Beamtalk class or Erlang module.
-    #[tool(
-        description = "Documentation of a Beamtalk class or of an Erlang module (for FFI). To find a class by topic, use search_classes.",
-        annotations(read_only_hint = true)
-    )]
-    pub(crate) async fn docs(
-        &self,
-        Parameters(params): Parameters<DocsParams>,
-    ) -> Result<CallToolResult, rmcp::ErrorData> {
-        let mut timer = ToolTimer::start_quiet("docs");
-        tracing::debug!(tool = "docs", class = ?params.class, erlang_module = ?params.erlang_module, selector = ?params.selector, "tool invoked");
-
-        let selector = params
-            .selector
-            .as_deref()
-            .map(|sel| sel.strip_prefix('#').unwrap_or(sel));
-        let response = match (&params.class, &params.erlang_module) {
-            (Some(class), None) => {
-                validate_class_name(class)?;
-                selector.map(validate_selector).transpose()?;
-                self.client.class_help(class, selector).await
-            }
-            (None, Some(module)) => {
-                validate_erlang_module_name(module)?;
-                selector.map(validate_selector).transpose()?;
-                self.client.module_help(module, selector).await
-            }
-            (Some(_), Some(_)) => {
-                return Err(rmcp::ErrorData::invalid_params(
-                    "Provide either 'class' or 'erlang_module', not both.",
-                    None,
-                ));
-            }
-            (None, None) => {
-                return Err(rmcp::ErrorData::invalid_params(
-                    "Provide either 'class' (Beamtalk class) or 'erlang_module' (Erlang module).",
-                    None,
-                ));
-            }
-        }
-        .internal_err()?;
-
-        check_response!(response, "No documentation found");
-
-        let text = {
-            let v = response.value_json_string();
-            if v.is_empty() {
-                "No documentation available".to_string()
-            } else {
-                v
-            }
-        };
-
-        let mut call_result = CallToolResult::default();
-        call_result.content = vec![ContentBlock::text(text)];
-
-        // For a whole-class lookup (no per-selector filter), also
-        // attach structured, divider-grouped method-category data —
-        // "structured data, not just REPL text formatting" per the surface-
-        // parity contract, since `docs`'s text content above is the exact
-        // same rendered string the REPL's `:help` prints. Best-effort: a
-        // purely runtime-loaded class (no `.bt` source file), a class with
-        // no `// === Name ===` dividers, or any lookup failure along the
-        // way just leaves `structured_content` unset — never an error.
-        if let (Some(class), None) = (&params.class, &params.selector) {
-            call_result.structured_content = doc_method_categories(&self.client, class).await;
-        }
-
-        timer.mark_ok();
-        Ok(call_result)
-    }
-
+#[tool_router(router = search_tool_router, vis = "pub(crate)")]
+impl OfflineTools {
     /// Search the bundled example corpus for Beamtalk code examples.
     #[tool(
         description = "Find Beamtalk code examples by keyword: syntax and idioms to read before you write .bt code.",
@@ -588,6 +516,81 @@ impl BeamtalkMcp {
         let text = join_within_limit(blocks, "docs with class=<name>");
 
         timer.ok_text(text)
+    }
+}
+
+#[tool_router(router = docs_tool_router, vis = "pub(crate)")]
+impl BeamtalkMcp {
+    /// Get documentation for a Beamtalk class or Erlang module.
+    #[tool(
+        description = "Documentation of a Beamtalk class or of an Erlang module (for FFI). To find a class by topic, use search_classes.",
+        annotations(read_only_hint = true)
+    )]
+    pub(crate) async fn docs(
+        &self,
+        Parameters(params): Parameters<DocsParams>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let mut timer = ToolTimer::start_quiet("docs");
+        tracing::debug!(tool = "docs", class = ?params.class, erlang_module = ?params.erlang_module, selector = ?params.selector, "tool invoked");
+
+        let selector = params
+            .selector
+            .as_deref()
+            .map(|sel| sel.strip_prefix('#').unwrap_or(sel));
+        let response = match (&params.class, &params.erlang_module) {
+            (Some(class), None) => {
+                validate_class_name(class)?;
+                selector.map(validate_selector).transpose()?;
+                self.client.class_help(class, selector).await
+            }
+            (None, Some(module)) => {
+                validate_erlang_module_name(module)?;
+                selector.map(validate_selector).transpose()?;
+                self.client.module_help(module, selector).await
+            }
+            (Some(_), Some(_)) => {
+                return Err(rmcp::ErrorData::invalid_params(
+                    "Provide either 'class' or 'erlang_module', not both.",
+                    None,
+                ));
+            }
+            (None, None) => {
+                return Err(rmcp::ErrorData::invalid_params(
+                    "Provide either 'class' (Beamtalk class) or 'erlang_module' (Erlang module).",
+                    None,
+                ));
+            }
+        }
+        .internal_err()?;
+
+        check_response!(response, "No documentation found");
+
+        let text = {
+            let v = response.value_json_string();
+            if v.is_empty() {
+                "No documentation available".to_string()
+            } else {
+                v
+            }
+        };
+
+        let mut call_result = CallToolResult::default();
+        call_result.content = vec![ContentBlock::text(text)];
+
+        // For a whole-class lookup (no per-selector filter), also
+        // attach structured, divider-grouped method-category data —
+        // "structured data, not just REPL text formatting" per the surface-
+        // parity contract, since `docs`'s text content above is the exact
+        // same rendered string the REPL's `:help` prints. Best-effort: a
+        // purely runtime-loaded class (no `.bt` source file), a class with
+        // no `// === Name ===` dividers, or any lookup failure along the
+        // way just leaves `structured_content` unset — never an error.
+        if let (Some(class), None) = (&params.class, &params.selector) {
+            call_result.structured_content = doc_method_categories(&self.client, class).await;
+        }
+
+        timer.mark_ok();
+        Ok(call_result)
     }
 
     /// List all available Beamtalk classes with one-line descriptions.

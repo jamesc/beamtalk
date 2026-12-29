@@ -45,6 +45,19 @@ fn state_text(state: Option<serde_json::Value>) -> String {
     }
 }
 
+/// The end of an `inspect` answer without these actors: names the first of them.
+fn not_shown(pids: &[&str]) -> String {
+    let named = &pids[..pids.len().min(INSPECT_MAX)];
+    let more = match pids.len() - named.len() {
+        0 => String::new(),
+        more => format!(" and {more} more; 'list_actors' shows them"),
+    };
+    format!(
+        "Not shown, to keep the answer short: {}{more}",
+        named.join(", ")
+    )
+}
+
 impl BeamtalkMcp {
     /// `inspect` for several PIDs and classes: one block per actor.
     async fn inspect_several(
@@ -110,10 +123,7 @@ impl BeamtalkMcp {
             shown += 1;
         }
         if shown < pids.len() {
-            blocks.push(format!(
-                "Not shown, as the answer would be too long: {}",
-                pids[shown..].join(", ")
-            ));
+            blocks.push(not_shown(&pids[shown..]));
         }
         let text = blocks.join("\n\n");
         if shown > 0 && failed == shown {
@@ -475,7 +485,8 @@ impl BeamtalkMcp {
         if wanted.len() > 1 || wanted.iter().any(|name| is_class_name(name)) {
             return self.inspect_several(&wanted, timer).await;
         }
-        let response = self.client.inspect(&params.actor).await.internal_err()?;
+        let actor = wanted.first().copied().unwrap_or(&params.actor);
+        let response = self.client.inspect(actor).await.internal_err()?;
 
         check_response!(response, "Failed to inspect actor");
 

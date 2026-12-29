@@ -20,7 +20,10 @@ use std::sync::Arc;
 
 use rmcp::{
     RoleServer, ServerHandler,
-    handler::server::{router::tool::ToolRouter, tool::ToolCallContext},
+    handler::server::{
+        router::tool::{ToolRoute, ToolRouter},
+        tool::ToolCallContext,
+    },
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
         ServerCapabilities, ServerConfig,
@@ -135,8 +138,32 @@ impl Drop for ToolTimer {
 pub struct BeamtalkMcp {
     /// Shared REPL client used by all tool handlers.
     client: Arc<ReplClient>,
+    /// The tools that need no workspace, and the path policy of all tools.
+    offline: OfflineTools,
+}
+
+/// The tools that work without a workspace: `lint`, `diagnostic_summary`,
+/// `search_examples` and `search_classes`. [`StartingMcp`] answers them also while the
+/// workspace starts and when it can't, for example because the project doesn't compile.
+#[derive(Clone)]
+pub(crate) struct OfflineTools {
     /// Which filesystem paths the path-taking tools may name (BT-5070).
     path_policy: PathPolicy,
+}
+
+impl OfflineTools {
+    /// Check a client-supplied path against the path policy, answering the
+    /// canonical path or a tool error result to return as-is.
+    pub(crate) fn confine_path(&self, path: &str) -> Result<String, CallToolResult> {
+        self.path_policy
+            .check(path)
+            .map(|p| p.to_string_lossy().into_owned())
+            .map_err(error_result)
+    }
+
+    pub(crate) fn tool_router() -> ToolRouter<Self> {
+        Self::diagnostics_tool_router() + Self::search_tool_router()
+    }
 }
 
 /// Which filesystem paths tool arguments may name (BT-5070).
@@ -270,7 +297,7 @@ impl BeamtalkMcp {
     pub fn new(client: Arc<ReplClient>, path_policy: PathPolicy) -> Self {
         Self {
             client,
-            path_policy,
+            offline: OfflineTools { path_policy },
         }
     }
 
@@ -284,13 +311,9 @@ impl BeamtalkMcp {
         }
     }
 
-    /// Check a client-supplied path against the path policy, answering the
-    /// canonical path or a tool error result to return as-is.
+    /// [`OfflineTools::confine_path`], the one path rule of all tools.
     pub(crate) fn confine_path(&self, path: &str) -> Result<String, CallToolResult> {
-        self.path_policy
-            .check(path)
-            .map(|p| p.to_string_lossy().into_owned())
-            .map_err(error_result)
+        self.offline.confine_path(path)
     }
 
     /// The combined tool router: every tool family's router, unioned.
@@ -308,8 +331,25 @@ impl BeamtalkMcp {
             + Self::docs_tool_router()
             + Self::editing_tool_router()
             + Self::traces_tool_router()
-            + Self::diagnostics_tool_router()
             + Self::flush_tool_router();
+        for (_, route) in OfflineTools::tool_router().map {
+            let call = route.call;
+            router.add_route(ToolRoute::new_dyn(
+                route.attr,
+                move |context: ToolCallContext<'_, Self>| {
+                    let mut request = CallToolRequestParams::new(context.name);
+                    request.arguments = context.arguments;
+                    request.input_responses = context.input_responses;
+                    request.request_state = context.request_state;
+                    let offline = &context.service.offline;
+                    call(ToolCallContext::new(
+                        offline,
+                        request,
+                        context.request_context,
+                    ))
+                },
+            ));
+        }
         for route in router.map.values_mut() {
             slim_schema(Arc::make_mut(&mut route.attr.input_schema), true);
             if let Some(output) = route.attr.output_schema.as_mut() {

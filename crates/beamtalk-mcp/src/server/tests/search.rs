@@ -121,6 +121,7 @@ async fn search_classes_tool_returns_entries_for_server_collection_and_number() 
     let (_fake, mcp) = fake_mcp(respond(serde_json::json!({}))).await;
     for name in ["Server", "Collection", "Number"] {
         let result = mcp
+            .offline
             .search_classes(Parameters(SearchClassesParams {
                 query: name.to_string(),
                 limit: Some(3),

@@ -14,10 +14,10 @@ use rmcp::{
 
 use crate::server::lint::{compute_diagnostic_summary, run_lint_structured};
 use crate::server::params::{DiagnosticSummaryParams, LintParams};
-use crate::server::{BeamtalkMcp, InternalErr, ToolTimer};
+use crate::server::{InternalErr, OfflineTools, ToolTimer};
 
 #[tool_router(router = diagnostics_tool_router, vis = "pub(crate)")]
-impl BeamtalkMcp {
+impl OfflineTools {
     /// Run lint checks on a `.bt` source file or directory.
     #[tool(
         description = "Check .bt files for style, redundancy and type problems. Reads files, not the workspace.",

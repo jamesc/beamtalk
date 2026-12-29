@@ -272,11 +272,12 @@ async fn confined_tools_refuse_paths_outside_the_project_root() {
     let tmp = tempfile::tempdir().unwrap();
     let root = beamtalk_core::paths::canonicalize(tmp.path()).unwrap();
     let (_fake, mut mcp) = fake_mcp(Box::new(|_| serde_json::json!({}))).await;
-    mcp.path_policy = PathPolicy::Confined(root);
+    mcp.offline.path_policy = PathPolicy::Confined(root);
     let outside = tempfile::tempdir().unwrap();
     let p = outside.path().to_str().unwrap().to_string();
 
     let r = mcp
+        .offline
         .lint(Parameters(LintParams {
             path: Some(p.clone()),
             warnings_as_errors: None,
@@ -285,6 +286,7 @@ async fn confined_tools_refuse_paths_outside_the_project_root() {
         .unwrap();
     assert_eq!(r.is_error, Some(true));
     let r = mcp
+        .offline
         .diagnostic_summary(Parameters(DiagnosticSummaryParams {
             path: Some(p.clone()),
         }))
