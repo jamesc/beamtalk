@@ -460,7 +460,7 @@ error: Describable provides `printString`, which AuditRecord would otherwise
 exempt (they're cosmetic defaults every class is expected to replace); every
 other inherited selector — including `equals:` — needs `overriding:`. A trait
 cannot provide `hash`, `isNil` or another selector that the compiler answers
-itself, which [no class may define](guide-messages.md#hash-cannot-be-defined).
+itself, which [no class may define](guide-messages.md#names-that-a-class-cant-define).
 
 Two traits providing the same selector to one class is a compile error
 unless the class defines that selector itself or one `uses:` line excludes
@@ -641,7 +641,7 @@ Value forms carry `field:` **labels** while process forms are **positional**; th
 
 Nested `Value` fields expand recursively (so `Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))` shows in full), each rendered via its own `printString` (Debug form — strings stay quoted), bounded by depth (default 5), width, and total-length caps; truncated positions render as `...`. The length cap also bounds the work of printing, except in a `Dictionary`: its keys decide its order, so every key is rendered before the cap is applied, and dictionaries nested as keys can still be slow to print. A nested value whose class overrides `printString` shows the override's text at any depth, so an override can hide a field; one that raises, does not answer in time or prints its own holder shows as `ClassName(...)`, never as its fields. The override runs in a process of its own.
 
-**An override hides a field from printed text only.** The Inspector lists every field of a value, and a crash log writes the raw value, not its `printString`. To hide a field in all of them, name it in `class secretFields` (see [Secret Fields of a Value](guide-classes-and-values.md#secret-fields-of-a-value-bt-6812)).
+**An override hides a field from printed text only.** The Inspector lists every field of a value, and a crash log writes the raw value, not its `printString`. To hide a field in all of them, name it in `class secretFields` (see [Secret Fields of a Value](guide-classes-and-values.md#secret-fields)).
 
 ### Printable Protocol and Display Methods
 

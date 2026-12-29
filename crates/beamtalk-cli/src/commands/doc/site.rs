@@ -1257,7 +1257,7 @@ fn guide_page_desc(output_file: &str) -> &'static str {
         "guide-observability.html" => "Tracing, telemetry events and announcements.",
         "guide-distribution.html" => "Node, remote actors, cluster names and the security model.",
         "guide-names-and-visibility.html" => {
-            "How classes load, namespaces, protected names and internal."
+            "Class names across packages, protected names and internal."
         }
         "guide-tests-and-warnings.html" => "TestCase, @expect and compiler pragmas.",
         _ => "",

@@ -174,7 +174,7 @@ Every build runs through three sequential phases:
 
    **Every build runs every optimisation pass (BT-7052).** `beamtalk build`, `run`, `test`, the project build the REPL starts with, `beamtalk release` and `beamtalk build --escript` all compile with the same `compile` options, and so do the stdlib, dependencies, native `native/*.erl` modules, test files and the REPL's per-expression compiles. In 0.9.0 and the builds after it, until BT-7052, a default `build`, `run`, `test` and REPL project build skipped the SSA optimiser (`no_ssa_opt`) to save build time. On OTP 28 and 29 that option can make correct Core Erlang compute a wrong result, so never use it on Beamtalk's Core Erlang.
 
-   **Development builds and `--optimize` (BT-6099).** A default `build`, `run`, `test` or REPL project build is a development build: in the package and its dependencies it adds the check of constructors that run in the caller (ADR 0167 §4, [the development check](guide-classes-and-values.md#class-side-methods-adr-0048)). `beamtalk release` and `beamtalk build --escript` leave it out, and so do `beamtalk build`, `run` and `test` with `--optimize`, for benchmarks and profiling. That check is the only difference. `--optimize` is part of the build provenance stamp, so turning it on or off rebuilds the package once. Every `beamtalk run` mode, service mode (`beamtalk run .`) included, builds as `beamtalk build` does, so a `build` after a `run .` finds a warm build (BT-6201).
+   **Development builds and `--optimize` (BT-6099).** A default `build`, `run`, `test` or REPL project build is a development build: in the package and its dependencies it adds the check of constructors that run in the caller (ADR 0167 §4, [the development check](guide-classes-and-values.md#class-side-methods)). `beamtalk release` and `beamtalk build --escript` leave it out, and so do `beamtalk build`, `run` and `test` with `--optimize`, for benchmarks and profiling. That check is the only difference. `--optimize` is part of the build provenance stamp, so turning it on or off rebuilds the package once. Every `beamtalk run` mode, service mode (`beamtalk run .`) included, builds as `beamtalk build` does, so a `build` after a `run .` finds a warm build (BT-6201).
 
 ### Incremental Compilation
 
@@ -1143,7 +1143,7 @@ Some things can still show that an instance is old:
 - **`self`.** In a method that reads a missing field through `self.field`, `self` is a copy with the fields filled in. So `self =:= other` compares that copy, and a `self` that the method answers or sends on has the new fields, while the caller's instance does not. The same holds for a variable or catch-all arm of a `match:` whose map patterns name a missing field.
 - **`with*:`** copies the instance as it is and sets one field; other missing fields stay missing.
 - **A map pattern inside another pattern** matches the stored fields only.
-- **A removed field** the instance still holds is still listed when the value is printed, with `"[redacted]"` as its value (it may have been a [secret field](guide-classes-and-values.md#secret-fields-of-a-value-bt-6812)); it matches a map pattern that names it, and `hasField:` answers `true` for it.
+- **A removed field** the instance still holds is still listed when the value is printed, with `"[redacted]"` as its value (it may have been a [secret field](guide-classes-and-values.md#secret-fields)); it matches a map pattern that names it, and `hasField:` answers `true` for it.
 
 A field read on an instance that has all its fields costs what it did before.
 
