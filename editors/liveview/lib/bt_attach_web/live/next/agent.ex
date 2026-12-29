@@ -26,6 +26,8 @@ defmodule BtAttachWeb.Live.Next.Agent do
   alias BtAttach.Agent.Claude
   alias BtAttach.Agent.ClosedFiles
   alias BtAttach.Agent.Conversation
+  alias BtAttach.Agent.Guide
+  alias BtAttach.Agent.Quoted
   alias BtAttach.Agent.Picture
   alias BtAttach.Agent.PictureUpload
   alias BtAttach.Agent.Servers
@@ -66,6 +68,8 @@ defmodule BtAttachWeb.Live.Next.Agent do
     if allowed?(socket) do
       Conversation.subscribe()
       socket = with_pictures(socket)
+      # What the box says of the project's guide is what goes along.
+      call(fn -> Conversation.look_at_guide() end)
 
       case call(fn -> Conversation.snapshot() end) do
         %{} = snapshot -> take(socket, snapshot)
@@ -321,6 +325,12 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp handle(socket, "mode", %{"mode" => mode}) when mode in ["ask", "auto"],
     do: done(socket, fn -> Conversation.set_mode(String.to_existing_atom(mode)) end)
 
+  # Opened on this page: what the file says now, and not when it was last looked at.
+  defp handle(socket, "guide", _params), do: done(socket, fn -> Conversation.look_at_guide() end)
+
+  defp handle(socket, "use_guide", %{"on" => on}) when on in ["true", "false"],
+    do: done(socket, fn -> Conversation.use_guide(on == "true") end)
+
   # Only what was clicked: this page may not have seen the last change of the other one
   # yet. An empty value is *Default*.
   defp handle(socket, "choose", %{"what" => what, "name" => name})
@@ -389,7 +399,14 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   defp known?(socket, id), do: is_map_key(socket.assigns.agent_parts, id)
 
-  defp done(socket, fun), do: if(call(fun) == :gone, do: gone(socket), else: socket)
+  defp done(socket, fun) do
+    case call(fun) do
+      :gone -> gone(socket)
+      {:error, sentence} when is_binary(sentence) -> trouble(socket, sentence)
+      _ -> socket
+    end
+  end
+
   defp gone(socket), do: trouble(socket, "The agent doesn't answer. Try again in a moment.")
   defp trouble(socket, text), do: assign(socket, :agent_error, text)
 
@@ -542,16 +559,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
     end
   end
 
-  # Characters that don't show, or that turn the text after them around, would let a
-  # question show something else than what runs.
-  @hidden ~r/[\x{00}-\x{08}\x{0B}-\x{1F}\x{7F}-\x{9F}\x{AD}\x{061C}\x{180E}\x{200B}-\x{200F}\x{2028}-\x{202E}\x{2060}-\x{206F}\x{FE00}-\x{FE0F}\x{FEFF}\x{E0000}-\x{E0FFF}]/u
-
+  # What doesn't show would let a question show something else than what runs.
   @doc false
-  def visible(text) do
-    Regex.replace(@hidden, text, fn <<char::utf8>> ->
-      "⟨U+#{char |> Integer.to_string(16) |> String.pad_leading(4, "0")}⟩"
-    end)
-  end
+  defdelegate visible(text), to: Quoted
 
   defp lines(text) do
     text
@@ -657,6 +667,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
         placeholder="Ask the agent"
         title="Enter sends. New line: Shift+Enter"
         phx-hook="AgentBox"
+        phx-focus="agent_guide"
         phx-update="ignore"
         data-owner={@owner}
       ></textarea>
@@ -705,6 +716,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
         >
           {label}
         </button>
+        <.guide :if={@agent.guide} guide={@agent.guide} />
         <.memory :if={@agent.memory} memory={@agent.memory} idle={@agent.status == :idle} />
         <.choice agent={@agent} />
         <button
@@ -987,6 +999,98 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   defp close(id), do: JS.remove_attribute("open", to: id)
 
+  attr :guide, :map, required: true
+
+  # The project's `AGENTS.md`: that it goes along, what it says, and the switch.
+  defp guide(assigns) do
+    goes? = Guide.version(assigns.guide) != nil
+    some? = goes? and (assigns.guide.cut or assigns.guide.left_out != [])
+
+    title =
+      cond do
+        some? -> "Only a part of #{assigns.guide.name} goes along"
+        goes? -> "#{assigns.guide.name} goes along"
+        true -> "#{assigns.guide.name} is not used"
+      end
+
+    # Four characters to a token, about.
+    size = div(Guide.size(assigns.guide), 4)
+
+    assigns =
+      assign(assigns,
+        size: size,
+        goes?: goes?,
+        title: title,
+        loud: some? or assigns.guide.problem != nil
+      )
+
+    ~H"""
+    <details
+      id="agent-guide"
+      class={["memory guide", @loud && "loud", !@goes? && "off"]}
+      phx-mounted={JS.ignore_attributes(["open"])}
+      phx-click-away={close("#agent-guide")}
+      phx-window-keydown={close("#agent-guide")}
+      phx-key="Escape"
+    >
+      <summary phx-click="agent_guide" title={@title}>
+        <span class="sr">{@title}</span>
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+          <path
+            d={"M3 1.5h5.5L11 4v8.5H3zM5 5.5h4M5 7.5h4M5 9.5h2.5" <> if(@goes?, do: "", else: "M1 1l12 12")}
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.2"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </summary>
+      <div class="pop">
+        <div class="guide-top">
+          <strong>{@guide.name}</strong>
+          <div class="seg" role="group" aria-label={"Whether #{@guide.name} is used"}>
+            <button
+              :for={{on, label} <- [{true, "On"}, {false, "Off"}]}
+              type="button"
+              class={@guide.on == on && "on"}
+              aria-pressed={to_string(@guide.on == on)}
+              phx-click="agent_use_guide"
+              phx-value-on={to_string(on)}
+            >
+              {label}
+            </button>
+          </div>
+        </div>
+        <p :if={@guide.on} class="mute">
+          This project’s text for agents. It goes along with your first question, and again when it
+          has changed. It takes about {tokens(@size)} tokens of the agent’s memory, and can’t allow
+          the agent anything.
+        </p>
+        <p :if={!@guide.on} class="mute">
+          Not used in this project. What the agent has read of it stays in this conversation.
+        </p>
+        <p :if={@guide.problem} class="amber">{visible(@guide.problem)}</p>
+        <p :if={@guide.cut} class="amber">
+          Too long: only the first {div(Guide.most(), 1_000)} KB go along.
+        </p>
+        <p :for={why <- @guide.left_out} class="amber">{visible(why)}</p>
+        <div
+          :if={@guide.files != []}
+          class="guide-text"
+          tabindex="0"
+          role="region"
+          aria-label="Its text"
+        >
+          <%= for {file, n} <- Enum.with_index(@guide.files) do %>
+            <p :if={n > 0} class="mute">{visible(file.name)}</p>
+            <pre class="mono" phx-no-format>{visible(file.text)}</pre>
+          <% end %>
+        </div>
+      </div>
+    </details>
+    """
+  end
+
   # From here on the ring says its number, in the colour of a warning.
   @nearly_full 80
 
@@ -1194,11 +1298,15 @@ defmodule BtAttachWeb.Live.Next.Agent do
     <p :if={@quoted != ""} class="quoted mono" phx-no-format><%= for {text?, part} <- About.parts(@quoted) do %><span class={text? && "text"}>{part}</span><% end %></p>
     <p :if={@text != ""} class="lines" phx-no-format>{@text}</p>
     <p :if={Map.get(@entry, :pictures, 0) > 0} class="mute small">{count(@entry.pictures)}</p>
+    <p :if={@entry[:guide]} class="mute small">{with_guide(@entry)}</p>
     """
   end
 
   defp entry(%{entry: %{kind: :error}} = assigns), do: ~H|<.trouble>{@entry.text}</.trouble>|
   defp entry(assigns), do: ~H|<p class="lines">{@entry.text}</p>|
+
+  defp with_guide(%{guide_gone: true, guide: name}), do: "#{name} no longer applies"
+  defp with_guide(%{guide: name}), do: "With #{name}"
 
   defp count(1), do: "1 picture"
   defp count(pictures), do: "#{pictures} pictures"

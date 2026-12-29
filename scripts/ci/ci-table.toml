@@ -403,10 +403,12 @@ patterns = [
 
 # The desktop app's own paths (the crate, the workspace crates it links, the root manifest
 # and lockfile those crates take their `.workspace = true` deps from, the recipe and the job's workflow).
+# `agent_waits.js` writes the title that a test of the crate compares (BT-7346).
 [gate.desktop]
 scope = "ci"
 patterns = [
   "desktop/*",
+  "editors/liveview/assets/js/hooks/agent_waits.js",
   "crates/beamtalk-desktop-broker/*",
   "crates/beamtalk-desktop-shell/*",
   "crates/beamtalk-env/*",

@@ -30,12 +30,17 @@ defmodule BtAttach.Agent.Conversation do
       held, pictures}`, with the number of the pictures. Each is sent when the turn before
       it has ended well. One that is `held` waits for the person: the turn was stopped or
       failed after it was written;
+    * `:guide`: the project's own text for agents, as it was at the last look, or nil
+      (`BtAttach.Agent.Guide`). It goes along with the first question, and again when it has
+      changed;
     * `:todo`: the agent's to-do list, as it reports it (`BtAttach.Agent.Todo`). Empty
       once the turn is over and all is done;
     * `:memory`: how full its memory is, `%{used, room}` in tokens, or nil while that isn't
       known (`BtAttach.Agent.Memory`), and `:summing` whether it makes room right now;
     * `:entries`, oldest first: `%{id, at, kind, ...}` with kind `:question` (`:text`, and
-      `:pictures`, how many went with it), `:text`, `:error` or `:note` (`:text`), or
+      `:pictures`, how many went with it, and `:guide` if something was sent along about the
+      guide: its name, with `:guide_gone` once it no longer applies), `:text`, `:error` or
+      `:note` (`:text`), or
       `:step` (`:label`, `:what`, `:state`, `:result`, and `:code` if it evaluates some).
       `:at` orders them among other things of this node:
       `System.unique_integer([:positive, :monotonic])`.
@@ -47,6 +52,7 @@ defmodule BtAttach.Agent.Conversation do
     Choice,
     Claude,
     ClosedFiles,
+    Guide,
     Kept,
     Memory,
     Permission,
@@ -98,6 +104,17 @@ defmodule BtAttach.Agent.Conversation do
             asked: Choice.none(),
             worked: nil,
             refused?: false,
+            # The guide as it is now, and the version that the agent has: nil for none,
+            # `:unknown` in an opened conversation, or `:withdrawn` once it was told that it
+            # no longer applies. A turn that failed or was stopped leaves that uncertain.
+            guide: nil,
+            has_guide: nil,
+            # What it was told that is, and what the person switched it to here if that could
+            # not be remembered. And whether the last look at it failed.
+            guide_name: nil,
+            guide_on: nil,
+            guide_unsure?: false,
+            sure?: true,
             opts: []
 
   def start_link(opts) do
@@ -161,6 +178,15 @@ defmodule BtAttach.Agent.Conversation do
         }) :: :ok | {:error, :not_offered}
   def choose(server \\ __MODULE__, change), do: GenServer.call(server, {:choose, change})
 
+  @doc "Look at the project's guide again. Whoever follows the conversation gets it."
+  @spec look_at_guide(GenServer.server()) :: :ok
+  def look_at_guide(server \\ __MODULE__), do: GenServer.call(server, :look_at_guide)
+
+  @doc "Use the project's guide or not, from the next question on."
+  @spec use_guide(GenServer.server(), boolean()) :: :ok | {:error, String.t()}
+  def use_guide(server \\ __MODULE__, on?) when is_boolean(on?),
+    do: GenServer.call(server, {:use_guide, on?})
+
   @doc "Forget the conversation; the next question starts another one."
   @spec clear(GenServer.server()) :: :ok | {:error, :busy}
   def clear(server \\ __MODULE__), do: GenServer.call(server, :clear)
@@ -187,6 +213,7 @@ defmodule BtAttach.Agent.Conversation do
           default: Choice.t(),
           answered: String.t() | nil,
           used: [String.t()],
+          guide: Guide.t() | nil,
           servers: [%{name: String.t(), address: String.t(), state: String.t()}],
           questions: [map()],
           waiting: [
@@ -214,8 +241,12 @@ defmodule BtAttach.Agent.Conversation do
     # So that `terminate/2` runs when the front stops.
     Process.flag(:trap_exit, true)
     # After a crash, the pages that show the lost conversation show the new one.
-    {:ok, publish(new(opts))}
+    {:ok, publish(new(opts)), {:continue, :look_at_guide}}
   end
+
+  # Not in `init/1`, which the start of the front waits for.
+  @impl true
+  def handle_continue(:look_at_guide, state), do: {:noreply, look_at(state)}
 
   @impl true
   def handle_call(:snapshot, _from, state), do: {:reply, view(state), state}
@@ -286,8 +317,7 @@ defmodule BtAttach.Agent.Conversation do
 
   def handle_call(:clear, _from, %{status: :idle} = state) do
     end_worker(state.worker)
-    kept = Map.take(state, [:next, :choice, :worked, :waiting])
-    {:reply, :ok, publish(struct!(new(state.opts), kept))}
+    {:reply, :ok, publish(another(state))}
   end
 
   def handle_call(:clear, _from, state), do: {:reply, {:error, :busy}, state}
@@ -304,10 +334,10 @@ defmodule BtAttach.Agent.Conversation do
     case Kept.load(dir(state), id) do
       {:ok, head, entries} ->
         end_worker(state.worker)
-        kept = Map.take(state, [:next, :choice, :worked, :waiting])
-        state = struct!(new(state.opts), kept)
+        state = another(state)
         state = %{state | kept: id, version: head.version, title: head.title}
         state = %{state | session: head.session, used: Kept.used_by(head)} |> marked()
+        state = with_guide(state, head)
         {:reply, :ok, publish(Enum.reduce(entries, state, &add(&2, &1)))}
 
       :error ->
@@ -399,6 +429,16 @@ defmodule BtAttach.Agent.Conversation do
       else: {:reply, {:error, :not_offered}, state}
   end
 
+  def handle_call(:look_at_guide, _from, state), do: {:reply, :ok, look_at(state)}
+
+  def handle_call({:use_guide, on?}, _from, state) do
+    remembered = Keyword.get(state.opts, :switch_guide, fn _on? -> :ok end).(on?)
+    # What can't be remembered holds here. And it shows at once, whatever the look gives.
+    guide = state.guide && %{state.guide | on: on?}
+    state = %{state | guide: guide, guide_on: if(remembered != :ok, do: on?)}
+    {:reply, remembered, publish(seen(state))}
+  end
+
   def handle_call({:set_mode, mode}, _from, %{mode: mode} = state), do: {:reply, :ok, state}
 
   def handle_call({:set_mode, :ask}, _from, state),
@@ -450,7 +490,9 @@ defmodule BtAttach.Agent.Conversation do
     do: {:noreply, publish(%{state | questions: Enum.reject(state.questions, &(&1.id == id))})}
 
   def handle_info({:agent_forgot, pid}, %{worker: {pid, _, _}} = state),
-    do: {:noreply, publish(%{state | session: nil, todo: %Todo{}, memory: %Memory{}})}
+    do:
+      {:noreply,
+       publish(%{state | session: nil, has_guide: nil, todo: %Todo{}, memory: %Memory{}})}
 
   def handle_info({:agent_refused_model, pid}, %{worker: {pid, _, _}} = state),
     do: {:noreply, %{state | refused?: true}}
@@ -483,6 +525,7 @@ defmodule BtAttach.Agent.Conversation do
           state
 
         :stopping ->
+          state = %{state | sure?: false}
           text = "Stopped. What the agent changed until then is under Changes."
           # What was written after the stop is meant to be sent.
           state |> add(%{kind: :note, text: text}) |> next()
@@ -502,6 +545,12 @@ defmodule BtAttach.Agent.Conversation do
   def terminate(_reason, state) do
     if state.status != :idle, do: keep(state)
     end_worker(state.worker)
+  end
+
+  # Another conversation, with what the person chose and wrote.
+  defp another(state) do
+    kept = Map.take(state, [:next, :choice, :worked, :waiting, :guide, :guide_on])
+    struct!(new(state.opts), kept)
   end
 
   defp new(opts) do
@@ -532,7 +581,10 @@ defmodule BtAttach.Agent.Conversation do
       title: state.title,
       session: state.session,
       used: state.used,
-      version: version
+      version: version,
+      # Not only with the question it went with: of a long conversation the first ones go.
+      guide: state.has_guide && state.guide_name,
+      guide_gone: state.has_guide == :withdrawn
     }
 
     entries = state.entries |> Enum.reverse() |> Enum.map(&Map.drop(&1, [:id, :at]))
@@ -567,7 +619,18 @@ defmodule BtAttach.Agent.Conversation do
 
   # Start a turn. The pictures go with it, and only their number stays here.
   defp begin(state, prompt, pictures, servers) do
-    state = add(state, %{kind: :question, text: prompt, pictures: length(pictures)})
+    had = state.has_guide
+    {state, sent, about} = guided(state, prompt)
+    question = %{kind: :question, text: prompt, pictures: length(pictures)}
+    state = add(state, Map.merge(question, about))
+
+    # In a conversation that goes on: else the mark at the question says enough.
+    state =
+      if is_binary(had) and is_binary(state.has_guide) and had != state.has_guide,
+        do: add(state, %{kind: :note, text: "The agent has #{about.guide} as it is now."}),
+        else: state
+
+    sent = Servers.bring_in_nothing(servers, sent) <> prompt
 
     title =
       if pictures != [] and Kept.asked(prompt) == "", do: "A picture", else: Kept.title(prompt)
@@ -589,10 +652,10 @@ defmodule BtAttach.Agent.Conversation do
       case if(same?, do: state.worker) do
         nil ->
           opts = [given: given] ++ with_servers(state.opts, servers)
-          Worker.start({prompt, pictures}, state.session, opts)
+          Worker.start({sent, pictures}, state.session, opts)
 
         {pid, _ref, _guard} = worker ->
-          Worker.ask(pid, {prompt, pictures})
+          Worker.ask(pid, {sent, pictures})
           worker
       end
 
@@ -611,6 +674,61 @@ defmodule BtAttach.Agent.Conversation do
     keep(
       Enum.reduce(servers.refused, state, fn {_name, why}, state -> tell_once(state, why, why) end)
     )
+  end
+
+  # What goes in front of this question about the project's guide, if anything has to.
+  defp guided(state, prompt) do
+    state = seen(state)
+    guide = state.guide
+    version = Guide.version(guide)
+
+    cond do
+      # The look failed, and what the agent has may still be right.
+      state.guide_unsure? ->
+        {state, "", %{}}
+
+      # A command of Claude Code has to come first. The guide goes with the next question.
+      String.starts_with?(prompt, "/") ->
+        {state, "", %{}}
+
+      version != nil and version == state.has_guide and state.sure? ->
+        {state, "", %{}}
+
+      version != nil ->
+        state = %{state | has_guide: version, guide_name: guide.name, sure?: true}
+        {state, Guide.told(guide), %{guide: guide.name}}
+
+      state.has_guide not in [nil, :withdrawn] or
+          (state.has_guide == :withdrawn and not state.sure?) ->
+        gone = %{guide: state.guide_name, guide_gone: true}
+        {%{state | has_guide: :withdrawn, sure?: true}, Guide.withdrawn(gone.guide), gone}
+
+      true ->
+        {state, "", %{}}
+    end
+  end
+
+  defp seen(state) do
+    case Keyword.get(state.opts, :guide, fn -> nil end).() do
+      :unsure -> %{state | guide: chosen(state.guide, state), guide_unsure?: true}
+      guide -> %{state | guide: chosen(guide, state), guide_unsure?: false}
+    end
+  end
+
+  defp chosen(%{} = guide, %{guide_on: on?}) when is_boolean(on?), do: %{guide | on: on?}
+  defp chosen(guide, _state), do: guide
+
+  defp look_at(state) do
+    now = seen(state)
+    if now.guide == state.guide, do: now, else: publish(now)
+  end
+
+  # The agent of an opened conversation may have one, but which isn't known.
+  defp with_guide(state, %{guide: nil}), do: state
+
+  defp with_guide(state, %{guide: name, guide_gone: gone?}) do
+    has = if gone?, do: :withdrawn, else: :unknown
+    %{state | has_guide: has, guide_name: name, sure?: false}
   end
 
   # Read each time: a change counts from the next question on.
@@ -706,8 +824,9 @@ defmodule BtAttach.Agent.Conversation do
   # What waits was written for a turn that went on.
   defp hold(state), do: %{state | waiting: Enum.map(state.waiting, &%{&1 | held: true})}
 
+  # The question may not have reached Claude Code, and what went along with it neither.
   defp failed(state, sentence),
-    do: state |> add(%{kind: :error, text: sentence}) |> back() |> hold()
+    do: %{state | sure?: false} |> add(%{kind: :error, text: sentence}) |> back() |> hold()
 
   defp choose_now(state, choice) do
     Choice.write(state.opts[:choice_file], choice)
@@ -718,7 +837,8 @@ defmodule BtAttach.Agent.Conversation do
 
   defp summed_up(state) do
     text = "Claude Code summed the conversation up, to make room in the agent’s memory."
-    add(state, %{kind: :note, text: text})
+    # What it had of the project's guide may be gone with the rest.
+    add(%{state | sure?: false}, %{kind: :note, text: text})
   end
 
   defp answered(state, model) do
@@ -834,6 +954,7 @@ defmodule BtAttach.Agent.Conversation do
       default: state.default,
       answered: state.answered,
       used: state.used,
+      guide: state.guide,
       servers: servers(state),
       questions: state.questions,
       waiting: Enum.map(state.waiting, &%{&1 | pictures: length(&1.pictures)}),
