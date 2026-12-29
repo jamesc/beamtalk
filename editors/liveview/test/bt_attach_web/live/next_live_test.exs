@@ -2268,6 +2268,39 @@ defmodule BtAttachWeb.NextLiveTest do
       assert_push_event(view, "work_set", %{text: "b\nc\nd"})
     end
 
+    test "a near name of an error corrects what was run, and the rest stays", %{conn: conn} do
+      error =
+        {:beamtalk_error, :class_not_found, :Acount, :spawn,
+         {:beamtalk_string, "No class is called Acount."}, :undefined,
+         %{
+           formatted: "No class is called Acount. Did you mean Account or Count?",
+           near: %{name: "Acount", near: ["Account", "Count"]}
+         }}
+
+      Stub.put_eval_results(%{"b := Acount spawn" => {:error, error, "", []}})
+      view = open(conn, "/next")
+      run_code(view, "b := Acount spawn\nb balance")
+      # Running empties the box.
+      assert_push_event(view, "work_set", %{text: ""})
+
+      assert view
+             |> element(".entry:last-child .bad")
+             |> render()
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.text() =~ "No class is called Acount. Did you mean Account or Count?"
+
+      view |> element(".entry:last-child .bad button", "Account") |> render_click()
+      assert_push_event(view, "work_set", %{text: "b := Account spawn\nb balance"})
+      assert evals() == ["b := Acount spawn"]
+
+      # A name that was not offered does nothing.
+      id =
+        view |> element(".entry:last-child") |> render() |> then(&Regex.run(~r/entry-(\d+)/, &1))
+
+      render_hook(view, "work_near", %{"id" => Enum.at(id, 1), "name" => "Other"})
+      refute_push_event(view, "work_set", %{}, 50)
+    end
+
     test "an example of the documentation is put into the box, and not run", ctx do
       Application.put_env(:bt_attach, :workspace_client, Examples)
       view = open(ctx.conn, @increment)

@@ -40,6 +40,7 @@ See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
     as_unanswered/1,
     is_unanswered/1,
     format/1,
+    format_with_near/1,
     format_safe/1,
     format_safe/2,
     extract_beamtalk_error/2,
@@ -93,7 +94,10 @@ visible to Beamtalk code and returned inside Result error values).
     ?BT_CLASS_TAG_KEY := atom(),
     error := #beamtalk_error{}
 }.
--export_type([error/0, t/0]).
+%% The name that is wrong and those near it, in the order of the text.
+-type near() :: none | #{name := binary(), near := [binary(), ...]}.
+
+-export_type([error/0, near/0, t/0]).
 
 -doc """
 Create a new error with the specified kind and class.
@@ -253,7 +257,7 @@ uninitialized-field check) or not (a `native:` backing's `{stop, Error}`). A cla
 -spec start_reason_hint(term()) -> term().
 start_reason_hint(#beamtalk_error{} = Error) ->
     %% Made when the start fails, not when it is shown, so without the near names.
-    {Message, Hint} = shown_parts(Error, fun(_Query) -> [] end),
+    {Message, Hint, none} = shown_parts(Error, fun(_Query) -> [] end),
     format_parts(Message, Hint);
 start_reason_hint(#{?BT_CLASS_TAG_KEY := _, error := #beamtalk_error{} = Error}) ->
     start_reason_hint(Error);
@@ -357,50 +361,54 @@ format(#beamtalk_error{message = Message, hint = Hint, details = #{signal_reason
     %% BT-4159: `signal:reason:` — show the reason in uncaught reports.
     <<(format_parts(Message, Hint))/binary, "\nReason: ", (format_reason_term(Reason))/binary>>;
 format(#beamtalk_error{} = Error) ->
-    {Message, Hint} = shown_parts(Error, fun beamtalk_near_names:find/1),
-    format_parts(Message, Hint).
+    {Text, _Near} = format_with_near(Error),
+    Text.
 
-%% The message and the hint as they are shown. A hint that knows better than a near name
-%% stands; a general one gives way to it, and those that only tell what the message says
-%% already are not shown at all. `Find` looks for the near names.
+-doc """
+`format/1`, with the near names of the text on their own for a client that makes them
+clickable: `none` when the text has none, else the name that is wrong and those names.
+""".
+-spec format_with_near(#beamtalk_error{}) -> {binary(), near()}.
+format_with_near(#beamtalk_error{details = #{signal_reason := _}} = Error) ->
+    {format(Error), none};
+format_with_near(#beamtalk_error{} = Error) ->
+    {Message, Hint, Near} = shown_parts(Error, fun beamtalk_near_names:find/1),
+    {format_parts(Message, Hint), Near}.
+
+%% The message and the hint as they are shown, and the near names in the message. A hint
+%% that knows better than a near name stands; a general one gives way to it, and those that
+%% only tell what the message says already are not shown at all. `Find` looks for the names.
 -spec shown_parts(#beamtalk_error{}, fun((beamtalk_near_names:query()) -> [binary()])) ->
-    {term(), term()}.
+    {term(), term(), near()}.
 shown_parts(Error, Find) ->
-    #beamtalk_error{message = Message, hint = Hint, details = Details} =
+    #beamtalk_error{message = Message, hint = Hint0, details = Details} =
         Enriched = maybe_enrich_dnu_hint(Error),
-    Enhanced = Hint =/= Error#beamtalk_error.hint,
-    case Details of
-        #{?BT_NEAR_KEY := Query} when not Enhanced ->
-            shown_near(Message, without_general_hint(Hint), Find(Query));
+    Enhanced = Hint0 =/= Error#beamtalk_error.hint,
+    Hint = without_general_hint(Hint0),
+    Missed =
+        case Details of
+            #{?BT_NEAR_KEY := Query} when not Enhanced -> Query;
+            _ when Hint =:= undefined -> missed(Enriched);
+            _ -> none
+        end,
+    case Missed =/= none andalso Find(Missed) of
+        [_ | _] = Near ->
+            Text = beamtalk_near_names:with_near(render_text(Message), Near),
+            {Text, undefined, #{name => beamtalk_near_names:name(Missed), near => Near}};
         _ ->
-            case without_general_hint(Hint) of
-                undefined -> shown_near(Message, undefined, near_missing(Enriched, Find));
-                Hint -> {Message, Hint}
-            end
+            {Message, Hint, none}
     end.
 
--spec shown_near(term(), term(), [binary()]) -> {term(), term()}.
-shown_near(Message, Hint, []) ->
-    {Message, Hint};
-shown_near(Message, _Hint, Near) ->
-    {beamtalk_near_names:with_near(render_text(Message), Near), undefined}.
-
-%% The names near the class or method that an error without `?BT_NEAR_KEY` misses.
--spec near_missing(#beamtalk_error{}, fun((beamtalk_near_names:query()) -> [binary()])) ->
-    [binary()].
-near_missing(#beamtalk_error{selector = undefined, kind = does_not_understand}, _Find) ->
-    [];
-near_missing(
-    #beamtalk_error{kind = does_not_understand, class = Class, selector = Selector},
-    Find
-) ->
-    Find({selector, Class, instance, Selector});
-near_missing(#beamtalk_error{kind = class_not_found, class = Class}, Find) when
-    Class =/= unknown
+%% The class or method that an error without `?BT_NEAR_KEY` misses.
+-spec missed(#beamtalk_error{}) -> beamtalk_near_names:query() | none.
+missed(#beamtalk_error{kind = does_not_understand, class = Class, selector = Selector}) when
+    Selector =/= undefined
 ->
-    Find({class, Class});
-near_missing(_Error, _Find) ->
-    [].
+    {selector, Class, instance, Selector};
+missed(#beamtalk_error{kind = class_not_found, class = Class}) when Class =/= unknown ->
+    {class, Class};
+missed(_Error) ->
+    none.
 
 %% The hints that go with every error of a kind say nothing about this one.
 -spec without_general_hint(term()) -> term().

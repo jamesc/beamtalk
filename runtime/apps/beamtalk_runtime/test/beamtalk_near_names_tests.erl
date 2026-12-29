@@ -94,6 +94,19 @@ the_names_are_looked_for_when_the_error_is_shown_test() ->
     ],
     ?assertNot(Looked(fun() -> beamtalk_error:actor_dead('Account', balance, Pid) end)).
 
+the_names_of_a_text_are_given_with_it_test() ->
+    ?assertMatch(
+        {<<"Integer has no nosuch.">>, none},
+        beamtalk_error:format_with_near(beamtalk_error:does_not_understand('Integer', nosuch))
+    ),
+    Error = beamtalk_error:with_message(
+        beamtalk_error:new(class_not_found, 'Bt7377Missing'), <<"No.">>
+    ),
+    Signalled = beamtalk_error:with_details(Error, #{signal_reason => why}),
+    ?assertEqual(
+        {beamtalk_error:format(Signalled), none}, beamtalk_error:format_with_near(Signalled)
+    ).
+
 %% A hint that is there for the case that nothing is near.
 a_near_name_stands_in_for_the_hint_test() ->
     Error = beamtalk_error:new(class_not_found, 'Bt7377Missing'),

@@ -19,6 +19,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   alias BtAttach.HelpText
   alias BtAttach.SessionRegistry
   alias BtAttachWeb.Live.Next.Commands
+  alias BtAttachWeb.Live.Next.Near
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
 
@@ -211,7 +212,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       </div>
       <.given :if={@entry[:output]} class="out" text={@entry.output} />
       <.answer :if={@entry[:value]} entry={@entry} rows={@rows} />
-      <.given :if={@entry[:error]} class="bad" text={@entry.error} />
+      <.failure :if={@entry[:error]} entry={@entry} />
       <.given :if={@entry[:warnings]} class="amber" text={@entry.warnings} />
       <p :if={@entry.rest != []} class="note mute small">
         {not_run(length(@entry.rest))}
@@ -232,6 +233,37 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     </div>
     """
   end
+
+  attr :entry, :map, required: true
+
+  # The error, in which a near name puts what was run, corrected, into the box.
+  defp failure(%{entry: %{near: [_ | _] = near, error: error}} = assigns) do
+    assigns = assign(assigns, parts: Near.parts(error, Enum.map(near, & &1.name)))
+
+    ~H"""
+    <p class="given mono bad" phx-no-format><.piece :for={part <- @parts} part={part} id={@entry.id} /></p>
+    """
+  end
+
+  defp failure(assigns), do: ~H|<.given class="bad" text={@entry.error} />|
+
+  defp piece(%{part: {:name, name}} = assigns) do
+    assigns = assign(assigns, :name, name)
+
+    ~H"""
+    <button
+      type="button"
+      class="link"
+      phx-click="work_near"
+      phx-value-id={@id}
+      phx-value-name={@name}
+      title="Put the code into the box with this name"
+      phx-no-format
+    >{@name}</button>
+    """
+  end
+
+  defp piece(assigns), do: ~H|{@part}|
 
   attr :running, :any, required: true
   attr :owner, :string, required: true, doc: "whose the text kept in the browser tab is"

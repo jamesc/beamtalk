@@ -1,0 +1,72 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttachWeb.Live.Next.Near do
+  @moduledoc """
+  The near names of an error in the panel of `/next` (BT-7377): "Did you mean Account?",
+  where a click on the name corrects what was run.
+
+  The workspace looks for the names and gives them with the error
+  (`details.near`, see `docs/development/repl-op-term-contract.md`).
+  """
+
+  @type offer :: %{name: String.t(), code: String.t()}
+
+  @doc """
+  The near names of `error`, each with `code` corrected by it. A name that `code` does not
+  have, because the mistake is in a method it calls, is not offered.
+  """
+  @spec offers(String.t(), tuple()) :: [offer()]
+  def offers(code, {:error, reason, _output, _warnings}) do
+    case reason do
+      {:beamtalk_error, _, _, _, _, _, %{near: %{name: wrong, near: names}}} ->
+        for name <- names, right = corrected(code, wrong, name), do: %{name: name, code: right}
+
+      _ ->
+        []
+    end
+  end
+
+  # A keyword message is written in parts: `at:put:` as `x at: 1 put: 2`.
+  defp corrected(code, wrong, right) do
+    pairs = Enum.zip(words(wrong), words(right))
+
+    if length(words(wrong)) == length(words(right)) do
+      Enum.reduce_while(pairs, code, fn
+        {same, same}, code -> {:cont, code}
+        {from, to}, code -> replaced(code, from, to)
+      end)
+    end
+  end
+
+  defp words(name), do: Regex.scan(~r/[^:]+:?/, name) |> List.flatten()
+
+  defp replaced(code, from, to) do
+    # Not a part of a longer name, nor `x:` of `x:=`.
+    ends = if String.ends_with?(from, ":"), do: "(?!=)", else: "(?![\\w:])"
+    word = Regex.compile!("(?<![\\w])" <> Regex.escape(from) <> ends, "u")
+
+    if Regex.match?(word, code),
+      do: {:cont, Regex.replace(word, code, fn _ -> to end)},
+      else: {:halt, nil}
+  end
+
+  @doc "`text` in pieces: each of `names` after its \"Did you mean\" as `{:name, name}`."
+  @spec parts(String.t(), [String.t()]) :: [String.t() | {:name, String.t()}]
+  def parts(text, names) do
+    case String.split(text, "Did you mean ", parts: 2) do
+      [said, asked] -> [said <> "Did you mean " | Enum.reject(pieces(asked, names), &(&1 == ""))]
+      [_] -> [text]
+    end
+  end
+
+  defp pieces(text, []), do: [text]
+
+  # The text has the names in this order.
+  defp pieces(text, [name | names]) do
+    case String.split(text, name, parts: 2) do
+      [before, rest] -> [before, {:name, name} | pieces(rest, names)]
+      [_] -> pieces(text, names)
+    end
+  end
+end

@@ -19,7 +19,7 @@ them.
 -include("beamtalk.hrl").
 -include("beamtalk_sentinel_tags.hrl").
 
--export([near/2, find/1, with_near/2]).
+-export([near/2, find/1, name/1, with_near/2]).
 
 -export_type([query/0]).
 
@@ -42,6 +42,11 @@ find(Query) ->
     catch
         _:_ -> []
     end.
+
+-doc "The misspelt name of `Query`.".
+-spec name(query()) -> binary().
+name({class, Name}) -> text(Name);
+name({selector, _Class, _Side, Selector}) -> text(Selector).
 
 -spec search(query()) -> [binary()].
 search({class, Name}) ->

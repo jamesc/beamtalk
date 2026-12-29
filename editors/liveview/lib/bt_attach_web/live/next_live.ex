@@ -38,6 +38,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Files
   alias BtAttachWeb.Live.Next.Find
   alias BtAttachWeb.Live.Next.Native
+  alias BtAttachWeb.Live.Next.Near
   alias BtAttachWeb.Live.Next.Objects
   alias BtAttachWeb.Live.Next.Packages
   alias BtAttachWeb.Live.Next.Panel
@@ -550,6 +551,17 @@ defmodule BtAttachWeb.NextLive do
     end
   end
 
+  # A near name of an error: what was run, with that name, to be run or changed.
+  def handle_event("work_near", %{"id" => id, "name" => name}, socket) do
+    with %{near: near} = entry <- Enum.find(socket.assigns.entries, &(to_string(&1.id) == id)),
+         %{code: code} <- Enum.find(near, &(&1.name == name)) do
+      text = Work.text(%{entry | code: code})
+      {:noreply, socket |> Panel.box(:run) |> push_event("work_set", %{text: text})}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
   # An example of the documentation: it is put into the box, and never run.
   def handle_event("work_try", %{"code" => code}, socket) when is_binary(code) do
     if work?(socket.assigns.attached, socket.assigns.role),
@@ -756,7 +768,8 @@ defmodule BtAttachWeb.NextLive do
          warnings}
 
       {:error, _reason, output, warnings} = error ->
-        {code, {:error, FacadeError.render_eval_error(error)}, output, warnings}
+        {{:failed, code, Near.offers(code, error)},
+         {:error, FacadeError.render_eval_error(error)}, output, warnings}
 
       other ->
         {code, {:error, Code.error_text(other)}, nil, []}
@@ -814,10 +827,11 @@ defmodule BtAttachWeb.NextLive do
   end
 
   def handle_async(:run, {:ok, {ran, result, output, warnings}}, socket) do
-    {code, object, answer} =
+    {code, object, answer, near} =
       case ran do
-        {code, object, term} -> {code, object, {:ok, term}}
-        code -> {code, nil, nil}
+        {:failed, code, near} -> {code, nil, nil, near}
+        {code, object, term} -> {code, object, {:ok, term}, []}
+        code -> {code, nil, nil, []}
       end
 
     outcome = %{
@@ -826,6 +840,7 @@ defmodule BtAttachWeb.NextLive do
       form: with({:ok, term} <- answer, do: Work.form(code, term)),
       value: with({:ok, value} <- result, do: value, else: (_ -> nil)),
       error: with({:error, error} <- result, do: error, else: (_ -> nil)),
+      near: near,
       output: if(is_binary(output) and output != "", do: output),
       warnings: Warnings.block(warnings)
     }
