@@ -23,7 +23,9 @@ project_tests_test_() ->
                 {"the page of a class", fun page/1},
                 {"files that changed, are new or gone", fun changed_files/1},
                 {"a file with an error is named", fun broken_file/1},
+                {"a file that is not UTF-8 keeps no other from being read", fun not_utf8/1},
                 {"what is not known yet is not nothing", fun compiler_away/1},
+                {"a file without an answer is read after the others", fun unanswered/1},
                 {"a request that says too little", fun bad_request/1}
             ]
         ]}}.
@@ -232,6 +234,30 @@ broken_file(#{project := Dir}) ->
     write(Dir, "test/broken_test.bt", "TestCase subclass: Bt7374BrokenTest\n  testOne => (1 +\n"),
     #{<<"broken">> := [File]} = ready(#{<<"kind">> => <<"classes">>}),
     ?assertEqual(<<"broken_test.bt">>, filename:basename(File)).
+
+not_utf8(#{project := Dir}) ->
+    write(Dir, "test/a_latin_test.bt", [<<"// caf", 16#E9, "\n">>, one("go")]),
+    #{<<"broken">> := [File], <<"classes">> := Classes} =
+        ready(#{<<"kind">> => <<"classes">>}),
+    ?assertEqual(<<"a_latin_test.bt">>, filename:basename(File)),
+    ?assert(lists:any(fun(#{<<"name">> := N}) -> N =:= <<"Bt7374TwoTest">> end, Classes)).
+
+unanswered(_Workspace) ->
+    ok = application:stop(beamtalk_compiler),
+    try
+        ok = beamtalk_test_wait:until(fun() ->
+            #{<<"state">> := State} = ask(#{<<"kind">> => <<"classes">>}),
+            State =:= <<"failed">>
+        end),
+        %% White-box: which file comes first after a failure is seen in no answer.
+        State0 = sys:get_state(beamtalk_workspace_test_index),
+        #{} = Unanswered = lists:last(tuple_to_list(State0)),
+        [{File, 1}] = maps:to_list(Unanswered),
+        {[_ | _] = ToRead, _} = beamtalk_workspace_test_index:compare(State0),
+        ?assertMatch({File, _}, lists:last(ToRead))
+    after
+        beamtalk_test_boot:compiler()
+    end.
 
 compiler_away(_Workspace) ->
     ok = application:stop(beamtalk_compiler),

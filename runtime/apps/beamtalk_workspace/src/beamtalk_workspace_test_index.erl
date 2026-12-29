@@ -28,6 +28,10 @@ A class that is loaded is here too, as its file has it.
 %% gen_server callbacks
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
+-ifdef(TEST).
+-export([compare/1]).
+-endif.
+
 -type method() :: #{
     selector := binary(),
     class_side := boolean(),
@@ -60,7 +64,10 @@ A class that is loaded is here too, as its file has it.
     files = #{} :: #{string() => {stamp(), outline()}},
     reader = none :: none | {pid(), reference()},
     %% When reading last stopped before its end.
-    failed = never :: never | integer()
+    failed = never :: never | integer(),
+    %% How often the compiler gave no answer for a file. Such a file is read after the others, so
+    %% that it doesn't keep them from being read.
+    unanswered = #{} :: #{string() => pos_integer()}
 }).
 
 -define(CALL_TIMEOUT_MS, 5000).
@@ -113,8 +120,14 @@ handle_call(_Request, _From, State) ->
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
-handle_info({read, Pid, Path, Read}, #state{reader = {Pid, _}, files = Files} = State) ->
-    {noreply, State#state{files = Files#{Path => Read}}};
+handle_info({read, Pid, Path, Read}, #state{reader = {Pid, _}} = State) ->
+    #state{files = Files, unanswered = Unanswered} = State,
+    {noreply, State#state{
+        files = Files#{Path => Read}, unanswered = maps:remove(Path, Unanswered)
+    }};
+handle_info({unanswered, Pid, Path}, #state{reader = {Pid, _}, unanswered = Unanswered} = State) ->
+    Counted = maps:update_with(Path, fun(Times) -> Times + 1 end, 1, Unanswered),
+    {noreply, State#state{unanswered = Counted}};
 handle_info({'DOWN', Ref, process, Pid, Reason}, #state{reader = {Pid, Ref}} = State) ->
     Reason =:= normal orelse
         ?LOG_WARNING(
@@ -137,7 +150,7 @@ handle_info(_Info, State) ->
 %% The files of the project that were not read yet, or not in this version. Forgets those that
 %% are gone.
 -spec compare(#state{}) -> {[{string(), calendar:datetime()}], #state{}}.
-compare(#state{files = Files} = State) ->
+compare(#state{files = Files, unanswered = Unanswered} = State) ->
     {ToRead, Known} = lists:foldl(
         fun(#{path := Path, mtime := Mtime}, {ToReadIn, KnownIn}) ->
             case Files of
@@ -155,7 +168,9 @@ compare(#state{files = Files} = State) ->
         {[], #{}},
         test_files()
     ),
-    {lists:sort(ToRead), State#state{files = Known}}.
+    Times = fun({Path, _}) -> maps:get(Path, Unanswered, 0) end,
+    Sorted = lists:sort(fun(A, B) -> {Times(A), A} =< {Times(B), B} end, ToRead),
+    {Sorted, State#state{files = Known}}.
 
 -spec test_files() -> [beamtalk_workspace_project_files:found_file()].
 test_files() ->
@@ -198,15 +213,20 @@ start_reader(ToRead, State) ->
 read_file(Path, Mtime, Index) ->
     Read =
         case beamtalk_workspace_project_files:read_stamped(Path, Mtime) of
-            {ok, Source, Stamp} -> {Stamp, outline(Path, Source)};
+            {ok, Source, Stamp} ->
+                case beamtalk_primitive:is_utf8(Source) of
+                    true -> {Stamp, outline(Path, Source, Index)};
+                    false -> {Stamp, #{complete => false, classes => []}}
+                end;
             %% Not to be read, or gone since: then the next call finds it no more.
-            {error, _} -> {Mtime, #{complete => false, classes => []}}
+            {error, _} ->
+                {Mtime, #{complete => false, classes => []}}
         end,
     Index ! {read, self(), Path, Read},
     ok.
 
--spec outline(string(), binary()) -> outline().
-outline(Path, Source) ->
+-spec outline(string(), binary(), pid()) -> outline().
+outline(Path, Source, Index) ->
     File = beamtalk_native_text:from_native(Path),
     case beamtalk_compiler:outline_source(Source) of
         {ok, #{complete := Complete, classes := Classes}} ->
@@ -215,7 +235,8 @@ outline(Path, Source) ->
             Reason =:= noproc; Reason =:= timeout; Reason =:= port_error
         ->
             %% The compiler has no time or is not there. It is asked again with the next call.
-            exit({compiler, Reason, Message});
+            Index ! {unanswered, self(), Path},
+            exit({compiler, Path, Reason, Message});
         {error, _, _} ->
             #{complete => false, classes => []}
     end.
