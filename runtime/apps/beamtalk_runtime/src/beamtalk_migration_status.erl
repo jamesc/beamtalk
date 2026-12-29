@@ -12,7 +12,7 @@ whose message the actor did not answer learns why (ADR 0123 §3).
 A failed migration leaves the actor suspended: it answers no message until a
 reload migrates it. `beamtalk_hot_reload:code_change/3` runs in the actor and
 notes its progress in the actor's process dictionary (`track/2`), where it dies
-with the actor. A send that timed out reads it (`timeout_error/2`). Nothing here
+with the actor. A send that timed out reads it (`timeout_error/3`). Nothing here
 runs on a send that is answered.
 
 An actor whose class is no actor any more is suspended too, and nothing of the reload ran in
@@ -32,7 +32,6 @@ old failure.
 
 -export([
     track/2,
-    timeout_error/2,
     timeout_error/3,
     failure_text/1,
     is_not_an_actor/1,
@@ -78,13 +77,9 @@ suspended by a failed migration or because its class is no actor any more, it is
 migrated, or the send came from a migration method.
 
 Asking takes ?LOOK_MS at most and never fails: a dead actor, an unreachable node,
-or one whose runtime does not know the question all give the plain error.
+or one whose runtime does not know the question all give the plain error. `SentTo` is the
+class of the actor for the message, `unknown` when the caller can't tell.
 """.
--spec timeout_error(pid() | {atom(), node()}, atom()) -> #beamtalk_error{}.
-timeout_error(Dest, Selector) ->
-    timeout_error(Dest, Selector, unknown).
-
--doc "`timeout_error/2` for a caller that knows the class of the actor, for the message.".
 -spec timeout_error(pid() | {atom(), node()}, atom(), atom()) -> #beamtalk_error{}.
 timeout_error(Dest, Selector, SentTo) ->
     FromMigration =

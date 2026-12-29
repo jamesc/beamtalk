@@ -2449,6 +2449,15 @@ fn a_keyword_message_without_a_receiver_says_so() {
     );
     // The header of a method outside a class.
     assert!(said("deposit: x => x")[0].starts_with("Unexpected token"));
+    // An argument is missing here, not the receiver, and a map's key is no message.
+    for source in [said("d at: put: 3"), in_method("d at: put: 3")] {
+        assert_eq!(source, ["`at:` needs a value after it"]);
+    }
+    let in_a_map = in_method("#{a: 1, #b => 2}");
+    assert!(
+        in_a_map.iter().all(|m| !m.contains("receiver")),
+        "{in_a_map:?}"
+    );
     // What follows it is read as usual.
     assert_eq!(in_method("deposit: 3.\n    1 + 2").len(), 1);
     assert_eq!(in_method("deposit: 3\n\n  baz => 1").len(), 1);

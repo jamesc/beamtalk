@@ -6,7 +6,7 @@
 %%% **DDD Context:** Hot Reload Context
 
 -moduledoc """
-The cases of `beamtalk_migration_status:timeout_error/2` that need no reload. The
+The cases of `beamtalk_migration_status:timeout_error/3` that need no reload. The
 workspace's `beamtalk_repl_loader_shape_recheck_tests` runs it through real ones.
 """.
 
@@ -19,7 +19,7 @@ plain(Dest) ->
     beamtalk_error:actor_timeout(unknown, peer, Dest).
 
 timeout_error(Dest) ->
-    beamtalk_migration_status:timeout_error(Dest, peer).
+    beamtalk_migration_status:timeout_error(Dest, peer, unknown).
 
 %% A slow actor, a dead one, a name nobody holds, and a node that isn't there all
 %% give the error they always did.

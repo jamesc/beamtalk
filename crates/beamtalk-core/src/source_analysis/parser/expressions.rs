@@ -1467,8 +1467,19 @@ impl Parser {
                 Expression::Error { message, span }
             }
 
-            // The header of a method outside a class is no message.
-            TokenKind::Keyword(_) if self.in_method_body || !self.is_at_method_definition() => {
+            // `d at: put: 3`: the argument is what is missing, and `put:` goes on with the
+            // message.
+            TokenKind::Keyword(_) if matches!(&self.waiting, Some((at, TokenKind::Keyword(_))) if *at == self.current) =>
+            {
+                let (message, span) = self.report_missing_at_end("a value");
+                Expression::Error { message, span }
+            }
+
+            // Not `#{a: 1}`, nor the header of a method outside a class.
+            TokenKind::Keyword(_)
+                if self.map_key_at != Some(self.current)
+                    && (self.in_method_body || !self.is_at_method_definition()) =>
+            {
                 self.parse_message_without_receiver()
             }
 
