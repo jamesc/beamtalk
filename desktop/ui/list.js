@@ -12,6 +12,8 @@
 //   running, open   whether it runs, and whether it is open in a window
 //   version         while it runs, if known: { short, full, differs }
 //   last_open       when it was last open, in seconds since 1970, or null
+//   started         while it runs, since when, in the same way
+//   stopped_idle    whether it stopped by itself because nobody used it
 //   busy            what is being done with it ("starting"), or nothing
 //   lost            whether its open window has lost the connection
 //   failure         what failed, or nothing: { message, helps: ["browser", …] }
@@ -49,12 +51,27 @@ export function when(seconds, now = new Date()) {
   return then.toLocaleDateString("en", { month: "long", ...year });
 }
 
+// How long something runs since `seconds`, from one hour on: so one that was
+// forgotten stands out, and one that was just started doesn't.
+export function ranFor(seconds, now = new Date()) {
+  if (seconds == null) return "";
+  const hours = Math.floor((now - seconds * 1000) / (60 * 60 * 1000));
+  if (hours < 1) return "";
+  if (hours < 24) return `${hours} h`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? "1 day" : `${days} days`;
+}
+
 // What stands at the end of a project's row.
 export function side(project, now) {
   if (project.busy) return `${project.busy}…`;
   if (project.lost) return "connection lost";
-  if (!project.running) return when(project.last_open, now);
-  return [project.open && "open", project.version?.short]
+  if (!project.running) {
+    return [project.stopped_idle && "stopped when idle", when(project.last_open, now)]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  return [project.open && "open", ranFor(project.started, now), project.version?.short]
     .filter(Boolean)
     .join(" · ");
 }
@@ -133,7 +150,16 @@ function drawRow(project) {
       "amber",
       Boolean(project.lost || project.version?.differs),
     );
-    sideEl.title = project.version ? `Beamtalk ${project.version.full}` : "";
+    const since = project.started && new Date(project.started * 1000);
+    sideEl.title = [
+      since &&
+        `Runs since ${since.toLocaleString("en", { dateStyle: "long", timeStyle: "short" })}`,
+      project.version && `Beamtalk ${project.version.full}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  } else if (project.stopped_idle && !project.busy) {
+    sideEl.title = "It stopped by itself because nobody used it.";
   }
   main.append(pathEl, sideEl);
   li.append(main);

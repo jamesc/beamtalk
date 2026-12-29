@@ -99,7 +99,8 @@ those that you started in a terminal (`beamtalk run .`, `beamtalk repl`,
 `beamtalk workspace start`):
 
 - *Running* first, each with its version of Beamtalk; it is marked if [no IDE that
-  fits it](#which-ide-it-opens) is to be had.
+  fits it](#which-ide-it-opens) is to be had. One that has been running for an hour
+  or more also says for how long.
 - *Recent* below: the three that you opened last, with the day, and the others
   under *N more*.
 
@@ -124,6 +125,19 @@ one like `beamtalk new --app` and opens it.
 If a project does not open, its row says why and offers what may help: *Open in
 the browser* (with the IDE of your installed Beamtalk, as `beamtalk ide` does),
 *Stop and start again* and *Show the log*.
+
+### How long a project runs
+
+A project that you start in the app runs until you stop it, also after you close
+its window or the app: it may have work to do while nobody looks. It uses memory
+all that time, so stop the ones you no longer need. It ends with your computer's
+shutdown too.
+
+A project that you start in a terminal with `beamtalk repl` or `beamtalk workspace
+start` stops by itself when nobody has used it for four hours, unless you gave it
+another `--idle-timeout`. The list then says *stopped when idle* (from Beamtalk
+0.12 on). Opening such a project in the app while it runs changes nothing about
+that; while its window is open, it doesn't stop.
 
 ## How the app finds your programs
 

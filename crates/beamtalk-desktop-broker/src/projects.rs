@@ -125,6 +125,8 @@ mod tests {
             alive,
             version: None,
             last_active,
+            started: None,
+            stopped_idle: false,
         }
     }
 

@@ -1305,6 +1305,28 @@ init_persists_node_name_immediately_test() ->
         _ = file:delete(MetaFile)
     end.
 
+an_idle_stop_is_written_down_with_its_process_test() ->
+    stop_if_running(),
+    WsId = <<"idle_stop_", (list_to_binary(beamtalk_test_unique:id()))/binary>>,
+    MetaFile = metadata_path_for(WsId),
+    Read = fun() ->
+        {ok, Bin} = file:read_file(MetaFile),
+        maps:get(<<"idle_stop_pid">>, json:decode(Bin), missing)
+    end,
+    try
+        {ok, Pid} = beamtalk_workspace_meta:start_link(#{
+            workspace_id => WsId, created_at => 1700000000
+        }),
+        ?assertEqual(missing, Read()),
+        ok = beamtalk_workspace_meta:stopping_idle(),
+        ?assertEqual(list_to_integer(os:getpid()), Read()),
+        gen_server:stop(Pid),
+        beamtalk_test_wait:dead(Pid),
+        ?assertEqual(ok, beamtalk_workspace_meta:stopping_idle())
+    after
+        _ = file:delete(MetaFile)
+    end.
+
 persist_preserves_keys_it_does_not_own_test() ->
     #{<<"sample">> := Sample, <<"erlang_owned">> := ErlangOwned} = schema_fixture(),
     WsId = <<"schema_fixture_", (list_to_binary(beamtalk_test_unique:id()))/binary>>,
