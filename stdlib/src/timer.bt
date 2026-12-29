@@ -13,6 +13,11 @@
 /// later writes `(self after: 500) look`, which arrives at the method `look` and
 /// answers a Timer too (`Actor>>after:`).
 ///
+/// A block timer that an actor made ends with that actor, however the actor
+/// ends: by `stop`, `kill` or a crash. A block that runs at a `stop` is
+/// finished. A script, a test or an evaluation in the REPL is no actor: its
+/// timer goes on until `cancel`, or until the program or the workspace ends.
+///
 /// An error in the block of a block timer has no caller to go to, so it is
 /// logged as a warning, with the error and its stack trace. `every:do:` goes
 /// on; if its block keeps failing, the 1st, 2nd, 4th, 8th time and so on is
@@ -52,6 +57,7 @@ sealed typed Object subclass: Timer native: beamtalk_timer
   /// Evaluate `block` once after `ms` (Integer milliseconds or a Duration).
   /// Returns a cancellable Timer. `ms` is at most 4294967295 ms; a longer
   /// delay raises a `type_error`. An error in `block` is logged as a warning.
+  /// Made by an actor, the block does not run if the actor has ended before.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -66,7 +72,7 @@ sealed typed Object subclass: Timer native: beamtalk_timer
   /// Evaluate `block` every `ms` (Integer milliseconds or a Duration).
   /// Returns a cancellable Timer. `ms` is at most 4294967295 ms; a longer
   /// interval raises a `type_error`. An error in `block` is logged as a
-  /// warning, and the timer goes on.
+  /// warning, and the timer goes on. Made by an actor, it ends with the actor.
   ///
   /// ## Examples
   /// ```beamtalk

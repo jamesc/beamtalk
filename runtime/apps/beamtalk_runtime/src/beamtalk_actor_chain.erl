@@ -331,7 +331,6 @@ run_one(Owner, Module, Self, State) ->
                 {error, {Type, Reason, beamtalk_exception_handler:capture_stacktrace(Stack)}, State}
         end,
     ok = beamtalk_actor_state:uninstall(Old),
-    _ = erase(?BT_CALL_STACK_KEY),
     Result.
 
 %% The send starts at the class that defines the method, so an override below it is

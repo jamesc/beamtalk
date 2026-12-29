@@ -178,3 +178,36 @@ TestCase subclass: ActorNamedTest
     self assert: (InheritingCounter named: name) isOk
     self assert: (Counter named: name) isOk
     actor stop
+
+  // === Ending an actor through its name (BT-7405) ===
+  testStopThroughANameIsIdempotent =>
+    named := self namedCounter: #bt7405_stop
+    self assert: named stop equals: #ok
+    self assert: named stop equals: #ok
+    self deny: named isAlive
+
+  testStopWithThroughANameIsIdempotent =>
+    named := self namedCounter: #bt7405_stop_with
+    self assert: (named stopWith: #shutdown) equals: #ok
+    self assert: (named stopWith: #shutdown) equals: #ok
+    self assert: (named stopWith: #shutdown timeout: 1000) equals: #ok
+
+  testKillThroughANameIsIdempotent =>
+    named := self namedCounter: #bt7405_kill
+    self assert: named kill equals: #ok
+    self assert: named kill equals: #ok
+
+  // Nothing to stop doesn't hide a mistake in the send.
+  testStopWithTimeoutThroughAFreeNameChecksTheTimeout =>
+    named := self namedCounter: #bt7405_stop_timeout
+    named stop
+    self should: [named stopWith: #normal timeout: -1] raise: #type_error
+
+  testOtherSendsThroughAFreeNameRaise =>
+    named := self namedCounter: #bt7405_other
+    named stop
+    self should: [named increment] raise: #no_such_process
+
+  namedCounter: name =>
+    (NamedCounter spawnAs: name) unwrap
+    (NamedCounter named: name) unwrap

@@ -138,11 +138,8 @@ Every delay, also that of `self after:`, is Integer milliseconds or a `Duration`
 ```beamtalk
 Actor subclass: Ticker
   state: count = 0
-  state: timer :: Timer | Nil = nil
 
-  initialize => self.timer := Timer every: 1000 do: [self tick!]
-
-  terminate: _reason => self.timer cancel
+  initialize => Timer every: 1000 do: [self tick!]
 
   tick => self.count := self.count + 1
   getValue => self.count
@@ -151,7 +148,8 @@ Actor subclass: Ticker
 The block runs in the timer's own process, not in the actor:
 
 - Send the actor a message, and with `!`: a synchronous `self tick` works, but holds up the next tick until the actor answers. A field that the block reads has the value from when the block was made, and a field write raises `actor_state_unreachable`.
-- The timer ends with the process that made it if that crashes, is killed or is shut down by its supervisor. After a normal end, such as `stop`, a repeating timer goes on: keep it in state and `cancel` it in `terminate:`.
+- **The timer ends with the actor that made it,** however that ends: `stop`, `kill`, a crash or its supervisor. An `after:do:` that hasn't fired by then never does; a block that is running at a `stop` finishes. A timer that the block makes ends with the actor too. For work that has to happen after the actor has ended, let another actor do it.
+- A script, a test and the REPL are no actors. Their timer goes on until `cancel`, or until the program or the workspace ends.
 - An error in the block doesn't end the timer. It is logged with its stack trace; for a block that fails every time, the 1st, 2nd, 4th, 8th time and so on, with the count.
 - `cancel` never waits for a block. It answers `true` if it stopped a firing that had not started, and `false` if nothing was left to stop. A repeating timer that is cancelled while its block runs answers `true` too; the block finishes, and doesn't run again.
 - **A block lives for one reload.** Only the last two versions of a class are kept. When its class has been loaded twice again, or removed, the block no longer runs, and the log says so. A block that is running at that moment is killed, with its timer and the process that set it; so is one that is inside a method of another class whose version is dropped. Set the timer again after a reload, or use `self after:`, which holds no block.
@@ -328,7 +326,7 @@ typed Server subclass: Asker
 | `(self after: ms) look` | `erlang:send_after/3`, and a table in the actor of what is to come |
 | `self watch: job then: #ended:reason:` | `erlang:monitor/3` with a tag, and the same table |
 | `(self ask: agent then: #answered:) run: x` | `gen_server:send_request/2`, `check_response/3`, and the same table |
-| `Timer every:do:`, `after:do:` | a process linked to the one that made it |
+| `Timer every:do:`, `after:do:` | a process linked to the one that made it, which also monitors it if that is an actor |
 | `Timer send:to:after:` | `erlang:send_after/3`; for a target on another node, a small process |
 | `Timer send:to:every:` | a small process, linked to nobody |
 | `handleInfo: msg` | `handle_info/2` |

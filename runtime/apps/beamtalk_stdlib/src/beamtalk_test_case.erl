@@ -15,6 +15,7 @@ All assertions create structured #beamtalk_error{} records with kind
 Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
 """.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk_max_timeout.hrl").
 -include_lib("kernel/include/logger.hrl").
 
 %% Per-test timeout, ms (BT-6080). Far above the slowest BUnit test; see
@@ -23,8 +24,6 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
 %% Property defaults (ADR 0163 decision 2): cases per property, and the
 %% per-case deadline in ms.
 -define(DEFAULT_PROPERTY_CASES, 100).
-%% `receive ... after` takes at most 16#FFFFFFFF ms; clamp rather than crash.
--define(MAX_RECEIVE_AFTER_MS, 16#FFFFFFFF).
 -define(DEFAULT_PROPERTY_CASE_LIMIT_MS, 1000).
 %% The process dictionary of a test process: the selector under test, and the
 %% number of `forAll:` calls the test has made (the `k` of a property's name).
@@ -1493,7 +1492,7 @@ class_setting(ClassName, Setting, MethodName, Default) ->
             Default;
         true ->
             try beamtalk_object_class:class_send(ClassName, Setting, []) of
-                Raised -> resolve_class_setting(Raised, MethodName, Default, ?MAX_RECEIVE_AFTER_MS)
+                Raised -> resolve_class_setting(Raised, MethodName, Default, ?MAX_TIMEOUT_MS)
             catch
                 Class:Reason ->
                     ?LOG_WARNING(
@@ -1525,7 +1524,7 @@ when it is a positive integer, the default for anything else.
 """.
 -spec resolve_timeout(term(), atom()) -> pos_integer().
 resolve_timeout(Raised, MethodName) ->
-    resolve_class_setting(Raised, MethodName, ?DEFAULT_TEST_TIMEOUT_MS, ?MAX_RECEIVE_AFTER_MS).
+    resolve_class_setting(Raised, MethodName, ?DEFAULT_TEST_TIMEOUT_MS, ?MAX_TIMEOUT_MS).
 
 -doc "The failure message for a test past its timeout: class, selector, limit.".
 -spec timeout_message(atom(), atom(), pos_integer()) -> binary().

@@ -176,7 +176,7 @@ Supervisor subclass: ExduraSupervisor
 | `T named:` — registered to an actor that is still starting (BT-7380) | `Result ok:`, a send waits until its `initialize` is done; the class comes from the module the process runs |
 | `T named:` — the process ended during the lookup (BT-7380) | `Result error: (beamtalk_error name_not_registered)` |
 | `T named:` — success | `Result ok: actor` |
-| Send to proxy whose name is not currently registered (e.g., target died after lookup) | Raises `beamtalk_error no_such_process` |
+| Send to proxy whose name is not currently registered (e.g., target died after lookup) | Raises `beamtalk_error no_such_process`; `stop`, `stopWith:`, `stopWith:timeout:` and `kill` answer `#ok` (BT-7405) |
 | `unregister` on unregistered actor | `#ok` (idempotent, raises only on type error) |
 
 Lookup returns `Result(Self, Error)` rather than raising — callers branch explicitly on presence and type compatibility (`Result ok:` / `Result error: (beamtalk_error name_not_registered)` / `Result error: (beamtalk_error wrong_class)`). Sending to a proxy whose name has since vanished (the process died between lookup and send) is distinct and *does* raise, because the caller has already committed to a send.

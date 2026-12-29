@@ -39,13 +39,14 @@ keep their module and name.
 ]).
 
 -include("beamtalk.hrl").
+-include("beamtalk_max_timeout.hrl").
 -include_lib("kernel/include/logger.hrl").
 
 %% BT-3965: largest Integer shutdown timeout. OTP's own child-spec check has
 %% no upper bound, but a static supervisor waits with `receive ... after`,
-%% whose timeout is limited to 16#FFFFFFFF ms; a larger value would crash the
+%% whose timeout is limited to `?MAX_TIMEOUT_MS`; a larger value would crash the
 %% supervisor mid-shutdown. `#infinity` covers anything longer.
--define(MAX_SHUTDOWN_MS, 16#FFFFFFFF).
+-define(MAX_SHUTDOWN_MS, ?MAX_TIMEOUT_MS).
 
 -doc "Build a single OTP child spec from a class object or SupervisionSpec map.".
 -spec build_child_spec(term(), static | dynamic) -> map().

@@ -82,6 +82,7 @@ slow stop         // stops the proxy, not the counter
 c getValue        // => 7
 ```
 
+- The limit is from 0 to 4294967295 ms (about 49 days), or `#infinity`. Anything else raises `type_error`.
 - It answers a `TimeoutProxy`, an actor that forwards your messages. Messages that every actor or object has, such as `stop` and `class`, are for the proxy itself, except `node`, `isRemote` and `then:`.
 - Keep the proxy in a variable and `stop` it when you are done. Otherwise its process is left behind.
 - **A cast through a proxy** doesn't hold you up, but the proxy waits for its end before it forwards the next message. If the method raises or takes too long, the proxy crashes, and the actor carries on.
@@ -105,7 +106,9 @@ bob friend: ann
 
 Avoid such cycles. Use `!` to tell another actor something without needing an answer.
 
-**A cycle through `initialize` isn't noticed.** The actor that spawns waits for `initialize`. If that sends to it, the send times out after 5 seconds and the spawn fails. Do it in a [`continueWith:` step](guide-servers-and-timers.md#a-step-before-the-next-message).
+**In `initialize`** it is the same: the actor that spawns waits for it. If `initialize` sends to that actor, or to one that waits for it, the send raises `deadlock_detected` and the spawn fails. Use `!`, or send in a [`continueWith:` step](guide-servers-and-timers.md#a-step-before-the-next-message).
+
+**Not noticed** is a cycle through a supervisor, such as a child whose `initialize` sends to its supervisor or to the actor that waits for `startChild`, and one in an `initialize` on another node (`spawnOn:`). Such a send times out.
 
 ## When the Other Actor Is Gone
 
@@ -215,7 +218,7 @@ Server subclass: Connection
 | `#normal`, `#shutdown`, `{#shutdown, why}` | a clean stop: no crash report, and a supervisor doesn't restart a `#transient` child |
 | anything else, such as `#boom` or an exception | a crash: it is logged, and a `#transient` child is restarted |
 
-- **From another process** the call returns when the actor has ended, and raises `timeout` after 5 seconds, or the time you give. Stopping an actor that has ended already is no error, but through a [name](#what-named-answers) it raises `no_such_process`.
+- **From another process** the call returns when the actor has ended, and raises `timeout` after 5 seconds, or the time you give. Stopping an actor that has ended already is no error, and neither is stopping one by a [name](#what-named-answers) that nobody has.
 - **From the actor itself** (`self stop`, `self stopWith:`) it takes effect after the current message, so the caller still gets its answer. If the method raises afterwards, the caller gets the error, and then the actor stops.
 - **In `initialize`** it makes the spawn fail.
 - **`kill`** ends the actor at once, without `terminate:`.
@@ -307,12 +310,12 @@ typed Supervisor subclass: CounterRoot
 
 ### What named: Answers
 
-`Counter named: #orders` answers a reference that holds the name and looks it up for every message. So it goes on working after a restart. If nobody has the name at that moment, a send raises `no_such_process`.
+`Counter named: #orders` answers a reference that holds the name and looks it up for every message. So it goes on working after a restart. If nobody has the name at that moment, a send raises `no_such_process`; only `stop`, `stopWith:` and `kill` answer `#ok`, since there is nothing to stop.
 
 - `named:` finds an actor or supervisor that is still starting, too. A send then waits until its `initialize` is done.
 - `watch:then:`, `monitor` and `onExit:` watch the process that has the name now. After a restart, watch the new one, or ask `isAlive`.
 - Two references with the same name are equal. A reference by name and one from `spawn` are never equal, even for the same actor.
-- After `unregister`, sends through the name raise `no_such_process`, though the actor still runs.
+- After `unregister`, sends through the name raise `no_such_process`, though the actor still runs. A `stop` through the name answers `#ok` and doesn't stop it: use a direct reference.
 
 ## Types of Actor Messages
 
