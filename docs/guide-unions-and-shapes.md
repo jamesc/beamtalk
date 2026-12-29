@@ -93,6 +93,17 @@ name size                                      // => 6
 
 `name` is a `String` in the last line. The same holds for `name ifNil: [name := "nobody"]`. If the test says nothing about the variable, its old type stays part of the new one. That is also so for a block that isn't an arm of a conditional, such as the one of `do:`.
 
+After a `match:` whose arms cover every value, the old type stays only through the arms that don't assign the variable:
+
+```beamtalk
+level := 2
+label := nil
+level match: [1 -> label := "low"; _ -> label := "high"]
+label size                                     // => 4
+```
+
+If no arm may match, because none is a `_` arm or its like, or only one with a `when:` guard, the old type stays.
+
 ### Tests with and: and or:
 
 - **`a and: [b]` is true:** both tests hold. `(a notNil and: [k isKindOf: Foo]) ifTrue: […]` narrows `a` and `k`.

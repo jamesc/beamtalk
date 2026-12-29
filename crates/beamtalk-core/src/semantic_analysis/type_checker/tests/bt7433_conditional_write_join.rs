@@ -27,10 +27,12 @@ typed Actor subclass: Repro
 }
 
 fn assert_clean(body: &str) {
+    assert_parses_cleanly(&class(body));
     assert_clean_diags(&type_dnu_diags(&class(body)), body);
 }
 
 fn assert_rejected(body: &str) {
+    assert_parses_cleanly(&class(body));
     assert_has_diags(&type_dnu_diags(&class(body)), body);
 }
 
@@ -102,7 +104,7 @@ fn a_path_that_may_leave_nil_keeps_it() {
         // Not a conditional: the block may not run at all.
         r#"items do: [:e | t := "a"]"#,
         r#"[t isNil and: [p]] whileTrue: [t := "a"]"#,
-        r#"p match: [true -> t := "a"; _ -> 1]"#,
+        r#"p match: [_ :: True -> t := "a"; _ -> 1]"#,
         // The condition writes `t` after it tested it.
         r#"(t notNil and: [t := self next. p]) ifFalse: [t := "a"]"#,
         r#"(t isNil or: [t := self next. p]) ifTrue: [t := "a"]"#,

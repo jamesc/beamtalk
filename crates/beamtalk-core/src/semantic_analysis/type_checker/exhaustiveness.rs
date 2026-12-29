@@ -506,13 +506,9 @@ impl TypeChecker {
     /// so `#()` plus `#(h | t)` is exhaustive. An arm seen after full coverage
     /// is flagged unreachable. The missing shapes are named in the error.
     fn check_list_asserted(&mut self, arms: &[MatchArm], match_span: Span) {
-        let mut exact: Vec<usize> = Vec::new();
-        let mut open: Option<usize> = None;
-        let is_full = |exact: &[usize], open: Option<usize>| {
-            open.is_some_and(|m| (0..m).all(|k| exact.contains(&k)))
-        };
+        let mut lengths = ListLengths::default();
         for arm in arms {
-            if is_full(&exact, open) {
+            if lengths.are_all() {
                 self.diagnostics.push(
                     Diagnostic::warning(
                         "unreachable arm: the arms above already cover every `List`",
@@ -522,18 +518,12 @@ impl TypeChecker {
                 );
                 continue;
             }
-            if arm.guard.is_some() {
-                continue;
-            }
-            match Self::list_arm_coverage(&arm.pattern) {
-                Some(ListCoverage::Exactly(n)) => exact.push(n),
-                Some(ListCoverage::AtLeast(n)) => open = Some(open.map_or(n, |m| m.min(n))),
-                None => {}
-            }
+            lengths.add(arm);
         }
-        if is_full(&exact, open) {
+        if lengths.are_all() {
             return;
         }
+        let ListLengths { exact, open } = lengths;
         let bound = open.unwrap_or_else(|| exact.iter().max().map_or(0, |m| m + 1));
         let mut missing: Vec<String> = (0..bound)
             .filter(|k| !exact.contains(k))
@@ -635,6 +625,61 @@ impl TypeChecker {
             }
         }
         self.check_result_type_pattern_coverage(scrutinee_ty, arms, match_span, hierarchy);
+    }
+
+    /// The sub-patterns of the unguarded arms for one `Result` variant
+    /// (`selector` is `ok:` or `error:`).
+    fn result_variant_arms<'a>(
+        arms: &'a [MatchArm],
+        selector: &str,
+    ) -> Vec<&'a [(crate::ast::Identifier, Pattern)]> {
+        arms.iter()
+            .filter(|a| a.guard.is_none())
+            .filter_map(|a| match &a.pattern {
+                Pattern::Constructor {
+                    class, keywords, ..
+                } if class.name.as_str() == WellKnownClass::Result.as_str()
+                    && keywords.len() == 1
+                    && keywords[0].0.name.as_str() == selector =>
+                {
+                    Some(keywords.as_slice())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// BT-7435: whether the unguarded `arms` match every value of the
+    /// scrutinee, given the type `unmatched` that is left of it after each
+    /// arm took off its own class or value ([`Self::left_by_pattern`]). A
+    /// `List` and a `Result` are matched by several arms together, which that
+    /// type can't show.
+    pub(super) fn arms_cover(unmatched: &InferredType, arms: &[MatchArm], cx: &TypeCx<'_>) -> bool {
+        match unmatched {
+            InferredType::Never => true,
+            InferredType::Union { members, .. } => members
+                .iter()
+                .all(|member| Self::arms_cover(member, arms, cx)),
+            InferredType::Known { class_name, .. } if WellKnownClass::List.is(class_name) => {
+                let mut lengths = ListLengths::default();
+                for arm in arms {
+                    lengths.add(arm);
+                }
+                lengths.are_all()
+            }
+            InferredType::Known { class_name, .. } if WellKnownClass::Result.is(class_name) => {
+                crate::semantic_analysis::validators::sealed_type_all_constructors(
+                    WellKnownClass::Result.as_str(),
+                )
+                .unwrap_or(&[])
+                .iter()
+                .all(|selector| {
+                    let variant_arms = Self::result_variant_arms(arms, selector);
+                    Self::result_variant_covered(unmatched, selector, &variant_arms, cx)
+                })
+            }
+            _ => false,
+        }
     }
 
     /// BT-5725: whether the unguarded arms for one `Result` variant
@@ -758,21 +803,7 @@ impl TypeChecker {
             .iter()
             .copied()
             .filter(|sel| {
-                let variant_arms: Vec<&[(crate::ast::Identifier, Pattern)]> = arms
-                    .iter()
-                    .filter(|a| a.guard.is_none())
-                    .filter_map(|a| match &a.pattern {
-                        Pattern::Constructor {
-                            class, keywords, ..
-                        } if class.name.as_str() == WellKnownClass::Result.as_str()
-                            && keywords.len() == 1
-                            && keywords[0].0.name.as_str() == *sel =>
-                        {
-                            Some(keywords.as_slice())
-                        }
-                        _ => None,
-                    })
-                    .collect();
+                let variant_arms = Self::result_variant_arms(arms, sel);
                 let has_type_arm = variant_arms.iter().any(|kws| {
                     matches!(
                         constructor_arm_coverage(kws),
@@ -1016,6 +1047,37 @@ enum ListCoverage {
     Exactly(usize),
     /// A list of at least this many elements (`#(h | t)`, `_`).
     AtLeast(usize),
+}
+
+/// The list lengths a run of `match:` arms covers together.
+#[derive(Debug, Default)]
+struct ListLengths {
+    /// The lengths an arm matches exactly.
+    exact: Vec<usize>,
+    /// The smallest length from which on an arm matches every list.
+    open: Option<usize>,
+}
+
+impl ListLengths {
+    /// Add what `arm` covers: nothing if it has a guard or tests an element.
+    fn add(&mut self, arm: &MatchArm) {
+        if arm.guard.is_some() {
+            return;
+        }
+        match TypeChecker::list_arm_coverage(&arm.pattern) {
+            Some(ListCoverage::Exactly(n)) => self.exact.push(n),
+            Some(ListCoverage::AtLeast(n)) => {
+                self.open = Some(self.open.map_or(n, |m| m.min(n)));
+            }
+            None => {}
+        }
+    }
+
+    /// Whether every list is covered.
+    fn are_all(&self) -> bool {
+        self.open
+            .is_some_and(|m| (0..m).all(|k| self.exact.contains(&k)))
+    }
 }
 
 impl ListCoverage {

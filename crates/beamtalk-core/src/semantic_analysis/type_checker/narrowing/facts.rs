@@ -35,6 +35,7 @@ use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::source_analysis::Span;
 
 use super::super::{EnvKey, InferredType, TypeChecker, TypeEnv};
+use super::info::NarrowingInfo;
 use super::refinement::RefinementLayer;
 use super::visitors::{Writes, expr_may_write_fields, expr_writes};
 
@@ -51,6 +52,14 @@ impl Facts {
     /// The narrowed type of `key`, if it has one.
     pub(crate) fn get(&self, key: &EnvKey) -> Option<&InferredType> {
         self.0.iter().find(|(k, _)| k == key).map(|(_, ty)| ty)
+    }
+
+    /// Whether a variable is narrowed to `Never`: no value of it reaches the
+    /// place these facts are about, so the place isn't reached at all.
+    pub(crate) fn are_impossible(&self) -> bool {
+        self.0
+            .iter()
+            .any(|(_, ty)| matches!(ty, InferredType::Never))
     }
 
     /// Whether no variable is narrowed.
@@ -225,6 +234,10 @@ pub(crate) struct FactsCtx {
     /// `and:` / `or:` send; a test inside a right-hand block is not reported
     /// at all (that shape was never narrowed before BT-4710).
     hint_span: Option<Span>,
+    /// Whether a nil test of a variable that is exactly `nil` proves `Never`
+    /// where it says "not nil" (BT-7435). Every other consumer keeps the
+    /// type, so that code after such a test is still checked.
+    exact_nil: bool,
 }
 
 impl FactsCtx {
@@ -233,6 +246,7 @@ impl FactsCtx {
         Self {
             post_guard: false,
             hint_span: Some(hint_span),
+            exact_nil: false,
         }
     }
 
@@ -241,6 +255,16 @@ impl FactsCtx {
         Self {
             post_guard: true,
             hint_span: None,
+            exact_nil: false,
+        }
+    }
+
+    /// Facts for each way through a conditional send: those after a guard, and
+    /// `Never` for a way that can't be taken ([`Facts::are_impossible`]).
+    pub(crate) fn path() -> Self {
+        Self {
+            exact_nil: true,
+            ..Self::post_guard()
         }
     }
 
@@ -250,6 +274,7 @@ impl FactsCtx {
         Self {
             post_guard: false,
             hint_span: None,
+            exact_nil: false,
         }
     }
 
@@ -307,6 +332,7 @@ impl TypeChecker {
         let no_span = FactsCtx {
             post_guard: false,
             hint_span: None,
+            exact_nil: false,
         };
         let mut facts = AliasFacts {
             arm: self.condition_facts(value, env, hierarchy, no_span),
@@ -314,6 +340,29 @@ impl TypeChecker {
         };
         facts.drop_fields();
         facts
+    }
+
+    /// A nil test of a variable that is exactly `nil` has one answer: the other
+    /// one proves `Never` ([`FactsCtx::path`]).
+    fn rule_out_exact_nil(
+        &self,
+        mut info: NarrowingInfo,
+        env: &TypeEnv,
+        hierarchy: &ClassHierarchy,
+    ) -> NarrowingInfo {
+        if info.is_nil_check
+            && Self::is_exactly_nil(
+                &self.narrowing_variable_type(&info.variable, env, hierarchy),
+                &self.cx(hierarchy),
+            )
+        {
+            if info.nil_test_negated {
+                info.true_type = InferredType::Never;
+            } else {
+                info.false_type = Some(InferredType::Never);
+            }
+        }
+        info
     }
 
     /// The facts `cond` proves when true and when false — see the module docs.
@@ -327,6 +376,11 @@ impl TypeChecker {
         // A send's receiver is already peeled by `ast::normalize`; a block's
         // statement (below) is not.
         if let Some(info) = self.detect_refined_narrowing(cond, env, hierarchy, ctx.hint_span) {
+            let info = if ctx.exact_nil {
+                self.rule_out_exact_nil(info, env, hierarchy)
+            } else {
+                info
+            };
             // Post-guard narrowing has always been limited to nil, class,
             // singleton and `respondsTo:` tests.
             if ctx.post_guard

@@ -193,6 +193,16 @@ pub(crate) enum Writes {
     Unknown,
 }
 
+impl Writes {
+    /// Whether `key` may be one of the written bindings.
+    pub(crate) fn may_write(&self, key: &EnvKey) -> bool {
+        match self {
+            Self::Keys(keys) => keys.contains(key),
+            Self::Unknown => true,
+        }
+    }
+}
+
 /// Could a value of static type `ty` (`None`: never inferred) be a block?
 /// Answers `false` only for a type provably disjoint from `Block`: a nominal
 /// class that is neither `Block` nor one of its ancestors (`Object`,
