@@ -159,16 +159,16 @@ pub fn start(
     state: State<'_, AppState>,
 ) -> Result<(), Failure> {
     list_window::working(&app, Some(&workspace_id), || {
-        ensure_running(&app, &state, &workspace_id)
+        ensure_running(&app, &state, &workspace_id).map(drop)
     })
 }
 
-/// Start the workspace of a project if it doesn't run.
-pub fn ensure_running(app: &AppHandle, state: &AppState, id: &str) -> Result<(), Failure> {
+/// Start the workspace of a project if it doesn't run, and say whether that was needed.
+pub fn ensure_running(app: &AppHandle, state: &AppState, id: &str) -> Result<bool, Failure> {
     let failed = |why: &str, helps: &[Help]| Failure::new(format!("Did not start: {why}"), helps);
     let workspace = find(state, id)?;
     if workspace.alive {
-        return Ok(());
+        return Ok(false);
     }
     let Some(folder) = workspace.project_path else {
         return Err(failed(
@@ -185,14 +185,16 @@ pub fn ensure_running(app: &AppHandle, state: &AppState, id: &str) -> Result<(),
     }
     emit_progress(app, id, "starting");
     tracing::info!(workspace_id = id, "starting the workspace");
-    with_cli(state, |cli| cli.start_workspace(id, &folder)).map_err(|e| {
-        tracing::error!(workspace_id = id, error = %e, "the workspace did not start");
-        let helps: &[Help] = match e {
-            BrokerError::CliFailed(..) => &[Help::Retry, Help::Log],
-            _ => &[Help::Retry],
-        };
-        failed(&reason(&e), helps)
-    })
+    with_cli(state, |cli| cli.start_workspace(id, &folder))
+        .map(|()| true)
+        .map_err(|e| {
+            tracing::error!(workspace_id = id, error = %e, "the workspace did not start");
+            let helps: &[Help] = match e {
+                BrokerError::CliFailed(..) => &[Help::Retry, Help::Log],
+                _ => &[Help::Retry],
+            };
+            failed(&reason(&e), helps)
+        })
 }
 
 fn find(state: &AppState, id: &str) -> Result<WorkspaceSummary, Failure> {

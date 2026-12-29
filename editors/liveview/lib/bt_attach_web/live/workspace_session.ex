@@ -42,7 +42,7 @@ defmodule BtAttachWeb.Live.WorkspaceSession do
              do: {:error, "session start failed: #{FacadeError.render(reason)}"}
 
       {:error, reason} ->
-        {:error, "attach failed: #{attach_error(reason)}"}
+        {:error, attach_error(reason)}
     end
   end
 

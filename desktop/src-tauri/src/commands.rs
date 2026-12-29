@@ -161,7 +161,7 @@ fn last_opened<'a>(
 
 /// Attach to `workspace_id`: focus the existing window if already attached
 /// (BT-2984 spike decision — attaching twice focuses, it does not spawn a
-/// second front), else spawn a front, wait for two-stage readiness, open a
+/// second front), after starting its workspace if that has stopped, else spawn a front, wait for two-stage readiness, open a
 /// window, and start post-attach monitoring.
 #[tauri::command(async)]
 pub fn attach(
@@ -190,7 +190,13 @@ pub fn open(
 
     let generation = match decision {
         AttachDecision::FocusExisting { window_id, .. } => {
+            // Its workspace may have stopped while the window was open, and the page
+            // there can't start it.
+            let started = projects::ensure_running(app, state, workspace_id)?;
             if let Some(window) = app.get_webview_window(&window_id) {
+                if started && let Err(err) = window.reload() {
+                    tracing::warn!(workspace_id, %err, "the window was not loaded again");
+                }
                 let _ = window.unminimize();
                 let _ = window.set_focus();
             }
@@ -206,7 +212,7 @@ pub fn open(
     // real attachment on success, so a future attach click is never stuck
     // behind a claim nothing will resolve.
     let opened = projects::ensure_running(app, state, workspace_id)
-        .and_then(|()| attach_and_open_window(app, state, workspace_id, generation));
+        .and_then(|_| attach_and_open_window(app, state, workspace_id, generation));
     match opened {
         Ok(outcome) => {
             projects::remember(state, |projects| projects.opened(workspace_id));

@@ -2962,7 +2962,9 @@ defmodule BtAttachWeb.NextLiveTest do
     end
 
     test "the page says whether an accepted edit is saved at once", %{observer: conn} do
-      assert conn |> open("/next/changes") |> has_element?("p", "Autoflush is off")
+      refute conn |> open("/next/changes") |> has_element?("p", "waits here")
+      Stub.seed_change_row(row([]))
+      assert conn |> open("/next/changes") |> has_element?("p", "waits here until you save it")
       Stub.set_autoflush(true)
       assert conn |> open("/next/changes") |> has_element?("p", "Autoflush is on: an accepted")
 
@@ -3838,6 +3840,7 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, ".list", "Nothing matches.")
       view |> form("#class-filter", q: "") |> render_change()
       view |> element("#find-open") |> render_click()
+      render_async(view)
       view |> form("#find-form", q: "restart") |> render_change()
       assert has_element?(view, "#find .trouble")
       refute has_element?(view, "#find", "Nothing matches.")
@@ -3869,6 +3872,7 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".list .item .note", "Alias")
 
       view |> element("#find-open") |> render_click()
+      render_async(view)
       view |> form("#find-form", q: "http_cl") |> render_change()
       view |> element(".hit", "Erlang") |> render_click()
       assert_patch(view, "/next/module/beamtalk_http_client")
@@ -4045,6 +4049,7 @@ defmodule BtAttachWeb.NextLiveTest do
     test "a name many classes have is one result", %{conn: conn} do
       view = open(conn, "/next")
       view |> element("#find-open") |> render_click()
+      render_async(view)
       view |> form("#find-form", q: "do") |> render_change()
       assert has_element?(view, ".hit", "In 2 classes")
 
@@ -4056,14 +4061,46 @@ defmodule BtAttachWeb.NextLiveTest do
     test "a name one class has opens that method; a class opens itself", %{conn: conn} do
       view = open(conn, "/next")
       view |> element("#find-open") |> render_click()
+      render_async(view)
       view |> form("#find-form", q: "incr") |> render_change()
       view |> element(".hit") |> render_click()
       assert_patch(view, @increment)
 
       view |> element("#find-open") |> render_click()
+      render_async(view)
       view |> form("#find-form", q: "nothing") |> render_submit()
       assert has_element?(view, "#find", "Nothing matches")
       view |> form("#find-form", q: "ledger") |> render_submit()
+      assert_patch(view, "/next/code/Ledger")
+    end
+
+    test "opens before the names are read, and goes on with what was typed", %{conn: conn} do
+      Stub.hold_symbols(self())
+      on_exit(fn -> Stub.hold_symbols(nil) end)
+      view = open(conn, "/next")
+
+      view |> element("#find-open") |> render_click()
+      assert_receive {:symbols_wait, names}
+      view |> form("#find-form", q: "led") |> render_change()
+      assert has_element?(view, "#find", "Reading the names")
+      send(names, :go_on)
+      render_async(view)
+      assert has_element?(view, ".hit", "Ledger")
+      view |> element("#find button", "Close") |> render_click()
+
+      # Enter waits for the names too, but not once the box is closed.
+      view |> element("#find-open") |> render_click()
+      assert_receive {:symbols_wait, names}
+      view |> form("#find-form", q: "ledger") |> render_submit()
+      view |> element("#find button", "Close") |> render_click()
+      send(names, :go_on)
+      render_async(view)
+      refute has_element?(view, "h1", "Ledger")
+
+      view |> element("#find-open") |> render_click()
+      assert_receive {:symbols_wait, names}
+      view |> form("#find-form", q: "ledger") |> render_submit()
+      send(names, :go_on)
       assert_patch(view, "/next/code/Ledger")
     end
   end

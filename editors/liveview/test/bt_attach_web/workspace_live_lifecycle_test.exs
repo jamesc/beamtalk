@@ -284,7 +284,7 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
       assert html =~ "Not attached."
       assert html =~ "attach failed:"
       # BT-5728: the rendered message, not an `inspect/1` dump of the reason.
-      assert html =~ "Could not connect to the workspace node beamtalk_workspace_gone@localhost"
+      assert html =~ "The running system beamtalk_workspace_gone@localhost does not answer"
       refute html =~ "connect_failed"
       # No session was ever requested — the failure is upstream of session start.
       assert sessions() == []

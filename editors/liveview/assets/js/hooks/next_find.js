@@ -5,6 +5,8 @@
 // results while the caret stays in the box, Enter opens the marked one. The
 // search itself is the server's; without this hook Enter opens the first result.
 
+import { focusPage } from "./next_page"
+
 export const NextFind = {
   mounted() {
     this.input = this.el.querySelector("input")
@@ -25,5 +27,9 @@ export const NextFind = {
       }
     }
     this.input.addEventListener("keydown", this.onKey)
+  },
+
+  destroyed() {
+    focusPage()
   },
 }

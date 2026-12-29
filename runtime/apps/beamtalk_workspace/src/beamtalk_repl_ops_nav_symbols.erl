@@ -104,8 +104,9 @@ handle_term(<<"nav-symbols">>, Params, _Msg, _SessionPid) ->
     case validate_scope(maps:get(<<"scope">>, Params, undefined)) of
         {ok, Scope} ->
             ClassNames = safe_all_class_names(),
+            Selectors = selectors_by_side(),
             ClassRows = lists:filtermap(
-                fun(Name) -> class_to_row(Name, Scope) end,
+                fun(Name) -> class_to_row(Name, Scope, Selectors) end,
                 ClassNames
             ),
             Sorted = lists:sort(
@@ -154,8 +155,20 @@ safe_all_class_names() ->
         _:_ -> []
     end.
 
--spec class_to_row(atom(), all | user) -> {true, map()} | false.
-class_to_row(Name, Scope) ->
+%% Every defined selector under its class and side, read in one pass:
+%% `beamtalk_xref:defined_selectors/2` goes through the whole table each time it is asked
+%% about a class, which takes seconds for a project with a thousand classes.
+-spec selectors_by_side() -> #{{atom(), boolean()} => [atom()]}.
+selectors_by_side() ->
+    maps:groups_from_list(
+        fun(#{owner := Class, class_side := ClassSide}) -> {Class, ClassSide} end,
+        fun(#{selector := Selector}) -> Selector end,
+        beamtalk_xref:definedSelectors()
+    ).
+
+-spec class_to_row(atom(), all | user, #{{atom(), boolean()} => [atom()]}) ->
+    {true, map()} | false.
+class_to_row(Name, Scope, Selectors) ->
     try
         ModName = beamtalk_runtime_api:module_name(Name),
         SourceFile =
@@ -167,7 +180,7 @@ class_to_row(Name, Scope) ->
             {user, null} ->
                 false;
             _ ->
-                Methods = methods_for_class(Name),
+                Methods = methods_for_class(Name, Selectors),
                 ClassLine = class_header_line(Methods),
                 {true, #{
                     <<"name">> => atom_to_binary(Name, utf8),
@@ -189,17 +202,13 @@ class_to_row(Name, Scope) ->
             false
     end.
 
--spec methods_for_class(atom()) -> [map()].
-methods_for_class(ClassName) ->
-    Instance = [
-        method_row(ClassName, false, Sel)
-     || Sel <- beamtalk_xref:defined_selectors(ClassName, false)
-    ],
-    ClassSide = [
-        method_row(ClassName, true, Sel)
-     || Sel <- beamtalk_xref:defined_selectors(ClassName, true)
-    ],
-    Instance ++ ClassSide.
+-spec methods_for_class(atom(), #{{atom(), boolean()} => [atom()]}) -> [map()].
+methods_for_class(ClassName, Selectors) ->
+    [
+        method_row(ClassName, ClassSide, Sel)
+     || ClassSide <- [false, true],
+        Sel <- lists:usort(maps:get({ClassName, ClassSide}, Selectors, []))
+    ].
 
 -spec method_row(atom(), boolean(), atom()) -> map().
 method_row(ClassName, ClassSide, Selector) ->
