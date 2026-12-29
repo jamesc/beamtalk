@@ -170,12 +170,14 @@ Decision 2) is no remote target: the test lists the calls of it by file.
 | `beamtalk_repl_ops:session_bindings` | operation layer | Read the session's live bindings as terms for the Inspector; a term-only API, not a wire op (BT-2369 removed `bindings`, so other surfaces use `eval`) (BT-5202). | itself: the shared session API | permanent |
 | `beamtalk_repl_ops:session_bind` | operation layer | Give a live term a name in the session (Inspector: keep an answer, name a running actor); a term-only API, not a wire op, since other surfaces assign with `eval` (BT-7090). | itself: the shared session API | permanent |
 | `beamtalk_repl_ops:lend` | operation layer | Lend live terms of the Inspector to the IDE's agent, by names that every session knows, for as long as a process of the front lives; a term-only API, not a wire op, since only a dist-attached client has the terms (BT-7371). | itself | permanent |
+| `beamtalk_repl_ops:crashes` | operation layer | Read the last actors that ended with an error, as text, for the Inspector; not a wire op, so that the agent and `beamtalk-mcp` are not offered it (BT-7386). | itself | permanent |
 | `beamtalk_repl_ops:session_alive` | operation layer | Probe whether a session pid is alive before a reconnecting tab re-binds to it: one supervisor-children check, independent of other sessions (BT-5202). | itself: the shared session API | permanent |
 | `beamtalk_repl_subscriptions:subscribe` | subscription | Subscribe the LiveView pid to the `transcript`, `bindings`, `actors`, `classes` or `reload_check` push stream. | the facade (not an op) | permanent |
 | `beamtalk_repl_subscriptions:unsubscribe` | subscription | Unsubscribe the LiveView pid from one of those streams. | the facade (not an op) | permanent |
 | `beamtalk_repl_subscriptions:unsubscribe_all` | subscription | Unsubscribe the LiveView pid from every stream on any exit path, so `terminate/2` need not name each one (BT-5206). | the facade (not an op) | permanent |
 | `beamtalk_repl_subscriptions:subscribe_object` | subscription | Track one object's changes for the live Inspector (ADR 0095). | the facade (not an op) | permanent |
 | `beamtalk_repl_subscriptions:unsubscribe_object` | subscription | Stop tracking that object. | the facade (not an op) | permanent |
+| `beamtalk_repl_subscriptions:subscribe_crashes` | subscription | Tell the LiveView pid when another actor has ended with an error (BT-7386). | the facade (not an op) | permanent |
 
 The encoding helpers LiveView used to call remotely to build a request and render
 a result (`beamtalk_repl_protocol:decode`, `get_params`,

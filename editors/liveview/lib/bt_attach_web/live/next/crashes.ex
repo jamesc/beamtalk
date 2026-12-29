@@ -1,0 +1,274 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttachWeb.Live.Next.Crashes do
+  @moduledoc """
+  The actors that ended with an error, for the Inspector of `/next` (BT-7386).
+
+  The workspace keeps the last of them (`beamtalk_workspace_crashes`) and says when there
+  is another. All that is shown is text that it made: what is declared secret is left out
+  there. The page of such an actor has the address that it had while it ran.
+  """
+
+  use BtAttachWeb, :html
+
+  import BtAttachWeb.Live.Next.Components, only: [clock: 1]
+
+  alias BtAttach.Facade
+  alias BtAttachWeb.Live.Next.About
+  alias BtAttachWeb.Live.Next.Objects
+  alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.Workspace, as: Work
+  alias BtAttachWeb.Live.RequestContext
+
+  # How long after a run a crash is still told below its result.
+  @just_after_ms 2_000
+
+  def init_assigns do
+    %{
+      crashes: [],
+      # The number of the newest one when the Inspector was last open in this tab.
+      crashes_seen: nil,
+      # What ran last, when it ended, and the newest one when it began.
+      crash_run: nil
+    }
+  end
+
+  @doc """
+  Read the list, and ask to hear of the next one. To ask again does no harm, and is needed
+  once the process of the workspace that has the list was started again. A workspace that
+  can't say has none.
+  """
+  def load(socket) do
+    ctx = RequestContext.build(socket)
+    Facade.dispatch(:subscribe_crashes, %{pid: self()}, ctx)
+
+    crashes =
+      case Facade.dispatch(:crashes, %{}, ctx) do
+        {:ok, crashes} -> crashes
+        _ -> []
+      end
+
+    # What was there before this tab is nothing new. The numbers of a new workspace start again.
+    newest = newest(crashes)
+    seen = min(socket.assigns.crashes_seen || newest, newest)
+    socket |> assign(crashes: crashes, crashes_seen: seen) |> look()
+  end
+
+  @doc "On a page of the Inspector its list is there to see."
+  def look(%{assigns: %{view: :objects, crashes: crashes}} = socket),
+    do: assign(socket, :crashes_seen, newest(crashes))
+
+  def look(socket), do: socket
+
+  @doc "Those that came since the Inspector was open."
+  def unseen(crashes, seen), do: Enum.filter(crashes, &(&1.id > (seen || 0)))
+
+  @doc "There is another one."
+  def changed(socket), do: socket |> load() |> tell()
+
+  defp newest([]), do: 0
+  defp newest([%{id: id} | _]), do: id
+
+  # ── Below what was run ──────────────────────────────────────────────────────
+
+  @doc """
+  Something runs now: `what` is `:print` in the panel, `:send` on an object's page, or `:load`
+  of the project, which is not listed.
+  """
+  def ran(socket, what) do
+    from = newest(socket.assigns.crashes)
+    assign(socket, :crash_run, %{what: what, from: from, ended: nil})
+  end
+
+  @doc "It has ended, and its result is listed."
+  def ended(%{assigns: %{crash_run: %{ended: nil} = run}} = socket),
+    do: socket |> assign(:crash_run, %{run | ended: now()}) |> tell()
+
+  def ended(socket), do: socket
+
+  # That it is because of the run is likely and not known, so the line says only when.
+  defp tell(%{assigns: %{crash_run: %{ended: ended, from: from, what: what}}} = socket)
+       when ended != nil do
+    with true <- now() - ended <= @just_after_ms,
+         [crash | more] <- unseen(socket.assigns.crashes, from) do
+      told = %{
+        class: crash.class,
+        reason: reason(crash),
+        to: path(crash),
+        more: length(more)
+      }
+
+      case what do
+        :print -> Work.crashed(socket, told)
+        :send -> Objects.crashed(socket, told)
+        :load -> socket
+      end
+    else
+      _ -> socket
+    end
+  end
+
+  defp tell(socket), do: socket
+
+  defp now, do: System.monotonic_time(:millisecond)
+
+  # ── One of them ─────────────────────────────────────────────────────────────
+
+  @doc "What the list has about the actor with this pid, as the workspace prints it."
+  def find(crashes, pid), do: Enum.find(crashes, &(pid in &1.pids))
+
+  @doc "The address of its page."
+  def path(%{pids: [pid | _]}),
+    do: Paths.object([pid |> String.trim_leading("<") |> String.trim_trailing(">")])
+
+  @doc "What it is called: its registered name, or its class."
+  def called(%{name: nil, class: class}), do: class
+  def called(%{name: name}), do: name
+
+  @doc "Why it ended, or nil if that is hidden."
+  def reason(%{reason: :hidden}), do: nil
+  def reason(%{reason: ""} = crash), do: crash.error
+  def reason(%{reason: reason}), do: reason
+
+  @doc "The method it happened in, or nil."
+  def method(%{place: nil}), do: nil
+
+  def method(%{place: place}) do
+    side = if place.class_side, do: "class", else: "instance"
+    %{class: place.class, side: side, selector: place.selector}
+  end
+
+  # The error comes first, and how often behind it: a long error is cut.
+  defp short(crash), do: reason(crash) || "an error"
+
+  defp times(1), do: nil
+  defp times(count), do: "#{count}×"
+
+  attr :crashes, :list, required: true
+  attr :seen, :integer, required: true
+
+  @doc "The mark at the Inspector in the bar."
+  def mark(assigns) do
+    assigns =
+      assign(assigns,
+        title:
+          case unseen(assigns.crashes, assigns.seen) do
+            [] -> nil
+            [%{class: class}] -> "#{class} has ended with an error"
+            unseen -> "#{length(unseen)} actors have ended with an error"
+          end
+      )
+
+    ~H"""
+    <span :if={@title} id="crashed" class="dot failed" title={@title}>
+      <span class="sr">{@title}</span>
+    </span>
+    """
+  end
+
+  attr :crashes, :list, required: true
+  attr :object, :any, required: true, doc: "what is on the page, nil if the page is closed"
+
+  @doc "The group in the list beside the page."
+  def group(assigns) do
+    ~H"""
+    <div :if={@crashes != []} class="group" id="ended-list">
+      <h2 class="head">Ended with an error</h2>
+      <.link
+        :for={crash <- @crashes}
+        patch={path(crash)}
+        class={["item", match?(%{ended: %{id: id}} when id == crash.id, @object) && "on"]}
+        title={short(crash)}
+      >
+        <span class={crash.name && "mono"}>{called(crash)}</span>
+        <span class="note why">{clock(div(crash.at, 1000))} {short(crash)}</span>
+      </.link>
+    </div>
+    """
+  end
+
+  attr :crashes, :list, required: true
+
+  @doc "The same on the first page of the Inspector."
+  def rows(assigns) do
+    ~H"""
+    <div :if={@crashes != []}>
+      <h2 class="part">Ended with an error</h2>
+      <div class="rows" id="ended">
+        <.link :for={crash <- @crashes} patch={path(crash)} class="slot three">
+          <span class={crash.name && "mono"}>{called(crash)}</span>
+          <span class="mute">{String.trim("#{clock(div(crash.at, 1000))} #{times(crash.count)}")}</span>
+          <span class="short">{short(crash)}</span>
+        </.link>
+      </div>
+    </div>
+    """
+  end
+
+  attr :object, :map, required: true
+  attr :agent, :any, required: true
+  attr :rows, :list, required: true, doc: "the classes that have a page"
+
+  @doc "The page of an actor that ended with an error."
+  def page(%{object: %{ended: crash}} = assigns) do
+    assigns =
+      assign(assigns,
+        crash: crash,
+        reason: reason(crash),
+        method: method(crash),
+        known: Enum.any?(assigns.rows, &(&1["name"] == crash.class))
+      )
+
+    ~H"""
+    <div class="title">
+      <h1 class="mono">{Enum.join(@object.path, " / ")}</h1>
+      <.link :if={@known} patch={Paths.class(@crash.class)} class="link">{@crash.class}</.link>
+      <span :if={!@known} class="mute">{@crash.class}</span>
+      <About.button :if={@agent} crash={@crash.class} />
+    </div>
+    <p id="ended-why">
+      This {@crash.class} has ended{if @reason, do: ":", else: " with an error."}
+      <span :if={@reason} class="bad">{@reason}</span>
+    </p>
+    <p :if={@reason == nil} class="mute">
+      Its text is hidden: it may quote something that a class declares secret, or is very long.
+      The log has it.
+    </p>
+    <p class="does mute">
+      <span>{clock(div(@crash.at, 1000))}</span>
+      <.link
+        :if={@method}
+        patch={Paths.method(@method.class, @method.side, @method.selector)}
+        class="link mono"
+      >{About.name(@method)}</.link>
+      <span :if={@method && @crash.place.line}>line {@crash.place.line}</span>
+      <span :if={@reason == nil and @crash.error != "Error"} class="mono">{@crash.error}</span>
+      <span :if={@crash.count > 1}>It ended like this {@crash.count} times.</span>
+    </p>
+    <div :if={@crash.held != []}>
+      <h2 class="part">What it held at the end</h2>
+      <div class="rows">
+        <div :for={{name, value} <- @crash.held} class="slot">
+          <span class="mono mute">{name}</span>
+          <span class="mono">{value}</span>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  attr :crashed, :map, required: true, doc: "what `tell/1` has noted"
+
+  @doc "The line below what was run."
+  def line(assigns) do
+    ~H"""
+    <p class="note small crashed">
+      Since this ran, <.link patch={@crashed.to} class="link">{@crashed.class}</.link>
+      has ended{if @crashed.reason, do: ":", else: " with an error."}
+      <span :if={@crashed.reason} class="bad">{@crashed.reason}</span>
+      <span :if={@crashed.more > 0} class="mute">and {@crashed.more} more</span>
+    </p>
+    """
+  end
+end

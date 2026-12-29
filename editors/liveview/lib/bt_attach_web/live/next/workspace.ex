@@ -19,6 +19,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   alias BtAttach.HelpText
   alias BtAttach.SessionRegistry
   alias BtAttachWeb.Live.Next.Commands
+  alias BtAttachWeb.Live.Next.Crashes
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
 
@@ -106,6 +107,18 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     add(socket, %{code: code, error: error}, rest)
   end
 
+  @doc "Tell below the latest result that an actor has ended with an error (`Crashes`)."
+  def crashed(%{assigns: %{entries: []}} = socket, _crashed), do: socket
+
+  def crashed(socket, crashed) do
+    socket
+    |> update(
+      :entries,
+      &List.update_at(&1, -1, fn entry -> Map.put(entry, :crashed, crashed) end)
+    )
+    |> keep()
+  end
+
   def clear(socket), do: socket |> assign(entries: [], entries_dropped: 0) |> keep()
 
   @doc "Show all of the entry `id`, or fold it again."
@@ -162,10 +175,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   `code` gave a name or read by its name. Another value has no address.
   """
   def object({:beamtalk_object, _class, _module, pid}, _code) when is_pid(pid) do
-    # As the workspace itself writes the pid: seen from here, its first number is
-    # the workspace's node.
-    [_node, id, serial] = pid |> :erlang.pid_to_list() |> to_string() |> String.split(".")
-    Paths.object(["0.#{id}.#{String.trim_trailing(serial, ">")}"])
+    Paths.object([pid |> pid_text() |> String.slice(1..-2//1)])
   end
 
   def object(_term, code) do
@@ -174,6 +184,15 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       [_, name] when name not in ~w(true false nil self super) -> Paths.object([name])
       _ -> nil
     end
+  end
+
+  @doc """
+  A pid as the workspace itself writes it: seen from here, its first number is the
+  workspace's node.
+  """
+  def pid_text(pid) do
+    [_node, id, serial] = pid |> :erlang.pid_to_list() |> to_string() |> String.split(".")
+    "<0.#{id}.#{serial}"
   end
 
   attr :entry, :map, required: true
@@ -213,6 +232,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       <.answer :if={@entry[:value]} entry={@entry} rows={@rows} />
       <.given :if={@entry[:error]} class="bad" text={@entry.error} />
       <.given :if={@entry[:warnings]} class="amber" text={@entry.warnings} />
+      <Crashes.line :if={@entry[:crashed]} crashed={@entry.crashed} />
       <p :if={@entry.rest != []} class="note mute small">
         {not_run(length(@entry.rest))}
       </p>

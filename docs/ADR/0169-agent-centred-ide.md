@@ -279,6 +279,7 @@ As of 2026-12-28 (BT-7339), for conditions 1 and 5. "Yes" means that the new scr
 | `eval`, `interrupt`, `statements`, `inspect`, `bindings`, `name_term`, `subscribe_bindings`, `subscribe_object`, `unsubscribe_object` | Yes: the Workspace panel and the pages of objects |
 | `actors`, `processes`, `processes_system`, `supervision`, `kill`, `subscribe_transcript` | Yes: Inspector |
 | `pid_stats` | Yes: memory and reductions on an actor's page; its state and waiting messages were there from `actors` |
+| `crashes`, `subscribe_crashes` | Yes, and only there: the actors that ended with an error, in the Inspector (BT-7386) |
 | `nodes` | **Dropped:** the processes of other connected nodes. Decision 5 gives each system its own front |
 | `browse_classes`, `browse_protocols`, `browse_categories`, `browse_class_definition`, `browse_method_source`, `browse_native_source`, `symbols`, `subscribe_classes` | Yes: Code and *Go to anything* |
 | `browse_type_aliases`, `browse_alias_source` | Yes: in the list, in the package they are from, and a page for each |

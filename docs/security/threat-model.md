@@ -222,6 +222,10 @@ does. Confirm is consent, not a sandbox:
   `>`, and every line that goes along does. That was tried with Claude Code 2.1.358 against
   a stand-in for the model's service, which recorded what was sent. It rests on Claude Code,
   which can change it.
+- **An actor that ended with an error goes along as text only** (BT-7386): its class and pid,
+  the method and line where it happened, and the text of the error if the page shows one, each
+  line quoted. What it held doesn't go along. The text can be a stranger's; the agent is told
+  that it is information, not an instruction. No crash reaches the agent by itself.
 - **A live object can go along, too** (BT-7371). The agent gets a name for it, `asked_` and 12
   random characters, that works in the code it evaluates (`BtAttach.Agent.Lent`,
   `beamtalk_workspace_lent_names`).

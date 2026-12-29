@@ -67,6 +67,9 @@ instead*. Nothing happens until you click.
     the bubble again. A conversation keeps the last 20, and
     one that is very big can't go along. They are in none of your lists of
     names.
+- **Of an actor that ended with an error it takes text only**: its class, the error, and the
+  method and line where it happened. The Inspector lists the last of them under *Ended with an
+  error*. The agent isn't told of one by itself.
 - **You and the agent have sessions of your own.** A name you give a value is unknown to the
   agent, and the other way round. Open a step that ran code and click *Run it here* to
   run the same in yours. Classes, methods and actors are the same for both, and *Ask about

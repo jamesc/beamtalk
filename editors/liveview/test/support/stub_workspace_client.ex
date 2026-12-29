@@ -227,6 +227,11 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     {:ok, get(:actors) || []}
   end
 
+  # BT-7386: the actors that ended with an error.
+  def crashes, do: {:ok, get(:crashes) || []}
+  def put_crashes(crashes), do: put(:crashes, crashes)
+  def subscribe_crashes(_pid), do: record({:subscribe_crashes}) && :ok
+
   # BT-5825: the Processes pane's supervision tree (per scope) and node list.
   def supervision_tree, do: tree("default")
   def system_supervision_tree, do: tree("system")

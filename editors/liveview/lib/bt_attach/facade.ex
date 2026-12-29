@@ -81,6 +81,10 @@ defmodule BtAttach.Facade do
     # Lends live terms to the agent, by a name that every session knows (BT-7371).
     lend: :change,
     actors: :read,
+    # BT-7386: the actors that ended with an error, as text the workspace made. What is
+    # declared secret is left out there, so it is an Observer read, like `actors`.
+    crashes: :read,
+    subscribe_crashes: :read,
     # BT-5825 (ADR 0092): the dock's Processes pane. `processes` is the
     # default-scope supervision-tree snapshot (runtime plumbing filtered), a
     # read of process structure that runs no user code, scoped like `actors`.
@@ -298,6 +302,7 @@ defmodule BtAttach.Facade do
     name_term: :local,
     lend: :local,
     actors: ["actors"],
+    crashes: :local,
     processes: ["process-tree"],
     processes_system: ["process-tree-system"],
     nodes: ["nodes"],
@@ -333,6 +338,7 @@ defmodule BtAttach.Facade do
     subscribe_bindings: :local,
     subscribe_classes: :local,
     subscribe_reload_check: :local,
+    subscribe_crashes: :local,
     subscribe_object: :local,
     unsubscribe_object: :local,
     reload_findings: ["reload-findings"],
@@ -434,6 +440,7 @@ defmodule BtAttach.Facade do
   # `:admin` (Owner-only); `actors` is an Observer read.
   defp invoke(:kill, %{term: term}, _ctx), do: client().kill_actor(term)
   defp invoke(:actors, _params, _ctx), do: client().actors()
+  defp invoke(:crashes, _params, _ctx), do: client().crashes()
 
   # BT-5825 (ADR 0092): the Processes pane's supervision tree, each scope its
   # own wire op (`process-tree`, `process-tree-system`), and the node list.
@@ -879,6 +886,8 @@ defmodule BtAttach.Facade do
   # `subscribe_classes` exactly.
   defp invoke(:subscribe_reload_check, %{pid: pid}, _ctx),
     do: client().subscribe_reload_check(pid)
+
+  defp invoke(:subscribe_crashes, %{pid: pid}, _ctx), do: client().subscribe_crashes(pid)
 
   # BT-2598: reload a `.bt` file from disk into the live image after a
   # content-mutating git op (revert), so image == disk (BT-2585). `path` is the

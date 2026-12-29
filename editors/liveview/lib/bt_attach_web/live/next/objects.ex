@@ -22,7 +22,9 @@ defmodule BtAttachWeb.Live.Next.Objects do
   alias BtAttachWeb.Live.Dock.Processes
   alias BtAttachWeb.Live.Inspector.View
   alias BtAttachWeb.Live.Next.Code
+  alias BtAttachWeb.Live.Next.Crashes
   alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.Workspace, as: Work
   alias BtAttachWeb.Live.RequestContext
 
   # The most rows one object, list or map shows, and the longest one value.
@@ -270,14 +272,44 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
     case reach(socket, path, 2) do
       {socket, {:ok, term, through}} ->
-        socket |> assign(:object, describe(socket, path, term, through)) |> watch(term)
+        if ended?(socket, term),
+          do: ended(socket, path, term),
+          else: socket |> assign(:object, describe(socket, path, term, through)) |> watch(term)
 
       {socket, :gone} ->
-        socket |> assign(:object, %{path: path, gone: true}) |> watch(nil)
+        ended(socket, path, nil)
 
       {socket, {:busy, actor, name, through}} ->
         show_busy(socket, path, actor, name, through)
     end
+  end
+
+  # A name, and what holds an actor, keep it when it has ended.
+  defp ended?(socket, {:beamtalk_object, _, _, pid} = term) when is_pid(pid) do
+    running(socket.assigns.actors, term) == nil and
+      match?(
+        {:ok, %{"alive" => false}},
+        Facade.dispatch(:pid_stats, %{term: term}, RequestContext.build(socket))
+      )
+  end
+
+  defp ended?(_socket, _term), do: false
+
+  # `ended` is what is known of a crash, and `what` its class: also of one that ended without
+  # an error, if it was on the page before.
+  defp ended(socket, [root | _] = path, term) do
+    pid = if term, do: term |> pid() |> Work.pid_text(), else: "<#{root}>"
+
+    was =
+      case socket.assigns.object do
+        %{path: ^path, actor: true, what: what} -> what
+        %{path: ^path, gone: true} = shown -> shown[:what]
+        _ -> nil
+      end
+
+    crash = Crashes.find(socket.assigns.crashes, pid)
+    object = %{path: path, gone: true, ended: crash, what: class(term) || was}
+    socket |> assign(:object, object) |> watch(nil)
   end
 
   # `name` is the step of `path` that leads to the busy actor. `busy` of the object is
@@ -469,6 +501,10 @@ defmodule BtAttachWeb.Live.Next.Objects do
     sent = %{code: message, answer: answer, to: socket.assigns.object[:term]}
     assign(socket, :sent, Map.merge(outcome, sent))
   end
+
+  @doc "Tell below that answer that an actor has ended with an error (`Crashes`)."
+  def crashed(%{assigns: %{sent: nil}} = socket, _crashed), do: socket
+  def crashed(socket, crashed), do: update(socket, :sent, &Map.put(&1, :crashed, crashed))
 
   @doc "Give the answer the name of the object it came from."
   def keep_answer(%{assigns: %{object: object, sent: sent}} = socket) do
@@ -673,14 +709,23 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
   @doc "Stop the actor that the question on the page is about."
   def stop(
-        %{assigns: %{stopping: asked, object: %{actor: true, path: path}, watched: term}} = socket
+        %{
+          assigns: %{
+            stopping: asked,
+            object: %{actor: true, path: path, what: what},
+            watched: term
+          }
+        } = socket
       )
       when asked != nil and term != nil do
     socket = assign(socket, :stopping, nil)
 
     case Facade.dispatch(:kill, %{term: term}, RequestContext.build(socket)) do
-      :ok -> socket |> watch(nil) |> load() |> assign(:object, %{path: path, gone: true})
-      other -> update(socket, :object, &%{&1 | note: "It still runs: " <> Code.error_text(other)})
+      :ok ->
+        socket |> watch(nil) |> load() |> assign(:object, %{path: path, gone: true, what: what})
+
+      other ->
+        update(socket, :object, &%{&1 | note: "It still runs: " <> Code.error_text(other)})
     end
   end
 

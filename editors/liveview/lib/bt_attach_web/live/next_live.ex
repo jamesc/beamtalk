@@ -35,6 +35,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.ClassList
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Commands
+  alias BtAttachWeb.Live.Next.Crashes
   alias BtAttachWeb.Live.Next.Files
   alias BtAttachWeb.Live.Next.Find
   alias BtAttachWeb.Live.Next.Native
@@ -109,6 +110,7 @@ defmodule BtAttachWeb.NextLive do
       |> assign(Work.init_assigns())
       |> assign(Code.init_assigns())
       |> assign(Objects.init_assigns())
+      |> assign(Crashes.init_assigns())
       |> assign(Changes.init_assigns())
       |> assign(Files.init_assigns())
       |> assign(Find.init_assigns())
@@ -145,6 +147,7 @@ defmodule BtAttachWeb.NextLive do
       |> Code.load_rows()
       |> Changes.load()
       |> Changes.load_findings()
+      |> Crashes.load()
     else
       failure -> socket |> assign(:attached, false) |> failed(failure) |> look_again(tries)
     end
@@ -228,6 +231,7 @@ defmodule BtAttachWeb.NextLive do
      socket
      |> Find.close()
      |> Structure.close()
+     |> Crashes.look()
      |> clear_unread()
      |> Code.forget_package()
      |> read()
@@ -261,7 +265,11 @@ defmodule BtAttachWeb.NextLive do
     socket = if place in [:erlang, :module], do: socket, else: assign(socket, :erlang, nil)
     socket = if place == :alias, do: socket, else: assign(socket, :alias, nil)
     socket = if place == :package, do: socket, else: assign(socket, :package, nil)
-    socket = if @view_of[place] == :objects, do: Objects.load(socket), else: socket
+
+    socket =
+      if @view_of[place] == :objects,
+        do: socket |> Objects.load() |> Crashes.load(),
+        else: socket
 
     socket |> read(place, params) |> Code.leave_editor() |> Structure.leave()
   end
@@ -693,7 +701,7 @@ defmodule BtAttachWeb.NextLive do
       socket
     else
       ctx = RequestContext.build(socket)
-      socket = assign(socket, :running, kind)
+      socket = socket |> assign(:running, kind) |> Crashes.ran(where(kind))
 
       if kind == :print,
         do:
@@ -706,6 +714,9 @@ defmodule BtAttachWeb.NextLive do
 
   defp run(socket, _kind, _code), do: socket
 
+  defp where({:send, _path, _message}), do: :send
+  defp where(kind), do: kind
+
   # The next of the statements that were typed together.
   defp run_next(%{assigns: %{session_pid: pid}} = socket, [code | rest]) do
     socket = Work.pending(socket, code, rest)
@@ -713,7 +724,10 @@ defmodule BtAttachWeb.NextLive do
 
     if Work.taken?(socket),
       do: not_run(socket, "Did not run: the session went on in another page."),
-      else: start_async(socket, :run, fn -> evaluate(pid, :print, code, ctx) end)
+      else:
+        socket
+        |> Crashes.ran(:print)
+        |> start_async(:run, fn -> evaluate(pid, :print, code, ctx) end)
   end
 
   # End the row of statements before the pending one.
@@ -873,6 +887,7 @@ defmodule BtAttachWeb.NextLive do
         _print ->
           Work.add(socket, outcome, if(goes_on?, do: [], else: rest))
       end
+      |> Crashes.ended()
 
     if goes_on?, do: {:noreply, run_next(socket, rest)}, else: {:noreply, ran(socket)}
   end
@@ -945,6 +960,12 @@ defmodule BtAttachWeb.NextLive do
       :changes -> {:noreply, Changes.load_git(socket)}
       :objects -> {:noreply, socket}
     end
+  end
+
+  # An actor has ended with an error, and may be on the page.
+  def handle_info(:beamtalk_crashes_changed, %{assigns: %{attached: true}} = socket) do
+    socket = Crashes.changed(socket)
+    {:noreply, if(socket.assigns.view == :objects, do: Objects.refresh(socket), else: socket)}
   end
 
   def handle_info({:object_changed, pid, _slots}, socket),

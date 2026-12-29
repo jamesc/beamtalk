@@ -5,7 +5,7 @@ defmodule BtAttachWeb.Live.Next.About do
   @moduledoc """
   *Ask about this* (BT-7359, BT-7346): what goes along with the next question to the agent,
   because the person said so. It is a run, a class, a method, an unsaved change, a live object
-  of the Inspector, or text that they selected.
+  of the Inspector, an actor that ended with an error, or text that they selected.
 
   Of a class, a method and a change only the name goes along, and the agent looks up the rest
   with its tools. An object gets a name for the agent (`BtAttach.Agent.Lent`). All of it
@@ -21,6 +21,7 @@ defmodule BtAttachWeb.Live.Next.About do
   alias BtAttach.Agent.Quoted
   alias BtAttachWeb.Live.Next.Agent
   alias BtAttachWeb.Live.Next.Code
+  alias BtAttachWeb.Live.Next.Crashes
   alias BtAttachWeb.Live.Next.Objects
   alias BtAttachWeb.Live.Next.Workspace
 
@@ -29,6 +30,10 @@ defmodule BtAttachWeb.Live.Next.About do
   @most 5
   @quoted 2_000
   @selected 4_000
+
+  # How the lines begin that have a text of others below them.
+  @ended "About the ended "
+  @from "Selected from "
 
   # The most characters of what the person calls an object.
   @called 200
@@ -65,6 +70,9 @@ defmodule BtAttachWeb.Live.Next.About do
       else: new(:class, %{name: page.name})
   end
 
+  defp item(%{"what" => "here"}, %{place: :object, object: %{ended: %{}}} = assigns),
+    do: item(%{"what" => "crash"}, assigns)
+
   defp item(%{"what" => "here"}, %{place: :object} = assigns),
     do: item(%{"what" => "object"}, assigns)
 
@@ -78,6 +86,17 @@ defmodule BtAttachWeb.Live.Next.About do
       })
     end
   end
+
+  # As it is on the page, also when the list has a newer one of the same actor by then.
+  defp item(%{"what" => "crash"}, %{object: %{ended: %{pids: [pid | _]} = crash}}),
+    do:
+      new(:crash, %{
+        name: crash.class,
+        pid: pid,
+        reason: Crashes.reason(crash),
+        method: name(Crashes.method(crash)),
+        line: crash.place[:line]
+      })
 
   defp item(%{"what" => "class", "class" => class}, %{rows: rows}),
     do: if(class?(rows, class), do: new(:class, %{name: class}))
@@ -161,10 +180,25 @@ defmodule BtAttachWeb.Live.Next.About do
     "About the object #{lent.name}, #{name}#{pid && ", the actor #{pid}"}#{called}"
   end
 
+  # The error is text that code made, so each line of it is marked, as of a selected text.
+  defp told(%{kind: :crash, pid: pid, method: method, line: line} = one) do
+    what = if Quoted.plain_name?(one.name), do: one.name, else: "actor"
+
+    place =
+      if method && Quoted.plain_name?(method), do: " in #{method}#{line && ", line #{line}"}"
+
+    error = if one.reason, do: Enum.map(Quoted.lines(one.reason), &"> #{&1}"), else: []
+
+    Enum.join(
+      ["#{@ended}#{what} #{pid}, which ended with an error#{place}" | error],
+      "\n"
+    )
+  end
+
   # Without a colon after the place, which would read as part of a selector.
   defp told(%{kind: :text} = one) do
     text = one.text <> if(one.cut?, do: " …", else: "")
-    Enum.join(["Selected from #{one.name}" | Enum.map(Quoted.lines(text), &"> #{&1}")], "\n")
+    Enum.join(["#{@from}#{one.name}" | Enum.map(Quoted.lines(text), &"> #{&1}")], "\n")
   end
 
   defp told(run) do
@@ -221,7 +255,7 @@ defmodule BtAttachWeb.Live.Next.About do
       |> String.split("\n")
       |> Enum.map_reduce(false, fn
         "> " <> text, true -> {{true, text}, true}
-        line, _in? -> {{false, line}, String.starts_with?(line, "Selected from ")}
+        line, _in? -> {{false, line}, String.starts_with?(line, [@from, @ended])}
       end)
 
     lines
@@ -262,6 +296,7 @@ defmodule BtAttachWeb.Live.Next.About do
   defp word(%{kind: :change}), do: "Change"
   defp word(%{kind: :text}), do: "Selected"
   defp word(%{kind: :object}), do: "Object"
+  defp word(%{kind: :crash}), do: "Ended"
   defp word(%{kind: _}), do: "About"
   defp word(_run), do: "With"
 
@@ -274,6 +309,10 @@ defmodule BtAttachWeb.Live.Next.About do
 
   defp hint(%{kind: :text, text: text}), do: Agent.visible(text)
   defp hint(%{kind: :object}), do: @all_of_it
+
+  defp hint(%{kind: :crash}),
+    do: "Its class, its error and where that happened are sent along, not what it held"
+
   defp hint(%{kind: _}), do: "Only its name is sent along. The agent looks up the rest"
   defp hint(_run), do: "Its code and its result are sent along"
 
@@ -284,6 +323,7 @@ defmodule BtAttachWeb.Live.Next.About do
   attr :change, :map, default: nil
   attr :object, :string, default: nil, doc: "what the page calls the object on it"
   attr :slot, :string, default: nil, doc: "what the object holds under this name instead"
+  attr :crash, :string, default: nil, doc: "the class of the ended actor on the page"
 
   @doc "The button at a class, a method, a change or a live object."
   def button(assigns) do
@@ -294,6 +334,9 @@ defmodule BtAttachWeb.Live.Next.About do
 
         %{object: object, slot: slot} when object != nil ->
           {slot || object, %{what: "object", slot: slot}}
+
+        %{crash: class} when class != nil ->
+          {"the #{class} that has ended", %{what: "crash"}}
 
         %{method: %{} = m} ->
           {name(m), %{what: "method", class: m.class, side: m.side, selector: m.selector}}
