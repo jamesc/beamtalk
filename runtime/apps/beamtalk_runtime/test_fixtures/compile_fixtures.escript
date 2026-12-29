@@ -161,6 +161,8 @@ main([]) ->
         %% secrets of its own that holds one.
         "secret_api_key",
         "secret_key_holder",
+        %% BT-7386 - an actor that ends with an error in several ways.
+        "fuse_actor",
         %% BT-6858 - actors with `class hibernateAfter`: a compiled one, and three
         %% `native:` ones: with and without a start_link/2 in the backing module, and
         %% one without that only inherits the option.
