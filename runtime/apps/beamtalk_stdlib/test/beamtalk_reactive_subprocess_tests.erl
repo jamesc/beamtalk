@@ -14,7 +14,7 @@ Tests cover:
 - exit notification is cast to notify actor after stdout/stderr are flushed
 - partial line (no trailing newline) is flushed and pushed on exit
 - writeLine: writes data to subprocess stdin and returns nil
-- close: terminates the subprocess and marks the port closed
+- close: ends the program and the server
 - exitCode: returns nil while running, integer after exit
 """.
 
@@ -282,8 +282,7 @@ writeLine_writes_and_returns_nil_test() ->
     %% cat echoes back; poll until the line arrives
     Events = wait_for_line(Collector, {beamtalk_string, <<"ping">>}),
     Collector ! stop,
-    gen_server:call(Pid, {close, []}),
-    gen_server:stop(Pid),
+    ok = beamtalk_subprocess_test_helpers:close(Pid),
     LineEvents = [E || {'subprocessLine:from:', _} = E <- Events],
     Lines = [hd(Args) || {'subprocessLine:from:', Args} <- LineEvents],
     ?assert(lists:member({beamtalk_string, <<"ping">>}, Lines)).
@@ -310,27 +309,7 @@ writeLine_to_dead_port_returns_error_and_keeps_server_up_test() ->
         gen_server:call(Pid, {'writeLine:', [<<"y">>]})
     ),
     Collector ! stop,
-    gen_server:call(Pid, {close, []}),
-    gen_server:stop(Pid).
-
-%%% ============================================================================
-%%% writeLine: after close returns port_closed error
-%%% ============================================================================
-
-writeLine_after_close_returns_error_test() ->
-    {Notify, Collector} = make_collector(),
-    {SleepExe, SleepArgs} = sleep_cmd(),
-    {ok, Pid} = beamtalk_reactive_subprocess:start(#{
-        executable => SleepExe,
-        args => SleepArgs,
-        notify => Notify
-    }),
-    ?assertEqual(nil, gen_server:call(Pid, {close, []})),
-    %% After close, writeLine: should return {error, #beamtalk_error{}} with kind port_closed
-    Reply = gen_server:call(Pid, {'writeLine:', [<<"hello">>]}),
-    ?assertMatch({error, #beamtalk_error{kind = port_closed}}, Reply),
-    Collector ! stop,
-    gen_server:stop(Pid).
+    ok = beamtalk_subprocess_test_helpers:close(Pid).
 
 %%% ============================================================================
 %%% writeLine: raises for the line the exec port drops (BT-5248)
@@ -375,14 +354,13 @@ writeLine_raises_for_the_line_the_port_drops_test_() ->
         ),
         %% Sticky: the next write raises too.
         ?assertMatch({error, #beamtalk_error{}}, gen_server:call(Pid, {'writeLine:', [<<"x">>]})),
-        ?assertEqual(nil, gen_server:call(Pid, {close, []})),
+        ok = beamtalk_subprocess_test_helpers:close(Pid),
         Queued = [beamtalk_subprocess_test_helpers:await_write_reply() || _ <- lists:seq(1, 8)],
         ?assertEqual(
             lists:duplicate(8, port_closed),
             [K || {error, #beamtalk_error{kind = K}} <- Queued]
         ),
-        Collector ! stop,
-        gen_server:stop(Pid)
+        Collector ! stop
     end}.
 
 %%% BT-5269: a writeLine: whose child closed its stdin before taking the line
@@ -414,9 +392,8 @@ writeLine_raises_when_the_child_closed_stdin() ->
         {error, #beamtalk_error{kind = runtime_error}},
         gen_server:call(Pid, {'writeLine:', [<<"later">>]})
     ),
-    ?assertEqual(nil, gen_server:call(Pid, {close, []})),
-    Collector ! stop,
-    gen_server:stop(Pid).
+    ok = beamtalk_subprocess_test_helpers:close(Pid),
+    Collector ! stop.
 
 %% A writeLine: whose write_stdin raises (the exec port is gone) marks the port
 %% closed; callers already parked for an answer must be failed then, or nothing
@@ -449,25 +426,6 @@ writeLine_failing_write_fails_parked_callers_test() ->
     Collector ! stop.
 
 %%% ============================================================================
-%%% close: terminates subprocess interaction
-%%% ============================================================================
-
-close_terminates_subprocess_test() ->
-    {Notify, Collector} = make_collector(),
-    {SleepExe, SleepArgs} = sleep_cmd(),
-    {ok, Pid} = beamtalk_reactive_subprocess:start(#{
-        executable => SleepExe,
-        args => SleepArgs,
-        notify => Notify
-    }),
-    ?assertEqual(nil, gen_server:call(Pid, {exitCode, []})),
-    ?assertEqual(nil, gen_server:call(Pid, {close, []})),
-    %% Second close is idempotent
-    ?assertEqual(nil, gen_server:call(Pid, {close, []})),
-    Collector ! stop,
-    gen_server:stop(Pid).
-
-%%% ============================================================================
 %%% exitCode: nil while running, integer after exit
 %%% ============================================================================
 
@@ -480,9 +438,8 @@ exitCode_nil_while_running_test() ->
         notify => Notify
     }),
     ?assertEqual(nil, gen_server:call(Pid, {exitCode, []})),
-    gen_server:call(Pid, {close, []}),
-    Collector ! stop,
-    gen_server:stop(Pid).
+    ok = beamtalk_subprocess_test_helpers:close(Pid),
+    Collector ! stop.
 
 exitCode_integer_after_exit_test() ->
     {Notify, Collector} = make_collector(),
@@ -660,9 +617,8 @@ unknown_tuple_call_returns_dnu_error_test() ->
     }),
     Reply = gen_server:call(Pid, {unknown_selector, []}),
     ?assertMatch({error, #beamtalk_error{kind = does_not_understand}}, Reply),
-    gen_server:call(Pid, {close, []}),
-    Collector ! stop,
-    gen_server:stop(Pid).
+    ok = beamtalk_subprocess_test_helpers:close(Pid),
+    Collector ! stop.
 
 unknown_plain_call_returns_dnu_error_test() ->
     %% Covers the _ branches of both case expressions in handle_call's DNU path
@@ -677,9 +633,8 @@ unknown_plain_call_returns_dnu_error_test() ->
     }),
     Reply = gen_server:call(Pid, plain_unknown_atom),
     ?assertMatch({error, #beamtalk_error{kind = does_not_understand}}, Reply),
-    gen_server:call(Pid, {close, []}),
-    Collector ! stop,
-    gen_server:stop(Pid).
+    ok = beamtalk_subprocess_test_helpers:close(Pid),
+    Collector ! stop.
 
 %%% ============================================================================
 %%% Additional coverage — handle_cast/2 and handle_info/2 catch-alls
@@ -699,9 +654,8 @@ handle_cast_ignored_test() ->
     %% Follow up with a synchronous call to ensure the cast was processed.
     ?assertEqual(nil, gen_server:call(Pid, {exitCode, []})),
     ?assert(is_process_alive(Pid)),
-    gen_server:call(Pid, {close, []}),
-    Collector ! stop,
-    gen_server:stop(Pid).
+    ok = beamtalk_subprocess_test_helpers:close(Pid),
+    Collector ! stop.
 
 unknown_info_message_ignored_test() ->
     %% Covers handle_info/2's catch-all clause (line 295): unexpected messages
@@ -717,9 +671,8 @@ unknown_info_message_ignored_test() ->
     %% A synchronous call ensures the info message has been processed first.
     ?assertEqual(nil, gen_server:call(Pid, {exitCode, []})),
     ?assert(is_process_alive(Pid)),
-    gen_server:call(Pid, {close, []}),
-    Collector ! stop,
-    gen_server:stop(Pid).
+    ok = beamtalk_subprocess_test_helpers:close(Pid),
+    Collector ! stop.
 
 %%% ============================================================================
 %%% Additional coverage — handle_writeLine/2 type-error path
@@ -738,9 +691,8 @@ writeLine_type_error_test() ->
     %% 42 is an integer — not valid as a top-level iodata argument.
     Reply = gen_server:call(Pid, {'writeLine:', [42]}),
     ?assertMatch({error, #beamtalk_error{kind = type_error}}, Reply),
-    gen_server:call(Pid, {close, []}),
-    Collector ! stop,
-    gen_server:stop(Pid).
+    ok = beamtalk_subprocess_test_helpers:close(Pid),
+    Collector ! stop.
 
 %% BT-5857: a bare 2-tuple call after an authored 3-tuple call runs with no
 %% author. Fails without the clear at the top of handle_call/3.
@@ -999,8 +951,7 @@ opener_death_after_the_answer_leaves_the_subprocess_running_test() ->
     ?awaitMessage({'DOWN', OpenerRef, process, Opener, _}),
     %% A call is answered after everything already in the server's mailbox.
     ?assertEqual(nil, gen_server:call(Server, {exitCode, []})),
-    ?assertEqual(nil, gen_server:call(Server, {close, []})),
-    ok = beamtalk_test_proc:stop(Server),
+    ok = beamtalk_subprocess_test_helpers:close(Server),
     Collector ! stop.
 
 open_clean(Notify) ->

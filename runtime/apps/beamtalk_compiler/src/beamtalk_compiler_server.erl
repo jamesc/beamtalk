@@ -85,6 +85,7 @@ to avoid temp files on disk.
     find_definition_selector_spans/5,
     build_class_module_index_in_source/3,
     module_name_for_path/3,
+    outline_source/1,
     scan_source_dependencies/1,
     project_alias_declarations/1,
     check_min_beamtalk/1,
@@ -137,6 +138,7 @@ to avoid temp files on disk.
     {replace_class_definition, 4},
     {build_class_module_index_in_source, 4},
     {module_name_for_path, 4},
+    {outline_source, 2},
     {scan_source_dependencies, 2},
     {project_alias_declarations, 2},
     {check_min_beamtalk, 2},
@@ -850,6 +852,12 @@ module_name_for_path(Path, PackageName, RootKind) ->
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT
     ).
+
+-doc "What a file has, without a compile (BT-7374): `beamtalk_compiler_port:outline_source/2`.".
+-spec outline_source(binary()) ->
+    {ok, beamtalk_compiler_port:source_outline()} | {error, atom(), binary()}.
+outline_source(Source) ->
+    safe_call({port_call, outline_source, [Source]}, ?CALL_TIMEOUT_MS, ?SPAN_DOWN, ?SPAN_TIMEOUT).
 
 -doc """
 Class and protocol declarations and native-module references in `Source', parsed with the

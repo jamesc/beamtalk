@@ -364,6 +364,7 @@ patterns = [
   "stdlib/test/system_test.bt",
   "stdlib/test/stream_test.bt",
   "stdlib/test/fixtures/file_*",
+  "stdlib/test/fixtures/pending_call_server.bt",
   "stdlib/test/fixtures/wait.bt",
   "stdlib/test/fixtures/stream_*",
   "stdlib/test/fixtures/stub_delegate.bt",

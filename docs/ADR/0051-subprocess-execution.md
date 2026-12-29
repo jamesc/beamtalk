@@ -398,10 +398,10 @@ ADR 0043 notes that `gen_server:call` defaults to a 5000ms timeout. For the bloc
 ```
 
 - **`stop.`** (inherited from Actor) — gracefully stops the gen_server, which triggers `terminate/2`. The `beamtalk_subprocess.erl` terminate callback (not inherited — Subprocess overrides it) closes the port (sends EOF to stdin), waits briefly for the subprocess to exit, then sends SIGTERM. If the subprocess still hasn't exited after a grace period, it sends SIGKILL.
-- **`close.`** — force-closes the port and sends SIGTERM followed by SIGKILL to the OS process. This is the explicit "shut down now" method for when `stop` is too gentle.
+- **`close.`** — force-closes the port and sends SIGTERM followed by SIGKILL to the OS process. This is the explicit "shut down now" method for when `stop` is too gentle. It ends the actor too (BT-7379): the sender then answers `nil` for `close` and the reads, `port_closed` for `writeLine:`, and `actor_dead` for `exitCode`.
 - **`kill.`** (inherited from Actor) — sends `exit(Pid, kill)` to the actor's gen_server process. **Warning:** SIGKILL to the BEAM process bypasses `terminate/2`, which means `cleanup_port/1` does not run. The OS subprocess may become a zombie. However, the port closes when the actor process dies, so port closure still sends EOF to the subprocess's stdin. Programs that monitor stdin for EOF will exit. Programs that don't will be orphaned. For this reason, prefer `close.` (which cleans up deterministically) over `kill.` for Subprocess actors. Document this prominently.
 - **BEAM process crash** — if the actor's gen_server crashes (not killed), `terminate/2` runs with `Reason =/= kill`, so cleanup runs normally. The port also closes when the owning process dies, providing a backup EOF signal.
-- **Deferred readLine callers** — if the actor stops while a caller is blocked on `readLine`, the caller receives an exit signal from the gen_server (standard OTP behavior for `gen_server:call` when the server dies).
+- **Deferred readLine callers** — if the actor stops cleanly while a caller is blocked on `readLine`, the send answers `nil` (BT-7379). If the actor crashes or is killed during the call, the send raises `actor_dead`.
 
 ### Shared Security Model
 

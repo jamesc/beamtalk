@@ -1,0 +1,13 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Goods held for a customer. The status is #open, #expired, #cancelled or #collected.
+typed Value subclass: Reservation
+  field: id :: Integer = 0
+  field: customer :: String = ""
+  field: item :: String = ""
+  field: amount :: Integer = 0
+  field: status :: Symbol = #open
+
+  line -> String =>
+    "{self.id} {self.customer} {self.item} {self.amount} {self.status}"

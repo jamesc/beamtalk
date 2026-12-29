@@ -1,0 +1,78 @@
+--- a/src/ops.bt
++++ b/src/ops.bt
+@@ -16,6 +16,11 @@
+   class answer: args :: List(String) -> String =>
+     args asArray match: [
+       #["receive", item, n] -> (self stock receive: item amount: n asInteger) printString;
++      #["receive", item, n, place] -> (self stock receive: item amount: n asInteger at: place) printString;
++      #["shelf", item, place] -> (self stock onShelf: item at: place) printString;
++      #["move", item, n, a, b] -> ((self stock move: item amount: n asInteger from: a to: b)
++        ifTrue: ["ok"]
++        ifFalse: ["not enough"]);
+       #["shelf", item] -> (self stock onShelf: item) printString;
+       #["available", item] -> (self stock available: item) printString;
+       #["items"] -> self stock items join: "\n";
+--- a/src/stock.bt
++++ b/src/stock.bt
+@@ -3,16 +3,43 @@
+ 
+ /// What lies on the shelves, and how much of it is held for customers.
+ typed Actor subclass: Stock
+-  state: shelf :: Dictionary(String, Integer) = #{}
++  shapeVersion: 2
++  state: shelf :: Dictionary(String, Dictionary(String, Integer)) = #{}
+   state: held :: Dictionary(String, Integer) = #{}
+ 
+   /// Goods arrive.
+-  receive: item :: String amount: n :: Integer -> Integer =>
+-    self.shelf := self.shelf at: item put: (self onShelf: item) + n
++  receive: item :: String amount: n :: Integer -> Integer => self receive: item amount: n at: "main"
++
++  receive: item :: String amount: n :: Integer at: place :: String -> Integer =>
++    self put: item at: place amount: (self onShelf: item at: place) + n
+     Logger info: "depot: received {item} {n}"
+     self onShelf: item
+ 
+-  onShelf: item :: String -> Integer => self.shelf at: item ifAbsent: [0]
++  /// Before version 2 there was one number for each item. Those goods are in "main".
++  class migrateFromV1: old :: Dictionary -> Dictionary =>
++    old at: #shelf put: ((old at: #shelf) collect: [:n | #{"main" => n}])
++
++  places: item :: String -> Dictionary(String, Integer) => self.shelf at: item ifAbsent: [#{}]
++
++  put: item :: String at: place :: String amount: n :: Integer -> Nil =>
++    self.shelf := self.shelf at: item put: ((self places: item) at: place put: n)
++    nil
++
++  onShelf: item :: String at: place :: String -> Integer =>
++    (self places: item) at: place ifAbsent: [0]
++
++  onShelf: item :: String -> Integer =>
++    (self places: item) values inject: 0 into: [:sum :n | sum + n]
++
++  /// Answers false when there is not enough at the first place.
++  move: item :: String amount: n :: Integer from: a :: String to: b :: String -> Boolean =>
++    (self onShelf: item at: a) >= n
++      ifTrue: [
++        self put: item at: a amount: (self onShelf: item at: a) - n
++        self put: item at: b amount: (self onShelf: item at: b) + n
++        true
++      ]
++      ifFalse: [false]
+ 
+   held: item :: String -> Integer => self.held at: item ifAbsent: [0]
+ 
+@@ -39,5 +66,12 @@
+   /// Held goods leave the house.
+   take: item :: String amount: n :: Integer -> Integer =>
+     self.held := self.held at: item put: (self held: item) - n
+-    self.shelf := self.shelf at: item put: (self onShelf: item) - n
++    others := (self places: item) keys reject: [:p | p =:= "main"]
++    left := n
++    (#("main") ++ (others sort: [:a :b | a < b])) do: [:place |
++      there := self onShelf: item at: place
++      out := left min: there
++      self put: item at: place amount: there - out
++      left := left - out
++    ]
+     self onShelf: item

@@ -194,3 +194,28 @@ fn after_a_package_only_its_names_are_completed() {
         .collect();
     assert_eq!(labels, ["Ctr"]);
 }
+
+/// BT-7390: a test file may name an internal class of its package in a signature,
+/// or in a public alias; a file in `src/` may not. As in `beamtalk lint`.
+#[test]
+fn only_a_test_file_may_leak_an_internal_class() {
+    let mut service = SimpleLanguageService::new();
+    roots(&mut service);
+    update(
+        &mut service,
+        CTR,
+        "internal Object subclass: Ctr\n  one => 1\n".into(),
+    );
+    let mut leaks = |file: &str| {
+        let text =
+            "type MaybeCtr = Ctr | Nil\n\nObject subclass: Helper\n  ctr -> Ctr => Ctr new\n";
+        update(&mut service, file, text.into());
+        service
+            .diagnostics(&Utf8PathBuf::from(file))
+            .iter()
+            .filter(|d| d.message.contains("Internal class 'Ctr' appears"))
+            .count()
+    };
+    assert_eq!(leaks("app/test/helper.bt"), 0);
+    assert_eq!(leaks("app/src/helper.bt"), 2);
+}

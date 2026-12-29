@@ -66,6 +66,7 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     find_definition_selector_spans/5,
     build_class_module_index_in_source/3,
     module_name_for_path/3,
+    outline_source/1,
     scan_source_dependencies/1,
     project_alias_declarations/1,
     check_min_beamtalk/1,
@@ -707,6 +708,15 @@ Returns `{ok, ModuleName}`; a segment outside `[A-Za-z0-9_]` returns
     {ok, binary()} | {error, atom(), binary()}.
 module_name_for_path(Path, PackageName, RootKind) ->
     beamtalk_compiler_server:module_name_for_path(Path, PackageName, RootKind).
+
+-doc """
+The classes and methods in `Source`, and what they send and refer to, without a compile (BT-7374):
+see `beamtalk_compiler_port:outline_source/2`.
+""".
+-spec outline_source(binary()) ->
+    {ok, beamtalk_compiler_port:source_outline()} | {error, atom(), binary()}.
+outline_source(Source) ->
+    beamtalk_compiler_server:outline_source(Source).
 
 -doc """
 Class declarations (with superclass), protocol names and native-module references in `Source',

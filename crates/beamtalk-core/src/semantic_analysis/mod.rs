@@ -376,6 +376,8 @@ pub struct AnalysisContext<'a> {
     pub known_packages: Option<std::collections::HashSet<String>>,
     /// The package the module being analysed belongs to (ADR 0071).
     pub current_package: Option<&'a str>,
+    /// See [`crate::CompilerOptions::is_test_source`].
+    pub is_test_source: bool,
     /// Native type registry for FFI call inference (ADR 0075).
     pub native_type_registry: Option<std::sync::Arc<type_checker::NativeTypeRegistry>>,
     /// How complete the injected cross-file class knowledge is (ADR 0100
@@ -410,13 +412,14 @@ impl<'a> AnalysisContext<'a> {
 
     /// Applies the subset of [`crate::CompilerOptions`] that semantic
     /// analysis cares about: `stdlib_mode`, `skip_module_expression_lint`,
-    /// `current_package`, `knowledge_scope`,
+    /// `current_package`, `is_test_source`, `knowledge_scope`,
     /// `known_erlang_modules`, `known_packages`, `loaded_superclasses`.
     #[must_use]
     pub fn with_options(mut self, options: &'a crate::CompilerOptions) -> Self {
         self.stdlib_mode = options.stdlib_mode;
         self.skip_module_expression_lint = options.skip_module_expression_lint;
         self.current_package = options.current_package.as_deref();
+        self.is_test_source = options.is_test_source;
         self.knowledge_scope = options.knowledge_scope;
         self.known_erlang_modules
             .clone_from(&options.known_erlang_modules);
@@ -652,6 +655,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
         exclude_own_classes,
         known_packages,
         current_package,
+        is_test_source,
         native_type_registry,
         knowledge_scope,
         is_stub_file,
@@ -769,6 +773,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
                 is_stub_file,
                 known_packages: known_packages.as_ref(),
                 current_package,
+                is_test_source,
                 provision_packages: &provision_packages,
                 loaded_superclasses,
             },
@@ -1728,6 +1733,7 @@ fn analyse_block_contexts(
 /// Gathers what `analyse_full` previously kept as locals, so the validator
 /// phases can live in their own functions (BT-5042) without a long
 /// parameter list.
+#[allow(clippy::struct_excessive_bools)] // Independent orthogonal flags, not a state machine.
 struct ValidatorContext<'a> {
     /// The module as the user wrote it, before trait flattening.
     written_module: &'a Module,
@@ -1740,6 +1746,8 @@ struct ValidatorContext<'a> {
     is_stub_file: bool,
     known_packages: Option<&'a std::collections::HashSet<String>>,
     current_package: Option<&'a str>,
+    /// See [`crate::CompilerOptions::is_test_source`].
+    is_test_source: bool,
     provision_packages: &'a HashMap<EcoString, EcoString>,
     /// See [`crate::CompilerOptions::loaded_superclasses`].
     loaded_superclasses: Option<&'a HashMap<String, String>>,
@@ -2252,18 +2260,22 @@ fn run_visibility_validators(
         &result.class_hierarchy,
         &result.alias_registry,
         cx.current_package,
+        cx.is_test_source,
         cx.provision_packages,
         &mut result.diagnostics,
     );
     // E0402 (ADR 0164 §4): an internal recursive alias in any exported
-    // signature, which cannot be inlined there.
-    validators::check_internal_recursive_alias_exports(
-        module,
-        &result.class_hierarchy,
-        &result.alias_registry,
-        cx.current_package,
-        &mut result.diagnostics,
-    );
+    // signature, which cannot be inlined there. No other package reads the
+    // signatures of a test source.
+    if !cx.is_test_source {
+        validators::check_internal_recursive_alias_exports(
+            module,
+            &result.class_hierarchy,
+            &result.alias_registry,
+            cx.current_package,
+            &mut result.diagnostics,
+        );
+    }
     // ADR 0127 §3 "Name resolution": flattened provisions are checked
     // against their protocol's package instead.
     validators::check_provision_visibility(
@@ -2283,14 +2295,17 @@ fn run_visibility_validators(
     );
     // E0402 (ADR 0108 Semantics): a public alias whose expansion
     // transitively reaches an internal class/alias leaks it, even when the
-    // internal name never appears directly in any signature.
-    validators::check_alias_leaked_visibility(
-        module,
-        &result.class_hierarchy,
-        &result.alias_registry,
-        cx.current_package,
-        &mut result.diagnostics,
-    );
+    // internal name never appears directly in any signature. Nobody outside
+    // the package can use an alias of a test source.
+    if !cx.is_test_source {
+        validators::check_alias_leaked_visibility(
+            module,
+            &result.class_hierarchy,
+            &result.alias_registry,
+            cx.current_package,
+            &mut result.diagnostics,
+        );
+    }
     // W0401: subclass method shadowing an internal superclass method
     // Only meaningful in a package context — skip for REPL/scripts
     if cx.current_package.is_some() {
