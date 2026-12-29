@@ -169,7 +169,9 @@ pub fn attach(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<AttachOutcome, Failure> {
-    list_window::working(&app, &workspace_id, || open(&workspace_id, &app, &state))
+    list_window::working(&app, Some(&workspace_id), || {
+        open(&workspace_id, &app, &state)
+    })
 }
 
 /// The body of [`attach`] and of the second half of a restart.

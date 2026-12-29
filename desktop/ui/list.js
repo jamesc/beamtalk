@@ -111,6 +111,20 @@ export function helpButtons(project, looks) {
   return helps(project).map((help, i) => button(looks[i] ?? "link", LABELS[help], help));
 }
 
+// The ways to a first project, for a page without one. What a button `does` is
+// named as in `index.html`.
+export function firstButtons() {
+  return [
+    ["btn go", "folder", "Open a folder…"],
+    ["btn", "new", "New project…"],
+  ].map(([look, does, text]) => {
+    const element = el("button", look, text);
+    element.type = "button";
+    element.dataset.does = does;
+    return element;
+  });
+}
+
 // Whether a failure still says something about its project: not once that has
 // started, stopped, opened or closed since. The first look notes how it is.
 export function stillHolds(failed, { running, open }) {

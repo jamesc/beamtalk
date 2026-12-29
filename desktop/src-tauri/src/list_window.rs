@@ -330,6 +330,10 @@ pub fn put_away(app: AppHandle) {
 /// The person closes the list.
 pub fn close_asked(app: &AppHandle) {
     let app_state = app.state::<AppState>();
+    // The question may belong to this very window, and is to be answered first.
+    if !app_state.asking.is_idle() {
+        return;
+    }
     let alone = locked(&state(app)).place == Place::Alone;
     if alone && ends_without_windows() && !goes_on(&app_state) {
         commands::ask_and_quit(app);
@@ -344,9 +348,11 @@ fn ends_without_windows() -> bool {
     !cfg!(target_os = "macos")
 }
 
-/// Whether a project's window is open or the app is doing something.
+/// Whether a project's window is open or the app is doing or asking something.
 fn goes_on(app_state: &AppState) -> bool {
-    !locked(&app_state.attach).attached_ids().is_empty() || !app_state.work.is_idle()
+    !locked(&app_state.attach).attached_ids().is_empty()
+        || !app_state.work.is_idle()
+        || !app_state.asking.is_idle()
 }
 
 /// What becomes of the app after a project's window went.
@@ -402,11 +408,11 @@ fn is_open(app_state: &AppState, label: &str) -> bool {
         .any(|id| window_label(id) == label)
 }
 
-/// Do something with the project `id` that a person asked for. The app doesn't
-/// end meanwhile, and a list that was put away comes back if it fails.
+/// Do something that a person asked for, with the project `id` if there is one yet.
+/// The app doesn't end meanwhile, and a list that was put away comes back if it fails.
 pub fn working<T, E>(
     app: &AppHandle,
-    id: &str,
+    id: Option<&str>,
     work: impl FnOnce() -> Result<T, E>,
 ) -> Result<T, E> {
     let app_state = app.state::<AppState>();
@@ -415,7 +421,7 @@ pub fn working<T, E>(
     drop(underway);
     let hidden = !locked(&state(app)).is_shown();
     if done.is_err() && hidden && !app_state.quitting.is_cancelled() {
-        show_alone(app, Some(id));
+        show_alone(app, id);
     } else {
         settle(app, false);
     }

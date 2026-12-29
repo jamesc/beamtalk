@@ -5,7 +5,7 @@
 // over the app's commands, and what is being opened or failed. It talks to the
 // Rust side only through `pickerIpc` (`tauri-bridge.js`, loaded first).
 
-import { helpButtons, oneByOne, projectList, stillHolds, told } from "./list.js";
+import { firstButtons, helpButtons, oneByOne, projectList, stillHolds, told } from "./list.js";
 
 const { invoke, listen } = window.pickerIpc;
 
@@ -48,6 +48,8 @@ let drawn = null;
 let telling = false;
 
 let workspaces = null;
+// Whether they could be read at all.
+let known = false;
 const list = projectList({ field, box, act, away, off: () => telling && !panel });
 
 const withState = (one) => ({
@@ -65,21 +67,16 @@ function draw() {
 
 const another = `Another project: click the name at the top left, or press ${key("P")}.`;
 
-const doing = (name, what) =>
-  Object.assign(document.createElement("button"), {
-    type: "button",
-    className: name === "folder" ? "btn go" : "btn",
-    textContent: what,
-  });
-
 // What the window alone says instead of the list, or null.
 function message() {
-  if (workspaces.length === 0 && !about) {
+  if (!known) return null;
+  // One that failed and was then taken off the list is nothing to tell about.
+  if (workspaces.length === 0 && !busy.has(about) && !failures.has(about)) {
     return {
       now: "No project",
       title: "No projects yet",
       text: "Open the folder of a Beamtalk project. The app starts it and shows its code and its live objects.",
-      acts: () => [doing("folder", "Open a folder…"), doing("new", "New project…")],
+      acts: firstButtons,
       hint: "A program that you start with `beamtalk run .` appears by itself.",
     };
   }
@@ -209,6 +206,7 @@ async function refresh() {
 // `before` are the failures from before the list was asked for.
 function show(view, before) {
   workspaces = view.workspaces;
+  known = true;
   for (const one of workspaces) {
     if (!one.open) lost.delete(one.id);
     const failed = failures.get(one.id);
@@ -264,8 +262,10 @@ async function open(workspaceId, again = false) {
 }
 
 // Ask in this window. What has the focus, and Escape, is *Cancel*. Two projects
-// may have a question at once, and an answer is for the one that it names.
+// may have a question at once, and an answer is for the one that it names. Nobody
+// can answer in a window that is put away: that is *Cancel* too.
 const ask = oneByOne(({ title, message }) => {
+  if (!shown) return false;
   byId("ask-title").textContent = title;
   byId("ask-text").textContent = message;
   asks.returnValue = "";
@@ -397,7 +397,7 @@ listen("projects-key", projectsKey);
 // says (`wanted`), or one that did not open while it was hidden.
 listen("list-shown", ({ payload }) => {
   ({ visible: shown, over } = payload);
-  if (!shown) return;
+  if (!shown) return asks.open && asks.close("");
   shownAt = performance.now();
   height = 0;
   if (payload.failed) about = payload.failed;

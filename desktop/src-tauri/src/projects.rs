@@ -55,7 +55,11 @@ pub fn all(state: &AppState) -> Result<Vec<WorkspaceSummary>, BrokerError> {
 /// not exist yet; `None` if the person chose nothing.
 #[tauri::command(async)]
 pub fn choose_folder(app: AppHandle, state: State<'_, AppState>) -> Result<Option<String>, String> {
-    let Some(folder) = choose(&app, &state, |dialog| {
+    list_window::working(&app, None, || choose_known(&app, &state))
+}
+
+fn choose_known(app: &AppHandle, state: &AppState) -> Result<Option<String>, String> {
+    let Some(folder) = choose(app, state, |dialog| {
         dialog.set_title("Open a folder").blocking_pick_folder()
     }) else {
         return Ok(None);
@@ -66,7 +70,7 @@ pub fn choose_folder(app: AppHandle, state: State<'_, AppState>) -> Result<Optio
         locked(&state.chosen).insert(id.clone(), folder);
     }
     // The person wants it: it is on the list again, whatever comes of it.
-    remember(&state, |projects| projects.opened(&id));
+    remember(state, |projects| projects.opened(&id));
     Ok(Some(id))
 }
 
@@ -74,7 +78,11 @@ pub fn choose_folder(app: AppHandle, state: State<'_, AppState>) -> Result<Optio
 /// [`choose_folder`].
 #[tauri::command(async)]
 pub fn new_project(app: AppHandle, state: State<'_, AppState>) -> Result<Option<String>, String> {
-    let Some(folder) = choose(&app, &state, |dialog| {
+    list_window::working(&app, None, || create(&app, &state))
+}
+
+fn create(app: &AppHandle, state: &AppState) -> Result<Option<String>, String> {
+    let Some(folder) = choose(app, state, |dialog| {
         dialog
             .set_title("New project")
             .set_file_name("my_project")
@@ -85,14 +93,14 @@ pub fn new_project(app: AppHandle, state: State<'_, AppState>) -> Result<Option<
     let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) else {
         return Err(format!("{} can't be a project.", folder.display()));
     };
-    with_cli(&state, |cli| {
+    with_cli(state, |cli| {
         cli.new_project(&name.to_string_lossy(), parent)
     })
     .map_err(|e| format!("No project was made: {}", reason(&e)))?;
     let id = workspace_of(&folder, &[])?;
     locked(&state.chosen).insert(id.clone(), folder);
     // One that was here before may have been taken off the list.
-    remember(&state, |projects| projects.opened(&id));
+    remember(state, |projects| projects.opened(&id));
     Ok(Some(id))
 }
 
@@ -149,7 +157,7 @@ pub fn start(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), Failure> {
-    list_window::working(&app, &workspace_id, || {
+    list_window::working(&app, Some(&workspace_id), || {
         ensure_running(&app, &state, &workspace_id)
     })
 }
@@ -243,7 +251,7 @@ pub fn stop(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), Failure> {
-    list_window::working(&app, &workspace_id, || {
+    list_window::working(&app, Some(&workspace_id), || {
         end(&workspace_id, &app, &state)?;
         let open: Vec<String> = locked(&state.attach)
             .attached_ids()
@@ -265,7 +273,7 @@ pub fn restart(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<AttachOutcome, Failure> {
-    list_window::working(&app, &workspace_id, || {
+    list_window::working(&app, Some(&workspace_id), || {
         end(&workspace_id, &app, &state)?;
         commands::open(&workspace_id, &app, &state)
     })
@@ -311,7 +319,7 @@ pub fn open_in_browser(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), Failure> {
-    list_window::working(&app, &workspace_id, || {
+    list_window::working(&app, Some(&workspace_id), || {
         in_the_browser(&workspace_id, &app, &state)
     })
 }

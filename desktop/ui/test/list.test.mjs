@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
   acts,
+  firstButtons,
   helpButtons,
   helps,
   oneByOne,
@@ -374,6 +376,13 @@ test("what failed is said about the project by its name", () => {
     title: "shop did not open",
     why: "Beamtalk is missing.",
   });
+});
+
+test("the ways to a first project do what the list's own buttons do", () => {
+  page();
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const inTheList = [...html.matchAll(/data-does="(\w+)"/g)].map(([, does]) => does);
+  assert.deepEqual(firstButtons().map(({ dataset }) => dataset.does), inTheList);
 });
 
 test("what may help first stands out, the rest are links", () => {
