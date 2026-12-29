@@ -1217,6 +1217,14 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert {"And?", []} = lends(view, "And?")
     end
 
+    test "two places that hold equal values both go along", %{conn: conn} do
+      {view, _term} = inspecting(conn, %{"x" => 0, "y" => 0})
+      for slot <- ~w(x y x), do: about(view, %{"what" => "object", "slot" => slot})
+      assert {sent, [{_, 0}, {_, 0}]} = lends(view, "Why?")
+      assert sent =~ "called c / x\n"
+      assert sent =~ "called c / y\n"
+    end
+
     test "a field that was declared secret can't be asked about", %{conn: conn} do
       {view, _term} = inspecting(conn, %{"token" => "[redacted]", "value" => 3})
       assert has_element?(view, ".slot [aria-label='Ask the agent about value']")

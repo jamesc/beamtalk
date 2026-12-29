@@ -107,9 +107,9 @@ defmodule BtAttachWeb.Live.Next.About do
   defp new(kind, item),
     do: Map.merge(item, %{kind: kind, id: System.unique_integer([:positive, :monotonic])})
 
-  # Each has a name of its own.
+  # Each has a name of its own. Two places can hold equal values.
   defp same?(%{kind: :object} = one, %{kind: :object} = other),
-    do: one.lent.object.() === other.lent.object.()
+    do: one.from == other.from and one.lent.object.() === other.lent.object.()
 
   defp same?(%{kind: _} = one, %{kind: _} = other),
     do: Map.delete(one, :id) == Map.delete(other, :id)
