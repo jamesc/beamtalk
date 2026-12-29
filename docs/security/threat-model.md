@@ -229,7 +229,9 @@ agent is not offered where the front serves more than one person.
 workspace's directory, beside its cookie: questions, answers, steps and the first 4,000
 characters of each result, so also live values. The files are for their owner only (`0600`
 in a directory with `0700`), outside the project, 50 at most, and gone with the workspace or
-when the person deletes one. Claude Code keeps its own transcript under
+when the person deletes one. Files that end in `.used` have the names of the person's own
+servers that a session has used; they stay until the workspace is deleted, so that no other
+conversation with the same session forgets it. Claude Code keeps its own transcript under
 `~/.claude/projects`, with the values the agent has seen; deleting a conversation in the
 panel does not delete that. Evaluated code can read both, as it can read every file of the
 person. The front's log holds no questions, code or results.

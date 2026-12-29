@@ -88,6 +88,7 @@ instead*. Nothing happens until you click.
   in Claude Code's own record, which it deletes after 30 days if you haven't set another
   time. An older conversation can then still be read, but the agent doesn't know it any
   more. Deleting one here doesn't delete that record.
+  A file with the names of your own servers that the agent used stays, too.
 - **What it changed is under *Changes***, marked *Agent*. A change is live at once and
   not saved. Undo one change, or all of the agent's with *Undo the agent's changes*.
   What you edited or tried out afterwards stays, and the page lists what it left and why.

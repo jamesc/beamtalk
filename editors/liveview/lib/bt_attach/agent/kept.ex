@@ -12,6 +12,11 @@ defmodule BtAttach.Agent.Kept do
   The files are in the directory of the workspace, as the drafts are (`BtAttach.Drafts`):
   outside the project, for their owner only, and gone when the workspace is deleted. The
   first line of a file is what the list shows, so the list doesn't read the rest.
+
+  Which of the person's servers were used is also written down for each session of Claude
+  Code (`mark/3`), as two conversations can share one: two fronts that went on with the same
+  conversation. Those files are only added to, and stay when a conversation is deleted: they
+  have the names of servers, and nothing of what was said.
   """
 
   alias BtAttach.AtomicFile
@@ -24,6 +29,7 @@ defmodule BtAttach.Agent.Kept do
   @max_kept 50
   @max_title 120
   @max_head 10_000
+  @some_server "a server"
 
   @fields %{
     question: [:text],
@@ -153,6 +159,55 @@ defmodule BtAttach.Agent.Kept do
       _ -> :ok
     end
   end
+
+  @doc "Write down that these servers were used in a session of Claude Code."
+  @spec mark(Path.t() | nil, String.t() | nil, [String.t()]) :: :ok
+  def mark(dir, session, names) when dir == nil or session == nil or names == [], do: :ok
+
+  def mark(dir, session, names) do
+    file = marks(dir, session)
+
+    with [_ | _] = new <- names -- used_in(dir, session),
+         :ok <- private(dir),
+         :ok <- File.write(file, Enum.map(new, &[Jason.encode!(&1), "\n"]), [:append]),
+         :ok <- File.chmod(file, 0o600) do
+      :ok
+    else
+      [] -> :ok
+      {:error, reason} -> Logger.warning("The agent's use of a server can't be kept: #{reason}")
+    end
+  end
+
+  @doc """
+  The servers that were used in a session of Claude Code, by any front. What can't be read
+  counts as one.
+  """
+  @spec used_in(Path.t() | nil, String.t() | nil) :: [String.t()]
+  def used_in(dir, session) when dir == nil or session == nil, do: []
+
+  def used_in(dir, session) do
+    case File.read(marks(dir, session)) do
+      {:ok, text} -> text |> String.split("\n", trim: true) |> Enum.map(&server/1) |> Enum.uniq()
+      {:error, reason} when reason in [:enoent, :enotdir] -> []
+      {:error, _reason} -> [@some_server]
+    end
+  end
+
+  defp server(line) do
+    case Jason.decode(line) do
+      {:ok, name} when is_binary(name) -> name
+      _ -> @some_server
+    end
+  end
+
+  # The id of a session is Claude Code's, so it doesn't become the name of a file as it is.
+  defp marks(dir, session),
+    do: Path.join(dir, Base.encode16(:crypto.hash(:sha256, session), case: :lower) <> ".used")
+
+  @doc "The servers used in a kept conversation. Not known counts as one."
+  @spec used_by(head()) :: [String.t()]
+  def used_by(%{used: :unknown}), do: [@some_server]
+  def used_by(%{used: names}), do: names
 
   # An id comes from a page, and becomes the name of a file.
   defp id?(id), do: is_binary(id) and id =~ ~r/\A[0-9a-f]{16}\z/

@@ -307,7 +307,7 @@ defmodule BtAttach.Agent.Conversation do
         kept = Map.take(state, [:next, :choice, :worked, :waiting])
         state = struct!(new(state.opts), kept)
         state = %{state | kept: id, version: head.version, title: head.title}
-        state = %{state | session: head.session, used: used(head)}
+        state = %{state | session: head.session, used: Kept.used_by(head)} |> marked()
         {:reply, :ok, publish(Enum.reduce(entries, state, &add(&2, &1)))}
 
       :error ->
@@ -330,6 +330,7 @@ defmodule BtAttach.Agent.Conversation do
   def handle_call({:may, pid, request, reading}, _from, %{worker: {pid, _, _}} = state)
       when state.status == :running do
     # What others wrote can mislead the agent, so from then on Auto asks, too.
+    state = marked(state)
     mode = if state.mode == :auto and state.used != [], do: :wary, else: state.mode
     names = Servers.names(state.servers)
     state = reached(state, request)
@@ -404,6 +405,8 @@ defmodule BtAttach.Agent.Conversation do
     do: {:reply, :ok, publish(%{state | mode: :ask})}
 
   def handle_call({:set_mode, :auto}, _from, state) do
+    state = marked(state)
+
     # First the reading of the person's servers, which Auto allows: after it the rest is
     # still a question.
     reading? = &(&1.reads and Servers.tool(&1.kind) != nil)
@@ -512,14 +515,15 @@ defmodule BtAttach.Agent.Conversation do
 
   # Written down at once: without it nobody can go on, whatever ends the front.
   defp in_session(%{session: id} = state, id), do: state
-  defp in_session(state, id), do: keep(%{state | session: id})
+  defp in_session(state, id), do: keep(%{marked(state) | session: id})
 
   defp dir(state), do: Keyword.get(state.opts, :kept, fn -> nil end).()
 
   defp keep(%{kept: nil} = state), do: state
 
   defp keep(state) do
-    state = apart(state)
+    state = state |> apart() |> marked()
+    :ok = Kept.mark(dir(state), state.session, state.used)
     version = Kept.new_id()
 
     head = %{
@@ -540,28 +544,26 @@ defmodule BtAttach.Agent.Conversation do
   end
 
   # Another front of the person has gone on with this conversation. Neither may overwrite the
-  # other, so from here on it is one of its own. Both can have the same session of Claude
-  # Code, and then a server that was used there has its texts here, too.
+  # other, so from here on it is one of its own.
   defp apart(%{version: version} = state) do
     case Kept.look(dir(state), state.kept) do
-      {:ok, head} when head.version != version ->
-        new = used(head) -- state.used
-        state = %{state | kept: Kept.new_id(), used: state.used ++ new}
-
-        cond do
-          new == [] -> state
-          state.mode == :auto -> tell_why(%{state | allowed: MapSet.new()})
-          true -> %{state | allowed: MapSet.new()}
-        end
-
-      _ ->
-        state
+      {:ok, head} when head.version != version -> %{state | kept: Kept.new_id()}
+      _ -> state
     end
   end
 
-  # Not known counts as used.
-  defp used(%{used: :unknown}), do: ["a server"]
-  defp used(%{used: names}), do: names
+  # Another front can go on with the same session of Claude Code, now or later. The texts of
+  # a server that is used there are then in what the agent remembers here, too.
+  defp marked(state) do
+    case Kept.used_in(dir(state), state.session) -- state.used do
+      [] ->
+        state
+
+      new ->
+        state = %{state | used: state.used ++ new, allowed: MapSet.new()}
+        if state.mode == :auto, do: tell_why(state), else: state
+    end
+  end
 
   # Start a turn. The pictures go with it, and only their number stays here.
   defp begin(state, prompt, pictures, servers) do

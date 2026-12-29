@@ -144,4 +144,27 @@ defmodule BtAttach.Agent.KeptTest do
     # One letter with any number of accents.
     assert byte_size(Kept.title("e" <> String.duplicate("\u0301", 20_000))) <= 480
   end
+
+  test "a session keeps the servers that were used in it, and what can't be read is one", %{
+    dir: dir
+  } do
+    assert Kept.used_in(dir, "s1") == []
+    assert Kept.mark(dir, "s1", ["linear"]) == :ok
+    assert Kept.mark(dir, "s1", ["linear", "a\nb"]) == :ok
+    assert Kept.used_in(dir, "s1") == ["linear", "a\nb"]
+    assert Kept.used_in(dir, "s2") == []
+    assert Kept.list(dir) == []
+
+    [file] = Path.wildcard(Path.join(dir, "*.used"))
+    assert (File.stat!(file).mode &&& 0o777) == 0o600
+    File.write!(file, "\"lin")
+    assert Kept.used_in(dir, "s1") == ["a server"]
+    File.rm!(file)
+    File.mkdir!(file)
+    assert Kept.used_in(dir, "s1") == ["a server"]
+    assert capture_log(fn -> Kept.mark(dir, "s1", ["linear"]) end) =~ "can't be kept"
+
+    assert Kept.mark(nil, "s1", ["linear"]) == :ok
+    assert Kept.used_in(nil, "s1") == []
+  end
 end

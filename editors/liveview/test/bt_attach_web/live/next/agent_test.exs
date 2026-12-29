@@ -680,7 +680,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     view |> form("#agent-form", prompt: "And save") |> render_submit()
     assert_receive {:asked, {:ask, "And save", []}}
 
-    publish(view, waiting: [%{message | held: true, pictures: 0}])
+    publish(view, waiting: [%{message | held: true}])
     assert view |> element("#agent-next-7") |> render() =~ "Not sent"
     view |> element("#agent-next-7 [title=Send]") |> render_click()
     assert_receive {:asked, {:release, 7}}
