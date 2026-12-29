@@ -140,7 +140,11 @@ defmodule BtAttachWeb.Live.Next.ReviewTest do
   test "an edit in methods with different names is called by a line that says something" do
     page = fn diff ->
       changes = [change("Order", "a", diff), change("Stock", "b", diff)]
-      changes = for c <- changes, do: Map.merge(c, %{by: "Agent", undo: nil, to: "/", name: "n"})
+
+      changes =
+        for c <- changes,
+            do: Map.merge(c, %{by: "Agent", undo: nil, to: "/", name: "n", turns: []})
+
       args = %{changes: changes, rows: @rows, closed: MapSet.new(), role: :owner}
       render_component(&Review.list/1, args)
     end
