@@ -153,7 +153,7 @@ dictionary, which the report lists, holds the child class (BT-6798).
 %% BT-6762: listed in `class secretSelectors`, marks every plain message secret.
 -define(PLAIN_MESSAGE_SELECTOR, 'handleInfo:').
 
-%% How much of a crash's reason `may_name_secrets/3` looks through.
+%% How much of a crash's reason `may_name_secrets/2` looks through.
 -define(MAX_REASON_TERMS, 20_000).
 -define(BYTES_PER_TERM, 16).
 %% To print one takes far longer than its size says.
