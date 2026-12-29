@@ -822,7 +822,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
       <p :if={@older == []} class="mute">There are no older conversations yet.</p>
       <ul :if={@older != []} aria-label="Older conversations">
         <li :for={one <- @older} id={"agent-older-#{one.id}"}>
-          <button type="button" class="open" phx-click="agent_open" phx-value-id={one.id}>
+          <button type="button" class="words" phx-click="agent_open" phx-value-id={one.id}>
             <span class="what">{one.title}</span>
             <time class="mute" datetime={DateTime.to_iso8601(DateTime.from_unix!(one.at))}>{at(one.at)}</time>
           </button>

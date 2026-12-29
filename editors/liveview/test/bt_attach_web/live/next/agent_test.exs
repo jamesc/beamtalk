@@ -581,7 +581,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
 
     played.([one, old])
     view |> element("#agent-to-older") |> render_click()
-    assert view |> element("#agent-older-a1 .open") |> render() =~ "Why &lt;b&gt;?"
+    assert view |> element("#agent-older-a1 .words") |> render() =~ "Why &lt;b&gt;?"
     assert view |> element("#agent-older-a1 time") |> render() =~ ~r/>\d\d:\d\d</
     assert view |> element("#agent-older-a2 time") |> render() =~ ~r/ 20\d\d</
     # What is written in the box stays there.
@@ -593,7 +593,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     assert view |> element("#agent-older") |> render() =~ "could not be deleted"
 
     played.(:ok)
-    view |> element("#agent-older-a1 .open") |> render_click()
+    view |> element("#agent-older-a1 .words") |> render_click()
     assert_receive {:asked, {:open, "a1"}}
     refute has_element?(view, "#agent-older")
     refute has_element?(view, "#box[hidden]")
