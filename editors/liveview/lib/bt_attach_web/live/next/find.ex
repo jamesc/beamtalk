@@ -98,7 +98,7 @@ defmodule BtAttachWeb.Live.Next.Find do
   def index(classes) do
     class_entries =
       for %{"name" => name} = class when is_binary(name) <- classes,
-          do: entry(:class, name, "Class", Paths.class(name), own?(class))
+          do: entry(:class, name, "Class", Paths.class(name), distance(class))
 
     selector_entries =
       for(
@@ -108,33 +108,43 @@ defmodule BtAttachWeb.Live.Next.Find do
           selector: selector,
           class: name,
           side: if(method["class_side"] == true, do: "class", else: "instance"),
-          own: own?(class)
+          far: distance(class)
         }
       )
       |> Enum.group_by(& &1.selector)
       |> Enum.map(fn
         {selector, [one]} ->
           to = Paths.method(one.class, one.side, selector)
-          entry(:method, selector, "In #{one.class}", to, one.own)
+          entry(:method, selector, "In #{one.class}", to, one.far)
 
         {selector, found} ->
           classes = found |> Enum.uniq_by(& &1.class) |> length()
           note = if classes == 1, do: "In #{hd(found).class}", else: "In #{classes} classes"
-          entry(:method, selector, note, Paths.uses(selector), Enum.any?(found, & &1.own))
+
+          entry(
+            :method,
+            selector,
+            note,
+            Paths.uses(selector),
+            found |> Enum.map(& &1.far) |> Enum.min()
+          )
       end)
 
     class_entries ++ selector_entries
   end
 
-  defp own?(class), do: class["source_origin"] == "project"
+  # The project's own, then what it uses, then what every project has.
+  defp distance(%{"source_origin" => "project"}), do: 0
+  defp distance(%{"source_origin" => "stdlib"}), do: 2
+  defp distance(_class), do: 1
 
-  defp entry(kind, label, note, to, own),
+  defp entry(kind, label, note, to, far),
     do: %{
       kind: kind,
       label: label,
       note: note,
       to: to,
-      own: own,
+      far: far,
       name: String.downcase(label),
       words: words(label)
     }
@@ -158,7 +168,8 @@ defmodule BtAttachWeb.Live.Next.Find do
   @doc """
   The best matches for `query`: the exact name, then names that begin with it, or
   whose words do ("fact store" and "FacSto" find `FactoryStore`), then the rest.
-  Among equals, a class stands before a method and the project before what it uses.
+  Among equals, the project stands before what it uses, that before the standard
+  library, and a class before a method.
   """
   def hits(index, query) do
     case query |> String.trim() |> String.downcase() do
@@ -172,7 +183,7 @@ defmodule BtAttachWeb.Live.Next.Find do
         |> Enum.map(&{rank(&1, q, typed), &1})
         |> Enum.reject(&match?({nil, _}, &1))
         |> Enum.sort_by(fn {rank, entry} ->
-          {rank, not entry.own, entry.kind != :class, String.length(entry.label), entry.label}
+          {rank, entry.far, entry.kind != :class, String.length(entry.label), entry.label}
         end)
         |> Enum.take(@shown)
         |> Enum.map(&elem(&1, 1))
@@ -188,7 +199,7 @@ defmodule BtAttachWeb.Live.Next.Find do
       entry.name == q or entry.name == q <> ":" -> 0
       String.starts_with?(entry.name, q) -> 1 + later
       typed != [] and begin?(entry.words, typed) -> 2 + later
-      typed != [] and begin?(entry.words, Enum.reverse(typed)) -> 3 + later
+      typed != [] and Enum.all?(typed, &begin?(entry.words, [&1])) -> 3 + later
       String.contains?(entry.name, q) -> 5
       true -> nil
     end

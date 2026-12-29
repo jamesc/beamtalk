@@ -29,9 +29,21 @@ defmodule BtAttachWeb.Live.Next.FindTest do
       assert found(classes, " ") == []
     end
 
-    test "puts the project before what it uses" do
+    test "takes the words in any order, those in their own order first" do
+      classes = [class("StoreOfFactoryRuns"), class("RunFactoryStore")]
+      assert found(classes, "store run factory") == ["RunFactoryStore", "StoreOfFactoryRuns"]
+      assert found(classes, "factory run") == ["StoreOfFactoryRuns", "RunFactoryStore"]
+      assert found(classes, "run factory") == ["RunFactoryStore", "StoreOfFactoryRuns"]
+    end
+
+    test "puts the project before what it uses, and that before the standard library" do
       classes = [class("ChangeEntry", ["withDiff:"], "stdlib"), class("Account", ["withdraw:"])]
       assert found(classes, "withd") == ["withdraw:", "withDiff:"]
+
+      classes = [class("Listed", [], "stdlib"), class("ListOfUsed", [], "dependency")]
+
+      assert found(classes ++ [class("ListOfOurOwn")], "list") ==
+               ~w(ListOfOurOwn ListOfUsed Listed)
     end
 
     test "puts classes before methods, and the exact name before all" do
