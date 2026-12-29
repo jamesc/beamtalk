@@ -28,33 +28,37 @@ pub(crate) struct Terms {
 
 impl Terms {
     /// The terms of `query`. Words that say nothing are left out, unless there is no other.
+    /// In a selector or a name every word says something, as the `while` in `whileTrue:`.
     pub(crate) fn new(query: &str) -> Self {
-        let mut all: Vec<String> = Vec::new();
+        // Each word, and whether it is of a name.
+        let mut all: Vec<(String, bool)> = Vec::new();
         let mut symbols: Vec<String> = Vec::new();
         for token in query.split_whitespace() {
             if token.contains(char::is_alphanumeric) {
                 let chars: Vec<char> = token.chars().collect();
+                let of_name = is_name(&chars);
                 let mut word = String::new();
                 for (i, c) in chars.iter().enumerate() {
                     if starts_word(&chars, i) {
-                        all.push(std::mem::take(&mut word));
+                        all.push((std::mem::take(&mut word), of_name));
                     }
                     if c.is_alphanumeric() {
                         word.extend(c.to_lowercase());
                     }
                 }
-                all.push(word);
+                all.push((word, of_name));
             } else {
                 symbols.push(token.to_string());
             }
         }
-        all.retain(|word| !word.is_empty());
-        let telling = |word: &String| !STOP_WORDS.contains(&word.as_str());
+        all.retain(|(word, _)| !word.is_empty());
+        let telling =
+            |(word, of_name): &(String, bool)| *of_name || !STOP_WORDS.contains(&word.as_str());
         if all.iter().any(telling) || !symbols.is_empty() {
             all.retain(telling);
         }
         let mut words: Vec<Vec<char>> = Vec::new();
-        for word in &all {
+        for (word, _) in &all {
             let word: Vec<char> = without_ending(word).chars().collect();
             if !words.contains(&word) {
                 words.push(word);
@@ -174,11 +178,18 @@ fn starts_word(chars: &[char], i: usize) -> bool {
             && (!before.is_uppercase() || chars.get(i + 1).is_some_and(|c| c.is_lowercase())))
 }
 
+/// Whether a token is a keyword selector or a `camelCase` name, not a plain word.
+fn is_name(token: &[char]) -> bool {
+    token.contains(&':')
+        || (1..token.len()).any(|i| token[i - 1].is_alphanumeric() && starts_word(token, i))
+}
+
 fn ends_word(chars: &[char], end: usize) -> bool {
     end == chars.len() || !chars[end].is_alphanumeric() || starts_word(chars, end)
 }
 
-/// `word` without an English ending, so that `strings` finds `string` and `running` `run`.
+/// `word` without an English ending, so that `strings` finds `string`, `running` `run` and
+/// `calling` `call`.
 fn without_ending(word: &str) -> &str {
     for (ending, rest_min) in [("ing", 4), ("ed", 4), ("es", 4), ("s", 3)] {
         if let Some(rest) = word.strip_suffix(ending)
@@ -186,7 +197,8 @@ fn without_ending(word: &str) -> &str {
         {
             let mut last = rest.chars().rev();
             let end = last.next();
-            if ending != "s" && end.is_some() && end == last.next() {
+            let doubled = end.is_some() && end == last.next();
+            if ending != "s" && doubled && !matches!(end, Some('l' | 's' | 'z')) {
                 return &rest[..rest.len() - end.map_or(0, char::len_utf8)];
             }
             return rest;
@@ -209,6 +221,7 @@ mod tests {
             ("strings", "a String"),
             ("running", "run it"),
             ("duplicates", "withoutDuplicatesBy:"),
+            ("calling", "call it"),
             ("client", "HTTPClient"),
             ("http", "HTTPClient"),
             ("withoutDuplicates", "without them"),
@@ -220,6 +233,8 @@ mod tests {
         for (query, text) in [
             ("string", "a Stream"),
             ("ring", "a String"),
+            ("calling", "a calendar"),
+            ("filled", "a file"),
             ("os", "osmosis"),
             ("++", "a + b"),
         ] {
@@ -233,6 +248,17 @@ mod tests {
         assert!(found("do", "how to do it"));
         assert!(Terms::new(" . ").hits("a b") == 0);
         assert!(Terms::new("  ").is_empty());
+    }
+
+    #[test]
+    fn every_word_of_a_name_counts() {
+        let terms = Terms::new("whileTrue:");
+        assert_eq!(terms.hits("whileTrue: [").count_ones(), 2);
+        assert_eq!(terms.hits("ifTrue: [").count_ones(), 1);
+        assert_eq!(
+            Terms::new("while true").hits("whileTrue: [").count_ones(),
+            1
+        );
     }
 
     #[test]

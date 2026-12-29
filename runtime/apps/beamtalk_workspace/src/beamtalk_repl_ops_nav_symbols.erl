@@ -182,10 +182,12 @@ class_to_row(Name, Scope, Selectors) ->
             _ ->
                 Methods = methods_for_class(Name, Selectors),
                 ClassLine = class_header_line(Methods),
+                {Origin, Package} = beamtalk_repl_row:origin_and_package(Name),
                 {true, #{
                     <<"name">> => atom_to_binary(Name, utf8),
                     <<"source_file">> => SourceFile,
-                    <<"source_origin">> => beamtalk_repl_row:source_origin_of(Name),
+                    <<"source_origin">> => Origin,
+                    <<"package">> => Package,
                     <<"line">> => ClassLine,
                     <<"methods">> => Methods
                 }}

@@ -71,9 +71,10 @@ there, as `beamtalk ide` does. The screen that was the start page up to 0.11 is 
 Both work on the same workspace, with the same sign-in and roles. The old one gets bug
 fixes only and is to be removed later.
 
-It opens on the page of the project: where you were last (*Go on with*), its README, main
-class and `AGENTS.md` (*Begin reading*), how much is not saved or committed, and in a new
-project what to do first. Without a project it opens on the first class.
+It opens on the page of the project: where you were last (*Go on with*), that its
+application runs, its README, main class and `AGENTS.md` (*Begin reading*), how much is not
+saved or committed, and in a new project what to do first. If the application doesn't run, a
+line above every page says so. Without a project it opens on the first class.
 
 **What you can do at `/next`:**
 

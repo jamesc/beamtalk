@@ -13,6 +13,9 @@ use super::*;
 
 const UNKNOWN: &str = "Bt7298NoSuchClass";
 
+/// A class that is there, named with a package that it isn't from (BT-7398).
+const OTHER_PACKAGE: &str = "bt7398_other@Integer";
+
 /// A value for a tool parameter other than `class`.
 fn value(parameter: &str) -> Option<serde_json::Value> {
     let value = match parameter {
@@ -40,9 +43,9 @@ fn combines(tool: &str, parameter: &str) -> bool {
     !(parameter == "selector" && matches!(tool, "get_traces" | "export_traces"))
 }
 
-/// The calls of `tool` that name an unknown class: one with only what it requires, and
+/// The calls of `tool` that name `class`, which there isn't: one with only what it requires, and
 /// one more for each optional parameter that [`value`] knows. None if it takes no class.
-fn calls(tool: &rmcp::model::Tool) -> Vec<serde_json::Map<String, serde_json::Value>> {
+fn calls(tool: &rmcp::model::Tool, class: &str) -> Vec<serde_json::Map<String, serde_json::Value>> {
     let Some(properties) = tool.input_schema.get("properties") else {
         return Vec::new();
     };
@@ -59,7 +62,7 @@ fn calls(tool: &rmcp::model::Tool) -> Vec<serde_json::Map<String, serde_json::Va
         .filter_map(serde_json::Value::as_str)
         .collect();
     let mut least = serde_json::Map::new();
-    least.insert("class".to_string(), UNKNOWN.into());
+    least.insert("class".to_string(), class.into());
     for parameter in required.iter().filter(|p| **p != "class") {
         let value = value(parameter)
             .unwrap_or_else(|| panic!("{}: give `{parameter}` a value in `value`", tool.name));
@@ -89,17 +92,27 @@ pub(crate) async fn check_every_tool(repl: ReplClient) -> Result<(), Box<dyn std
     let mut problems = Vec::new();
     for tool in client.list_all_tools().await? {
         let name = tool.name.to_string();
-        let expected = format!(
+        let unknown = format!(
             "Error: No class is called `{UNKNOWN}`.\nHint: {}",
             hint(&name)
         );
-        for arguments in calls(&tool) {
+        let other = format!(
+            "Error: No class is called `{OTHER_PACKAGE}`.\n\
+             Hint: The loaded class Integer is not from package 'bt7398_other'"
+        );
+        let asked_for = |class, expected| {
+            let calls = calls(&tool, class);
+            calls.into_iter().map(move |call| (call, expected))
+        };
+        for (arguments, expected) in
+            asked_for(UNKNOWN, &unknown).chain(asked_for(OTHER_PACKAGE, &other))
+        {
             asked.push(name.clone());
             let shown = serde_json::to_string(&arguments)?;
             let call = CallToolRequestParams::new(name.clone()).with_arguments(arguments);
             let result = client.call_tool(call).await?;
             let text = call_text(&result);
-            if result.is_error != Some(true) || text != expected {
+            if result.is_error != Some(true) || text != *expected {
                 problems.push(format!("{name} {shown}:\n{text}"));
             }
         }

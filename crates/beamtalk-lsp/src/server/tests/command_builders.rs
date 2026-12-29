@@ -516,6 +516,7 @@ fn validate_class_name_accepts_pascal_case() {
     assert!(validate_class_name("FooBarBaz").is_ok());
     assert!(validate_class_name("X123").is_ok());
     assert!(validate_class_name("X_y").is_ok());
+    assert!(validate_class_name("json@Parser").is_ok());
 }
 
 #[test]
@@ -525,6 +526,7 @@ fn validate_class_name_rejects_bad_shapes() {
     assert!(validate_class_name("With Space").is_err());
     assert!(validate_class_name("Bad!").is_err());
     assert!(validate_class_name("123Foo").is_err());
+    assert!(validate_class_name("json@parser").is_err());
 }
 
 #[test]

@@ -221,9 +221,12 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   # The code is kept whole, because it can be edited again. A documentation is kept as the
   # String it is, not laid out: many of them would hold up the page that begins with them.
   defp texts(entry) do
-    lines? = entry[:form] == :lines or match?({:help, _}, entry[:form])
-    # Cut as it is shown. Doing it to one that has its line ends changes nothing.
-    value = if lines?, do: line_ends(entry.value), else: entry[:value]
+    help? = match?({:help, _}, entry[:form])
+    lines? = help? or entry[:form] == :lines
+    # Cut as it is shown. `:help` answers with the text itself, not with a String as
+    # Beamtalk writes it.
+    literal? = lines? and (not help? or HelpText.asks?(entry.code))
+    value = if literal?, do: line_ends(entry.value), else: entry[:value]
 
     %{
       "id" => entry.id,
@@ -250,7 +253,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       error: run["error"],
       output: run["output"],
       warnings: run["warnings"],
-      form: if(run["lines"] and run["value"] != nil, do: :lines),
+      form: if(run["lines"] and run["value"] != nil, do: :text),
       # The page of one that may still run says whether it does.
       object: if(now in [:runs, :unknown], do: object),
       gone: now && gone(name(run["code"]), now)
@@ -532,8 +535,10 @@ defmodule BtAttachWeb.Live.Next.Workspace do
 
   # The String as Beamtalk writes it, but with real line ends, which it can have too.
   # `code_paint.js` writes them as `\n` again when it is copied.
-  defp answer(%{entry: %{form: :lines}} = assigns) do
-    {text, cut?} = assigns.entry.value |> line_ends() |> shown()
+  # `:text` is one that is listed again, and has them already.
+  defp answer(%{entry: %{form: form}} = assigns) when form in [:lines, :text] do
+    value = assigns.entry.value
+    {text, cut?} = shown(if form == :lines, do: line_ends(value), else: value)
     assigns = assign(assigns, text: text, cut?: cut?, lines: lines(text), open_lines: @open_lines)
 
     ~H"""

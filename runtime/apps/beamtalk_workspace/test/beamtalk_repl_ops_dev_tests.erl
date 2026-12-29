@@ -1143,52 +1143,6 @@ walk_mixed_chain_binary_lt_returns_boolean() ->
     ?assertEqual({ok, 'TestChainBoolean', instance}, Result).
 
 %%====================================================================
-%% resolve_qualified_class_name/1
-%%====================================================================
-
-resolve_plain_class_name_test() ->
-    %% Plain class name that exists as an atom — should resolve normally.
-    ?assertEqual(
-        {ok, 'Integer'}, beamtalk_repl_errors:resolve_qualified_class_name(<<"Integer">>)
-    ).
-
-resolve_plain_class_name_nonexistent_test() ->
-    %% Plain class name that does not exist as an atom.
-    ?assertEqual(
-        {error, badarg},
-        beamtalk_repl_errors:resolve_qualified_class_name(<<"XyzzyNonexistent99991">>)
-    ).
-
-resolve_qualified_class_nonexistent_package_test() ->
-    %% Qualified class from a non-existent package.
-    ?assertEqual(
-        {error, badarg},
-        beamtalk_repl_errors:resolve_qualified_class_name(<<"xyzzy@Parser">>)
-    ).
-
-resolve_qualified_class_stdlib_test() ->
-    %% A stdlib class via package-qualified name: stdlib@Integer.
-    %% The module atom `bt@stdlib@integer` should exist after stdlib is loaded.
-    ?assertEqual(
-        {ok, 'Integer'},
-        beamtalk_repl_errors:resolve_qualified_class_name(<<"stdlib@Integer">>)
-    ).
-
-resolve_qualified_class_empty_class_test() ->
-    %% "json@" — empty class name after @
-    ?assertEqual(
-        {error, badarg},
-        beamtalk_repl_errors:resolve_qualified_class_name(<<"json@">>)
-    ).
-
-resolve_qualified_class_empty_package_test() ->
-    %% "@Parser" — empty package before @
-    ?assertEqual(
-        {error, badarg},
-        beamtalk_repl_errors:resolve_qualified_class_name(<<"@Parser">>)
-    ).
-
-%%====================================================================
 %% parse_receiver_and_prefix with @
 %%====================================================================
 
@@ -1375,7 +1329,7 @@ handle_test_unknown_class_returns_class_not_found_test() ->
 %%====================================================================
 
 handle_list_classes_unknown_filter_returns_error_test() ->
-    %% A filter that is not stdlib/user and not an existing atom -> argument error.
+    %% A filter that is not stdlib/user and not a loaded class -> argument error.
     Msg = beamtalk_test_repl:make_msg(<<"list-classes">>, <<"lc-1">>, undefined),
     Result = beamtalk_repl_ops_dev:handle(
         <<"list-classes">>,
@@ -1585,7 +1539,7 @@ classify_uppercase_binding() ->
 context_completion_qualified_receiver() ->
     %% "test@WidgetDev re" — the @-qualified receiver resolves to WidgetDev (a
     %% class object), so class-side completions are offered. Exercises the
-    %% resolve_qualified_class_name branch inside classify_receiver/2.
+    %% find_class branch inside classify_receiver/2.
     Result = beamtalk_repl_ops_dev_complete:get_context_completions(<<"test@WidgetDev cr">>),
     ?assert(lists:member(<<"create">>, Result)).
 
@@ -2030,7 +1984,7 @@ list_classes_superclass_filter() ->
         <<"list-classes">>, #{<<"filter">> => <<"WidgetDevBase">>}, Msg, self()
     ),
     Decoded = json:decode(Result),
-    %% Success (not an error) — the filter resolves to an existing atom.
+    %% Success (not an error) — the filter resolves to a loaded class.
     ?assertEqual(false, maps:is_key(<<"error">>, Decoded)),
     ClassList = maps:get(<<"class_list">>, Decoded),
     Names = [maps:get(<<"name">>, C) || C <- ClassList],
@@ -2552,16 +2506,6 @@ validate_list_classes_filter_user_test() ->
     Decoded = json:decode(Result),
     ?assertEqual(false, maps:is_key(<<"error">>, Decoded)),
     ?assert(is_list(maps:get(<<"class_list">>, Decoded))).
-
-resolve_qualified_consecutive_uppercase_test() ->
-    %% Class name with consecutive uppercase letters exercises the
-    %% camel_to_snake conversion (PrevWasLower=false branch). The module atom
-    %% bt@stdlib@a_b_c_widget does not exist, so the result is {error, badarg},
-    %% but the conversion path is still walked.
-    ?assertEqual(
-        {error, badarg},
-        beamtalk_repl_errors:resolve_qualified_class_name(<<"stdlib@ABCWidget">>)
-    ).
 
 handle_list_classes_non_binary_filter_test() ->
     %% A filter that is neither undefined nor a binary hits the catch-all clause

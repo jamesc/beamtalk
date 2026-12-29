@@ -24,7 +24,7 @@ use crate::server::params::{
 use crate::server::{
     BeamtalkMcp, InternalErr, MCP_OUTPUT_MODE, ToolTimer, check_response, error_result,
 };
-use crate::server::{code_up_to_cursor, pretty_json, validate_class_name};
+use crate::server::{code_up_to_cursor, pretty_json, validate_class_reference};
 
 /// The most actors that one `inspect` shows.
 const INSPECT_MAX: usize = 20;
@@ -43,6 +43,19 @@ fn state_text(state: Option<serde_json::Value>) -> String {
         Some(state) => pretty_json(&state),
         None => "No state available".to_string(),
     }
+}
+
+/// The end of an `inspect` answer without these actors: names the first of them.
+fn not_shown(pids: &[&str]) -> String {
+    let named = &pids[..pids.len().min(INSPECT_MAX)];
+    let more = match pids.len() - named.len() {
+        0 => String::new(),
+        more => format!(" and {more} more; 'list_actors' shows them"),
+    };
+    format!(
+        "Not shown, to keep the answer short: {}{more}",
+        named.join(", ")
+    )
 }
 
 impl BeamtalkMcp {
@@ -110,10 +123,7 @@ impl BeamtalkMcp {
             shown += 1;
         }
         if shown < pids.len() {
-            blocks.push(format!(
-                "Not shown, as the answer would be too long: {}",
-                pids[shown..].join(", ")
-            ));
+            blocks.push(not_shown(&pids[shown..]));
         }
         let text = blocks.join("\n\n");
         if shown > 0 && failed == shown {
@@ -429,7 +439,7 @@ impl BeamtalkMcp {
         Parameters(params): Parameters<UnloadParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start_quiet("unload");
-        validate_class_name(&params.class)?;
+        validate_class_reference(&params.class)?;
         tracing::debug!(tool = "unload", class = %params.class, "tool invoked");
         let response = self.client.unload(&params.class).await.internal_err()?;
 
@@ -475,7 +485,8 @@ impl BeamtalkMcp {
         if wanted.len() > 1 || wanted.iter().any(|name| is_class_name(name)) {
             return self.inspect_several(&wanted, timer).await;
         }
-        let response = self.client.inspect(&params.actor).await.internal_err()?;
+        let actor = wanted.first().copied().unwrap_or(&params.actor);
+        let response = self.client.inspect(actor).await.internal_err()?;
 
         check_response!(response, "Failed to inspect actor");
 
