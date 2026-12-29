@@ -49,9 +49,24 @@ instead*. Nothing happens until you click.
   the place it is from. ⌘J or Ctrl+J does it from the keyboard, and takes what is open on
   the page if nothing is selected. Up to 5 things go along with a question. What you have
   written stays in the box.
+- **In the Inspector it takes the object itself**, or one value that it holds: the speech
+  bubble is beside the object's class, and on the row of a value when you point at it. When
+  you send the question, the agent gets a name for the object, such as `asked_7fk2q9xw3mpt`,
+  and can work with it in code, which asks you first as always. A few things to know:
+  - **It can read all of the object**, not only what the page shows, and what it reads goes to
+    the model's provider. Fields declared with `secretState` or `secretFields` show as
+    `[redacted]`, but code that asks for such a field by itself gets it. In *Auto*, nobody
+    asks you before code runs.
+  - **An actor is live.** It can have changed or ended when the agent looks. A value is as it
+    was when you clicked.
+  - **The name lasts as long as the conversation.** With *New conversation*, another
+    conversation, or the end of the IDE it is gone, and an older conversation says so: click
+    the bubble again. A conversation keeps the last 20. They are in none of your lists of
+    names.
 - **You and the agent have sessions of your own.** A name you give a value is unknown to the
   agent, and the other way round. Open a step that ran code and click *Run it here* to
-  run the same in yours. Classes, methods and actors are the same for both.
+  run the same in yours. Classes, methods and actors are the same for both, and *Ask about
+  this* gives the agent one object of yours.
 - **The round button at the top clears what you ran** from the list. *New conversation* starts
   an empty one with the agent; what you ran stays.
 - **You can run code while the agent works.**

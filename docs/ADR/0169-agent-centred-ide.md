@@ -1,7 +1,7 @@
 # ADR 0169: An Agent-Centred LiveView IDE That Hosts the User's Own Agent
 
 ## Status
-Accepted (2026-12-23), revised 2026-12-27 (Decision 2 and what follows from it) and 2026-12-28 (Decision 8); Amendment 1 accepted 2026-12-28 (the person's own MCP servers); Amendment 2 accepted 2026-12-28 (one stream and one box)
+Accepted (2026-12-23), revised 2026-12-27 (Decision 2 and what follows from it) and 2026-12-28 (Decision 8); Amendment 1 accepted 2026-12-28 (the person's own MCP servers); Amendment 2 accepted 2026-12-28 (one stream and one box); Amendment 4 accepted 2026-12-29 (a live object goes along)
 
 Epic: BT-6876. The owner accepted the ADR on 2026-12-23, except the parts that rested on things nobody had tried on an ordinary machine. After the trial on Linux and on a Mac ([evidence](0169-agent-trial-evidence.md)) the owner decided the first version of the hosted agent on 2026-12-27 (BT-7277):
 
@@ -275,6 +275,7 @@ As of 2026-12-28 (BT-7339), for conditions 1 and 5. "Yes" means that the new scr
 
 | Operation | In the new screens |
 |---|---|
+| `lend` | Yes, and only there: an object that goes along with a question to the agent (BT-7371) |
 | `eval`, `interrupt`, `statements`, `inspect`, `bindings`, `name_term`, `subscribe_bindings`, `subscribe_object`, `unsubscribe_object` | Yes: the Workspace panel and the pages of objects |
 | `actors`, `processes`, `processes_system`, `supervision`, `kill`, `subscribe_transcript` | Yes: Inspector |
 | `pid_stats` | Yes: memory and reductions on an actor's page; its state and waiting messages were there from `actors` |
@@ -329,7 +330,7 @@ The details are in [the evidence file](0169-agent-trial-evidence.md). All of it 
 2. **Does it try again** after a refusal that says approval is needed? No, it needs a message. So Ask asks before the call instead of refusing it (Decision 3).
 3. **Can it be signed in on a server from a browser?** Open: it signs in through a terminal (BT-6903). The first version uses the sign-in the person already has on their machine.
 4. **Does it accept `beamtalk-mcp` from the host, and only that one?** Yes, with both settings in Decision 2.
-5. **How should the agent and the person share names like `alice`?** `Workspace bind:as:` works, with names the front makes unique and removes afterwards. Not in the first version.
+5. **How should the agent and the person share names like `alice`?** `Workspace bind:as:` works, with names the front makes unique and removes afterwards. Not in the first version. *Built differently (BT-7371):* the front lends one object by a name of its own, see [Amendment 4](#amendment-4-a-live-object-goes-along-2026-12-29-bt-7371).
 
 **When to stop.** If the restriction to `change` or the allow-list of tools stops holding for an agent, that agent is no longer offered. If that leaves none, Decision 2 is reconsidered against alternatives B and D.
 
@@ -631,6 +632,32 @@ Decision 3 starts Claude Code without settings files, so it doesn't read the pro
 
 - **Let Claude Code load it** (`--setting-sources=project`): brings the project's settings, hooks and servers with it, which Decision 3 keeps out.
 - **Off until switched on:** safer for a stranger's project, but the person would miss it in each of their own without knowing. The box shows that it is on instead.
+
+## Amendment 4: A live object goes along (2026-12-29, BT-7371)
+
+**Status:** Accepted (2026-12-29, with the issue). This answers open question 5 of "What the trial answered".
+
+*Ask about this* took classes, methods, changes, runs and selected text. In the Inspector the person looks at a live object, and the agent's session is another one, where the person's names mean nothing.
+
+### What is decided
+
+1. **The front makes a name** for the object, `asked_` and 12 random letters and digits, and the question says it with the object's class and, for an actor, its pid. The person's own name for the object and the way to it are not sent.
+2. **It is lent when the question is sent,** not when the person points. A mark that is taken away, a question that is taken back and a tab that is closed leave nothing to undo. If it can't be lent, the question is not sent.
+3. **The names belong to one conversation.** The workspace (`beamtalk_workspace_lent_names`) monitors a process of the front that ends with the conversation. So the names go with *New conversation*, with another conversation, and after a crash of the front or a lost connection, without anything having to run then. A conversation keeps the last 20.
+4. **They are in no list,** and can't be found without being known. Code that uses one that is gone gets an error that says so, also in an older conversation.
+5. **Nothing more is allowed than before.** To use the name is to evaluate code, which asks in Confirm. `inspect` took the pid of any actor already.
+
+### Alternatives
+
+- **`Workspace bind:as:`,** as the trial had it: the names would stand among the person's own, in the Inspector, `:bindings` and completion, and a front that crashed would leave them there for good.
+- **Send the object as text:** the agent would have what the page shows, and could neither ask the object anything nor see it change.
+- **Bind it in the agent's session:** `beamtalk-mcp` makes that session, and the front doesn't know which one it is.
+
+### Consequences
+
+- Any session of the workspace can use a name that it knows. That is no new right: each of them can reach every actor already. A value that only one session held is new to the others.
+- A value is copied, and the copy stays in the workspace's memory as long as the conversation.
+- An older conversation may have begun without the sentence that explains such names (Amendment 3, first consequence). The line in the question has to do then.
 
 ## References
 

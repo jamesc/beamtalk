@@ -387,6 +387,9 @@ defmodule BtAttachWeb.Live.Next.Objects do
           %{
             name: part.name,
             value: value,
+            term: part.term,
+            # A child of a supervisor that isn't running is only a text.
+            asks: part.open or match?({:term, _}, part.shown),
             to: if(part.open, do: Paths.object(path ++ [part.name]))
           }
         end),
@@ -501,6 +504,28 @@ defmodule BtAttachWeb.Live.Next.Objects do
       :ok -> socket |> assign(:name_error, nil) |> refresh()
       other -> assign(socket, :name_error, Code.error_text(other))
     end
+  end
+
+  @doc """
+  The object on the page, or what it holds under the name `slot`, to ask the agent about it:
+  the object itself, what it is, how one gets to it, and the pid of an actor as the workspace
+  prints it. Nil if there is none.
+  """
+  @spec pointed(map(), String.t() | nil) ::
+          %{term: term(), what: String.t(), from: String.t(), pid: String.t() | nil} | nil
+  def pointed(%{object: %{gone: false} = object} = assigns, nil),
+    do: pointed(assigns, object.term, object.what, object.path)
+
+  def pointed(%{object: %{gone: false, rows: rows, path: path}} = assigns, slot) do
+    with %{term: term, asks: true} <- Enum.find(rows, &(&1.name == slot)),
+         do: pointed(assigns, term, [term] |> whats() |> hd(), path ++ [slot])
+  end
+
+  def pointed(_assigns, _slot), do: nil
+
+  defp pointed(%{actors: actors}, term, what, path) do
+    actor = running(actors, term)
+    %{term: term, what: what, from: Enum.join(path, " / "), pid: actor && "<#{actor.root}>"}
   end
 
   defp crumbs(path) do

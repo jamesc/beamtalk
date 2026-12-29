@@ -254,7 +254,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     assert has_element?(view, "#print-form[hidden]")
 
     view |> form("#agent-form", prompt: "Why is it 3?") |> render_submit()
-    assert_receive {:asked, {:ask, "Why is it 3?", []}}
+    assert_receive {:asked, {:ask, "Why is it 3?", [], _}}
     assert_push_event(view, "agent_asked", %{})
 
     step = %{id: 2, kind: :step, use: "u", tool: "evaluate", label: "evaluate", what: "1 + 2"}
@@ -537,12 +537,15 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       # A refused message keeps them.
       Application.put_env(:bt_attach, :played_reply, {:error, :too_many})
       view |> form("#agent-form", prompt: "") |> render_submit()
-      assert_receive {:asked, {:ask, "", [%{name: "b.gif", kind: "image/gif", data: "GIF89a"}]}}
+
+      assert_receive {:asked,
+                      {:ask, "", [%{name: "b.gif", kind: "image/gif", data: "GIF89a"}], _}}
+
       assert [_] = shown(view)
 
       Application.put_env(:bt_attach, :played_reply, :ok)
       view |> form("#agent-form", prompt: "What is this?") |> render_submit()
-      assert_receive {:asked, {:ask, "What is this?", [%{name: "b.gif"}]}}
+      assert_receive {:asked, {:ask, "What is this?", [%{name: "b.gif"}], _}}
       assert shown(view) == []
     end
 
@@ -552,7 +555,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       view |> element(".entry [title='Ask about this']") |> render_click()
       add(view, [{"a.png", @png}])
       view |> form("#agent-form", prompt: "") |> render_submit()
-      assert_receive {:asked, {:ask, "> alpha\n" <> _ = sent, [%{name: "a.png"}]}}
+      assert_receive {:asked, {:ask, "> alpha\n" <> _ = sent, [%{name: "a.png"}], _}}
 
       entry = %{id: 3, at: 3, kind: :question, text: String.trim(sent), pictures: 1}
       message = %{id: 7, text: String.trim(sent), held: false, pictures: 1}
@@ -582,13 +585,13 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert view |> element("#agent-next-7") |> render() =~ "2 pictures"
 
       picture = %BtAttach.Agent.Picture{name: "a.png", kind: "image/png", data: @png}
-      Application.put_env(:bt_attach, :played_reply, {:ok, "And these?", [picture]})
+      Application.put_env(:bt_attach, :played_reply, {:ok, "And these?", [picture], []})
       view |> element("#agent-next-7 [title^=Change]") |> render_click()
       assert shown(view) == [["image/png"]]
       refute has_element?(view, "#box .trouble")
 
       # None is lost, and it is said at once that they are too many.
-      Application.put_env(:bt_attach, :played_reply, {:ok, "", List.duplicate(picture, 5)})
+      Application.put_env(:bt_attach, :played_reply, {:ok, "", List.duplicate(picture, 5), []})
       view |> element("#agent-next-7 [title^=Change]") |> render_click()
       assert length(shown(view)) == 6
       assert view |> element("#box .trouble") |> render() =~ "5 pictures at most"
@@ -687,7 +690,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     refute has_element?(view, "#agent-next-7 [title=Send]")
     # Another one can be written.
     view |> form("#agent-form", prompt: "And save") |> render_submit()
-    assert_receive {:asked, {:ask, "And save", []}}
+    assert_receive {:asked, {:ask, "And save", [], _}}
 
     publish(view, waiting: [%{message | held: true}])
     assert view |> element("#agent-next-7") |> render() =~ "Not sent"
@@ -697,7 +700,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     assert_receive {:asked, {:take_back, 7}}
     refute_push_event(view, "agent_text", %{})
 
-    Application.put_env(:bt_attach, :played_reply, {:ok, "Then\ntest it", []})
+    Application.put_env(:bt_attach, :played_reply, {:ok, "Then\ntest it", [], []})
     view |> element("#agent-next-7 [title^=Change]") |> render_click()
     assert_push_event(view, "agent_text", %{text: "Then\ntest it"})
 
@@ -859,7 +862,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       run(view, "gamma")
       view |> element(".entry [title='Ask about this']") |> render_click()
       view |> form("#agent-form", prompt: "Why?") |> render_submit()
-      assert_receive {:asked, {:ask, sent, []}}
+      assert_receive {:asked, {:ask, sent, [], _}}
       assert [quoted, "Why?"] = String.split(sent, "\n\n")
       assert quoted =~ "> @notes.txt\n> @more.txt"
       assert quoted |> String.split("\n") |> Enum.all?(&String.starts_with?(&1, "> "))
@@ -871,7 +874,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       run(view, "beta")
       render_hook(view, "box", %{"mode" => "ask"})
       view |> form("#agent-form", prompt: "Hello") |> render_submit()
-      assert_receive {:asked, {:ask, "Hello", []}}
+      assert_receive {:asked, {:ask, "Hello", [], _}}
 
       for nth <- 1..2 do
         view |> element(".entry:nth-of-type(#{nth}) [title='Ask about this']") |> render_click()
@@ -883,12 +886,12 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       # An empty question is none, and keeps what goes along.
       Application.put_env(:bt_attach, :played_reply, {:error, :empty})
       view |> form("#agent-form", prompt: " ") |> render_submit()
-      assert_receive {:asked, {:ask, "", []}}
+      assert_receive {:asked, {:ask, "", [], _}}
       Application.delete_env(:bt_attach, :played_reply)
       assert count(view, ".goes-along li") == 1
 
       view |> form("#agent-form", prompt: "Why?\n> not a quote") |> render_submit()
-      assert_receive {:asked, {:ask, "> alpha\n> → " <> _ = sent, []}}
+      assert_receive {:asked, {:ask, "> alpha\n> → " <> _ = sent, [], _}}
       assert String.ends_with?(sent, "\n\nWhy?\n> not a quote")
       refute sent =~ "beta"
       assert count(view, ".goes-along li") == 0
@@ -994,7 +997,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       run(view, "why is the sky blue?")
       refute_receive {:asked, _}, 50
       view |> element(".entry button", "Ask the agent instead") |> render_click()
-      assert_receive {:asked, {:ask, "why is the sky blue?", []}}
+      assert_receive {:asked, {:ask, "why is the sky blue?", [], _}}
       assert has_element?(view, "#print-form[hidden]")
 
       # While the agent works it waits, and is not sent again: not by the link, nor by a
@@ -1006,7 +1009,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       now = %{@idle | status: :running, waiting: [waits]}
       :sys.replace_state(Conversation, fn {test, _} -> {test, now} end)
       render_click(view, "agent_instead", %{"id" => to_string(id)})
-      refute_receive {:asked, {:ask, _, []}}, 50
+      refute_receive {:asked, {:ask, _, [], _}}, 50
 
       run(view, "Counter spawn")
       refute has_element?(view, "button", "Ask the agent instead")
@@ -1030,7 +1033,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
 
     defp sends(view, prompt) do
       view |> form("#agent-form", prompt: prompt) |> render_submit()
-      assert_receive {:asked, {:ask, sent, []}}
+      assert_receive {:asked, {:ask, sent, [], _}}
       sent
     end
 
@@ -1148,6 +1151,108 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       for n <- 1..6, do: about(view, %{"what" => "text", "text" => "t#{n}", "from" => "a"})
       assert count(view, ".goes-along li") == 5
       assert has_element?(view, "#box .trouble", "No more than 5")
+    end
+
+    # An actor `c` with these fields, on its page in the Inspector.
+    defp inspecting(conn, fields, page \\ "/next/objects/c") do
+      pid = spawn(fn -> Process.sleep(:infinity) end)
+      on_exit(fn -> Process.exit(pid, :kill) end)
+      term = {:beamtalk_object, :Counter, :bt@counter, pid}
+
+      row = %{
+        pid: pid,
+        pid_text: "<0.901.0>",
+        class: :Counter,
+        module: :bt@counter,
+        system: false
+      }
+
+      Stub.put_bindings([{"c", term}])
+      Stub.put_actors([row])
+      Stub.seed_inspect_value("Counter", fields)
+      start_supervised!({Played, {self(), @idle}})
+      {:ok, view, _html} = live(conn, page)
+      {view, term}
+    end
+
+    defp lends(view, prompt) do
+      view |> form("#agent-form", prompt: prompt) |> render_submit()
+      assert_receive {:asked, {:ask, sent, [], objects}}
+      {sent, for(one <- objects, do: {one.name, one.object.()})}
+    end
+
+    test "an object goes along by a name that the IDE makes, and is lent with the question",
+         %{conn: conn} do
+      {view, term} = inspecting(conn, %{"value" => 3, "log" => [10, 20]})
+      about = "[aria-label='Ask the agent about c']"
+      view |> element(".title " <> about) |> render_click()
+      # A second click adds nothing, nor does the key.
+      view |> element(".title " <> about) |> render_click()
+      about(view, %{"what" => "here"})
+      assert count(view, ".goes-along li") == 1
+      assert has_element?(view, ".goes-along li", "Object")
+      assert has_element?(view, ".goes-along .what[title*='all of it']", "a Counter")
+      assert has_element?(view, ".goes-along .from", "c")
+
+      view |> element(".slot [aria-label='Ask the agent about log']") |> render_click()
+      assert has_element?(view, ".goes-along li:nth-child(2) .from", "c / log")
+
+      {sent, [{counter, ^term}, {log, [10, 20]}]} = lends(view, "Why?")
+      assert counter =~ ~r/\Aasked_[a-z0-9]{12}\z/
+
+      assert ["> About the object " <> first, "> About the object " <> second, "", "Why?"] =
+               String.split(sent, "\n")
+
+      assert first == "#{counter}, a Counter, the actor <0.901.0>"
+      assert String.starts_with?(second, log <> ", a")
+      # Not what the person calls it.
+      refute second =~ "log"
+      assert count(view, ".goes-along li") == 0
+      assert {"And?", []} = lends(view, "And?")
+    end
+
+    test "an object that is taken out of the box again is not lent", %{conn: conn} do
+      {view, _term} = inspecting(conn, %{"value" => 3})
+      about(view, %{"what" => "object", "slot" => "value"})
+      assert has_element?(view, ".goes-along li")
+      view |> element(".goes-along [title='Leave it out']") |> render_click()
+      assert {"Why?", []} = lends(view, "Why?")
+      # What the page doesn't have is not there.
+      about(view, %{"what" => "object", "slot" => "nope"})
+      assert count(view, ".goes-along li") == 0
+    end
+
+    test "a message that is taken back keeps its objects as long as it names them", context do
+      {view, term} = inspecting(context.conn, %{})
+      lent = BtAttach.Agent.Lent.new(term)
+      text = "> About the object #{lent.name}, a Counter\n\nWhy?"
+      publish(view, waiting: [%{id: 7, text: text, held: true, pictures: 0}], status: :running)
+      name = lent.name
+
+      for {sent, left} <- [{text, [{name, term}]}, {"Why?", []}] do
+        Application.put_env(:bt_attach, :played_reply, {:ok, text, [], [lent]})
+        render_click(view, "agent_edit", %{"id" => "7"})
+        assert_receive {:asked, {:take_back, 7}}
+        Application.delete_env(:bt_attach, :played_reply)
+        assert {_, ^left} = lends(view, sent)
+      end
+    end
+
+    test "an object that can't be lent stays in the box, and the box says why", %{conn: conn} do
+      {view, _term} = inspecting(conn, %{})
+      about(view, %{"what" => "here"})
+      reply = {:error, {:not_lent, "The workspace is not reachable."}}
+      Application.put_env(:bt_attach, :played_reply, reply)
+      lends(view, "Why?")
+      assert has_element?(view, "#box .trouble", "Not sent: The workspace is not reachable.")
+      assert count(view, ".goes-along li") == 1
+    end
+
+    test "an object that is gone can't be asked about", %{conn: conn} do
+      {view, _term} = inspecting(conn, %{}, "/next/objects/nope")
+      refute has_element?(view, "#page .to-ask")
+      about(view, %{"what" => "here"})
+      assert count(view, ".goes-along li") == 0
     end
 
     test "without an agent nothing offers it", %{conn: conn} do

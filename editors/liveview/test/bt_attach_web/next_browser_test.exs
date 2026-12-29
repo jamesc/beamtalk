@@ -928,6 +928,96 @@ defmodule BtAttachWeb.NextBrowserTest do
       )
     end
 
+    # A list `held` in the session of the page, on its own page in the Inspector.
+    defp inspecting(conn) do
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected #work-cm .cm-content")
+      |> type("#work-cm .cm-content", "held := #(41, #(2, 3), #ok)")
+      # A finger has no Enter that runs.
+      |> click("#work-run")
+      |> assert_has(".entry .value", text: "41")
+      |> visit("/next/objects/held")
+      |> assert_has(".phx-connected .slot:nth-child(3)", text: "ok")
+    end
+
+    test "an object and what it holds go along, and the agent can use them by their names",
+         %{conn: conn} do
+      shown = "getComputedStyle(document.querySelector('.slot:nth-child(2) .to-ask')).opacity"
+
+      name =
+        "document.querySelector('.question .quoted').textContent.match(/asked_[a-z0-9]{12}/)[0]"
+
+      conn
+      |> inspecting()
+      # With a mouse, the button of a row shows on that row.
+      |> evaluate(shown, fn opacity -> assert opacity == "0" end)
+      |> click(".slot:nth-child(2) .to-ask")
+      |> evaluate(shown, fn opacity -> assert opacity == "1" end)
+      |> assert_has(".goes-along li", text: "held / 2")
+      |> click(".title .to-ask")
+      |> assert_has(".goes-along li:nth-child(2)", text: "Object")
+      |> type("#agent-in", "say")
+      |> press("#agent-in", "Enter")
+      |> assert_has(".question .quoted", text: "About the object asked_", timeout: 40_000)
+      |> refute_has(".goes-along li")
+      |> refute_has("#agent-stop")
+      |> evaluate(name, &send(self(), {:name, &1}))
+      |> then(fn conn ->
+        assert_received {:name, name}
+        code = name <> " size"
+
+        conn
+        |> type("#agent-in", ~s(mcp evaluate {"code": "#{code}"}))
+        |> press("#agent-in", "Enter")
+        |> is_asked(code)
+      end)
+      |> evaluate("new Promise((resolve) => setTimeout(resolve, 600))")
+      |> click(".may button", "Allow once")
+      |> assert_has(".said.step .dot.ok")
+      |> refute_has("#agent-stop")
+      |> click(".said.step summary")
+      |> assert_has(".said.step .given", text: "2")
+      # It is not among the person's names.
+      |> visit("/next/objects")
+      |> assert_has(".phx-connected #named", text: "held")
+      |> refute_has("#named", text: "asked_")
+    end
+
+    @tag browser_context_opts: [viewport: %{width: 390, height: 800}, has_touch: true]
+    test "on a phone the buttons of an object show, and cover nothing that is tapped",
+         %{conn: conn} do
+      conn
+      |> inspecting()
+      |> evaluate(
+        """
+        (() => {
+          // What a finger hits: the button and the room that it has around it.
+          const room = (button) => {
+            const { left, right, top, bottom } = button.getBoundingClientRect()
+            return { left: left - 10, right: right + 10, top: top - 10, bottom: bottom + 10 }
+          }
+          const all = [...document.querySelectorAll("#page .to-ask")]
+          const others = [...document.querySelectorAll("#page a, #page button, .shutter .icon")]
+          const apart = (a, b) =>
+            a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top
+          return all.length === 4 && all.every((one) => {
+            const at = room(one)
+            return at.right <= innerWidth && getComputedStyle(one).opacity === "1" &&
+              others.every((other) => other === one || apart(at, other.getBoundingClientRect()))
+          })
+        })()
+        """,
+        &assert/1
+      )
+      |> click(".slot:nth-child(2) .to-ask")
+      |> assert_has(".goes-along li", text: "held / 2")
+      |> evaluate(
+        "document.querySelector('.goes-along button').getBoundingClientRect().right <= innerWidth",
+        &assert/1
+      )
+    end
+
     test "while nobody looks, the title says that it waits, and no longer once it doesn't",
          %{conn: conn} do
       # A page in a test has the focus always.

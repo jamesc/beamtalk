@@ -194,6 +194,24 @@ does. Confirm is consent, not a sandbox:
   `>`, and every line that goes along does. That was tried with Claude Code 2.1.358 against
   a stand-in for the model's service, which recorded what was sent. It rests on Claude Code,
   which can change it.
+- **A live object can go along, too** (BT-7371). The agent gets a name for it, `asked_` and 12
+  random characters, that works in the code it evaluates (`BtAttach.Agent.Lent`,
+  `beamtalk_workspace_lent_names`).
+  - *What it opens up:* all that the object holds and refers to, not only what the page shows.
+    Actors were in the agent's reach before; a value that only the person's session held was
+    not. Evaluating is a question in *Confirm*, as before. What a tool answers goes to the
+    model's provider.
+  - *Secret fields* are redacted when an object is printed, inspected, traced or named in an
+    error, as for every client. A test reads a lent value, a list with one and an actor in each
+    of these ways. Code that asks the object for the field itself gets it, and so does a class
+    that prints it in its own `printString`.
+  - *Who can use the name:* every session of the workspace, if it knows it. It is in no list,
+    and the table that has it is private to one process. The text of a conversation has it, but
+    it stops working when the conversation ends.
+  - *How it ends:* the workspace watches a process of the front that lives as long as the
+    conversation. The end of the front, a crash and a lost connection end it, too. At most 20
+    objects for a conversation. Code can keep what it got by a name elsewhere, as it can with
+    anything.
 
 **The project's `AGENTS.md`** (or `CLAUDE.md`; `BtAttach.Agent.Guide`, BT-7346) reaches the
 model with the first question and without one to the person. Whoever writes the project
