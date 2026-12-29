@@ -6,6 +6,9 @@ defmodule BtAttachWeb.Live.Evaluation do
   Evaluate code in a session, for every place of the IDE that does. An evaluation that
   takes longer than the workspace is waited for is stopped there too: nobody would see
   what it gives, and until it ends the session runs nothing else (BT-5081, BT-7459).
+
+  Not for what has to end once it began, such as loading the project. And only while the
+  page is there: when it goes before the time is up, nobody stops the evaluation.
   """
 
   alias BtAttach.Facade

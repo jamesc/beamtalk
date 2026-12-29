@@ -799,7 +799,7 @@ defmodule BtAttachWeb.NextLive do
   end
 
   defp evaluate_code(pid, kind, code, ctx) do
-    case Evaluation.run(pid, code, ctx) do
+    case answer(pid, kind, code, ctx) do
       # Every file of the project is loaded, which only a sync can say.
       {:ok, %{errors: [], unchangedCount: _} = term, output, warnings} when kind == :load ->
         {:synced, {code, {:ok, Workspace.render_term(term)}, output, warnings}}
@@ -816,6 +816,13 @@ defmodule BtAttachWeb.NextLive do
         {code, {:error, Code.error_text(other)}, nil, []}
     end
   end
+
+  # A load goes on when the page stopped waiting: stopped half way, it would leave some
+  # classes new and others old, and the next one would begin again from the start.
+  defp answer(pid, :load, code, ctx),
+    do: Facade.dispatch(:eval, %{session_pid: pid, code: code}, ctx)
+
+  defp answer(pid, _kind, code, ctx), do: Evaluation.run(pid, code, ctx)
 
   @impl true
   def handle_async(:look, _result, %{assigns: %{attached: true}} = socket),
