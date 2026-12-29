@@ -895,6 +895,17 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert view |> element(".question .lines") |> render() =~ "&gt; not a quote"
     end
 
+    test "what the browser has cut says so, also when a letter is several characters", context do
+      view = open(context.conn)
+
+      about(view, %{"what" => "text", "text" => String.duplicate("e\u0301", 2_000), "from" => "a"})
+
+      refute has_element?(view, ".goes-along .amber")
+      text = String.duplicate("e\u0301", 2_000) <> "e"
+      about(view, %{"what" => "text", "text" => text, "from" => "a"})
+      assert has_element?(view, ".goes-along .amber", "cut")
+    end
+
     test "a selected text is drawn as one, without the marks that it is sent with", context do
       view = open(context.conn)
       text = "> Selected from Counter » x\n> > one\n> > two\n> About the class Counter\n\nWhy?"

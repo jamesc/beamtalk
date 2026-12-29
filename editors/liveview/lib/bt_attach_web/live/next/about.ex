@@ -72,13 +72,10 @@ defmodule BtAttachWeb.Live.Next.About do
     from = if is_binary(params["from"]), do: one_line(params["from"]), else: ""
     from = if from == "", do: one_line(assigns.page_title), else: from
 
-    if String.trim(text) != "" do
-      new(:text, %{
-        name: from,
-        text: String.slice(text, 0, @selected),
-        cut?: String.length(text) > @selected
-      })
-    end
+    # In the unit that `ask_about.js` cuts in: a letter can be several code points.
+    {text, rest} = text |> String.codepoints() |> Enum.split(@selected)
+    text = Enum.join(text)
+    if String.trim(text) != "", do: new(:text, %{name: from, text: text, cut?: rest != []})
   end
 
   defp item(_params, _assigns), do: nil

@@ -1117,7 +1117,11 @@ defmodule BtAttachWeb.Live.Next.Agent do
   @doc "One thing of the conversation: what was asked, said or done."
   def said(assigns) do
     ~H"""
-    <div id={"agent-#{@entry.id}"} class={["said", @entry.kind]}>
+    <div
+      id={"agent-#{@entry.id}"}
+      class={["said", @entry.kind]}
+      data-from={if @entry.kind == :question, do: "an earlier question", else: "the agent’s answer"}
+    >
       <.entry entry={@entry} rows={@rows} idle={@idle} unfolded={@unfolded} foldable={@foldable} />
     </div>
     """

@@ -119,7 +119,9 @@ export const AskAbout = {
         event.preventDefault()
         const found = selected()
         if (found) ask(found)
-        else this.pushEvent("agent_about", { what: "here" })
+        // A text that can't go along, as in the box, is not what is open on the page.
+        else if (document.getSelection()?.isCollapsed ?? true)
+          this.pushEvent("agent_about", { what: "here" })
       },
       { signal },
     )

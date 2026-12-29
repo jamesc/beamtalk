@@ -699,8 +699,18 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> evaluate(
         "document.getElementById('work-cm').cmView.dispatch({changes: {from: 0, insert: '1 + '}})"
       )
+      # What is selected there is neither a text to ask about nor the open method.
+      |> evaluate("""
+      (() => {
+        const view = document.getElementById("work-cm").cmView
+        view.focus()
+        view.dispatch({ selection: { anchor: 0, head: 3 } })
+      })()
+      """)
+      |> press("#work-cm .cm-content", "Control+j")
       |> refute_has("#ask-selected:not([hidden])")
-      |> evaluate(select)
+      |> refute_has(".goes-along")
+      |> evaluate("document.activeElement.blur(); " <> select)
       |> click("#ask-selected:not([hidden])")
       |> assert_has(".goes-along .from", text: "Collection » collect:")
       |> refute_has("#ask-selected:not([hidden])")
