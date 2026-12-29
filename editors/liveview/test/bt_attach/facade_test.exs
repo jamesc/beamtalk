@@ -133,6 +133,8 @@ defmodule BtAttach.FacadeTest do
     def statements(pid, code), do: record({:statements, pid, code}) && {:ok, [code]}
 
     def input_finished(pid, code), do: record({:input_finished, pid, code}) && {:ok, false}
+    def command(line), do: record({:command, line}) && {:ok, %{"kind" => "unknown"}}
+    def erlang_help(module, function), do: record({:erlang_help, module, function}) && {:ok, "t"}
 
     # BT-2556: parse-only diagnostics for the CodeMirror editors. BT-2569: `mode`
     # selects the parse grammar ("expression" | "method").
@@ -775,6 +777,16 @@ defmodule BtAttach.FacadeTest do
     assert Facade.dispatch(:statements, %{session_pid: self(), code: "1"}) == {:ok, ["1"]}
     assert {:statements, self(), "1"} in RecordingClient.calls()
     assert Facade.dispatch(:statements, %{session_pid: self()}) == {:error, :invalid_params}
+  end
+
+  test "command and erlang_help route to the client, for the Observer too (BT-7358)" do
+    assert Facade.capability(:command) == :read
+    assert Facade.dispatch(:command, %{line: ":x"}) == {:ok, %{"kind" => "unknown"}}
+    assert Facade.dispatch(:command, %{}) == {:error, :invalid_params}
+    assert Facade.capability(:erlang_help) == :read
+    assert Facade.dispatch(:erlang_help, %{module: "lists", function: nil}) == {:ok, "t"}
+    assert Facade.dispatch(:erlang_help, %{module: :lists}) == {:error, :invalid_params}
+    assert [{:command, ":x"}, {:erlang_help, "lists", nil}] = RecordingClient.calls()
   end
 
   test "input_finished routes to the client, for the Observer too (BT-7358)" do

@@ -26,7 +26,6 @@ defmodule BtAttachWeb.NextLive do
   import BtAttachWeb.Live.ShellComponents, only: [logout: 1]
 
   alias BtAttach.Facade
-  alias BtAttach.HelpText
   alias BtAttach.Workspace
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.Next.Agent
@@ -34,6 +33,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Changes
   alias BtAttachWeb.Live.Next.ClassList
   alias BtAttachWeb.Live.Next.Code
+  alias BtAttachWeb.Live.Next.Commands
   alias BtAttachWeb.Live.Next.Files
   alias BtAttachWeb.Live.Next.Find
   alias BtAttachWeb.Live.Next.Native
@@ -398,14 +398,11 @@ defmodule BtAttachWeb.NextLive do
   # id: here there is one editor, whose class the open edit names.
   def handle_event(event, params, socket) when event in ["complete", "hover", "diagnostics"] do
     # A command such as `:help Counter` is not code, so nothing is wrong with it.
-    if event == "diagnostics" and command?(params),
-      do: {:reply, %{"diagnostics" => []}, socket},
-      else:
-        SystemBrowser.handle_event(
-          event,
-          params,
-          assign(socket, :tabs, edited_tab(socket.assigns))
-        )
+    case {event, command?(params)} do
+      {"diagnostics", true} -> {:reply, %{"diagnostics" => []}, socket}
+      {"complete", true} -> complete_command(params, socket)
+      _ -> editor_event(event, params, socket)
+    end
   end
 
   # ⌘-click in the editor: the class, or everything that has the selector.
@@ -555,6 +552,10 @@ defmodule BtAttachWeb.NextLive do
     # nothing to interrupt.
     socket = assign(socket, :work_stopped, true)
 
+    # Files that a command loads do not run in the session.
+    if load = socket.assigns.work_load,
+      do: Facade.dispatch(:cancel_tests, %{run: load}, RequestContext.build(socket))
+
     case Facade.dispatch(:interrupt, %{session_pid: pid}, RequestContext.build(socket)) do
       :ok ->
         {:noreply, socket}
@@ -675,7 +676,7 @@ defmodule BtAttachWeb.NextLive do
 
   # A command is no code, and what a workspace cannot tell runs as it is written.
   defp unfinished?(%{assigns: %{session_pid: pid}} = socket, code) do
-    is_pid(pid) and String.trim(code) != "" and HelpText.command(code) == nil and
+    is_pid(pid) and String.trim(code) != "" and not Commands.command?(code) and
       Facade.dispatch(
         :input_finished,
         %{session_pid: pid, code: code},
@@ -685,7 +686,7 @@ defmodule BtAttachWeb.NextLive do
 
   # A workspace that cannot tell runs the text as one piece. A command is no code.
   defp statements(pid, code, ctx) do
-    case HelpText.command(code) == nil and
+    case not Commands.command?(code) and
            Facade.dispatch(:statements, %{session_pid: pid, code: code}, ctx) do
       {:ok, [_ | _] = statements} -> statements
       _ -> [code]
@@ -693,17 +694,13 @@ defmodule BtAttachWeb.NextLive do
   end
 
   defp evaluate(pid, kind, code, ctx) do
-    case kind == :print and HelpText.command(code) do
-      {:run, expression} -> evaluate(pid, kind, code, expression, ctx)
-      {:say, text} -> {code, {:ok, nil}, text, []}
-      {:unknown, text} -> {code, {:error, text}, nil, []}
-      _code -> evaluate(pid, kind, code, code, ctx)
-    end
+    if kind == :print and Commands.command?(code),
+      do: {:command, Commands.ask(pid, code, ctx)},
+      else: evaluate_code(pid, kind, code, ctx)
   end
 
-  # What runs is `source`; it is listed as `code`.
-  defp evaluate(pid, kind, code, source, ctx) do
-    case Facade.dispatch(:eval, %{session_pid: pid, code: source}, ctx) do
+  defp evaluate_code(pid, kind, code, ctx) do
+    case Facade.dispatch(:eval, %{session_pid: pid, code: code}, ctx) do
       # Every file of the project is loaded, which only a sync can say.
       {:ok, %{errors: [], unchangedCount: _} = term, output, warnings} when kind == :load ->
         {:synced, {code, {:ok, Workspace.render_term(term)}, output, warnings}}
@@ -735,6 +732,30 @@ defmodule BtAttachWeb.NextLive do
   def handle_async(:run, {:ok, {:synced, outcome}}, socket),
     do: handle_async(:run, {:ok, outcome}, assign(socket, :synced, true))
 
+  # One request after the other, so that Stop ends a command between two of them too.
+  def handle_async(:run, {:ok, {:command, %{requests: [_ | _]} = state}}, socket) do
+    if socket.assigns.work_stopped do
+      handle_async(:run, {:ok, {:command, Commands.stopped(state)}}, socket)
+    else
+      ctx = RequestContext.build(socket)
+      load = TestRunner.new_run_id()
+
+      {:noreply,
+       socket
+       |> assign(:work_load, load)
+       |> start_async(:run, fn -> {:command, Commands.step(state, load, ctx)} end)}
+    end
+  end
+
+  # The list goes, and what ran is on it no more.
+  def handle_async(:run, {:ok, {:command, %{clear: true}}}, socket),
+    do: {:noreply, socket |> assign(pending: nil, pending_rest: []) |> Work.clear() |> ran()}
+
+  def handle_async(:run, {:ok, {:command, state}}, socket) do
+    socket = if state[:synced], do: assign(socket, :synced, true), else: socket
+    listed(socket, Commands.outcome(state), nil)
+  end
+
   def handle_async(:run, {:ok, {ran, result, output, warnings}}, socket) do
     {code, object, answer} =
       case ran do
@@ -752,9 +773,34 @@ defmodule BtAttachWeb.NextLive do
       warnings: Warnings.block(warnings)
     }
 
+    listed(socket, outcome, answer)
+  end
+
+  def handle_async(:run, {:exit, reason}, socket) do
+    Logger.error("evaluation task crashed: #{inspect(reason)}", domain: [:beamtalk, :liveview])
+
+    {:noreply,
+     socket
+     |> assign(running: nil, loading: false, work_load: nil)
+     |> Work.add(
+       %{code: socket.assigns.pending || "", error: "The evaluation ended unexpectedly."},
+       socket.assigns.pending_rest
+     )}
+  end
+
+  def handle_async(:test_op, result, socket) do
+    {:noreply, socket} = TestRunner.handle_async(:test_op, result, socket)
+    {:noreply, Tests.finish(socket, result)}
+  end
+
+  def handle_async(:test_discover, result, socket),
+    do: TestRunner.handle_async(:test_discover, result, socket)
+
+  # What ran has given `outcome`; the next statement goes on, or nothing runs.
+  defp listed(socket, outcome, answer) do
     # Stop or a mistake ends the row of statements.
     rest = socket.assigns.pending_rest
-    goes_on? = rest != [] and outcome.error == nil and not socket.assigns.work_stopped
+    goes_on? = rest != [] and outcome[:error] == nil and not socket.assigns.work_stopped
 
     socket =
       case socket.assigns.running do
@@ -774,28 +820,8 @@ defmodule BtAttachWeb.NextLive do
     if goes_on?, do: {:noreply, run_next(socket, rest)}, else: {:noreply, ran(socket)}
   end
 
-  def handle_async(:run, {:exit, reason}, socket) do
-    Logger.error("evaluation task crashed: #{inspect(reason)}", domain: [:beamtalk, :liveview])
-
-    {:noreply,
-     socket
-     |> assign(running: nil, loading: false)
-     |> Work.add(
-       %{code: socket.assigns.pending || "", error: "The evaluation ended unexpectedly."},
-       socket.assigns.pending_rest
-     )}
-  end
-
-  def handle_async(:test_op, result, socket) do
-    {:noreply, socket} = TestRunner.handle_async(:test_op, result, socket)
-    {:noreply, Tests.finish(socket, result)}
-  end
-
-  def handle_async(:test_discover, result, socket),
-    do: TestRunner.handle_async(:test_discover, result, socket)
-
   defp ran(socket) do
-    socket = assign(socket, :running, nil)
+    socket = assign(socket, running: nil, work_load: nil)
     if socket.assigns.loading, do: loaded(socket), else: after_run(socket)
   end
 
@@ -893,9 +919,20 @@ defmodule BtAttachWeb.NextLive do
 
   # Only the Workspace panel takes commands, and its box is no tab.
   defp command?(%{"code" => code} = params) when is_binary(code),
-    do: params["tab_id"] == nil and HelpText.command(code) != nil
+    do: params["tab_id"] == nil and Commands.command?(code)
 
   defp command?(_params), do: false
+
+  defp complete_command(%{"code" => code} = params, socket) do
+    case Commands.offer(code, RequestContext.build(socket)) do
+      nil -> editor_event("complete", %{params | "code" => Commands.subject(code)}, socket)
+      offered -> {:reply, %{"completions" => offered}, socket}
+    end
+  end
+
+  defp editor_event(event, params, socket),
+    do:
+      SystemBrowser.handle_event(event, params, assign(socket, :tabs, edited_tab(socket.assigns)))
 
   defp edited_tab(%{editing: %{key: {class, side, _}}}),
     do: [%{id: "next", kind: :method, class: class, side: side}]

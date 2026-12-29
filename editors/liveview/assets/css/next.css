@@ -172,6 +172,13 @@ html:not([data-app]) .project.in-app, html[data-app] strong.project { display: n
 /* Every line of a String begins where its first one does, after the arrow. */
 .entry .given.lined { padding-left: calc(8px + 2ch); text-indent: -2ch; }
 .entry .folding .doc { padding: 0 8px; }
+/* What a command answers: names, each with what belongs to it. */
+.pairs { margin: 0; padding: 0 8px; display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: 2px 12px; line-height: 20px; }
+.pairs :is(dt, dd) { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.pairs dd:not(.mono) { color: var(--mute); }
+.entry .names { display: flex; flex-wrap: wrap; gap: 0 10px; }
+.entry .failed { padding: 4px 8px 0; }
+.entry .failed p { margin: 0; }
 .work .doc pre.doc-code { background: var(--bg); }
 .folding.short { max-height: 300px; overflow: hidden; mask-image: linear-gradient(#000 75%, transparent); }
 .said .folding.short { max-height: 200px; }
@@ -474,6 +481,7 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .cm-tooltip .cm-hover-doc .doc-h { font-size: 14px; font-weight: 600; }
 .cm-tooltip .cm-hover-doc pre { margin: 0; white-space: pre-wrap; font-family: var(--mono); font-size: 12px; }
 .cm-tooltip-autocomplete.cm-tooltip > ul { font-family: var(--mono); font-size: 12.5px; }
+.cm-tooltip-autocomplete .cm-completionDetail { font: 13px Inter, system-ui, sans-serif; color: var(--mute); }
 .cm-tooltip-autocomplete.cm-tooltip > ul > li[aria-selected] { background: var(--pick); color: var(--ink); }
 
 /* Objects */

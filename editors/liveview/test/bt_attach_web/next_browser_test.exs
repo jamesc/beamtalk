@@ -250,6 +250,29 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> assert_has(".entry .value", text: "Collection")
   end
 
+  test "a colon offers the commands, and one of them runs", %{conn: conn} do
+    conn
+    |> visit("/next")
+    |> assert_has("body .phx-connected")
+    |> type("#work-cm .cm-content", "answer := 42")
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has(".entry .value", text: "42")
+    |> type("#work-cm .cm-content", ":")
+    |> assert_has(".cm-tooltip-autocomplete li", text: ":test")
+    |> assert_has(".cm-tooltip-autocomplete li", text: "local binding names")
+    |> type("#work-cm .cm-content", "bi")
+    |> assert_has(".cm-tooltip-autocomplete li[aria-selected]", text: ":bindings")
+    # The first Enter takes it, once the list has been there for 75 ms. The second runs.
+    |> evaluate("new Promise((done) => setTimeout(done, 150))")
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has("#work-cm .cm-line", text: ":bindings", exact: true)
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has(".entry:last-child .pairs dt a", text: "answer")
+    |> assert_has(".entry:last-child .pairs dd", text: "42")
+    |> type("#work-cm .cm-content", ~s(Package named: "std))
+    |> assert_has(".cm-tooltip-autocomplete li", text: "stdlib")
+  end
+
   test "help is documentation, and a String keeps its lines but is copied as it is written", %{
     conn: conn
   } do

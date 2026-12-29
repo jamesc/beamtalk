@@ -440,6 +440,20 @@
       }
     },
     {
+      "line": ":flush",
+      "answer": {
+        "kind": "unsupported",
+        "command": ":flush"
+      }
+    },
+    {
+      "line": ":show-codegen 1",
+      "answer": {
+        "kind": "unsupported",
+        "command": ":show-codegen"
+      }
+    },
+    {
       "line": ":tset",
       "answer": {
         "kind": "unknown",

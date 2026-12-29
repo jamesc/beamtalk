@@ -3,68 +3,20 @@
 
 defmodule BtAttach.HelpText do
   @moduledoc """
-  Help in the Workspace panel of `/next` (BT-7357): what `:help` asks for, and the
-  text that `Beamtalk help:` answers as Markdown for `BtAttach.DocFormat`.
+  The text that `Beamtalk help:` and `:help` answer, as Markdown for `BtAttach.DocFormat`
+  in the Workspace panel of `/next` (BT-7357).
 
   The text is made for a terminal (`beamtalk_interface.erl`, and for Erlang
   `beamtalk_erlang_help.erl`): the doc comment in it
   is Markdown, but the lines around it are not.
   """
 
-  @help [":help", ":h", ":?"]
   @fence "~~~~~~~~"
-
-  @say "`:help Counter` shows what a class is for and its methods, " <>
-         "`:help Counter increment` one method, `:help Counter class` the class side, " <>
-         "and `:help Erlang lists` an Erlang module."
-
-  @doc """
-  What a line that starts with a colon asks for, or `nil` for code: an expression to
-  run, a text to show, or that there is no such command here.
-
-  The forms of `:help` are those of the terminal (`help_request_for` in
-  `repl_meta_commands.rs`); `help_command_cases.json` has the cases both are tested
-  with.
-  """
-  @spec command(String.t()) :: {:run | :say | :unknown, String.t()} | nil
-  def command(code) do
-    code = String.trim(code)
-
-    if code =~ ~r/\A:[\w?][^\n]*\z/ do
-      case String.split(code) do
-        [name] when name in @help ->
-          {:say, @say}
-
-        [name | args] when name in @help ->
-          {:run, expression(args)}
-
-        [name | _] ->
-          {:unknown, "`#{name}` is not a command of this panel, only `:help` is."}
-      end
-    end
-  end
-
-  defp expression(["Erlang", module]), do: ~s(Beamtalk erlangHelp: "#{module}")
-
-  defp expression(["Erlang", module, function | _]),
-    do: ~s(Beamtalk erlangHelp: "#{module}" selector: ##{bare(function)})
-
-  defp expression([class, "class"]), do: "Beamtalk help: #{class} class"
-  defp expression([class, "class", selector | _]), do: method("#{class} class", selector)
-  defp expression([class]), do: "Beamtalk help: #{class}"
-  defp expression([class, selector | _]), do: method(class, selector)
-
-  defp method(class, selector),
-    do: "Beamtalk help: #{class} selector: ##{bare(selector)}"
-
-  defp bare(selector), do: String.trim_leading(selector, "#")
 
   @doc "Whether what the statement `code` answers is a help text."
   @spec asks?(String.t()) :: boolean()
   def asks?(code),
-    do:
-      match?({:run, _}, command(code)) or
-        code =~ ~r/\A\s*(\w+\s*:=\s*)?Beamtalk\s+(help|erlangHelp):/
+    do: code =~ ~r/\A\s*(\w+\s*:=\s*)?Beamtalk\s+(help|erlangHelp):/
 
   @doc "A help text as Markdown. One of an unknown shape keeps its lines."
   @spec to_markdown(String.t()) :: String.t()

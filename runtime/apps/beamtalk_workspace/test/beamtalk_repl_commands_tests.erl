@@ -7,7 +7,7 @@
 
 -moduledoc """
 What a `:` line means (`command` op, BT-7358), over the fixture that the
-terminal's table is tested with too.
+terminal and the IDE's box are tested with too.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -29,22 +29,6 @@ lines_match_the_fixture_test_() ->
     [
         {Line, ?_assertEqual(Answer, beamtalk_repl_commands:answer(Line))}
      || #{<<"line">> := Line, <<"answer">> := Answer} <- maps:get(<<"cases">>, fixture())
-    ].
-
-%% The IDE's box still parses `:help` by itself, tested with these cases.
-help_of_the_box_test_() ->
-    #{<<"cases">> := Cases} = beamtalk_test_corpus:load_json_fixture([
-        "crates", "beamtalk-cli", "tests", "fixtures", "help_command_cases.json"
-    ]),
-    [
-        {Args,
-            ?_assertMatch(
-                #{<<"requests">> := [Request]} when
-                    map_get(<<"op">>, Request) =:= <<"erlang-help">> orelse
-                        map_get(<<"code">>, Request) =:= map_get(<<"expression">>, Case),
-                beamtalk_repl_commands:answer(<<":help ", Args/binary>>)
-            )}
-     || #{<<"args">> := Args} = Case <- Cases
     ].
 
 %% Every form of every command is answered, and only as its row says.

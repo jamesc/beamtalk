@@ -6,50 +6,8 @@ defmodule BtAttach.HelpTextTest do
 
   alias BtAttach.HelpText
 
-  describe "command/1" do
-    @fixture Path.expand(
-               "../../../../crates/beamtalk-cli/tests/fixtures/help_command_cases.json",
-               __DIR__
-             )
-    @external_resource @fixture
-
-    # The REPL reads the same cases (`crates/beamtalk-cli/src/repl_meta_commands.rs`).
-    for %{"args" => args} = asked <-
-          @fixture |> File.read!() |> :json.decode() |> Map.fetch!("cases") do
-      expression =
-        case asked do
-          %{"expression" => expression} -> expression
-          %{"module" => m, "function" => f} -> ~s(Beamtalk erlangHelp: "#{m}" selector: ##{f})
-          %{"module" => m} -> ~s(Beamtalk erlangHelp: "#{m}")
-        end
-
-      test "conformance: #{args}" do
-        assert HelpText.command(":help #{unquote(args)}") == {:run, unquote(expression)}
-        assert HelpText.command(" :h  #{unquote(args)}\n") == {:run, unquote(expression)}
-      end
-    end
-
-    test "`:help` alone says what it is for" do
-      assert {:say, text} = HelpText.command(":help")
-      assert text =~ ":help Counter increment"
-      assert HelpText.command(":?") == {:say, text}
-    end
-
-    test "another command of the terminal is named, not run" do
-      assert {:unknown, text} = HelpText.command(":sync now")
-      assert text =~ "`:sync`"
-      assert text =~ "`:help`"
-    end
-
-    test "code is no command" do
-      for code <- ["Beamtalk help: Counter", "x := 1", ":help A\nB", "", ":", ": x"],
-          do: assert(HelpText.command(code) == nil, code)
-    end
-  end
-
   test "asks?/1 tells the code whose answer is help" do
     for code <- [
-          ":help Counter",
           "Beamtalk help: #Package selector: #classes:",
           "h := Beamtalk help: Counter.",
           "Beamtalk  erlangHelp: \"lists\""

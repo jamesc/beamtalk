@@ -1077,6 +1077,44 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
+  What the line `line`, which starts with a colon, means (`command` op, BT-7358): a map
+  with a `"kind"`, as `docs/repl-protocol.md` lists them. Nothing is run.
+  """
+  @spec command(String.t()) :: {:ok, map()} | {:error, term()}
+  def command(line) when is_binary(line) do
+    case dispatch_simple("command", %{"line" => line}) do
+      {:value, %{"kind" => _} = answer} ->
+        {:ok, Map.new(answer, fn {k, v} -> {k, null_to_nil(v)} end)}
+
+      {:error, reason} ->
+        {:error, reason}
+
+      {:badrpc, reason} ->
+        {:error, {:unreachable, reason}}
+
+      other ->
+        {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  @doc """
+  The documentation of the Erlang module `module`, or of its function `function`
+  (`erlang-help` op).
+  """
+  @spec erlang_help(String.t(), String.t() | nil) :: {:ok, String.t()} | {:error, term()}
+  def erlang_help(module, function) when is_binary(module) do
+    case dispatch_simple(
+           "erlang-help",
+           %{"module" => module} |> maybe_put_param("function", function)
+         ) do
+      {:docs, text} when is_binary(text) -> {:ok, text}
+      {:error, reason} -> {:error, reason}
+      {:badrpc, reason} -> {:error, {:unreachable, reason}}
+      other -> {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  @doc """
   Discover loaded `TestCase` subclasses + their test selectors via the
   `list-tests` op (BT-2557) — the cockpit test-runner pane's catalogue.
 
@@ -1204,6 +1242,11 @@ defmodule BtAttach.Workspace do
       other -> {:error, {:unexpected_reply, other}}
     end
   end
+
+  @doc "What the `TestResult` `term` says, as `run_tests/2` gives it; `nil` for another value."
+  @spec test_result(term()) :: map() | nil
+  def test_result(%{:"$beamtalk_class" => :TestResult} = term), do: normalize_test_result(term)
+  def test_result(_term), do: nil
 
   # Project a backend `TestResult` term (atom-keyed, live `tests` list) onto a
   # string-keyed wire map the LiveView can render directly.

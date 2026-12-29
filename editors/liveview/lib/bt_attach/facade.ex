@@ -104,6 +104,10 @@ defmodule BtAttach.Facade do
     # parses it.
     statements: :read,
     input_finished: :read,
+    # BT-7358: what a `:` line means. It does nothing: what the line asks for is
+    # dispatched here again, each op by its own class.
+    command: :read,
+    erlang_help: :read,
     changes: :read,
     # ADR 0096 (BT-2488): the System Browser browse facade — four read-only
     # ops backing the four-pane navigator. They trigger no user code (pure
@@ -297,6 +301,8 @@ defmodule BtAttach.Facade do
     diagnostics: ["diagnostics"],
     statements: ["statements"],
     input_finished: ["input-finished"],
+    command: ["command"],
+    erlang_help: ["erlang-help"],
     changes: ["changes"],
     browse_classes: ["browse-classes"],
     browse_protocols: ["browse-protocols"],
@@ -696,6 +702,15 @@ defmodule BtAttach.Facade do
        do: client().input_finished(pid, code)
 
   defp invoke(:input_finished, _params, _ctx), do: {:error, :invalid_params}
+
+  defp invoke(:command, %{line: line}, _ctx) when is_binary(line), do: client().command(line)
+  defp invoke(:command, _params, _ctx), do: {:error, :invalid_params}
+
+  defp invoke(:erlang_help, %{module: module, function: function}, _ctx)
+       when is_binary(module) and (is_binary(function) or is_nil(function)),
+       do: client().erlang_help(module, function)
+
+  defp invoke(:erlang_help, _params, _ctx), do: {:error, :invalid_params}
 
   # BT-2557: the cockpit test-runner pane. `list_tests` discovers test classes
   # (no args, pure reflection). `run_tests` runs all tests (`class` is nil) or a
