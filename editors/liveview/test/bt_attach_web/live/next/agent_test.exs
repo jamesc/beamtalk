@@ -768,6 +768,13 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert has_element?(view, "#agent-form[hidden]")
     end
 
+    test "the page knows whether it waits for an answer", %{conn: conn} do
+      view = open(conn)
+      assert has_element?(view, "#agent-waits[data-waits=false]")
+      publish(view, status: :running, questions: [code("1")])
+      assert has_element?(view, "#agent-waits[data-waits=true]")
+    end
+
     test "code runs while the agent works", %{conn: conn} do
       view = open(conn)
       publish(view, status: :running, entries: [@asked])

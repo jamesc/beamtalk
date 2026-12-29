@@ -481,3 +481,23 @@ After a window was closed or something was done with a project,
 person can get at: on macOS it stays in the Dock, elsewhere it ends, or the list
 comes back. It ends through `commands::quit_app`, as with the menu's Quit: no
 `bt_attach` process stays, and no workspace is stopped.
+
+## The sign while an agent waits (BT-7346)
+
+`waits.rs`; the reasons are in ADR 0097's second amendment of 2026-12-29. The page in a
+project's window begins its title with `● Waiting for you · ` while it is in the background
+and its agent waits for an answer. The app reads that and shows a sign, as the page may not
+ask it for anything.
+
+What the tests cover is the title and the count of windows. **Not proven: what the systems
+show.** On a Mac, with an agent switched on in a project:
+
+1. Open two projects. In one, ask the agent for a change, and go to another app before it asks.
+2. The Dock's icon of Beamtalk gets a red *1*. There is no sound, and macOS asks for no
+   permission.
+3. Do the same in the other project: *2*.
+4. Click into one of the windows: *1*, although the question is still open. Go away again: *2*.
+5. Answer both: the number is gone. Close or reload a window that waits: it doesn't count any more.
+
+On Windows and Linux the window's button on the taskbar flashes or changes its colour in
+place of the number, until the window gets the focus.

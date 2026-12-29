@@ -69,6 +69,9 @@ instead*. Nothing happens until you click.
   out when the turn has ended. Until then the pencil puts it back into the box, and the
   cross takes it back. If you stop the agent, or a turn fails, it is *Not sent*: send it
   with the arrow, change it, or take it back. To say something at once, stop the agent first.
+- **If you are elsewhere when it asks something,** the title of the page begins with *● Waiting
+  for you*, so the browser's tab shows it. The desktop app also shows a sign on the Dock or
+  the taskbar. It makes no sound, and goes when you come back or have answered.
 - **Pictures go with a question:** paste one, drop it on the box, or choose it with the
   picture button. The cross takes it off again. Up to 5, each of 3.75 MB and 8000 pixels
   on a side at most, as PNG, JPEG, GIF or WebP. They leave the IDE when the question is
