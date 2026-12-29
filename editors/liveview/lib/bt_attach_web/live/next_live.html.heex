@@ -52,23 +52,27 @@
         value={@class_filter}
         event="filter_classes"
       />
-      <div :if={@recent != [] and @class_filter == ""} class="group">
+      <div
+        :if={@recent not in [[], [shown_class(assigns)]] and @class_filter == ""}
+        class="group"
+      >
         <h2 class="head">Recent</h2>
         <.link
           :for={class <- @recent}
           patch={Paths.class(class)}
           class={["item", class == shown_class(assigns) && "on"]}
+          title={class}
         >
-          {class}
+          <span class="cut">{class}</span>
         </.link>
       </div>
       <div class="order">
         <div class="seg" role="group" aria-label="Order">
           <button
-            :for={{order, label} <- [{"tree", "Tree"}, {"az", "A to Z"}]}
+            :for={{order, label} <- ClassList.orders(@places)}
             type="button"
-            class={@class_order == order && "on"}
-            aria-pressed={to_string(@class_order == order)}
+            class={ClassList.order(@class_order, @places) == order && "on"}
+            aria-pressed={to_string(ClassList.order(@class_order, @places) == order)}
             phx-click="class_order"
             phx-value-order={order}
           >
@@ -83,7 +87,7 @@
             phx-click="structure"
             phx-value-what="new-class"
           >
-            New class
+            New<span class="sr"> class</span>
           </button>
           <.link patch={Paths.tests()} class="link" aria-current={@place == :tests && "page"}>
             Tests
@@ -91,45 +95,16 @@
         </span>
       </div>
       <p :if={@rows_error} class="trouble" role="alert">{@rows_error}</p>
-      <div
-        :for={group <- Code.groups(@rows, @class_filter, @class_order, @open_groups, @others)}
-        class={["group", group.key in Code.runtime_groups() && "below"]}
-      >
-        <h2 class="head">
-          <span :if={group.key == "found"}>{group.title}</span>
-          <button
-            :if={group.key != "found"}
-            type="button"
-            class="fold"
-            phx-click="toggle_group"
-            phx-value-key={group.key}
-            aria-expanded={to_string(group.open)}
-          >
-            <.chevron />{group.title}
-          </button>
-        </h2>
-        <.link
-          :for={row <- group.rows}
-          patch={row.to}
-          class={["item", row.to == shown_row(assigns) && "on"]}
-          style={"--d:#{row.depth}"}
-        >
-          {row.name} <span :if={row.note} class="note">{row.note}</span>
-        </.link>
-        <p :if={group.key == "found" and group.rows == [] and group.error == nil} class="mute pad">
-          Nothing matches.
-        </p>
-        <p
-          :if={
-            group.key in ["aliases", "modules"] and group.open and group.rows == [] and
-              group.error == nil
-          }
-          class="mute pad"
-        >
-          None.
-        </p>
-        <p :if={group.open and group[:error]} class="trouble" role="alert">{group.error}</p>
-      </div>
+      <ClassList.list
+        rows={@rows}
+        places={@places}
+        filter={@class_filter}
+        chosen={@class_order}
+        open={@open_groups}
+        project={@project}
+        others={@others}
+        shown={shown_row(%{alias: @alias, erlang: @erlang, page: @page})}
+      />
     </nav>
 
     <nav :if={@view == :objects} class="list" aria-label="Objects">
@@ -170,6 +145,10 @@
         <p :if={Objects.values(@names, @actors) == []} class="mute pad small">None.</p>
       </div>
     </nav>
+
+    <%!-- Without a list in front of it, the panel would be put in anew when one comes, and
+    that takes its lists back to their start. --%>
+    <nav :if={@view == :changes} hidden></nav>
 
     <main class="page" id="page" tabindex="-1">
       <div class="in">

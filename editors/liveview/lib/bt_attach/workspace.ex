@@ -2301,10 +2301,10 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
-  The workspace's project, by name. `nil` without one, or when the workspace does not
-  say.
+  The workspace's project: its name, and the packages it depends on itself, without
+  those that came with them. `nil` without one, or when the workspace does not say.
   """
-  @spec project() :: %{name: String.t()} | nil
+  @spec project() :: %{name: String.t(), dependencies: [String.t()] | nil} | nil
   def project do
     case info() do
       {:ok, %{project: project}} -> project
@@ -2364,7 +2364,8 @@ defmodule BtAttach.Workspace do
   project (`nil` without one).
 
   Returns `{:ok, %{version: map, node: binary, workspace_id: binary,
-  settings: %{autoflush: boolean}, project: %{name: binary} | nil}}`
+  settings: %{autoflush: boolean}, project: %{name: binary,
+  dependencies: [binary] | nil} | nil}}`
   or `{:error, reason}`. `version` has the
   `beamtalk_version:get/0` keys (`:runtime_version`, `:protocol_version`,
   `:otp_release`, `:erts_version`).
@@ -2404,7 +2405,11 @@ defmodule BtAttach.Workspace do
     }
   end
 
-  defp normalize_project(%{"name" => name}) when is_binary(name), do: %{name: name}
+  # `dependencies` is nil when the workspace is too old to say which ones it has.
+  defp normalize_project(%{"name" => name} = project) when is_binary(name) do
+    dependencies = project["dependencies"]
+    %{name: name, dependencies: if(is_list(dependencies), do: dependencies)}
+  end
 
   # No project, or a workspace too old to say.
   defp normalize_project(_none), do: nil
