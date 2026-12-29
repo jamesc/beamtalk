@@ -385,8 +385,8 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert_receive {:asked, {:undone, "q1", text, told}}
       assert text =~ "Undone: 1 change in Counter."
       assert text =~ "Counter » b: it is not certain whether it was undone"
-      # Read once before it, once after it for both lists, and once for the page.
-      calls = Enum.drop_while(Stub.calls(), &(elem(&1, 0) != :revert_entries))
+      # Read once after it for both lists, and once for the page. The latest call is first.
+      calls = Enum.take_while(Stub.calls(), &(elem(&1, 0) != :revert_entries))
       assert Enum.count(calls, &(&1 == {:change_history})) == 2
       assert told =~ ": Counter » a."
     end
