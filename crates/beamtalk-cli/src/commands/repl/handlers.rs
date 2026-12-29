@@ -948,8 +948,7 @@ mod tests {
                 handle_repl_command(line, &mut connect_to(port)),
                 CommandResult::Handled
             );
-            let sent = seen.lock().unwrap().clone();
-            sent
+            seen.lock().unwrap().split_off(0)
         }
 
         /// BT-7358: the ops these commands sent before the workspace was asked

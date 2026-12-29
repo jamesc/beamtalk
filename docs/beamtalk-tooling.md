@@ -614,6 +614,8 @@ nil
 
 REPL commands start with `:` and provide shortcuts for common operations. Most are thin wrappers around Beamtalk-native message sends ([ADR 0040](ADR/0040-workspace-native-repl-commands.md)), so the same operations work from compiled code, scripts, and actor methods.
 
+What `:help <topic>`, `:test`, `:sync`, `:bindings` and `:clear` mean, the workspace says. A workspace that an older Beamtalk started does not know that, and these commands then say to start it again: `beamtalk workspace stop`, then `beamtalk repl`.
+
 #### Code Loading
 
 | Command | Native equivalent | Description |

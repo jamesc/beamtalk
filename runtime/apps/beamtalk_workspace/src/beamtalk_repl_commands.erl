@@ -73,7 +73,12 @@ answer(Line) ->
         <<":", _/binary>> = Trimmed ->
             {Word, Rest} = string:take(Trimmed, " \t\r\n", true),
             Args = string:trim(Rest),
-            case [Row || {Name, Aliases, _, _} = Row <- table(), lists:member(Word, [Name | Aliases])] of
+            case
+                [
+                    Row
+                 || {Name, Aliases, _, _} = Row <- table(), lists:member(Word, [Name | Aliases])
+                ]
+            of
                 [{Name, _, run, _}] -> run(Name, Args);
                 [{Name, _, Kind, _}] -> answer(Kind, Name, #{});
                 [] -> answer(unknown, Word, #{<<"nearest">> => nearest(Word)})
@@ -175,16 +180,13 @@ table() ->
     [
         {<<":help">>, [<<":h">>, <<":?">>], run,
             <<"Show help, or `:help <Class>` / `:help <Class> <selector>` for docs">>},
-        {<<":exit">>, [<<":quit">>, <<":q">>], client,
-            <<"Exit the REPL">>},
-        {<<":clear">>, [], run,
-            <<"Clear the current session's local bindings">>},
+        {<<":exit">>, [<<":quit">>, <<":q">>], client, <<"Exit the REPL">>},
+        {<<":clear">>, [], run, <<"Clear the current session's local bindings">>},
         {<<":join">>, [], client,
             <<"Join another shell's session, sharing its bindings and eval queue: `:join <session-id>` (ids: `beamtalk workspace status`)">>},
         {<<":raw-mfa">>, [], client,
             <<"Show every stack frame with its raw module:function/arity for this session: `:raw-mfa [on|off]`">>},
-        {<<":bindings">>, [<<":b">>], run,
-            <<"List the current session's local binding names">>},
+        {<<":bindings">>, [<<":b">>], run, <<"List the current session's local binding names">>},
         {<<":sync">>, [<<":s">>], run,
             <<"Sync the workspace with the project on disk (takes no arguments)">>},
         {<<":unload">>, [], unsupported,
@@ -193,16 +195,12 @@ table() ->
             <<"Run tests, optionally scoped to one class: `:test [<ClassName>]`">>},
         {<<":show-codegen">>, [<<":sc">>], unsupported,
             <<"Show generated Core Erlang for an expression: `:show-codegen <expr>`">>},
-        {<<":interrupt">>, [<<":int">>], client,
-            <<"Cancel a running evaluation">>},
+        {<<":interrupt">>, [<<":int">>], client, <<"Cancel a running evaluation">>},
         {<<":flush">>, [], unsupported,
             <<"Write pending ChangeLog entries to disk: `:flush [<Class>|#kind|#selector|<Class>>>#selector|#{#file => \"path\"}]`">>},
-        {<<":changes">>, [], unsupported,
-            <<"Show the workspace ChangeLog">>},
-        {<<":dirty">>, [], unsupported,
-            <<"Show per-class dirty (uncommitted) selectors">>},
-        {<<":recheck">>, [], unsupported,
-            <<"Re-check the whole live image: `:recheck image`">>},
+        {<<":changes">>, [], unsupported, <<"Show the workspace ChangeLog">>},
+        {<<":dirty">>, [], unsupported, <<"Show per-class dirty (uncommitted) selectors">>},
+        {<<":recheck">>, [], unsupported, <<"Re-check the whole live image: `:recheck image`">>},
         {<<":remove-method">>, [], unsupported,
             <<"Remove a method from a class: `:remove-method <Class> <selector>`">>},
         {<<":remove-class">>, [], unsupported,

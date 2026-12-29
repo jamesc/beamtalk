@@ -11,6 +11,7 @@ terminal's table is tested with too.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 fixture() ->
     beamtalk_test_corpus:load_json_fixture([
@@ -28,6 +29,22 @@ lines_match_the_fixture_test_() ->
     [
         {Line, ?_assertEqual(Answer, beamtalk_repl_commands:answer(Line))}
      || #{<<"line">> := Line, <<"answer">> := Answer} <- maps:get(<<"cases">>, fixture())
+    ].
+
+%% The IDE's box still parses `:help` by itself, tested with these cases.
+help_of_the_box_test_() ->
+    #{<<"cases">> := Cases} = beamtalk_test_corpus:load_json_fixture([
+        "crates", "beamtalk-cli", "tests", "fixtures", "help_command_cases.json"
+    ]),
+    [
+        {Args,
+            ?_assertMatch(
+                #{<<"requests">> := [Request]} when
+                    map_get(<<"op">>, Request) =:= <<"erlang-help">> orelse
+                        map_get(<<"code">>, Request) =:= map_get(<<"expression">>, Case),
+                beamtalk_repl_commands:answer(<<":help ", Args/binary>>)
+            )}
+     || #{<<"args">> := Args} = Case <- Cases
     ].
 
 %% Every form of every command is answered, and only as its row says.
@@ -48,7 +65,7 @@ answer(_Kind, Form) ->
 %% The requests are ops, and no command asks for one that needs `save` or `admin`.
 requests_are_known_ops_test() ->
     [
-        ?assert(lists:member(beamtalk_repl_op_table:access(Op), [read, change]))
+        ?assert(lists:member(beamtalk_repl_op_table:access(Op), [{ok, read}, {ok, change}]))
      || #{<<"answer">> := #{<<"requests">> := Requests}} <- maps:get(<<"cases">>, fixture()),
         #{<<"op">> := Op} <- Requests
     ].
@@ -63,6 +80,8 @@ op_test() ->
         )
     end,
     ?assertMatch({value, #{<<"kind">> := <<"client">>}}, Op(#{<<"line">> => <<" :q ">>})),
-    ?assertMatch({error, #{kind := invalid_argument}}, Op(#{<<"line">> => <<"1 + 1">>})),
-    ?assertMatch({error, #{kind := invalid_argument}}, Op(#{<<"line">> => 3})),
-    ?assertMatch({error, #{kind := invalid_argument}}, Op(#{})).
+    ?assertMatch(
+        {error, #beamtalk_error{kind = invalid_argument}}, Op(#{<<"line">> => <<"1 + 1">>})
+    ),
+    ?assertMatch({error, #beamtalk_error{kind = invalid_argument}}, Op(#{<<"line">> => 3})),
+    ?assertMatch({error, #beamtalk_error{kind = invalid_argument}}, Op(#{})).

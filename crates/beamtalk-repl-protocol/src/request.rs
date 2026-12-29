@@ -1903,6 +1903,7 @@ mod tests {
                 },
             ),
             RequestBuilder::profile("c", Some(1)),
+            RequestBuilder::command(":help"),
             RequestBuilder::erlang_help("m", Some("f")),
             RequestBuilder::describe(),
             RequestBuilder::health(),

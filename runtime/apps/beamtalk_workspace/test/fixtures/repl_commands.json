@@ -179,6 +179,19 @@
       }
     },
     {
+      "line": ":help Counter class",
+      "answer": {
+        "kind": "run",
+        "command": ":help",
+        "requests": [
+          {
+            "op": "eval",
+            "code": "Beamtalk help: Counter class"
+          }
+        ]
+      }
+    },
+    {
       "line": ":help Counter  class",
       "answer": {
         "kind": "run",
