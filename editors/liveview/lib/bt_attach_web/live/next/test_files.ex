@@ -71,6 +71,12 @@ defmodule BtAttachWeb.Live.Next.TestFiles do
   def read_load(socket), do: socket
 
   @doc """
+  Look whether another page loads the test files. While this page shows a load it asks by itself.
+  """
+  def look_for_load(socket),
+    do: if(loading?(socket.assigns), do: socket, else: read_load(socket))
+
+  @doc """
   Take over what the workspace said of the files. Answers whether the page may say
   something else now: not while they are still read, so that it is drawn again once.
   """
@@ -121,7 +127,7 @@ defmodule BtAttachWeb.Live.Next.TestFiles do
     names = MapSet.new(loaded, & &1["name"])
 
     loaded ++
-      for %{"name" => name} = row <- classes, name not in names do
+      for %{"name" => name} = row <- Enum.uniq_by(classes, & &1["name"]), name not in names do
         Map.merge(row, %{"unloaded" => true, "is_test" => row["tests"] not in [nil, []]})
       end
   end
@@ -145,7 +151,7 @@ defmodule BtAttachWeb.Live.Next.TestFiles do
 
   @doc """
   Load all test files, or the one class `of` with what it needs, and then run `next`: a
-  class, `:all`, or `nil`. When another load runs, that one goes on, and what this one is
+  class, `:all`, or `:nothing`. When another load runs, that one goes on, and what this one is
   for comes after it.
   """
   def start(socket, of, next) do
@@ -154,7 +160,9 @@ defmodule BtAttachWeb.Live.Next.TestFiles do
 
     case Facade.dispatch(:load_tests, params, RequestContext.build(socket)) do
       {:ok, load} ->
-        socket |> assign(:test_load, load) |> later(:test_load, @loading_ms)
+        # Asked at once, as LiveView then drops the answer to an earlier question: that one
+        # may not know of this load, which would look as if it had ended.
+        socket |> assign(:test_load, load) |> read_load()
 
       other ->
         assign(socket, tests_error: Code.error_text(other), test_next: nil)

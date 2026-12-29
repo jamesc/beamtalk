@@ -3971,6 +3971,7 @@ defmodule BtAttachWeb.NextLiveTest do
          %{conn: conn} do
       not_loaded()
       app_runs()
+      Stub.hold_test_load()
       view = open(conn, "/next/code/Counter")
       assert has_element?(view, ".sec h2", ~r/Tests\s+not loaded yet/)
       refute has_element?(view, ".test", "not loaded")
@@ -3983,6 +3984,7 @@ defmodule BtAttachWeb.NextLiveTest do
       refute ran?()
 
       now_loaded()
+      Stub.hold_test_load(false)
       load_goes_on(view)
       assert {:run_tests, "UnloadedTest"} in Stub.calls()
       assert has_element?(view, ".test .good", "1 passed")
@@ -3994,12 +3996,14 @@ defmodule BtAttachWeb.NextLiveTest do
 
     test "all tests run after those that are missing are loaded", %{conn: conn} do
       not_loaded()
+      Stub.hold_test_load()
       view = open(conn, "/next/tests")
       assert has_element?(view, ".title", "3 test classes, 1 not loaded yet.")
       view |> element(@all) |> render_click()
       assert {:start_loading_tests, nil} in Stub.calls()
       assert has_element?(view, @all <> "[aria-label='Stop the tests']")
       now_loaded()
+      Stub.hold_test_load(false)
       load_goes_on(view)
       assert {:run_tests, nil} in Stub.calls()
     end
@@ -4026,6 +4030,66 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".title", "Stopped. 3 test classes, 1 not loaded yet.")
       assert has_element?(view, "button", "Load from disk")
       refute ran?()
+    end
+
+    test "what was to run after a load doesn't after a lost session", %{conn: conn} do
+      not_loaded()
+      Stub.hold_test_load()
+      view = open(conn, "/next/tests")
+      view |> element(@all) |> render_click()
+      assert has_element?(view, ".title", "Looking for what to load…")
+
+      lose_session(view)
+      view |> element(".banner button") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".title", "Looking for what to load…")
+      now_loaded()
+      Stub.hold_test_load(false)
+      load_goes_on(view)
+      refute has_element?(view, ".title", "Looking for what to load…")
+      refute ran?()
+    end
+
+    test "asks again when the application was started during the load", %{conn: conn} do
+      not_loaded()
+      Stub.hold_test_load()
+      view = open(conn, "/next/tests")
+      view |> element(@all) |> render_click()
+      app_runs()
+      now_loaded()
+      Stub.hold_test_load(false)
+      load_goes_on(view)
+      assert has_element?(view, "#ask-tests")
+      refute ran?()
+    end
+
+    test "an open page shows the load of another one, and what it asks for comes after it",
+         %{conn: conn} do
+      not_loaded()
+      view = open(conn, "/next/tests")
+      going = %{"run" => "r9", "of" => "OtherTest", "state" => "loading", "stopping" => false}
+      Stub.put_test_load(Map.merge(going, %{"done" => 3, "total" => 9}))
+      # This page doesn't know of it yet.
+      view |> element("button", "Load from disk") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".title", "Loading 3 of 9 files…")
+      Stub.hold_test_load(false)
+      load_goes_on(view)
+      assert [nil, nil] = for({:start_loading_tests, of} <- Stub.calls(), do: of)
+
+      load_goes_on(view)
+      Stub.put_test_load(Map.merge(going, %{"done" => 4, "total" => 9}))
+      send(view.pid, :next_code)
+      render_async(view)
+      assert has_element?(view, ".title", "Loading 4 of 9 files…")
+      refute ran?()
+    end
+
+    test "a class that two files have is shown once", %{conn: conn} do
+      class = Stub.test_file_class("UnloadedTest", @tests_of_counter)
+      Stub.put_test_files([class, class], "ready")
+      view = open(conn, "/next/tests")
+      assert has_element?(view, ".title", "1 not loaded yet.")
     end
 
     test "a load that broke off says why, and what is missing", %{conn: conn} do
@@ -4233,6 +4297,9 @@ defmodule BtAttachWeb.NextLiveTest do
     end
 
     test "a new project says what to do first", %{conn: conn, observer: observer} do
+      # The helpers in the test files are not what the project is about.
+      Stub.put_test_files(for(n <- 1..20, do: Stub.test_file_class("Helper#{n}", [])))
+
       Stub.set_browse_classes([
         %{"name" => "Main", "source_origin" => "project", "source_file" => "main.bt"}
       ])

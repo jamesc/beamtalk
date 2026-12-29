@@ -43,16 +43,24 @@ defmodule BtAttachWeb.Live.Next.Tests do
       # Whether to run them although the application runs: `%{of: _, running: names}`,
       # or `running: :unknown`.
       test_ask: nil,
+      # Whether the answer to that was yes. It holds for a run after a load, too.
+      test_sure: false,
       # Whether the last thing done was a load that worked, and what it warned about.
       test_loaded: false,
       test_warnings: []
     }
   end
 
-  @doc "Forget what was run and loaded: another system may be there after a reconnect."
+  @doc """
+  Forget what was run and loaded: another system may be there after a reconnect. What was to
+  run after a load doesn't run any more.
+  """
   def forget(socket) do
-    kept = [:test_runs, :test_ask, :test_loaded, :test_warnings, :tests_error, :tests_warning]
-    assign(socket, Map.take(init_assigns(), kept))
+    kept = [:test_runs, :test_ask, :test_sure, :test_loaded, :test_warnings]
+
+    socket
+    |> assign(Map.take(init_assigns(), kept ++ [:tests_error, :tests_warning]))
+    |> assign(test_next: nil, test_load: nil)
   end
 
   # ── Running ─────────────────────────────────────────────────────────────────
@@ -61,18 +69,23 @@ defmodule BtAttachWeb.Live.Next.Tests do
   Run the tests of `of`, or `:all`. Those that are not loaded are loaded first. Asks when
   the application of the project runs in the same system, or when that is not known.
   """
-  def start(%{assigns: %{role: :owner}} = socket, of) do
-    case application(socket) do
-      [] -> go(socket, of)
-      running -> {:noreply, assign(socket, :test_ask, %{of: of, running: running})}
-    end
-  end
+  def start(%{assigns: %{role: :owner}} = socket, of),
+    do: socket |> assign(:test_sure, false) |> unless_running(of, &go/2)
 
   # Is refused, and says so.
   def start(socket, of), do: go(socket, of)
 
+  defp unless_running(socket, of, then) do
+    case application(socket) do
+      [] -> then.(socket, of)
+      running -> {:noreply, assign(socket, :test_ask, %{of: of, running: running})}
+    end
+  end
+
   @doc "Run what the question on the page is about."
-  def start_asked(%{assigns: %{test_ask: %{of: of}}} = socket), do: go(socket, of)
+  def start_asked(%{assigns: %{test_ask: %{of: of}}} = socket),
+    do: socket |> assign(:test_sure, true) |> go(of)
+
   def start_asked(socket), do: {:noreply, socket}
 
   def keep(socket), do: assign(socket, :test_ask, nil)
@@ -127,7 +140,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
 
   @doc "Load the test files."
   def load_files(socket),
-    do: {:noreply, socket |> assign(:test_loaded, false) |> TestFiles.start(nil, nil)}
+    do: {:noreply, socket |> assign(:test_loaded, false) |> TestFiles.start(nil, :nothing)}
 
   @doc "Stop the run, or the load."
   def stop(%{assigns: assigns} = socket, params) do
@@ -156,16 +169,33 @@ defmodule BtAttachWeb.Live.Next.Tests do
     rows = socket.assigns.rows
 
     cond do
-      next == nil or load["state"] != "finished" -> {:noreply, socket}
+      next == nil or load["state"] != "finished" ->
+        {:noreply, socket}
+
       # The load of another page or of one class went before this one.
-      next == :all and load["of"] != nil -> {:noreply, TestFiles.start(socket, nil, :all)}
-      next == :all and loaded_classes(rows) != [] -> run(socket, :all)
-      next == :all -> {:noreply, socket}
-      not TestFiles.unloaded?(rows, next) -> run(socket, next)
-      load["of"] in [nil, next] -> {:noreply, socket}
-      true -> {:noreply, TestFiles.start(socket, next, next)}
+      next in [:all, :nothing] and load["of"] != nil ->
+        {:noreply, TestFiles.start(socket, nil, next)}
+
+      next == :all and loaded_classes(rows) != [] ->
+        run_loaded(socket, :all)
+
+      next in [:all, :nothing] ->
+        {:noreply, socket}
+
+      not TestFiles.unloaded?(rows, next) ->
+        run_loaded(socket, next)
+
+      load["of"] in [nil, next] ->
+        {:noreply, socket}
+
+      true ->
+        {:noreply, TestFiles.start(socket, next, next)}
     end
   end
+
+  # The load can have taken a while, and the application may have been started since.
+  defp run_loaded(%{assigns: %{test_sure: true}} = socket, of), do: run(socket, of)
+  defp run_loaded(socket, of), do: unless_running(socket, of, &run/2)
 
   @doc "Take over what `TestRunner` was answered, once a run has ended."
   def finish(%{assigns: %{test_results: nil}} = socket), do: socket

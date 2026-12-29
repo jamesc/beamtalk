@@ -333,7 +333,11 @@ defmodule BtAttachWeb.NextLive do
     do: socket |> Code.show_uses(selector) |> title(selector)
 
   defp read(socket, :tests, _params),
-    do: socket |> assign(page: nil, method: nil, uses: nil) |> title("Tests")
+    do:
+      socket
+      |> assign(page: nil, method: nil, uses: nil)
+      |> TestFiles.look_for_load()
+      |> title("Tests")
 
   defp read(socket, :object, %{"path" => [_ | _] = path}),
     do: read_object(socket, path, Objects.by_name(socket.assigns, path))
@@ -991,6 +995,8 @@ defmodule BtAttachWeb.NextLive do
       |> assign(:code_stale, false)
       |> Code.load_rows()
       |> TestFiles.read_files()
+      # The classes may come from a load that another page has started.
+      |> TestFiles.look_for_load()
       |> Changes.load()
       |> Agent.compare_again()
 
