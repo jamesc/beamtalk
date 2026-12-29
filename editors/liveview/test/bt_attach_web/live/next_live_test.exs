@@ -4560,6 +4560,41 @@ defmodule BtAttachWeb.NextLiveTest do
       refute conn |> open("/next/package/HTTP") |> row("Application")
     end
 
+    test "says how many tests there are, and then how the last run ended", %{conn: conn} do
+      {:value, loaded} = Stub.browse_classes()
+      Stub.set_browse_classes(Enum.reject(loaded, & &1["is_test"]))
+      says = &has_element?(&1, ".facts .sec", &2)
+
+      # While they are read, "none" would be wrong. When there are none, nothing is said.
+      for state <- ["reading", "ready"] do
+        Stub.put_test_files([], state)
+        view = open(conn, "/next")
+        render_async(view)
+        assert row(view, "Tests") == nil
+      end
+
+      Stub.put_test_files(
+        for name <- ["ATest", "BTest"], do: Stub.test_file_class(name, @tests_of_counter)
+      )
+
+      view = open(conn, "/next")
+      render_async(view)
+      assert row(view, "Tests") == [{"Open the tests", "/next/tests"}]
+      assert says.(view, "2 test classes, not loaded yet.")
+      # Opening the page loads nothing.
+      refute Enum.any?(Stub.calls(), &(is_tuple(&1) and elem(&1, 0) == :load_tests))
+
+      row = %{"superclass" => "TestCase", "is_test" => true, "source_origin" => "project"}
+      tests = for name <- ["StubDemoTest", "LowerTest"], do: Map.put(row, "name", name)
+      Stub.set_browse_classes(tests)
+      Stub.put_test_files([])
+      results([{"StubDemoTest", "testA", "pass"}, {"LowerTest", "testB", "fail"}])
+      view = open(conn, "/next/tests")
+      click_run(view, "#run-tests")
+      render_patch(view, "/next")
+      assert says.(view, "1 of 2 tests failed.")
+    end
+
     test "goes on with a page that was opened while the project didn't answer", %{conn: conn} do
       view = open(conn, "/next")
       lose_session(view)
