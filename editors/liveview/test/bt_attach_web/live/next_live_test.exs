@@ -12,6 +12,7 @@ defmodule BtAttachWeb.NextLiveTest do
   import Phoenix.LiveViewTest
   import BtAttachWeb.WorkspaceDirectory
 
+  alias BtAttachWeb.Live.Next.Objects
   alias BtAttachWeb.Live.Next.Stream
   alias BtAttachWeb.Live.Next.Workspace, as: Work
   alias BtAttachWeb.StubWorkspaceClient, as: Stub
@@ -28,6 +29,19 @@ defmodule BtAttachWeb.NextLiveTest do
         ^gate -> Stub.eval(pid, code)
         {^gate, :crash} -> raise "crashed"
       end
+    end
+  end
+
+  # An evaluation that takes longer than the workspace is waited for.
+  defmodule TooSlow do
+    use BtAttachWeb.StubClientOverrides
+
+    def eval(_pid, "slow" <> _), do: {:error, {:unreachable, :timeout}, "", []}
+    def eval(pid, code), do: Stub.eval(pid, code)
+
+    def interrupt(pid) do
+      send(Application.fetch_env!(:bt_attach, :too_slow_test), {:interrupted, pid})
+      :ok
     end
   end
 
@@ -2738,6 +2752,22 @@ defmodule BtAttachWeb.NextLiveTest do
       refute_receive {:evaluating, "b", _}, 50
     end
 
+    test "what takes too long is stopped in the workspace too", %{conn: conn} do
+      Application.put_env(:bt_attach, :too_slow_test, self())
+      on_exit(fn -> Application.delete_env(:bt_attach, :too_slow_test) end)
+      Application.put_env(:bt_attach, :workspace_client, TooSlow)
+      view = open(conn, "/next")
+      session = :sys.get_state(view.pid).socket.assigns.session_pid
+
+      run_code(view, "slow")
+      assert has_element?(view, ".entry .bad", "did not respond in time")
+      assert_received {:interrupted, ^session}
+
+      run_code(view, "1")
+      assert has_element?(view, ".entry:last-child .value", "stub-result")
+      refute_received {:interrupted, _}
+    end
+
     test "Stop while the text is still being split runs nothing of it", %{conn: conn} do
       gate = gate_eval()
       test = self()
@@ -3177,6 +3207,25 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".log", "hello")
       view |> element("button", "Clear") |> render_click()
       refute has_element?(view, ".log")
+    end
+
+    test "a burst of the transcript is one update, with the last lines only" do
+      kept = 500
+      socket = %Phoenix.LiveView.Socket{}
+      socket = Phoenix.Component.assign(socket, :transcript, [])
+      for n <- 2..kept, do: send(self(), {:transcript_output, "line #{n}"})
+      # One that is no text yet, and more than one update takes.
+      send(self(), {:transcript_output, ~c"last"})
+
+      socket = Objects.transcript(socket, "line 1")
+      assert ["line 1", "line 2" | _] = socket.assigns.transcript
+      assert length(socket.assigns.transcript) == kept
+      assert_received {:transcript_output, ~c"last"}
+
+      socket = Objects.transcript(socket, ~c"last")
+      assert ["line 2" | _] = socket.assigns.transcript
+      assert List.last(socket.assigns.transcript) == "last"
+      assert length(socket.assigns.transcript) == kept
     end
   end
 
