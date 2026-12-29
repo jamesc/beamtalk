@@ -23,7 +23,7 @@ defmodule BtAttachWeb.Live.Next.TestFiles do
   alias BtAttachWeb.Live.Next.ClassList
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.RequestContext
-  alias BtAttachWeb.Live.TestRunner
+  alias BtAttachWeb.Live.TestRuns
 
   @reading_ms 300
   @loading_ms 500
@@ -155,7 +155,7 @@ defmodule BtAttachWeb.Live.Next.TestFiles do
   for comes after it.
   """
   def start(socket, of, next) do
-    params = %{background: true, run: TestRunner.new_run_id(), class: of}
+    params = %{background: true, run: TestRuns.new_run_id(), class: of}
     socket = assign(socket, tests_error: nil, test_next: next)
 
     case Facade.dispatch(:load_tests, params, RequestContext.build(socket)) do

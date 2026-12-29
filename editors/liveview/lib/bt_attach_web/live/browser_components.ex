@@ -13,6 +13,7 @@ defmodule BtAttachWeb.Live.BrowserComponents do
   use BtAttachWeb, :html
 
   alias BtAttachWeb.ClassTree
+  alias BtAttachWeb.Live.Next.Aliases
   alias BtAttachWeb.Live.SystemBrowser
 
   # ── System Browser panes (BT-2491) ──────────────────────────────────────────
@@ -420,10 +421,10 @@ defmodule BtAttachWeb.Live.BrowserComponents do
                   phx-click="browser_open_alias"
                   phx-value-name={alias_row["name"]}
                   phx-value-package={alias_row["package"]}
-                  title={SystemBrowser.alias_head(alias_row)}
+                  title={Aliases.head(alias_row)}
                 >
                   <span class="twig">●</span>
-                  <span class="cls mono">{SystemBrowser.alias_head(alias_row)}</span>
+                  <span class="cls mono">{Aliases.head(alias_row)}</span>
                   <span class="alias-expansion mono">= {alias_row["expansion"]}</span>
                   <span
                     :if={SystemBrowser.alias_recursive?(alias_row)}

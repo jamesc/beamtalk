@@ -84,7 +84,7 @@ defmodule BtAttachWeb.Live.MethodEditor do
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.SystemBrowser
   alias BtAttachWeb.Live.MethodEditor.Refresh
-  alias BtAttachWeb.Live.MethodEditor.Signature
+  alias BtAttachWeb.Live.Signature
   alias BtAttachWeb.Live.MethodEditor.TabHeader
   alias BtAttachWeb.Live.Warnings
   alias BtAttachWeb.WorkspaceLive

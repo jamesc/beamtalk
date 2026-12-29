@@ -13,10 +13,10 @@ defmodule BtAttachWeb.Live.Next.Aliases do
   alias BtAttach.Facade
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.Next.Code
+  alias BtAttachWeb.Live.Next.Native
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.RequestContext
-  alias BtAttachWeb.Live.SystemBrowser
 
   @doc "Every alias, as `Code.other/4`. A name that two packages have is there twice."
   def listed(ctx) do
@@ -78,15 +78,14 @@ defmodule BtAttachWeb.Live.Next.Aliases do
 
   defp declared(row, classes, ctx) do
     package = text(row, "package")
-    path = SystemBrowser.clean_native_path(row["source_file"])
+    path = Native.clean_path(row["source_file"])
     class = class(row, classes)
 
     %{
       package: package,
       origin: text(row, "source_origin"),
       doc: text(row, "doc"),
-      lines:
-        SourceLines.split("type #{SystemBrowser.alias_head(row)} = #{text(row, "expansion")}"),
+      lines: SourceLines.split("type #{head(row)} = #{text(row, "expansion")}"),
       path: path,
       class: class,
       # The class shows the rest of the file.
@@ -144,4 +143,10 @@ defmodule BtAttachWeb.Live.Next.Aliases do
       _ -> nil
     end
   end
+
+  @doc "What an alias is called, with what it is for: `Name(K, V)` (ADR 0164)."
+  def head(%{"name" => name, "params" => [_ | _] = params}),
+    do: "#{name}(#{Enum.join(params, ", ")})"
+
+  def head(%{"name" => name}), do: name
 end

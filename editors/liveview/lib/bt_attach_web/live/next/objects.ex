@@ -19,13 +19,13 @@ defmodule BtAttachWeb.Live.Next.Objects do
   alias BtAttach.DocFormat
   alias BtAttach.Facade
   alias BtAttach.Workspace
-  alias BtAttachWeb.Live.Dock.Processes
-  alias BtAttachWeb.Live.Inspector.View
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Crashes
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.Workspace, as: Work
+  alias BtAttachWeb.Live.ProcessTree
   alias BtAttachWeb.Live.RequestContext
+  alias BtAttachWeb.Live.Values
 
   # The most rows one object, list or map shows, and the longest one value.
   @rows_shown 200
@@ -223,7 +223,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
   defp numbers({:beamtalk_object, _, _, pid} = term, ctx) when is_pid(pid) do
     case Facade.dispatch(:pid_stats, %{term: term}, ctx) do
       {:ok, stats} when is_map(stats) ->
-        reductions = View.stat_reductions(stats)
+        reductions = Values.stat_reductions(stats)
 
         Enum.filter(
           [memory(stats["memory_bytes"]), reductions && "#{reductions} reductions"],
@@ -258,7 +258,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
   defp whats(terms) do
     unknown = for term <- terms, class(term) == nil, do: term
     names = unknown |> Workspace.class_names() |> then(&Enum.zip(unknown, &1)) |> Map.new()
-    Enum.map(terms, &(class(&1) || names[&1] || View.scalar_kind(&1)))
+    Enum.map(terms, &(class(&1) || names[&1] || Values.scalar_kind(&1)))
   end
 
   # ── One object ──────────────────────────────────────────────────────────────
@@ -614,7 +614,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
           {:ok, {:supervisor_children, rows, cut}} ->
             {for(
-               row <- View.supervisor_child_rows(rows),
+               row <- ProcessTree.child_rows(rows),
                do: %{
                  name: row.name,
                  term: row.term,
@@ -809,12 +809,12 @@ defmodule BtAttachWeb.Live.Next.Objects do
         roots = Map.new(socket.assigns.actors, &{"<#{&1.root}>", &1.root})
 
         processes =
-          for row <- Processes.tree_rows(rows) do
-            pid = Processes.pid_text(row)
+          for row <- ProcessTree.rows(rows) do
+            pid = ProcessTree.pid_text(row)
             root = Map.get(roots, pid)
 
             %{
-              name: Processes.label(row),
+              name: ProcessTree.label(row),
               class: row["class"] || row["kind"],
               pid: pid,
               depth: row["depth"],

@@ -238,6 +238,7 @@ defmodule BtAttachWeb.WorkspaceLive do
   """
   use BtAttachWeb, :live_view
   import BtAttachWeb.Live.BrowserComponents
+  import BtAttachWeb.Live.Next.Components, only: [logout: 1]
   import BtAttachWeb.Live.ShellComponents
 
   require Logger
@@ -254,6 +255,7 @@ defmodule BtAttachWeb.WorkspaceLive do
   alias BtAttachWeb.Live.SessionLifecycle
   alias BtAttachWeb.Live.SystemBrowser
   alias BtAttachWeb.Live.TestRunner
+  alias BtAttachWeb.Live.TestRuns
   alias BtAttachWeb.Live.WorkspaceSession
 
   # All RBAC-relevant workspace ops go through the curated facade (ADR 0091
@@ -699,7 +701,7 @@ defmodule BtAttachWeb.WorkspaceLive do
 
   # BT-5827: a test-run cancel task could not confirm these runs stopped.
   def handle_info({:test_runs_unstopped, _runs} = msg, socket),
-    do: TestRunner.handle_info(msg, socket)
+    do: TestRuns.handle_info(msg, socket)
 
   def handle_info(_msg, socket), do: {:noreply, socket}
 

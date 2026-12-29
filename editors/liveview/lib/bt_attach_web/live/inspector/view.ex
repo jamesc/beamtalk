@@ -13,6 +13,8 @@ defmodule BtAttachWeb.Live.Inspector.View do
   use BtAttachWeb, :html
 
   alias BtAttach.Workspace
+  alias BtAttachWeb.Live.ProcessTree
+  alias BtAttachWeb.Live.Values
 
   # Build the Inspector head's target descriptor: the binding/field label,
   # the live printString header, and the class/pid type chips. For a live
@@ -46,7 +48,7 @@ defmodule BtAttachWeb.Live.Inspector.View do
     %{
       label: to_string(label),
       header: Workspace.render_term(term),
-      class_name: scalar_kind(term),
+      class_name: Values.scalar_kind(term),
       pid: nil
     }
   end
@@ -65,7 +67,7 @@ defmodule BtAttachWeb.Live.Inspector.View do
   # target is not a supervisor head).
   @doc false
   def children_cut_notice(%{children_cut: n}) when is_integer(n),
-    do: "Showing the first #{n} #{pluralize_children(n)}; the list is cut."
+    do: "Showing the first #{n} #{ProcessTree.children(n)}; the list is cut."
 
   def children_cut_notice(_target), do: nil
 
@@ -85,76 +87,6 @@ defmodule BtAttachWeb.Live.Inspector.View do
       }
     end)
     |> Enum.sort_by(& &1.name)
-  end
-
-  # BT-2634: turn the runtime's supervisor-child maps (binary-keyed, from
-  # `beamtalk_process_navigation:child_handles/1`) into Inspector display
-  # rows. A child with a live `handle` (a Beamtalk actor / supervisor child)
-  # is drillable — its `term` is the live `{:beamtalk_supervisor, …}` /
-  # `{:beamtalk_object, …}` reference the "drill" event follows (ADR 0095). A
-  # foreign / restarting child has `handle => :null`: it renders (so the
-  # tree is complete) but is not drillable. The value column shows kind + pid
-  # + child count so the supervision structure is legible at a glance.
-  @doc false
-  def supervisor_child_rows(child_rows) when is_list(child_rows) do
-    Enum.map(child_rows, &supervisor_child_row/1)
-  end
-
-  defp supervisor_child_row(row) when is_map(row) do
-    handle = Map.get(row, "handle", :null)
-    drillable = handle != :null and handle != nil
-
-    %{
-      name: to_string(Map.get(row, "label", "child")),
-      value: supervisor_child_value(row),
-      term: if(drillable, do: handle, else: nil),
-      drillable: drillable,
-      kind: "ref"
-    }
-  end
-
-  # The value-column text for a supervisor child row: "kind · pid · N
-  # children" (child count only for supervisors), or "kind · restarting" for
-  # a child caught mid-restart (no pid).
-  defp supervisor_child_value(row) do
-    kind = to_string(Map.get(row, "kind", "process"))
-    pid = supervisor_child_pid_text(Map.get(row, "pid", :null))
-
-    if Map.get(row, "isSupervisor", false) do
-      count = Map.get(row, "childCount", 0)
-      "#{kind} · #{pid} · #{count} #{pluralize_children(count)}"
-    else
-      "#{kind} · #{pid}"
-    end
-  end
-
-  defp supervisor_child_pid_text(:null), do: "restarting"
-  defp supervisor_child_pid_text(nil), do: "restarting"
-  defp supervisor_child_pid_text(pid) when is_binary(pid), do: pid
-  defp supervisor_child_pid_text(pid), do: to_string(pid)
-
-  defp pluralize_children(1), do: "child"
-  defp pluralize_children(_), do: "children"
-
-  # Map a live term to the Inspector's "no fields to inspect" type word ("X
-  # is a <scalar_kind>"). Derives from the single classifier
-  # `Workspace.term_class/1` (BT-2635), so this is purely a presentation
-  # mapping of its `{:scalar, kind}` output — it does not re-enumerate term
-  # shapes. `{:ref, _}` terms never reach here from the non-inspectable
-  # else-branch; they can reach it from `target_info/2`'s fallback, where
-  # they fall through to "value". The `:value` / unmapped-scalar cases all
-  # render "value".
-  @doc false
-  def scalar_kind(term) do
-    case Workspace.term_class(term) do
-      {:scalar, :integer} -> "number"
-      {:scalar, :float} -> "number"
-      {:scalar, :string} -> "string"
-      {:scalar, :boolean} -> "boolean"
-      {:scalar, :list} -> "collection"
-      {:scalar, :map} -> "map"
-      _ -> "value"
-    end
   end
 
   # Map a live term to the spike Inspector's value-kind class (inspector.jsx
@@ -198,31 +130,6 @@ defmodule BtAttachWeb.Live.Inspector.View do
   # has no queue, and the map omits it).
   def stat_mailbox(stats) when is_map(stats), do: Map.get(stats, "queue_depth")
   def stat_mailbox(_), do: nil
-
-  # Reduction count (a coarse "how much work has it done" gauge), thousands-
-  # separated for readability like the spike. Absent on a dead pid.
-  def stat_reductions(stats) when is_map(stats) do
-    case Map.get(stats, "reductions") do
-      n when is_integer(n) -> format_thousands(n)
-      _ -> nil
-    end
-  end
-
-  def stat_reductions(_), do: nil
-
-  # Group an integer with thousands separators (the spike's
-  # `toLocaleString()`), e.g. 1234567 → "1,234,567".
-  defp format_thousands(n) when is_integer(n) and n < 0, do: "-" <> format_thousands(-n)
-
-  defp format_thousands(n) when is_integer(n) do
-    n
-    |> Integer.to_string()
-    |> String.graphemes()
-    |> Enum.reverse()
-    |> Enum.chunk_every(3)
-    |> Enum.map_join(",", &Enum.join/1)
-    |> String.reverse()
-  end
 
   # True when `watch` is a pid-backed term watching `pid` — the shared
   # predicate every docked/window change-push router (`handle_info`) and
@@ -358,8 +265,8 @@ defmodule BtAttachWeb.Live.Inspector.View do
               <span :if={not is_nil(stat_mailbox(@win.stats))} class="chip pid-stat">
                 mailbox <b>{stat_mailbox(@win.stats)}</b>
               </span>
-              <span :if={not is_nil(stat_reductions(@win.stats))} class="chip pid-stat">
-                reductions <b>{stat_reductions(@win.stats)}</b>
+              <span :if={not is_nil(Values.stat_reductions(@win.stats))} class="chip pid-stat">
+                reductions <b>{Values.stat_reductions(@win.stats)}</b>
               </span>
             </div>
           </div>
