@@ -1389,6 +1389,7 @@ impl LanguageService for SimpleLanguageService {
                 // `ProjectIndex::alias_package_for_file`'s doc.
                 options.current_package =
                     Some(self.project_index.alias_package_for_file(file).to_string());
+                options.is_test_source = self.project_index.is_test_file(file);
                 // ADR 0070 Phase 2 (BT-4928): the file's root's manifest
                 // package set, so an undeclared `pkg@Class` qualifier shows
                 // the squiggle `beamtalk build` would. `None` skips the check.

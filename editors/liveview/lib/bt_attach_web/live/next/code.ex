@@ -41,7 +41,7 @@ defmodule BtAttachWeb.Live.Next.Code do
     %{
       rows: [],
       rows_error: nil,
-      # The workspace's project, `%{name, dependencies}`; nil when it has none.
+      # The workspace's project, as of `BtAttach.Workspace.project/0`.
       project: nil,
       class_filter: "",
       # Where each class stands in the list: `ClassList.places/1`.
@@ -63,6 +63,8 @@ defmodule BtAttachWeb.Live.Next.Code do
       alias: nil,
       # The page of a package (`Packages.show/2`).
       package: nil,
+      # The page of the project's README or AGENTS.md (`Texts.show/2`).
+      text: nil,
       method_filter: "",
       inherited: false,
       uses: nil,

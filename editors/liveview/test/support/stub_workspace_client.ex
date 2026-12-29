@@ -40,6 +40,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # gate and the async git load without a real workspace node.
               autoflush: false,
               project: nil,
+              project_texts: %{},
               # BT-5204: the opts of the most recent `flush/1`, so a test can
               # assert the scope and confirmation the caller sent.
               last_flush_opts: nil,
@@ -656,6 +657,19 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   end
 
   def project, do: get(:project)
+
+  def project_text(name) do
+    case get(:project_texts)[name] do
+      nil ->
+        {:error, {:beamtalk_error, :file_not_found, :Workspace, "The project has no such text"}}
+
+      text ->
+        {:ok, %{text: text, truncated: false}}
+    end
+  end
+
+  @doc "Test helper: the texts that `project_text/1` answers, by name."
+  def set_project_texts(texts), do: put(:project_texts, texts)
 
   # BT-7373: how the application is; `start_application` answers as scripted.
   def application, do: get(:application)

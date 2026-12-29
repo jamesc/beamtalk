@@ -51,6 +51,13 @@
 /// The program keeps running when the process that sent `spawnWith:` or
 /// `open…` dies later: send the actor `close` to end it.
 ///
+/// `close` is the last message, also when the program has ended by itself: the
+/// actor stays, with the exit code, until then. It ends the actor without a
+/// `subprocessExit:from:`. Afterwards `exitCode` raises `actor_dead`,
+/// `writeLine:` raises `port_closed`, and another `close` does nothing. A
+/// reference by name (`ReactiveSubprocess named:`) raises `no_such_process`
+/// instead, since the name goes with the actor.
+///
 /// A program that cannot be started is an error `Result` naming it and the
 /// reason, as for `Subprocess`, which also says how the program is looked up.
 ///
@@ -154,6 +161,9 @@ typed Actor subclass: ReactiveSubprocess native: beamtalk_reactive_subprocess
 
   /// Get the exit code. Returns nil if the subprocess is still running.
   ///
+  /// Ask before `close`: the exit code goes with the actor, so afterwards this
+  /// raises `actor_dead`.
+  ///
   /// ## Examples
   /// <!-- btskip: illustrative: `proc` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
@@ -161,7 +171,9 @@ typed Actor subclass: ReactiveSubprocess native: beamtalk_reactive_subprocess
   /// ```
   exitCode -> Integer | Nil => self delegate
 
-  /// Force-close the subprocess (sends kill to process group).
+  /// Force-close the subprocess (sends kill to process group) and end this
+  /// actor. The delegate gets no `subprocessExit:from:` for it. Closing again
+  /// does nothing.
   ///
   /// ## Examples
   /// ```beamtalk

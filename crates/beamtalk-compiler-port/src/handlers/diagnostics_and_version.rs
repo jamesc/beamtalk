@@ -102,7 +102,10 @@ pub(crate) fn handle_diagnostics(request: &Map) -> Term {
                 &package,
                 scope.diagnostics_table(),
                 scope.analysis_project(),
-                &beamtalk_core::CompilerOptions::default(),
+                &beamtalk_core::CompilerOptions {
+                    is_test_source: scope.is_test_source(),
+                    ..Default::default()
+                },
                 beamtalk_core::compilation::diagnostics_policy::PreChecks::default(),
                 Some(&source),
             );

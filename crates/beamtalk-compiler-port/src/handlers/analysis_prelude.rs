@@ -358,6 +358,7 @@ pub(super) fn analyse_module(
         allow_primitives: false,
         suppress_warnings: false,
         loaded_superclasses: Some(ctx.loaded_superclasses.clone()),
+        is_test_source: ctx.scope.is_test_source(),
         ..Default::default()
     };
     let mut extra = beamtalk_core::semantic_analysis::primitive_validator::validate_primitives(

@@ -407,10 +407,14 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .doc-quote, .doc-rule { margin: 0; }
 .doc > * + *, .doc .doc-p + * { margin-top: 5px; }
 .doc .doc-h { font-size: 14px; font-weight: 600; margin-bottom: 0; }
+/* A text of the project is long, so its levels differ in size. */
+.project-text h3.doc-h { font-size: 20px; margin-top: 18px; }
+.project-text h4.doc-h { font-size: 17px; margin-top: 14px; }
 .doc :is(ul, ol) { margin: 5px 0 0; padding-left: 20px; }
 .doc li > :is(ul, ol) { margin-top: 0; }
 .doc li > * + *, .doc li > :is(p, pre, div) { margin-top: 5px; }
 /* What `DocFormat` makes, here and in the editor's hover. */
+.doc-plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 .doc-table { overflow-x: auto; }
 .doc-table table { border-collapse: collapse; }
 .doc-table :is(th, td) { padding: 2px 14px 2px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; min-width: 9ch; }
@@ -647,6 +651,7 @@ a.slot:hover { background: var(--side); }
   .sec { grid-template-columns: minmax(0, 1fr); }
   .sec > h2 { padding-top: 0; }
   .sec > h2 .note { display: inline; }
+  .facts > .sec { grid-template-columns: 110px minmax(0, 1fr); align-items: center; }
   .slot { grid-template-columns: 110px minmax(0, 1fr); }
   .slot.asks { grid-template-columns: 110px minmax(0, 1fr) auto; }
   .slot.three { grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; }
