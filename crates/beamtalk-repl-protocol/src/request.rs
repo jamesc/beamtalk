@@ -42,7 +42,7 @@ pub fn next_msg_id() -> String {
 /// the connection dropped and must be sent at most once. Pinned to the `access`
 /// column of the shared op-table fixture by
 /// `read_only_ops_match_the_op_table_access_class`.
-pub const READ_ONLY_OPS: [&str; 50] = [
+pub const READ_ONLY_OPS: &[&str] = &[
     "complete",
     "hover",
     "diagnostics",
@@ -116,7 +116,7 @@ pub struct RequestBuilder;
 /// The `ChangeEntry` kinds a `flush` can be scoped to (its `kind` param).
 /// `beamtalk_workspace_flush:kind_filters/0` is the one definition; a test in
 /// this crate reads that function and fails when this list differs.
-pub const FLUSH_KINDS: [&str; 5] = [
+pub const FLUSH_KINDS: &[&str] = &[
     "new-class",
     "remove-method",
     "remove-class",

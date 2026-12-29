@@ -2683,6 +2683,13 @@ defmodule BtAttachWeb.NextLiveTest do
       again = open(conn, "/next")
       assert has_element?(again, ".entry .string-lines", "Counts")
       refute has_element?(again, ".entry .doc")
+
+      # A long one says that it was cut, also where its line ends are written as two characters.
+      long = ~S("a\nb\nc\n) <> String.duplicate("x", 30_000) <> ~S(")
+      add_run(%{code: "Beamtalk help: Ledger", form: {:help, ""}, value: long})
+      again = open(conn, "/next")
+      assert has_element?(again, ".entry:nth-child(2) .string-lines")
+      assert has_element?(again, ".entry:nth-child(2) .note", "Only the beginning is shown.")
     end
 
     @tag :tmp_dir
@@ -2708,6 +2715,18 @@ defmodule BtAttachWeb.NextLiveTest do
         assert has_element?(view, ".entry .value a[href='/next/objects/0.1.0']", "Actor(X)")
         assert has_element?(view, ".entry .value", ~r/x is gone$/)
       end
+    end
+
+    defp add_run(outcome, taken? \\ false) do
+      assigns =
+        Map.merge(Work.init_assigns(), %{
+          work_taken: taken?,
+          row_kept: true,
+          token: nil,
+          role: :owner
+        })
+
+      %Phoenix.LiveView.Socket{} |> Phoenix.Component.assign(assigns) |> Work.add(outcome, [])
     end
 
     defp keep_run(run) do
@@ -2749,16 +2768,7 @@ defmodule BtAttachWeb.NextLiveTest do
       one_person(home)
 
       add = fn taken? ->
-        assigns =
-          Map.merge(Work.init_assigns(), %{
-            work_taken: taken?,
-            row_kept: true,
-            token: nil,
-            role: :owner
-          })
-
-        socket = Phoenix.Component.assign(%Phoenix.LiveView.Socket{}, assigns)
-        Work.add(socket, %{code: "a"}, [])
+        add_run(%{code: "a"}, taken?)
         {:ok, kept} = Stub.kept_runs()
         length(kept)
       end

@@ -220,16 +220,20 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   # The code is kept whole, because it can be edited again. A documentation is kept as the
   # String it is, not laid out: many of them would hold up the page that begins with them.
   defp texts(entry) do
+    lines? = entry[:form] == :lines or match?({:help, _}, entry[:form])
+    # Cut as it is shown. Doing it to one that has its line ends changes nothing.
+    value = if lines?, do: line_ends(entry.value), else: entry[:value]
+
     %{
       "id" => entry.id,
       "front" => front(),
       "code" => entry.code,
       "rest" => entry.rest,
-      "value" => cut_text(entry[:value]),
+      "value" => cut_text(value),
       "error" => cut_text(entry[:error]),
       "output" => cut_text(entry[:output]),
       "warnings" => cut_text(entry[:warnings]),
-      "lines" => entry[:form] == :lines or match?({:help, _}, entry[:form]),
+      "lines" => lines?,
       "object" => entry[:object]
     }
   end
