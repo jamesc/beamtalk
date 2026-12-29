@@ -41,6 +41,7 @@ mod mac;
 mod menu;
 mod projects;
 mod state;
+mod waits;
 
 use std::sync::Mutex;
 

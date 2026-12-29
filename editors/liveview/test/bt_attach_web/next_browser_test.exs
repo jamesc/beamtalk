@@ -830,6 +830,40 @@ defmodule BtAttachWeb.NextBrowserTest do
       )
     end
 
+    test "while nobody looks, the title says that it waits, and no longer once it doesn't",
+         %{conn: conn} do
+      # A page in a test has the focus always.
+      focus = fn has? ->
+        """
+        document.hasFocus = () => #{has?}
+        window.dispatchEvent(new Event("#{if has?, do: "focus", else: "blur"}"))
+        """
+      end
+
+      title = &evaluate(&1, "document.title", fn title -> assert title == &2 end)
+      waits = "● Waiting for you · "
+
+      conn
+      |> visit("/next/code/Collection")
+      |> to_agent()
+      |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
+      |> press("#agent-in", "Enter")
+      |> assert_has(".ask.may")
+      |> title.("Collection · Beamtalk")
+      |> evaluate(focus.(false))
+      |> title.(waits <> "Collection · Beamtalk")
+      |> evaluate(focus.(true))
+      |> title.("Collection · Beamtalk")
+      |> evaluate(focus.(false))
+      |> click("#next .tabs a", "Changes")
+      |> assert_has("title", text: waits <> "Changes · Beamtalk")
+      |> click(".ask.may button", "Don’t")
+      |> assert_has("title", text: "Changes · Beamtalk", exact: true)
+      # What is only named like it can't show the sign.
+      |> visit("/next/code/" <> URI.encode(waits, &URI.char_unreserved?/1))
+      |> evaluate("document.title", &refute(String.contains?(&1, "●")))
+    end
+
     test "pictures are pasted and dropped, and go with a message without a word", %{conn: conn} do
       # A paste with text in it is text: what copies it adds a picture of it sometimes.
       give = fn event, text ->
