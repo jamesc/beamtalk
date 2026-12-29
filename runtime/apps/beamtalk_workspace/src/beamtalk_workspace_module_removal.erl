@@ -16,14 +16,12 @@ longer has (`beamtalk_workspace_dependency_sync`).
 
 -export([
     module_to_class_name_map/0,
-    remove_class/2, remove_class/3,
-    remove_native/1, remove_native/2,
+    remove_class/2,
+    remove_native/1,
+    remove_unused_native/1,
+    unload_moved/2,
     users/1
 ]).
-
-%% Whether `users/1` is to be asked, or its caller has and nobody uses the module: it is slow, and
-%% takes as long for a hundred modules as for one.
--type check() :: check | unused.
 
 -doc """
 Build a map from BEAM module atom to Beamtalk class name binary.
@@ -59,21 +57,9 @@ that are not written yet stay pending.
 
 A refusal (BT-4936, e.g. the class is supervised) leaves the class loaded and the
 module registered.
-
-When no class is in `Module` any more, because another module defines it now, the module is
-unloaded if nothing uses it (BT-7365), and `in_use` is the answer otherwise.
 """.
--spec remove_class(module(), #{atom() => binary()}) ->
-    ok | in_use | {refused, binary(), #beamtalk_error{}}.
+-spec remove_class(module(), #{atom() => binary()}) -> ok | {refused, binary(), #beamtalk_error{}}.
 remove_class(Module, ModToClass) ->
-    remove_class(Module, ModToClass, check).
-
--spec remove_class(module(), #{atom() => binary()}, check()) ->
-    ok | in_use | {refused, binary(), #beamtalk_error{}}.
-remove_class(Module, ModToClass, Check) when not is_map_key(Module, ModToClass) ->
-    beamtalk_repl_loader_support:forget_module_protocols(Module),
-    unload_unused(Module, Check);
-remove_class(Module, ModToClass, _Check) ->
     Removed =
         maybe
             {ok, ClassNameBin} ?= maps:find(Module, ModToClass),
@@ -98,39 +84,121 @@ remove_class(Module, ModToClass, _Check) ->
     Removed.
 
 -doc """
-Unload a native Erlang module and forget when it was compiled. A module that something uses
-stays (`users/1`), and `in_use` is the answer.
+Unload a native Erlang module and forget when it was compiled. One that something uses
+(`users/1`) stays, and the answer says who does.
 """.
--spec remove_native(module()) -> ok | in_use.
+-spec remove_native(module()) -> ok | {in_use, binary()}.
 remove_native(Module) ->
-    remove_native(Module, check).
-
--spec remove_native(module(), check()) -> ok | in_use.
-remove_native(Module, Check) ->
-    maybe
-        ok ?= unload_unused(Module, Check),
-        %% Erase the compile-time mtime persistent_term entry along with the module —
-        %% otherwise it outlives the module forever (one entry per ever-deleted native
-        %% module, each `put` also scanning every scheduler for global GC).
-        beamtalk_workspace_native_build:erase_native_compile_mtime(Module),
-        ok
+    case users([Module]) of
+        #{Module := User} -> {in_use, User};
+        #{} -> remove_unused_native(Module)
     end.
 
-%% No process is ended for this. A process that `users/1` can't see, such as one with a block of
-%% the module in its mailbox, keeps the code until it is done with it: the module is no longer the
-%% current code then, but not freed, and the next try frees it.
--spec unload_unused(module(), check()) -> ok | in_use.
-unload_unused(Module, Check) ->
-    case code:soft_purge(Module) andalso (Check =:= unused orelse users([Module]) =:= #{}) of
-        true ->
-            _ = beamtalk_class_derived_cache:delete_module_code(Module),
-            case code:soft_purge(Module) of
-                true -> ok;
-                false -> in_use
-            end;
-        false ->
-            in_use
+-doc "`remove_native/1` of a module that `users/1` has no user of.".
+-spec remove_unused_native(module()) -> ok.
+remove_unused_native(Module) ->
+    _ = code:soft_purge(Module),
+    ok = unload(Module),
+    %% Erase the compile-time mtime persistent_term entry along with the module —
+    %% otherwise it outlives the module forever (one entry per ever-deleted native
+    %% module, each `put` also scanning every scheduler for global GC).
+    beamtalk_workspace_native_build:erase_native_compile_mtime(Module),
+    ok.
+
+-doc """
+Unload the module of a class that is in another module now (BT-7365), after `users/1` found no
+user. `Binary` is the module's file. The answer is `kept` when the module has to stay all the same.
+
+`users/1` can't see every block: one in the state of a hibernated process, in a mailbox or in a
+private ETS table, say. The VM doesn't count them either (`check_process_code/2`). A block goes on
+working when its module is deleted and not purged, as after a reload of the module, but not when it
+calls a function by the module's name. So a module stays when one of its blocks can get to such a
+call, and also when that can't be told: it has code from before a reload, or runs other code than
+`Binary`.
+""".
+-spec unload_moved(module(), binary()) -> ok | kept.
+unload_moved(Module, Binary) ->
+    case
+        erlang:module_loaded(Module) andalso
+            (erlang:check_old_code(Module) orelse
+                beam_lib:md5(Binary) =/= {ok, {Module, erlang:get_module_info(Module, md5)}} orelse
+                blocks_name_module(Module, Binary))
+    of
+        true -> kept;
+        false -> unload(Module)
     end.
+
+%% The code of a module with blocks is never freed here, as that would break them. No process is
+%% ended.
+-spec unload(module()) -> ok.
+unload(Module) ->
+    HasBlocks =
+        erlang:module_loaded(Module) andalso
+            lists:any(fun is_lifted/1, erlang:get_module_info(Module, functions)),
+    _ = beamtalk_class_derived_cache:delete_module_code(Module),
+    _ = HasBlocks orelse code:soft_purge(Module),
+    ok.
+
+%% Whether it is a function that the compiler made, as it does for each block.
+-spec is_lifted({atom(), arity()}) -> boolean().
+is_lifted({Name, _Arity}) ->
+    lists:prefix("-", atom_to_list(Name)).
+
+%% Whether a block of the module, or a function that it calls, has the module's name: for a call, or
+%% to give it to other code.
+-spec blocks_name_module(module(), binary()) -> boolean().
+blocks_name_module(Module, Binary) ->
+    case beam_disasm:file(Binary) of
+        {beam_file, Module, _, _, _, Functions} ->
+            Code =
+                #{
+                    {Name, Arity} => [I || I <- Is, element_1(I) =/= func_info]
+                 || {function, Name, Arity, _, Is} <- Functions
+                },
+            names_module([F || F <- maps:keys(Code), is_lifted(F)], Module, Code, #{});
+        _ ->
+            true
+    end.
+
+-spec element_1(term()) -> term().
+element_1(Instruction) when is_tuple(Instruction) -> element(1, Instruction);
+element_1(Instruction) -> Instruction.
+
+-spec names_module([{atom(), arity()}], module(), #{{atom(), arity()} => [term()]}, #{
+    {atom(), arity()} => true
+}) -> boolean().
+names_module([], _Module, _Code, _Seen) ->
+    false;
+names_module([Function | Rest], Module, Code, Seen) when is_map_key(Function, Seen) ->
+    names_module(Rest, Module, Code, Seen);
+names_module([Function | Rest], Module, Code, Seen) ->
+    case local_calls(maps:get(Function, Code, []), Module, Rest) of
+        named -> true;
+        Next -> names_module(Next, Module, Code, Seen#{Function => true})
+    end.
+
+%% The functions of the module that `Term`, of its instructions, calls without its name, before
+%% `Found`. `named` if it has the name anywhere else.
+-spec local_calls(term(), module(), named | [{atom(), arity()}]) -> named | [{atom(), arity()}].
+local_calls(_Term, _Module, named) ->
+    named;
+local_calls({Module, Name, Arity}, Module, Found) when is_atom(Name), is_integer(Arity) ->
+    [{Name, Arity} | Found];
+local_calls(Module, Module, _Found) ->
+    named;
+local_calls([Head | Tail], Module, Found) ->
+    local_calls(Tail, Module, local_calls(Head, Module, Found));
+local_calls(Term, Module, Found) when is_tuple(Term) ->
+    local_calls(tuple_to_list(Term), Module, Found);
+local_calls(Term, Module, Found) when is_map(Term) ->
+    local_calls(maps:to_list(Term), Module, Found);
+local_calls(Term, Module, Found) when is_function(Term) ->
+    case erlang:fun_info(Term, module) of
+        {module, Module} -> named;
+        _ -> Found
+    end;
+local_calls(_Term, _Module, Found) ->
+    Found.
 
 -doc """
 Those of the loaded `Modules` that something uses, each with who does, for the user to read
@@ -141,6 +209,8 @@ Those of the loaded `Modules` that something uses, each with who does, for the u
 - a process that runs one of its functions now, or has a block of it on its stack, which is
   where a waiting actor has its state;
 - an ETS table with a block of it.
+
+This finds each actor, but not each block (`unload_moved/2`).
 
 Compiled code that names a class is no user: once the class is in another module, it looks the
 class up (`beamtalk_class_assumptions`).

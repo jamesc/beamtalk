@@ -36,7 +36,8 @@ holds the file's bytes, since after a build the previous code is nowhere else.
 
 A module that a dependency has no more is unloaded when nothing uses it (BT-7365). While an
 actor or another process runs it, it stays, and no process is ended for it; each sync tries
-again. When its class is in another module now, new code runs that one.
+again. When its class is in another module now, new code runs that one, and the old module also
+stays when a block that is kept anywhere could still need it.
 
 The changed modules of rebar3 packages (`[native.dependencies]`) are loaded last, in
 one step. A process that still runs their code from two versions ago is not ended:
@@ -91,8 +92,9 @@ the whole sync is refused instead, before anything is loaded.
     field_kinds = #{} :: beamtalk_class_heritage:field_kinds(),
     %% Why the module could not be loaded.
     error :: term(),
-    %% The dependency has it no more, and a sync could not take it out: something uses it.
-    gone = false :: boolean()
+    %% The dependency has it no more, and a sync could not take it out: something uses it, or
+    %% (`kept`) it stays until the workspace ends.
+    gone = false :: boolean() | kept
 }).
 
 -type loaded() :: #{
@@ -376,7 +378,8 @@ load_changed_code(BuildDir, Dependencies, {Packages, Prepared}, LoadWait) ->
         ok ?= load_packages(Packages, Prepared, Installed, LoadWait),
         Gone = [
             Row
-         || #code{file = File} = Row <- rows(BuildDir),
+         || #code{file = File, gone = Before} = Row <- rows(BuildDir),
+            Before =/= kept,
             not is_map_key(File, Present) andalso stamp(File) =:= undefined
         ],
         lists:foreach(fun({Code, _Previous, _Dropped}) -> loaded(Code) end, Installed),
@@ -853,14 +856,15 @@ changed_files(BuildDir, Dependencies) ->
     Present = maps:from_keys(Files, true),
     {with_moved(lists:append(Natives ++ Classes), BuildDir, Present), Present}.
 
-%% A new module replaces the one that had its class, when the dependency has that no more.
+%% A new module replaces the one that had its class, when the dependency has that no more. So does
+%% one that had been gone, when the class comes back to it.
 -spec with_moved([{#code{}, #code{} | undefined}], file:filename(), #{file:filename() => true}) ->
     [{#code{}, #code{} | undefined}].
 with_moved(Changed, BuildDir, Present) ->
     ByClass =
         #{
             Class => Row
-         || lists:keymember(undefined, 2, Changed),
+         || lists:any(fun({_, Previous}) -> is_not_there(Previous) end, Changed),
             #code{kind = class, module = Module, file = File, binary = Binary} = Row <- rows(
                 BuildDir
             ),
@@ -871,8 +875,15 @@ with_moved(Changed, BuildDir, Present) ->
         },
     [
         case Entry of
-            {#code{kind = class, binary = Binary} = New, undefined} ->
-                case [Row || {Class, _} <- superclasses(Binary), #{Class := Row} <- [ByClass]] of
+            {#code{kind = class, module = Module, binary = Binary} = New, Previous} ->
+                Others = [
+                    Row
+                 || is_not_there(Previous),
+                    {Class, _} <- superclasses(Binary),
+                    #{Class := #code{module = Other} = Row} <- [ByClass],
+                    Other =/= Module
+                ],
+                case Others of
                     [Row | _] -> {New, Row};
                     [] -> Entry
                 end;
@@ -881,6 +892,10 @@ with_moved(Changed, BuildDir, Present) ->
         end
      || Entry <- Changed
     ].
+
+-spec is_not_there(#code{} | undefined) -> boolean().
+is_not_there(undefined) -> true;
+is_not_there(#code{gone = Gone}) -> Gone =/= false.
 
 %% Those of the modules whose files are there. A module that is gone, or a directory that
 %% was never built, has none.
@@ -917,7 +932,7 @@ with_changed_here(
         Changed =/= [] orelse lists:member(Name, NewNatives) orelse
             lists:any(
                 fun(#code{file = File, gone = Gone}) ->
-                    not (Gone orelse is_map_key(File, Files))
+                    Gone =:= false andalso not is_map_key(File, Files)
                 end,
                 Rows
             ),
@@ -1024,7 +1039,7 @@ install_all([{Code, Previous} | Rest], LoadWait, Installed) ->
 built_for_each_other(BuildDir) ->
     Classes = [
         {Class, Super, Code}
-     || #code{kind = class, binary = Binary} = Code <- rows(BuildDir),
+     || #code{kind = class, binary = Binary, gone = false} = Code <- rows(BuildDir),
         is_binary(Binary),
         {Class, Super} <- superclasses(Binary)
     ],
@@ -1148,9 +1163,22 @@ load_kind([_ | _]) -> class.
 restore({#code{} = New, #code{binary = Binary} = Previous, Dropped}, LoadWait) when
     is_binary(Binary)
 ->
-    {Result, Late} = install(Previous, New, Dropped, LoadWait),
-    %% The class is back in its previous module.
-    New#code.module =/= Previous#code.module andalso Result =:= ok andalso remove_all([New]),
+    IsMove = New#code.module =/= Previous#code.module,
+    Stayed = IsMove andalso stayed_code(New),
+    %% The class had come back to a module that had been gone: that gets its own code back first,
+    %% which takes the class for as long as that lasts.
+    StayedResult =
+        case Stayed of
+            #code{} -> install_unused(Stayed, New, LoadWait);
+            false -> ok
+        end,
+    {PreviousResult, Late} = install(Previous, New, Dropped, LoadWait),
+    IsMove andalso Stayed =:= false andalso PreviousResult =:= ok andalso remove_all([New]),
+    Result =
+        case PreviousResult of
+            ok -> StayedResult;
+            _ -> PreviousResult
+        end,
     Lost = changed(Late),
     Anew = [Class || #{class := Class} <- Lost],
     Modules =
@@ -1176,6 +1204,28 @@ restore({#code{module = Module} = New, undefined, Dropped}, _LoadWait) ->
     #{modules => [Module || Removed =:= []], back => [], lost => changed(Late)};
 restore({#code{module = Module}, _Previous, Dropped}, _LoadWait) ->
     #{modules => [Module], back => [], lost => changed(Dropped)}.
+
+%% Load `Code` in place of `Running`, unless that would end a process: one that still runs the code
+%% from before `Running`.
+-spec install_unused(#code{}, #code{}, beamtalk_repl_loader_support:load_wait()) ->
+    ok | {error, term()}.
+install_unused(#code{module = Module} = Code, Running, LoadWait) ->
+    Unused = beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
+        beamtalk_repl_loader_support:await_old_code_unused([Module])
+    end),
+    case Unused of
+        ok -> element(1, install(Code, Running, [], LoadWait));
+        {in_use, _} -> {error, Unused}
+    end.
+
+%% What the module of `New` had before, when its dependency had it no more. The table has the new
+%% code only once all of it is loaded.
+-spec stayed_code(#code{}) -> #code{} | false.
+stayed_code(#code{module = Module}) ->
+    case ets:lookup(?TABLE, Module) of
+        [#code{gone = Gone, binary = Binary} = Row] when Gone =/= false, is_binary(Binary) -> Row;
+        _ -> false
+    end.
 
 -spec load_error(#code{}, term(), [module()]) -> #beamtalk_error{}.
 load_error(#code{module = Module, dependency = Name}, Reason, Lost) ->
@@ -1218,52 +1268,69 @@ not_restored(Lost) ->
 %%% ============================================================================
 
 %% Remove modules no dependency has any more. Answers those removed whose classes are gone with
-%% them, a warning for each that stays, which the next sync tries again, and what was dropped with
-%% those removed.
+%% them, warnings about those that stay, and what was dropped with those removed.
 %%
 %% A class is not removed while something uses its module, since that would end its actors. Nor is
 %% one, or a `native/` module, while something uses another of these modules of its dependency:
-%% that old code can call it.
+%% that old code can call it. The next sync tries again.
 -spec remove_all([#code{}]) -> {[#code{}], [binary()], [dropped()]}.
 remove_all([]) ->
     {[], [], []};
 remove_all(Gone) ->
     ModToClass = beamtalk_workspace_module_removal:module_to_class_name_map(),
     Users = beamtalk_workspace_module_removal:users([M || #code{module = M} <- Gone]),
+    {Moved, Others} = lists:partition(fun is_moved/1, Gone),
+    MovedResults = [{Row, unload_moved(Row, Users)} || Row <- Moved],
     Results = [
-        {Row, Result, Moved, Dropped}
-     || #code{module = Module} = Row <- Gone,
-        Moved <- [is_moved(Row)],
+        {Row, Result, Dropped}
+     || Row <- Others,
         {Result, Dropped} <- [
-            case {Users, [U || not Moved, U <- users_beside(Row, Gone, Users)]} of
-                {#{Module := User}, _} -> {{used, User}, []};
-                {_, [User | _]} -> {{used, User}, []};
-                {_, []} -> remove_dropping(Row, ModToClass)
+            case users_beside(Row, Gone, Users) of
+                [User | _] -> {{used, User}, []};
+                [] -> remove_dropping(Row, ModToClass)
             end
         ]
     ],
-    Stays = [Row || {Row, Result, _, _} <- Results, Result =/= ok],
-    true = ets:insert(?TABLE, [Row#code{gone = true} || Row <- Stays]),
+    true = ets:insert(
+        ?TABLE,
+        [Row#code{gone = true} || {Row, {used, _}} <- MovedResults] ++
+            [Row#code{gone = kept} || {Row, kept} <- MovedResults] ++
+            [Row#code{gone = true} || {Row, Result, _} <- Results, Result =/= ok]
+    ),
     {
-        [Row || {Row, ok, false, _} <- Results],
+        [Row || {Row, ok, _} <- Results],
         %% Said once of a class that is in another module: it is up to date itself.
-        moved_warnings([
-            {Row, User}
-         || {#code{gone = false} = Row, {used, User}, true, _} <- Results
-        ]) ++ [gone_warning(Row, Result) || {Row, Result, false, _} <- Results, Result =/= ok],
-        [D || {_, ok, _, Dropped} <- Results, D <- Dropped]
+        used_warnings([{Row, User} || {#code{gone = false} = Row, {used, User}} <- MovedResults]) ++
+            kept_warnings([Row || {Row, kept} <- MovedResults]) ++
+            [gone_warning(Row, Result) || {Row, Result, _} <- Results, Result =/= ok],
+        [D || {_, ok, Dropped} <- Results, D <- Dropped]
     }.
 
-%% Who uses one of the modules `Gone` of the same dependency. Whose a `native/` module is can be
-%% unknown; it counts for all then.
+%% Unload a module whose classes are all in others now.
+-spec unload_moved(#code{}, #{module() => binary()}) -> ok | kept | {used, binary()}.
+unload_moved(#code{module = Module, source = Source, binary = Binary}, Users) ->
+    ok = beamtalk_repl_loader_support:forget_module_protocols(Module),
+    ok = beamtalk_repl_loader_support:forget_file_protocols(Module, Source),
+    case Users of
+        #{Module := User} ->
+            {used, User};
+        #{} ->
+            Result = beamtalk_workspace_module_removal:unload_moved(Module, Binary),
+            _ = Result =:= ok andalso ets:delete(?TABLE, Module),
+            Result
+    end.
+
+%% Who uses one of the modules `Gone` of the same dependency, itself first. Whose a `native/` module
+%% is can be unknown; it counts for all then.
 -spec users_beside(#code{}, [#code{}], #{module() => binary()}) -> [binary()].
-users_beside(#code{dependency = Name}, Gone, Users) ->
-    [
-        User
-     || #code{module = Module, dependency = Other} <- Gone,
-        Name =:= Other orelse Name =:= undefined orelse Other =:= undefined,
-        #{Module := User} <- [Users]
-    ].
+users_beside(#code{module = Self, dependency = Name}, Gone, Users) ->
+    [User || #{Self := User} <- [Users]] ++
+        [
+            User
+         || #code{module = Module, dependency = Other} <- Gone,
+            Name =:= Other orelse Name =:= undefined orelse Other =:= undefined,
+            #{Module := User} <- [Users]
+        ].
 
 %% Whether every class of the module is in another one now.
 -spec is_moved(#code{}) -> boolean().
@@ -1284,7 +1351,7 @@ is_moved(#code{}) ->
 
 %% `remove/2` of a module that nobody uses, with what it takes from the module's classes.
 -spec remove_dropping(#code{}, #{atom() => binary()}) ->
-    {ok | in_use | {refused, binary(), #beamtalk_error{}}, [dropped()]}.
+    {ok | {refused, binary(), #beamtalk_error{}}, [dropped()]}.
 remove_dropping(#code{module = Module, kind = class, binary = Binary} = Row, ModToClass) when
     is_binary(Binary)
 ->
@@ -1307,13 +1374,12 @@ remove_dropping(#code{module = Module, kind = class, binary = Binary} = Row, Mod
 remove_dropping(Row, ModToClass) ->
     {remove(Row, ModToClass), []}.
 
--spec remove(#code{}, #{atom() => binary()}) ->
-    ok | in_use | {refused, binary(), #beamtalk_error{}}.
+-spec remove(#code{}, #{atom() => binary()}) -> ok | {refused, binary(), #beamtalk_error{}}.
 remove(#code{module = Module, kind = Kind, source = Source}, ModToClass) ->
     Result =
         case Kind of
-            native -> beamtalk_workspace_module_removal:remove_native(Module, unused);
-            class -> beamtalk_workspace_module_removal:remove_class(Module, ModToClass, unused)
+            native -> beamtalk_workspace_module_removal:remove_unused_native(Module);
+            class -> beamtalk_workspace_module_removal:remove_class(Module, ModToClass)
         end,
     case Result of
         ok ->
@@ -1321,13 +1387,13 @@ remove(#code{module = Module, kind = Kind, source = Source}, ModToClass) ->
                 beamtalk_repl_loader_support:forget_file_protocols(Module, Source),
             true = ets:delete(?TABLE, Module),
             ok;
-        _ ->
+        {refused, _, _} ->
             Result
     end.
 
 %% One for each dependency.
--spec moved_warnings([{#code{}, binary()}]) -> [binary()].
-moved_warnings(Used) ->
+-spec used_warnings([{#code{}, binary()}]) -> [binary()].
+used_warnings(Used) ->
     ByName = maps:groups_from_list(fun({#code{dependency = Name}, _}) -> Name end, Used),
     [
         iolist_to_binary([
@@ -1341,16 +1407,28 @@ moved_warnings(Used) ->
      || Name := Rows <- ByName
     ].
 
--spec gone_warning(
-    #code{}, {used, binary()} | in_use | {refused, binary(), #beamtalk_error{}}
-) -> binary().
+%% One for each dependency.
+-spec kept_warnings([#code{}]) -> [binary()].
+kept_warnings(Kept) ->
+    ByName = maps:groups_from_list(fun(#code{dependency = Name}) -> Name end, Kept),
+    [
+        iolist_to_binary([
+            "Old modules of dependency '",
+            Name,
+            "' that stay loaded until the workspace restarts: ",
+            integer_to_list(length(Rows)),
+            ". New code doesn't use them, but a block from before the change that is still kept"
+            " somewhere could"
+        ])
+     || Name := Rows <- ByName
+    ].
+
+-spec gone_warning(#code{}, {used, binary()} | {refused, binary(), #beamtalk_error{}}) -> binary().
 gone_warning(#code{dependency = Name} = Row, Result) ->
     Reason =
         case Result of
             {used, User} ->
                 ["old code of the dependency is still used by ", User];
-            in_use ->
-                "a process still uses it";
             {refused, _Class, #beamtalk_error{message = Message}} ->
                 #{message := Text} = beamtalk_repl_errors:normalize_diagnostic(#{
                     message => Message

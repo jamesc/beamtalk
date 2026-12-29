@@ -13,6 +13,9 @@ from a changed `.bt` file is `repl_protocol.rs`'s
 `e2e_sync_reloads_changed_dependency`.
 """.
 
+%% Runs in a hibernated process.
+-export([answer_with/2]).
+
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk_module_abi.hrl").
@@ -67,6 +70,11 @@ dependency_sync_test_() ->
             with(fun an_old_module_that_runs_stays/1),
             with(fun an_old_module_with_a_kept_block_stays/1),
             with(fun old_code_can_ask_for_the_sync/1),
+            with(fun a_block_that_nobody_can_see_goes_on_working/1),
+            with(fun an_old_module_whose_block_names_it_stays/1),
+            with(fun an_old_module_that_was_reloaded_stays/1),
+            with(fun a_class_that_moved_back_leaves_again_when_a_later_load_fails/1),
+            with(fun undoing_a_move_ends_no_process/1),
             with(fun a_class_moves_back_to_a_module_that_stayed/1),
             with(fun a_class_that_moved_goes_back_when_a_later_load_fails/1),
             with(fun a_removed_class_stays_while_it_runs/1),
@@ -93,6 +101,7 @@ dependency_sync_test_() ->
             with(fun a_file_that_no_change_reaches_is_not_compiled/1),
             with(fun a_native_file_that_failed_is_compiled_again/1),
             with(fun a_native_file_that_never_loaded_is_not_unloaded/1),
+            with(fun a_deleted_native_file_goes_once_nothing_uses_it/1),
             with(fun an_unsaved_edit_that_failed_is_compiled_again/1),
             with(fun an_edit_of_a_file_that_failed_stays/1),
             with(fun an_edit_of_a_loaded_test_stays/1),
@@ -1040,6 +1049,57 @@ old_code_can_ask_for_the_sync(Dir) ->
         remove_moved(New)
     end.
 
+%% A hibernated process has no stack, and nobody else can read a private table.
+a_block_that_nobody_can_see_goes_on_working(Dir) ->
+    Hibernated = spawn(fun() ->
+        Table = ets:new(bt7365_blocks, [private]),
+        true = ets:insert(Table, {block, ?CHILD:block()}),
+        erlang:hibernate(?MODULE, answer_with, [?CHILD:block(), Table])
+    end),
+    ok = beamtalk_test_wait:until(fun() ->
+        erlang:process_info(Hibernated, current_function) =:=
+            {current_function, {erlang, hibernate, 3}}
+    end),
+    New = move_child(Dir, 2),
+    try
+        ?assertMatch({ok, #{warnings := []}}, sync(Dir)),
+        ?assertNot(erlang:module_loaded(?CHILD)),
+        ?assertMatch({ok, #{warnings := []}}, sync(Dir)),
+        ?assertEqual({1, 1}, answer_of(Hibernated))
+    after
+        exit(Hibernated, kill),
+        remove_moved(New)
+    end.
+
+%% Such a block would fail without the module, and can be where nobody sees it.
+an_old_module_whose_block_names_it_stays(Dir) ->
+    Registered = io_lib:format("{ok, _} -> put(block, fun() -> ~p:version() end), ok", [?CHILD]),
+    write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2, Registered),
+    {ok, _} = sync(Dir),
+    %% Only the block is a reason to stay.
+    true = code:soft_purge(?CHILD),
+    stays_for_good(Dir, 2).
+
+%% What the code from before the reload has for blocks can't be told.
+an_old_module_that_was_reloaded_stays(Dir) ->
+    write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2),
+    {ok, _} = sync(Dir),
+    stays_for_good(Dir, 2).
+
+stays_for_good(Dir, Version) ->
+    New = move_child(Dir, 3),
+    try
+        {ok, #{warnings := [Warning]}} = sync(Dir),
+        ?assertNotEqual(
+            nomatch, string:find(Warning, "'bt6888_b' that stay loaded until the workspace")
+        ),
+        ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_module('Bt6888Child')),
+        ?assertEqual(Version, ?CHILD:version()),
+        ?assertMatch({ok, #{warnings := [], dependencies := []}}, sync(Dir))
+    after
+        remove_moved(New)
+    end.
+
 a_class_moves_back_to_a_module_that_stayed(Dir) ->
     Idle = idle_actor(?CHILD),
     New = move_child(Dir, 2),
@@ -1059,11 +1119,7 @@ a_class_moves_back_to_a_module_that_stayed(Dir) ->
 
 a_class_that_moved_goes_back_when_a_later_load_fails(Dir) ->
     Running = spawn(?BASE, wait, []),
-    New = 'bt@bt6888_a@folder@base',
-    ok = file:delete(
-        filename:join([Dir, "_build/deps/bt6888_a/ebin", atom_to_list(?BASE) ++ ".beam"])
-    ),
-    write_class(Dir, "bt6888_a", New, 'Bt6888Base', 'Object', 2),
+    New = move_base(Dir, ?BASE, 'bt@bt6888_a@folder@base', 2),
     write_class(
         Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2, "{ok, _} -> {error, broken}"
     ),
@@ -1078,6 +1134,51 @@ a_class_that_moved_goes_back_when_a_later_load_fails(Dir) ->
         exit(Running, kill),
         beamtalk_test_module:unload(New)
     end.
+
+%% The class is where it was, and the module that had stayed has its own code.
+a_class_that_moved_back_leaves_again_when_a_later_load_fails(Dir) ->
+    Idle = idle_actor(?BASE),
+    New = move_base(Dir, ?BASE, 'bt@bt6888_a@folder@base', 2),
+    try
+        Error = move_back_and_fail(Dir, New),
+        assert_says("Nothing was loaded and the previous code goes on", Error),
+        ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_module('Bt6888Base')),
+        ?assertEqual({2, 1}, {New:version(), ?BASE:version()}),
+        ?assert(is_process_alive(Idle)),
+        %% The next sync has all of it to do again.
+        write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2),
+        {ok, _} = sync(Dir),
+        ?assertEqual({ok, ?BASE}, beamtalk_class_metadata:lookup_module('Bt6888Base')),
+        ?assertEqual(3, ?BASE:version())
+    after
+        exit(Idle, kill),
+        beamtalk_test_module:unload(New)
+    end.
+
+%% The VM has room for two versions of a module: the first one can't come back while a process still
+%% runs it, below the one that failed.
+undoing_a_move_ends_no_process(Dir) ->
+    Running = spawn(?BASE, wait, []),
+    New = move_base(Dir, ?BASE, 'bt@bt6888_a@folder@base', 2),
+    try
+        Error = move_back_and_fail(Dir, New),
+        assert_says(atom_to_list(?BASE) ++ " could not be restored", Error),
+        ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_module('Bt6888Base')),
+        ?assertEqual(2, New:version()),
+        ?assert(is_process_alive(Running))
+    after
+        exit(Running, kill),
+        beamtalk_test_module:unload(New)
+    end.
+
+move_back_and_fail(Dir, New) ->
+    ?assertMatch({ok, #{warnings := [_]}}, sync(Dir)),
+    ?BASE = move_base(Dir, New, ?BASE, 3),
+    write_class(
+        Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2, "{ok, _} -> {error, broken}"
+    ),
+    {error, Error} = sync(Dir),
+    Error.
 
 %% With it stays the rest that went, which its code can call.
 a_removed_class_stays_while_it_runs(Dir) ->
@@ -1124,6 +1225,13 @@ a_dependency_that_is_taken_out_is_unloaded(Dir) ->
         exit(Idle, kill)
     end.
 
+move_base(Dir, Old, New, Version) ->
+    ok = file:delete(
+        filename:join([Dir, "_build/deps/bt6888_a/ebin", atom_to_list(Old) ++ ".beam"])
+    ),
+    write_class(Dir, "bt6888_a", New, 'Bt6888Base', 'Object', Version),
+    New.
+
 %% The class `Bt6888Child` as from a file in a folder.
 move_child(Dir, Version) ->
     New = 'bt@bt6888_b@folder@child',
@@ -1151,6 +1259,13 @@ idle_actor(Module) ->
     end),
     receive
         {ready, Pid} -> Pid
+    end.
+
+answer_with(Block, Table) ->
+    receive
+        {answer, To} ->
+            [{block, InTable}] = ets:lookup(Table, block),
+            To ! {self(), {Block(), InTable()}}
     end.
 
 answer_of(Pid) ->
@@ -1654,6 +1769,27 @@ a_native_file_that_never_loaded_is_not_unloaded(Dir) ->
     ok = file:delete(File),
     ?assertMatch({ok, #{errors := []}}, sync(Dir)),
     ?assertMatch({file, _}, code:is_loaded(?PACKAGE)).
+
+a_deleted_native_file_goes_once_nothing_uses_it(Dir) ->
+    ok = with_workspace(Dir),
+    File = filename:join([Dir, "native", "bt6888_app_native.erl"]),
+    ok = filelib:ensure_dir(File),
+    ok = file:write_file(File, "-module(bt6888_app_native).\n"),
+    ?assertMatch({ok, #{errors := []}}, sync(Dir)),
+    Idle = idle_actor(bt6888_app_native),
+    ok = file:delete(File),
+    try
+        {ok, #{warnings := [Warning], deleted_count := 0}} = sync(Dir),
+        ?assertNotEqual(nomatch, string:find(Warning, "bt6888_app_native is no longer part")),
+        ?assertNotEqual(nomatch, string:find(Warning, pid_to_list(Idle))),
+        ?assert(erlang:module_loaded(bt6888_app_native)),
+        ok = beamtalk_test_proc:kill_and_wait(Idle),
+        ?assertMatch({ok, #{warnings := [], deleted_count := 1}}, sync(Dir)),
+        ?assertNot(erlang:module_loaded(bt6888_app_native)),
+        ?assertMatch({ok, #{warnings := [], deleted_count := 0}}, sync(Dir))
+    after
+        exit(Idle, kill)
+    end.
 
 an_unsaved_edit_that_failed_is_compiled_again(Dir) ->
     ok = with_workspace(Dir),
