@@ -2187,6 +2187,7 @@
       "asInteger",
       "asString",
       "printString",
+      "displayString",
       "uppercase",
       "lowercase",
       "value:"
@@ -2206,6 +2207,11 @@
         "selector": "printString",
         "signature": "printString",
         "doc": "Return a developer-readable string representation.\n\n## Examples\n```beamtalk\n$A printString           // => \"$A\"\n```"
+      },
+      {
+        "selector": "displayString",
+        "signature": "displayString",
+        "doc": "Return the character as it stands in a text: a string of that one character.\n\nAn interpolation uses it for a character that is written there.\n\n## Examples\n```beamtalk\n$A displayString         // => \"A\"\n\"{$A}{$b uppercase}\"     // => \"AB\"\n```"
       },
       {
         "selector": "uppercase",

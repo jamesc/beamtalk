@@ -573,6 +573,9 @@ wrap_raw(Reason, Context) when
     Message = located(Sel, Cls, <<"the operation timed out">>),
     Hint = <<"The operation did not complete within its time limit.">>,
     wrap_classified(classify_kind(Reason), Cls, Sel, Message, Hint, #{reason => Reason});
+%% A `^` that no method took (BT-7410).
+wrap_raw(Nlr, _Context) when ?IS_NLR(Nlr) ->
+    wrap(beamtalk_error:stray_return(Nlr));
 %% BT-7286
 wrap_raw({badfun, Fun} = Reason, Context) when is_function(Fun) ->
     case expired_block(Fun) of
@@ -998,6 +1001,9 @@ ensure_wrapped(exit, Reason, Stacktrace) ->
     },
     Wrapped = wrap(Error),
     Wrapped#{raw_stacktrace => capture_stacktrace(Stacktrace), erlang_class => exit};
+ensure_wrapped(throw, Nlr, Stacktrace) when ?IS_NLR(Nlr) ->
+    Wrapped = wrap_raw(Nlr),
+    Wrapped#{raw_stacktrace => capture_stacktrace(Stacktrace), erlang_class => throw};
 ensure_wrapped(throw, Reason, Stacktrace) ->
     Error = #beamtalk_error{
         kind = erlang_throw,

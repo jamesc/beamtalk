@@ -45,7 +45,8 @@ pub use compile_source::{
     report_alias_collisions, write_core_erlang_with_bindings,
 };
 pub(crate) use compile_source::{
-    analyse_source_with_bindings, compile_source_with_bindings, diagnostics_are_errors,
+    analyse_source_with_bindings, codegen_refusal, compile_source_with_bindings,
+    diagnostics_are_errors,
 };
 #[cfg(test)]
 pub(crate) use source_chunk::SOURCE_CHUNK;

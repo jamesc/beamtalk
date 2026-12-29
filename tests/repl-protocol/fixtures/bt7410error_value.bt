@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7410: an own `error:` would never be used. Not loadable, on purpose.
+Value subclass: Bt7410ErrorValue
+  field: n = 0
+
+  error: aMessage => aMessage

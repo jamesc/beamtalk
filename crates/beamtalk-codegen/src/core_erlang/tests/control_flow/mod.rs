@@ -37,11 +37,10 @@ use super::*;
 /// error in its own way.
 ///
 /// Also asserts the RENDERED message opens with the exact wording the
-/// acceptance criteria name ("Cannot assign to field '…' inside this block"),
-/// so a future edit that keeps the variant but rewrites the text — or that
-/// drops the `field_capitalized` derivation
-/// `CodeGenError::field_assignment_in_unsupported_block` centralises — cannot
-/// pass silently.
+/// acceptance criteria name ("Cannot assign to field `…` inside this block"),
+/// so a future edit that keeps the variant but rewrites the text cannot pass
+/// silently, and that the fix it shows works for a value (BT-7410): a local that
+/// the field is assigned from, never a method that would change a copy.
 fn field_assignment_rejection_field(src: &str, module_name: &str) -> String {
     let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
     let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
@@ -55,23 +54,18 @@ fn field_assignment_rejection_field(src: &str, module_name: &str) -> String {
     // Render before destructuring — `to_string()` is `thiserror`'s `Display`
     // over the whole variant, which is what a user actually sees.
     let rendered = err.to_string();
-    let CodeGenError::FieldAssignmentInUnsupportedBlock {
-        field,
-        field_capitalized,
-        ..
-    } = err
-    else {
+    let CodeGenError::FieldAssignmentInUnsupportedBlock { field, .. } = err else {
         unreachable!("the match above admits no other variant")
     };
     assert!(
         rendered.starts_with(&format!(
-            "Cannot assign to field '{field}' inside this block at "
+            "Cannot assign to field `{field}` inside this block at "
         )),
         "{module_name} must produce BT-3488's agreed diagnostic wording. Got:\n{rendered}"
     );
     assert!(
-        rendered.contains(&format!("addTo{field_capitalized}:")),
-        "the message's method suggestion must use the capitalized field name. Got:\n{rendered}"
+        rendered.contains(&format!("self.{field} := {field}")) && !rendered.contains("=>"),
+        "the message must show a local, and no method. Got:\n{rendered}"
     );
     field
 }
