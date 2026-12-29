@@ -256,9 +256,16 @@ fn test_class_in_module(
     let stem = beamtalk_core::ast::to_module_name(&class_name);
     let module_name = format!("bt@{stem}");
 
+    // Also those that the file has outside of the class (`ATest >> testX => …`).
+    let outside = module
+        .method_definitions
+        .iter()
+        .filter(|own| !own.is_class_method && own.class_name.name == class.name.name)
+        .map(|own| &own.method);
     let test_methods: Vec<String> = class
         .methods
         .iter()
+        .chain(outside)
         .map(|method| method.selector.name())
         .filter(|selector| selector.starts_with("test"))
         .map(|selector| selector.to_string())
@@ -2449,6 +2456,20 @@ mod tests {
         assert_eq!(classes.len(), 1);
         assert_eq!(classes[0].class_name, "MyTest");
         assert_eq!(classes[0].test_methods, vec!["testAdd"]);
+    }
+
+    #[test]
+    fn test_discover_methods_outside_of_the_class() {
+        let (_temp, file) = write_bt_file(
+            "outside_test.bt",
+            "TestCase subclass: OutsideTest\n  helper => 1\n\n\
+             OutsideTest >> testOut => self assert: true\n\n\
+             OutsideTest class >> testNot => 1\n",
+        );
+
+        let (classes, _) = discover_test_classes(&file).unwrap();
+        assert_eq!(classes.len(), 1);
+        assert_eq!(classes[0].test_methods, vec!["testOut"]);
     }
 
     #[test]

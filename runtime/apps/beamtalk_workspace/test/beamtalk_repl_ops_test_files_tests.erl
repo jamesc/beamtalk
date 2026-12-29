@@ -337,8 +337,8 @@ background_load(_) ->
     ?assertMatch(
         #{
             <<"state">> := <<"finished">>,
-            <<"total">> := 9,
-            <<"result">> := #{<<"errors">> := [], <<"summary">> := <<"Reloaded 9 of 9 files">>}
+            <<"total">> := 10,
+            <<"result">> := #{<<"errors">> := [], <<"summary">> := <<"Reloaded 10 of 10 files">>}
         },
         ended()
     ),
@@ -376,24 +376,24 @@ one_class(#{project := Dir}) ->
 %% counts as an error.
 stopped_load(#{project := Dir}) ->
     Stop = fun
-        (loading, 2, 9) -> stop;
-        (_, Done, 9) when Done < 9 -> continue
+        (loading, 2, 10) -> stop;
+        (_, Done, 10) when Done < 10 -> continue
     end,
     {ok, Stopped} = beamtalk_workspace_project_sync:sync_project(Dir, #{
         include_tests => true, progress => Stop
     }),
     ?assertMatch(
         #{
-            stopped := 7,
+            stopped := 8,
             errors := [],
             changed_count := 2,
-            summary := <<"Reloaded 2 of 9 files (7 left when stopped)">>
+            summary := <<"Reloaded 2 of 10 files (8 left when stopped)">>
         },
         Stopped
     ),
     ?assertEqual(2, length(maps:get(classes, Stopped))),
     ?assertMatch(
-        {ok, #{stopped := 0, errors := [], changed_count := 7, unchanged_count := 2}},
+        {ok, #{stopped := 0, errors := [], changed_count := 8, unchanged_count := 2}},
         sync(Dir, true)
     ),
     %% While they are compiled nothing is loaded yet.
