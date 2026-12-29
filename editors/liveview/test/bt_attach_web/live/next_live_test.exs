@@ -459,7 +459,7 @@ defmodule BtAttachWeb.NextLiveTest do
       lose_session(view)
       render_patch(view, "/next/code/Integer")
       refute has_element?(view, "h1", "Counter")
-      assert has_element?(view, ".banner", "doesn't answer")
+      assert has_element?(view, ".banner", "Not connected, so what you see")
     end
 
     test "going back to /next opens what it opened on, not the class left", %{conn: conn} do
@@ -485,7 +485,7 @@ defmodule BtAttachWeb.NextLiveTest do
       alice = BtAttachWeb.Live.WorkspaceSession.scope_token("work", %{"sub" => "alice"})
       assert has_element?(view, ~s(#work-cm[data-owner="#{alice}"]))
       lose_session(view)
-      assert has_element?(view, ".banner", "doesn't answer")
+      assert has_element?(view, ".banner", "Not connected, so what you see")
       refute has_element?(view, "#print-form")
     end
 
@@ -523,7 +523,7 @@ defmodule BtAttachWeb.NextLiveTest do
 
       put.(:restarting, gone)
       lose_session(view)
-      for _ <- 1..3, do: assert_receive(:asked)
+      for _ <- 1..3, do: assert_receive(:asked, 2_000)
       assert has_element?(view, ".banner", "If it has stopped")
 
       put.(:restarting, :ok)
@@ -543,11 +543,11 @@ defmodule BtAttachWeb.NextLiveTest do
     test "news of a dead session's objects does not take the page down", %{conn: conn} do
       view = open(conn, "/next/objects")
       lose_session(view)
-      assert has_element?(view, ".banner", "doesn't answer")
+      assert has_element?(view, ".banner", "Not connected, so what you see")
 
       send(view.pid, :next_object)
       send(view.pid, {:beamtalk_announcement, nil, :BindingChanged, nil, %{}})
-      assert has_element?(view, ".banner", "doesn't answer")
+      assert has_element?(view, ".banner", "Not connected, so what you see")
     end
   end
 
@@ -3054,6 +3054,22 @@ defmodule BtAttachWeb.NextLiveTest do
       end
     end
 
+    # `shapes` is a new folder, which Git lists as one path.
+    defmodule RenamedToGit do
+      use BtAttachWeb.StubClientOverrides
+
+      def flush(opts) do
+        files = [
+          %{path: "src/counter.bt", index: :unmodified, worktree: :deleted},
+          %{path: "src/other.bt", index: :unmodified, worktree: :deleted},
+          %{path: "src/shapes/", index: :untracked, worktree: :untracked}
+        ]
+
+        Stub.set_git_status({:ok, %{branch: "main", truncated: false, files: files}})
+        Stub.flush(opts)
+      end
+    end
+
     test "what was saved is ticked, unless something else was in the file", %{conn: conn} do
       Application.put_env(:bt_attach, :workspace_client, SavedToGit)
       git_file("src/mixed.bt", :unmodified, :modified)
@@ -3064,8 +3080,34 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/changes")
       view |> element("button", "Save to disk") |> render_click()
       assert has_element?(view, ".good", "Saved. 2 files written.")
-      assert for({:git_stage, path} <- Stub.calls(), do: path) == ["src/counter.bt"]
+      assert ticked() == ["src/counter.bt"]
     end
+
+    # Two classes in history, or one that nothing defines: a rename goes in whole.
+    test "a renamed class is ticked with the file it left", %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, RenamedToGit)
+      moved = ["/home/ada/bank/src/counter.bt"]
+      Stub.put_flush_summary(%{flushed: 1, files: ["/home/ada/bank/src/shapes/tally.bt"]})
+      Stub.seed_change_row(row(selector: "(class)", kind: "rename-class", files: moved))
+
+      view = open(conn, "/next/changes")
+      view |> element("button", "Rename it on disk") |> render_click()
+      assert ticked() == ["src/counter.bt", "src/shapes/"]
+    end
+
+    test "nothing is ticked when Git's list of before is not whole", %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, SavedToGit)
+      Stub.set_git_status({:ok, %{branch: "main", truncated: true, files: []}})
+      Stub.put_flush_summary(%{flushed: 1, files: ["/home/ada/bank/src/counter.bt"]})
+      Stub.seed_change_row(row([]))
+
+      view = open(conn, "/next/changes")
+      view |> element("button", "Save to disk") |> render_click()
+      assert has_element?(view, ".good", "Saved.")
+      assert ticked() == []
+    end
+
+    defp ticked, do: Enum.sort(for {:git_stage, path} <- Stub.calls(), do: path)
 
     test "a file that is alone needs no tick", %{conn: conn} do
       git_file("src/counter.bt", :unmodified, :modified)

@@ -57,7 +57,9 @@
         If it has stopped, <code>beamtalk ide</code> in its folder starts it again.
       </span>
     </span>
-    <span :if={not @gone}>Not connected. {@attach_error}</span>
+    <span :if={not @gone}>
+      Not connected{if @lost, do: ", so what you see may be out of date"}. {@attach_error}
+    </span>
     <button type="button" class="btn" phx-click="reconnect" phx-disable-with="Connecting…">
       Connect again
     </button>

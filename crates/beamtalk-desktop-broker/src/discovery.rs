@@ -168,15 +168,42 @@ fn version_is_of_this_run(metadata: &str, pid: Option<&str>) -> bool {
     pid.is_none_or(|pid| pid.trim().parse().ok() == wrote)
 }
 
-/// [`WorkspaceSummary::name`] of the workspace `workspace_id`; its id if its
-/// `metadata.json` can't be read.
+/// What a window or a question calls the workspace `workspace_id`: its
+/// [`WorkspaceSummary::name`], with the folder behind it if another workspace
+/// has the same one. Its id if its `metadata.json` can't be read.
 #[must_use]
 pub fn workspace_name(workspace_id: &str) -> String {
-    beamtalk_workspace::workspace_dir(workspace_id)
-        .ok()
-        .and_then(|dir| std::fs::read_to_string(dir.join("metadata.json")).ok())
-        .and_then(|content| parse_metadata(workspace_id, &content).ok())
-        .map_or_else(|| workspace_id.to_string(), |summary| summary.name())
+    let Ok(base) = beamtalk_workspace::workspaces_base_dir() else {
+        return workspace_id.to_string();
+    };
+    let read = |id: &str| {
+        let dir = beamtalk_workspace::workspace_dir_in(&base, id).ok()?;
+        let content = std::fs::read_to_string(dir.join("metadata.json")).ok()?;
+        parse_metadata(id, &content).ok()
+    };
+    let Some(summary) = read(workspace_id) else {
+        return workspace_id.to_string();
+    };
+    let others = std::fs::read_dir(&base)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|id| id != workspace_id)
+        .filter_map(|id| read(&id));
+    name_among(&summary, others)
+}
+
+fn name_among(
+    summary: &WorkspaceSummary,
+    mut others: impl Iterator<Item = WorkspaceSummary>,
+) -> String {
+    let (name, folder) = (summary.name(), summary.folder());
+    if name != folder && others.any(|other| other.name() == name) {
+        format!("{name} ({folder})")
+    } else {
+        name
+    }
 }
 
 /// Read the Erlang distribution node name for `workspace_id` directly from
@@ -393,6 +420,12 @@ mod tests {
         let manifest = "[package]\nname = \"factory\"\nversion = \"0.1.0\"\n";
         std::fs::write(folder.path().join("beamtalk.toml"), manifest).unwrap();
         assert_eq!(summary.name(), "factory");
+
+        let other = summary_with_path("def456", Some("/src/factory"));
+        let shown = name_among(&summary, [other.clone()].into_iter());
+        assert_eq!(shown, format!("factory ({})", summary.folder()));
+        assert_eq!(name_among(&other, [summary.clone()].into_iter()), "factory");
+        assert_eq!(name_among(&summary, std::iter::empty()), "factory");
     }
 
     #[test]

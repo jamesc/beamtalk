@@ -960,7 +960,9 @@ defmodule BtAttachWeb.NextLive do
          |> assign(
            attached: false,
            lost: true,
-           gone: true,
+           # Whether the project still answers is known after the next try.
+           gone: false,
+           attach_error: nil,
            session_pid: nil,
            running: nil,
            loading: false,

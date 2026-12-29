@@ -305,7 +305,9 @@ defmodule BtAttachWeb.Live.Next.Changes do
   end
 
   defp flush(socket, params) do
-    before = socket |> load_git() |> git_paths()
+    before = load_git(socket).assigns.git
+    # A rename leaves its old file, which the workspace doesn't count as written.
+    waiting = Enum.flat_map(socket.assigns.changes, & &1.files)
 
     case Facade.dispatch(:flush, params, RequestContext.build(socket)) do
       {:ok, summary} ->
@@ -319,7 +321,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
         )
         |> load()
         |> load_git()
-        |> tick_saved(List.wrap(summary["files"] || summary[:files]), before)
+        |> tick_saved(List.wrap(summary["files"] || summary[:files]), waiting, before)
 
       other ->
         assign(socket, saved: nil, undone: nil, left: [], save_error: Code.error_text(other))
@@ -463,6 +465,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
                 path: path,
                 in: staged,
                 more: staged and worktree not in [:unmodified, nil],
+                deleted: :deleted in [index, worktree],
                 # Git can bring back only a file it knows.
                 discard: worktree not in [:unmodified, :untracked, :ignored, nil]
               }
@@ -522,20 +525,34 @@ defmodule BtAttachWeb.Live.Next.Changes do
     end
   end
 
-  # What was just saved goes into the next commit. Not a file that Git listed before:
-  # there may be something in it that was not made here.
-  defp tick_saved(socket, saved, before) do
-    saved = Enum.map(saved, &String.replace(to_string(&1), "\\", "/"))
+  # What was just saved goes into the next commit, and so does a file that is gone
+  # because its class got another name. Not a file that Git listed before: there may be
+  # something in it that was not made here. Without the whole list of before, none.
+  defp tick_saved(%{assigns: %{git: %{files: files}}} = socket, saved, waiting, %{
+         files: before,
+         cut: false
+       }) do
+    known = MapSet.new(before, & &1.path)
 
-    socket
-    |> git_paths()
-    |> Enum.reject(&(&1 in before))
-    |> Enum.filter(fn path -> Enum.any?(saved, &String.ends_with?("/" <> &1, "/" <> path)) end)
-    |> Enum.reduce(socket, &toggle_file(&2, &1))
+    for file <- files,
+        file.path not in known,
+        ours = if(file.deleted, do: saved ++ waiting, else: saved),
+        Enum.any?(ours, &names?(file.path, &1)),
+        reduce: socket,
+        do: (socket -> toggle_file(socket, file.path))
   end
 
-  defp git_paths(%{assigns: %{git: %{files: files}}}), do: Enum.map(files, & &1.path)
-  defp git_paths(_socket), do: []
+  defp tick_saved(socket, _saved, _waiting, _before), do: socket
+
+  # Whether Git's `path` is the file `saved`. A folder that is new to Git is listed as
+  # one path, `src/shapes/`.
+  defp names?(path, saved) do
+    saved = "/" <> String.replace(to_string(saved), "\\", "/")
+
+    if String.ends_with?(path, "/"),
+      do: String.contains?(saved, "/" <> path),
+      else: String.ends_with?(saved, "/" <> path)
+  end
 
   # With one changed file there is nothing to choose.
   defp tick_only_file(socket, ""), do: socket
