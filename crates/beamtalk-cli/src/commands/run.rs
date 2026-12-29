@@ -818,12 +818,12 @@ fn refuse_other_build(start: &mut workspace::ProjectStart<'_>, app_name: &str) -
         return Ok(());
     };
     miette::bail!(
-        "{app_name} was not built or started: the workspace {} of this project is of another \
-         build.\n{}\n\
-         Stop it with `beamtalk workspace stop`, then run `beamtalk run .` again; \
+        "{app_name} was not built or started: the workspace {id} of this project is of another \
+         build.\n{versions}\n\
+         Stop it with `beamtalk workspace stop {id}`, then run `beamtalk run .` again; \
          or use it as it is with `beamtalk repl`.",
-        other.workspace_id,
-        other.versions()
+        id = other.workspace_id,
+        versions = other.versions()
     )
 }
 

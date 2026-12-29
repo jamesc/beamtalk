@@ -259,10 +259,16 @@ fn clean_targets(layout: &BuildLayout, scope: CleanScope) -> Vec<Utf8PathBuf> {
         // `--all` removes the entire build root in one shot, which subsumes
         // the profile output, the type cache, deps, and any shared caches.
         CleanScope::All => vec![layout.build_root()],
-        CleanScope::Default => vec![layout.profile_dir(), layout.type_cache_dir()],
+        CleanScope::Default => vec![
+            layout.profile_dir(),
+            layout.type_cache_dir(),
+            layout.separate().profile_dir(),
+            layout.separate().type_cache_dir(),
+        ],
         CleanScope::Deps => vec![
             layout.profile_dir(),
             layout.type_cache_dir(),
+            layout.separate().compiled_dir(),
             layout.deps_dir(),
             layout.registry_dir(),
         ],
@@ -407,9 +413,16 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let layout = layout_in(&temp);
         let targets = clean_targets(&layout, CleanScope::Default);
-        assert_eq!(targets, vec![layout.profile_dir(), layout.type_cache_dir()]);
-        // Default must never include the deps dir.
-        assert!(!targets.contains(&layout.deps_dir()));
+        let separate = layout.separate();
+        assert_eq!(
+            targets,
+            vec![
+                layout.profile_dir(),
+                layout.type_cache_dir(),
+                separate.profile_dir(),
+                separate.type_cache_dir()
+            ]
+        );
     }
 
     #[test]

@@ -10,16 +10,18 @@
 //! files would replace the ones that the running workspace loads its code from.
 //! All workspaces of a project load from the same files. So a command that
 //! compiles a project to start or use a workspace claims the project first
-//! ([`super::ProjectStart::claim_project`]).
+//! ([`super::ProjectStart::claim_project`]). One that compiles it for itself, such
+//! as `beamtalk test`, writes to a folder of its own
+//! ([`compile_beside_other_builds`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use beamtalk_cli::env::{BeamtalkPaths, Env};
 use beamtalk_process::errln;
 use beamtalk_repl_protocol::handshake;
 use miette::{Result, miette};
 
-use super::lifecycle::workspaces_of_project;
+use super::lifecycle::{workspaces_of_project, workspaces_where};
 use super::storage::{NodeInfo, lock_workspace_announcing};
 use super::{
     get_node_info, is_node_running, read_workspace_cookie, unresponsive_node_error,
@@ -93,15 +95,19 @@ pub(super) fn lock_project(
     if !has_manifest(project_root) {
         return Ok(None);
     }
-    let id = workspace_id_for_project(project_root, None)?;
-    // No workspace's lock file: a name has no dot.
-    let path = paths
-        .workspaces_base_dir()?
-        .join(format!("{id}.project.lock"));
+    let path = project_lock_path(paths, project_root)?;
     lock_file_announcing(env, &path, "project", || {
         errln!("Waiting for another beamtalk process that starts a workspace of this project...");
     })
     .map(Some)
+}
+
+fn project_lock_path(paths: &BeamtalkPaths, project_root: &Path) -> Result<PathBuf> {
+    let id = workspace_id_for_project(project_root, None)?;
+    // No workspace's lock file: a name has no dot.
+    Ok(paths
+        .workspaces_base_dir()?
+        .join(format!("{id}.project.lock")))
 }
 
 /// Fail if a workspace of the project other than `except` runs and is of another build.
@@ -135,6 +141,43 @@ fn other_build_once_started(
         errln!("Waiting for another beamtalk process that starts or stops {workspace_id}...");
     })?;
     running_other_build(paths, workspace_id)
+}
+
+/// Before a command that compiles the projects in `dir` for itself: if a workspace of
+/// one of them runs and is of another build, have this process write what it compiles
+/// to `_build/separate/`, and say so. So the command works while a service goes on.
+///
+/// A workspace that doesn't say what it is counts as one of another build.
+pub(crate) fn compile_beside_other_builds(env: &Env, paths: &BeamtalkPaths, dir: &Path) {
+    if let Some((id, versions)) = other_build_in(env, paths, dir) {
+        beamtalk_core::build_layout::use_separate_dir();
+        errln!(
+            "{versions}\nThe workspace {id} loads its code from `_build`, so this command writes to \
+             `_build/separate`."
+        );
+    }
+}
+
+/// The id of a running workspace of another build in `dir`, and a sentence that says so.
+fn other_build_in(env: &Env, paths: &BeamtalkPaths, dir: &Path) -> Option<(String, String)> {
+    // A first start in progress may have no workspace yet. A project whose workspace
+    // was never started has no lock file, and a build doesn't make one.
+    let _started = project_lock_path(paths, dir)
+        .is_ok_and(|path| path.is_file())
+        .then(|| lock_project(env, paths, dir));
+    let dir = beamtalk_core::paths::canonicalize(dir).ok()?;
+    let inside = |project: &Path| {
+        beamtalk_core::paths::canonicalize(project).is_ok_and(|project| project.starts_with(&dir))
+    };
+    let workspaces = workspaces_where(paths, inside).ok()?;
+    workspaces.into_iter().find_map(|id| {
+        // Most have never run, or not for long.
+        get_node_info(paths, &id).ok()??;
+        match other_build_once_started(env, paths, &id) {
+            Ok(other) => other.map(|other| (id, other.versions().to_owned())),
+            Err(_) => Some((id, "It did not say which Beamtalk it runs.".to_owned())),
+        }
+    })
 }
 
 fn not_compiled(other: &OtherBuild) -> miette::Report {
@@ -369,5 +412,30 @@ mod tests {
             drop(claim);
             started.join().unwrap().unwrap();
         });
+    }
+
+    #[test]
+    fn a_command_that_compiles_for_itself_sees_other_builds_in_the_folder() {
+        let env = Env::from_process();
+        let other = spawn_auth_ok_server_of(Some(other_build_versions()), hang_up);
+        let two = Two::new(closed_port(), other);
+        let project = two.project.path();
+        let sees = |dir: &Path| other_build_in(&env, two.home.paths(), dir);
+        // Also from a folder that holds several projects.
+        for dir in [project, project.parent().unwrap()] {
+            let (id, versions) = sees(dir).unwrap();
+            assert_eq!(id, two.other.id);
+            assert!(versions.contains(OTHER_BUILD), "{versions}");
+        }
+        assert_eq!(sees(tempfile::tempdir().unwrap().path()), None);
+
+        let same = Two::new(closed_port(), spawn_auth_ok_server(hang_up));
+        assert_eq!(
+            other_build_in(&env, same.home.paths(), same.project.path()),
+            None
+        );
+        let silent = Two::new(closed_port(), spawn_auth_error_server("Invalid cookie"));
+        let (_, why) = other_build_in(&env, silent.home.paths(), silent.project.path()).unwrap();
+        assert!(why.contains("did not say"), "{why}");
     }
 }

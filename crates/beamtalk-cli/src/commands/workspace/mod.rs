@@ -76,7 +76,7 @@ pub use lifecycle::{
 };
 pub use node_state::{is_node_running, unresponsive_node_error};
 pub use orphan::run_spawn_orphan;
-pub(crate) use other_build::claim_project_to_compile;
+pub(crate) use other_build::{claim_project_to_compile, compile_beside_other_builds};
 pub use shutdown::stop_workspace;
 pub use startup_report::{Ending, StartupEnded};
 pub use storage::{get_node_info, get_workspace_metadata, read_workspace_cookie, workspace_exists};

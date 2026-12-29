@@ -14,6 +14,7 @@
 
 use camino::{Utf8Path, Utf8PathBuf};
 use std::path::Path;
+use std::sync::OnceLock;
 
 /// `_build` — the build-output directory name under a project root.
 pub const BUILD_DIR_NAME: &str = "_build";
@@ -21,6 +22,9 @@ pub const BUILD_DIR_NAME: &str = "_build";
 pub const PROFILE_DIR_NAME: &str = "dev";
 /// `deps` — the dependency-checkout directory name under `_build/`.
 pub const DEPS_DIR_NAME: &str = "deps";
+/// `separate` — under `_build/`, for the compiled files of a command beside a
+/// running workspace of another build ([`use_separate_dir`]).
+pub const SEPARATE_DIR_NAME: &str = "separate";
 /// `type_cache` — the FFI type-cache directory name under `_build/`.
 pub const TYPE_CACHE_DIR_NAME: &str = "type_cache";
 /// `.beamtalk-stamp.json` — the build provenance stamp's file name (ADR 0098).
@@ -52,13 +56,26 @@ pub fn stamp_path_in(dir: &Utf8Path) -> Utf8PathBuf {
     dir.join(STAMP_FILE_NAME)
 }
 
+static SEPARATE: OnceLock<()> = OnceLock::new();
+
+/// From now on each new [`BuildLayout`] of this process puts what it compiles under
+/// `_build/separate/`. The CLI calls this once at the start, if a workspace of
+/// another build runs and loads its code from `_build/dev/` and `_build/deps/`
+/// (BT-7416).
+pub fn use_separate_dir() {
+    let _ = SEPARATE.set(());
+}
+
 /// `Some(<project>)` when `dir` is a fetched dependency checkout
 /// `<project>/_build/deps/<name>` — the inverse of
 /// [`BuildLayout::dep_checkout_dir`] for a directory path.
 #[must_use]
 pub fn project_root_of_dep_checkout(dir: &Path) -> Option<&Path> {
     let deps = dir.parent()?;
-    let build = deps.parent()?;
+    let mut build = deps.parent()?;
+    if build.file_name()? == SEPARATE_DIR_NAME {
+        build = build.parent()?;
+    }
     (deps.file_name()? == DEPS_DIR_NAME && build.file_name()? == BUILD_DIR_NAME)
         .then(|| build.parent())
         .flatten()
@@ -86,6 +103,7 @@ pub fn project_root_of_dep_checkout(dir: &Path) -> Option<&Path> {
 #[derive(Debug, Clone)]
 pub struct BuildLayout {
     project_root: Utf8PathBuf,
+    separate: bool,
 }
 
 impl BuildLayout {
@@ -93,6 +111,16 @@ impl BuildLayout {
     pub fn new(project_root: impl Into<Utf8PathBuf>) -> Self {
         Self {
             project_root: project_root.into(),
+            separate: SEPARATE.get().is_some(),
+        }
+    }
+
+    /// The same project's layout for [`use_separate_dir`].
+    #[must_use]
+    pub fn separate(&self) -> Self {
+        Self {
+            separate: true,
+            ..self.clone()
         }
     }
 
@@ -112,9 +140,20 @@ impl BuildLayout {
         self.project_root.join(BUILD_DIR_NAME)
     }
 
+    /// `_build/`, or `_build/separate/` ([`use_separate_dir`]) — holds what a build
+    /// compiles. The project's lock, releases and the registry are always in
+    /// [`build_root`](Self::build_root).
+    pub fn compiled_dir(&self) -> Utf8PathBuf {
+        if self.separate {
+            self.build_root().join(SEPARATE_DIR_NAME)
+        } else {
+            self.build_root()
+        }
+    }
+
     /// `_build/dev/` — the build output for the `dev` profile.
     pub fn profile_dir(&self) -> Utf8PathBuf {
-        self.build_root().join(PROFILE_DIR_NAME)
+        self.compiled_dir().join(PROFILE_DIR_NAME)
     }
 
     // ── Package output ───────────────────────────────────────────────
@@ -184,7 +223,7 @@ impl BuildLayout {
 
     /// `_build/type_cache/` — cached Erlang FFI type specs.
     pub fn type_cache_dir(&self) -> Utf8PathBuf {
-        self.build_root().join(TYPE_CACHE_DIR_NAME)
+        self.compiled_dir().join(TYPE_CACHE_DIR_NAME)
     }
 
     // ── Dependencies ─────────────────────────────────────────────────
@@ -193,7 +232,7 @@ impl BuildLayout {
     /// shared with the offline dependency-graph walk (MCP lint, the LSP), which
     /// reaches it through `beamtalk_project::dependency_graph::dependency_checkouts_dir`.
     pub fn deps_dir(&self) -> Utf8PathBuf {
-        self.build_root().join(DEPS_DIR_NAME)
+        self.compiled_dir().join(DEPS_DIR_NAME)
     }
 
     /// `_build/deps/.dep-graph.json` — snapshot of the effective dependency
@@ -282,6 +321,31 @@ impl BuildLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a running workspace loads is not under it; the lock is shared.
+    #[test]
+    fn a_separate_layout_moves_only_what_is_compiled() {
+        let usual = BuildLayout::new("/p");
+        let separate = usual.separate();
+        assert_eq!(separate.ebin_dir(), "/p/_build/separate/dev/ebin");
+        assert_eq!(
+            separate.native_ebin_dir(),
+            "/p/_build/separate/dev/native/ebin"
+        );
+        assert_eq!(separate.type_cache_dir(), "/p/_build/separate/type_cache");
+        assert_eq!(
+            separate.dep_ebin_dir("json"),
+            "/p/_build/separate/deps/json/ebin"
+        );
+        assert_eq!(separate.build_root(), usual.build_root());
+        assert_eq!(separate.release_root(), usual.release_root());
+        assert_eq!(usual.ebin_dir(), "/p/_build/dev/ebin");
+        for layout in [usual, separate] {
+            let checkout = layout.dep_checkout_dir("json");
+            let owner = project_root_of_dep_checkout(checkout.as_std_path());
+            assert_eq!(owner, Some(Path::new("/p")));
+        }
+    }
 
     #[test]
     fn write_if_changed_writes_only_new_content() {
