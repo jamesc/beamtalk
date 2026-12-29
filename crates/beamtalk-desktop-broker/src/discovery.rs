@@ -68,9 +68,19 @@ pub struct WorkspaceSummary {
 }
 
 impl WorkspaceSummary {
-    /// What a person knows this workspace by: its project's folder, else its id.
+    /// What a person knows this workspace by: its project's package, as the
+    /// project's page calls it, else its [`Self::folder`]. Reads `beamtalk.toml`.
     #[must_use]
     pub fn name(&self) -> String {
+        self.project_path
+            .as_deref()
+            .and_then(beamtalk_project::package::read_package_name)
+            .unwrap_or_else(|| self.folder())
+    }
+
+    /// The name of its project's folder, else its id.
+    #[must_use]
+    pub fn folder(&self) -> String {
         self.project_path
             .as_deref()
             .and_then(Path::file_name)
@@ -367,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn a_workspace_is_named_by_its_projects_folder() {
+    fn a_workspace_is_named_by_its_package_or_else_its_folder() {
         let named = |json| parse_metadata("abc123", json).unwrap().name();
         assert_eq!(
             named(r#"{"project_path":"/src/beamtalk-factory"}"#),
@@ -376,6 +386,13 @@ mod tests {
         assert_eq!(named(r#"{"project_path":"/"}"#), "abc123");
         assert_eq!(named("{}"), "abc123");
         assert_eq!(workspace_name("no-such-workspace"), "no-such-workspace");
+
+        let folder = tempfile::tempdir().unwrap();
+        let summary = summary_with_path("abc123", folder.path().to_str());
+        assert_eq!(summary.name(), summary.folder());
+        let manifest = "[package]\nname = \"factory\"\nversion = \"0.1.0\"\n";
+        std::fs::write(folder.path().join("beamtalk.toml"), manifest).unwrap();
+        assert_eq!(summary.name(), "factory");
     }
 
     #[test]

@@ -177,9 +177,10 @@ panel in the IDE says so if Claude Code is missing.
 
 ## Open and close
 
-A workspace is in the list by the name of its project's folder, also one that
-`beamtalk run .` started. The id follows where it tells more: when you chose it
-yourself, or when two folders have the same name.
+A workspace is in the list by the name of its project's package, as in the
+project's window, also one that `beamtalk run .` started. The folder stands beside
+it, and gives the name where there is no `beamtalk.toml`. The id follows where it
+tells more: when you chose it yourself, or when two folders have the same name.
 
 When you open a project, the app spawns a dedicated `bt_attach` process for
 **that one workspace**, waits for it to confirm it
@@ -252,9 +253,10 @@ A workspace that goes away while attached (stopped from the CLI, or the BEAM
 node crashes) shows as visibly disconnected — a marked window, and "connection
 lost" in its row — rather than a wall of connection-error noise or
 a silently-hung UI. If the workspace comes back (or the machine wakes from
-sleep, which drops the connection), the window reconnects. A workspace that stopped
-while its window was open starts again when you pick it in the list, and the window
-goes on with it.
+sleep, which drops the connection), the window reconnects by itself: it tries after
+two seconds, then less and less often, down to twice a minute.
+A workspace that stopped while its window was open starts again when you pick it in the
+list, and the window goes on with it.
 
 **The attach front is a hidden Erlang node.** Each `bt_attach` process turns
 distribution on lazily when it first connects, and it starts as a **hidden**

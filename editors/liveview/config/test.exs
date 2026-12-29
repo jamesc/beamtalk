@@ -49,6 +49,10 @@ config :logger, level: :warning
 # for a reap. Production uses the 30s default in `BtAttach.SessionRegistry`.
 config :bt_attach, :session_reap_after_ms, 300
 
+# The page that lost its workspace connects again by itself after two seconds. A test
+# of the time without a connection must not run into that; the test of it sets its own.
+config :bt_attach, :look_again_ms, 600_000
+
 # Initialize plugs at runtime for faster test compilation
 config :phoenix, :plug_init_mode, :runtime
 

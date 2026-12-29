@@ -305,6 +305,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
   end
 
   defp flush(socket, params) do
+    before = socket |> load_git() |> git_paths()
+
     case Facade.dispatch(:flush, params, RequestContext.build(socket)) do
       {:ok, summary} ->
         socket
@@ -317,6 +319,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
         )
         |> load()
         |> load_git()
+        |> tick_saved(List.wrap(summary["files"] || summary[:files]), before)
 
       other ->
         assign(socket, saved: nil, undone: nil, left: [], save_error: Code.error_text(other))
@@ -492,7 +495,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
   def commit(socket, message) do
     message = String.trim(message)
-    socket = assign(socket, :commit_message, message)
+    socket = socket |> assign(:commit_message, message) |> tick_only_file(message)
 
     cond do
       message == "" ->
@@ -500,7 +503,9 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
       not match?(%{files: _}, socket.assigns.git) or
           not Enum.any?(socket.assigns.git.files, & &1.in) ->
-        assign(socket, :commit_error, "Tick the files to commit first.")
+        if socket.assigns.commit_error,
+          do: socket,
+          else: assign(socket, :commit_error, "Tick the files to commit first.")
 
       true ->
         in_commit = Enum.count(socket.assigns.git.files, & &1.in)
@@ -516,6 +521,29 @@ defmodule BtAttachWeb.Live.Next.Changes do
             )
     end
   end
+
+  # What was just saved goes into the next commit. Not a file that Git listed before:
+  # there may be something in it that was not made here.
+  defp tick_saved(socket, saved, before) do
+    saved = Enum.map(saved, &String.replace(to_string(&1), "\\", "/"))
+
+    socket
+    |> git_paths()
+    |> Enum.reject(&(&1 in before))
+    |> Enum.filter(fn path -> Enum.any?(saved, &String.ends_with?("/" <> &1, "/" <> path)) end)
+    |> Enum.reduce(socket, &toggle_file(&2, &1))
+  end
+
+  defp git_paths(%{assigns: %{git: %{files: files}}}), do: Enum.map(files, & &1.path)
+  defp git_paths(_socket), do: []
+
+  # With one changed file there is nothing to choose.
+  defp tick_only_file(socket, ""), do: socket
+
+  defp tick_only_file(%{assigns: %{git: %{files: [%{in: false} = file], cut: false}}} = s, _),
+    do: toggle_file(s, file.path)
+
+  defp tick_only_file(socket, _message), do: assign(socket, :commit_error, nil)
 
   defp git(socket, reply) do
     case reply do
