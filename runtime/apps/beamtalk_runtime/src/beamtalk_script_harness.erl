@@ -38,7 +38,7 @@ immediate `halt_node/1`.
     mark_stop_requested/1
 ]).
 -ifdef(TEST).
--export([clear_stop_requested/0, raw_trace/3]).
+-export([clear_stop_requested/0, declared_not_a_list/3, raw_trace/3]).
 -endif.
 
 -define(STOP_KEY, {?MODULE, stop_requested}).
@@ -85,6 +85,32 @@ arg_to_string(Other) ->
     Other.
 
 -doc """
+What is wrong with the declaration of an entry like `class main: path :: String` (BT-7407):
+it gets the program's arguments as one List, which the compiler can't know when it compiles
+the class. `none` for a List, for a class of the program's own, and without a type.
+""".
+-spec declared_not_a_list(atom(), atom(), list()) -> binary() | none.
+declared_not_a_list(ClassName, Selector, [Argv]) when is_list(Argv) ->
+    maybe
+        {ok, Module} ?= beamtalk_class_metadata:lookup_module(ClassName),
+        {ok, #{class_method_info := #{Selector := #{param_types := [Type]}}}} ?=
+            beamtalk_class_metadata:read_meta(Module),
+        true ?=
+            lists:member(Type, [
+                'String', 'Symbol', 'Integer', 'Float', 'Number', 'Boolean', 'Dictionary', 'Array'
+            ]),
+        beamtalk_error:format_text(
+            "`~ts` gets a List of Strings, the arguments of the program, but its parameter is "
+            "declared ~ts. Declare it as List(String).",
+            [Selector, Type]
+        )
+    else
+        _ -> none
+    end;
+declared_not_a_list(_ClassName, _Selector, _Args) ->
+    none.
+
+-doc """
 Dispatch the entry method `Selector` of the class `ClassName` and halt with the implicit exit status.
 
 Never returns: a normal return halts `0`, an uncaught error prints to stderr
@@ -107,6 +133,10 @@ nothing is written to the application environment.
 -spec dispatch(atom(), atom(), list(), map()) -> no_return().
 dispatch(ClassName, Selector, Args, Opts) ->
     ok = beamtalk_null_stdin:end_input_if_null(),
+    case declared_not_a_list(ClassName, Selector, Args) of
+        none -> ok;
+        Warning -> write_error("Warning: ~ts~n", [Warning])
+    end,
     try beamtalk_class_dispatch:class_send(ClassName, Selector, entry_args(Args)) of
         _Result -> halt_unless_stopping(0)
     catch

@@ -475,8 +475,10 @@ elements(_Forged) -> [].
 do(?SET(Elements), Block) when is_function(Block, 1) ->
     lists:foreach(Block, to_list(Elements)),
     nil;
-do(#{?BT_CLASS_TAG_KEY := 'Set'}, _Block) ->
-    beamtalk_error:raise_type_error('Set', 'do:', <<"Block must be a unary function">>).
+do(#{?BT_CLASS_TAG_KEY := 'Set'}, Block) ->
+    beamtalk_error:raise_type_error('Set', 'do:', <<"Block must be a unary function">>, #{
+        got => Block
+    }).
 
 %%% ============================================================================
 %%% Old and new form

@@ -251,6 +251,7 @@ pub fn parse(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>) {
     // Scanned before parsing: `advance` moves each token's kind out.
     let mut string_warnings = Vec::new();
     warn_strings_holding_definition_lines(&tokens, &mut string_warnings);
+    let divisions = comments_that_look_like_divisions(&tokens);
     let mut parser = Parser::new(tokens);
     let module = parser.parse_module();
     parser.diagnostics.extend(string_warnings);
@@ -273,7 +274,9 @@ pub fn parse(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>) {
         }
     }
 
-    (module, drop_cascaded_errors(parser.diagnostics))
+    let mut diagnostics = drop_cascaded_errors(parser.diagnostics);
+    explain_division_comments(&divisions, &mut diagnostics);
+    (module, diagnostics)
 }
 
 /// Parses a single standalone method *body* — `selector params => body`, with
@@ -295,6 +298,7 @@ pub fn parse(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>) {
 /// `=>` line), so callers check the diagnostics too.
 #[must_use]
 pub fn parse_method(tokens: Vec<Token>) -> (Option<crate::ast::MethodDefinition>, Vec<Diagnostic>) {
+    let divisions = comments_that_look_like_divisions(&tokens);
     let mut parser = Parser::new(tokens);
     parser.input = ParserInput::Method;
     // An `@expect` above the header is part of the method, as in a class body.
@@ -321,7 +325,9 @@ pub fn parse_method(tokens: Vec<Token>) -> (Option<crate::ast::MethodDefinition>
         return (None, drop_cascaded_errors(parser.diagnostics));
     }
 
-    (method, drop_cascaded_errors(parser.diagnostics))
+    let mut diagnostics = drop_cascaded_errors(parser.diagnostics);
+    explain_division_comments(&divisions, &mut diagnostics);
+    (method, diagnostics)
 }
 
 /// Drops an error that repeats an earlier one: the same message at the same
@@ -340,6 +346,75 @@ fn drop_cascaded_errors(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
         .into_iter()
         .filter(|d| d.severity != Severity::Error || seen.insert((d.span, d.message.clone())))
         .collect()
+}
+
+/// The tokens after which a `//` was most likely meant as a division, as in `#(7 // 2)`:
+/// it stands after a value, and what follows is a value and the bracket that the code then
+/// lacks. A comment that was meant as one hardly ever has that bracket (BT-7407).
+fn comments_that_look_like_divisions(tokens: &[Token]) -> Vec<Span> {
+    tokens
+        .windows(2)
+        .filter(|pair| {
+            pair[0]
+                .trailing_trivia()
+                .iter()
+                .chain(pair[1].leading_trivia())
+                .take_while(|trivia| !trivia.as_str().contains('\n'))
+                .any(|trivia| {
+                    matches!(trivia, super::Trivia::LineComment(text) if closes_after_a_value(text))
+                })
+        })
+        .filter(|pair| {
+            matches!(
+                pair[0].kind(),
+                TokenKind::Integer(_) | TokenKind::Identifier(_) | TokenKind::RightParen
+            )
+        })
+        .map(|pair| pair[0].span())
+        .collect()
+}
+
+/// Whether the text of a comment is a value and then a bracket that it doesn't open.
+fn closes_after_a_value(comment: &str) -> bool {
+    let text = comment.trim_start_matches('/');
+    let mut open = 0_usize;
+    let closer = text.char_indices().find(|(_, c)| match c {
+        '(' | '[' | '{' => {
+            open += 1;
+            false
+        }
+        ')' | ']' | '}' if open > 0 => {
+            open -= 1;
+            false
+        }
+        ')' | ']' | '}' => true,
+        _ => false,
+    });
+    let Some((end, _)) = closer else {
+        return false;
+    };
+    let value = text[..end].split(',').next().unwrap_or_default().trim();
+    value.starts_with(|c: char| c.is_alphanumeric() || c == '(' || c == '-')
+        && value.split_whitespace().count() <= 3
+        && value
+            .chars()
+            .all(|c| c.is_alphanumeric() || "_.-+*() ".contains(c))
+}
+
+/// Gives the first error at or after each of these comments the hint that says what `//` is.
+fn explain_division_comments(divisions: &[Span], diagnostics: &mut [Diagnostic]) {
+    for division in divisions {
+        let error = diagnostics
+            .iter_mut()
+            .filter(|d| d.severity == Severity::Error && d.span.end() >= division.start())
+            .min_by_key(|d| d.span.start());
+        if let Some(error) = error
+            && error.hint.is_none()
+        {
+            error.hint =
+                Some("`//` starts a comment. To divide whole numbers, write `a div: b`.".into());
+        }
+    }
 }
 
 /// Checks whether the given source text appears syntactically complete for REPL

@@ -223,7 +223,7 @@ impl Parser {
                 self.report_invalid_assignment_target(&expr);
             } else {
                 self.diagnostics.push(Diagnostic::error(
-                    "Type annotations on destructuring assignments are not yet supported",
+                    "A type can't stand after the pattern. Put it after the names, as in `{a :: Integer, b} := …`",
                     span,
                 ));
             }

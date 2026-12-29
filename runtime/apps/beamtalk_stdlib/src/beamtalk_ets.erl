@@ -132,7 +132,9 @@ new(Name, TableType) when is_atom(Name), is_atom(TableType) ->
             )
     end;
 new(Name, _TableType) when not is_atom(Name) ->
-    beamtalk_error:raise_type_error('Ets', 'new:type:', <<"Table name must be a Symbol">>);
+    beamtalk_error:raise_type_error('Ets', 'new:type:', <<"Table name must be a Symbol">>, #{
+        got => Name
+    });
 new(_Name, _TableType) ->
     raise_table_type_not_symbol('new:type:').
 
@@ -155,8 +157,10 @@ named(Name) when is_atom(Name) ->
         _Tid ->
             make_ets(Name)
     end;
-named(_) ->
-    beamtalk_error:raise_type_error('Ets', 'named:', <<"Table name must be a Symbol">>).
+named(Other) ->
+    beamtalk_error:raise_type_error('Ets', 'named:', <<"Table name must be a Symbol">>, #{
+        got => Other
+    }).
 
 -doc """
 Check whether a named ETS table exists.
@@ -167,8 +171,10 @@ Raises `type_error` if the argument is not an atom.
 -spec exists(atom()) -> boolean().
 exists(Name) when is_atom(Name) ->
     ets:whereis(Name) =/= undefined;
-exists(_) ->
-    beamtalk_error:raise_type_error('Ets', 'exists:', <<"Table name must be a Symbol">>).
+exists(Other) ->
+    beamtalk_error:raise_type_error('Ets', 'exists:', <<"Table name must be a Symbol">>, #{
+        got => Other
+    }).
 
 -doc """
 Create a named table or return the existing one.
@@ -203,7 +209,7 @@ newOrExisting(Name, TableType) when is_atom(Name), is_atom(TableType) ->
     end;
 newOrExisting(Name, _TableType) when not is_atom(Name) ->
     beamtalk_error:raise_type_error(
-        'Ets', 'newOrExisting:type:', <<"Table name must be a Symbol">>
+        'Ets', 'newOrExisting:type:', <<"Table name must be a Symbol">>, #{got => Name}
     );
 newOrExisting(_Name, _TableType) ->
     raise_table_type_not_symbol('newOrExisting:type:').
@@ -325,8 +331,10 @@ lookupIfAbsent(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key, Block) wh
         [{_K, Value} | _] -> Value;
         [] -> call_block(Block, [], 'at:ifAbsent:')
     end;
-lookupIfAbsent(#{?BT_CLASS_TAG_KEY := 'Ets'}, _Key, _Block) ->
-    beamtalk_error:raise_type_error('Ets', 'at:ifAbsent:', <<"Third argument must be a Block">>).
+lookupIfAbsent(#{?BT_CLASS_TAG_KEY := 'Ets'}, _Key, Block) ->
+    beamtalk_error:raise_type_error('Ets', 'at:ifAbsent:', <<"Third argument must be a Block">>, #{
+        got => Block
+    }).
 
 -doc "Test whether a key exists in the table.".
 -spec includesKey(t(), Key :: term()) -> boolean().
@@ -362,9 +370,9 @@ removeKey(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key, Block) when
         [{_K, Value} | _] -> Value;
         [] -> call_block(Block, [], 'removeKey:ifAbsent:')
     end;
-removeKey(#{?BT_CLASS_TAG_KEY := 'Ets'}, _Key, _Block) ->
+removeKey(#{?BT_CLASS_TAG_KEY := 'Ets'}, _Key, Block) ->
     beamtalk_error:raise_type_error(
-        'Ets', 'removeKey:ifAbsent:', <<"Second argument must be a Block">>
+        'Ets', 'removeKey:ifAbsent:', <<"Second argument must be a Block">>, #{got => Block}
     ).
 
 -doc """
@@ -478,9 +486,9 @@ keysAndValuesDo(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Block) when
         entries(TableName, 'keysAndValuesDo:')
     ),
     nil;
-keysAndValuesDo(#{?BT_CLASS_TAG_KEY := 'Ets'}, _Block) ->
+keysAndValuesDo(#{?BT_CLASS_TAG_KEY := 'Ets'}, Block) ->
     beamtalk_error:raise_type_error(
-        'Ets', 'keysAndValuesDo:', <<"Argument must be a two-argument Block">>
+        'Ets', 'keysAndValuesDo:', <<"Argument must be a two-argument Block">>, #{got => Block}
     ).
 
 -doc """
@@ -500,9 +508,9 @@ ifPresent(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key, Block) when
         [{_K, Value} | _] -> call_block(Block, [Value], 'at:ifPresent:');
         [] -> nil
     end;
-ifPresent(#{?BT_CLASS_TAG_KEY := 'Ets'}, _Key, _Block) ->
+ifPresent(#{?BT_CLASS_TAG_KEY := 'Ets'}, _Key, Block) ->
     beamtalk_error:raise_type_error(
-        'Ets', 'at:ifPresent:', <<"Third argument must be a one-argument Block">>
+        'Ets', 'at:ifPresent:', <<"Third argument must be a one-argument Block">>, #{got => Block}
     ).
 
 -doc """
@@ -538,9 +546,9 @@ incrementAt(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key, N) when is_i
         fun() -> ets:update_counter(TableName, Key, {2, N}, {Key, 0}) end,
         <<"Stored value must be an Integer">>
     );
-incrementAt(#{?BT_CLASS_TAG_KEY := 'Ets'}, _Key, _N) ->
+incrementAt(#{?BT_CLASS_TAG_KEY := 'Ets'}, _Key, N) ->
     beamtalk_error:raise_type_error(
-        'Ets', 'at:increment:', <<"Increment must be an Integer">>
+        'Ets', 'at:increment:', <<"Increment must be an Integer">>, #{got => N}
     ).
 
 -doc """
@@ -557,9 +565,9 @@ updateAt(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key, Block) when
     require_unique_keys(TableName, 'at:update:'),
     require_plain_key(Key, 'at:update:'),
     update_loop(TableName, Key, Block, ?MAX_UPDATE_RETRIES);
-updateAt(#{?BT_CLASS_TAG_KEY := 'Ets'}, _Key, _Block) ->
+updateAt(#{?BT_CLASS_TAG_KEY := 'Ets'}, _Key, Block) ->
     beamtalk_error:raise_type_error(
-        'Ets', 'at:update:', <<"Second argument must be a one-argument Block">>
+        'Ets', 'at:update:', <<"Second argument must be a one-argument Block">>, #{got => Block}
     ).
 
 -doc """

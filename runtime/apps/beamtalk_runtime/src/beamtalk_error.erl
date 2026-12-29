@@ -405,7 +405,7 @@ shown_parts(Error, Find) ->
     #beamtalk_error{message = Message, hint = Hint0, details = Details} =
         Enriched = maybe_enrich_dnu_hint(Error),
     Enhanced = Hint0 =/= Error#beamtalk_error.hint,
-    Hint = without_general_hint(Hint0),
+    Hint = without_general_hint(Hint0, Message),
     Missed =
         case Details of
             #{?BT_NEAR_KEY := Query} when not Enhanced -> Query;
@@ -431,17 +431,27 @@ missed(#beamtalk_error{kind = class_not_found, class = Class}) when Class =/= un
 missed(_Error) ->
     none.
 
-%% The hints that go with every error of a kind say nothing about this one.
--spec without_general_hint(term()) -> term().
-without_general_hint(undefined) ->
+%% The hints that go with every error of a kind say nothing about this one, and a hint that
+%% the message ends with is said already.
+-spec without_general_hint(term(), term()) -> term().
+without_general_hint(undefined, _Message) ->
     undefined;
-without_general_hint(Hint) ->
+without_general_hint(Hint, Message) ->
     case render_text(Hint) of
-        ?DNU_HINT -> undefined;
-        ?ACTOR_DEAD_HINT -> undefined;
-        ?ACTOR_TIMEOUT_HINT -> undefined;
-        ?BLOCK_ARITY_HINT -> undefined;
-        _ -> Hint
+        ?DNU_HINT ->
+            undefined;
+        ?ACTOR_DEAD_HINT ->
+            undefined;
+        ?ACTOR_TIMEOUT_HINT ->
+            undefined;
+        ?BLOCK_ARITY_HINT ->
+            undefined;
+        Text ->
+            Said = iolist_to_binary([" ", full_stop(Text)]),
+            case binary:longest_common_suffix([Said, render_text(Message)]) =:= byte_size(Said) of
+                true -> undefined;
+                false -> Hint
+            end
     end.
 
 -doc """
@@ -851,10 +861,55 @@ raise_pattern_mismatch(Selector, Value) ->
         end,
     raise(with_details(new(pattern_mismatch, 'Object', Selector, Hint), #{value => Value})).
 
--doc "Like `raise_type_error/3`, additionally attaching a details map.".
+-doc """
+Like `raise_type_error/3`, with a details map. With `got`, the value that was rejected, the
+message says what came, and then the hint: "`readAll:` got a List. Path must be a String."
+""".
 -spec raise_type_error(atom(), atom(), term(), map()) -> no_return().
+raise_type_error(Class, Selector, Hint, #{got := Got} = Details) when Selector =/= undefined ->
+    Error = with_details(new(type_error, Class, Selector, Hint), Details),
+    More =
+        case Hint of
+            undefined -> "";
+            _ -> [" ", full_stop(render_text(Hint))]
+        end,
+    raise(
+        with_message(
+            Error,
+            chars_to_binary(["`", atom_to_binary(Selector), "` got ", got_words(Got), ".", More])
+        )
+    );
 raise_type_error(Class, Selector, Hint, Details) ->
     raise(with_details(new(type_error, Class, Selector, Hint), Details)).
+
+-spec full_stop(binary()) -> iodata().
+full_stop(Text) ->
+    case binary:last(<<".", Text/binary>>) of
+        $. -> Text;
+        _ -> [Text, "."]
+    end.
+
+%% What came, in words. A number, `nil` or a Boolean is short enough to be shown; of any
+%% other value the class is enough, and tells nobody a secret.
+-spec got_words(term()) -> iodata().
+got_words(Got) when is_integer(Got), abs(Got) < 1 bsl 64 ->
+    integer_to_binary(Got);
+got_words(Got) when is_boolean(Got); Got =:= nil ->
+    atom_to_binary(Got);
+got_words([]) ->
+    "an empty List";
+got_words(Got) when is_function(Got) ->
+    case erlang:fun_info(Got, arity) of
+        {arity, 0} -> "a Block without arguments";
+        {arity, 1} -> "a Block with 1 argument";
+        {arity, N} -> ["a Block with ", integer_to_binary(N), " arguments"]
+    end;
+got_words(Got) ->
+    Class = atom_to_binary(beamtalk_primitive:class_of(Got)),
+    case Class of
+        <<C, _/binary>> when C =:= $A; C =:= $E; C =:= $I; C =:= $O -> ["an ", Class];
+        _ -> ["a ", Class]
+    end.
 
 -doc """
 Predicate: does this error represent a genuine "selector not found anywhere

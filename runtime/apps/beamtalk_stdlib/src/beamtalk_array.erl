@@ -216,8 +216,10 @@ at_put(#{?BT_CLASS_TAG_KEY := 'Array'}, Index, _Value) when is_integer(Index) ->
 do(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, Block) when is_function(Block, 1) ->
     lists:foreach(Block, data_to_list(Data)),
     nil;
-do(#{?BT_CLASS_TAG_KEY := 'Array'}, _Block) ->
-    beamtalk_error:raise_type_error('Array', 'do:', <<"Block must be a unary function">>).
+do(#{?BT_CLASS_TAG_KEY := 'Array'}, Block) ->
+    beamtalk_error:raise_type_error('Array', 'do:', <<"Block must be a unary function">>, #{
+        got => Block
+    }).
 
 -doc "Return true if the Array contains the given element.".
 -spec includes(map(), term()) -> boolean().
@@ -243,8 +245,10 @@ includes(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, Element) ->
 collect(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, Block) when is_function(Block, 1) ->
     %% maps:map preserves keys (0..N-1), so the result stays canonical.
     new(maps:map(fun(_Index, Elem) -> Block(Elem) end, Data));
-collect(#{?BT_CLASS_TAG_KEY := 'Array'}, _Block) ->
-    beamtalk_error:raise_type_error('Array', 'collect:', <<"Block must be a unary function">>).
+collect(#{?BT_CLASS_TAG_KEY := 'Array'}, Block) ->
+    beamtalk_error:raise_type_error('Array', 'collect:', <<"Block must be a unary function">>, #{
+        got => Block
+    }).
 
 -doc "Select elements for which block returns true, returning a new Array.".
 -spec select(map(), fun((term()) -> boolean())) -> map().
@@ -252,8 +256,10 @@ select(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, Block) when is_function(
     %% Re-index the kept elements to 0..M-1 so the result is canonical.
     Kept = beamtalk_condition:filter(Block, data_to_list(Data), 'Array', 'select:'),
     new(data_from_list(Kept));
-select(#{?BT_CLASS_TAG_KEY := 'Array'}, _Block) ->
-    beamtalk_error:raise_type_error('Array', 'select:', <<"Block must be a unary function">>).
+select(#{?BT_CLASS_TAG_KEY := 'Array'}, Block) ->
+    beamtalk_error:raise_type_error('Array', 'select:', <<"Block must be a unary function">>, #{
+        got => Block
+    }).
 
 -doc """
 Fold the Array with an accumulator.
@@ -266,8 +272,10 @@ inject_into(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, Initial, Block) whe
     is_function(Block, 2)
 ->
     lists:foldl(fun(Elem, Acc) -> Block(Acc, Elem) end, Initial, data_to_list(Data));
-inject_into(#{?BT_CLASS_TAG_KEY := 'Array'}, _Initial, _Block) ->
-    beamtalk_error:raise_type_error('Array', 'inject:into:', <<"Block must be a binary function">>).
+inject_into(#{?BT_CLASS_TAG_KEY := 'Array'}, _Initial, Block) ->
+    beamtalk_error:raise_type_error(
+        'Array', 'inject:into:', <<"Block must be a binary function">>, #{got => Block}
+    ).
 
 %%% ============================================================================
 %%% Order-dependent reads (BT-5090)
@@ -347,7 +355,9 @@ slice_from(Seq, From) when is_integer(From), From < 1 ->
         )
     );
 slice_from(Seq, From) when not is_integer(From) ->
-    beamtalk_error:raise_type_error(slice_class(Seq), 'sliceFrom:', <<"Index must be an Integer">>);
+    beamtalk_error:raise_type_error(
+        slice_class(Seq), 'sliceFrom:', <<"Index must be an Integer">>, #{got => From}
+    );
 slice_from(Seq, _From) ->
     beamtalk_error:raise_type_error(
         slice_class(Seq),

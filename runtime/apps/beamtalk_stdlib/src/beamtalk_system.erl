@@ -357,8 +357,10 @@ halt(Code) when is_integer(Code), Code >= 0, Code =< 255 ->
     do_halt(Code, 'halt:');
 halt(Code) when is_integer(Code) ->
     raise_exit_status_range('System', 'halt:', Code);
-halt(_Code) ->
-    beamtalk_error:raise_type_error('System', 'halt:', <<"Exit status must be an Integer">>).
+halt(Code) ->
+    beamtalk_error:raise_type_error('System', 'halt:', <<"Exit status must be an Integer">>, #{
+        got => Code
+    }).
 
 %%% ============================================================================
 %%% Internal Functions

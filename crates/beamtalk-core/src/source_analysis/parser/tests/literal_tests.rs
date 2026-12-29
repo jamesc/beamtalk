@@ -1487,9 +1487,9 @@ fn parse_nested_brace_destructure_lookahead() {
 fn parse_tuple_destructure_type_annotation_still_rejected() {
     let diagnostics = parse_err("{a, b} :: Tuple := x");
     assert!(
-        diagnostics.iter().any(|d| d
-            .message
-            .contains("Type annotations on destructuring assignments are not yet supported")),
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("after the pattern")),
         "got: {diagnostics:?}"
     );
 }

@@ -124,8 +124,10 @@ named(Name) when is_atom(Name), Name =/= nil, not is_boolean(Name) ->
             Error2 = beamtalk_error:with_details(Error1, #{name => Name}),
             beamtalk_result:from_tagged_tuple({error, Error2})
     end;
-named(_) ->
-    beamtalk_error:raise_type_error('Node', 'named:', <<"Argument must be a Symbol">>).
+named(Other) ->
+    beamtalk_error:raise_type_error('Node', 'named:', <<"Argument must be a Symbol">>, #{
+        got => Other
+    }).
 
 -doc """
 Visible nodes this node is connected to. Hidden nodes (tooling, ADR 0126 §9

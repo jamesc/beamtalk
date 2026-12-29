@@ -1089,3 +1089,40 @@ class_does_not_understand_says_its_side_test() ->
     #beamtalk_error{details = Details} =
         beamtalk_error:class_does_not_understand('Counter', craete),
     ?assertMatch(#{side := class}, Details).
+
+%% BT-7407: a rejected value is named, before the hint, which isn't said twice.
+a_type_error_says_what_came_test_() ->
+    Shown = fun(Hint, Got) ->
+        try
+            beamtalk_error:raise_type_error('File', 'readAll:', Hint, #{got => Got})
+        catch
+            error:#{error := Error} ->
+                %% The field keeps the hint, for a program that reads it.
+                ?assertEqual(Hint =:= undefined, Error#beamtalk_error.hint =:= undefined),
+                beamtalk_error:format(Error)
+        end
+    end,
+    Path = <<"Path must be a String">>,
+    [
+        ?_assertEqual(
+            <<"`readAll:` got ", Words/binary, ". Path must be a String.">>, Shown(Path, Got)
+        )
+     || {Words, Got} <- [
+            {<<"a List">>, [1]},
+            {<<"an empty List">>, []},
+            {<<"-3">>, -3},
+            {<<"an Integer">>, 1 bsl 70},
+            {<<"nil">>, nil},
+            {<<"true">>, true},
+            {<<"a Symbol">>, x},
+            {<<"a Float">>, 1.5},
+            {<<"a String">>, {beamtalk_string, <<"secret">>}},
+            {<<"a Block without arguments">>, fun() -> ok end},
+            {<<"a Block with 1 argument">>, fun(_) -> ok end},
+            {<<"a Block with 2 arguments">>, fun(_, _) -> ok end}
+        ]
+    ] ++
+        [
+            ?_assertEqual(<<"`readAll:` got nil.">>, Shown(undefined, nil)),
+            ?_assertEqual(<<"`readAll:` got nil. Try 1.">>, Shown(<<"Try 1.">>, nil))
+        ].

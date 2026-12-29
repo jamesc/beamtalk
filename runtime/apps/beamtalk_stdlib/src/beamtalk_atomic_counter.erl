@@ -113,8 +113,10 @@ new(Name) when is_atom(Name) ->
         undefined -> register_counter(Name, atomics:new(2, [{signed, true}]));
         _Store -> already_exists_error()
     end;
-new(_Name) ->
-    beamtalk_error:raise_type_error('AtomicCounter', 'new:', <<"Counter name must be a Symbol">>).
+new(Name) ->
+    beamtalk_error:raise_type_error(
+        'AtomicCounter', 'new:', <<"Counter name must be a Symbol">>, #{got => Name}
+    ).
 
 -doc """
 Look up an existing named counter.
@@ -137,8 +139,10 @@ named(Name) when is_atom(Name) ->
         Ref ->
             make_counter(Name, Ref)
     end;
-named(_) ->
-    beamtalk_error:raise_type_error('AtomicCounter', 'named:', <<"Counter name must be a Symbol">>).
+named(Other) ->
+    beamtalk_error:raise_type_error(
+        'AtomicCounter', 'named:', <<"Counter name must be a Symbol">>, #{got => Other}
+    ).
 
 %%% ============================================================================
 %%% Instance Methods
@@ -158,9 +162,9 @@ increment(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'} = Self) ->
 -spec incrementBy(t(), By :: integer()) -> integer().
 incrementBy(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'} = Self, N) when is_integer(N) ->
     add(Self, 'incrementBy:', N);
-incrementBy(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'}, _N) ->
+incrementBy(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'}, N) ->
     beamtalk_error:raise_type_error(
-        'AtomicCounter', 'incrementBy:', <<"Argument must be an Integer">>
+        'AtomicCounter', 'incrementBy:', <<"Argument must be an Integer">>, #{got => N}
     ).
 
 -doc "Atomically subtract 1. Returns the new value.".
@@ -172,9 +176,9 @@ decrement(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'} = Self) ->
 -spec decrementBy(t(), By :: integer()) -> integer().
 decrementBy(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'} = Self, N) when is_integer(N) ->
     add(Self, 'decrementBy:', -N);
-decrementBy(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'}, _N) ->
+decrementBy(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'}, N) ->
     beamtalk_error:raise_type_error(
-        'AtomicCounter', 'decrementBy:', <<"Argument must be an Integer">>
+        'AtomicCounter', 'decrementBy:', <<"Argument must be an Integer">>, #{got => N}
     ).
 
 -doc """

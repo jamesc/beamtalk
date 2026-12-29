@@ -99,7 +99,7 @@ stdlib primitives that accept either spelling of text (`File`, `String`,
 unwrap_or_raise(Value, Class, Selector, Hint) ->
     case unwrap(Value) of
         {ok, Bin} -> Bin;
-        error -> beamtalk_error:raise_type_error(Class, Selector, Hint)
+        error -> beamtalk_error:raise_type_error(Class, Selector, Hint, #{got => Value})
     end.
 
 -doc """

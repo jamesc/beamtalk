@@ -175,9 +175,9 @@ read(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle, Count) when
             Other -> Other
         end
     end);
-read(#{?BT_CLASS_TAG_KEY := 'FileHandle'}, _) ->
+read(#{?BT_CLASS_TAG_KEY := 'FileHandle'}, Other) ->
     beamtalk_error:raise_type_error(
-        'FileHandle', 'read:', <<"Byte count must be a non-negative Integer">>
+        'FileHandle', 'read:', <<"Byte count must be a non-negative Integer">>, #{got => Other}
     ).
 
 -doc """
@@ -208,8 +208,10 @@ write(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle, {beamtalk_string, Data}) wh
     write(Handle, Data);
 write(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle, Data) when is_binary(Data) ->
     with_writable(Handle, 'write:', fun(Fd) -> file:write(Fd, Data) end);
-write(#{?BT_CLASS_TAG_KEY := 'FileHandle'}, _) ->
-    beamtalk_error:raise_type_error('FileHandle', 'write:', <<"Data must be a String or Binary">>).
+write(#{?BT_CLASS_TAG_KEY := 'FileHandle'}, Other) ->
+    beamtalk_error:raise_type_error(
+        'FileHandle', 'write:', <<"Data must be a String or Binary">>, #{got => Other}
+    ).
 
 -doc "Write a String or Binary followed by a newline. Returns `Result ok: nil`.".
 -spec writeLine(t(), beamtalk_binary:binary_or_string()) -> beamtalk_result:t().
@@ -219,9 +221,9 @@ writeLine(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle, {beamtalk_string, Data}
     writeLine(Handle, Data);
 writeLine(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle, Data) when is_binary(Data) ->
     with_writable(Handle, 'writeLine:', fun(Fd) -> file:write(Fd, [Data, $\n]) end);
-writeLine(#{?BT_CLASS_TAG_KEY := 'FileHandle'}, _) ->
+writeLine(#{?BT_CLASS_TAG_KEY := 'FileHandle'}, Other) ->
     beamtalk_error:raise_type_error(
-        'FileHandle', 'writeLine:', <<"Data must be a String or Binary">>
+        'FileHandle', 'writeLine:', <<"Data must be a String or Binary">>, #{got => Other}
     ).
 
 -doc "Current byte offset from the start of the file. Returns `Result ok: integer`.".
@@ -249,9 +251,9 @@ seek(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle, Offset) when
         with_cursor(Handle, fun(Cursor) -> beamtalk_file_cursor:settle(Fd, Cursor) end),
         file:position(Fd, {bof, Offset})
     end);
-seek(#{?BT_CLASS_TAG_KEY := 'FileHandle'}, _) ->
+seek(#{?BT_CLASS_TAG_KEY := 'FileHandle'}, Other) ->
     beamtalk_error:raise_type_error(
-        'FileHandle', 'seek:', <<"Offset must be a non-negative Integer">>
+        'FileHandle', 'seek:', <<"Offset must be a non-negative Integer">>, #{got => Other}
     ).
 
 -doc """

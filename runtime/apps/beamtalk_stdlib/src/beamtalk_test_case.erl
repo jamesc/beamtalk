@@ -2310,9 +2310,9 @@ skipTest(Reason) ->
 allowUnknownCast(Selector) when is_atom(Selector) ->
     ok = beamtalk_test_report:allow_unknown_cast(Selector),
     nil;
-allowUnknownCast(_Selector) ->
+allowUnknownCast(Selector) ->
     beamtalk_error:raise_type_error(
-        'TestCase', 'allowUnknownCast:', <<"The selector must be a Symbol">>
+        'TestCase', 'allowUnknownCast:', <<"The selector must be a Symbol">>, #{got => Selector}
     ).
 
 %% suiteFixture: → suiteFixture/1

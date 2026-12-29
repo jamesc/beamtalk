@@ -438,3 +438,35 @@ fn a_bracket_at_member_indentation_still_closes_the_block() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert_eq!(module.classes[0].methods.len(), 2);
 }
+
+#[test]
+fn a_comment_that_was_meant_as_a_division_is_explained() {
+    let hinted = |source: &str| {
+        let (_, diagnostics) = parse(lex_with_eof(source));
+        diagnostics
+            .iter()
+            .filter(|d| d.hint.as_ref().is_some_and(|h| h.contains("div:")))
+            .count()
+    };
+    for source in [
+        "#(7 // 2)",
+        "#(1, 7 // 2, 3)",
+        "(7 // 2)",
+        "x := [7 // 2]",
+        "{(3 + 4) // 2}",
+        "xs collect: [:x | x // 2]\nxs size",
+        "Object subclass: A\n  half: n => (n // 2) + 1\n\n  other => 1",
+    ] {
+        assert_eq!(hinted(source), 1, "{source}");
+    }
+    for source in [
+        "7 // 2",
+        "#(1, // one)",
+        "#(1 // the first (of two)\n",
+        "(3 // a number that we need :)",
+        "#(1 // one\n, 2)",
+        "(7 // two\n)",
+    ] {
+        assert_eq!(hinted(source), 0, "{source}");
+    }
+}
