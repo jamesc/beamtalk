@@ -113,6 +113,15 @@ defmodule BtAttachWeb.Live.Next.Components do
     """
   end
 
+  @doc "A cross, to take something away."
+  def cross(assigns) do
+    ~H"""
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+      <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.4" />
+    </svg>
+    """
+  end
+
   attr :id, :string, required: true
   attr :long, :boolean, required: true, doc: "whether there is anything to fold"
   attr :open, :boolean, required: true

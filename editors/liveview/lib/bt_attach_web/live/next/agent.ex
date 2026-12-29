@@ -16,7 +16,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   use BtAttachWeb, :html
 
   import BtAttachWeb.Live.Next.Components,
-    only: [code: 1, diff: 1, doc: 1, folding: 1, pencil: 1, trouble: 1]
+    only: [code: 1, cross: 1, diff: 1, doc: 1, folding: 1, pencil: 1, trouble: 1]
 
   import Phoenix.LiveView, only: [push_event: 3]
 
@@ -646,14 +646,6 @@ defmodule BtAttachWeb.Live.Next.Agent do
   end
 
   defp first_line(entry), do: entry.code |> String.split("\n", parts: 2) |> hd()
-
-  defp cross(assigns) do
-    ~H"""
-    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
-      <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.4" />
-    </svg>
-    """
-  end
 
   defp up(assigns) do
     ~H"""

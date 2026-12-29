@@ -119,10 +119,23 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .in { max-width: 880px; margin: 0 auto; }
 
 /* The Workspace panel: at the right of every view, or below it in a narrow window */
-.body { grid-template: minmax(0, 1fr) / 260px minmax(0, 1fr) var(--work, 420px); }
-.body.changes { grid-template-columns: minmax(0, 1fr) var(--work, 420px); }
+.body { --work: max(320px, min(var(--work-w, 420px), 100vw - 620px)); position: relative; grid-template: minmax(0, 1fr) / 260px minmax(0, 1fr) var(--work); }
+.body.changes { grid-template-columns: minmax(0, 1fr) var(--work); }
+/* The line between the two can be moved. */
+.work-line { position: absolute; top: 0; bottom: 0; right: calc(var(--work) - 4px); z-index: 3; width: 9px; cursor: col-resize; }
+.work-line:is(:hover, :focus-visible), .col-resizing .work-line { outline: none; background: linear-gradient(var(--amberink), var(--amberink)) center / 2px 100% no-repeat; }
+.col-resizing { cursor: col-resize; user-select: none; }
+/* No page: the panel has its room, and lines that can be read. */
+.body.shut { grid-template-columns: 260px minmax(0, 1fr); }
+.body.changes.shut { grid-template-columns: minmax(0, 1fr); }
+.shut .page { display: none; }
+.shut .work { border-left: 0; background: var(--bg); }
+.shut :is(.work-log, .one, .work-in > .work-form) { padding-inline: max(14px, calc((100% - 760px) / 2)); }
+.shutter { position: sticky; top: -4px; z-index: 2; height: 0; margin-right: -18px; display: flex; justify-content: flex-end; }
+.shutter .icon { background: var(--bg); }
+.shutter .icon:hover { background: var(--pick); }
 /* On the root element, where it is known before the panel is there. */
-[data-work="folded"] .body { --work: 44px; }
+[data-work="folded"] .body.body { --work: 44px; }
 .work { grid-column: -2 / -1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--side); border-left: 1px solid var(--line); }
 .work-bar { flex: none; display: flex; align-items: center; gap: 4px 12px; min-height: 32px; padding: 0 10px 0 12px; }
 .work-bar .last { flex: 1; min-width: 0; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: none; }
@@ -510,6 +523,9 @@ a.slot:hover { background: var(--side); }
   .body, .body.changes { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
   .work { grid-column: 1 / -1; height: 45dvh; border-left: 0; border-top: 1px solid var(--edge); }
   .work.folded { height: auto; }
+  .work-line { display: none; }
+  .shut:not(.list-open) .work { grid-row: 1 / -1; height: auto; }
+  .shutter { margin-right: -8px; }
   .work.folded .work-bar { flex-direction: row; padding: 0 12px; }
   .work-bar { min-height: 40px; }
   .work.folded .fold { writing-mode: horizontal-tb; }

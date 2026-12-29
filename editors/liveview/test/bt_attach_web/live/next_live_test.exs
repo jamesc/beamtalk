@@ -1357,6 +1357,55 @@ defmodule BtAttachWeb.NextLiveTest do
     end
   end
 
+  describe "a closed page" do
+    test "leaves the list, marks nothing there, and comes back with what is opened", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      assert has_element?(view, ".list .item.on", "Counter")
+      view |> element("[aria-label='Close the page']") |> render_click()
+      assert_patch(view, "/next/code/Counter?page=closed")
+      assert has_element?(view, ".body.shut .list")
+      refute has_element?(view, ".list .item.on")
+
+      # Back is the same address without it.
+      render_patch(view, "/next/code/Counter")
+      refute has_element?(view, ".body.shut")
+      assert has_element?(view, ".list .item.on", "Counter")
+
+      render_hook(view, "page_close", %{})
+
+      view
+      |> element(".list .order ~ .group a[href='/next/code/Counter']")
+      |> render_click()
+
+      refute has_element?(view, ".body.shut")
+    end
+
+    test "stays closed when it is loaded again, and opens for a new class", %{conn: conn} do
+      view = open(conn, "/next/objects?page=closed")
+      assert has_element?(view, ".body.shut")
+      refute has_element?(view, ".list .item.on")
+
+      view = open(conn, "/next/code/Counter?page=closed")
+      render_click(view, "structure", %{"what" => "new-class"})
+      assert_patch(view, "/next/code/Counter")
+      assert has_element?(view, "#page h2", "New class")
+      # Closed and opened again, what is half done is still there.
+      render_hook(view, "page_close", %{})
+      render_patch(view, "/next/code/Counter")
+      assert has_element?(view, "#page h2", "New class")
+    end
+
+    test "is shown while the panel is folded, or something would be missing", %{conn: conn} do
+      view = open(conn, "/next/code/Counter?page=closed")
+      view |> element(".work .fold") |> render_click()
+      refute has_element?(view, ".body.shut")
+      assert has_element?(view, ".list .item.on", "Counter")
+      # Closing it opens the panel.
+      view |> element("[aria-label='Close the page']") |> render_click()
+      assert has_element?(view, ".body.shut .work:not(.folded)")
+    end
+  end
+
   describe "Objects" do
     test "names and running actors are listed, a named actor once", %{conn: conn} do
       {term, row} = actor("Counter")

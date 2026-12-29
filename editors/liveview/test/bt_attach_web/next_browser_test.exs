@@ -286,6 +286,80 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> refute_has(".trouble")
   end
 
+  test "the page closes with Escape, and Back brings it back where it was", %{conn: conn} do
+    focus = "document.activeElement.className"
+
+    conn
+    |> visit("/next/code/Collection")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> evaluate("document.getElementById('page').scrollTop = 200")
+    # In a box Escape is the box's.
+    |> press("#work-cm .cm-content", "Escape")
+    |> press("#class-filter", "Escape")
+    |> assert_has(".body:not(.shut)")
+    |> press("#page", "Escape")
+    |> assert_has(".body.shut")
+    |> evaluate(focus, &assert(&1 =~ "cm-content"))
+    |> evaluate(
+      "getComputedStyle(document.getElementById('page')).display",
+      &assert(&1 == "none")
+    )
+    |> evaluate("history.back()")
+    |> assert_has(".body:not(.shut)")
+    |> evaluate(
+      "new Promise((r) => setTimeout(() => r(document.getElementById('page').scrollTop), 300))",
+      &assert(&1 == 200)
+    )
+  end
+
+  test "the line beside the panel moves, is remembered, and keeps the end in view", %{conn: conn} do
+    width = "Math.round(document.querySelector('.work').getBoundingClientRect().width)"
+
+    at_end = """
+    new Promise((resolve) => setTimeout(() => {
+      const log = document.getElementById("work-log")
+      resolve([log.scrollHeight > log.clientHeight, log.scrollHeight - log.scrollTop - log.clientHeight < 2])
+    }, 200))
+    """
+
+    # Typed key by key it would take seconds.
+    write = """
+    document.getElementById("work-cm").cmView.dispatch({
+      changes: { from: 0, insert: '"' + "a long word ".repeat(100) + '"' },
+    })
+    """
+
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> evaluate(write)
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has(".entry .value")
+    |> evaluate(write)
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has(".entry:nth-child(2) .value")
+    |> evaluate(at_end, &assert(&1 == [true, true]))
+    |> evaluate("""
+    const line = document.getElementById("work-line").getBoundingClientRect()
+    const x = line.left + line.width / 2
+    const mouse = (type, clientX) => new MouseEvent(type, { clientX, button: 0, bubbles: true })
+    document.getElementById("work-line").dispatchEvent(mouse("mousedown", x))
+    document.dispatchEvent(mouse("mousemove", x + 80))
+    document.dispatchEvent(mouse("mouseup", x + 80))
+    """)
+    |> evaluate(width, &assert(&1 in 339..341))
+    |> evaluate(at_end, &assert(&1 == [true, true]))
+    |> visit("/next/changes")
+    |> assert_has(".phx-connected #work-line")
+    |> evaluate(width, &assert(&1 in 339..341))
+    |> press("#work-line", "ArrowLeft")
+    |> evaluate(width, &assert(&1 in 358..362))
+    |> evaluate(
+      "document.getElementById('work-line').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))"
+    )
+    |> evaluate(width, &assert(&1 == 420))
+  end
+
   describe "the agent" do
     @describetag :tmp_dir
 
