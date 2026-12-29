@@ -216,12 +216,11 @@ defmodule BtAttach.Agent.GuideTest do
     assert %{files: [_], left_out: ["way.md is left out" <> _]} = read(project)
   end
 
-  test "what isn't read in time is not used, and what fails neither" do
+  test "what isn't read in time says nothing about the file, nor what fails" do
     assert Guide.in_time(fn -> nil end) == nil
 
     for look <- [fn -> Process.sleep(:infinity) end, fn -> exit(:no) end] do
-      assert %{files: [], problem: "AGENTS.md is not used" <> _} = guide = Guide.in_time(look, 20)
-      assert Guide.version(guide) == nil
+      assert Guide.in_time(look, 20) == :unsure
     end
   end
 

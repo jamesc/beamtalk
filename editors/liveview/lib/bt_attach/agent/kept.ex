@@ -51,7 +51,9 @@ defmodule BtAttach.Agent.Kept do
           title: String.t(),
           session: String.t() | nil,
           used: [String.t()] | :unknown,
-          version: String.t() | nil
+          version: String.t() | nil,
+          guide: String.t() | nil,
+          guide_gone: boolean()
         }
 
   @doc "Where the conversations of this workspace are, or nil if it isn't on this machine."
@@ -226,7 +228,19 @@ defmodule BtAttach.Agent.Kept do
       session = if is_binary(head["session"]), do: head["session"]
       version = if is_binary(head["version"]), do: head["version"]
       used = used(head["used"])
-      {:ok, %{id: id, at: at, title: title, session: session, used: used, version: version}}
+      guide = if is_binary(head["guide"]), do: head["guide"]
+
+      {:ok,
+       %{
+         id: id,
+         at: at,
+         title: title,
+         session: session,
+         used: used,
+         version: version,
+         guide: guide,
+         guide_gone: head["guide_gone"] == true
+       }}
     else
       _ -> :error
     end

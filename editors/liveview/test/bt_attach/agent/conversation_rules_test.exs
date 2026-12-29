@@ -688,6 +688,23 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       assert asked(server, worker, "One") == {"", nil}
       :ok = Conversation.clear(server)
       assert %{guide: %{on: false}} = Conversation.snapshot(server)
+      # On holds in the same way.
+      Agent.update(guide, &%{&1 | on: false})
+      assert Conversation.use_guide(server, true) == {:error, "Not remembered"}
+      assert %{guide: %{on: true}} = Conversation.snapshot(server)
+    end
+
+    test "is not taken for gone when it could not be looked at", context do
+      %{server: server, guide: guide} = context
+      worker = ask(server)
+      send(server, {:agent_turn, worker, :ok})
+      says_guide(guide, "Use tabs")
+      assert {_told, "AGENTS.md"} = asked(server, worker, "One")
+      now = Agent.get_and_update(guide, &{&1, :unsure})
+      assert asked(server, worker, "Two") == {"", nil}
+      assert %{guide: %{name: "AGENTS.md"}} = Conversation.snapshot(server)
+      Agent.update(guide, fn _ -> now end)
+      assert asked(server, worker, "Three") == {"", nil}
     end
 
     test "goes along again when it is not sure that the agent has it", context do

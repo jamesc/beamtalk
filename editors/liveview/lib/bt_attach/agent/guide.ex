@@ -60,17 +60,20 @@ defmodule BtAttach.Agent.Guide do
   @doc "How much of it goes along at most, in bytes."
   def most, do: @most
 
-  @doc "That of the project of this front's workspace, as it is now, or nil."
-  @spec configured() :: t() | nil
+  @doc """
+  That of the project of this front's workspace, as it is now, or nil. `:unsure` when it
+  could not be looked at, which says nothing about the file.
+  """
+  @spec configured() :: t() | nil | :unsure
   def configured do
     case Target.find() do
       {:ok, target} -> in_time(fn -> read(target.project) end)
-      _ -> nil
+      _ -> :unsure
     end
   end
 
   @doc "What `look` finds, unless it takes too long: the conversation waits for it."
-  @spec in_time((-> t() | nil), pos_integer()) :: t() | nil
+  @spec in_time((-> t() | nil), pos_integer()) :: t() | nil | :unsure
   def in_time(look, most \\ @most_time) do
     task = Task.Supervisor.async_nolink(BtAttach.TaskSupervisor, look)
 
@@ -79,9 +82,8 @@ defmodule BtAttach.Agent.Guide do
         guide
 
       _ ->
-        name = hd(@names)
-        problem = "#{name} is not used: it could not be read in time."
-        %{name: name, on: true, files: [], left_out: [], cut: false, problem: problem}
+        Logger.warning("The project's file for agents could not be read in time.")
+        :unsure
     end
   end
 
@@ -484,8 +486,8 @@ defmodule BtAttach.Agent.Guide do
       # What other projects have in it must not be lost, so it isn't written anew.
       :error ->
         {:error,
-         "#{choices} can't be read. Until you repair or delete it, no project's file for " <>
-           "agents is used."}
+         "This holds only until the IDE is closed: #{choices} can't be read. Until you repair " <>
+           "or delete it, no other project's file for agents is used."}
 
       _ ->
         Logger.warning("Whether the project's guide is used could not be remembered.")

@@ -215,13 +215,13 @@ writes it. So:
   nothing in a quoted line (tried with 2.1.358). Someone who can swap a file for a link at that moment already runs as the person.
 - **It can't stop the front.** 40 KB as sent, 20 files, five steps from the first, 100 names
   in all of them, and a limit for the length of a path and the links on it. After 1.5
-  seconds the look is given up, and nothing goes along.
+  seconds the look is given up, and nothing goes along. The agent keeps what it has.
 - **It is seen.** The box shows that it is used, and the text, with characters that don't show
   spelled out. The front looks when a page opens and when the person goes into the box, and
   reads it once more as the question is sent. What changed in between goes along without
   having been shown; the question says so. It can be switched off, which is remembered per
   project in `~/.beamtalk/ide-agent-guides.json`. If that can't be read, it is off everywhere
-  and the file is left as it is; if it can't be written, *Off* holds until the front ends, and
+  and the file is left as it is; if it can't be written, the switch holds until the front ends, and
   the panel says so.
 
 **The person's own MCP servers** (`mcp` in `ide.toml`, [Amendment 1](../ADR/0169-agent-centred-ide.md#amendment-1-the-persons-own-mcp-servers-2026-12-28-bt-7343)).

@@ -37,12 +37,10 @@ defmodule BtAttach.Application do
       # Short-lived background tasks a LiveView starts but must not own, so they
       # outlive a replaced task or a closed tab: a test run's `cancel_tests`
       # (BT-5826).
-      {Task.Supervisor, name: BtAttach.TaskSupervisor},
-      # Start to serve requests, typically the last entry
-      BtAttachWeb.Endpoint
+      {Task.Supervisor, name: BtAttach.TaskSupervisor}
     ]
 
-    children = agent_children(BtAttach.Agent.status()) ++ children
+    children = in_order(children, agent_children(BtAttach.Agent.status()), BtAttachWeb.Endpoint)
 
     # See https://hexdocs.pm/elixir/Supervisor.html
     # for other strategies and supported options
@@ -63,6 +61,11 @@ defmodule BtAttach.Application do
       end
     end
   end
+
+  # The agent uses what is in `first`, from its start on, and a page asks for the agent. So
+  # the Endpoint, which starts to serve requests, comes last.
+  @doc false
+  def in_order(first, agent, endpoint), do: first ++ agent ++ [endpoint]
 
   # The agent's two processes, and only while the agent is switched on (BT-7277).
   defp agent_children({:on, _provider}) do

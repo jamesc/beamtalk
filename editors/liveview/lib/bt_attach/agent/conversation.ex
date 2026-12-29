@@ -109,9 +109,11 @@ defmodule BtAttach.Agent.Conversation do
             # no longer applies. A turn that failed or was stopped leaves that uncertain.
             guide: nil,
             has_guide: nil,
-            # What it was told that is, and whether the person switched it off here.
+            # What it was told that is, and what the person switched it to here if that could
+            # not be remembered. And whether the last look at it failed.
             guide_name: nil,
-            guide_off?: false,
+            guide_on: nil,
+            guide_unsure?: false,
             sure?: true,
             opts: []
 
@@ -335,7 +337,7 @@ defmodule BtAttach.Agent.Conversation do
         state = another(state)
         state = %{state | kept: id, version: head.version, title: head.title}
         state = %{state | session: head.session, used: Kept.used_by(head)} |> marked()
-        state = with_guide(state, entries)
+        state = with_guide(state, head)
         {:reply, :ok, publish(Enum.reduce(entries, state, &add(&2, &1)))}
 
       :error ->
@@ -431,8 +433,8 @@ defmodule BtAttach.Agent.Conversation do
 
   def handle_call({:use_guide, on?}, _from, state) do
     remembered = Keyword.get(state.opts, :switch_guide, fn _on? -> :ok end).(on?)
-    # Off holds here also when it can't be remembered.
-    {:reply, remembered, look_at(%{state | guide_off?: not on?})}
+    # What can't be remembered holds here.
+    {:reply, remembered, look_at(%{state | guide_on: if(remembered != :ok, do: on?)})}
   end
 
   def handle_call({:set_mode, mode}, _from, %{mode: mode} = state), do: {:reply, :ok, state}
@@ -545,7 +547,7 @@ defmodule BtAttach.Agent.Conversation do
 
   # Another conversation, with what the person chose and wrote.
   defp another(state) do
-    kept = Map.take(state, [:next, :choice, :worked, :waiting, :guide, :guide_off?])
+    kept = Map.take(state, [:next, :choice, :worked, :waiting, :guide, :guide_on])
     struct!(new(state.opts), kept)
   end
 
@@ -577,7 +579,10 @@ defmodule BtAttach.Agent.Conversation do
       title: state.title,
       session: state.session,
       used: state.used,
-      version: version
+      version: version,
+      # Not only with the question it went with: of a long conversation the first ones go.
+      guide: state.has_guide && state.guide_name,
+      guide_gone: state.has_guide == :withdrawn
     }
 
     entries = state.entries |> Enum.reverse() |> Enum.map(&Map.drop(&1, [:id, :at]))
@@ -671,11 +676,15 @@ defmodule BtAttach.Agent.Conversation do
 
   # What goes in front of this question about the project's guide, if anything has to.
   defp guided(state, prompt) do
-    guide = guide(state)
-    state = %{state | guide: guide}
+    state = seen(state)
+    guide = state.guide
     version = Guide.version(guide)
 
     cond do
+      # The look failed, and what the agent has may still be right.
+      state.guide_unsure? ->
+        {state, "", %{}}
+
       # A command of Claude Code has to come first. The guide goes with the next question.
       String.starts_with?(prompt, "/") ->
         {state, "", %{}}
@@ -697,26 +706,27 @@ defmodule BtAttach.Agent.Conversation do
     end
   end
 
-  defp guide(state) do
-    guide = Keyword.get(state.opts, :guide, fn -> nil end).()
-    if guide && state.guide_off?, do: %{guide | on: false}, else: guide
+  defp seen(state) do
+    case Keyword.get(state.opts, :guide, fn -> nil end).() do
+      :unsure -> %{state | guide: chosen(state.guide, state), guide_unsure?: true}
+      guide -> %{state | guide: chosen(guide, state), guide_unsure?: false}
+    end
   end
 
+  defp chosen(%{} = guide, %{guide_on: on?}) when is_boolean(on?), do: %{guide | on: on?}
+  defp chosen(guide, _state), do: guide
+
   defp look_at(state) do
-    guide = guide(state)
-    if guide == state.guide, do: state, else: publish(%{state | guide: guide})
+    now = seen(state)
+    if now.guide == state.guide, do: now, else: publish(now)
   end
 
   # The agent of an opened conversation may have one, but which isn't known.
-  defp with_guide(state, entries) do
-    case entries |> Enum.reverse() |> Enum.find(& &1[:guide]) do
-      %{guide: name} = last ->
-        has = if last[:guide_gone], do: :withdrawn, else: :unknown
-        %{state | has_guide: has, guide_name: name, sure?: false}
+  defp with_guide(state, %{guide: nil}), do: state
 
-      nil ->
-        state
-    end
+  defp with_guide(state, %{guide: name, guide_gone: gone?}) do
+    has = if gone?, do: :withdrawn, else: :unknown
+    %{state | has_guide: has, guide_name: name, sure?: false}
   end
 
   # Read each time: a change counts from the next question on.
