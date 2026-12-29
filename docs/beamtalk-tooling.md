@@ -106,7 +106,26 @@ Each position has a test in `crates/beamtalk-core/src/unparse/tests/format_comme
 
 **`beamtalk run --raw-mfa`** (script and `--connect` modes) follows an uncaught error's message with the complete stack, one `  at Class>>selector (file:line)  [module:function/arity]` line per frame, hidden frames included. Without it the message is followed by the visible frames, `  at Class>>selector (file:line)`, and `(N frames hidden; --raw-mfa shows all)` when some were left out, as `beamtalk test` prints. Put the flag before the program arguments (`beamtalk run Greeter main: --raw-mfa Alice`); after the first argument it is passed to the program. It is rejected for service mode (`beamtalk run .`).
 
-**`beamtalk run .` environment:** service mode starts the workspace node with your shell's environment, so a service reads its configuration the usual way (`PORT=8080 beamtalk run .`), as script mode does. The node does not take `ERL_AFLAGS`, `ERL_FLAGS`, `ERL_ZFLAGS`, `ERL_LIBS`, `ERL_COMPILER_OPTIONS`, `ERL_ROOTDIR` or `ERL_INETRC`, which would change how it boots or compiles. The workspace is persistent, so a client that attaches to it later (you, with its cookie) can read the same variables through `System getEnv:`. Other workspaces (`beamtalk repl`, `beamtalk workspace start`) still get only a short allowlist (`PATH`, `HOME`, locale, temp directories, …). If the project's workspace is already running, `run .` starts the service in it, with that workspace's environment; run `beamtalk workspace stop` first to pass your shell's.
+**`beamtalk run .` environment:** service mode starts the workspace node with your shell's environment, so a service reads its configuration the usual way (`PORT=8080 beamtalk run .`), as script mode does. The node does not take `ERL_AFLAGS`, `ERL_FLAGS`, `ERL_ZFLAGS`, `ERL_LIBS`, `ERL_COMPILER_OPTIONS`, `ERL_ROOTDIR` or `ERL_INETRC`, which would change how it boots or compiles. The workspace is persistent, so a client that attaches to it later (you, with its cookie) can read the same variables through `System getEnv:`. Other workspaces get only a few variables; see [When the application doesn't start](#when-the-application-doesnt-start). If the project's workspace is already running, `run .` starts the service in it, with that workspace's environment; run `beamtalk workspace stop` first to pass your shell's.
+
+#### When the application doesn't start
+
+A project that has an `[application]` opens in two steps: its workspace starts and loads the code, then the application starts. If the application fails, `beamtalk repl`, `beamtalk workspace start`, `beamtalk ide` and the desktop app open the project all the same. Code, tests, changes and evaluation work, and the command says what is wrong:
+
+```text
+Workspace 3f0c2a9d81be started on port 49731
+The project is open, but its application shop isn't running: SHOP_DB is not set
+SHOP_DB is set in this shell, but a workspace gets only a few of its variables. To pass it on: beamtalk workspace start --env SHOP_DB
+The whole report: /home/you/.beamtalk/workspaces/3f0c2a9d81be/startup.log
+```
+
+`beamtalk run .` starts the application again in that workspace. Without a workspace that runs already, a failed start still ends `beamtalk run .` with the reason and an exit status, and leaves no workspace.
+
+A start that fails halfway ends what it had started: the processes of its supervisors go, and their ports are free again. The packages the project needs (`[native.dependencies]`) stay, and the next start uses them as they are. What the application did outside its processes, such as a file or a row in a database, stays too.
+
+`--no-application` opens the project without starting its application, for example when it would take a port or change a database. It doesn't make it safe to open code that you don't trust: building and loading a project can run its code too.
+
+**Which variables a workspace gets.** `beamtalk run .` passes your shell's variables on. Every other workspace gets only what it needs to run (`PATH`, `HOME`, the language, the time zone, temporary directories, …), so that no key gets into it unnoticed. `--env NAME` passes one more variable of your shell on; give it once for each. It takes the name only, and the value isn't stored: a workspace started later needs the option again. If the workspace runs already and its application doesn't, `beamtalk workspace start --env NAME` sets the variable there and starts the application. In the project itself, `System setEnv:value:` sets one as well.
 
 **A service runs until you stop it:** `beamtalk run .` starts its workspace without the stop after four idle hours. If the project's workspace is already running, from `beamtalk repl` or `beamtalk workspace start`, `run .` ends its idle stop, so the service isn't stopped with it.
 
@@ -527,6 +546,8 @@ beamtalk repl                # Start or reconnect to workspace
 beamtalk repl --foreground   # Start node in foreground (debug mode; starts epmd if none is running; conflicts with --workspace,
                              # --persistent, --ephemeral and --idle-timeout)
 beamtalk repl --idle-timeout 600  # Stop the workspace after 10 idle minutes
+beamtalk repl --no-application    # Open the project without starting its application
+beamtalk repl --env SHOP_DB       # Pass this variable of the shell on to the workspace
 beamtalk repl --port 9090    # Use a specific port
 beamtalk repl --node mynode  # Use a specific node name
 beamtalk repl ssh://devbox/src/app   # Run the REPL on a remote host over ssh

@@ -74,6 +74,7 @@ mod cli_test_log;
 mod cli_test_metamorphic;
 mod cli_transcript;
 mod cli_utf8_locale;
+mod cli_verbose;
 mod cli_version;
 mod cli_version_mismatch;
 mod cli_workspace;

@@ -83,6 +83,9 @@ pub struct IdeArgs {
     /// also installs the app into `~/Applications`, and updates it
     #[arg(long, conflicts_with_all = ["port", "no_browser", "ide_dir"])]
     app: bool,
+
+    #[command(flatten)]
+    application: super::workspace::application::ApplicationArgs,
 }
 
 /// Run `beamtalk ide` until it is interrupted.
@@ -100,6 +103,7 @@ pub fn run(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<()> {
              docs/deployment/remote-liveview-ide.md",
         ));
     }
+    args.application.check(env)?;
     let target = resolve_target(paths, args.workspace.as_deref())?;
     let start_workspace = || {
         start_project_workspace(
@@ -109,6 +113,7 @@ pub fn run(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<()> {
             target.name.as_deref(),
             OutputFormat::Text,
             None,
+            &args.application,
         )
     };
     if args.app {
@@ -577,6 +582,7 @@ mod tests {
             ide_dir: ide_dir.map(PathBuf::from),
             download: false,
             app: false,
+            application: crate::commands::workspace::application::ApplicationArgs::default(),
         };
         let unset = Env::default();
         assert!(unused_options(&unset, &args(None, None), 5000).is_empty());

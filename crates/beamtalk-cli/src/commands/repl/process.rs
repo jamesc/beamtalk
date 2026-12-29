@@ -6,6 +6,7 @@
 //! **DDD Context:** REPL — Process Management
 
 use beamtalk_cli::env::{BeamtalkPaths, Env};
+use beamtalk_process::outln;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
@@ -109,9 +110,13 @@ pub(crate) fn start_beam_node(
             config.port,
             config.bind_addr,
             config.log_level,
-            config.otp_app_name,
             config.root_package,
-            config.hex_dep_names,
+            repl_startup::ApplicationBoot {
+                app: config.otp_app_name,
+                needs: config.hex_dep_names,
+                start: config.application,
+                log: None
+            },
         )
     );
 
@@ -307,6 +312,9 @@ const NODE_START_TIMEOUT: Duration = Duration::from_mins(1);
 /// (`beamtalk_boot_report:failed/3`) goes to stderr, but some reasons of OTP's, such
 /// as an epmd that does not answer, only to stdout. `cookie`, the node's, is left out.
 ///
+/// A `BEAMTALK_NOTICE:` line before it is for the person: why the project's
+/// application doesn't run (`beamtalk_workspace_application`, BT-7373).
+///
 /// Both outputs, if piped, are read until the node ends: with a full pipe, or
 /// a closed one, it could not go on. Everything after the port is REPL traffic
 /// over TCP.
@@ -321,7 +329,7 @@ fn read_port_within(child: &mut Child, cookie: &str, limit: Duration) -> Result<
         .take()
         .ok_or_else(|| miette!("Cannot read stdout from BEAM child process"))?;
     let stdout = read_lines(stdout);
-    let stderr = drain_child_stderr(child);
+    let stderr = drain_child_stderr(child, cookie);
 
     let deadline = Instant::now() + limit;
     let mut slow = SlowStart::new();
@@ -330,6 +338,10 @@ fn read_port_within(child: &mut Child, cookie: &str, limit: Duration) -> Result<
         let left = deadline.saturating_duration_since(Instant::now());
         match stdout.recv_timeout(slow.quiet_for().map_or(left, |quiet| quiet.min(left))) {
             Ok(line) => {
+                if let Some(notice) = line.strip_prefix("BEAMTALK_NOTICE:") {
+                    outln!("{notice}");
+                    continue;
+                }
                 if let Some(port_str) = line.strip_prefix("BEAMTALK_PORT:") {
                     let port = port_str
                         .trim()
@@ -359,7 +371,7 @@ fn read_port_within(child: &mut Child, cookie: &str, limit: Duration) -> Result<
         while let Some(left) = deadline.checked_duration_since(Instant::now())
             && let Ok(line) = lines.recv_timeout(left)
         {
-            stderr_said.push(&line.replace(cookie, HIDDEN_COOKIE));
+            stderr_said.push(&line);
         }
     }
     let what = if ended {
@@ -409,13 +421,15 @@ impl LastLines {
 }
 
 /// Read a child's stderr as [`read_lines`] does and log it (`tracing::debug`, so
-/// `RUST_LOG=debug` shows it): OTP logger output and VM diagnostics go there.
-/// `None` when it is not piped.
-fn drain_child_stderr(child: &mut Child) -> Option<Receiver<String>> {
+/// `-v` or `RUST_LOG=debug` shows it): OTP logger output and VM diagnostics go
+/// there. The cookie is in neither. `None` when it is not piped.
+fn drain_child_stderr(child: &mut Child, cookie: &str) -> Option<Receiver<String>> {
     let stderr = child.stderr.take()?;
     let (tx, rx) = std::sync::mpsc::channel();
+    let cookie = cookie.to_string();
     std::thread::spawn(move || {
         for_each_line(stderr, |line| {
+            let line = line.replace(&cookie, HIDDEN_COOKIE);
             if !line.is_empty() {
                 debug!(target: "beamtalk::beam_stderr", "{}", line);
             }
@@ -596,6 +610,23 @@ mod tests {
         assert!(NODE_START_TIMEOUT >= limit + Duration::from_secs(15));
     }
 
+    /// What it returns is what it logs, and `-v` shows that (BT-7375).
+    #[test]
+    fn drain_child_stderr_hides_the_cookie() {
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "echo 'args: -setcookie c00kie' >&2"])
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("Failed to spawn test child");
+
+        let lines = drain_child_stderr(&mut child, "c00kie").expect("piped");
+        assert_eq!(
+            lines.iter().collect::<Vec<_>>(),
+            [format!("args: -setcookie {HIDDEN_COOKIE}")]
+        );
+        let _ = child.wait();
+    }
+
     #[test]
     fn drain_child_stderr_returns_none_without_pipe() {
         // Child with no stderr pipe → drain returns None.
@@ -604,7 +635,7 @@ mod tests {
             .spawn()
             .expect("Failed to spawn test child");
 
-        assert!(drain_child_stderr(&mut child).is_none());
+        assert!(drain_child_stderr(&mut child, "c00kie").is_none());
         let _ = child.wait();
     }
 
@@ -783,7 +814,9 @@ mod tests {
             otp_app_name: None,
             root_package: None,
             hex_dep_names: &[],
+            application: repl_startup::ApplicationStart::Optional,
             caller_env: false,
+            pass_env: &[],
         };
         let ForegroundNode {
             mut guard,

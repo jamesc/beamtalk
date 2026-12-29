@@ -248,7 +248,7 @@ enum Command {
         /// `--workspace`, `--persistent`, `--ephemeral` and `--idle-timeout`.
         #[arg(
             long,
-            conflicts_with_all = ["workspace", "persistent", "ephemeral", "idle_timeout"]
+            conflicts_with_all = ["workspace", "persistent", "ephemeral", "idle_timeout", "pass_env"]
         )]
         foreground: bool,
 
@@ -289,6 +289,9 @@ enum Command {
         /// (emergency|alert|critical|error|warning|notice|info|debug)
         #[arg(long, default_value = REPL_DEFAULT_LOG_LEVEL)]
         log_level: String,
+
+        #[command(flatten)]
+        application: commands::workspace::application::ApplicationArgs,
     },
 
     /// Check source files for errors without compiling
@@ -621,10 +624,12 @@ enum Command {
 /// everything there so every platform gets the same headroom.
 const STACK_SIZE: usize = 8 * 1024 * 1024;
 
-/// Crates (as `tracing` targets) that `-v` turns on: this binary and every
-/// in-process Beamtalk library that emits events. Targets are Rust module
-/// paths — `beamtalk=…` would only match `beamtalk::*`.
+/// The `tracing` targets that `-v` turns on: this binary's own modules and
+/// every in-process Beamtalk library that emits events. A target is a Rust
+/// module path, and the filter matches it by its first characters:
+/// `beamtalk::` is this binary alone, `beamtalk` would be every library too.
 const VERBOSE_TRACING_TARGETS: &[&str] = &[
+    "beamtalk::",
     "beamtalk_cli",
     "beamtalk_core",
     "beamtalk_codegen",
@@ -807,6 +812,7 @@ fn run_remote(command: &Command, env: &beamtalk_cli::env::Env) -> Result<Option<
             bind,
             confirm_network,
             log_level,
+            application,
         } => {
             let options = commands::remote::ReplOptions {
                 port: *port,
@@ -820,6 +826,7 @@ fn run_remote(command: &Command, env: &beamtalk_cli::env::Env) -> Result<Option<
                 bind: bind.clone(),
                 confirm_network: *confirm_network,
                 log_level: (log_level != REPL_DEFAULT_LOG_LEVEL).then(|| log_level.clone()),
+                application: application.clone(),
             };
             Ok(Some(commands::remote::run_repl(
                 env,
@@ -988,6 +995,7 @@ fn dispatch_command(
             bind,
             confirm_network,
             log_level,
+            application,
         } => commands::repl::run(
             paths,
             env,
@@ -1002,6 +1010,7 @@ fn dispatch_command(
             bind.as_deref(),
             confirm_network,
             &log_level,
+            &application,
         ),
         Command::Check {
             path,
@@ -1142,6 +1151,12 @@ mod tests {
             );
         }
         assert!(verbose_filter_directive(2).contains("beamtalk_core=trace"));
+        // This binary's own modules, such as this one (BT-7375).
+        assert!(
+            VERBOSE_TRACING_TARGETS
+                .iter()
+                .any(|target| module_path!().starts_with(target))
+        );
     }
 
     // --- sysroot_from_exe_path_or_fallback ---

@@ -155,6 +155,9 @@ pub enum WorkspaceCommand {
         /// (default: 4 hours). Ignored when the workspace is already running
         #[arg(long)]
         idle_timeout: Option<u64>,
+
+        #[command(flatten)]
+        application: super::application::ApplicationArgs,
     },
 
     /// Create a new named workspace
@@ -289,7 +292,15 @@ pub fn run(paths: &BeamtalkPaths, env: &Env, command: WorkspaceCommand) -> Resul
             workspace,
             format,
             idle_timeout,
-        } => run_start(env, paths, workspace.as_deref(), format, idle_timeout),
+            application,
+        } => run_start(
+            env,
+            paths,
+            workspace.as_deref(),
+            format,
+            idle_timeout,
+            &application,
+        ),
         WorkspaceCommand::Create {
             name,
             background,
@@ -337,6 +348,7 @@ fn run_start(
     workspace: Option<&str>,
     format: crate::commands::OutputFormat,
     idle_timeout: Option<u64>,
+    application: &super::application::ApplicationArgs,
 ) -> Result<()> {
     use crate::commands::OutputFormat;
 
@@ -348,6 +360,7 @@ fn run_start(
         target.name.as_deref(),
         format,
         idle_timeout,
+        application,
     )?;
 
     if format == OutputFormat::Json {
@@ -404,12 +417,15 @@ pub(crate) fn start_project_workspace(
     name: Option<&str>,
     format: crate::commands::OutputFormat,
     idle_timeout: Option<u64>,
+    application: &super::application::ApplicationArgs,
 ) -> Result<(super::storage::NodeInfo, String)> {
     use crate::commands::human_line;
     use crate::commands::repl::{
         auto_compile_package, bind::resolve_bind_addr, collect_hex_dep_names_for_project,
         otp_app_name_for, root_package_for,
     };
+
+    application.check(env)?;
 
     let beamtalk_cli::repl_startup::DiscoveredRuntime {
         paths: beam_paths, ..
@@ -428,7 +444,9 @@ pub(crate) fn start_project_workspace(
         otp_app_name: otp_app_name.as_deref(),
         root_package: root_package.as_deref(),
         hex_dep_names: &hex_dep_names,
+        application: application.start(),
         caller_env: false,
+        pass_env: &application.pass_env,
     };
     let (node_info, is_new, workspace_id) = get_or_start_workspace(
         env,
@@ -448,6 +466,19 @@ pub(crate) fn start_project_workspace(
             node_info.port
         ),
     );
+    let opened = super::application::Opened {
+        env,
+        paths,
+        beam_paths: &beam_paths,
+        project_root,
+        workspace_id: &workspace_id,
+        node_name: &node_info.node_name,
+        name,
+        app: otp_app_name.as_deref(),
+    };
+    for line in opened.lines(application, is_new)? {
+        human_line(format, &line);
+    }
     Ok((node_info, workspace_id))
 }
 
@@ -888,8 +919,13 @@ fn run_status(paths: &BeamtalkPaths, name: Option<&str>) -> Result<()> {
     if detail.status == super::lifecycle::WorkspaceStatus::Running
         && let Some(port) = detail.port
     {
-        match list_sessions(paths, &detail.workspace_id, port) {
-            Ok(sessions) => print_sessions(&sessions),
+        match ask_node(paths, &detail.workspace_id, port) {
+            Ok((sessions, application)) => {
+                if let Some(application) = application {
+                    outln!("App:       {}", super::application::in_words(&application));
+                }
+                print_sessions(&sessions);
+            }
             Err(e) => outln!("Sessions:  (unavailable: {e})"),
         }
     }
@@ -897,16 +933,21 @@ fn run_status(paths: &BeamtalkPaths, name: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// Ask a running workspace which sessions it has (BT-5768).
+/// Ask a running workspace which sessions it has (BT-5768), and how the
+/// project's application is (BT-7373).
 ///
 /// Connects like any shell, which gives the probe a session of its own; that
 /// session is closed before returning and left out of the answer.
-fn list_sessions(
+fn ask_node(
     paths: &BeamtalkPaths,
     workspace_id: &str,
     port: u16,
-) -> Result<Vec<beamtalk_repl_protocol::SessionInfo>> {
+) -> Result<(
+    Vec<beamtalk_repl_protocol::SessionInfo>,
+    Option<beamtalk_workspace::application::Application>,
+)> {
     use crate::commands::repl::client::ReplClient;
+    use beamtalk_repl_protocol::RequestBuilder;
 
     let node_info = super::get_node_info(paths, workspace_id)?
         .ok_or_else(|| miette::miette!("no node info for workspace '{workspace_id}'"))?;
@@ -918,13 +959,20 @@ fn list_sessions(
         &cookie,
     )?;
     let own = client.session_id().map(String::from);
-    let response = client.send_request(&beamtalk_repl_protocol::RequestBuilder::sessions());
+    let response = client.send_request(&RequestBuilder::sessions());
+    let info = client.send_request(&RequestBuilder::info());
     client.close_session();
     let sessions = response?.sessions.unwrap_or_default();
-    Ok(sessions
-        .into_iter()
-        .filter(|s| Some(&s.id) != own.as_ref())
-        .collect())
+    let application = info?.value.and_then(|info| {
+        beamtalk_workspace::application::Application::from_json(info.get("application")?)
+    });
+    Ok((
+        sessions
+            .into_iter()
+            .filter(|s| Some(&s.id) != own.as_ref())
+            .collect(),
+        application,
+    ))
 }
 
 /// The `Sessions:` block of `workspace status`: one row per session with its id
@@ -1044,7 +1092,9 @@ fn run_create_background(
         otp_app_name: None,
         root_package: root_package.as_deref(),
         hex_dep_names: &[], // No hex deps for standalone workspace CLI
+        application: beamtalk_cli::repl_startup::ApplicationStart::Optional,
         caller_env: false,
+        pass_env: &[],
     };
 
     let (node_info, _is_new, workspace_id) = get_or_start_workspace(

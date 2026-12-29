@@ -537,6 +537,17 @@ live_development_child_specs() ->
             shutdown => 5000,
             type => worker,
             modules => [beamtalk_workspace_findings_store]
+        },
+
+        %% The objects that the IDE lends to its agent (ADR 0169, BT-7371). Only a
+        %% workspace has an agent.
+        #{
+            id => beamtalk_workspace_lent_names,
+            start => {beamtalk_workspace_lent_names, start_link, []},
+            restart => permanent,
+            shutdown => 5000,
+            type => worker,
+            modules => [beamtalk_workspace_lent_names]
         }
     ].
 
