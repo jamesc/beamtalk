@@ -243,9 +243,12 @@ handle_diagnostics(Params, Msg, SessionPid) ->
         case {Mode, SourcePath} of
             %% A buffer an eval would compile (BT-6877): check it against the
             %% names that eval would have.
-            {<<"expression">>, <<>>} -> session_options(Code, binding_pid(Msg, SessionPid));
-            {_, <<>>} -> #{};
-            _ -> #{source_path => SourcePath}
+            {<<"expression">>, <<>>} when is_binary(Code) ->
+                session_options(Code, binding_pid(Msg, SessionPid));
+            {_, <<>>} ->
+                #{};
+            _ ->
+                #{source_path => SourcePath}
         end,
     {diagnostics, diagnostics_for(Code, Mode, Options)}.
 

@@ -363,6 +363,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
   defp describe(socket, [root | _] = path, term, through, {parts, note}) do
     values = parts |> Enum.map(& &1.shown) |> rendered()
+    named = Enum.frequencies_by(parts, & &1.name)
     [what] = whats([term])
 
     %{
@@ -389,10 +390,11 @@ defmodule BtAttachWeb.Live.Next.Objects do
             value: value,
             term: part.term,
             # A child of a supervisor that isn't running is only a text.
-            # Nor is there anything to ask about at a field that was declared secret.
+            # Nor is there anything to ask about at a field that was declared secret. Two
+            # keys can show the same, and the name wouldn't say which one is meant.
             asks:
               (part.open or match?({:term, _}, part.shown)) and
-                not Workspace.redacted?(part.term),
+                not Workspace.redacted?(part.term) and named[part.name] == 1,
             to: if(part.open, do: Paths.object(path ++ [part.name]))
           }
         end),

@@ -1237,6 +1237,14 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert count(view, ".goes-along li") == 0
     end
 
+    test "of two that show the same name neither can be asked about", %{conn: conn} do
+      {view, _term} = inspecting(conn, %{:x => 1, "x" => 2, "y" => 3})
+      assert has_element?(view, ".slot [aria-label='Ask the agent about y']")
+      refute has_element?(view, ".slot [aria-label='Ask the agent about x']")
+      about(view, %{"what" => "object", "slot" => "x"})
+      assert count(view, ".goes-along li") == 0
+    end
+
     test "a name that doesn't show as it is stays out of the question", %{conn: conn} do
       {view, _term} = inspecting(conn, %{"a\n@b" => 3})
       about(view, %{"what" => "object", "slot" => "a\n@b"})
