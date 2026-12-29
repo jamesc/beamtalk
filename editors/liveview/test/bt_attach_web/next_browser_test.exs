@@ -860,6 +860,54 @@ defmodule BtAttachWeb.NextBrowserTest do
     end
 
     @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
+    test "on a phone the box stays whole below a long to-do list and a tall banner", %{conn: conn} do
+      # Whether the box is in the panel and the panel in the window, and what stands over it scrolls.
+      whole = """
+      (() => {
+        const box = document.getElementById("agent-form").getBoundingClientRect()
+        const panel = document.querySelector(".work").getBoundingClientRect()
+        const over = document.querySelector(".over-box")
+        const bar = document.querySelector(".work-bar").getBoundingClientRect()
+        return [box.top >= bar.bottom, box.bottom <= panel.bottom, panel.bottom <= innerHeight,
+          over.clientHeight > 40, over.scrollHeight > over.clientHeight]
+      })()
+      """
+
+      conn
+      |> visit("/next/code/Collection")
+      |> assert_has(".phx-connected #box")
+      |> to_agent()
+      |> evaluate(
+        """
+        (() => {
+          // As when something is listed.
+          document.querySelector(".work").classList.remove("fresh")
+          const box = document.getElementById("agent-in")
+          box.value = "a line\\n".repeat(12)
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+          const tasks = "<li>One more thing to do</li>".repeat(20)
+          document.querySelector(".over-box").innerHTML =
+            `<details class="todo" open><summary>To do</summary><ol>${tasks}</ol></details>`
+          return #{String.trim(whole)}
+        })()
+        """,
+        &assert(&1 == [true, true, true, true, true])
+      )
+      |> evaluate(
+        """
+        (() => {
+          const banner = document.createElement("div")
+          banner.className = "banner"
+          banner.style.height = "430px"
+          document.querySelector(".body").before(banner)
+          return #{String.trim(whole)}.slice(0, 3)
+        })()
+        """,
+        &assert(&1 == [true, true, true])
+      )
+    end
+
+    @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
     test "a question has more room on a phone, and shows its beginning first", %{conn: conn} do
       height = "Math.round(document.querySelector('.work').getBoundingClientRect().height)"
 

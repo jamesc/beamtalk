@@ -107,7 +107,7 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 /* What scrolls or is cut off is the reference for what is placed in it. Without that, an `.sr`
    far down in it does not move along, and makes what is around it longer (BT-7458). */
 :where(
-  .list, .page, .work-log, .older, .dialog, .given, .quoted, .guide-text, .todo ol, .next-up, .outcome,
+  .list, .page, .work-log, .older, .over-box, .dialog, .given, .quoted, .guide-text, .todo ol, .next-up, .outcome,
   .banner pre, .running .bt-code, .cm-hover-doc, .doc-table, .short
 ) { position: relative; }
 .bar {
@@ -287,7 +287,10 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .may .field { min-height: 26px; }
 .may .line .link { margin-left: auto; }
 /* The one box. Its mode shows in the font, the colour and the switch. */
-.one { flex: none; padding: 0 10px 10px; container-type: inline-size; }
+.one { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0 10px 10px; container-type: inline-size; }
+.one[hidden] { display: none; }
+/* Where there is not room for all, what stands over the box gives way, and the box is whole. */
+.over-box { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin: -4px -4px 0; padding: 4px 4px 0; }
 .work-form[hidden] { display: none; }
 .one .work-form { padding: 0; border: 1px solid var(--edge); border-radius: 10px; background: var(--lift); }
 .one .run-box .cm-wrap { border: 0; background: none; }
@@ -653,8 +656,8 @@ a.slot:hover { background: var(--side); }
   .find kbd, .on-wide { display: none; }
   .on-narrow { display: revert; }
   .banner { padding: 6px 12px; }
-  .body, .body.changes, .body.shut, .body.changes.shut { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
-  .work { --work: 100vw; grid-column: 1 / -1; height: 45dvh; border-left: 0; border-top: 1px solid var(--edge); }
+  .body, .body.changes, .body.shut, .body.changes.shut { grid-template: minmax(0, 1fr) minmax(0, auto) / minmax(0, 1fr); }
+  .work { --work: 100vw; grid-column: 1 / -1; height: 45dvh; max-height: 100%; border-left: 0; border-top: 1px solid var(--edge); }
   .work.folded { height: auto; }
   /* What is asked is to be read before it is answered. */
   .body:not(.shut:not(.list-open)) .work:not(.folded):has(.ask.may) { height: 70dvh; }
