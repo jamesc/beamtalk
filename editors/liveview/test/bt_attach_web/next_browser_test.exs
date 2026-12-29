@@ -473,9 +473,19 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> press("#agent-in", "Enter")
       |> is_asked("1 printString")
       |> evaluate(height, &assert(&1 == 560))
-      |> click(".may button", "Show all to decide")
+      |> evaluate(seen, &assert(&1 == [8, true]))
+      # Not with `click/3`: that scrolls the list on its way to the button, and a list that
+      # someone scrolled stays where it is.
+      |> evaluate("document.querySelector('.may button.link').click()")
       |> assert_has(".may button", text: "Allow once")
       |> evaluate(seen, &assert(&1 == [8, true]))
+      # Below the class list, too, that is open over a closed page.
+      |> visit("/next/code/Collection?page=closed")
+      |> assert_has(".phx-connected .body.shut .may")
+      |> evaluate(height, &assert(&1 > 600))
+      |> click(".bar .phone", "Classes")
+      |> assert_has(".body.shut.list-open .may")
+      |> evaluate(height, &assert(&1 == 560))
     end
 
     test "a message written while it works waits, and comes back to be changed", %{conn: conn} do
