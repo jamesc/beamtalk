@@ -651,8 +651,10 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("undo", %{"key" => key}, socket), do: {:noreply, Changes.undo(socket, key)}
 
-  def handle_event("undo_turn", %{"turn" => turn}, socket) when is_binary(turn),
-    do: {:noreply, Changes.undo_shown(socket, turn)}
+  # It also writes into the owner's conversation, which the workspace knows nothing of.
+  def handle_event("undo_turn", %{"turn" => turn}, %{assigns: %{role: :owner}} = socket)
+      when is_binary(turn),
+      do: {:noreply, Changes.undo_shown(socket, turn)}
 
   def handle_event("undo_agent", _params, socket), do: {:noreply, Changes.undo_agent(socket)}
 

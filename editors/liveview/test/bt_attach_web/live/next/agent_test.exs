@@ -27,8 +27,10 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     @impl true
     def handle_call(:snapshot, _from, {_, snapshot} = state), do: {:reply, snapshot, state}
 
-    def handle_call({:questions, turns}, _from, state),
-      do: {:reply, Map.new(turns, &{&1, "Question #{&1}"}), state}
+    def handle_call({:questions, turns}, _from, {test, _} = state) do
+      if not Enum.all?(turns, &is_binary/1), do: send(test, {:odd_questions, turns})
+      {:reply, Map.new(turns, &{&1, "Question #{if is_binary(&1), do: &1}"}), state}
+    end
 
     def handle_call(call, _from, {test, _} = state) do
       send(test, {:asked, call})
@@ -357,6 +359,29 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       render_patch(view, "/next/changes?turn=q1")
       assert has_element?(view, "#of-question", "you have edited 1 of them since, it stays")
       refute has_element?(view, "#of-question button")
+    end
+
+    test "an undo is told also when the list can't be read after it", %{conn: conn} do
+      Stub.set_turns(turns([change(1, "a"), change(2, "b")]), :unreadable)
+
+      Stub.put_left([
+        %{class: "Counter", selector: "b", reason: "it was edited", edited_by: "human"}
+      ])
+
+      view = answered(conn)
+      view |> element(".said.changed button", "Undo") |> render_click()
+      assert_receive {:asked, {:undone, "q1", text, told}}
+      assert text =~ "Undone: 1 change in Counter."
+      assert text =~ "Counter » b: you have edited it since"
+      assert told =~ ": Counter » a."
+    end
+
+    test "an address that names no question asks for none", %{conn: conn} do
+      Stub.set_turns(turns([change(1, "a")]))
+      view = answered(conn)
+      render_patch(view, "/next/changes?turn[a]=b")
+      refute has_element?(view, "#of-question")
+      refute_received {:odd_questions, _}
     end
 
     test "what stays is said before the click", %{conn: conn} do

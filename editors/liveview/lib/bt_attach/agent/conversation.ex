@@ -378,7 +378,10 @@ defmodule BtAttach.Agent.Conversation do
         state = %{state | kept: id, version: head.version, title: head.title}
         state = %{state | session: head.session, used: Kept.used_by(head)} |> marked()
         state = with_guide(state, head)
-        {:reply, :ok, entries |> Enum.reduce(state, &add(&2, &1)) |> notes() |> publish()}
+        state = Enum.reduce(entries, state, &add(&2, &1))
+        noted = notes(state)
+        # They are taken, so they are written down at once: maybe no question follows.
+        {:reply, :ok, publish(if(noted == state, do: state, else: keep(noted)))}
 
       :error ->
         {:reply, {:error, :gone}, state}

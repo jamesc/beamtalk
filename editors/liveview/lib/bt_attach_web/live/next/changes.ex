@@ -82,7 +82,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
   # Only for whom the agent works, as a question is nobody else's business.
   defp name_questions(%{assigns: %{agent: %{}, view: :changes} = assigns} = socket) do
-    turns = Enum.flat_map(assigns.changes, & &1.turns) ++ List.wrap(assigns.params["turn"])
+    turns = Enum.flat_map(assigns.changes, & &1.turns) ++ List.wrap(of_turn(assigns.params))
     new = Enum.uniq(turns) -- Map.keys(assigns.asked)
     if new == [], do: socket, else: update(socket, :asked, &Map.merge(&1, questions(new)))
   end
@@ -499,9 +499,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
     # Read again, as the page may show less than there is now.
     with {:ok, _rows, false, before} <- Facade.dispatch(:changes, %{turns: true}, ctx),
          {:ok, seqs} <- Turns.undoing(before, turn),
-         {:ok, _count, left} <- revert(seqs, ctx),
-         {:ok, _rows, _cut, later} <- Facade.dispatch(:changes, %{turns: true}, ctx) do
-      undone = Turns.gone(before, later, turn)
+         {:ok, count, left} <- revert(seqs, ctx) do
+      {undone, later} = became(before, turn, count, left, ctx)
       left = left ++ Turns.saved(before, turn) ++ Turns.only_defined(later, turn)
       if undone != [] or left != [], do: note(turn, undone, left)
 
@@ -520,6 +519,15 @@ defmodule BtAttachWeb.Live.Next.Changes do
     else
       {:ok, _rows, _cut, _turns} -> {not_undone({:error, :cut}), socket}
       other -> {not_undone(other), socket}
+    end
+  end
+
+  # The undo has happened, so it is told also when the list can't be read in full again.
+  defp became(before, turn, count, left, ctx) do
+    case Facade.dispatch(:changes, %{turns: true}, ctx) do
+      {:ok, _rows, false, later} -> {Turns.gone(before, later, turn), later}
+      _ when count > 0 -> {Turns.not_left(before, left, turn), before}
+      _ -> {[], before}
     end
   end
 

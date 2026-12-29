@@ -107,6 +107,26 @@ defmodule BtAttach.Agent.TurnsTest do
     assert [%{selector: "b", reason: "it is saved already" <> _}] = Turns.saved(before, "q1")
   end
 
+  test "what was saved in the meantime wasn't undone, also beside what was" do
+    before = read([entry(1, "a"), entry(2, "b"), entry(3, "b"), entry(4, "c")])
+    saved = [active: false, flushed: true]
+
+    later =
+      read([
+        entry(1, "a", saved),
+        entry(2, "b", active: false),
+        entry(3, "b", saved),
+        entry(4, "c", active: false)
+      ])
+
+    assert ["Counter » c"] = before |> Turns.gone(later, "q1") |> Enum.map(& &1.name)
+
+    # An older entry that was saved already doesn't hide that a later one was undone.
+    before = read([entry(1, "a", saved), entry(2, "a")])
+    later = read([entry(1, "a", saved), entry(2, "a", active: false)])
+    assert ["Counter » a"] = before |> Turns.gone(later, "q1") |> Enum.map(& &1.name)
+  end
+
   test "what was edited since is known before the click" do
     entries = [entry(1, "a"), entry(2, "b"), entry(3, "c"), entry(4, "d")]
 

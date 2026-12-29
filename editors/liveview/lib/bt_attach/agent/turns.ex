@@ -13,7 +13,8 @@ defmodule BtAttach.Agent.Turns do
   @typedoc """
   A method or a class that was changed. `state` is what became of it: `:unsaved`, `:saved`,
   `:undone`, or `:gone`: it was undone, or lost, before the project was last restarted.
-  `undo` has the sequence numbers of the entries that undo it. `since` says why that leaves it
+  `unsaved` has the sequence numbers of its entries that are neither saved nor undone, and
+  `undo` those of the entries that undo it. `since` says why that leaves it
   nevertheless: the person or an agent has edited it since, or a later try runs in its place.
   """
   @type target :: %{
@@ -22,26 +23,29 @@ defmodule BtAttach.Agent.Turns do
           selector: String.t() | nil,
           name: String.t(),
           state: :unsaved | :saved | :undone | :gone,
+          unsaved: [non_neg_integer()],
           undo: [non_neg_integer()],
           since: nil | :person | :agent | :try
         }
 
   @typedoc """
   `unsure` is when each agent's change was made whose question isn't known, and `open` are the
-  questions that an agent works on now. `defined` has the classes that code evaluated for a
+  questions that an agent works on now. `there` has the numbers of their changes that are still
+  there, saved or not. `defined` has the classes that code evaluated for a
   question defined: they are not among the changes, and undoing leaves them.
   """
   @type t :: %{
           of: %{String.t() => [target()]},
           unsure: [{integer(), String.t()}],
           open: [String.t()],
+          there: MapSet.t(non_neg_integer()),
           defined: %{String.t() => [String.t()]}
         }
 
   @shown_classes 3
 
   @spec none() :: t()
-  def none, do: %{of: %{}, unsure: [], open: [], defined: %{}}
+  def none, do: %{of: %{}, unsure: [], open: [], there: MapSet.new(), defined: %{}}
 
   @doc "From the entries of the ChangeLog, oldest first. `undo` has what undoes each one."
   @spec read([map()], %{non_neg_integer() => [non_neg_integer()]}, [String.t()], %{
@@ -62,7 +66,15 @@ defmodule BtAttach.Agent.Turns do
           state(entry) in [:unsaved, :saved],
           do: {at, name(entry)}
 
-    %{of: of, unsure: unsure, open: open, defined: defined}
+    there =
+      for entry <- entries,
+          entry[:turn],
+          state(entry) in [:unsaved, :saved],
+          into: MapSet.new() do
+        entry.seq
+      end
+
+    %{of: of, unsure: unsure, open: open, there: there, defined: defined}
   end
 
   # In the order in which they were first changed.
@@ -82,6 +94,7 @@ defmodule BtAttach.Agent.Turns do
         selector: selector(entry),
         name: name(entry),
         state: Enum.find([:unsaved, :saved, :gone, :undone], &(&1 in states)),
+        unsaved: for(entry <- entries, state(entry) == :unsaved, do: entry.seq),
         undo: Enum.flat_map(entries, &Map.get(undo, &1.seq, [])),
         since: entries |> Enum.find(&(&1 in set)) |> since(set, others)
       }
@@ -176,13 +189,29 @@ defmodule BtAttach.Agent.Turns do
 
   @doc """
   What was undone of a question, from the ChangeLog before it and after it. What the workspace
-  answers names no side of a class, so it can't say this for certain.
+  answers names no side of a class, so it can't say this for certain. What was saved in the
+  meantime wasn't undone.
   """
   @spec gone(t(), t(), String.t()) :: [target()]
   def gone(before, later, turn) do
-    unsaved = fn turns -> turns.of |> Map.get(turn, []) |> Enum.filter(&(&1.undo != [])) end
-    still = Enum.map(unsaved.(later), & &1.key)
-    Enum.reject(unsaved.(before), &(&1.key in still))
+    for target <- Map.get(before.of, turn, []),
+        target.unsaved != [],
+        not Enum.any?(target.unsaved, &(&1 in later.there)),
+        do: target
+  end
+
+  @doc """
+  The same from what the workspace answered, when the ChangeLog can't be read after it. A
+  method with the name of one that was left counts as left, too, on whichever side.
+  """
+  @spec not_left(t(), [map()], String.t()) :: [target()]
+  def not_left(before, left, turn) do
+    left = Enum.map(left, &{&1.class, &1.selector})
+
+    for target <- Map.get(before.of, turn, []),
+        target.unsaved != [],
+        {target.class, target.selector} not in left,
+        do: target
   end
 
   @doc """

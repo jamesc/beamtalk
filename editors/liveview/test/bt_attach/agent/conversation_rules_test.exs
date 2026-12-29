@@ -1363,6 +1363,15 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       :ok = Conversation.open(server, id)
       assert %{kind: :note, text: "Undone: it."} = last(server)
 
+      # It stays when it is left again without a question, and when the IDE ends then.
+      :ok = Conversation.clear(server)
+      :ok = Conversation.open(server, id)
+      assert %{kind: :note, text: "Undone: it."} = last(server)
+      :ok = stop_supervised(Conversation)
+      server = start_supervised!({Conversation, opts})
+      :ok = Conversation.open(server, id)
+      assert %{kind: :note, text: "Undone: it."} = last(server)
+
       worker = ask(server, "Third")
       assert [%{tell: "Undone: it."}] = Enum.filter(entries(server), & &1[:tell])
       done(server, worker)

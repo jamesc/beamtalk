@@ -594,13 +594,16 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     with {:ok, rows, cut} <- change_history() do
       undone? = Enum.any?(calls(), &match?({:revert_entries, _}, &1))
       {turns, later} = get(:turns) || {BtAttach.Agent.Turns.none(), nil}
-      {:ok, rows, cut, if(undone? and later != nil, do: later, else: turns)}
+
+      if undone? and later == :unreadable,
+        do: {:error, :timeout},
+        else: {:ok, rows, cut, if(undone? and later != nil, do: later, else: turns)}
     end
   end
 
   @doc """
   Test helper: what was changed for each question to an agent, and what that is once
-  `revert_entries/1` was called.
+  `revert_entries/1` was called: `:unreadable` if the list can't be read then.
   """
   def set_turns(turns, later \\ nil), do: put(:turns, {turns, later})
 
