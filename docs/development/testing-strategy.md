@@ -526,7 +526,7 @@ ordinary BUnit test method that calls `forAll:check:` on `TestCase`, so it lives
 `stdlib/test/*.bt` (or a library's `test/`) and runs under `just test-bunit` and `beamtalk test`.
 The decision and its alternatives are in [ADR 0163](../ADR/0163-property-based-testing-in-bunit.md);
 the language-level reference with runnable examples is
-[TestCase: property tests](../beamtalk-language-features.md#property-tests--generated-cases).
+[TestCase: property tests](../guide-tests-and-warnings.md#property-tests--generated-cases).
 
 **Writing one.** Build an `Arbitrary` with one of its class-side constructors, then check a law over its values:
 
@@ -615,7 +615,7 @@ the model's state, by a generator that threads the model through `bind:`; shrink
 generator, so a shrunk program stays valid. One model step method serves the generator and the check.
 An actor made in a case is stopped in an `ensure:` inside the check block, because `spawn` is unlinked
 and the worker's kill does not reach it. The worked example is
-[Stateful Properties](../beamtalk-language-features.md#stateful-properties--a-command-list); why there is no
+[Stateful Properties](../guide-tests-and-warnings.md#stateful-properties--a-command-list); why there is no
 `proper_statem`-style API, and what would change that, is ADR 0163 decision 4. Parallel,
 linearizability-checked properties stay with the PropEr models of §5a.
 
@@ -1503,7 +1503,7 @@ doc-comment rendering regresses, check those three suites in that order.
 ### Documentation Examples (`just test-learn`)
 
 `just test-learn` runs every ` ```beamtalk ` block of the learning guide
-(`docs/learning/`) and of the published reference pages: `docs/beamtalk-language-features.md`,
+(`docs/learning/`) and of the published reference pages: the language guide (`docs/guide-*.md`),
 `beamtalk-tooling.md`, `beamtalk-agent-native-development.md`, `beamtalk-native-erlang.md`,
 `beamtalk-syntax-rationale.md`, `known-limitations.md`, `beamtalk-packages.md`, `beamtalk-upgrading.md`
 and the repository `README.md` (BT-6175). It is `beamtalk test-docs` over those pages, and CI's

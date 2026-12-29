@@ -365,7 +365,8 @@ pub(crate) fn span_from_expect<A, B>(expect: Option<&(A, B, Span)>, span: Span) 
 /// extends past the trailing newline of the last body line (ADR 0082). The result
 /// is a verbatim slice: splicing it back is an exact no-op. Of a line that it shares,
 /// only the method's own part is in it (see the module docs).
-pub(crate) fn definition_span(source: &str, method_span: Span) -> Span {
+#[must_use]
+pub fn definition_span(source: &str, method_span: Span) -> Span {
     let own_line = own_line_start(source, method_span);
 
     let line_end = extend_to_line_end(source, method_span.end());

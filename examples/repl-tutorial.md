@@ -421,7 +421,7 @@ Goodbye!
 ## Next Steps
 
 - Explore the `examples/` directory for more sample programs
-- Read `docs/beamtalk-language-features.md` for full language syntax
+- Start from `docs/beamtalk-language-features.md`, the index of the guide, for full language syntax
 - Check out `docs/beamtalk-principles.md` to understand the design philosophy
 - Review `docs/known-limitations.md` for what's not yet supported
 - Try building your own actors and experimenting with message passing!

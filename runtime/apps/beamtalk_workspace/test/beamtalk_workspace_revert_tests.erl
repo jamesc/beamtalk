@@ -2501,7 +2501,9 @@ undoing_a_set_leaves_what_was_edited_after_it(#{tmp := Tmp, unique := U}) ->
     {ok, #{reverted := Reverted, left := Left}} = revert_agent_edits(),
     [
         ?_assertEqual(1, Reverted),
-        ?_assertMatch([#{selector := f, reason := <<"it was edited after that">>}], Left),
+        ?_assertMatch(
+            [#{selector := f, reason := <<"it was edited after that">>, editedBy := human}], Left
+        ),
         ?_assertEqual(<<"f => 3">>, live_text(Name, <<"f">>)),
         ?_assertNot(lists:member(g, live_methods(Name)))
     ].

@@ -122,8 +122,21 @@ instead*. Nothing happens until you click.
   time. An older conversation can then still be read, but the agent doesn't know it any
   more. Deleting one here doesn't delete that record.
   A file with the names of your own servers that the agent used stays, too.
-- **What it changed is under *Changes***, marked *Agent*. A change is live at once and
-  not saved. Undo one change, or all of the agent's with *Undo the agent's changes*.
+- **Under an answer stands what it changed,** if anything: *3 changes in Cart and Receipt*,
+  and *Undo*. One click takes back all that was changed for this question, and nothing of
+  other questions, other agents or yours. What it would leave stands there before you click:
+  *You have edited 1 of them since, it stays*. After it the reasons are listed; what is saved
+  already stays too (then Git can bring back the file). Stop
+  the agent first if it still works on the question. The conversation keeps what was undone,
+  and the agent is told with your next question. This also works in an older conversation
+  and after the IDE was restarted, as long as the changes are in the list. When the project
+  is restarted, changes that aren't saved are gone, and the line says so.
+- **"1 more change by an agent then"** means that a change was made in this time of which the
+  IDE can't say for certain what it was for. It is not undone with the question. Look at it
+  in *Changes*.
+- **What it changed is also under *Changes***, marked *Agent*, with the question it was made
+  for. Click the question to see only its changes, and to undo these. A change is live at
+  once and not saved. Undo one change, or all of the agent's with *Undo the agent's changes*.
   What you edited or tried out afterwards stays, and the page lists what it left and why.
   Only a try of what the file says anyway is taken back too. While your try of something
   else runs, saving still writes the agent's edit under it. If you don't want that edit,
@@ -269,7 +282,7 @@ everything you can: write and delete files, start programs, use the network. So:
   later without another question, whenever something calls it.
 - What it reads (code, live values, the Transcript) goes to Anthropic, under the terms
   of your Claude account. Keep real secrets out of the program, or
-  [declare them secret](beamtalk-language-features.md#secret-state-and-selectors-bt-4567).
+  [declare them secret](guide-actors.md#secret-state-and-selectors-bt-4567).
 - Text in your program or its data can mislead it.
 
 ## Files that hold keys
@@ -306,7 +319,10 @@ What stays open:
 ## What undo can't take back
 
 Undo takes back changes to methods and classes. It doesn't take back what code did
-when it ran: a deleted file stays deleted. Commit your work first.
+when it ran: a deleted file stays deleted, and objects keep what they did in the meantime.
+A new class that the agent only defined by running its definition isn't in *Changes* either,
+as when you do it. The line under the answer names it: *Also defined Foo, which Undo leaves*.
+Commit your work first.
 
 Claude Code keeps a transcript of its own under `~/.claude/projects`.
 

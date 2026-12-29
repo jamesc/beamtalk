@@ -714,6 +714,14 @@ fn compute_self_dot_completions(
     let mut completions = Vec::new();
     // Add state fields (including inherited from superclasses)
     for field_name in hierarchy.all_state(class_name) {
+        // A field that is internal to another package (ADR 0071)
+        if current_package.is_some_and(|package| {
+            hierarchy
+                .field_internal_elsewhere(class_name, &field_name, package)
+                .is_some()
+        }) {
+            continue;
+        }
         completions.push(
             Completion::new(field_name.as_str(), CompletionKind::Field)
                 .with_documentation(format!("Field: {field_name}")),
@@ -3406,6 +3414,39 @@ mod tests {
             !completions.iter().any(|c| c.label == "internalHelper"),
             "Internal method from other package should be excluded from typed receiver completions"
         );
+    }
+    #[test]
+    fn an_internal_field_is_offered_in_its_own_package_only() {
+        // BT-7391 (ADR 0071): `self.` in a subclass of another package's class.
+        let (library, _) = parse(lex_with_eof(
+            "Value subclass: Template\n  field: name = 1\n  internal field: nodes = 2",
+        ));
+        let mut classes = ClassHierarchy::extract_class_infos(&library);
+        for class in &mut classes {
+            class.package = Some(EcoString::from("other_pkg"));
+        }
+        let source = "Template subclass: Mine\n  read => self.";
+        let (module, _) = parse(lex_with_eof(source));
+        let mut hierarchy = ClassHierarchy::build(&module).0;
+        hierarchy.add_from_beam_meta(classes);
+        let offered = |package: &str| -> Vec<String> {
+            compute_completions(
+                &module,
+                source,
+                Position::new(1, 15),
+                &hierarchy,
+                Some(package),
+                None,
+            )
+            .into_iter()
+            .map(|completion| completion.label.to_string())
+            .filter(|label| ["name", "nodes", "withNodes:"].contains(&label.as_str()))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+        };
+        assert_eq!(offered("my_pkg"), ["name"]);
+        assert_eq!(offered("other_pkg"), ["name", "nodes", "withNodes:"]);
     }
     // --- is_after_self_dot unit tests ---
     #[test]

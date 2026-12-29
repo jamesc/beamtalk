@@ -241,7 +241,8 @@ check_required([{Owner, Field, Type} | Rest], Class, State) ->
     case maps:get(Field, State, nil) of
         nil ->
             Hint = beamtalk_error:format_text(
-                "~ts field '~ts' (:: ~ts) was not initialized", [Owner, Field, Type]
+                "~ts field '~ts' (:: ~ts) was not initialized~ts",
+                [Owner, Field, Type, internal_field_note(Owner, Field)]
             ),
             Error = beamtalk_error:with_hint(
                 beamtalk_error:new(uninitialized_state_error, Owner), Hint
@@ -249,6 +250,28 @@ check_required([{Owner, Field, Type} | Rest], Class, State) ->
             stop_failed(Error, Class, State);
         _ ->
             check_required(Rest, Class, State)
+    end.
+
+%% Only the package of an `internal` field can set it (ADR 0071), so a caller must not try to
+%% pass it.
+-spec internal_field_note(beamtalk_object_class:class_name(), atom()) -> unicode:chardata().
+internal_field_note(Owner, Field) ->
+    maybe
+        {ok, Module} ?= beamtalk_class_metadata:lookup_module(Owner),
+        {ok, #{internal_fields := Fields} = Meta} ?= beamtalk_class_metadata:read_meta(Module),
+        true ?= lists:member(Field, Fields),
+        [
+            ". The field is internal",
+            case Meta of
+                #{package := Package} when Package =/= none ->
+                    io_lib:format(" to package '~ts'", [Package]);
+                _ ->
+                    ""
+            end,
+            ": its class has to give it a default or assign it in 'initialize'"
+        ]
+    else
+        _ -> ""
     end.
 
 -doc """

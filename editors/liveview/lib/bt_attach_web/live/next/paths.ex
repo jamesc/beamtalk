@@ -17,12 +17,17 @@ defmodule BtAttachWeb.Live.Next.Paths do
   def module(module), do: join(["module", module])
   def alias(name), do: join(["alias", name])
   def package(name), do: join(["package", name])
+  def text(name), do: join(["text", name])
   def uses(selector), do: join(["uses", selector])
   def objects, do: join(["objects"])
   def object(path) when is_list(path), do: join(["objects" | path])
   def processes, do: join(["processes"])
   def transcript, do: join(["transcript"])
   def changes, do: join(["changes"])
+
+  @doc "What was changed for one question to the agent."
+  def changes(turn), do: changes() <> "?" <> URI.encode_query(turn: turn)
+
   def tests, do: join(["tests"])
 
   defp join(parts),

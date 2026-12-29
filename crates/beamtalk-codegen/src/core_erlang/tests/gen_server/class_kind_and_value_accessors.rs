@@ -203,6 +203,7 @@ fn test_generate_with_bindings_compiles_value_type() {
         vec![StateDeclaration {
             default_value: Some(Expression::Literal(Literal::Integer(0), Span::new(0, 0))),
             slot_kind: beamtalk_core::ast::SlotKind::default(),
+            is_internal: false,
             ..StateDeclaration::test("x")
         }],
         vec![],
@@ -500,6 +501,7 @@ fn test_object_subclass_no_auto_getters() {
         state: vec![StateDeclaration {
             default_value: Some(Expression::Literal(Literal::Integer(0), Span::new(0, 0))),
             slot_kind: beamtalk_core::ast::SlotKind::default(),
+            is_internal: false,
             ..StateDeclaration::test("x")
         }],
         ..ClassDefinition::test("Point", Some("Object"), ClassKind::Object)
@@ -541,6 +543,7 @@ fn test_value_subclass_user_defined_overrides_auto() {
     let class = ClassDefinition {
         state: vec![StateDeclaration {
             slot_kind: beamtalk_core::ast::SlotKind::default(),
+            is_internal: false,
             ..StateDeclaration::test("x")
         }],
         methods: vec![x_method],
@@ -605,6 +608,7 @@ fn test_value_subclass_class_method_slot_send_routes_to_constructor() {
                 Span::new(0, 0),
             )),
             slot_kind: beamtalk_core::ast::SlotKind::default(),
+            is_internal: false,
             ..StateDeclaration::test("symName")
         }],
         class_methods: vec![MethodDefinition {
@@ -1153,4 +1157,55 @@ Actor subclass: Counter
         &code,
         &["'add:' => 'Integer'"],
     );
+}
+
+/// BT-7391 (ADR 0071): the generated methods of an `internal` field are internal in the
+/// class metadata, and the class gets a second constructor over its public fields.
+#[test]
+fn internal_fields_make_their_generated_methods_internal() {
+    let code = codegen_for(
+        "Value subclass: Template
+  field: name :: String = \"none\"
+  internal field: nodes :: List(Integer) = #()
+",
+        "template",
+    );
+    assert!(code.contains("'internal_fields' => ['nodes']"), "{code}");
+    for (selector, visibility) in [
+        ("name", "public"),
+        ("withName:", "public"),
+        ("nodes", "internal"),
+        ("withNodes:", "internal"),
+        ("name:nodes:", "internal"),
+        ("name:", "public"),
+    ] {
+        let entry = code
+            .split(&format!("'{selector}' => ~{{'arity' =>"))
+            .nth(1)
+            .and_then(|rest| rest.split("}~").next())
+            .unwrap_or_else(|| panic!("no metadata for {selector}:\n{code}"));
+        assert!(
+            entry.contains(&format!("'visibility' => '{visibility}'")),
+            "{selector}: {entry}"
+        );
+    }
+}
+
+#[test]
+fn a_class_has_no_public_constructor_that_would_leave_an_internal_field_unset() {
+    let code = codegen_for(
+        "Value subclass: Strict
+  field: name :: String = \"none\"
+  internal field: token :: String
+",
+        "strict",
+    );
+    assert!(code.contains("'name:token:' => ~{"), "{code}");
+    assert!(!code.contains("'name:' => ~{"), "{code}");
+}
+
+#[test]
+fn metadata_names_internal_fields_only_where_there_are_some() {
+    let code = codegen_for("Value subclass: P\n  field: x = 0\n", "p");
+    assert!(!code.contains("'internal_fields'"), "{code}");
 }

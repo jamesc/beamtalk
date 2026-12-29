@@ -68,6 +68,8 @@ defmodule BtAttach.Facade do
     autoflush: :read,
     # The project's name, for `/next`.
     project: :read,
+    # Its `README.md` or `AGENTS.md`, and no other file.
+    project_text: :read,
     # What the loaded packages say about themselves, for the page of one in `/next`.
     packages: :read,
     # BT-2598: reload a `.bt` file from disk into the live image after a
@@ -298,6 +300,7 @@ defmodule BtAttach.Facade do
     flush: ["flush"],
     autoflush: ["info"],
     project: ["info"],
+    project_text: ["project-text"],
     packages: ["packages"],
     reload: ["reload-file"],
     inspect: ["inspect", "process-info", "children"],
@@ -438,6 +441,7 @@ defmodule BtAttach.Facade do
 
   defp invoke(:lend, %{owner: owner, lent: lent}, _ctx), do: client().lend(owner, lent)
 
+  defp invoke(:changes, %{turns: true}, _ctx), do: client().changes_and_turns()
   defp invoke(:changes, _params, _ctx), do: client().change_history()
 
   # BT-5199: the Inspector's "Kill actor" action and the actor list, each the
@@ -786,6 +790,7 @@ defmodule BtAttach.Facade do
 
   # `nil` when there is no project or the workspace does not say, never an error.
   defp invoke(:project, _params, _ctx), do: client().project()
+  defp invoke(:project_text, %{name: name}, _ctx), do: client().project_text(name)
 
   defp invoke(:application, _params, _ctx), do: client().application()
 

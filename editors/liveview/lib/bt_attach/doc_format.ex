@@ -45,6 +45,15 @@ defmodule BtAttach.DocFormat do
   @typedoc "A `Phoenix.HTML`-safe value, or `nil` when there is nothing to render."
   @type safe :: {:safe, iodata()} | nil
 
+  # See `to_html/2`. An ordinary README of 256 KiB takes 0.2 s.
+  @small 2_048
+  @most_ms 2_000
+  @most_words 16_000_000
+  @most_html 4_000_000
+
+  # Stands for the start of an HTML comment that is to be shown.
+  @comment "\x01"
+
   @doc """
   Render a doc-comment string to a safe HTML block.
 
@@ -60,20 +69,57 @@ defmodule BtAttach.DocFormat do
   With `:code_link`, a span of code in a paragraph, a list or a table is shown as what the
   function answers for its text, or as code when that is `nil`. `beamtalk doc` has no such
   links, so this is for other texts than doc-comments.
+
+  With `comments: true`, an HTML comment is shown as text, too, for a text whose reader
+  must see all that an agent would read in it.
+
+  The author can be anyone, and a small text can be made so that laying it out takes
+  minutes or gigabytes. So a text over #{@small} bytes is laid out in a process of its own,
+  with a limit on its time and memory. One that goes over a limit is shown as it is written.
   """
   @spec to_html(binary() | nil,
           control: (binary() -> Phoenix.HTML.Safe.t()) | nil,
           class_link: (binary() -> Phoenix.HTML.Safe.t() | nil) | nil,
-          code_link: (binary() -> Phoenix.HTML.Safe.t() | nil) | nil
+          code_link: (binary() -> Phoenix.HTML.Safe.t() | nil) | nil,
+          comments: boolean()
         ) :: safe()
   def to_html(doc, opts \\ [])
   def to_html(nil, _opts), do: nil
 
   def to_html(doc, opts) when is_binary(doc) do
-    if blank?(doc) do
-      nil
-    else
-      {:safe, doc |> lines() |> blocks([]) |> render(Map.new(opts))}
+    opts = Map.new(opts)
+
+    cond do
+      blank?(doc) -> nil
+      byte_size(doc) <= @small -> {:safe, lay_out(doc, opts)}
+      true -> {:safe, limited(fn -> lay_out(doc, opts) end) || as_written(doc)}
+    end
+  end
+
+  defp lay_out(doc, %{comments: true} = opts) do
+    doc
+    |> String.replace(@comment, "\uFFFD")
+    |> String.replace("<!--", @comment)
+    |> lay_out(%{opts | comments: false})
+    |> IO.iodata_to_binary()
+    |> String.replace(@comment, "&lt;!--")
+  end
+
+  defp lay_out(doc, opts), do: doc |> lines() |> blocks([]) |> render(opts)
+
+  defp as_written(doc), do: ["<div class=\"doc-plain\">", escape(doc), "</div>"]
+
+  # What `make` answers, as a binary, or `nil` if it takes too much of anything.
+  defp limited(make) do
+    task =
+      Task.Supervisor.async_nolink(BtAttach.TaskSupervisor, fn ->
+        Process.flag(:max_heap_size, %{size: @most_words, kill: true, error_logger: false})
+        IO.iodata_to_binary(make.())
+      end)
+
+    case Task.yield(task, @most_ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, html} when byte_size(html) <= @most_html -> html
+      _too_much -> nil
     end
   end
 

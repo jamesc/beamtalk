@@ -415,9 +415,14 @@ this.classList.remove('active');\"></div>\n",
 
         let _ = writeln!(
             html,
-            "<li><a href=\"{name}.html\">{name}</a>\
+            "<li><a href=\"{name}.html\">{name}</a>{badge}\
              <span class=\"class-summary\">{summary}</span></li>",
             name = html_escape(&class.name),
+            badge = if class.is_internal {
+                " <span class=\"badge badge-internal\">Internal</span>"
+            } else {
+                ""
+            },
         );
     }
 
@@ -501,6 +506,9 @@ fn write_class_header(
     }
     if class.is_abstract {
         html.push_str("<span class=\"badge badge-abstract\">Abstract</span>\n");
+    }
+    if class.is_internal {
+        html.push_str("<span class=\"badge badge-internal\">Internal</span>\n");
     }
 
     if let Some(ref doc) = class.doc_comment {
@@ -612,6 +620,9 @@ fn write_method_html_with_source(
 
     if method.is_sealed {
         html.push_str("<span class=\"badge badge-sealed\">Sealed</span>\n");
+    }
+    if method.is_internal {
+        html.push_str("<span class=\"badge badge-internal\">Internal</span>\n");
     }
 
     if let (Some(file), Some(line)) = (source_file, method.line_number) {

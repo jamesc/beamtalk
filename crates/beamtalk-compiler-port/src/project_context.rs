@@ -180,6 +180,8 @@ pub(crate) struct RequestScope {
     /// The request's own file, canonicalized — `None` without a path or
     /// when the file does not exist on disk (an unsaved new buffer).
     own_file: Option<PathBuf>,
+    /// See [`Self::is_test_source`].
+    is_test_source: bool,
     /// The project the workspace runs (the request's `project_root`).
     workspace_root: Option<Utf8PathBuf>,
     /// Whether the text belongs to no file: typed at the prompt, or in the run
@@ -200,6 +202,8 @@ impl RequestScope {
                 ..ProjectAnalysisContext::default()
             },
             own_file: source_path.and_then(|path| beamtalk_core::paths::canonicalize(path).ok()),
+            is_test_source: source_path
+                .is_some_and(|path| beamtalk_project::package::is_test_source(Path::new(path))),
             workspace_root: None,
             names_no_file: false,
         }
@@ -283,6 +287,12 @@ impl RequestScope {
     /// The project directory of the request's own file.
     fn own_root(&self) -> Option<PathBuf> {
         find_project_root(self.own_file.as_deref()?.to_str()?)
+    }
+
+    /// Whether the request's own file is a test source of its package. Its path
+    /// decides: `Workspace newClass:at:` compiles a file that does not exist yet.
+    pub(crate) fn is_test_source(&self) -> bool {
+        self.is_test_source
     }
 
     /// The dependencies of the project the workspace runs, or else of the request's
