@@ -321,7 +321,7 @@ fn read_port_within(child: &mut Child, cookie: &str, limit: Duration) -> Result<
         .take()
         .ok_or_else(|| miette!("Cannot read stdout from BEAM child process"))?;
     let stdout = read_lines(stdout);
-    let stderr = drain_child_stderr(child);
+    let stderr = drain_child_stderr(child, cookie);
 
     let deadline = Instant::now() + limit;
     let mut slow = SlowStart::new();
@@ -359,7 +359,7 @@ fn read_port_within(child: &mut Child, cookie: &str, limit: Duration) -> Result<
         while let Some(left) = deadline.checked_duration_since(Instant::now())
             && let Ok(line) = lines.recv_timeout(left)
         {
-            stderr_said.push(&line.replace(cookie, HIDDEN_COOKIE));
+            stderr_said.push(&line);
         }
     }
     let what = if ended {
@@ -409,13 +409,15 @@ impl LastLines {
 }
 
 /// Read a child's stderr as [`read_lines`] does and log it (`tracing::debug`, so
-/// `RUST_LOG=debug` shows it): OTP logger output and VM diagnostics go there.
-/// `None` when it is not piped.
-fn drain_child_stderr(child: &mut Child) -> Option<Receiver<String>> {
+/// `-v` or `RUST_LOG=debug` shows it): OTP logger output and VM diagnostics go
+/// there. The cookie is in neither. `None` when it is not piped.
+fn drain_child_stderr(child: &mut Child, cookie: &str) -> Option<Receiver<String>> {
     let stderr = child.stderr.take()?;
     let (tx, rx) = std::sync::mpsc::channel();
+    let cookie = cookie.to_string();
     std::thread::spawn(move || {
         for_each_line(stderr, |line| {
+            let line = line.replace(&cookie, HIDDEN_COOKIE);
             if !line.is_empty() {
                 debug!(target: "beamtalk::beam_stderr", "{}", line);
             }
@@ -596,6 +598,23 @@ mod tests {
         assert!(NODE_START_TIMEOUT >= limit + Duration::from_secs(15));
     }
 
+    /// What it returns is what it logs, and `-v` shows that (BT-7375).
+    #[test]
+    fn drain_child_stderr_hides_the_cookie() {
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "echo 'args: -setcookie c00kie' >&2"])
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("Failed to spawn test child");
+
+        let lines = drain_child_stderr(&mut child, "c00kie").expect("piped");
+        assert_eq!(
+            lines.iter().collect::<Vec<_>>(),
+            [format!("args: -setcookie {HIDDEN_COOKIE}")]
+        );
+        let _ = child.wait();
+    }
+
     #[test]
     fn drain_child_stderr_returns_none_without_pipe() {
         // Child with no stderr pipe → drain returns None.
@@ -604,7 +623,7 @@ mod tests {
             .spawn()
             .expect("Failed to spawn test child");
 
-        assert!(drain_child_stderr(&mut child).is_none());
+        assert!(drain_child_stderr(&mut child, "c00kie").is_none());
         let _ = child.wait();
     }
 
