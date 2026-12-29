@@ -153,6 +153,8 @@ jobs:
           # Pinned, not floating (ADR 0154 § 3).
           - runner: ubuntu-24.04
             platform: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            platform: linux-arm64
           # Pinned, not floating (ADR 0154 § 3).
           - runner: macos-15
             platform: macos-arm64
@@ -332,8 +334,8 @@ jobs:
           RELEASE_PUBLISH_MODE: ${{ vars.RELEASE_PUBLISH_MODE }}
         run: scripts/ci/publish-guard.sh "LiveView IDE archive publish"
 
-      # Three platforms: linux-x86_64, macos-arm64, macos-x86_64 (the build
-      # matrix). By prefix, not VERSION: the checkout here is the caller's ref,
+      # At least linux-x86_64, macos-arm64 and macos-x86_64: linux-arm64 does not
+      # hold a release back yet (BT-7443). By prefix, not VERSION: the checkout here is the caller's ref,
       # which need not be the tag.
       - name: Verify the attached IDE archives
         env:

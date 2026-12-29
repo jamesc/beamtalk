@@ -541,6 +541,48 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # ─── Linux arm64 (dist only, BT-7443) ──────────────────────────────
+  # Built on ARM, not cross-compiled, so the package is also tried where it was built:
+  # smoke-package.sh installs it and uses it. No other suite runs on this platform.
+  # `publish-nightly` waits for this job but does not need it to pass: without the
+  # package the nightly has the other platforms, and this job is red.
+  linux-arm64:
+    needs: check-activity
+    if: needs.check-activity.outputs.has_commits == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          # No push job builds on Linux arm64, so there is no entry to restore.
+          rust-cache: 'false'
+
+      - name: Build distribution
+        run: just dist
+
+      - name: Package tarball
+        id: package
+        run: scripts/ci/package-release.sh nightly linux-arm64
+
+      - name: Install the package and use it
+        run: scripts/ci/smoke-package.sh nightly "${{ steps.package.outputs.archive }}"
+
+      # Last: `publish-nightly` ships what it finds.
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: beamtalk-nightly-linux-arm64
+          path: |
+            ${{ steps.package.outputs.archive }}
+            ${{ steps.package.outputs.archive }}.sha256
+          if-no-files-found: error
+          retention-days: 7
+
   # ─── EUnit test isolation (BT-4934) ─────────────────────────────────
   # Runs the Erlang suites in the orders a normal `just test-runtime` never
   # uses, to catch a test module that relies on state another module left
@@ -912,10 +954,18 @@ jobs:
   publish-nightly:
     # The window jobs gate the publish: a nightly build has passed the full
     # OTP window for its commit (BT-6082).
-    needs: [check-activity, version-ahead, platform-checks, macos, macos-x86_64, windows, linux, otp-window]
+    needs: [check-activity, version-ahead, platform-checks, macos, macos-x86_64, windows, linux, linux-arm64, otp-window]
     # A workflow_dispatch on a branch (e.g. to time a CI change) builds and
     # tests but must not replace the `nightly` release, which says it is from main.
-    if: github.ref == 'refs/heads/main'
+    # Every job in `needs` has to pass but `linux-arm64`, which is only waited for
+    # (BT-7443; test_ci_platforms.py). The jobs after this one need `!cancelled()` as
+    # well: without it GitHub skips them when `linux-arm64` failed.
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main'
+      && needs.check-activity.result == 'success' && needs.version-ahead.result == 'success'
+      && needs.platform-checks.result == 'success' && needs.macos.result == 'success'
+      && needs.macos-x86_64.result == 'success' && needs.windows.result == 'success'
+      && needs.linux.result == 'success' && needs.otp-window.result == 'success' }}
     # Pinned, not floating: uat tests each target on the image that built it (ADR 0154 § 3).
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -927,7 +977,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # Only the four platform packages: a bare download would also merge in the
+      # Only the platform packages: a bare download would also merge in the
       # benchmark reports and every other artifact of the run (BT-5094).
       - name: Download platform artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -947,7 +997,15 @@ jobs:
             beamtalk-nightly-macos-x86_64.tar.gz \
             beamtalk-nightly-macos-x86_64.tar.gz.sha256 \
             beamtalk-nightly-windows-x86_64.zip \
-            beamtalk-nightly-windows-x86_64.zip.sha256 | sort)"
+            beamtalk-nightly-windows-x86_64.zip.sha256)"
+          # The one package a nightly can go without (BT-7443).
+          arm=beamtalk-nightly-linux-arm64.tar.gz
+          if [ -e "dist-artifacts/$arm" ] || [ -e "dist-artifacts/$arm.sha256" ]; then
+            expected="$(printf '%s\n' "$expected" "$arm" "$arm.sha256")"
+          else
+            echo "::warning::no linux-arm64 package: its build failed; publishing the other platforms"
+          fi
+          expected="$(sort <<<"$expected")"
           actual="$(find dist-artifacts -type f -printf '%f\n' | sort)"
           if [ "$actual" != "$expected" ]; then
             echo "::error::nightly asset list differs from the expected one"
@@ -997,7 +1055,7 @@ jobs:
   # uploads: attaching to the nightly release is publishing.
   liveview-ide:
     needs: publish-nightly
-    if: ${{ github.ref == 'refs/heads/main' && needs.publish-nightly.result == 'success' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.publish-nightly.result == 'success' }}
     permissions:
       contents: write # attach the archives to the nightly release
     uses: ./.github/workflows/liveview-release.yml
@@ -1019,7 +1077,7 @@ jobs:
   # by publish-guard.sh (`rolling`). Neither reaches the Marketplace, `latest` or a version tag.
   vscode-extension:
     needs: publish-nightly
-    if: ${{ github.ref == 'refs/heads/main' && needs.publish-nightly.result == 'success' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.publish-nightly.result == 'success' }}
     permissions:
       contents: write # attach the .vsix to the nightly release
     uses: ./.github/workflows/release-vscode.yml
@@ -1032,7 +1090,7 @@ jobs:
   # Pushes ghcr.io/<owner>/beamtalk-ide:nightly-<sha>; its digest is the payload's `ide_image`.
   ide-image:
     needs: publish-nightly
-    if: ${{ github.ref == 'refs/heads/main' && needs.publish-nightly.result == 'success' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.publish-nightly.result == 'success' }}
     permissions:
       contents: read
       packages: write # push nightly-<sha>, delete old ones

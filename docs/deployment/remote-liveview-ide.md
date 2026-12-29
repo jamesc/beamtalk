@@ -52,7 +52,7 @@ Three ways to get it, from most turnkey to most hands-on:
      bin/bt_attach start          # OIDC env per step 1 below
    ```
 
-   Available for `linux-x86_64`, `macos-arm64`, `macos-x86_64`. (Windows is a
+   Available for `linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`. (Windows is a
    browser-only client — there is no IDE-host build for it.)
 3. **From source** (contributors) — `just web <ws>` / `just web-remote <ws>`
    from a checkout; see [editors/liveview/README.md](../../editors/liveview/README.md).

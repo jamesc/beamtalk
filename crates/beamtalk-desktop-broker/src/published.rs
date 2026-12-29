@@ -38,9 +38,9 @@ pub fn release_number(version: &str) -> Option<(u32, u32, u32)> {
 /// This computer in the words of the archive names (`linux-x86_64`).
 #[must_use]
 pub fn platform() -> String {
-    let arch = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => "arm64",
-        (_, arch) => arch,
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        arch => arch,
     };
     format!("{}-{arch}", std::env::consts::OS)
 }

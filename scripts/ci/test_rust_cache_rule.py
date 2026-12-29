@@ -142,11 +142,13 @@ class RustCacheRule(unittest.TestCase):
         images = {}
         for file, job, key, labels in key_images():
             for label in labels:
-                images.setdefault(key, {}).setdefault(label, []).append(f"{file} {job}")
-        self.assertIn("ubuntu-latest", images["linux-test"])
-        self.assertIn("ubuntu-24.04", images["dist"])
+                # rust-cache puts the processor in every key, so an ARM job never gets an x86 entry.
+                arch = "arm64" if label.endswith("-arm") else "x64"
+                images.setdefault((key, arch), {}).setdefault(label, []).append(f"{file} {job}")
+        self.assertIn("ubuntu-latest", images["linux-test", "x64"])
+        self.assertIn("ubuntu-24.04", images["dist", "x64"])
         for key, by_label in images.items():
-            self.assertEqual(len(by_label), 1, f"`{key}` is used on more than one Linux image: {by_label}")
+            self.assertEqual(len(by_label), 1, f"{key} is used on more than one Linux image: {by_label}")
 
     def test_nothing_saves_from_another_ref(self):
         for file, job, _key, save_if in cache_steps():

@@ -284,8 +284,8 @@ We have three GitHub Actions workflows:
 The release workflow will automatically:
 - Build the full distribution (`just dist`)
 - Smoke test the installed layout (`just test-install`)
-- Package as `beamtalk-{version}-linux-x86_64.tar.gz`
-- Attach the tarball to the GitHub release
+- Package as `beamtalk-{version}-{platform}`, for Linux (x86_64 and ARM), macOS and Windows
+- Attach the packages to the GitHub release
 
 You can also trigger the workflow manually via **Actions → Release → Run workflow** for testing.
 

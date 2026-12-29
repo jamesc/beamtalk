@@ -3,7 +3,7 @@
 #
 # One Unix distribution of a release: build, smoke test, package, attach
 # =====================================================================
-# release.yml calls this once for Linux and once for each macOS target. They differ only
+# release.yml calls this once for each Linux and each macOS target. They differ only
 # in the inputs. A run by hand is not offered: it would attach to a release.
 
 name: Release (Unix target)
@@ -36,7 +36,7 @@ on:
         required: true
         type: number
       cache_arch:
-        description: 'Prefix of the cache key that tells the macOS architectures apart'
+        description: 'Prefix of the cache key that tells the architectures of one system apart'
         required: true
         type: string
       build:
@@ -48,6 +48,11 @@ on:
         required: false
         type: string
         default: ''
+      use_package:
+        description: 'Also install the packed archive and use it (smoke-package.sh), before it is attached'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -111,6 +116,10 @@ jobs:
       - name: Package tarball
         id: package
         run: scripts/ci/package-release.sh "${{ inputs.version }}" "${{ inputs.target }}"
+
+      - name: Install the package and use it
+        if: inputs.use_package
+        run: scripts/ci/smoke-package.sh "${{ inputs.version }}" "${{ steps.package.outputs.archive }}"
 
       - name: Upload release asset
         env:

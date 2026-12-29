@@ -294,7 +294,7 @@ impl Archive {
             }
         };
         match platform {
-            "linux-x86_64" | "macos-arm64" | "macos-x86_64" => Ok(Self {
+            "linux-x86_64" | "linux-arm64" | "macos-arm64" | "macos-x86_64" => Ok(Self {
                 tag,
                 label: label.to_string(),
                 platform: platform.to_string(),
@@ -658,6 +658,10 @@ mod tests {
             url(NIGHTLY, "linux-x86_64"),
             "https://github.com/jamesc/beamtalk/releases/download/nightly/beamtalk-ide-nightly-linux-x86_64.tar.gz"
         );
+        assert_eq!(
+            url("0.12.0", "linux-arm64"),
+            "https://github.com/jamesc/beamtalk/releases/download/v0.12.0/beamtalk-ide-0.12.0-linux-arm64.tar.gz"
+        );
     }
 
     #[test]
@@ -674,7 +678,7 @@ mod tests {
         assert!(instead(dev, "macos-arm64", None).contains("--ide-dir"));
         assert!(instead("0.12.0-edge+abc1234", "macos-arm64", None).contains("--ide-dir"));
         assert!(instead("0.11.0", "windows-x86_64", None).contains("desktop app"));
-        assert!(instead("0.11.0", "linux-aarch64", None).contains("desktop app"));
+        assert!(instead("0.11.0", "linux-riscv64", None).contains("desktop app"));
     }
 
     /// The archive that `scripts/ci/package-liveview-release.sh` makes.
