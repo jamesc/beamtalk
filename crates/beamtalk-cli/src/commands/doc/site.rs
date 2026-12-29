@@ -1219,6 +1219,8 @@ fn landing_card_meta(output_file: &str) -> (&'static str, &'static str) {
 /// What a page of the language guide is about, for the docs index; empty for any other page.
 fn guide_page_desc(output_file: &str) -> &'static str {
     match output_file {
+        "guide-start.html" => "A program, an actor and its tests: what most tasks need first.",
+        "guide-has-that.html" => "What is often written by hand, and what exists for it.",
         "guide-classes-and-values.html" => {
             "The kinds of class, fields, class-side methods, extensions and doc comments."
         }

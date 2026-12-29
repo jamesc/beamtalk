@@ -15,6 +15,8 @@ The guide is one page per subject. Every heading it had as a single file is list
 
 | Page | What is in it |
 |---|---|
+| **[Start Here: a Program, an Actor and Its Tests](guide-start.md)** | What most tasks need first: `main:`, reading a file, what an error does to an actor, a test |
+| [You Would Write This, Beamtalk Has That](guide-has-that.md) | What is often written by hand, and what exists for it |
 | [Classes and Values](guide-classes-and-values.md) | The kinds of class, fields, class-side methods, extensions and doc comments |
 | [Messages and Operators](guide-messages.md) | Sending messages, cascades, pipelines, precedence and operators |
 | [Blocks and Control Flow](guide-blocks-and-control-flow.md) | Closures, conditionals, loops, and variables changed inside a block |
