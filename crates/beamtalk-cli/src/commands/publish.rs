@@ -20,6 +20,9 @@
 //!    first release, or appending a `[[versions]]` entry for a subsequent
 //!    one — and commits/pushes the index (when it is git-backed).
 //!
+//! `beamtalk publish --resume` does step 3 alone, for a tag that is already on
+//! `origin` (see [`resume`] and the `tagged` module).
+//!
 //! The registry the release publishes to is resolved through the same
 //! priority chain dependency resolution uses (`BEAMTALK_REGISTRY` →
 //! `[registry] url` in the library's own manifest → the default registry —
@@ -29,7 +32,7 @@
 use crate::commands::dir_lock::DirLock;
 use beamtalk_cli::env::Env;
 use beamtalk_process::{errln, out, outln};
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 use miette::{IntoDiagnostic, Result, WrapErr};
 
 use crate::commands::deps::registry::{self, RegistryEntry, RegistryLocation};
@@ -37,7 +40,185 @@ use crate::commands::git_exec;
 use crate::commands::publish_checks;
 use crate::commands::toml_utils::escape_toml_string;
 use crate::commands::util::find_project_root;
-use beamtalk_package::manifest::{self, PackageManifest, validate_exact_version};
+use beamtalk_package::manifest::{self, PackageManifest, ParsedManifest, validate_exact_version};
+
+mod tagged;
+
+use tagged::InIndex;
+pub use tagged::resume;
+
+/// What a release publishes and where to, once the first preflights passed.
+struct Target {
+    project_root: Utf8PathBuf,
+    /// `beamtalk.toml` as it is in the working tree.
+    manifest: ParsedManifest,
+    /// The release tag, `vX.Y.Z`.
+    tag: String,
+    /// `origin`'s URL: the index entry's `git` field.
+    origin_url: String,
+    location: RegistryLocation,
+    /// The registry index, refreshed.
+    index_root: Utf8PathBuf,
+    /// What the file of the package in `index_root` says, committed or not.
+    existing_entry: Option<RegistryEntry>,
+}
+
+impl Target {
+    /// The preflights that `publish` and `publish --resume` share: a
+    /// publishable version, a clean working tree, an `origin` that consumers
+    /// can fetch from, and a registry index that is up to date.
+    fn resolve(env: &Env) -> Result<Self> {
+        let project_root = find_project_root()?;
+        let manifest = manifest::parse_manifest_full(&project_root.join("beamtalk.toml"))?;
+        let name = &manifest.package.name;
+        ensure_publishable_version(name, &manifest.package.version)?;
+        let tag = format!("v{}", manifest.package.version);
+
+        ensure_clean_working_tree(&project_root)?;
+        let origin_url = get_origin_remote_url(&project_root)?;
+
+        let location =
+            registry::resolve_registry_location(env, &project_root, manifest.registry.as_ref());
+        // The index entry's `git` URL is read back by every consumer under the
+        // registry rules (https/ssh; file:// only for a local registry): refuse to
+        // publish an entry nobody could resolve.
+        manifest::validate_registry_release_url(
+            name,
+            &origin_url,
+            registry::is_local_registry(&location),
+        )?;
+        // Refresh the index first so this always sees the latest state, not a
+        // stale local clone from an earlier `deps` resolution.
+        let index_root = registry::ensure_fresh_index(env, &location, &project_root)?;
+        // A corrupt cached entry is re-cloned like any other registry read
+        // (BT-5730); the entry is then written into the fresh clone.
+        let (index_root, existing_entry) =
+            registry::read_entry_recovering(env, &location, &project_root, index_root, name)?;
+        Ok(Self {
+            project_root,
+            manifest,
+            tag,
+            origin_url,
+            location,
+            index_root,
+            existing_entry,
+        })
+    }
+
+    fn name(&self) -> &str {
+        &self.manifest.package.name
+    }
+
+    fn version(&self) -> &str {
+        &self.manifest.package.version
+    }
+
+    fn entry_path(&self) -> Utf8PathBuf {
+        self.index_root
+            .join("packages")
+            .join(format!("{}.toml", self.name()))
+    }
+
+    /// What the index has of this version.
+    fn in_index(&self) -> Result<InIndex> {
+        tagged::in_index(
+            &self.index_root,
+            &self.location,
+            self.name(),
+            self.version(),
+        )
+    }
+
+    /// The identity that will author the index commit; `None` for a plain
+    /// directory. Resolve it *before* anything is mutated. The index lives in a
+    /// separate clone from the project, so it does not inherit an identity the
+    /// user configured only locally in their project repo — checking this only
+    /// at commit time would mean failing after the release tag is already live
+    /// on `origin`.
+    fn git_identity(&self) -> Result<Option<(String, String)>> {
+        match &self.location {
+            RegistryLocation::Git(_) => get_git_identity(&self.project_root).map(Some),
+            RegistryLocation::LocalDir(_) => Ok(None),
+        }
+    }
+
+    /// The new content of the package's index file, for a release that
+    /// `package` describes.
+    fn render_entry(
+        &self,
+        package: &PackageManifest,
+        existing: Option<&RegistryEntry>,
+    ) -> Result<String> {
+        render_index_entry_content(
+            &package.name,
+            package.description.as_deref(),
+            package.licenses.as_deref().unwrap_or_default(),
+            &Release::of(package, &self.origin_url, &self.tag),
+            existing,
+            &self.entry_path(),
+        )
+    }
+
+    /// Print on stderr what the author should know before `manifest` is released.
+    fn warn(&self, manifest: &ParsedManifest) {
+        for warning in publish_checks::warnings(
+            &self.project_root,
+            manifest,
+            &self.origin_url,
+            self.existing_entry.as_ref(),
+        ) {
+            errln!("warning: {warning}");
+        }
+    }
+
+    /// Step 3: write the entry of the release that `package` describes, commit
+    /// it and push it. `new_content` is what [`Self::render_entry`] gave
+    /// before, for the message if it can't be written.
+    fn write_and_record_entry(
+        &self,
+        env: &Env,
+        package: &PackageManifest,
+        git_identity: Option<(String, String)>,
+        new_content: &str,
+    ) -> Result<()> {
+        let entry_path = self.entry_path();
+        // The lock is held until the entry is pushed.
+        let _lock = write_entry_from_current(
+            env,
+            &self.location,
+            &self.project_root,
+            &package.name,
+            &entry_path,
+            |existing| self.render_entry(package, existing),
+        )
+        .wrap_err_with(|| {
+            // A first release needs the whole file: a lone `[[versions]]` block
+            // has no `name`.
+            let first_release = self.existing_entry.is_none();
+            let addition = if first_release {
+                new_content.to_string()
+            } else {
+                render_version_block(&Release::of(package, &self.origin_url, &self.tag))
+            };
+            unwritten_entry_help(
+                &self.tag,
+                &self.location,
+                &entry_path,
+                first_release,
+                &addition,
+            )
+        })?;
+        record_entry(
+            env,
+            &self.location,
+            &self.index_root,
+            &package.name,
+            &package.version,
+            git_identity,
+            &entry_path,
+        )
+    }
+}
 
 /// Run `beamtalk publish`.
 ///
@@ -47,162 +228,55 @@ use beamtalk_package::manifest::{self, PackageManifest, validate_exact_version};
 /// `origin` remote, the tag or version already exists), or if creating the
 /// tag, pushing it, or updating the registry index fails.
 pub fn run(env: &Env, dry_run: bool) -> Result<()> {
-    let project_root = find_project_root()?;
-    let manifest_path = project_root.join("beamtalk.toml");
-    let manifest = manifest::parse_manifest_full(&manifest_path)?;
+    let target = Target::resolve(env)?;
+    let (name, version, tag) = (target.name(), target.version(), &target.tag);
 
-    let name = &manifest.package.name;
-    let version = &manifest.package.version;
-
-    ensure_publishable_version(name, version)?;
-    let tag = format!("v{version}");
-
-    // Preflight 1: clean working tree.
-    ensure_clean_working_tree(&project_root)?;
-
-    // Preflight 2: an `origin` remote exists — its URL becomes the index
-    // entry's `git` field, so it must be resolved before the tag-absence
-    // check below (which queries `origin` over `git ls-remote`).
-    let origin_url = get_origin_remote_url(&project_root)?;
-
-    // Preflight 3: resolve the registry index and check whether `version` is
-    // already recorded there. Refresh the index first so this always sees
-    // the latest state, not a stale local clone from an earlier `deps`
-    // resolution.
-    //
-    // This must run *before* the tag-absence check below: a tag that already
-    // exists on `origin` is ambiguous by itself — it means either "this
-    // version is already published" (it's in the index — bump the version)
-    // or "a previous `publish` pushed the tag but died before updating the
-    // index" (it's *not* in the index — that's a partial failure, recover it
-    // manually, see docs/beamtalk-packages.md, "If step 3 fails"). Knowing
-    // the index state up front is what lets the tag-absence check tell those
-    // two cases apart instead of always blaming the version.
-    let location =
-        registry::resolve_registry_location(env, &project_root, manifest.registry.as_ref());
-    // The index entry's `git` URL is read back by every consumer under the
-    // registry rules (https/ssh; file:// only for a local registry): refuse to
-    // publish an entry nobody could resolve.
-    manifest::validate_registry_release_url(
-        name,
-        &origin_url,
-        registry::is_local_registry(&location),
-    )?;
-    let index_root = registry::ensure_fresh_index(env, &location, &project_root)?;
-    // A corrupt cached entry is re-cloned like any other registry read
-    // (BT-5730); the entry is then written into the fresh clone.
-    let (index_root, existing_entry) =
-        registry::read_entry_recovering(env, &location, &project_root, index_root, name)?;
-    let version_recorded = existing_entry
-        .as_ref()
-        .is_some_and(|entry| entry.find_version(version).is_some());
-    // A version recorded in the on-disk entry only really counts as
-    // *published* once it's committed to the index repository — otherwise
-    // this is reading back a previous `publish`'s partial failure:
-    // `write_index_entry` succeeded but `git add`/`git commit`
-    // (`commit_and_push_index`) never landed, so the file sits in the index
-    // clone staged or untracked. Without this check, that leftover file
-    // would make a retry falsely report "already published" and tell the
-    // user to bump the version — permanently orphaning the tagged release.
-    let version_published = version_recorded && is_entry_committed(&index_root, name, &location)?;
-
-    // Preflight 4: the release tag doesn't already exist, locally or on
-    // origin — unless the tag is on origin and `version_published` is
-    // false, which is the partial-failure case described above.
+    // What the index has decides what a tag on `origin` means: with the version
+    // in the registry it is published, otherwise there is a release to finish or
+    // a tag that something else made. So this comes before the tag check.
+    let in_index = target.in_index()?;
     ensure_tag_absent(
         env,
-        &project_root,
-        &tag,
-        name,
-        version,
-        version_published,
-        &location,
-        &index_root,
+        &target.project_root,
+        tag,
+        in_index == InIndex::Published,
+        |commit| tagged::explain(env, &target, in_index, commit),
     )?;
 
-    // Preflight 5: guards the (unusual) case where the tag doesn't exist at
-    // all — locally or on `origin` — yet the version is already recorded in
-    // the index, e.g. because the tag was deleted by hand after a successful
+    // No tag anywhere, but an entry: e.g. the tag was deleted by hand after a
     // publish.
-    if version_published {
-        miette::bail!(
+    match in_index {
+        InIndex::Absent => {}
+        InIndex::Published => miette::bail!(
             "Version '{version}' of package '{name}' is already published in the \
-             registry ({location}).\n\n  \
-             Bump the version first: beamtalk version bump patch"
-        );
+             registry ({}).\n\n  \
+             Bump the version first: beamtalk version bump patch",
+            target.location
+        ),
+        InIndex::Uncommitted | InIndex::Unpushed => miette::bail!(
+            "The cached clone of the registry at '{}' has an entry for version '{version}' of \
+             '{name}' that never reached the registry, but tag '{tag}' is not on 'origin'.\n\n  \
+             Take the entry out of the clone (or delete the clone, if it holds nothing else \
+             you need), then run 'beamtalk publish' again.",
+            target.index_root
+        ),
     }
 
-    // Preflight 6: for a git-backed registry, resolve the identity that will
-    // author the index commit *before* anything is mutated. The index lives
-    // in a separate clone from the project (typically
-    // `_build/registry/index/`), so it does not inherit an identity the user
-    // configured only locally in their project repo — checking this only at
-    // commit time would mean failing after the release tag is already live
-    // on `origin` and `beamtalk publish` refuses to re-run (the tag-absence
-    // preflight above would then block a retry).
-    let git_identity = match &location {
-        RegistryLocation::Git(_) => Some(get_git_identity(&project_root)?),
-        RegistryLocation::LocalDir(_) => None,
-    };
-
-    let entry_path = index_root.join("packages").join(format!("{name}.toml"));
-    let release = Release::of(&manifest.package, &origin_url, &tag);
-    let render = |existing: Option<&RegistryEntry>| {
-        render_index_entry_content(
-            name,
-            manifest.package.description.as_deref(),
-            manifest.package.licenses.as_deref().unwrap_or_default(),
-            &release,
-            existing,
-            &entry_path,
-        )
-    };
-    let new_entry_content = render(existing_entry.as_ref())?;
-
-    for warning in publish_checks::warnings(
-        &project_root,
-        &manifest,
-        &origin_url,
-        existing_entry.as_ref(),
-    ) {
-        errln!("warning: {warning}");
-    }
+    let git_identity = target.git_identity()?;
+    let package = &target.manifest.package;
+    let new_content = target.render_entry(package, target.existing_entry.as_ref())?;
+    target.warn(&target.manifest);
 
     if dry_run {
-        print_dry_run(
-            &tag,
-            &origin_url,
-            existing_entry.is_some(),
-            &entry_path,
-            &new_entry_content,
-        );
+        outln!("Would create tag: {tag}");
+        outln!("Would push tag '{tag}' to origin ({})", target.origin_url);
+        outln!();
+        print_entry(&target, &new_content);
         return Ok(());
     }
 
-    create_and_push_tag(env, &project_root, &tag, version)?;
-
-    // The lock is held until the entry is pushed.
-    let _lock = write_entry_from_current(env, &location, &project_root, name, &entry_path, render)
-        .wrap_err_with(|| {
-            // A first release needs the whole file: a lone `[[versions]]` block
-            // has no `name`.
-            let addition = if existing_entry.is_none() {
-                new_entry_content.clone()
-            } else {
-                render_version_block(&release)
-            };
-            let first_release = existing_entry.is_none();
-            unwritten_entry_help(&tag, &location, &entry_path, first_release, &addition)
-        })?;
-    record_entry(
-        env,
-        &location,
-        &index_root,
-        name,
-        version,
-        git_identity,
-        &entry_path,
-    )?;
+    create_and_push_tag(env, &target.project_root, tag, version)?;
+    target.write_and_record_entry(env, package, git_identity, &new_content)?;
 
     outln!("Published {name} v{version}");
     Ok(())
@@ -347,70 +421,57 @@ fn get_git_identity(project_root: &Utf8Path) -> Result<(String, String)> {
     Ok((read("user.name")?, read("user.email")?))
 }
 
-/// Whether the registry index's on-disk entry for `name` is actually
-/// committed at `HEAD` in the index repository — as opposed to merely
-/// present on disk (staged or untracked) from a previous `publish` that
-/// wrote the file but never got as far as `commit_and_push_index`.
-///
-/// Only meaningful for a git-backed index: `RegistryLocation::LocalDir`
-/// registries aren't necessarily git checkouts at all (a CI fixture, a
-/// hand-maintained directory), so "committed" has no meaning there and
-/// filesystem presence — what [`registry::read_entry_recovering`] already reports — is
-/// authoritative, the same as it is for normal dependency resolution
-/// (`resolve_release`/`resolve_latest_release`) against such a registry.
-///
-/// Deliberately checks membership in the `HEAD` tree (`git cat-file -e
-/// HEAD:<path>`) rather than `git ls-files` or `git status`: the git index
-/// (staging area) is not the commit history, so a file that's been `git
-/// add`-ed but not yet committed would still satisfy `git ls-files` — this
-/// must return `false` for that case too, not just for a fully untracked
-/// file.
-///
-/// # Errors
-///
-/// Returns an error if the underlying `git` command cannot be run at all
-/// (e.g. `git` itself is missing). A `HEAD` that doesn't exist yet, or a path
-/// absent from it, is reported as `Ok(false)` — both are "not committed",
-/// not failures.
-fn is_entry_committed(
-    index_root: &Utf8Path,
-    name: &str,
-    location: &RegistryLocation,
-) -> Result<bool> {
-    match location {
-        RegistryLocation::LocalDir(_) => Ok(true),
-        RegistryLocation::Git(_) => {
-            let rel_path = format!("packages/{name}.toml");
-            let output = git_exec::run_local_unchecked(
-                &["cat-file", "-e", &format!("HEAD:{rel_path}")],
-                index_root.as_std_path(),
-            )
-            .into_diagnostic()
-            .wrap_err_with(|| {
-                format!(
-                    "Failed to check whether '{rel_path}' is committed in the registry \
-                         index at '{index_root}'"
-                )
-            })?;
-            Ok(output.success)
-        }
+/// The commit that `tag` names on `origin` (for an annotated tag, the commit and
+/// not the tag object), or `None` if `origin` doesn't have the tag.
+fn commit_of_tag_on_origin(
+    project_root: &Utf8Path,
+    tag: &str,
+    timeout: std::time::Duration,
+) -> Result<Option<String>> {
+    // Full names: a bare `v1.0.0` would also match `other/v1.0.0`.
+    let tag_ref = format!("refs/tags/{tag}");
+    let peeled_ref = format!("{tag_ref}^{{}}");
+    let args = ["ls-remote", "origin", &tag_ref, &peeled_ref];
+    let output = git_exec::run_unchecked(&args, project_root.as_std_path(), timeout)
+        .into_diagnostic()
+        .wrap_err("Failed to list remote git tags on 'origin'")?;
+    if !output.success {
+        miette::bail!(
+            "Failed to check remote tags on 'origin':\n{}",
+            git_exec::failed(&args, &output)
+        );
     }
+    let find = |wanted: &str| {
+        output.stdout.lines().find_map(|line| {
+            let (id, name) = line.split_once('\t')?;
+            (name.trim() == wanted).then(|| id.to_string())
+        })
+    };
+    Ok(find(&peeled_ref).or_else(|| find(&tag_ref)))
 }
 
-/// Ensure the release tag doesn't already exist locally or on `origin` —
-/// unless it exists on `origin` but `version` is genuinely not yet published
-/// (`version_published` is `false`), which means a *previous* `publish` run
-/// pushed the tag (step 2) and then died before updating the registry index
-/// (step 3), rather than this being a real republish attempt.
+/// Whether this clone has `tag`.
+fn is_local_tag(project_root: &Utf8Path, tag: &str) -> Result<bool> {
+    let local = git_exec::run_local_unchecked(&["tag", "--list", tag], project_root.as_std_path())
+        .into_diagnostic()
+        .wrap_err("Failed to list local git tags")?;
+    if !local.success {
+        let stderr = &local.stderr;
+        miette::bail!("Failed to check local tags:\n{stderr}");
+    }
+    Ok(!local.stdout_trimmed().is_empty())
+}
+
+/// Ensure the release tag doesn't already exist locally or on `origin`.
+///
+/// If it is on `origin` and the version is not in the registry
+/// (`version_published` is `false`), the error is what `explain` says of the
+/// commit that the tag names.
 ///
 /// The remote check's result takes priority over the local one when both the
-/// tag and its remote counterpart exist: a partial failure of the kind above
-/// leaves the tag both on `origin` *and* locally (it was created before
-/// being pushed), so treating the local tag as the controlling signal would
-/// always report the true-republish message even when the index disagrees.
-/// `version_published` is resolved by the caller from the same index read
-/// used for the "already published" preflight, so both checks agree on the
-/// index's state.
+/// tag and its remote counterpart exist: a `publish` that stopped after the tag
+/// push leaves the tag both on `origin` *and* locally, so treating the local
+/// tag as the controlling signal would never get to `explain`.
 ///
 /// The remote check needs network access to `origin`; the local one doesn't.
 /// If it fails (offline, VPN down) and a local tag already gives an
@@ -420,98 +481,33 @@ fn is_entry_committed(
 ///
 /// # Errors
 ///
-/// Returns an error if the tag already exists (locally, or on `origin` when
-/// `version_published` is `true`), if `origin` has the tag but the version
-/// isn't published yet (the partial-failure case — the error names the
-/// manual recovery steps instead of suggesting a version bump), or if the
-/// underlying `git` commands fail and there's no local tag to fall back to
-/// reporting instead.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the resolved environment plus the preflight inputs; a struct would only rename them"
-)]
+/// Returns an error if the tag already exists, or if the underlying `git`
+/// commands fail and there's no local tag to fall back to reporting instead.
 fn ensure_tag_absent(
     env: &Env,
     project_root: &Utf8Path,
     tag: &str,
-    name: &str,
-    version: &str,
     version_published: bool,
-    location: &RegistryLocation,
-    index_root: &Utf8Path,
+    explain: impl FnOnce(&str) -> miette::Report,
 ) -> Result<()> {
-    let local = git_exec::run_local_unchecked(&["tag", "--list", tag], project_root.as_std_path())
-        .into_diagnostic()
-        .wrap_err("Failed to list local git tags")?;
-    if !local.success {
-        let stderr = &local.stderr;
-        miette::bail!("Failed to check local tags:\n{stderr}");
-    }
-    let local_exists = !local.stdout_trimmed().is_empty();
+    let local_exists = is_local_tag(project_root, tag)?;
 
-    // Checking `origin` needs network access; a tag already known to exist
-    // locally does not. When the remote check itself fails (offline, VPN
-    // down) and there's a local tag to report instead, fall back to the
-    // local-only verdict rather than turning what used to be an instant,
-    // network-free local conflict into a network error.
     // A short deadline: this is a preflight probe with a local fallback, so an
     // unreachable `origin` should not stall it for the full network timeout.
-    let remote_exists = match git_exec::run_unchecked(
-        &["ls-remote", "--tags", "origin", tag],
-        project_root.as_std_path(),
-        git_exec::probe_timeout(env),
-    ) {
-        Ok(output) if output.success => !output.stdout_trimmed().is_empty(),
-        Ok(output) if !local_exists => {
-            miette::bail!(
-                "Failed to check remote tags on 'origin':\n{}",
-                git_exec::failed(&["ls-remote", "--tags", "origin", tag], &output)
-            );
-        }
-        Err(e) if !local_exists => {
-            return Err(e)
-                .into_diagnostic()
-                .wrap_err("Failed to list remote git tags on 'origin'");
-        }
-        Ok(_) | Err(_) => false,
+    let on_origin = match commit_of_tag_on_origin(project_root, tag, git_exec::probe_timeout(env)) {
+        Ok(commit) => commit,
+        Err(_) if local_exists => None,
+        Err(e) => return Err(e),
     };
 
-    if remote_exists {
+    if let Some(commit) = on_origin {
         if version_published {
             miette::bail!(
                 "Tag '{tag}' already exists on 'origin'.\n\n  \
                  This version has already been published — bump the version first."
             );
         }
-
-        let recovery = match location {
-            RegistryLocation::Git(_) => format!(
-                "1. Check '{index_root}' for an uncommitted or unpushed change.\n  \
-                 2. If it's uncommitted: (cd {index_root} && git add packages/<name>.toml && git commit -m \
-                 \"registry: {name} v{version}\")\n  \
-                 3. Push it: (cd {index_root} && git push)\n  \
-                 If the push fails (another author pushed to the registry concurrently): \
-                 (cd {index_root} && git pull --rebase && git push)\n  \
-                 If an earlier warning says the clone was kept at index.kept-N, the commit \
-                 is there: run these steps in that directory."
-            ),
-            RegistryLocation::LocalDir(_) => format!(
-                "Check '{index_root}/packages/{name}.toml' for a '{version}' entry and add it \
-                 by hand if it's missing."
-            ),
-        };
-
-        miette::bail!(
-            "Tag '{tag}' already exists on 'origin', but version '{version}' of package \
-             '{name}' is not yet in the registry index ({location}).\n\n  \
-             A previous 'beamtalk publish' pushed the release tag but failed before the \
-             registry index was updated — this is a partial failure, not a republish. Do \
-             NOT bump the version and do NOT re-run 'beamtalk publish': the tag already \
-             exists, so a retry only reports this same error, and bumping the version would \
-             permanently abandon the release you already tagged.\n\n  \
-             Finish the index update manually instead:\n  {recovery}\n\n  \
-             See docs/beamtalk-packages.md, \"If step 3 fails\", for details."
-        );
+        return Err(explain(&commit));
     }
 
     if local_exists {
@@ -697,12 +693,10 @@ fn render_version_block(release: &Release<'_>) -> String {
     block
 }
 
-/// Say what `publish` would do, without doing it.
-fn print_dry_run(tag: &str, origin_url: &str, appends: bool, entry_path: &Utf8Path, content: &str) {
-    outln!("Would create tag: {tag}");
-    outln!("Would push tag '{tag}' to origin ({origin_url})");
-    outln!();
-    if appends {
+/// Print the index entry that would be written, without writing it.
+fn print_entry(target: &Target, content: &str) {
+    let entry_path = target.entry_path();
+    if target.existing_entry.is_some() {
         outln!("Would append to registry index entry '{entry_path}':");
     } else {
         outln!("Would create registry index entry '{entry_path}':");
@@ -733,8 +727,9 @@ fn unwritten_entry_help(
         RegistryLocation::LocalDir(_) => "",
     };
     format!(
-        "The release tag '{tag}' was already pushed, but no index entry was written. Finish \
-         by hand and do not re-run 'beamtalk publish'. {commit}{finish}\n\n{addition}"
+        "The release tag '{tag}' was already pushed, but no index entry was written. Once the \
+         cause is fixed, 'beamtalk publish --resume' writes it. Or finish by hand. \
+         {commit}{finish}\n\n{addition}"
     )
 }
 
@@ -803,6 +798,17 @@ fn write_index_entry(entry_path: &Utf8Path, content: &str) -> Result<()> {
         .wrap_err_with(|| format!("Failed to write registry index entry '{entry_path}'"))
 }
 
+/// The message of the commit that records a release in the index.
+fn index_commit_message(name: &str, version: &str) -> String {
+    format!("Publish {name} v{version}")
+}
+
+/// The shell commands that stage and commit an entry `publish` left uncommitted.
+fn commit_entry_commands(name: &str, version: &str) -> String {
+    let message = index_commit_message(name, version);
+    format!("git add packages/{name}.toml && git commit -m \"{message}\"")
+}
+
 /// Commit this package's index entry (only that file) and push it upstream.
 fn commit_and_push_index(
     env: &Env,
@@ -823,7 +829,7 @@ fn commit_and_push_index(
         miette::bail!("Failed to stage registry index changes:\n{stderr}");
     }
 
-    let commit_message = format!("Publish {name} v{version}");
+    let commit_message = index_commit_message(name, version);
     let commit = git_exec::run_local_unchecked(
         &[
             "-c",
@@ -845,13 +851,18 @@ fn commit_and_push_index(
         miette::bail!(
             "Failed to commit registry index changes:\n{stderr}\n\n  \
              The release tag was already pushed, but no commit was created — 'git commit' \
-             itself failed, so there is nothing to push yet. Resolve the issue and stage and \
-             commit the change at '{index_root}' manually (`cd {index_root} && git add {entry_rel} && \
-             git commit -m \"registry: {name} v{version}\"`), then push it, or contact the \
-             registry maintainer."
+             itself failed, so there is nothing to push yet. Resolve the issue and run \
+             'beamtalk publish --resume'. Or stage and commit the change at '{index_root}' \
+             manually (`cd {index_root} && {}`), then push it.",
+            commit_entry_commands(name, version)
         );
     }
 
+    push_index(env, index_root)
+}
+
+/// Push the commits of the index clone upstream.
+fn push_index(env: &Env, index_root: &Utf8Path) -> Result<()> {
     // As for the tag push: a timeout leaves the same state as a rejected push.
     let failure = match git_exec::run_network_unchecked(env, &["push"], index_root.as_std_path()) {
         Ok(push) if push.success => return Ok(()),
@@ -861,7 +872,8 @@ fn commit_and_push_index(
     miette::bail!(
         "Failed to push registry index changes:\n{failure}\n\n  \
          The release tag was already pushed and the index commit exists locally at \
-         '{index_root}' — push it manually with `git push` once the issue is resolved."
+         '{index_root}' — once the issue is resolved, run 'beamtalk publish --resume', or push \
+         it manually there with `git push`."
     )
 }
 
@@ -890,7 +902,7 @@ mod tests {
     /// `C:\Users\RUNNER~1\AppData\Local\Temp\...` on Windows), so a
     /// `Debug`-based flatten can pass on Linux CI and fail on macOS/Windows
     /// CI for the exact same diagnostic.
-    fn flat_err(err: &miette::Report) -> String {
+    pub(super) fn flat_err(err: &miette::Report) -> String {
         format!("{err}")
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -908,7 +920,7 @@ mod tests {
     /// instead of the real `~/.beamtalk/registry/` (BT-3900). It is
     /// thread-local, so `run()` and `index_dir()` must be called on the
     /// thread that created the fixture.
-    struct TestFixture {
+    pub(super) struct TestFixture {
         _registry_cache: IsolatedRegistryCache,
         // Kept alive for the duration of the test — dropping deletes the tempdir.
         // Only the tests that install a hook in it read it, and those are Unix-only.
@@ -916,8 +928,8 @@ mod tests {
         origin_bare: TempDir,
         // Read back by `index_dir()` — not just kept alive, hence no
         // leading underscore.
-        index_bare: TempDir,
-        library: TempDir,
+        pub(super) index_bare: TempDir,
+        pub(super) library: TempDir,
     }
 
     impl TestFixture {
@@ -929,14 +941,14 @@ mod tests {
         /// `ensure_index` — rather than hardcoding a path. `refresh: false`
         /// is safe here: every caller only inspects this after a `run()`
         /// that already cloned it.
-        fn index_dir(&self) -> Utf8PathBuf {
+        pub(super) fn index_dir(&self) -> Utf8PathBuf {
             let env = &beamtalk_cli::env::Env::from_process();
             let location = RegistryLocation::Git(file_url(self.index_bare.path()));
             registry::ensure_index(env, &location, &utf8(&self.library), false).unwrap()
         }
     }
 
-    fn setup(pkg_name: &str, version: &str, description: Option<&str>) -> TestFixture {
+    pub(super) fn setup(pkg_name: &str, version: &str, description: Option<&str>) -> TestFixture {
         let registry_cache = IsolatedRegistryCache::new();
 
         // Bare repo standing in for the library's `origin`.
@@ -1001,14 +1013,21 @@ mod tests {
         }
     }
 
-    fn configure_git_identity(dir: &std::path::Path) {
+    pub(super) fn configure_git_identity(dir: &std::path::Path) {
         run_git(dir, &["config", "user.email", "test@test.com"]);
         run_git(dir, &["config", "user.name", "Test"]);
         run_git(dir, &["config", "commit.gpgsign", "false"]);
         run_git(dir, &["config", "tag.gpgsign", "false"]);
     }
 
-    fn file_url(path: &std::path::Path) -> String {
+    /// What `git args` prints in `dir`, trimmed.
+    pub(super) fn git_stdout(dir: &std::path::Path, args: &[&str]) -> String {
+        let out = git_exec::run_local_unchecked(args, dir).unwrap();
+        assert!(out.success, "git {args:?}: {}", out.stderr);
+        out.stdout_trimmed().to_string()
+    }
+
+    pub(super) fn file_url(path: &std::path::Path) -> String {
         let mut s = to_forward_slash(&path.display().to_string());
         if !s.starts_with('/') {
             s.insert(0, '/');
@@ -1088,16 +1107,9 @@ mod tests {
             &["remote", "add", "origin", &file_url(origin_bare.path())],
         );
 
-        let err = ensure_tag_absent(
-            env,
-            &utf8(&dir),
-            "v1.0.0",
-            "pkg",
-            "1.0.0",
-            false,
-            &RegistryLocation::Git("https://example.test/registry".to_string()),
-            Utf8Path::new("unused-index-root"),
-        )
+        let err = ensure_tag_absent(env, &utf8(&dir), "v1.0.0", false, |commit| {
+            miette::miette!("the tag names {commit}")
+        })
         .unwrap_err();
         assert!(flat_err(&err).contains("already exists locally"), "{err:?}");
     }
@@ -1130,16 +1142,9 @@ mod tests {
             ],
         );
 
-        let err = ensure_tag_absent(
-            env,
-            &utf8(&dir),
-            "v1.0.0",
-            "pkg",
-            "1.0.0",
-            false,
-            &RegistryLocation::Git("https://example.test/registry".to_string()),
-            Utf8Path::new("unused-index-root"),
-        )
+        let err = ensure_tag_absent(env, &utf8(&dir), "v1.0.0", false, |commit| {
+            miette::miette!("the tag names {commit}")
+        })
         .unwrap_err();
         assert!(flat_err(&err).contains("already exists locally"), "{err:?}");
     }
@@ -1166,16 +1171,9 @@ mod tests {
         // A true republish attempt: the tag is on origin *and* the version
         // is already recorded in the index — the original message is
         // correct here.
-        let err = ensure_tag_absent(
-            env,
-            &utf8(&dir),
-            "v1.0.0",
-            "pkg",
-            "1.0.0",
-            true,
-            &RegistryLocation::Git("https://example.test/registry".to_string()),
-            Utf8Path::new("unused-index-root"),
-        )
+        let err = ensure_tag_absent(env, &utf8(&dir), "v1.0.0", true, |commit| {
+            miette::miette!("the tag names {commit}")
+        })
         .unwrap_err();
         let msg = flat_err(&err);
         assert!(msg.contains("already exists on 'origin'"), "{msg}");
@@ -1183,7 +1181,7 @@ mod tests {
     }
 
     #[test]
-    fn test_ensure_tag_absent_reports_partial_failure_when_version_not_published() {
+    fn test_ensure_tag_absent_explains_a_remote_tag_when_version_not_published() {
         let env = &beamtalk_cli::env::Env::from_process();
         let dir = TempDir::new().unwrap();
         run_git(dir.path(), &["init"]);
@@ -1201,31 +1199,19 @@ mod tests {
         run_git(dir.path(), &["tag", "-a", "v1.0.0", "-m", "v1.0.0"]);
         run_git(dir.path(), &["push", "origin", "v1.0.0"]);
 
-        // The tag is on origin (step 2 succeeded) but the version is *not*
-        // in the index (step 3 never happened) — a partial failure, not a
-        // republish. The old unconditional "bump the version" message would
-        // be actively harmful here: it abandons the release just tagged.
-        let index_root = utf8(&dir).join("_build/registry/index");
-        let err = ensure_tag_absent(
-            env,
-            &utf8(&dir),
-            "v1.0.0",
-            "pkg",
-            "1.0.0",
-            false,
-            &RegistryLocation::Git("https://example.test/registry".to_string()),
-            &index_root,
-        )
-        .unwrap_err();
-        let msg = flat_err(&err);
-        assert!(
-            !msg.contains("bump the version first"),
-            "must not suggest bumping the version on a partial failure: {msg}"
-        );
-        assert!(msg.contains("Do NOT bump the version"), "{msg}");
-        assert!(msg.contains("partial failure"), "{msg}");
-        assert!(msg.contains(index_root.as_str()), "{msg}");
-        assert!(msg.contains("git push"), "{msg}");
+        // An annotated tag: what counts is the commit, not the tag object. A tag
+        // that only ends in the same name is another one.
+        run_git(dir.path(), &["tag", "other/v2.0.0"]);
+        run_git(dir.path(), &["push", "origin", "other/v2.0.0"]);
+        let absent = |tag: &str| {
+            ensure_tag_absent(env, &utf8(&dir), tag, false, |commit| {
+                miette::miette!("the tag names {commit}")
+            })
+        };
+        absent("v2.0.0").unwrap();
+        let msg = flat_err(&absent("v1.0.0").unwrap_err());
+        let head = git_stdout(dir.path(), &["rev-parse", "HEAD"]);
+        assert_eq!(msg, format!("the tag names {head}"));
     }
 
     // -----------------------------------------------------------------------
@@ -1767,59 +1753,6 @@ mod tests {
         assert!(entry.find_version("0.2.0").is_some());
         // The description from the first publish survives the second.
         assert_eq!(entry.description.as_deref(), Some("YAML parsing"));
-    }
-
-    /// A `publish` that pushes the release tag (step 2) and then
-    /// dies before the registry index is updated (step 3) — e.g. the index
-    /// remote went unreachable — must not tell a retrying user to bump the
-    /// version. That advice, correct for a *true* republish, is actively
-    /// harmful for a partial failure: it abandons the release already live
-    /// on `origin` with no way to add it to the index later. See
-    /// `docs/beamtalk-packages.md`, "If step 3 fails".
-    #[test]
-    #[serial(cwd)]
-    fn test_publish_after_tag_pushed_but_index_not_updated_reports_manual_recovery() {
-        let fixture = setup("yaml", "0.1.0", None);
-
-        // Simulate the partial failure directly: push the release tag
-        // exactly as `create_and_push_tag` would, without ever touching the
-        // registry index (as if the process died right after step 2).
-        run_git(
-            fixture.library.path(),
-            &["tag", "-a", "v0.1.0", "-m", "Release 0.1.0"],
-        );
-        run_git(fixture.library.path(), &["push", "origin", "v0.1.0"]);
-
-        // A retry (`beamtalk publish` run again) must recognize the version
-        // is not actually published yet and report the partial-failure
-        // recovery, not the "already published" message.
-        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
-        assert!(result.is_err());
-        let msg = flat_err(&result.unwrap_err());
-
-        assert!(
-            !msg.contains("bump the version first"),
-            "must not tell the user to bump the version — that would abandon \
-             the release already tagged on origin: {msg}"
-        );
-        assert!(
-            msg.contains("partial failure"),
-            "should explain this is a partial failure, not a republish: {msg}"
-        );
-        assert!(
-            msg.contains("re-run 'beamtalk publish'"),
-            "should tell the user not to just retry publish: {msg}"
-        );
-
-        let index_dir = fixture.index_dir();
-        assert!(
-            msg.contains(index_dir.as_str()),
-            "should point at the registry index checkout for manual recovery: {msg}"
-        );
-        assert!(msg.contains("git push"), "{msg}");
-
-        // And indeed: the index was never updated with the 0.1.0 entry.
-        assert!(registry::read_entry(&index_dir, "yaml").unwrap().is_none());
     }
 
     #[test]
