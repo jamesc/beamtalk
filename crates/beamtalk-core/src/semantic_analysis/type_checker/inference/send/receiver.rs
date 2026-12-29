@@ -51,16 +51,16 @@ struct SendSite<'a> {
 /// `Dictionary` view (ADR 0102 §5, ADR 0147), the selector name, and the
 /// un-viewed shape receiver the keyed operations need.
 #[derive(Clone, Copy)]
-struct SendCtx<'a> {
-    receiver: &'a Expression,
+pub(in crate::semantic_analysis::type_checker::inference) struct SendCtx<'a> {
+    pub(in crate::semantic_analysis::type_checker::inference) receiver: &'a Expression,
     receiver_ty: &'a InferredType,
     /// The receiver before the `Dictionary` view, when it is a map shape.
     shape_receiver_ty: Option<&'a InferredType>,
-    selector: &'a MessageSelector,
+    pub(in crate::semantic_analysis::type_checker::inference) selector: &'a MessageSelector,
     selector_name: &'a EcoString,
-    arguments: &'a [Expression],
+    pub(in crate::semantic_analysis::type_checker::inference) arguments: &'a [Expression],
     span: Span,
-    hierarchy: &'a ClassHierarchy,
+    pub(in crate::semantic_analysis::type_checker::inference) hierarchy: &'a ClassHierarchy,
     in_abstract_method: bool,
 }
 
@@ -608,6 +608,8 @@ impl TypeChecker {
             in_abstract_method,
             ..
         } = *ctx;
+        // Taken here, so that the sends inside the arguments start without it.
+        let one_condition = !std::mem::take(&mut self.later_cascade_message);
         let BlockFacts {
             branch: branch_facts,
             connective: connective_facts,
@@ -716,7 +718,7 @@ impl TypeChecker {
 
         self.defer_block_widening = outer_defer;
         let deferred = std::mem::replace(&mut self.deferred_block_widenings, outer_deferred);
-        Self::apply_deferred_block_widenings(&deferred, env);
+        self.apply_send_block_widenings(&deferred, ctx, one_condition, env);
 
         (arg_types, is_object_then)
     }

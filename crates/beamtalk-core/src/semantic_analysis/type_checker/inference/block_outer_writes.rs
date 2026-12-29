@@ -12,6 +12,10 @@ use crate::semantic_analysis::block_facts::{
     OuterLocalWrite, WriteKind, lasting_state_writes, outer_local_writes,
 };
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
+use crate::semantic_analysis::type_checker::assignability::{Mode, assignable_in};
+use crate::semantic_analysis::type_checker::inference::send::receiver::SendCtx;
+use crate::semantic_analysis::type_checker::narrowing::extract::extract_variable_name;
+use crate::semantic_analysis::type_checker::narrowing::facts::{Facts, FactsCtx};
 use crate::semantic_analysis::type_checker::narrowing::visitors::block_has_return;
 use crate::semantic_analysis::type_checker::type_resolver;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
@@ -38,6 +42,14 @@ pub(in crate::semantic_analysis::type_checker) enum DeferredBlockWrite {
     Local(BlockWriteWidening),
     /// A field of `self`: any narrowing of it ends (BT-7336).
     Field(ecow::EcoString),
+}
+
+/// One of the paths through a conditional send, of which exactly one is taken
+/// (BT-7433): the arm that runs on it (`None`: the send has no arm for this
+/// answer) and what the condition proves there.
+struct ConditionalPath<'a> {
+    arm: Option<&'a Expression>,
+    facts: Facts,
 }
 
 impl DeferredBlockWrite {
@@ -227,12 +239,160 @@ impl TypeChecker {
         }
     }
 
+    /// The paths through a send that runs exactly one of its arms, or none
+    /// (`ifTrue:`, `ifNil:` and their two-armed forms); empty for any other.
+    /// The facts are those that hold after a guard
+    /// ([`Self::apply_early_return_narrowing`]), so `x isNil ifTrue: [x := …]`
+    /// proves of the path around the block what `x isNil ifTrue: [^…]` does.
+    fn conditional_paths<'a>(
+        &mut self,
+        ctx: &SendCtx<'a>,
+        env: &TypeEnv,
+    ) -> Vec<ConditionalPath<'a>> {
+        let SendCtx {
+            receiver,
+            selector,
+            arguments,
+            hierarchy,
+            ..
+        } = *ctx;
+        let Some(selector) = selector.well_known() else {
+            return Vec::new();
+        };
+        // What holds when the condition is true (the receiver is nil), and
+        // when it is not.
+        let (holds, fails) = match selector {
+            WellKnownSelector::IfTrue
+            | WellKnownSelector::IfFalse
+            | WellKnownSelector::IfTrueIfFalse => {
+                let facts = self.condition_facts(receiver, env, hierarchy, FactsCtx::post_guard());
+                (facts.when_true, facts.when_false)
+            }
+            WellKnownSelector::IfNil
+            | WellKnownSelector::IfNotNil
+            | WellKnownSelector::IfNilIfNotNil
+            | WellKnownSelector::IfNotNilIfNil => match extract_variable_name(receiver)
+                .and_then(|key| env.get(&key).map(|ty| (key, ty)))
+            {
+                Some((key, ty)) => (
+                    Facts::one(
+                        key.clone(),
+                        InferredType::known(WellKnownClass::UndefinedObject.as_str()),
+                    ),
+                    Facts::one(key, Self::non_nil_type(&ty, &self.cx(hierarchy))),
+                ),
+                None => (Facts::default(), Facts::default()),
+            },
+            _ => return Vec::new(),
+        };
+        let (first, second) = (arguments.first(), arguments.get(1));
+        let (on_holds, on_fails) = match selector {
+            WellKnownSelector::IfFalse | WellKnownSelector::IfNotNil => (None, first),
+            WellKnownSelector::IfNotNilIfNil => (second, first),
+            _ => (first, second),
+        };
+        vec![
+            ConditionalPath {
+                arm: on_holds,
+                facts: holds,
+            },
+            ConditionalPath {
+                arm: on_fails,
+                facts: fails,
+            },
+        ]
+    }
+
+    /// Whether the code after the send, reached on `path`, may still see the
+    /// value the outer local `name` had before it. Not if the arm writes the
+    /// local (its write is queued with the type it leaves), and not if the arm
+    /// never comes back: it answers the method with `^`, or its last statement
+    /// is a `Never` (`self error: "…"`).
+    fn path_keeps(&self, path: &ConditionalPath<'_>, name: &str) -> bool {
+        let Some(Expression::Block(block)) = path.arm else {
+            return true;
+        };
+        let comes_back = !block_has_return(block)
+            && !block.body.last().is_some_and(|last| {
+                matches!(
+                    self.type_map.get(last.expression.span()),
+                    Some(InferredType::Never)
+                )
+            });
+        comes_back
+            && !outer_local_writes(block, &|bound| bound == name)
+                .iter()
+                .any(|write| matches!(write.kind, WriteKind::Local))
+    }
+
+    /// Join what the blocks of a send wrote into `env`
+    /// ([`Self::apply_deferred_block_widenings`]). After a conditional a local
+    /// has its old type only on the paths that don't write it, narrowed by
+    /// what the condition proves there (BT-7433).
+    ///
+    /// `one_condition` is false for a later message of a cascade: the
+    /// condition was tested before the earlier messages ran, and those may
+    /// have written the variable it tested.
+    pub(in crate::semantic_analysis::type_checker::inference) fn apply_send_block_widenings(
+        &mut self,
+        deferred: &[DeferredBlockWrite],
+        ctx: &SendCtx<'_>,
+        one_condition: bool,
+        env: &mut TypeEnv,
+    ) {
+        let writes_a_local = deferred
+            .iter()
+            .any(|write| matches!(write, DeferredBlockWrite::Local(_)));
+        let paths = if one_condition && writes_a_local {
+            self.conditional_paths(ctx, env)
+        } else {
+            Vec::new()
+        };
+        if paths.is_empty() {
+            Self::apply_deferred_block_widenings(deferred, env);
+            return;
+        }
+        let cx = self.cx(ctx.hierarchy);
+        Self::join_block_writes(deferred, env, &|name, before| {
+            let key = EnvKey::local(name.clone());
+            paths
+                .iter()
+                .filter(|path| self.path_keeps(path, name))
+                .map(|path| {
+                    // A fact that isn't a part of the old type tells less than
+                    // it does (`x notNil` is false for no `String`), and there
+                    // is nothing to take off a `Dynamic`.
+                    path.facts
+                        .get(&key)
+                        .filter(|ty| {
+                            !matches!(ty, InferredType::Dynamic(_))
+                                && !matches!(before, InferredType::Dynamic(_))
+                                && assignable_in(ty, before, &cx, Mode::Strict)
+                        })
+                        .unwrap_or(before)
+                        .clone()
+                })
+                .collect()
+        });
+    }
+
     /// Join each deferred block write into `env`: the local's current type
     /// joined with every type the send's arms left it with. A written field
     /// loses its narrowing.
     pub(in crate::semantic_analysis::type_checker) fn apply_deferred_block_widenings(
         deferred: &[DeferredBlockWrite],
         env: &mut TypeEnv,
+    ) {
+        Self::join_block_writes(deferred, env, &|_, before| vec![before.clone()]);
+    }
+
+    /// [`Self::apply_deferred_block_widenings`], with `unwritten` answering the
+    /// types a local with the given type before the send has on the paths that
+    /// don't write it.
+    fn join_block_writes(
+        deferred: &[DeferredBlockWrite],
+        env: &mut TypeEnv,
+        unwritten: &dyn Fn(&ecow::EcoString, &InferredType) -> Vec<InferredType>,
     ) {
         let mut locals: Vec<&BlockWriteWidening> = Vec::new();
         for write in deferred {
@@ -259,9 +419,9 @@ impl TypeChecker {
                 env.known_remote(&key),
                 writes.iter().map(|w| w.remote.as_ref()),
             );
-            let mut arms = vec![before.clone()];
+            let mut arms = unwritten(name, &before);
             arms.extend(writes.iter().map(|w| w.ty.clone()));
-            if arms.iter().skip(1).all(|ty| *ty == before) {
+            if arms.iter().all(|ty| *ty == before) {
                 // BT-5290: the block may have rebound the local, so it is no
                 // longer known to be a `Result`'s error variant, even though
                 // its type is unchanged.
