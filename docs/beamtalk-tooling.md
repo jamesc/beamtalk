@@ -425,6 +425,8 @@ beamtalk check path/to/file.bt  # Check a single file
 
 **What it runs:** Pass 1 indexing plus the full semantic-analysis pipeline over every source file. It checks all files instead of stopping at the first failure.
 
+**A path in a package:** For `src`, `test`, a directory below them or one file there, `check` reads the whole package, so it knows its other classes, and reports only on the files you named. If another file has syntax errors, a note names it. Without a path, `check` leaves out `test/`, as `build` does.
+
 **What it skips:** No `.core` or `.beam` files are written for Beamtalk sources (the package's own `native/*.erl` is compiled, see below), the post-codegen verifier does not run, and no OTP packaging (`.app` file, corpus) is produced.
 
 **FFI note:** `check` compiles the package's own `native/*.erl` first (as `build` does), so its `-spec`s type FFI calls the same on a clean tree as after a build. A passing `beamtalk check` still does not guarantee `beamtalk build` succeeds.
@@ -1476,7 +1478,7 @@ The IDE comes from the first of these places that has one:
 2. `dist-liveview` in Beamtalk's source tree, if you run `beamtalk` from there. `just dist-liveview` builds it; the command says when it is older than its sources;
 3. the download for exactly this version, in `~/.beamtalk/ide/<version>`.
 
-If there is none, a release or a nightly asks once and downloads the archive of its own version. The archive is checked against its published checksum before it is unpacked. Without a terminal, the command doesn't ask; it says to use `--download`. A new download removes older ones: it keeps the newest other one and any that `beamtalk ide` has running. For a build from source, no archive is published, so the command tells you to run `just dist-liveview`. Archives exist for Linux on x86_64 and for macOS. On Windows, use the [desktop app](deployment/desktop-attach-client.md), which brings the IDE with it.
+If there is none, a release or a nightly asks once and downloads the archive of its own version. The archive is checked against its published checksum before it is unpacked. Without a terminal, the command doesn't ask; it says to use `--download`. A new download removes older ones: it keeps the newest other one and any that `beamtalk ide` or the desktop app has running. For a build from source, no archive is published, so the command tells you to run `just dist-liveview`. Archives exist for Linux on x86_64 and for macOS. On Windows, use the [desktop app](deployment/desktop-attach-client.md), which brings an IDE with it. On the other systems the app takes [its IDE](deployment/desktop-attach-client.md#which-ide-it-opens) from the same places as this command.
 
 `beamtalk ide` recognises an IDE that it or the desktop app started, but not one started with `bin/server` or `just web`. It is for local use only: with sign-in (OIDC) set up it refuses to start, see [the deployment guide](deployment/remote-liveview-ide.md).
 

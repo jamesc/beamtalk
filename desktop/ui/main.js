@@ -202,7 +202,7 @@ listen("attach-progress", ({ payload }) => {
   if (!busy.has(payload.workspace_id)) return;
   busy.set(
     payload.workspace_id,
-    ["starting", "stopping"].includes(payload.stage) ? payload.stage : "opening",
+    ["starting", "stopping", "downloading"].includes(payload.stage) ? payload.stage : "opening",
   );
   draw();
 });

@@ -1,7 +1,7 @@
 # ADR 0168: Pending Calls: a Send Whose Answer Arrives as a Message
 
 ## Status
-Implemented (2026-12-22), BT-6742. Accepted 2026-12-22.
+Implemented (2026-12-22), BT-6742. Accepted 2026-12-22. Amended by ADR 0172 (2026-12-28).
 
 The owner accepted it with three decisions on the points this ADR raised:
 
@@ -9,7 +9,7 @@ The owner accepted it with three decisions on the points this ADR raised:
 2. `timeoutError` is part of the class (§2).
 3. The answer of a pending call is always hidden in every actor's crash log, with nothing to declare (§8).
 
-> **To be amended by [ADR 0172](0172-messages-between-actors-arrive-at-methods.md) (accepted 2026-12-28, not built yet), how an answer arrives.** With `(self ask: anActor then: #selector:) message` the answer will arrive at a method of any `Actor`. `PendingCall send:to:` and `answerIn:` are then deprecated. Until that is built, this ADR describes what there is.
+> **Amended by [ADR 0172](0172-messages-between-actors-arrive-at-methods.md) (accepted 2026-12-28, built with BT-7318), how an answer arrives.** With `(self ask: anActor then: #selector:) message` the answer arrives at a method of any `Actor`. `PendingCall send:to:` and `answerIn:` are deprecated and go on working as described here. The class stays as the handle of a question, with `cancel` and `timeoutError`. For a question `cancel` answers `true` also when the answer was in the mailbox already, since what counts is whether its method runs.
 
 ## Context
 

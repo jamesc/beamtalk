@@ -149,6 +149,32 @@ defmodule BtAttachWeb.NextBrowserTest do
     )
   end
 
+  test "the panel keeps its place when another view is opened", %{conn: conn} do
+    top = "document.getElementById('work-log').scrollTop"
+
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> type("#work-cm .cm-content", "7 * 6")
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has(".entry .value", text: "42")
+    |> evaluate("""
+    const tall = document.createElement("style")
+    tall.textContent = ".entry { min-height: 3000px; }"
+    document.head.append(tall)
+    document.getElementById("work-log").scrollTop = 300
+    """)
+    |> click(".tabs a", "Changes")
+    |> assert_has(".body.changes")
+    |> evaluate(top, fn top -> assert top == 300 end)
+    |> click(".tabs a", "Code")
+    |> assert_has(".body.code .list")
+    |> evaluate(top, fn top -> assert top == 300 end)
+    |> click(".tabs a", "Inspector")
+    |> assert_has(".body.objects .list")
+    |> evaluate(top, fn top -> assert top == 300 end)
+  end
+
   test "Enter takes the chosen completion, and runs once the name is complete", %{conn: conn} do
     conn
     |> visit("/next")
@@ -162,6 +188,57 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> refute_has(".entry")
     |> press("#work-cm .cm-content", "Enter")
     |> assert_has(".entry .value", text: "Collection")
+  end
+
+  test "help is documentation, and a String keeps its lines but is copied as it is written", %{
+    conn: conn
+  } do
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> type("#work-cm .cm-content", ":help Package classes:")
+    |> press("#work-cm .cm-content", "Control+Enter")
+    |> assert_has(".entry:nth-child(1) .doc h4", text: "Package >> classes:")
+    |> assert_has(".entry:nth-child(1) .doc pre", text: "-> List(Symbol)")
+    |> assert_has(".entry:nth-child(1) .doc h4", text: "Examples")
+    |> refute_has(".cm-lintRange-error")
+    |> type("#work-cm .cm-content", ~S("say ""a""\nb"))
+    |> press("#work-cm .cm-content", "Control+Enter")
+    |> evaluate(
+      """
+      new Promise((resolve) => {
+        const look = () => {
+          const text = document.querySelector(".string-lines")
+          if (!text) return setTimeout(look, 50)
+          const copy = (from, to) => {
+            const range = document.createRange()
+            range.setStart(from, 0)
+            range.setEnd(to, to.childNodes.length)
+            getSelection().removeAllRanges()
+            getSelection().addRange(range)
+            const clipboardData = new DataTransfer()
+            text.dispatchEvent(
+              new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }),
+            )
+            return clipboardData.getData("text/plain")
+          }
+          const entry = text.closest(".entry")
+          resolve([
+            text.textContent,
+            copy(text, text),
+            // With the arrow, as a triple click has it, and with the code: the browser's.
+            copy(text.closest("p"), text.closest(".folding")),
+            copy(entry, entry),
+          ])
+        }
+        look()
+      })
+      """,
+      fn found ->
+        written = ~S("say ""a""\nb")
+        assert found == [~s("say ""a""\nb"), written, written, ""]
+      end
+    )
   end
 
   test "the arrow keys walk the results of Go to anything", %{conn: conn} do

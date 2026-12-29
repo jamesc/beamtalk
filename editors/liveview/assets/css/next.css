@@ -148,6 +148,13 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .entry .ran .note { padding: 0; }
 .given { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow-y: auto; }
 .entry .link { display: inline; min-height: 0; }
+.entry .folding .given { max-height: none; }
+/* Every line of a String begins where its first one does, after the arrow. */
+.entry .given.lined { padding-left: calc(8px + 2ch); text-indent: -2ch; }
+.entry .folding .doc { padding: 0 8px; }
+.entry .doc pre.doc-code { background: var(--bg); }
+.folding.short { max-height: 300px; overflow: hidden; mask-image: linear-gradient(#000 75%, transparent); }
+.entry .more { padding: 2px 8px; }
 /* Most runs are over before this would show. */
 .entry .now { animation: later .4s step-end; }
 @keyframes later { from { visibility: hidden; } }
@@ -237,7 +244,14 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 
 /* The list on the left */
 .list .group { padding-top: 8px; }
-.list .group.below { padding: 0 0 0 16px; }
+.list .group.below { padding: 0 0 0 calc(var(--l) * 14px); }
+/* What is in a package or a folder stands below its name, not below its arrow. */
+.list .fold { color: var(--ink); min-height: 25px; }
+.list .head:has(.fold) { font-size: inherit; padding-bottom: 0; }
+.list .head:has(.fold) ~ .item { padding-left: calc(28px + var(--d, 0) * 14px); }
+.list .head .fold { width: 100%; }
+.tally { margin-left: auto; color: var(--mute); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .head { font-size: 12.5px; font-weight: 400; color: var(--mute); padding: 0 10px 2px; }
 .fold { display: inline-flex; align-items: center; gap: 8px; min-height: 24px; }
 .head .fold:hover { color: var(--ink); }
@@ -248,9 +262,9 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .item:hover { background: var(--pick); }
 .item.on { background: var(--pick); font-weight: 600; }
 .item .note { margin-left: auto; color: var(--mute); font-size: 12.5px; font-weight: 400; white-space: nowrap; }
-.order { margin: 8px 0 0 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
-.order .seg button { padding: 0 7px; }
-.order .end > .link + .link { margin-left: 10px; }
+.order { margin: 8px 0 0 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; }
+.order .seg button { padding: 0 5px; font-size: 13px; }
+.order .end > .link + .link { margin-left: 8px; }
 
 /* A page */
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
@@ -437,6 +451,7 @@ a.slot:hover { background: var(--side); }
   :is(.work, .doc) .icon::after, .round::after, .run::after { inset: -10px; }
   .field, .proc { min-height: 40px; }
   .tab, .fold, .file, .def summary, .seg button { min-height: 36px; }
+  .list .fold { min-height: 44px; }
   .file input { width: 20px; height: 20px; }
   .sec > h2 { padding-top: 12px; }
   .sel { padding-top: 11px; padding-bottom: 11px; }

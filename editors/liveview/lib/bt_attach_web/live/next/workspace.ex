@@ -11,9 +11,10 @@ defmodule BtAttachWeb.Live.Next.Workspace do
 
   use BtAttachWeb, :html
 
-  import BtAttachWeb.Live.Next.Components, only: [chevron: 1, code: 1, pencil: 1]
+  import BtAttachWeb.Live.Next.Components, only: [chevron: 1, code: 1, doc: 1, pencil: 1]
   import Phoenix.LiveView, only: [connected?: 1, get_connect_params: 1, push_event: 3]
 
+  alias BtAttach.HelpText
   alias BtAttach.SessionRegistry
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
@@ -22,6 +23,9 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   @kept 200
   @shown_lines 400
   @shown_chars 20_000
+
+  # A text with more lines than this is folded.
+  @open_lines 15
 
   # What is listed. `pending` is what runs now, and `pending_rest` the statements
   # typed after it, which run next. All of it is kept with the session.
@@ -94,6 +98,33 @@ defmodule BtAttachWeb.Live.Next.Workspace do
 
   def clear(socket), do: socket |> assign(entries: [], entries_dropped: 0) |> keep()
 
+  @doc "Show all of the entry `id`, or fold it again."
+  def unfold(socket, id) do
+    socket
+    |> update(:entries, fn entries ->
+      for entry <- entries do
+        if to_string(entry.id) == id,
+          do: Map.update(entry, :unfolded, true, &(not &1)),
+          else: entry
+      end
+    end)
+    |> keep()
+  end
+
+  @doc """
+  How the answer `term` of `code` is shown: `{:help, text}` as documentation, `:lines`
+  as the lines of a String that has more than one, and `nil` as it is written.
+  """
+  def form(code, {:beamtalk_string, text}) when is_binary(text) do
+    cond do
+      HelpText.asks?(code) -> {:help, text}
+      String.contains?(text, "\n") -> :lines
+      true -> nil
+    end
+  end
+
+  def form(_code, _term), do: nil
+
   @doc "The text to edit again: what was run, and what did not run because of it."
   def text(entry), do: Enum.join([entry.code | entry.rest], "\n")
 
@@ -143,6 +174,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   attr :owner, :string, required: true, doc: "whose the text kept in the browser tab is"
 
   attr :side, :atom, default: :workspace, doc: "what is shown: `:workspace` or `:agent`"
+  attr :rows, :list, required: true, doc: "the classes a documentation can link to"
   attr :agent, :map, default: nil, doc: "the agent's conversation; `nil` without an agent"
   slot :inner_block, doc: "the agent's side"
 
@@ -226,13 +258,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
               </button>
             </div>
             <.given :if={entry[:output]} class="out" text={entry.output} />
-            <.given
-              :if={entry[:value]}
-              class="value"
-              text={entry.value}
-              to={entry[:object]}
-              mark="→ "
-            />
+            <.answer :if={entry[:value]} entry={entry} rows={@rows} />
             <.given :if={entry[:error]} class="bad" text={entry.error} />
             <.given :if={entry[:warnings]} class="amber" text={entry.warnings} />
             <p :if={entry.rest != []} class="note mute small">
@@ -313,6 +339,79 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       <.code lines={@lines} />
       <.cut :if={@cut?} />
     </div>
+    """
+  end
+
+  attr :entry, :map, required: true
+  attr :rows, :list, required: true
+
+  defp answer(%{entry: %{form: {:help, text}}} = assigns) do
+    {text, cut?} = shown(text)
+    assigns = assign(assigns, text: HelpText.to_markdown(text), cut?: cut?, lines: lines(text))
+
+    ~H"""
+    <.folding entry={@entry} lines={@lines}><.doc text={@text} try rows={@rows} /></.folding>
+    <.cut :if={@cut?} />
+    <.link :if={@entry[:object]} patch={@entry.object} class="link small more">
+      Open the String
+    </.link>
+    """
+  end
+
+  # The String as Beamtalk writes it, but with real line ends, which it can have too.
+  # `code_paint.js` writes them as `\n` again when it is copied.
+  defp answer(%{entry: %{form: :lines}} = assigns) do
+    {text, cut?} = assigns.entry.value |> line_ends() |> shown()
+    assigns = assign(assigns, text: text, cut?: cut?, lines: lines(text))
+
+    ~H"""
+    <.folding entry={@entry} lines={@lines}>
+      <p class="given mono value lined" phx-no-format><span class="mute" aria-hidden="true">→ </span><span class="string-lines"><.link :if={@entry[:object]} patch={@entry.object} class="link">{@text}</.link><span :if={!@entry[:object]}>{@text}</span></span></p>
+    </.folding>
+    <.cut :if={@cut?} />
+    """
+  end
+
+  defp answer(assigns) do
+    ~H"""
+    <.given class="value" text={@entry.value} to={@entry[:object]} mark="→ " />
+    """
+  end
+
+  # `\\n` is a backslash and an n.
+  defp line_ends(literal) do
+    Regex.replace(~r/\\(.)/s, literal, fn
+      _, "n" -> "\n"
+      escape, _ -> escape
+    end)
+  end
+
+  defp lines(text), do: length(String.split(text, "\n"))
+
+  attr :entry, :map, required: true
+  attr :lines, :integer, required: true
+  slot :inner_block, required: true
+
+  # All of the text is in the page, so that a copy has all of it.
+  defp folding(assigns) do
+    assigns =
+      assign(assigns, long?: assigns.lines > @open_lines, open?: assigns.entry[:unfolded] == true)
+
+    ~H"""
+    <div class={["folding", (@long? and not @open?) && "short"]} id={"answer-#{@entry.id}"}>
+      {render_slot(@inner_block)}
+    </div>
+    <button
+      :if={@long?}
+      type="button"
+      class="link small more"
+      phx-click="work_unfold"
+      phx-value-id={@entry.id}
+      aria-expanded={to_string(@open?)}
+      aria-controls={"answer-#{@entry.id}"}
+    >
+      {if @open?, do: "Show less", else: "Show all #{@lines} lines"}
+    </button>
     """
   end
 

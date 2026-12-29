@@ -160,7 +160,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0131](0131-outer-local-rebinds-as-threaded-value-preludes.md) | Outer-Local Rebinds as `ThreadedValue` Preludes in Every Context | Implemented | 2026-11-01 |
 | [0132](0132-callee-side-threaded-entry-points-for-higher-order-methods.md) | Callee-Side Threaded Entry Points for Higher-Order Methods | Superseded by 0133 | 2026-10-17 |
 | [0133](0133-scope-of-captured-variable-mutation-in-blocks.md) | Scope of Captured-Variable Mutation in Blocks | Implemented (2026-11-03) | 2026-10-18 |
-| [0134](0134-errors-in-no-reply-handlers-crash-the-actor.md) | Errors in No-Reply Handlers Crash the Actor | Implemented | 2026-10-19 |
+| [0134](0134-errors-in-no-reply-handlers-crash-the-actor.md) | Errors in No-Reply Handlers Crash the Actor | Implemented (amended by 0172) | 2026-10-19 |
 | [0135](0135-supervisor-instances-and-start-arguments.md) | Supervisor Instances and Start Arguments | Implemented (2026-10-21) | 2026-10-20 |
 | [0136](0136-tuple-literal-expressions.md) | Tuple Literal Expressions | Implemented | 2026-10-20 |
 | [0137](0137-actor-closures-see-live-state.md) | Actor Closures See the Actor's Live State | Implemented (2026-10-26; amended by 0142, 2026-10-30) | 2026-10-20 |
@@ -194,11 +194,11 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0165](0165-ssh-transport-for-remote-workspaces.md) | SSH Transport for Remote Workspaces ([evidence](0165-ssh-wire-check-evidence.md)) | Implemented (2026-12-26) | 2026-12-20 |
 | [0166](0166-type-guided-guarded-sends.md) | Type-Guided Guarded Sends: Widen Coverage, Keep the Shape, Collapse the Class-Side Guard ([evidence](0166-guarded-sends-evidence.md)) | Accepted (2026-12-21) | 2026-12-21 |
 | [0167](0167-remove-the-per-class-process.md) | Remove the Per-Class Process (reopens ADR 0158 D3-D5) | Implemented (2026-12-27; amended by 0170, 2026-12-24) | 2026-12-21 |
-| [0168](0168-pending-calls.md) | Pending Calls: a Send Whose Answer Arrives as a Message | Implemented (2026-12-22) | 2026-12-22 |
+| [0168](0168-pending-calls.md) | Pending Calls: a Send Whose Answer Arrives as a Message | Implemented (2026-12-22; amended by 0172, 2026-12-28) | 2026-12-22 |
 | [0169](0169-agent-centred-ide.md) | An Agent-Centred LiveView IDE That Hosts the User's Own Agent ([evidence](0169-agent-trial-evidence.md)) | Accepted (2026-12-23, revised 2026-12-27 and 2026-12-28, parts provisional) | 2026-12-22 |
 | [0170](0170-constructors-by-ordinary-look-up.md) | Constructors Found by the Ordinary Look-up, and One Spawn Function | Accepted (2026-12-24); part (a) implemented (BT-7079) | 2026-12-23 |
 | [0171](0171-registry-pin-is-a-lower-bound.md) | A Registry Pin Means "At Least This Version" Within a Compatible Series | Implemented (2026-12-26) | 2026-12-26 |
-| [0172](0172-messages-between-actors-arrive-at-methods.md) | Every Message Between Actors Arrives at a Method | Accepted (2026-12-28) | 2026-12-27 |
+| [0172](0172-messages-between-actors-arrive-at-methods.md) | Every Message Between Actors Arrives at a Method | Implemented (2026-12-28) | 2026-12-27 |
 | [0173](0173-map-pattern-inside-a-map-pattern.md) | A Map Pattern Inside a Map Pattern | Accepted (2026-12-28) | 2026-12-28 |
 
 > ADR 0086 was originally numbered 0069 (a collision with *Actor Observability and Tracing*) and was renumbered on 2026-05-25.

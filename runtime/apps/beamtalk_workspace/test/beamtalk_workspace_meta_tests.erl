@@ -1295,6 +1295,11 @@ init_persists_node_name_immediately_test() ->
             beamtalk_version:app_vsn(beamtalk_runtime),
             maps:get(<<"beamtalk_version">>, Persisted, missing)
         ),
+        %% BT-7348: and of which run it is.
+        ?assertEqual(
+            list_to_integer(os:getpid()),
+            maps:get(<<"beamtalk_version_pid">>, Persisted, missing)
+        ),
         ?assertEqual(<<"fixture_pkg">>, maps:get(<<"project_fingerprint">>, Persisted))
     after
         _ = file:delete(MetaFile)

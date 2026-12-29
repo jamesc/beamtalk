@@ -16,6 +16,8 @@ use beamtalk_desktop_broker::spawn::SpawnedFront;
 use beamtalk_desktop_shell::attach::AttachManager;
 use beamtalk_process::erl::Env;
 
+use crate::launcher::Launcher;
+
 /// Shared state behind `app.manage(...)`.
 pub struct AppState {
     /// Attach-twice / focus-existing decisions and window-per-workspace
@@ -38,10 +40,12 @@ pub struct AppState {
     /// stopping happens outside the `children` lock, so quit waits on this
     /// rather than on the lock for a stop another thread started.
     pub stops_in_flight: StopsInFlight,
-    /// Path to the launcher for the bundled `bt_attach` release —
-    /// `bin/server` on Unix, `bin\bt_attach.bat` on Windows (BT-2988).
-    /// Resolved once at startup (see `crate::launcher`).
-    pub launcher: PathBuf,
+    /// The app's own IDE, resolved once at startup. What a project opens with
+    /// is up to [`crate::ide`].
+    pub launcher: Launcher,
+    /// The versions of Beamtalk whose IDE the person did not want to download
+    /// since the app started.
+    pub declined: Mutex<HashSet<String>>,
     /// The version of Beamtalk that a workspace runs, by workspace id, once
     /// this app has reached it: one too old doesn't write it down.
     pub versions: Mutex<HashMap<String, String>>,
@@ -62,12 +66,13 @@ pub struct AppState {
 
 impl AppState {
     #[must_use]
-    pub fn new(launcher: PathBuf) -> Self {
+    pub fn new(launcher: Launcher) -> Self {
         Self {
             attach: Mutex::new(AttachManager::new()),
             children: Mutex::new(HashMap::new()),
             stops_in_flight: StopsInFlight::default(),
             launcher,
+            declined: Mutex::default(),
             versions: Mutex::default(),
             chosen: Mutex::default(),
             browser_ides: Mutex::default(),

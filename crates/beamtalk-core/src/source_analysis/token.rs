@@ -382,7 +382,7 @@ impl std::fmt::Display for TokenKind {
             Self::At => write!(f, "@"),
             Self::LtLt => write!(f, "<<"),
             Self::GtGt => write!(f, ">>"),
-            Self::Eof => write!(f, "<eof>"),
+            Self::Eof => write!(f, "the end of the code"),
         }
     }
 }
@@ -1018,7 +1018,7 @@ mod tests {
         assert_eq!(TokenKind::PipeGt.to_string(), "|>");
         assert_eq!(TokenKind::Colon.to_string(), ":");
         assert_eq!(TokenKind::Hash.to_string(), "#");
-        assert_eq!(TokenKind::Eof.to_string(), "<eof>");
+        assert_eq!(TokenKind::Eof.to_string(), "the end of the code");
     }
 
     #[test]

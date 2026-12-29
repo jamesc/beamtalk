@@ -20,7 +20,7 @@
 %% Each class a release removed, and the hint for it.
 -define(BT_REMOVED_CLASSES, #{
     'Future' =>
-        <<"'Future' was removed in 0.10.0. Use Parallel to run work side by side, or PendingCall in a Server to get an answer later.">>
+        <<"'Future' was removed in 0.10.0. Use Parallel to run work side by side, or '(self ask: anActor then: #answered:) message' in an actor to get an answer later.">>
 }).
 
 %% The hint for a String method sent to a Binary.

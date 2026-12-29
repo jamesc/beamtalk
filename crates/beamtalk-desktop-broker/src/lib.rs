@@ -56,6 +56,8 @@ pub mod discovery;
 pub mod error;
 /// Which version a built IDE is, and whether it fits a workspace.
 pub mod ide_release;
+/// Where the IDE comes from: a source tree, or a download that is checked.
+pub mod ide_source;
 /// Post-attach connection monitoring: periodic `/readiness` re-poll.
 pub mod monitor;
 /// Refuse-to-spawn guard for OIDC configuration.

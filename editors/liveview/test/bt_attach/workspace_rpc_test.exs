@@ -1773,7 +1773,7 @@ defmodule BtAttach.WorkspaceRpcTest do
       "node" => "workspace@host",
       "workspace_id" => "ws-1",
       "settings" => %{"autoflush" => true},
-      "project" => %{"name" => "bank"}
+      "project" => %{"name" => "bank", "dependencies" => ["http"]}
     }
 
     test "info/0 dispatches `info` and keeps the version report's atom keys" do
@@ -1798,13 +1798,22 @@ defmodule BtAttach.WorkspaceRpcTest do
                node: "workspace@host",
                workspace_id: "ws-1",
                settings: %{autoflush: true},
-               project: %{name: "bank"}
+               project: %{name: "bank", dependencies: ["http"]}
              }
     end
 
     test "project/0 answers the project, or nil when there is none or it cannot be told" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, @info}))
-      assert Workspace.project() == %{name: "bank"}
+      assert Workspace.project() == %{name: "bank", dependencies: ["http"]}
+
+      # A workspace that is too old to say, or cannot.
+      for project <- [%{"name" => "bank"}, %{"name" => "bank", "dependencies" => nil}] do
+        mock_rpc(
+          decode_ok({:beamtalk_repl_ops, :request}, {:value, %{@info | "project" => project}})
+        )
+
+        assert Workspace.project() == %{name: "bank", dependencies: nil}
+      end
 
       for reply <- [
             {:value, %{@info | "project" => nil}},

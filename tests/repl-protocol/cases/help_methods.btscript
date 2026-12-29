@@ -38,6 +38,13 @@ helpResult includesSubstring: "Instance methods:"
 methodHelp := Beamtalk help: Integer selector: #asString
 // => "== Integer >> asString ==_"
 
+// A class may be given by its name (BT-7357)
+(Beamtalk help: #Integer selector: #asString) =:= methodHelp
+// => true
+
+(Beamtalk help: "Integer" selector: #asString) =:= methodHelp
+// => true
+
 // Method help result is non-empty
 methodHelp isEmpty
 // => false

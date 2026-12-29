@@ -26,16 +26,35 @@ use tauri::{AppHandle, Manager, Runtime};
 /// e.g. against a `just dist-liveview` output outside any packaged bundle.
 ///
 /// **Debug builds only** (BT-5194): it picks the program the app executes, so
-/// a release build ignores it (and logs that it did) and always runs the
-/// launcher bundled inside the signed app.
+/// a release build ignores it (and logs that it did): it runs the IDE bundled
+/// inside the app, or one that `beamtalk ide` would run too ([`crate::ide`]).
 pub const LAUNCHER_PATH_OVERRIDE_ENV: &str = "BEAMTALK_ATTACH_LAUNCHER";
 
 /// Where the bundled release lives, relative to the resource directory. Its
 /// launcher is the broker's [`LAUNCHER_IN_RELEASE`] for this platform.
 const BUNDLED_RELEASE: &str = "dist-liveview";
 
-/// Resolve the launcher path: [`LAUNCHER_PATH_OVERRIDE_ENV`] if set in a debug
-/// build, else the bundled resource path for the current platform.
+/// The IDE that needs no search and no download ([`crate::ide`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Launcher {
+    /// The launcher that a developer named; every project opens with it.
+    Named(PathBuf),
+    /// The folder of the app's own IDE, for a project that has no better one.
+    Bundled(PathBuf),
+}
+
+impl Launcher {
+    #[must_use]
+    pub fn path(&self) -> PathBuf {
+        match self {
+            Self::Named(launcher) => launcher.clone(),
+            Self::Bundled(root) => root.join(LAUNCHER_IN_RELEASE),
+        }
+    }
+}
+
+/// Resolve the launcher: [`LAUNCHER_PATH_OVERRIDE_ENV`] if set in a debug
+/// build, else the bundled resource path.
 ///
 /// Never fails outright — an unresolvable resource dir falls back to the
 /// bare relative path as a last resort, so startup doesn't crash; the
@@ -45,28 +64,23 @@ const BUNDLED_RELEASE: &str = "dist-liveview";
 /// `BrokerError::LauncherNotFound`, not a panic and — unlike before that
 /// check existed — not an opaque spawn-I/O error either.
 #[must_use]
-pub fn resolve_launcher_path<R: Runtime>(app: &AppHandle<R>) -> PathBuf {
-    resolve_launcher_path_with(app, std::env::var_os(LAUNCHER_PATH_OVERRIDE_ENV))
+pub fn resolve_launcher<R: Runtime>(app: &AppHandle<R>) -> Launcher {
+    resolve_launcher_with(app, std::env::var_os(LAUNCHER_PATH_OVERRIDE_ENV))
 }
 
-/// [`resolve_launcher_path`] with the [`LAUNCHER_PATH_OVERRIDE_ENV`] value
+/// [`resolve_launcher`] with the [`LAUNCHER_PATH_OVERRIDE_ENV`] value
 /// passed in, so a test need not mutate the process environment.
-fn resolve_launcher_path_with<R: Runtime>(
-    app: &AppHandle<R>,
-    env_value: Option<OsString>,
-) -> PathBuf {
+fn resolve_launcher_with<R: Runtime>(app: &AppHandle<R>, env_value: Option<OsString>) -> Launcher {
     if let Some(override_path) = launcher_override(env_value, cfg!(debug_assertions)) {
-        return override_path;
+        return Launcher::Named(override_path);
     }
-    app.path().resource_dir().map_or_else(
-        |_| PathBuf::from(BUNDLED_RELEASE).join(LAUNCHER_IN_RELEASE),
-        |dir| dir.join(BUNDLED_RELEASE).join(LAUNCHER_IN_RELEASE),
-    )
+    let resources = app.path().resource_dir().unwrap_or_default();
+    Launcher::Bundled(resources.join(BUNDLED_RELEASE))
 }
 
 /// The [`LAUNCHER_PATH_OVERRIDE_ENV`] value to use, if any: a non-empty value,
 /// and only when `overrides_allowed` (`cfg!(debug_assertions)` in
-/// [`resolve_launcher_path`]).
+/// [`resolve_launcher`]).
 fn launcher_override(value: Option<OsString>, overrides_allowed: bool) -> Option<PathBuf> {
     let value = value.filter(|v| !v.is_empty())?;
     if overrides_allowed {
@@ -74,7 +88,7 @@ fn launcher_override(value: Option<OsString>, overrides_allowed: bool) -> Option
     } else {
         tracing::warn!(
             env = LAUNCHER_PATH_OVERRIDE_ENV,
-            "ignoring the launcher override: release builds run the bundled launcher only"
+            "ignoring the launcher override: release builds take no launcher from the environment"
         );
         None
     }
@@ -100,12 +114,12 @@ mod tests {
     /// release build must ignore it. Under `cargo test` (debug) this checks
     /// the override still works; `cargo test --release` checks it is ignored.
     #[test]
-    fn resolve_launcher_path_honours_the_override_in_debug_builds_only() {
+    fn resolve_launcher_honours_the_override_in_debug_builds_only() {
         let app = tauri::test::mock_app();
         let fake = "/nonexistent/override/bin/server";
-        let resolved = resolve_launcher_path_with(app.handle(), Some(OsString::from(fake)));
+        let resolved = resolve_launcher_with(app.handle(), Some(OsString::from(fake)));
         assert_eq!(
-            resolved == std::path::Path::new(fake),
+            resolved == Launcher::Named(PathBuf::from(fake)),
             cfg!(debug_assertions)
         );
     }

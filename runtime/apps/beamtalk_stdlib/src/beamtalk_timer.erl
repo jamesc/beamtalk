@@ -420,18 +420,9 @@ is_answered_without_mailbox(_Self, Selector, _Args) when
     Selector =:= stop; Selector =:= 'stopWith:'; Selector =:= 'stopWith:timeout:'
 ->
     false;
-is_answered_without_mailbox(_Self, Selector, _Args) when
-    Selector =:= deferReply;
-    Selector =:= 'after:';
-    Selector =:= 'watch:then:';
-    %% Compiled in place at a direct send, so no actor is asked either.
-    Selector =:= 'ifNotNil:';
-    Selector =:= 'ifNil:ifNotNil:';
-    Selector =:= 'ifNotNil:ifNil:'
-->
-    true;
 is_answered_without_mailbox(Self, Selector, Args) ->
-    beamtalk_actor_send:needs_resolved_pid(Selector) orelse
+    beamtalk_actor_waits:never_reaches_an_actor(Selector) orelse
+        beamtalk_actor_send:needs_resolved_pid(Selector) orelse
         beamtalk_message_dispatch:from_reference(Self, Selector, Args) =/= ask_actor.
 
 -spec after_error(atom(), binary()) -> #beamtalk_error{}.

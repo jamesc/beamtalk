@@ -1377,6 +1377,9 @@ persist_metadata_to_disk(State) ->
         <<"node_name">> => atom_to_binary(State#state.node_name, utf8),
         %% For a list of workspaces, which can't ask each one (BT-7347).
         <<"beamtalk_version">> => beamtalk_version:app_vsn(beamtalk_runtime),
+        %% The run it is of (BT-7348): an older Beamtalk that runs the workspace
+        %% later keeps both keys, and its own process is another one.
+        <<"beamtalk_version_pid">> => list_to_integer(os:getpid()),
         <<"repl_port">> =>
             case State#state.repl_port of
                 undefined -> null;

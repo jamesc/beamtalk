@@ -1,25 +1,25 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Where `beamtalk ide` gets the IDE from (BT-7276): a folder the person
-//! names, the build in Beamtalk's own source tree, or the archive that was
-//! published for exactly this version, downloaded once.
+//! Where `beamtalk ide` and the desktop app get the IDE from (BT-7276,
+//! BT-7348): a folder the person names (the command only), the build in
+//! Beamtalk's own source tree, or the archive that was published for exactly
+//! this version, downloaded once.
 //!
-//! **DDD Context:** CLI
+//! **DDD Context:** Desktop Shell
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
-use beamtalk_cli::env::{BeamtalkPaths, Env};
-use beamtalk_desktop_broker::ide_release::{embedded_version, same_build, version_file};
-use beamtalk_desktop_broker::reap;
-use beamtalk_desktop_broker::spawn::LAUNCHER_IN_RELEASE;
-use beamtalk_process::errln;
+use beamtalk_process::erl::Env;
+use beamtalk_process::file_lock::{locking_disabled, open_and_lock};
+use beamtalk_workspace::sha256_hex;
 use miette::{Context, IntoDiagnostic, Result, miette};
 
-use crate::commands::dir_lock::lock_file_announcing;
-use crate::diagnostic::with_help;
+use crate::ide_release::{embedded_version, same_build, version_file};
+use crate::reap;
+use crate::spawn::LAUNCHER_IN_RELEASE;
 
 /// The folder `just dist-liveview` builds the IDE into.
 const BUILD_FOLDER: &str = "dist-liveview";
@@ -32,7 +32,7 @@ const STAGING_PREFIX: &str = ".download-";
 
 /// A built IDE on this computer.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Ide {
+pub struct Ide {
     pub root: PathBuf,
     /// The version it was built as; `None` if it doesn't say.
     pub version: Option<String>,
@@ -42,7 +42,8 @@ pub(super) struct Ide {
 
 impl Ide {
     /// The IDE in `root`, or `None` if there is none.
-    fn at(root: PathBuf) -> Option<Self> {
+    #[must_use]
+    pub fn at(root: PathBuf) -> Option<Self> {
         root.join(LAUNCHER_IN_RELEASE).is_file().then(|| Self {
             version: embedded_version(&root),
             root,
@@ -50,14 +51,17 @@ impl Ide {
         })
     }
 
-    pub(super) fn launcher(&self) -> PathBuf {
+    /// The program that starts it.
+    #[must_use]
+    pub fn launcher(&self) -> PathBuf {
         self.root.join(LAUNCHER_IN_RELEASE)
     }
 
     /// What the person should know before this IDE runs with the command of
     /// `cli_version`: that the versions differ, or that a build in the source
     /// tree is older than its sources.
-    pub(super) fn warning(&self, cli_version: &str) -> Option<String> {
+    #[must_use]
+    pub fn warning(&self, cli_version: &str) -> Option<String> {
         let Some(version) = &self.version else {
             return Some(format!(
                 "The IDE in {} doesn't say which version it is; this command is {cli_version}.",
@@ -124,9 +128,96 @@ fn has_newer_file(path: &Path, built: SystemTime) -> bool {
     meta.is_file() && meta.modified().is_ok_and(|modified| modified > built)
 }
 
-/// The folder below the Beamtalk home that `beamtalk ide` keeps its things in.
-pub(super) fn ide_home(paths: &BeamtalkPaths) -> Result<PathBuf> {
-    Ok(paths.root()?.join("ide"))
+/// The folder below the Beamtalk home `root` that `beamtalk ide` keeps its things in.
+#[must_use]
+pub fn ide_home(root: &Path) -> PathBuf {
+    root.join("ide")
+}
+
+/// Whether `text` has the form of a version. It becomes the name of a folder
+/// and a part of an address, and the app takes it from a workspace's files.
+fn is_version(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_digit())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
+}
+
+/// The first release whose IDE the desktop app takes from anywhere but itself. Earlier ones were
+/// never opened in its window, and those before 0.10 lack the page it shows.
+const FIRST_FOR_THE_APP: (u32, u32) = (0, 11);
+
+/// Whether the IDE of `version` works in a window of the desktop app.
+fn works_in_the_app(version: &str) -> bool {
+    let mut numbers = version.split('.').map(str::parse);
+    match (numbers.next(), numbers.next()) {
+        (Some(Ok(major)), Some(Ok(minor))) => (major, minor) >= FIRST_FOR_THE_APP,
+        _ => false,
+    }
+}
+
+/// The variable that names the folder of a built IDE to `beamtalk ide`.
+pub const IDE_DIR_VAR: &str = "BEAMTALK_IDE_DIR";
+
+/// The source tree that the program `cli` was built in, if it still is there; a
+/// link to it counts.
+#[must_use]
+pub fn source_tree_of(cli: &Path) -> Option<PathBuf> {
+    beamtalk_env::source_tree_from_exe_path(&cli.canonicalize().ok()?)
+}
+
+/// The IDE for a workspace that the desktop app opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Choice {
+    /// It is on this computer.
+    Here(Ide),
+    /// It is published, but not on this computer.
+    Published(Archive),
+    /// There is none for that version.
+    None,
+}
+
+/// The IDE that fits a workspace running Beamtalk `version`: the build in
+/// `source_tree`, else the download, else the app's own in `bundled`, else the
+/// published one for `platform` (see [`platform`]). Of a version whose IDE never
+/// worked in the app, only its own.
+///
+/// Unlike [`find`], it takes no build of another version: there the person asks
+/// for the IDE of the tree, here for a project that may run anything.
+#[must_use]
+pub fn choose(
+    root: &Path,
+    source_tree: Option<&Path>,
+    bundled: &Path,
+    version: &str,
+    platform: &str,
+) -> Choice {
+    if !is_version(version) {
+        return Choice::None;
+    }
+    let outside = works_in_the_app(version);
+    let here = [
+        source_tree
+            .filter(|_| outside)
+            .map(|tree| tree.join(BUILD_FOLDER)),
+        outside.then(|| ide_home(root).join(version)),
+        Some(bundled.to_path_buf()),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(Ide::at)
+    .find(|ide| {
+        ide.version
+            .as_deref()
+            .is_some_and(|built| same_build(built, version))
+    });
+    match here {
+        Some(ide) => Choice::Here(ide),
+        None if outside => {
+            Archive::published_for(version, platform, None).map_or(Choice::None, Choice::Published)
+        }
+        None => Choice::None,
+    }
 }
 
 /// The IDE to start: the one in `named` (`--ide-dir` or `BEAMTALK_IDE_DIR`), else
@@ -136,8 +227,8 @@ pub(super) fn ide_home(paths: &BeamtalkPaths) -> Result<PathBuf> {
 /// # Errors
 ///
 /// If `named` holds no IDE: another one is never used in its place.
-pub(super) fn find(
-    paths: &BeamtalkPaths,
+pub fn find(
+    root: &Path,
     named: Option<&Path>,
     source_tree: Option<&Path>,
     cli_version: &str,
@@ -146,13 +237,11 @@ pub(super) fn find(
         // Absolute: the IDE's own launcher changes folders.
         let dir = std::path::absolute(dir).into_diagnostic()?;
         return Ide::at(dir.clone()).map(Some).ok_or_else(|| {
-            with_help(
-                miette!(
-                    "there is no built IDE in {}: it has no {LAUNCHER_IN_RELEASE}",
-                    dir.display()
-                ),
-                "name the folder that `just dist-liveview` built, or an unpacked \
-                     beamtalk-ide archive (`--ide-dir` or `BEAMTALK_IDE_DIR`)",
+            miette!(
+                help = "name the folder that `just dist-liveview` built, or an unpacked \
+                        beamtalk-ide archive (`--ide-dir` or `BEAMTALK_IDE_DIR`)",
+                "there is no built IDE in {}: it has no {LAUNCHER_IN_RELEASE}",
+                dir.display()
             )
         });
     }
@@ -164,29 +253,35 @@ pub(super) fn find(
             ..ide
         }));
     }
-    Ok(Ide::at(ide_home(paths)?.join(cli_version)))
+    Ok(Ide::at(ide_home(root).join(cli_version)))
 }
 
 /// A published IDE archive.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Archive {
+pub struct Archive {
     tag: String,
     label: String,
     platform: String,
 }
 
 impl Archive {
+    /// Whether tomorrow's archive takes the place of this one.
+    #[must_use]
+    pub fn is_nightly(&self) -> bool {
+        self.tag == "nightly"
+    }
+
     /// The archive published for `cli_version` on `platform` (see [`platform`]).
     ///
     /// # Errors
     ///
     /// If there is none, with a help line that says what to do instead.
-    pub(super) fn published_for(
+    pub fn published_for(
         cli_version: &str,
         platform: &str,
         source_tree: Option<&Path>,
     ) -> Result<Self> {
-        let none = |why: String, instead: String| Err(with_help(miette!(why), instead));
+        let none = |why: String, instead: String| Err(miette!(help = instead, "{why}"));
         let (tag, label) = match cli_version.split_once('-') {
             None => (format!("v{cli_version}"), cli_version),
             Some((_, channel)) if channel.starts_with("nightly+") => {
@@ -237,32 +332,50 @@ impl Archive {
         format!("beamtalk-ide-{}-{}.tar.gz", self.label, self.platform)
     }
 
-    pub(super) fn url(&self) -> String {
+    /// What to ask before it is downloaded.
+    #[must_use]
+    pub fn question(&self, version: &str) -> String {
+        format!(
+            "The IDE for Beamtalk {version} isn't on this computer yet. Download it (up to 40 MB, \
+             once) from {}?",
+            self.url()
+        )
+    }
+
+    /// Its address.
+    #[must_use]
+    pub fn url(&self) -> String {
         format!("{RELEASES}/download/{}/{}", self.tag, self.file_name())
     }
 
     /// Fetch the archive, check it against its published checksum, unpack it
     /// and put it in place for `cli_version`. Nothing is unpacked, let alone
     /// run, unless the checksum matches; the folder appears complete or not at
-    /// all.
+    /// all. `announce` is called if another process downloads at the moment and
+    /// is waited for.
     ///
     /// # Errors
     ///
     /// If any of that fails, or the archive holds another version.
-    pub(super) fn install(
+    pub fn install(
         &self,
         env: &Env,
-        paths: &BeamtalkPaths,
+        root: &Path,
         cli_version: &str,
         fetch: impl Fn(&str) -> Result<Vec<u8>>,
+        announce: impl FnOnce(),
     ) -> Result<Ide> {
-        let home = ide_home(paths)?;
+        if !is_version(cli_version) {
+            return Err(miette!("'{cli_version}' is no version of Beamtalk"));
+        }
+        let home = ide_home(root);
         std::fs::create_dir_all(&home)
             .into_diagnostic()
             .wrap_err_with(|| format!("cannot create {}", home.display()))?;
-        let _lock = lock_file_announcing(env, &home.join(".lock"), "IDE download", || {
-            errln!("Waiting for another `beamtalk ide` that downloads the IDE...");
-        })?;
+        let _lock = (!locking_disabled(env))
+            .then(|| open_and_lock(&home.join(".lock"), "IDE download", announce))
+            .transpose()
+            .into_diagnostic()?;
         let target = home.join(cli_version);
         if let Some(ide) = Ide::at(target.clone()) {
             return Ok(ide); // the other one got it
@@ -272,15 +385,13 @@ impl Archive {
         let checksum = fetch(&format!("{}.sha256", self.url()))?;
         let expected = published_checksum(&checksum, &self.file_name())?;
         let bytes = fetch(&self.url())?;
-        let actual = beamtalk_package::content_hash::sha256_hex(&bytes);
+        let actual = sha256_hex(&bytes);
         if actual != expected {
-            return Err(with_help(
-                miette!(
-                    "{} doesn't match its published checksum (expected {expected}, got \
-                     {actual}); nothing was unpacked",
-                    self.file_name()
-                ),
-                "run the command again; a nightly may have been replaced during the download",
+            return Err(miette!(
+                help = "try again; a nightly may have been replaced during the download",
+                "{} doesn't match its published checksum (expected {expected}, got {actual}); \
+                 nothing was unpacked",
+                self.file_name()
             ));
         }
 
@@ -296,14 +407,12 @@ impl Archive {
         let ide = Ide::at(unpacked)
             .ok_or_else(|| miette!("{} holds no {LAUNCHER_IN_RELEASE}", self.file_name()))?;
         if ide.version.as_deref() != Some(cli_version) {
-            return Err(with_help(
-                miette!(
-                    "the IDE published as {} is version {}, but this command is {cli_version}",
-                    self.label,
-                    ide.version.as_deref().unwrap_or("unknown")
-                ),
-                "a nightly is replaced every day: install the current nightly of Beamtalk, then \
-                 run `beamtalk ide` again",
+            return Err(miette!(
+                help = "a nightly is replaced every day: install the current nightly of \
+                        Beamtalk, then try again",
+                "the IDE published as {} is version {}, not {cli_version}",
+                self.label,
+                ide.version.as_deref().unwrap_or("unknown")
             ));
         }
         // A folder without a launcher (see above): what is left of an IDE that
@@ -314,7 +423,7 @@ impl Archive {
         std::fs::rename(&ide.root, &target)
             .into_diagnostic()
             .wrap_err_with(|| format!("cannot put the IDE in place at {}", target.display()))?;
-        remove_old_downloads(&home, cli_version);
+        remove_old_downloads(root, cli_version);
         Ok(Ide {
             root: target,
             ..ide
@@ -323,7 +432,8 @@ impl Archive {
 }
 
 /// This computer in the words of the archive names (`linux-x86_64`).
-pub(super) fn platform() -> String {
+#[must_use]
+pub fn platform() -> String {
     let arch = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => "arm64",
         (_, arch) => arch,
@@ -365,20 +475,26 @@ fn remove_leftovers(home: &Path) {
 
 /// Keep the IDE just downloaded for `current` and the newest other one, and
 /// remove the rest: a nightly user would otherwise gather one a day. Leaves
-/// alone what `beamtalk ide` has running and everything that is no download.
-/// Only under the download lock.
-fn remove_old_downloads(home: &Path, current: &str) {
+/// alone what `beamtalk ide` or the desktop app has running and everything that
+/// is no download. Only under the download lock.
+fn remove_old_downloads(root: &Path, current: &str) {
+    let home = ide_home(root);
     // Without knowing all that runs, nothing is removed.
-    let Ok((running, true)) = reap::load_records(&home.join("running")) else {
+    let (Ok((mut running, true)), Ok((of_the_app, true))) = (
+        reap::load_records(&home.join("running")),
+        reap::load_records(&reap::state_dir_in(root)),
+    ) else {
         return;
     };
+    // An app from before BT-7348 names no version: it runs only its own IDE.
+    running.extend(of_the_app);
     let in_use = |version: &str| {
         running
             .iter()
             .filter_map(|front| front.owner.as_ref())
             .any(|owner| owner.ide_version == version)
     };
-    let mut others: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(home)
+    let mut others: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(&home)
         .into_iter()
         .flatten()
         .flatten()
@@ -408,22 +524,39 @@ fn remove_old_downloads(home: &Path, current: &str) {
 }
 
 /// Fetch `url` with `curl`, over HTTPS only.
-pub(super) fn fetch(url: &str) -> Result<Vec<u8>> {
+///
+/// # Errors
+///
+/// If `curl` is missing or the download fails.
+pub fn fetch(url: &str) -> Result<Vec<u8>> {
+    // A file, not a pipe: after a stall curl can start it anew.
+    let file = tempfile::NamedTempFile::new().into_diagnostic()?;
     let output = Command::new("curl")
         .args(["--proto", "=https", "--proto-redir", "=https"])
         .args(["--fail", "--location", "--silent", "--show-error"])
-        .args(["--connect-timeout", "30", "--retry", "3", "--", url])
+        // A transfer that stalls ends too: others wait for it.
+        .args([
+            "--connect-timeout",
+            "30",
+            "--speed-limit",
+            "1",
+            "--speed-time",
+            "60",
+        ])
+        .args(["--retry", "3", "--output"])
+        .arg(file.path())
+        .args(["--", url])
         .stdin(Stdio::null())
         .output()
         .map_err(|e| {
-            with_help(
-                miette!("cannot run `curl` to download the IDE: {e}"),
-                "install curl, or download the archive yourself and name its folder with \
-                 `--ide-dir`",
+            miette!(
+                help = "install curl, or download the archive yourself and name its folder with \
+                        `--ide-dir`",
+                "cannot run `curl` to download the IDE: {e}"
             )
         })?;
     if output.status.success() {
-        return Ok(output.stdout);
+        return std::fs::read(file.path()).into_diagnostic();
     }
     Err(miette!(
         "cannot download {url}: {}",
@@ -449,9 +582,9 @@ mod tests {
         write(&version_file(root), &format!("15.2 {version}"));
     }
 
-    fn home() -> (tempfile::TempDir, BeamtalkPaths) {
+    fn home() -> (tempfile::TempDir, PathBuf) {
         let tmp = tempfile::TempDir::new().unwrap();
-        let paths = BeamtalkPaths::for_root(tmp.path().join("home"));
+        let paths = tmp.path().join("home");
         (tmp, paths)
     }
 
@@ -466,7 +599,7 @@ mod tests {
         let found = |named: Option<&Path>| find(&paths, named, Some(&tree), "1.0.0").unwrap();
         assert_eq!(found(None), None);
 
-        let downloaded = ide_home(&paths).unwrap().join("1.0.0");
+        let downloaded = ide_home(&paths).join("1.0.0");
         build_ide(&downloaded, "1.0.0");
         assert_eq!(found(None).unwrap().root, downloaded);
 
@@ -480,9 +613,62 @@ mod tests {
     }
 
     #[test]
+    fn a_project_gets_the_ide_that_fits_what_it_runs() {
+        let (tmp, root) = home();
+        let (tree, bundled) = (tmp.path().join("tree"), tmp.path().join("bundled"));
+        let on = |platform, version| choose(&root, Some(&tree), &bundled, version, platform);
+        let of = |version| on("macos-arm64", version);
+        let here = |choice| match choice {
+            Choice::Here(ide) => ide.root,
+            other => panic!("{other:?}"),
+        };
+        build_ide(&bundled, "0.12.0");
+        // The app's own spares a download, but comes last.
+        assert_eq!(here(of("0.12.0")), bundled);
+        let downloaded = ide_home(&root).join("0.12.0");
+        build_ide(&downloaded, "0.12.0");
+        assert_eq!(here(of("0.12.0")), downloaded);
+        build_ide(&tree.join(BUILD_FOLDER), "0.12.0");
+        assert_eq!(here(of("0.12.0")), tree.join(BUILD_FOLDER));
+        assert_eq!(here(of("0.12.0-dev+abc1234")), tree.join(BUILD_FOLDER));
+
+        // None of them fits: only then is one fetched.
+        let url = "https://github.com/jamesc/beamtalk/releases/download/v0.11.0/beamtalk-ide-0.11.0-macos-arm64.tar.gz";
+        assert!(matches!(of("0.11.0"), Choice::Published(archive) if archive.url() == url));
+        assert!(matches!(of("1.2.0"), Choice::Published(_)));
+        assert_eq!(of("0.11.0-dev+abc1234"), Choice::None);
+        // Its IDE has no page `/next`.
+        assert_eq!(of("0.9.0"), Choice::None);
+        build_ide(&tree.join(BUILD_FOLDER), "0.9.0");
+        assert_eq!(of("0.9.0"), Choice::None);
+        assert_eq!(on("windows-x86_64", "0.11.0"), Choice::None);
+    }
+
+    #[test]
+    fn what_has_not_the_form_of_a_version_never_becomes_a_path() {
+        let (tmp, root) = home();
+        build_ide(&root, "0.12.0");
+        for version in ["..", "../../x", "", "unknown", "0.1/../..", "1 2"] {
+            let choice = choose(&root, None, tmp.path(), version, "linux-x86_64");
+            assert_eq!(choice, Choice::None, "{version}");
+            let refused = Archive::published_for("0.12.0", "linux-x86_64", None)
+                .unwrap()
+                .install(
+                    &Env::default(),
+                    &root,
+                    version,
+                    |_| panic!("fetched for {version}"),
+                    || {},
+                );
+            assert!(refused.is_err(), "{version}");
+        }
+        assert!(Ide::at(root).is_some());
+    }
+
+    #[test]
     fn a_named_folder_without_an_ide_is_an_error_not_a_fallback() {
         let (tmp, paths) = home();
-        build_ide(&ide_home(&paths).unwrap().join("1.0.0"), "1.0.0");
+        build_ide(&ide_home(&paths).join("1.0.0"), "1.0.0");
         let err = find(&paths, Some(&tmp.path().join("empty")), None, "1.0.0").unwrap_err();
         assert!(err.to_string().contains("no built IDE"), "{err}");
         assert!(help(&err).contains("BEAMTALK_IDE_DIR"));
@@ -491,7 +677,7 @@ mod tests {
     #[test]
     fn a_download_of_another_version_is_not_found() {
         let (_tmp, paths) = home();
-        build_ide(&ide_home(&paths).unwrap().join("1.0.0"), "1.0.0");
+        build_ide(&ide_home(&paths).join("1.0.0"), "1.0.0");
         assert_eq!(find(&paths, None, None, "1.0.1").unwrap(), None);
     }
 
@@ -597,7 +783,7 @@ mod tests {
     }
 
     fn sha256_line(bytes: &[u8], name: &str) -> Vec<u8> {
-        let hex = beamtalk_package::content_hash::sha256_hex(bytes);
+        let hex = sha256_hex(bytes);
         format!("{hex}  {name}\n").into_bytes()
     }
 
@@ -613,24 +799,21 @@ mod tests {
 
     /// Install the nightly from `archive`, published with `checksum`; also
     /// returns the addresses that were fetched.
-    fn install(
-        paths: &BeamtalkPaths,
-        archive: &[u8],
-        checksum: &[u8],
-    ) -> (Result<Ide>, Vec<String>) {
+    fn install(paths: &Path, archive: &[u8], checksum: &[u8]) -> (Result<Ide>, Vec<String>) {
         let fetched = RefCell::new(Vec::new());
         let result = Archive::published_for(NIGHTLY, "linux-x86_64", None)
             .unwrap()
-            .install(&Env::default(), paths, NIGHTLY, |url| {
-                fetched.borrow_mut().push(url.to_string());
-                Ok(
-                    if Path::new(url).extension().is_some_and(|e| e == "sha256") {
-                        checksum.to_vec()
-                    } else {
-                        archive.to_vec()
-                    },
-                )
-            });
+            .install(
+                &Env::default(),
+                paths,
+                NIGHTLY,
+                |url| {
+                    fetched.borrow_mut().push(url.to_string());
+                    let sum = Path::new(url).extension().is_some_and(|e| e == "sha256");
+                    Ok(if sum { checksum } else { archive }.to_vec())
+                },
+                || {},
+            );
         (result, fetched.into_inner())
     }
 
@@ -641,7 +824,7 @@ mod tests {
         let (_tmp, paths) = home();
         let archive = packed("nightly", NIGHTLY);
         let checksum = sha256_line(&archive, ASSET);
-        let ide_home = ide_home(&paths).unwrap();
+        let ide_home = ide_home(&paths);
         // Left behind by a download that was killed.
         write(&ide_home.join(".download-old/x"), "");
 
@@ -658,9 +841,15 @@ mod tests {
     #[test]
     fn a_download_leaves_the_newest_other_one_and_what_runs() {
         let (_tmp, paths) = home();
-        let ide_home = ide_home(&paths).unwrap();
+        let ide_home = ide_home(&paths);
         let now = SystemTime::now();
-        for (version, days) in [("0.8.0", 4), ("0.9.0", 3), ("0.10.0", 2), ("0.11.0", 1)] {
+        for (version, days) in [
+            ("0.7.0", 5),
+            ("0.8.0", 4),
+            ("0.9.0", 3),
+            ("0.10.0", 2),
+            ("0.11.0", 1),
+        ] {
             build_ide(&ide_home.join(version), version);
             std::fs::File::options()
                 .write(true)
@@ -682,6 +871,11 @@ mod tests {
         };
         let running = ide_home.join("running");
         reap::save_record(&running, &front).unwrap();
+        let of_the_app = reap::FrontRecord {
+            owner: Some(reap::FrontOwner::this_process("0.7.0")),
+            ..front
+        };
+        reap::save_record(&reap::state_dir_in(&paths), &of_the_app).unwrap();
         // What this one says about a running IDE can't be read.
         let unreadable = running.join("half-written.json");
         write(&unreadable, "{");
@@ -696,7 +890,7 @@ mod tests {
         install(&paths, &archive, &checksum).0.unwrap();
         assert_eq!(
             entries(&ide_home),
-            ["0.11.0", NIGHTLY, "0.9.0", "mine", "running"]
+            ["0.11.0", NIGHTLY, "0.7.0", "0.9.0", "mine", "running"]
         );
     }
 
@@ -714,7 +908,7 @@ mod tests {
             let (result, _) = install(&paths, &archive, &checksum);
             let message = result.unwrap_err().to_string();
             assert!(message.contains("nothing was unpacked"), "{message}");
-            assert_eq!(entries(&ide_home(&paths).unwrap()), Vec::<String>::new());
+            assert_eq!(entries(&ide_home(&paths)), Vec::<String>::new());
         }
     }
 
@@ -726,6 +920,6 @@ mod tests {
         let err = result.unwrap_err();
         assert!(err.to_string().contains("0.12.0-nightly+fffffff"), "{err}");
         assert!(help(&err).contains("current nightly"));
-        assert_eq!(entries(&ide_home(&paths).unwrap()), Vec::<String>::new());
+        assert_eq!(entries(&ide_home(&paths)), Vec::<String>::new());
     }
 }
