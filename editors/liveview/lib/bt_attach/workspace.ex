@@ -2179,6 +2179,21 @@ defmodule BtAttach.Workspace do
     end
   end
 
+  @doc """
+  From now on the workspace records with `turn` each change that is made on the connections
+  with `key`, until `close_turn/1` or the end of `owner` (ADR 0169 Decision 4).
+  """
+  @spec open_turn(String.t(), String.t(), pid()) :: :ok | {:error, term()}
+  def open_turn(key, turn, owner),
+    do:
+      agent_turn(dispatch_browse("agent-turn", %{"key" => key, "turn" => turn, "owner" => owner}))
+
+  @spec close_turn(String.t()) :: :ok | {:error, term()}
+  def close_turn(key), do: agent_turn(dispatch_browse("agent-turn", %{"key" => key}))
+
+  defp agent_turn({:value, %{"turn" => _}}), do: :ok
+  defp agent_turn(other), do: edit_error(other)
+
   @doc "What `revert_entries/1` left alone, and why, as a line of text."
   def left_text(%{class: class, selector: nil, reason: reason}), do: "#{class}: #{reason}"
 

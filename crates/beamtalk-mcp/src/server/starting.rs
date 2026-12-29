@@ -71,6 +71,8 @@ impl StartingMcp {
     }
 
     fn begin(&self, mut slot: OwnedMutexGuard<Slot>) {
+        // Stays if the task panics, so that a waiting call doesn't begin again and again.
+        *slot = Slot::Failed("the start ended unexpectedly.".to_string());
         let connecting = (self.connect)();
         let path_policy = self.path_policy.clone();
         tokio::spawn(async move {
@@ -166,6 +168,17 @@ impl ServerHandler for StartingMcp {
     }
 
     async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, rmcp::ErrorData> {
+        // The call begins before it waits for the workspace (BT-7372).
+        crate::client::in_tool_call(self.answer(request, context)).await
+    }
+}
+
+impl StartingMcp {
+    async fn answer(
         &self,
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
@@ -266,6 +279,29 @@ mod tests {
             "{text}"
         );
         assert_eq!(evaluate(&client).await, (Some(false), "7".to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_start_that_panics_is_told_like_one_that_fails() {
+        let server = StartingMcp::new(PathPolicy::Unconfined, || {
+            Box::pin(async { panic!("a bug") })
+        });
+        let (is_error, text) = evaluate(&serve(server).await).await;
+        assert_eq!(is_error, Some(true));
+        assert!(text.contains("the start ended unexpectedly"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_call_began_when_the_client_made_it() {
+        crate::client::in_tool_call(async {
+            let made = crate::client::call_began();
+            tokio::time::sleep(Duration::from_millis(5)).await; // sleep: a later clock
+            crate::client::in_tool_call(async {
+                assert_eq!(crate::client::call_began(), made);
+            })
+            .await;
+        })
+        .await;
     }
 
     #[test]

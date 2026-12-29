@@ -165,6 +165,34 @@ pub struct ConnectionTerms {
     /// The workspace interrupts what a connection still evaluates when the
     /// connection ends (`--interrupt-on-disconnect`, BT-7277).
     pub interrupt_on_disconnect: bool,
+    /// The key under which an IDE says which question its agent works on
+    /// (`--turns`, BT-7372).
+    pub turns: Option<String>,
+}
+
+tokio::task_local! {
+    /// When the tool call that runs in this task began, in milliseconds of the machine's clock.
+    static CALL_BEGAN: u64;
+}
+
+/// Run the tool call `call`: each request it sends says when the call began (BT-7372). A call
+/// can go on after the question it was made for has ended, and the workspace tells it by this
+/// from one of the next question. Within a call that waited for the workspace, the time at
+/// which that one began stays.
+pub async fn in_tool_call<F: Future>(call: F) -> F::Output {
+    let began = call_began().unwrap_or_else(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|now| u64::try_from(now.as_millis()).ok())
+            .unwrap_or(0)
+    });
+    CALL_BEGAN.scope(began, call).await
+}
+
+/// When the tool call began that runs in this task, if one does.
+pub(crate) fn call_began() -> Option<u64> {
+    CALL_BEGAN.try_with(|began| *began).ok()
 }
 
 impl std::fmt::Debug for ReplClient {
@@ -445,6 +473,11 @@ impl ReplClient {
         if request.get("id").is_none_or(serde_json::Value::is_null) {
             let n = self.next_id.fetch_add(1, Ordering::Relaxed);
             request["id"] = serde_json::Value::String(format!("mcp-{n}"));
+        }
+        if self.terms.turns.is_some()
+            && let Some(began) = call_began()
+        {
+            request = RequestBuilder::with_call_began(request, began);
         }
         let text =
             serde_json::to_string(&request).map_err(|e| format!("Failed to serialize: {e}"))?;
@@ -1339,6 +1372,9 @@ where
     if terms.interrupt_on_disconnect {
         handshake = handshake.with_interrupt_on_disconnect();
     }
+    if let Some(key) = &terms.turns {
+        handshake = handshake.with_turns(key);
+    }
     if let Some(nonce) = nonce {
         handshake = handshake.with_identity_check(nonce, &fresh_challenge());
     }
@@ -1760,8 +1796,8 @@ mod tests {
                 file.to_string_lossy()
             );
             let terms = ConnectionTerms {
-                access: None,
                 interrupt_on_disconnect,
+                ..ConnectionTerms::default()
             };
             let client =
                 Arc::new(ReplClient::connect_with_resume(port, &cookie, None, None, terms).await?);

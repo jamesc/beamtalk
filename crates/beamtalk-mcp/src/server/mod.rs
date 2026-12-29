@@ -19,9 +19,13 @@
 use std::sync::Arc;
 
 use rmcp::{
-    ServerHandler,
-    handler::server::router::tool::ToolRouter,
-    model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig},
+    RoleServer, ServerHandler,
+    handler::server::{router::tool::ToolRouter, tool::ToolCallContext},
+    model::{
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+        ServerCapabilities, ServerConfig,
+    },
+    service::RequestContext,
     tool_handler,
 };
 
@@ -420,6 +424,16 @@ pub(crate) use check_response;
 
 #[tool_handler]
 impl ServerHandler for BeamtalkMcp {
+    /// What `#[tool_handler]` would write, with the time at which the call began (BT-7372).
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, rmcp::ErrorData> {
+        let call = ToolCallContext::new(self, request, context);
+        crate::client::in_tool_call(Self::tool_router().call(call)).await
+    }
+
     fn get_info(&self) -> ServerConfig {
         server_config()
     }
