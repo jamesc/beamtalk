@@ -198,7 +198,10 @@ fn without_ending(word: &str) -> &str {
             let mut last = rest.chars().rev();
             let end = last.next();
             let doubled = end.is_some() && end == last.next();
-            if ending != "s" && doubled && !matches!(end, Some('l' | 's' | 'z')) {
+            // `call`, but not `cancell`.
+            let its_own =
+                matches!(end, Some('s' | 'z')) || (end == Some('l') && rest.chars().count() <= 5);
+            if ending != "s" && doubled && !its_own {
                 return &rest[..rest.len() - end.map_or(0, char::len_utf8)];
             }
             return rest;
@@ -222,6 +225,8 @@ mod tests {
             ("running", "run it"),
             ("duplicates", "withoutDuplicatesBy:"),
             ("calling", "call it"),
+            ("cancelled", "cancel it"),
+            ("installed", "install it"),
             ("client", "HTTPClient"),
             ("http", "HTTPClient"),
             ("withoutDuplicates", "without them"),

@@ -144,9 +144,10 @@ mod tests {
     #[cfg(target_os = "linux")]
     use super::storage::read_proc_start_time;
     use super::storage::{
-        NodeInfo, WorkspaceMetadata, cleanup_stale_node_info, generate_cookie, read_port_file,
-        read_workspace_cookie, save_node_info, save_workspace_cookie, save_workspace_metadata,
-        validate_workspace_name, workspace_dir, workspace_id_for, workspace_lockfile_path,
+        NodeInfo, WorkspaceMetadata, cleanup_stale_node_info, generate_cookie, mark_unused,
+        mark_used, read_port_file, read_workspace_cookie, save_node_info, save_workspace_cookie,
+        save_workspace_metadata, validate_workspace_name, workspace_dir, workspace_id_for,
+        workspace_lockfile_path,
     };
     use super::*;
     use beamtalk_cli::env::{BeamtalkPaths, Env};
@@ -932,6 +933,18 @@ mod tests {
         let found = find_workspace_by_project_path(paths, &project_path).unwrap();
         assert!(found.is_some(), "Should find workspace by project path");
         assert_eq!(found.unwrap(), ws.id);
+
+        // One that a start left without a node is nobody's (BT-7373).
+        mark_unused(paths, &ws.id).unwrap();
+        assert_eq!(
+            find_workspace_by_project_path(paths, &project_path).unwrap(),
+            None
+        );
+        mark_used(paths, &ws.id).unwrap();
+        assert_eq!(
+            find_workspace_by_project_path(paths, &project_path).unwrap(),
+            Some(ws.id.clone())
+        );
     }
 
     #[test]
