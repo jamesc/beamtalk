@@ -205,6 +205,13 @@ defmodule BtAttachWeb.Live.Next.ClassListTest do
     assert keys.("Unknown") == []
   end
 
+  test "a folder called elsewhere is not the group of that name" do
+    rows = [row("Far", @home <> "/src/elsewhere/far.bt") | shop()]
+    groups = groups(rows, open: ["project", "project/elsewhere"])
+    assert names(groups, "project/elsewhere") == ["Far"]
+    assert [%{open: false, rows: []}] = Enum.filter(groups, &(&1.title == "Elsewhere"))
+  end
+
   test "with only the library there, it is open" do
     assert names(groups([List.last(shop())]), "stdlib") == ["Value"]
   end

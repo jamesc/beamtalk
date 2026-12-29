@@ -551,11 +551,24 @@ defmodule BtAttachWeb.NextLiveTest do
       send(view.pid, :next_code)
       assert has_element?(view, fold.("project/books", false))
 
+      # Its file moves: the row goes with it, and stays in sight.
+      Stub.set_browse_classes(
+        for row <- rows do
+          if row["name"] == "Ledger",
+            do: %{row | "source_file" => "src/old/ledger.bt"},
+            else: row
+        end
+      )
+
+      send(view.pid, :next_code)
+      assert has_element?(view, fold.("project/old", true))
+      assert has_element?(view, ".below .item.on", "Ledger")
+
       # The choice outlives the next class.
       view |> element(".order button", "A–Z") |> render_click()
       view |> element(~s(.list .item[style][href="/next/code/Counter"])) |> render_click()
       assert has_element?(view, ".order .on", "A–Z")
-      refute has_element?(view, ".fold", "books")
+      refute has_element?(view, ".fold", "old")
 
       view = open(conn, "/next/code/HttpClient")
       assert has_element?(view, fold.("package:HTTP", true))

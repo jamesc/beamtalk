@@ -167,19 +167,22 @@ defmodule BtAttachWeb.Live.Next.Code do
   end
 
   @doc """
-  Open the groups in which `class` stands, once when the page turns to it. What is
-  open stays open, so that the list does not move under the pointer, and a group that
-  the reader closes again stays closed.
+  Open the groups in which `class` stands, once when the page turns to it or its file
+  moves. What is open stays open, so that the list does not move under the pointer, and
+  a group that the reader closes again stays closed.
   """
-  def reveal(%{assigns: %{revealed: class}} = socket, class), do: socket
+  def reveal(%{assigns: %{places: places, revealed: revealed}} = socket, class) do
+    case places[class] do
+      nil ->
+        socket
 
-  def reveal(%{assigns: %{places: places}} = socket, class) do
-    if Map.has_key?(places, class) do
-      socket
-      |> update(:open_groups, &MapSet.union(&1, MapSet.new(ClassList.keys_to(places, class))))
-      |> assign(:revealed, class)
-    else
-      socket
+      place when {class, place} == revealed ->
+        socket
+
+      place ->
+        socket
+        |> update(:open_groups, &MapSet.union(&1, MapSet.new(ClassList.keys_to(places, class))))
+        |> assign(:revealed, {class, place})
     end
   end
 
