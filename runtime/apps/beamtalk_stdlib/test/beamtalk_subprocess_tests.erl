@@ -929,8 +929,8 @@ unknown_key_refused(Mod, Extra, Key, Near) ->
     {error, Err} = Mod:start(Config),
     ?assertMatch(#beamtalk_error{kind = argument_error, selector = 'spawnWith:'}, Err),
     {beamtalk_string, Message} = Err#beamtalk_error.message,
-    ?assertNotEqual(nomatch, string:find(Message, Key)),
-    ?assertNotEqual(nomatch, string:find(Message, "mean " ++ Near)).
+    ?assertNotEqual(nomatch, string:find(Message, "`" ++ Key ++ "`")),
+    ?assertNotEqual(nomatch, string:find(Message, "mean `" ++ Near ++ "`?")).
 
 %% `notify` is `ReactiveSubprocess`'s alone, and a misspelt `executable` is
 %% named rather than reported as missing.
@@ -943,7 +943,7 @@ spawn_with_key_of_neither_class_is_named_test() ->
     ),
     {error, #beamtalk_error{message = {beamtalk_string, Message}}} =
         beamtalk_subprocess:start(#{executble => <<"/bin/cat">>}),
-    ?assertNotEqual(nomatch, string:find(Message, "mean #executable")).
+    ?assertNotEqual(nomatch, string:find(Message, "mean `#executable`?")).
 
 %% BT-6933: a server that crashes while starting names why in the message.
 open_names_why_the_server_did_not_start_test() ->

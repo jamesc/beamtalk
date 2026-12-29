@@ -1186,8 +1186,8 @@ assert_unknown_class(Name, Response) ->
     Decoded = beamtalk_test_repl:assert_error_response(Response),
     ?assertEqual(<<"class_not_found">>, maps:get(<<"error_kind">>, Decoded)),
     ?assertEqual(
-        <<"No class is called ", Name/binary,
-            ".\nHint: Use Workspace classes to see loaded classes.">>,
+        <<"No class is called `", Name/binary,
+            "`.\nHint: Use Workspace classes to see loaded classes.">>,
         maps:get(<<"error">>, Decoded)
     ).
 

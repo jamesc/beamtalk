@@ -386,8 +386,12 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> element(".empty button", "Load the project") |> render_click()
       render_async(view)
 
-      assert view |> element(".entry .amber") |> render() =~
-               "Warning: No class is called `Nowhere`. In src/a.bt at line 10\nHint: Not defined.\n" <>
+      assert view
+             |> element(".entry .amber")
+             |> render()
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.text() =~
+               "Warning: No class is called Nowhere. In src/a.bt at line 10\nHint: Not defined.\n" <>
                  "Warning: Integer has no"
     end
 
@@ -3685,7 +3689,7 @@ defmodule BtAttachWeb.NextLiveTest do
            "errors" => [],
            "warnings" => [
              "Method 'increment' in Counter declares Integer#{at}8\nHint: Declared -> Integer",
-             "Integer has no fooBar.#{at}12",
+             "Integer has no `fooBar`.#{at}12",
              "Class Counter was replaced"
            ]
          }}

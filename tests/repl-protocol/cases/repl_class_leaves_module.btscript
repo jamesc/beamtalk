@@ -49,7 +49,7 @@ MvSub new extra
 // => #extra
 
 MvSub new p
-// => ERROR: MvSub has no p
+// => ERROR: MvSub has no `p`
 
 MvSub new respondsTo: #extra
 // => true
@@ -76,7 +76,7 @@ MvAsk base
 // => #three
 
 MvSub new extra
-// => ERROR: MvSub has no extra
+// => ERROR: MvSub has no `extra`
 
 // === A class compiled below two ClassBuilder classes ===
 
@@ -102,7 +102,7 @@ MvLow k
 // => #k
 
 MvLow new nothing
-// => ERROR: MvLow has no nothing
+// => ERROR: MvLow has no `nothing`
 
 // === Actors: the state and `initialize` come through a ClassBuilder class ===
 
@@ -228,7 +228,7 @@ MvD new onlyB
 // => #onlyB
 
 MvD new onlyA
-// => ERROR: MvD has no onlyA
+// => ERROR: MvD has no `onlyA`
 
 MvD new isKindOf: MvA
 // => false

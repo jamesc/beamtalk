@@ -63,7 +63,7 @@ fn a_class_method_of_some_class_is_not_reported() {
             let found = run(other, body);
             assert_eq!(found.len(), 1, "{body} with {other}: {found:?}");
             assert!(
-                found[0].contains(class) && found[0].contains("has no zzfrobnicate"),
+                found[0].contains(class) && found[0].contains("has no `zzfrobnicate`"),
                 "{body} with {other}: {found:?}"
             );
         }

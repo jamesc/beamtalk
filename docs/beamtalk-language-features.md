@@ -1354,7 +1354,7 @@ A type author who commits to number-on-the-left arithmetic at all typically impl
 
 ```beamtalk
 5 + "not a vector"
-// => ERROR: String has no plusFromNumber:
+// => ERROR: String has no `plusFromNumber:`
 // => ERROR: '+' cannot combine a number with String — the right operand must be a number, or a value whose class implements 'plusFromNumber:'
 ```
 
@@ -1381,7 +1381,7 @@ A receiver whose class has no `++` raises `does_not_understand`, with a hint on 
 
 ```beamtalk
 nothing := nil
-nothing ++ "x"   // => ERROR: nil has no ++
+nothing ++ "x"   // => ERROR: nil has no `++`
 ```
 
 A `String` or `List` on the left takes only its own kind on the right: `"a" ++ aRoute` raises a `type_error`, and there is no reflected method for it.
@@ -1402,7 +1402,7 @@ Value subclass: Angle
 anAngle := Angle degrees: 370
 anAngle % 360         // => Angle(degrees: 10)
 anAngle -> "north"    // => #(370, "north")
-2.5 % 2               // => ERROR: Float has no %
+2.5 % 2               // => ERROR: Float has no `%`
 ```
 
 The exceptions are the equality operators (a compile error to define, [see below](#equality-operators-cannot-be-overridden)), the `nil` tests (`isNil`, `notNil`, `ifNil:`, `ifNotNil:` and their two-armed forms), `class`, `perform:withArguments:timeout:`, and `self error:`: these are compiled in place for every receiver, and a class's own method is not called.
@@ -1420,7 +1420,7 @@ Comparisons are messages sent to the **receiver**, which decides. `Integer`, `Fl
 ```beamtalk
 #apple < #banana   // => true
 x := nil
-x < 5              // => ERROR: nil has no <
+x < 5              // => ERROR: nil has no `<`
 ```
 
 This holds however the receiver is typed: an untyped local or parameter, an `:: Integer | Nil` field that holds `nil`, or an `:: Integer` parameter or field that was handed a wrong value. A declared type is not enforced at run time (a `Dynamic` argument, an FFI result or a cast can violate it), and the BEAM's `<` is a total order that never raises, so trusting a declaration would answer `nil > 10` with `true`. Only a receiver whose kind the compiler *proves* (a literal, `self` in `Integer`/`Float`/`Character`/`String`) compiles to the bare comparison instruction. Every other receiver is checked at run time with one inline type test: a `:: Integer`-style or `:: String` parameter or field is tested for its declared kind, anything else for a number or character. A receiver that fails the test is sent the operator as a message, so it raises `does_not_understand` (or reaches its own overload). There is no "total order over every value" to fall back on.
@@ -1441,13 +1441,13 @@ This covers every send: an inlined `5 < x`, `perform:`, and the methods built on
 <!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 3 <= nil
-// => ERROR: nil has no lessOrEqualFromNumber:
+// => ERROR: nil has no `lessOrEqualFromNumber:`
 // => ERROR: '<=' cannot order a number against UndefinedObject — the right operand must be a number, or a value whose class implements 'lessOrEqualFromNumber:'
 
 aMoney := (Money new) withCents: 500   // Money as defined below
 499 < aMoney     // => true    (aMoney lessThanFromNumber: 499)
 3 == nil         // => false  // equality stays total
-nil < 3          // => ERROR: nil has no <
+nil < 3          // => ERROR: nil has no `<`
 ```
 
 `nil < 3` and `3 < nil` now fail the same way, so one `on: RuntimeError do:` handler covers both (and `3 + nil`).
@@ -3282,7 +3282,7 @@ printAll: items :: Collection(Object) =>
   items do: [:each | Transcript show: each asString]
 ```
 
-A protocol-typed value is still an object. A send to it resolves against the protocol's own selectors (required and provided) first, then against the methods every object answers (`printString`, `respondsTo:`, `class`, …). Either way the declared return type flows through and the arguments are checked against the declared parameter types: with `size -> Integer` required by `Sized`, `s size` on an `s :: Sized` infers `Integer`; `c between: a and: b` on a `Comparable` infers `Boolean` (`Self` is the protocol, and a generic protocol's type parameters come from the receiver's type arguments, so `xs elements` on an `Enumerable(Integer)` is a `List(Integer)`); `thing printString` infers `String`. Any other selector is a does-not-understand (`Printable has no frobnicate`).
+A protocol-typed value is still an object. A send to it resolves against the protocol's own selectors (required and provided) first, then against the methods every object answers (`printString`, `respondsTo:`, `class`, …). Either way the declared return type flows through and the arguments are checked against the declared parameter types: with `size -> Integer` required by `Sized`, `s size` on an `s :: Sized` infers `Integer`; `c between: a and: b` on a `Comparable` infers `Boolean` (`Self` is the protocol, and a generic protocol's type parameters come from the receiver's type arguments, so `xs elements` on an `Enumerable(Integer)` is a `List(Integer)`); `thing printString` infers `String`. Any other selector is a does-not-understand (`Printable has no `frobnicate``).
 
 ### Automatic Conformance
 
@@ -3897,7 +3897,7 @@ Most code never needs either operator: the checker infers them for you (see the 
 countOrdered: items :: Collection(Object) & Comparable -> Integer => items size
 ```
 
-At a call site the checker tests both halves. `self countOrdered: "abc"` compiles (a `String` is a `Collection` and is `Comparable`). `self countOrdered: 42` is rejected with an `Argument 1 of 'countOrdered:' … expects Collection(Object) & Comparable, got Integer` diagnostic, and `self countOrdered: #(1, 2)` is rejected because `List does not conform to protocol Comparable`. The wording of these messages may change. Both halves count: with a parameter `n :: Integer & Comparable`, `"seven"` and `3.5` are rejected (each is `Comparable` but not an `Integer`), and an argument whose class does not conform to the protocol is rejected even when it passes the class half. Inside the method, `items` is typed as the intersection and answers what any of its members answers: `items size` (from `Collection`) and `items < other` (from `Comparable`) are accepted, and `items frobnicate` draws a `has no frobnicate` warning. The rule also covers a `&` or `\` combined with a union, through aliases at any depth: with `(Symbol \ #north) | Nil`, `#north` is rejected while `#south` and `nil` are accepted, and with `(Integer | String) & Comparable`, `3` and `"s"` are accepted while `3.5` is rejected. An alias to a protocol counts as that protocol on either side of `&` (`Animal & Noisy` with `type Noisy = Barker` requires `Barker`). Use a plain protocol type when only one half matters; `&` earns its keep when a class constraint and a protocol constraint both do. Two unrelated sealed classes intersect to `Never`, so `Integer & String` is never useful.
+At a call site the checker tests both halves. `self countOrdered: "abc"` compiles (a `String` is a `Collection` and is `Comparable`). `self countOrdered: 42` is rejected with an `Argument 1 of 'countOrdered:' … expects Collection(Object) & Comparable, got Integer` diagnostic, and `self countOrdered: #(1, 2)` is rejected because `List does not conform to protocol Comparable`. The wording of these messages may change. Both halves count: with a parameter `n :: Integer & Comparable`, `"seven"` and `3.5` are rejected (each is `Comparable` but not an `Integer`), and an argument whose class does not conform to the protocol is rejected even when it passes the class half. Inside the method, `items` is typed as the intersection and answers what any of its members answers: `items size` (from `Collection`) and `items < other` (from `Comparable`) are accepted, and `items frobnicate` draws a ``has no `frobnicate` `` warning. The rule also covers a `&` or `\` combined with a union, through aliases at any depth: with `(Symbol \ #north) | Nil`, `#north` is rejected while `#south` and `nil` are accepted, and with `(Integer | String) & Comparable`, `3` and `"s"` are accepted while `3.5` is rejected. An alias to a protocol counts as that protocol on either side of `&` (`Animal & Noisy` with `type Noisy = Barker` requires `Barker`). Use a plain protocol type when only one half matters; `&` earns its keep when a class constraint and a protocol constraint both do. Two unrelated sealed classes intersect to `Never`, so `Integer & String` is never useful.
 
 **`\` — documenting a symbol set with members ruled out.** Only symbol singletons can be subtracted, and only from `Symbol` (or from an earlier `\`-chain). `Object \ Number` is not defined; see the limit above.
 
@@ -7812,7 +7812,7 @@ Cart reload
 The reload reports an `instances_suspended` finding with `error` severity (the suspended pids are in its `pids`):
 
 ```text
-1 instance(s) of Cart suspended: Cart class >> migrateFromV1: raised Dictionary has no item — fix the hook and reload again, or stop them via Node current actors
+1 instance(s) of Cart suspended: Cart class >> migrateFromV1: raised Dictionary has no `item` — fix the hook and reload again, or stop them via Node current actors
 ```
 
 The suspended instance's state is intact and inspectable — but not through

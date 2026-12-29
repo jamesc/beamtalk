@@ -32,6 +32,6 @@
 /// gone := Counter spawn
 /// gone stop
 /// [gone increment] on: ConcurrencyError do: [:e | e kind]     // => #actor_dead
-/// [Counter spawn incremet] on: ConcurrencyError do: [:_ | 0]  // => ERROR: has no incremet
+/// [Counter spawn incremet] on: ConcurrencyError do: [:_ | 0]  // => ERROR: has no `incremet`
 /// ```
 RuntimeError subclass: ConcurrencyError

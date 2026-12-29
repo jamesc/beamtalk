@@ -351,7 +351,8 @@ live_registry_test_() ->
 class_side_error_looks_on_the_class_side_test() ->
     Error = beamtalk_error:method_not_there('Counter', class, <<"bt7377 craete:">>, <<"h">>),
     ?assertEqual(
-        {beamtalk_string, <<"Counter class has no bt7377 craete:.">>}, Error#beamtalk_error.message
+        {beamtalk_string, <<"Counter class has no `bt7377 craete:`.">>},
+        Error#beamtalk_error.message
     ),
     ?assertEqual(
         {selector, 'Counter', class, <<"bt7377 craete:">>},

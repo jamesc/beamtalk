@@ -30,7 +30,7 @@
 // BT-3084: DNU message now rendered only by beamtalk_error:generate_message/3
 // (canonical, quoted selector).
 :help Integer nonExistentMethod
-// => ERROR: Integer has no nonExistentMethod
+// => ERROR: Integer has no `nonExistentMethod`
 
 // :help Metaclass — should show metaclass documentation (BT-618)
 // BT-2091: After migrating to Beamtalk help:, Metaclass renders with its
@@ -46,7 +46,7 @@
 // BT-3084: DNU message now rendered only by beamtalk_error:generate_message/3
 // (canonical, quoted selector).
 :help Metaclass nonExistentMethod
-// => ERROR: Metaclass has no nonExistentMethod
+// => ERROR: Metaclass has no `nonExistentMethod`
 
 // BT-990: Class-side method signatures in :help
 // @load tests/repl-protocol/fixtures/class_method_help_fixture.bt
@@ -90,7 +90,7 @@
 
 // A class-side lookup never answers an instance method of the same name.
 :help HelpTestWidget class nonExistentMethod
-// => ERROR: HelpTestWidget class has no nonExistentMethod
+// => ERROR: HelpTestWidget class has no `nonExistentMethod`
 
 :help Integer class
 // => "== Integer class ==_Class methods:_  parse: text :: Binary radix: base :: Integer -> Result(Integer, Error) [sealed]_"

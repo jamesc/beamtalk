@@ -115,7 +115,7 @@ counter getCount
 
 // Wording: the checker reports the now-`String` return breaking `+` as an
 // unresolved-selector (Dnu) diagnostic on the new type — confirmed empirically
-// in `beamtalk_recheck.erl`'s moduledoc ("String has no +").
+// in `beamtalk_recheck.erl`'s moduledoc ("String has no `+`").
 ((killerDemoFindings value) first at: #message) includesSubstring: " has no "
 // => true
 

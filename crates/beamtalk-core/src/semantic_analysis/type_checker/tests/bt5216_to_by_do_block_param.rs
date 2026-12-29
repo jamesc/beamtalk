@@ -28,7 +28,7 @@ typed Value subclass: Tv
     let dnus = dnu_messages(source);
     assert!(
         dnus.iter().any(|m| m.contains("Number has no `bitAnd:`.")),
-        "expected `Number has no bitAnd:`, got: {dnus:?}"
+        "expected Number has no `bitAnd:`, got: {dnus:?}"
     );
 }
 

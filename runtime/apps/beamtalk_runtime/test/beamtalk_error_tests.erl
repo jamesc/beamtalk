@@ -378,7 +378,7 @@ format_safe_2_extracts_error_from_stacktrace_test() ->
     Result = beamtalk_error:format_safe({error, function_clause}, FakeStack),
     ?assert(is_binary(Result)),
     %% Should extract the DNU message, not just "{error,function_clause}"
-    ?assertNotEqual(nomatch, binary:match(Result, <<"nil has no config">>)).
+    ?assertNotEqual(nomatch, binary:match(Result, <<"nil has no `config`">>)).
 
 format_safe_2_uses_reason_when_it_is_beamtalk_error_test() ->
     BtError = beamtalk_error:new(class_not_found, 'MyClass'),
@@ -556,11 +556,11 @@ reason_huge_binary_is_cut_test() ->
 generate_message_unicode_selector_test() ->
     Sel = list_to_atom("x_\x{3bb}:"),
     ?assertEqual(
-        unicode:characters_to_binary("Foo has no x_\x{3bb}:."),
+        unicode:characters_to_binary("Foo has no `x_\x{3bb}:`."),
         beamtalk_error:generate_message(does_not_understand, 'Foo', Sel)
     ),
     ?assertEqual(
-        unicode:characters_to_binary("Foo has no x_\x{3bb}:."),
+        unicode:characters_to_binary("Foo has no `x_\x{3bb}:`."),
         beamtalk_error:generate_message(
             does_not_understand, 'Foo', unicode:characters_to_binary("x_\x{3bb}:")
         )
@@ -1074,3 +1074,18 @@ slow_actor_and_block_arity_test_() ->
             ]
         ]
     ].
+
+%% A start that failed with `signal:reason:` still tells the reason.
+start_reason_hint_keeps_the_reason_test() ->
+    Error = beamtalk_error:with_details(
+        beamtalk_error:with_message(beamtalk_error:new(user_error, 'Error'), <<"cannot bind">>),
+        #{signal_reason => eaddrinuse}
+    ),
+    Shown = beamtalk_error:format(Error),
+    ?assertMatch({_, _}, binary:match(Shown, <<"\nReason: ">>)),
+    ?assertEqual(Shown, beamtalk_error:start_reason_hint(Error)).
+
+class_does_not_understand_says_its_side_test() ->
+    #beamtalk_error{details = Details} =
+        beamtalk_error:class_does_not_understand('Counter', craete),
+    ?assertMatch(#{side := class}, Details).

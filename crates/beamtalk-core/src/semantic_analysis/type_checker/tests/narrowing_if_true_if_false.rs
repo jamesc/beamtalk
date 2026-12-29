@@ -426,7 +426,7 @@ fn bt2624_singleton_union_narrowing_suppresses_branch_warning() {
     let plus_dnu: Vec<_> = unnarrowed
         .diagnostics()
         .iter()
-        .filter(|d| d.message.contains(" no ") && d.message.contains(" no + "))
+        .filter(|d| d.message.contains(" no ") && d.message.contains(" no `+` "))
         .collect();
     assert_eq!(
         plus_dnu.len(),

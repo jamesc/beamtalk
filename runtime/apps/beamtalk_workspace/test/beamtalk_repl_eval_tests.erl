@@ -363,7 +363,7 @@ a_warning_the_error_tells_is_left_out_test_() ->
     end,
     Selector = fun(Receiver, Name) ->
         #{
-            message => <<Receiver/binary, " has no ", Name/binary, ".">>,
+            message => <<Receiver/binary, " has no `", Name/binary, "`.">>,
             subject => #{kind => unknown_selector, selector => Name}
         }
     end,

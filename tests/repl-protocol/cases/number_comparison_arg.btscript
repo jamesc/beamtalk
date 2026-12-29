@@ -12,7 +12,7 @@
 // The error, then the hint (`format/1` renders it on the `Hint:` line). The
 // harness checks the first `// =>` line; the hint is checked below.
 3 <= nil
-// => ERROR: nil has no lessOrEqualFromNumber:
+// => ERROR: nil has no `lessOrEqualFromNumber:`
 // => ERROR: '<=' cannot order a number against UndefinedObject — the right operand must be a number, or a value whose class implements 'lessOrEqualFromNumber:'
 
 [3 <= nil] on: Error do: [:e | e hint]
@@ -20,7 +20,7 @@
 
 // A dynamic send reaches the `Integer` primitive body: the same error.
 3 perform: #'<=' withArguments: #(nil)
-// => ERROR: nil has no lessOrEqualFromNumber:
+// => ERROR: nil has no `lessOrEqualFromNumber:`
 
 aMoney := (Money new) withCents: 500
 // => _
@@ -40,4 +40,4 @@ aMoney := (Money new) withCents: 500
 
 // Unchanged (BT-3924): `nil` has no `<`.
 nil < 3
-// => ERROR: nil has no <
+// => ERROR: nil has no `<`
