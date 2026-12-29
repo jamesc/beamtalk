@@ -229,8 +229,14 @@ load_class_module_locked(ClassInfo, Typed, State, Author) ->
     of
         {ok, _Warnings} ->
             case class_def_log_target(Classes, PrevSources) of
-                none -> ok;
-                _ -> beamtalk_repl_loader_methods:maybe_autoflush(durable)
+                none ->
+                    %% No entry says that it was made for a question.
+                    beamtalk_workspace_turns:define([
+                        beamtalk_repl_loader_support:normalize_class_source_key(Name)
+                     || #{name := Name} <- Classes
+                    ]);
+                _ ->
+                    beamtalk_repl_loader_methods:maybe_autoflush(durable)
             end,
             TrailingInfo = extract_trailing_info(ClassInfo),
             {ok, ClassName, TrailingInfo, State};

@@ -49,8 +49,10 @@ entries are in the summary, which is `{value, Summary}`:
 
 `{value, #{<<"entries">> => [Entry], <<"truncated">> => boolean(),
 <<"pending_truncated">> => boolean(), <<"dirty">> => #{Class => [Selector]},
-<<"open_turns">> => [Turn]}}`. `open_turns` are the questions that an IDE's agent works on now. `dirty` is `Workspace changes dirtyMethods`, never
-cut. `entries` is at
+<<"open_turns">> => [Turn], <<"defined_classes">> => #{Turn => [Class]}}}`.
+`open_turns` are the questions that an IDE's agent works on now, and `defined_classes` the
+classes that code evaluated for a question defined, which are no entries
+(`beamtalk_workspace_turns:defined/0`). `dirty` is `Workspace changes dirtyMethods`, never cut. `entries` is at
 most 500 ChangeLog entries, oldest first, with the `active` / `shadowed` /
 `clean` flags a client uses to pick the pending view. Past 500, pending
 (active) entries are kept first, then the newest others; `truncated` says
@@ -142,7 +144,8 @@ handle_term(<<"changes">>, _Params, _Msg, _SessionPid) ->
         <<"pending_truncated">> =>
             Truncated andalso lists:all(fun(#{<<"active">> := Active}) -> Active end, Wire),
         <<"dirty">> => dirty_methods(),
-        <<"open_turns">> => beamtalk_workspace_turns:open_turns()
+        <<"open_turns">> => beamtalk_workspace_turns:open_turns(),
+        <<"defined_classes">> => beamtalk_workspace_turns:defined()
     }};
 handle_term(<<"agent-turn">>, Params, _Msg, _SessionPid) ->
     handle_agent_turn(Params);

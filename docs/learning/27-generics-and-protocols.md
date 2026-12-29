@@ -164,7 +164,7 @@ Protocol define: Container(E)
   select: block :: Block(E, Boolean) -> Self
 ```
 
-Protocol bodies list **required** methods as bare signatures (no `=>`). A protocol may also carry **provided** methods — signatures with `=>` and a body — making it a **trait** (ADR 0127). `Comparable` above is one: only `<` is required; all other selectors are derived from it. See [§ Traits](../beamtalk-language-features.md#traits-adr-0127) for full details.
+Protocol bodies list **required** methods as bare signatures (no `=>`). A protocol may also carry **provided** methods — signatures with `=>` and a body — making it a **trait** (ADR 0127). `Comparable` above is one: only `<` is required; all other selectors are derived from it. See [§ Traits](../guide-generics-protocols-traits.md#traits-adr-0127) for full details.
 
 ### Using protocols as types
 
