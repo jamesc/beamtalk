@@ -1605,7 +1605,10 @@ mod tests {
         ] {
             let said = add(&error);
             assert!(said.starts_with(&error), "{said}");
-            assert!(said.contains("1 unsaved edit:\n  shop >> total"), "{said}");
+            assert!(
+                said.contains("1 change isn't in your files yet:\n  shop >> total"),
+                "{said}"
+            );
         }
         let refused = format!("{AUTH_REJECTED_PREFIX}: invalid cookie");
         assert_eq!(add(&refused), refused);

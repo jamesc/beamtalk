@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { acts, helps, projectList, sections, side, stillHolds, when } from "../list.js";
+import { acts, helps, oneByOne, projectList, sections, side, stillHolds, when } from "../list.js";
 import { page } from "./dom.mjs";
 
 const NOW = new Date(2026, 11, 28, 9, 0); // a Monday
@@ -24,6 +24,22 @@ const running = (name, more = {}) => ({
 });
 const stopped = (name, days, more = {}) =>
   running(name, { running: false, version: null, last_open: ago(days), ...more });
+
+test("a question waits for the answer to the one before", async () => {
+  const asked = [];
+  const ask = oneByOne(
+    (name) => new Promise((resolve) => asked.push({ name, resolve })),
+  );
+  const [first, second] = [ask("first"), ask("second")];
+  await new Promise(setImmediate);
+  assert.deepEqual(asked.map(({ name }) => name), ["first"]);
+  asked[0].resolve(true);
+  assert.equal(await first, true);
+  await new Promise(setImmediate);
+  assert.deepEqual(asked.map(({ name }) => name), ["first", "second"]);
+  asked[1].resolve(false);
+  assert.equal(await second, false);
+});
 
 test("a time is said as a person says it", () => {
   const said = (days) => when(ago(days), NOW);
@@ -251,6 +267,28 @@ test("a failure stands in its row with what may help", () => {
   assert.ok(page.box.querySelector(".main").fire("mousedown"));
   page.click("Stop and start again");
   assert.deepEqual(page.asked, ["restart a"]);
+});
+
+test("a click on what failed takes neither the keys nor the menu with Copy", () => {
+  const failure = { message: "Did not open.", helps: [] };
+  const page = shown([running("a", { failure }), running("b")]);
+  assert.ok(!page.box.querySelector(".bad").fire("contextmenu"));
+  document.body.focus();
+  assert.ok(!page.key("c", { ctrlKey: true }));
+  assert.equal(page.focused(), document.body);
+  page.key("ArrowDown");
+  assert.equal(page.focused(), page.field);
+  assert.equal(page.picked(), "b");
+});
+
+test("the list has no keys while a question is open", () => {
+  const page = shown([running("a")]);
+  const question = document.createElement("dialog");
+  question.dataset.open = "";
+  document.body.append(question);
+  document.body.focus();
+  page.key("Enter");
+  assert.deepEqual(page.asked, []);
 });
 
 test("a row stays the same element while nothing about it changes", () => {

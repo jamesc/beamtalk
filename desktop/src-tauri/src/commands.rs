@@ -127,6 +127,7 @@ pub fn list_workspaces(state: State<'_, AppState>) -> Result<PickerView, String>
     Ok(PickerView {
         workspaces,
         missing,
+        wanted: locked(&state.wanted).take(),
     })
 }
 

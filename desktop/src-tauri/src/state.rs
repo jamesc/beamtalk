@@ -51,6 +51,9 @@ pub struct AppState {
     pub versions: Mutex<HashMap<String, String>>,
     /// Folders of projects chosen here whose workspace was not created yet.
     pub chosen: Mutex<HashMap<String, PathBuf>>,
+    /// The workspace that `beamtalk ide --app` asked this app to open, until the
+    /// list has heard of it.
+    pub wanted: Mutex<Option<String>>,
     /// The runs of `beamtalk ide` this app started, by workspace id: several if
     /// one was opened again, of which all but the first have ended.
     pub browser_ides: Mutex<HashMap<String, Vec<BrowserIde>>>,
@@ -75,6 +78,7 @@ impl AppState {
             declined: Mutex::default(),
             versions: Mutex::default(),
             chosen: Mutex::default(),
+            wanted: Mutex::default(),
             browser_ides: Mutex::default(),
             projects: Mutex::default(),
             projects_file: None,

@@ -361,11 +361,9 @@ mod tests {
 
     #[cfg(unix)]
     fn stand_in(script: &str) -> (tempfile::TempDir, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::TempDir::new().unwrap();
-        let program = dir.path().join("beamtalk");
-        std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let script = format!("#!/bin/sh\n{script}\n");
+        let program = crate::test_program::write(dir.path(), "beamtalk", &script);
         (dir, program)
     }
 
@@ -412,7 +410,10 @@ mod tests {
             path: "/usr/bin:/bin".as_ref(),
         };
         let error = cli.open_ide("w1").unwrap_err();
-        assert!(matches!(error, BrokerError::CliFailed(_, 1, ref why) if why == "no IDE yet"));
+        assert!(
+            matches!(error, BrokerError::CliFailed(_, 1, ref why) if why == "no IDE yet"),
+            "{error:?}"
+        );
     }
 
     #[test]

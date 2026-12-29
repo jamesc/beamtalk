@@ -111,7 +111,8 @@ Hardened Runtime allowances BEAM needs (`allow-jit` +
 `allow-unsigned-executable-memory` for BeamAsm's JIT, `disable-library-
 validation` for independently-signed NIFs) to `beam.smp` alone; every other
 nested binary and the top-level app are signed with the Hardened Runtime and
-no entitlements (BT-5194). See the workflow file's header
+no entitlements (BT-5194). Without the Apple secrets, `tauri.conf.json`'s
+`signingIdentity: "-"` gives the app an ad-hoc signature, which names nobody. See the workflow file's header
 comment for the full signing/notarization flow and the required secrets.
 Windows has no equivalent code-signing pass in this lane — the `.msi`/`.exe`
 Tauri produces are unsigned; that's a real gap (unsigned installers trigger
@@ -412,6 +413,13 @@ $env:BEAMTALK_ATTACH_LAUNCHER = "C:\path\to\dist-liveview\bin\bt_attach.bat"
 cd desktop
 cargo tauri dev
 ```
+
+## Asked to open a project
+
+`beamtalk-desktop --workspace <id>` opens that workspace, as a click in the list
+does; `beamtalk ide --app` starts the app so (BT-7348). If the app runs, the
+single-instance plugin hands the arguments over to it. The id is only noted
+(`projects::wanted_by`): the list picks it up with its next `list_workspaces`.
 
 ## Security note on capabilities
 

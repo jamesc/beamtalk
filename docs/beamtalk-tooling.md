@@ -1470,7 +1470,8 @@ beamtalk ide      # in your project's folder
 | `--no-browser` | Print the address, but don't open the browser |
 | `--workspace <WORKSPACE>` | Open the IDE on this workspace (name or id) instead of the current project's |
 | `--ide-dir <DIR>` | Use the built IDE in this folder; the variable `BEAMTALK_IDE_DIR` does the same |
-| `--download` | Download the IDE without asking, if there is none yet |
+| `--download` | Download the IDE without asking, if there is none yet; with `--app`, the app |
+| `--app` | Open the project in the desktop app instead of the browser, see below |
 
 The IDE comes from the first of these places that has one:
 
@@ -1479,6 +1480,8 @@ The IDE comes from the first of these places that has one:
 3. the download for exactly this version, in `~/.beamtalk/ide/<version>`.
 
 If there is none, a release or a nightly asks once and downloads the archive of its own version. The archive is checked against its published checksum before it is unpacked. Without a terminal, the command doesn't ask; it says to use `--download`. A new download removes older ones: it keeps the newest other one and any that `beamtalk ide` or the desktop app has running. For a build from source, no archive is published, so the command tells you to run `just dist-liveview`. Archives exist for Linux on x86_64 and for macOS. On Windows, use the [desktop app](deployment/desktop-attach-client.md), which brings an IDE with it. On the other systems the app takes [its IDE](deployment/desktop-attach-client.md#which-ide-it-opens) from the same places as this command.
+
+**In the desktop app.** `beamtalk ide --app` starts the project's workspace and opens it in the [desktop app](deployment/desktop-attach-client.md), which goes on by itself; an app that runs already opens the project too. On macOS the command also installs the app that was published for its own version into `~/Applications`, after asking, and a later call updates it. On Linux and Windows it opens the installed app (a `beamtalk-desktop` on your `PATH`, on Windows also in the installer's usual place), and else says where to get the installer.
 
 `beamtalk ide` recognises an IDE that it or the desktop app started, but not one started with `bin/server` or `just web`. It is for local use only: with sign-in (OIDC) set up it refuses to start, see [the deployment guide](deployment/remote-liveview-ide.md).
 

@@ -64,3 +64,9 @@ button.group:hover { background: var(--pick); }
 [hidden] { display: none !important; }
 /* What Beamtalk itself said can be long. */
 .more p { margin-bottom: 4px; max-height: 160px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+dialog { max-width: min(520px, calc(100vw - 48px)); padding: 18px 20px; border: 1px solid var(--edge); border-radius: 10px; background: var(--lift); color: var(--ink); }
+dialog::backdrop { background: rgb(0 0 0 / 40%); }
+dialog h1 { margin: 0 0 8px; font-size: 15px; }
+dialog p { margin: 0 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+dialog .acts { justify-content: flex-end; }
