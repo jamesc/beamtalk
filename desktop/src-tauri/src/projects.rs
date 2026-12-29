@@ -185,7 +185,7 @@ fn find(state: &AppState, id: &str) -> Result<WorkspaceSummary, Failure> {
 }
 
 /// The version of Beamtalk that the workspace runs, if it says so or this app
-/// has reached it. What it says goes first: it is written at each start.
+/// has reached it. What it says goes first: it is of this very run.
 pub fn version_in(state: &AppState, workspace: &WorkspaceSummary) -> Option<String> {
     let reached = || locked(&state.versions).get(&workspace.id).cloned();
     workspace.version.clone().or_else(reached)

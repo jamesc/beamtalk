@@ -58,9 +58,10 @@ fn wanted() -> [&'static str; 3] {
 }
 
 /// The `PATH` for the person's programs: that of `env` if they are all on it,
-/// else with the directories of the login shell before it and the usual places
-/// after it. One that is in several of them keeps its first place, so that the
-/// person's own order holds, on macOS as on Linux.
+/// else with the directories of the login shell before it (after it if it has
+/// `beamtalk`) and the usual places last. A directory that is in several of them
+/// keeps its first place, so that the person's own order holds, on macOS as on
+/// Linux.
 ///
 /// May take [`SHELL_LIMIT`]; call it once, and not on a thread that draws.
 #[must_use]

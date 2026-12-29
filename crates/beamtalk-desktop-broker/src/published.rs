@@ -10,7 +10,7 @@
 use std::process::{Command, Stdio};
 
 use beamtalk_workspace::sha256_hex;
-use miette::{Result, miette};
+use miette::{IntoDiagnostic, Result, miette};
 
 /// Where releases are published.
 pub const RELEASES: &str = "https://github.com/jamesc/beamtalk/releases";
@@ -94,12 +94,16 @@ pub fn fetch_checked(
 ///
 /// If `curl` is missing or the download fails.
 pub fn fetch(url: &str) -> Result<Vec<u8>> {
+    // A file, not a pipe: after a stall curl can start it anew.
+    let file = tempfile::NamedTempFile::new().into_diagnostic()?;
     let output = Command::new("curl")
         .args(["--proto", "=https", "--proto-redir", "=https"])
         .args(["--fail", "--location", "--silent", "--show-error"])
         // A transfer that stalls ends too: others wait for it.
         .args(["--connect-timeout", "30", "--speed-limit", "1"])
-        .args(["--speed-time", "60", "--retry", "3", "--", url])
+        .args(["--speed-time", "60", "--retry", "3", "--output"])
+        .arg(file.path())
+        .args(["--", url])
         .stdin(Stdio::null())
         .output()
         .map_err(|e| {
@@ -109,7 +113,7 @@ pub fn fetch(url: &str) -> Result<Vec<u8>> {
             )
         })?;
     if output.status.success() {
-        return Ok(output.stdout);
+        return std::fs::read(file.path()).into_diagnostic();
     }
     Err(miette!(
         "cannot download {url}: {}",

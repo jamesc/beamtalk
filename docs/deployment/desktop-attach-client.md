@@ -186,7 +186,7 @@ fits:
 A workspace of a version that doesn't say which it is gets the IDE of your
 installed Beamtalk. The project opens with the IDE that the app brings with it if
 you don't want the download, if none is published for that version (a build from
-source, Windows), or if the version is older than 0.11.0. The list marks such a
+source, a nightly other than the one you have installed, Windows), or if the version is older than 0.11.0. The list marks such a
 project. If the two can't work together, the app refuses and the row says why.
 *Stop and start again* helps if you updated Beamtalk since the project started,
 else *Open in the browser*. The app itself also speaks one version of the
