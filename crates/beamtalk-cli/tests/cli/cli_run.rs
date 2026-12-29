@@ -860,6 +860,52 @@ fn run_service_mode_status_lines_go_to_stderr_not_stdout() {
         .stderr(contains("REPL port"));
 }
 
+/// BT-7348: a service runs for days with nobody connected. `run .` starts its
+/// workspace without the idle stop, and ends that of a workspace it finds: one
+/// that has the service already, and one in which it starts it.
+#[test]
+#[ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"]
+fn a_service_is_never_stopped_for_being_idle_bt_7348() {
+    let project = application_fixture_project();
+    let _guard = WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: None,
+    };
+    let eval = |expression: &str| {
+        let out = cli_common::beamtalk()
+            .current_dir(project.path())
+            .arg("repl")
+            .write_stdin(format!("{expression}\n"))
+            .timeout(std::time::Duration::from_mins(2))
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let monitor = || eval("(Erlang erlang) whereis: #beamtalk_idle_monitor");
+    let run = |says: &str| {
+        cli_common::beamtalk_run()
+            .current_dir(project.path())
+            .arg(".")
+            .timeout(std::time::Duration::from_mins(2))
+            .assert()
+            .success()
+            .stderr(contains(says));
+    };
+
+    run("Started cli_subprocess_fixture v0.1.0\n");
+    let state = eval("(Erlang sys) get_state: #beamtalk_idle_monitor");
+    assert!(
+        state.contains("#state, false"),
+        "the idle stop is on: {state}"
+    );
+    bt_step_within(project.path(), &["workspace", "stop"], 120);
+
+    bt_step_within(project.path(), &["workspace", "start"], 240);
+    assert!(monitor().contains("#Actor<"), "{}", monitor());
+    run("is already running");
+    assert!(!monitor().contains("#Actor<"), "{}", monitor());
+}
+
 /// BT-5890 (replaces BT-3915's "a dependency's own `Comparable` shadows the
 /// stdlib's"): a path dependency that declares a protocol named like a stdlib
 /// protocol fails the consumer's `run` build, and nothing runs.
