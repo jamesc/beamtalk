@@ -17,6 +17,8 @@ defmodule BtAttachWeb.Live.Next.RunsWorkspaceTest do
   @run %{
     "code" => "'#{@marker}'",
     "rest" => [],
+    "id" => 7,
+    "front" => "1 2",
     "lines" => false,
     "value" => @marker,
     "object" => nil

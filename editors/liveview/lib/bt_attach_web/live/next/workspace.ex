@@ -186,19 +186,34 @@ defmodule BtAttachWeb.Live.Next.Workspace do
 
       runs ->
         running = if Enum.any?(runs, & &1["object"]), do: running(ctx), else: []
-        socket |> assign(:entries, Enum.map(runs, &from_texts(&1, running))) |> keep()
+        front = front()
+
+        entries =
+          runs
+          |> Enum.with_index(-length(runs))
+          |> Enum.map(fn {run, before} ->
+            # The conversation with the agent has its place among the runs by such numbers,
+            # and ends with its front. So what another front ran was before all of it.
+            id = if run["front"] == front, do: run["id"], else: before
+            run |> from_texts(running) |> Map.put(:id, id)
+          end)
+
+        socket |> assign(:entries, entries) |> keep()
     end
   end
 
+  # Another one that has the same process number began at another time.
+  defp front, do: "#{System.pid()} #{System.time_offset()}"
+
   # The addresses of the actors that still run.
   defp running(ctx) do
-    case Facade.dispatch(:actors, %{}, ctx) do
+    case Facade.dispatch(:actors, %{soon: true}, ctx) do
       # `length/1` in the guard refuses a list without a proper end.
       {:ok, rows} when length(rows) >= 0 ->
         for %{pid: pid} when is_pid(pid) <- rows, do: address(pid)
 
       _ ->
-        []
+        :unknown
     end
   end
 
@@ -206,6 +221,8 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   # String it is, not laid out: many of them would hold up the page that begins with them.
   defp texts(entry) do
     %{
+      "id" => entry.id,
+      "front" => front(),
       "code" => entry.code,
       "rest" => entry.rest,
       "value" => cut_text(entry[:value]),
@@ -219,10 +236,9 @@ defmodule BtAttachWeb.Live.Next.Workspace do
 
   defp from_texts(run, running) do
     object = run["object"]
-    there? = object in running
+    now = object && now(object, running)
 
     %{
-      id: System.unique_integer([:positive, :monotonic]),
       code: run["code"],
       rest: run["rest"],
       value: run["value"],
@@ -230,16 +246,27 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       output: run["output"],
       warnings: run["warnings"],
       form: if(run["lines"] and run["value"] != nil, do: :lines),
-      object: if(there?, do: object),
-      gone: if(object != nil, do: gone(name(run["code"]), there?))
+      # The page of one that may still run says whether it does.
+      object: if(now in [:runs, :unknown], do: object),
+      gone: now && gone(name(run["code"]), now)
     }
   end
 
+  # How the object at an address is: what isn't an actor went with its name.
+  defp now(object, running) do
+    cond do
+      not String.match?(Path.basename(object), ~r/\A\d/) -> :gone
+      running == :unknown -> :unknown
+      object in running -> :runs
+      true -> :gone
+    end
+  end
+
   # A name went with the session that it was given in. An actor runs on without one.
-  defp gone(nil, true), do: nil
-  defp gone(nil, false), do: "gone"
-  defp gone(name, true), do: "#{name} is gone, the actor still runs"
-  defp gone(name, false), do: "#{name} is gone"
+  defp gone(nil, :gone), do: "gone"
+  defp gone(nil, _actor), do: nil
+  defp gone(name, :runs), do: "#{name} is gone, the actor still runs"
+  defp gone(name, _gone_or_unknown), do: "#{name} is gone"
 
   # As much as is shown. The line after it has the page say that there was more.
   defp cut_text(nil), do: nil

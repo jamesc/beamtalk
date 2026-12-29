@@ -57,6 +57,13 @@ defmodule BtAttachWeb.Live.Next.Home do
 
   def keep(socket), do: socket
 
+  @doc """
+  `keep/1` after the connection was lost: only for a page that was opened meanwhile. All
+  windows come back at about the same time, and not in the order in which they were used.
+  """
+  def keep_new(%{assigns: %{last: %{path: path}, path: path}} = socket), do: socket
+  def keep_new(socket), do: keep(socket)
+
   defp own?(%{place: :package, params: %{"name" => name}, project: project}),
     do: own?(project, name)
 

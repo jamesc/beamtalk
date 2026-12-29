@@ -44,26 +44,28 @@ defmodule BtAttachWeb.Live.Next.Runs do
   @texts ~w(code value error output warnings object)
 
   @typedoc """
-  A run as texts. `lines` is whether `value` is a String to show line by line, and `object`
+  A run as texts. `id` is its number in the front `front`. `lines` is whether `value` is a String to show line by line, and `object`
   the address of what it answered. `rest` are the statements that did not run.
   """
-  @type run :: %{String.t() => String.t() | nil | boolean() | [String.t()]}
+  @type run :: %{String.t() => String.t() | integer() | nil | boolean() | [String.t()]}
 
   @doc "Keep `run` as the latest one. One that is too long leaves a note in its place."
   @spec keep(run(), map()) :: :ok
   def keep(run, ctx) do
     with key when is_binary(key) <- key(path()),
          {:ok, json} <- Jason.encode(run) do
-      json = if byte_size(json) > @max_run_bytes - 1_000, do: too_long(), else: json
+      json = if byte_size(json) > @max_run_bytes - 1_000, do: too_long(run), else: json
       Facade.dispatch(:keep_run, %{sealed: seal(json, key)}, ctx)
     end
 
     :ok
   end
 
-  defp too_long,
+  defp too_long(run),
     do:
       Jason.encode!(%{
+        "id" => run["id"],
+        "front" => run["front"],
         "code" => "",
         "rest" => [],
         "lines" => false,
@@ -192,9 +194,10 @@ defmodule BtAttachWeb.Live.Next.Runs do
            :crypto.crypto_one_time_aead(:aes_256_gcm, key, iv, sealed, @form, tag, false),
          {:ok, %{"code" => code, "rest" => rest, "lines" => lines} = run}
          when is_binary(code) and is_list(rest) and is_boolean(lines) <- Jason.decode(json),
+         true <- is_integer(run["id"]) and is_binary(run["front"]),
          true <- Enum.all?(@texts, &(run[&1] == nil or is_binary(run[&1]))),
          true <- Enum.all?(rest, &is_binary/1) do
-      [Map.take(run, ["rest", "lines" | @texts])]
+      [Map.take(run, ["id", "front", "rest", "lines" | @texts])]
     else
       _ -> []
     end

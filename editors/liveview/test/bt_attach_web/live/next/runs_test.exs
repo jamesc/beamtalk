@@ -15,6 +15,8 @@ defmodule BtAttachWeb.Live.Next.RunsTest do
 
   @marker "s3cret-marker-7376"
   @run %{
+    "id" => 7,
+    "front" => "1 2",
     "code" => "Session current #{@marker}",
     "rest" => ["2"],
     "value" => @marker,

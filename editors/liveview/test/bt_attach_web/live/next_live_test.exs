@@ -12,6 +12,7 @@ defmodule BtAttachWeb.NextLiveTest do
   import Phoenix.LiveViewTest
   import BtAttachWeb.WorkspaceDirectory
 
+  alias BtAttachWeb.Live.Next.Stream
   alias BtAttachWeb.Live.Next.Workspace, as: Work
   alias BtAttachWeb.StubWorkspaceClient, as: Stub
 
@@ -2691,17 +2692,56 @@ defmodule BtAttachWeb.NextLiveTest do
     } do
       one_person(home)
 
-      run = %{
-        "code" => "x spawn",
-        "rest" => [],
-        "lines" => false,
+      keep_run(%{
+        "code" => "x := X spawn",
         "value" => "Actor(X)",
-        "object" => "0.1.0"
-      }
+        "object" => "/next/objects/0.1.0"
+      })
 
-      BtAttachWeb.Live.Next.Runs.keep(run, %{role: :owner})
-      Stub.put_actors([%{} | :bad])
-      assert conn |> open("/next") |> has_element?(".entry", "Actor(X)")
+      # Then nothing is said about the actor, but there is a way to it.
+      for prepare <- [
+            fn -> Stub.put_actors([%{} | :bad]) end,
+            fn -> Stub.fail_actors({:error, {:unreachable, :timeout}}) end
+          ] do
+        prepare.()
+        view = open(conn, "/next")
+        assert has_element?(view, ".entry .value a[href='/next/objects/0.1.0']", "Actor(X)")
+        assert has_element?(view, ".entry .value", ~r/x is gone$/)
+      end
+    end
+
+    defp keep_run(run) do
+      %{"id" => 1, "front" => "another", "rest" => [], "lines" => false}
+      |> Map.merge(run)
+      |> BtAttachWeb.Live.Next.Runs.keep(%{role: :owner})
+    end
+
+    @tag :tmp_dir
+    test "what is listed again keeps its place in the conversation with the agent", %{
+      conn: conn,
+      tmp_dir: home
+    } do
+      one_person(home)
+      # A front that is gone had numbers of its own.
+      for {code, id} <- [{"x old", 9_000_000_000}, {"x later", 9_000_000_001}],
+          do: keep_run(%{"code" => code, "id" => id})
+
+      number = fn -> System.unique_integer([:positive, :monotonic]) end
+      said = fn text -> %{kind: :question, text: text, id: number.(), at: number.()} end
+
+      view = open(conn, "/next")
+      before = said.("before")
+      run_code(view, "x one")
+      between = said.("between")
+      run_code(view, "x two")
+
+      entries = :sys.get_state(open(conn, "/next").pid).socket.assigns.entries
+
+      assert ["x old", "x later", "before", "x one", "between", "x two"] ==
+               for(
+                 {_kind, one} <- Stream.blocks(entries, [before, between]),
+                 do: one[:code] || one.text
+               )
     end
 
     @tag :tmp_dir
@@ -4178,6 +4218,14 @@ defmodule BtAttachWeb.NextLiveTest do
       render_patch(first, "/next/changes")
       render_patch(first, "/next/code/Counter")
       assert conn |> open("/next") |> row("Go on with") == [{"Counter", "/next/code/Counter"}]
+
+      # One that only finds its connection again was not opened.
+      second = open(conn, "/next/code/Ledger")
+      lose_session(first)
+      render_click(first, "reconnect")
+      refute has_element?(first, ".banner", "Not connected")
+      assert conn |> open("/next") |> row("Go on with") == [{"Ledger", "/next/code/Ledger"}]
+      assert has_element?(second, "h1", "Ledger")
     end
 
     test "goes on with a page that was opened while the project didn't answer", %{conn: conn} do

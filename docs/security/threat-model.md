@@ -329,8 +329,8 @@ for its owner only (`0600`; on Windows with the rights of its directory).
   was answered comes back as plain text.
 - *A secret that was printed or typed.* It is kept like everything else. Declared secret
   fields are replaced before a result is shown, and so before it is kept.
-- *A workspace that hangs.* The page waits for it, 3 s at most, when a run is kept, listed
-  or cleared, as with every other question it asks the workspace.
+- *A workspace that hangs.* The page waits for it, 3 s at most, when a run is kept or
+  cleared, and twice that when the runs are listed.
 
 *Clear the list* deletes the key and the runs. Without the key, a copy somebody made of
 the encrypted runs can't be read later. If only the key can be deleted, that is enough; if

@@ -454,6 +454,7 @@ defmodule BtAttach.Facade do
   # wire operation of the same name through `beamtalk_repl_ops`. `kill` is
   # `:admin` (Owner-only); `actors` is an Observer read.
   defp invoke(:kill, %{term: term}, _ctx), do: client().kill_actor(term)
+  defp invoke(:actors, %{soon: true}, _ctx), do: client().actors_soon()
   defp invoke(:actors, _params, _ctx), do: client().actors()
 
   # BT-5825 (ADR 0092): the Processes pane's supervision tree, each scope its

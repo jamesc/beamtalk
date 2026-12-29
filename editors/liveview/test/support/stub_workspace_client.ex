@@ -230,8 +230,13 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   def actors do
     record(:actors)
-    {:ok, get(:actors) || []}
+    with nil <- get(:actors_failure), do: {:ok, get(:actors) || []}
   end
+
+  def actors_soon, do: actors()
+
+  @doc "Test helper: `actors` answers this error, or as ever after `nil`."
+  def fail_actors(error), do: put(:actors_failure, error)
 
   # BT-5825: the Processes pane's supervision tree (per scope) and node list.
   def supervision_tree, do: tree("default")
