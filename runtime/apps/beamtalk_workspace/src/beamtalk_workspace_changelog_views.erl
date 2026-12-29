@@ -193,6 +193,8 @@ entry_to_value(#entry{} = E, Survivors) ->
         intent => E#entry.intent,
         flushable => E#entry.flushable,
         authorKind => E#entry.author_kind,
+        turn => turn_value(E#entry.turn),
+        loggedAt => E#entry.ts,
         sourceFile => source_file_value(E#entry.source_file),
         %% A rename has no file of its own but one for each class it rewrote.
         files => beamtalk_workspace_flush_rename:entry_files(E),
@@ -212,6 +214,12 @@ entry_to_value(#entry{} = E, Survivors) ->
         oldClass => selector_symbol(E#entry.old_class),
         oldSelector => selector_symbol(E#entry.old_selector)
     }.
+
+%% nil when it is not known for which question an edit was made. A String, so that code can
+%% compare it with one.
+-spec turn_value(binary() | undefined) -> {beamtalk_string, binary()} | nil.
+turn_value(undefined) -> nil;
+turn_value(Turn) -> {beamtalk_string, Turn}.
 
 %% nil for "no diff" (clean / not computable), so Beamtalk reads it as the nil
 %% object; otherwise the unified-diff binary.

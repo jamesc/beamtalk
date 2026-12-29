@@ -82,6 +82,26 @@ state_ops_test_() ->
         fun(Ctx) ->
             {"info names the project", fun() -> info_project(Ctx) end}
         end,
+        fun(Ctx) ->
+            {"project-text reads README.md and AGENTS.md only", fun() ->
+                project_texts(Ctx)
+            end}
+        end,
+        fun(Ctx) ->
+            {"project-text cuts a long text between two characters", fun() ->
+                project_text_cut(Ctx)
+            end}
+        end,
+        fun(Ctx) ->
+            case os:type() of
+                {win32, _} ->
+                    [];
+                _ ->
+                    {"project-text follows no link but to the other text", fun() ->
+                        project_text_link(Ctx)
+                    end}
+            end
+        end,
         fun(_Ctx) -> {"results encode as JSON at the edge", fun results_encode_as_json/0} end,
         fun(_Ctx) -> {"wire/1 projects runtime terms", fun wire_projection/0} end
     ]}.
@@ -433,7 +453,8 @@ changes_empty() ->
             <<"entries">> => [],
             <<"truncated">> => false,
             <<"pending_truncated">> => false,
-            <<"dirty">> => #{}
+            <<"dirty">> => #{},
+            <<"open_turns">> => []
         }},
         request(<<"changes">>, #{})
     ).
@@ -495,18 +516,87 @@ info_shape() ->
     ?assertEqual(NoApplication, maps:get(<<"application">>, Info)),
     ?assertEqual({value, NoApplication}, request(<<"start-application">>, #{})).
 
-info_project(#{workspace_id := WorkspaceId}) ->
+project_text(Name) ->
+    request(<<"project-text">>, #{<<"name">> => Name}).
+
+project_texts(#{proj_dir := Dir}) ->
+    ?assertMatch({error, #beamtalk_error{kind = file_not_found}}, project_text(<<"README.md">>)),
+    ok = file:write_file(filename:join(Dir, "README.md"), <<"# Bänk\n"/utf8>>),
+    ok = file:write_file(filename:join(Dir, "secret.md"), <<"secret">>),
+    ok = file:write_file(filename:join(Dir, "AGENTS.md"), <<255, 254>>),
+    ?assertEqual(
+        {value, #{
+            <<"name">> => <<"README.md">>,
+            <<"text">> => <<"# Bänk\n"/utf8>>,
+            <<"truncated">> => false
+        }},
+        project_text(<<"README.md">>)
+    ),
+    ?assertMatch({error, #beamtalk_error{kind = io_error}}, project_text(<<"AGENTS.md">>)),
+    [
+        ?assertMatch({error, #beamtalk_error{kind = file_not_found}}, project_text(Name))
+     || Name <- [<<"secret.md">>, <<"src/../README.md">>, <<"readme.md">>, <<>>, null, 1]
+    ],
+    ?assertMatch(
+        {error, #beamtalk_error{kind = missing_parameter}}, request(<<"project-text">>, #{})
+    ).
+
+project_text_cut(#{proj_dir := Dir}) ->
+    %% The limit falls into the middle of a character of two bytes.
+    Text = [<<"x">>, binary:copy(<<"ä"/utf8>>, 131_072)],
+    ok = file:write_file(filename:join(Dir, "README.md"), Text),
+    {value, #{<<"text">> := Start, <<"truncated">> := true}} = project_text(<<"README.md">>),
+    ?assertEqual(262_143, byte_size(Start)),
+    ?assertEqual(Start, unicode:characters_to_binary(Start)).
+
+project_text_link(#{proj_dir := Dir, tmp := Tmp}) ->
+    Outside = filename:join(Tmp, "outside.md"),
+    ok = file:write_file(Outside, <<"secret">>),
+    Readme = filename:join(Dir, "README.md"),
+    ok = file:make_symlink(Outside, Readme),
+    None = fun(Name) ->
+        ?assertMatch({error, #beamtalk_error{kind = file_not_found}}, project_text(Name))
+    end,
+    None(<<"README.md">>),
+    %% Nor to another file of the project, by whatever way.
+    ok = file:write_file(filename:join(Dir, ".env"), <<"secret">>),
+    [
+        begin
+            ok = file:delete(Readme),
+            ok = file:make_symlink(Target, Readme),
+            None(<<"README.md">>)
+        end
+     || Target <- [".env", "./.env", "src/../.env", "README.md", "AGENTS.md"]
+    ],
+    %% One of the two texts may stand for the other, but not for a link again.
+    ok = file:make_symlink(".env", filename:join(Dir, "AGENTS.md")),
+    None(<<"README.md">>),
+    ok = file:delete(filename:join(Dir, "AGENTS.md")),
+    ok = file:write_file(filename:join(Dir, "AGENTS.md"), <<"both">>),
+    ?assertMatch({value, #{<<"text">> := <<"both">>}}, project_text(<<"README.md">>)).
+
+info_project(#{workspace_id := WorkspaceId, proj_dir := Dir}) ->
+    ok = file:write_file(filename:join(Dir, "README.md"), <<"# Bank">>),
     ?assertMatch({value, #{<<"project">> := null}}, request(<<"info">>, #{})),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
     beamtalk_test_boot:with_app_env(beamtalk_runtime, root_package, <<"bank">>, fun() ->
         {ok, Pid} = beamtalk_workspace_meta:start_link(#{
             workspace_id => WorkspaceId,
+            project_path => list_to_binary(Dir),
             created_at => erlang:system_time(second),
             mode => run
         }),
         try
             Project = fun() -> maps:get(<<"project">>, element(2, request(<<"info">>, #{}))) end,
-            ?assertEqual(#{<<"name">> => <<"bank">>, <<"dependencies">> => null}, Project()),
+            ?assertEqual(
+                #{
+                    <<"name">> => <<"bank">>,
+                    <<"dependencies">> => null,
+                    <<"supervisor">> => null,
+                    <<"texts">> => [<<"README.md">>]
+                },
+                Project()
+            ),
             %% `teller` needs `ledger`, and `bank` asks for `teller` only.
             [
                 ok = load_package(App, Applications)
@@ -514,9 +604,9 @@ info_project(#{workspace_id := WorkspaceId}) ->
                     {ledger, []}, {teller, [ledger]}, {bank, [teller]}
                 ]
             ],
-            ?assertEqual(
-                #{<<"name">> => <<"bank">>, <<"dependencies">> => [<<"teller">>]}, Project()
-            )
+            ?assertMatch(#{<<"dependencies">> := [<<"teller">>]}, Project()),
+            ok = application:set_env(bank, supervisor, 'BankSupervisor'),
+            ?assertMatch(#{<<"supervisor">> := <<"BankSupervisor">>}, Project())
         after
             [application:unload(App) || App <- [bank, teller, ledger]],
             beamtalk_test_proc:stop(Pid)

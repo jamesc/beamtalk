@@ -202,9 +202,9 @@ dispatch_async(SessionPid, ClassNameBin, SelectorBin, Argv, Subscriber, MsgId) -
 %% grants can share one.
 -spec for_this_grant(tuple()) -> tuple().
 for_this_grant(Request) ->
-    case beamtalk_refactor_support:may_save() of
-        true -> Request;
-        false -> {without_save, Request}
+    case beamtalk_refactor_support:save_mark() of
+        may_save -> Request;
+        Mark -> {marked, Mark, Request}
     end.
 
 -doc """
@@ -627,8 +627,10 @@ init({SessionId, Meta}) when is_map(Meta) ->
     touch_unattached(),
     {ok, {SessionId, State0c, undefined}}.
 
-handle_call({without_save, Request}, From, FullState) ->
-    beamtalk_refactor_support:without_save(fun() -> handle_call(Request, From, FullState) end);
+handle_call({marked, Mark, Request}, From, FullState) ->
+    beamtalk_refactor_support:with_save_mark(Mark, fun() ->
+        handle_call(Request, From, FullState)
+    end);
 handle_call({eval, Expression}, From, {SessionId, State, undefined}) ->
     start_eval(fun spawn_eval_worker/1, undefined, SessionId, State, From, fun() ->
         beamtalk_repl_eval:do_eval(Expression, State)
@@ -759,8 +761,8 @@ handle_call(_Request, _From, State) ->
     {reply, {error, unknown_request}, State}.
 
 -doc "Async eval with streaming subscriber".
-handle_cast({without_save, Request}, FullState) ->
-    beamtalk_refactor_support:without_save(fun() -> handle_cast(Request, FullState) end);
+handle_cast({marked, Mark, Request}, FullState) ->
+    beamtalk_refactor_support:with_save_mark(Mark, fun() -> handle_cast(Request, FullState) end);
 handle_cast({eval_async, Expression, Subscriber, Opts}, {SessionId, State, undefined}) ->
     Trace = maps:get(trace, Opts, false) =:= true,
     %% ADR 0081: the worker context is seeded on the streaming path too, so

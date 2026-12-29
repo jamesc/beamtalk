@@ -174,7 +174,7 @@ Every build runs through three sequential phases:
 
    **Every build runs every optimisation pass (BT-7052).** `beamtalk build`, `run`, `test`, the project build the REPL starts with, `beamtalk release` and `beamtalk build --escript` all compile with the same `compile` options, and so do the stdlib, dependencies, native `native/*.erl` modules, test files and the REPL's per-expression compiles. In 0.9.0 and the builds after it, until BT-7052, a default `build`, `run`, `test` and REPL project build skipped the SSA optimiser (`no_ssa_opt`) to save build time. On OTP 28 and 29 that option can make correct Core Erlang compute a wrong result, so never use it on Beamtalk's Core Erlang.
 
-   **Development builds and `--optimize` (BT-6099).** A default `build`, `run`, `test` or REPL project build is a development build: in the package and its dependencies it adds the check of constructors that run in the caller (ADR 0167 §4, [the development check](beamtalk-language-features.md#class-side-methods-adr-0048)). `beamtalk release` and `beamtalk build --escript` leave it out, and so do `beamtalk build`, `run` and `test` with `--optimize`, for benchmarks and profiling. That check is the only difference. `--optimize` is part of the build provenance stamp, so turning it on or off rebuilds the package once. Every `beamtalk run` mode, service mode (`beamtalk run .`) included, builds as `beamtalk build` does, so a `build` after a `run .` finds a warm build (BT-6201).
+   **Development builds and `--optimize` (BT-6099).** A default `build`, `run`, `test` or REPL project build is a development build: in the package and its dependencies it adds the check of constructors that run in the caller (ADR 0167 §4, [the development check](guide-classes-and-values.md#class-side-methods-adr-0048)). `beamtalk release` and `beamtalk build --escript` leave it out, and so do `beamtalk build`, `run` and `test` with `--optimize`, for benchmarks and profiling. That check is the only difference. `--optimize` is part of the build provenance stamp, so turning it on or off rebuilds the package once. Every `beamtalk run` mode, service mode (`beamtalk run .`) included, builds as `beamtalk build` does, so a `build` after a `run .` finds a warm build (BT-6201).
 
 ### Incremental Compilation
 
@@ -529,7 +529,7 @@ epmd (the Erlang port mapper) keeps running after `stop`, as it always does. On 
 - **Error** (non-zero exit): a `shapeVersion:` bump without a corresponding `migrateFromVN:` method
 - **Warning**: field changes without a version bump, removed classes, a changed `module_abi`, or a changed stdlib method that compiled code runs in place of a send
 
-An upgrade is a restart: stop the running release and start the new one. With a changed `module_abi` there is no other way, because a running node refuses a module of another ABI. It also refuses a stdlib module that changes a method compiled code runs in place (`restart_required`, see [language features](beamtalk-language-features.md#passing-blocks-through-class-methods)). The refusal changes nothing: the class keeps its code, and its actors keep running.
+An upgrade is a restart: stop the running release and start the new one. With a changed `module_abi` there is no other way, because a running node refuses a module of another ABI. It also refuses a stdlib module that changes a method compiled code runs in place (`restart_required`, see [language features](guide-actors.md#passing-blocks-through-class-methods)). The refusal changes nothing: the class keeps its code, and its actors keep running.
 
 Use this as a CI deploy gate to catch missing migration methods before production. [Upgrading](beamtalk-upgrading.md#releases) has the steps for a release built with 0.11.
 
@@ -870,7 +870,7 @@ TestResult(2 tests, 2 passed (0.0s))
 
 The live-edit save model: live patches install in memory and append to the
 workspace **ChangeLog**; the on-disk `.bt` files are only updated when you
-`flush`. See [Language Features — Saving live edits back to disk](beamtalk-language-features.md#saving-live-edits-back-to-disk--compilesource-changelog-and-flush-adr-0082)
+`flush`. See [Language Features — Saving live edits back to disk](guide-live-code.md#saving-live-edits-back-to-disk--compilesource-changelog-and-flush-adr-0082)
 for the full model.
 
 | Command | Native equivalent | Description |
@@ -924,7 +924,7 @@ For write-through editor semantics: `Workspace autoflush: true` flips a
 per-workspace setting so every successful durable patch flushes immediately.
 The setting persists across restarts. It waits while an edit from a connection
 without `save` access is pending (see
-[`autoflush`](beamtalk-language-features.md#autoflush)).
+[`autoflush`](guide-live-code.md#autoflush)).
 
 #### Session Control
 
@@ -1143,7 +1143,7 @@ Some things can still show that an instance is old:
 - **`self`.** In a method that reads a missing field through `self.field`, `self` is a copy with the fields filled in. So `self =:= other` compares that copy, and a `self` that the method answers or sends on has the new fields, while the caller's instance does not. The same holds for a variable or catch-all arm of a `match:` whose map patterns name a missing field.
 - **`with*:`** copies the instance as it is and sets one field; other missing fields stay missing.
 - **A map pattern inside another pattern** matches the stored fields only.
-- **A removed field** the instance still holds is still listed when the value is printed, with `"[redacted]"` as its value (it may have been a [secret field](beamtalk-language-features.md#secret-fields-of-a-value-bt-6812)); it matches a map pattern that names it, and `hasField:` answers `true` for it.
+- **A removed field** the instance still holds is still listed when the value is printed, with `"[redacted]"` as its value (it may have been a [secret field](guide-classes-and-values.md#secret-fields-of-a-value-bt-6812)); it matches a map pattern that names it, and `hasField:` answers `true` for it.
 
 A field read on an instance that has all its fields costs what it did before.
 
@@ -1179,7 +1179,7 @@ Outside a workspace there is no wait and no warning: `code:load_file/1` and an O
 
 ### Workspace and Reflection Facades
 
-`Beamtalk` and `Workspace` are ordinary sealed, stateless classes whose API is entirely class-side (ADR 0129) — no `current` accessor, no injected name. `Beamtalk` works in the REPL, in compiled code and via the MCP server; `Workspace` works wherever a workspace runs and raises `no_workspace` elsewhere (`Workspace isAvailable` asks without raising). See the [language reference](beamtalk-language-features.md#workspace-and-reflection-api) for the full tables.
+`Beamtalk` and `Workspace` are ordinary sealed, stateless classes whose API is entirely class-side (ADR 0129) — no `current` accessor, no injected name. `Beamtalk` works in the REPL, in compiled code and via the MCP server; `Workspace` works wherever a workspace runs and raises `no_workspace` elsewhere (`Workspace isAvailable` asks without raising). See the [language reference](guide-workspace-and-reflection.md#workspace-and-reflection-api) for the full tables.
 
 **`Beamtalk`** — system reflection:
 
@@ -1416,7 +1416,7 @@ The server binary is `beamtalk-mcp` (generated projects get an `.mcp.json` that 
 
 **Which workspace it attaches to (BT-5080).** `beamtalk-mcp` attaches only to the running workspace of the current project; it never silently attaches to another project's. With no flag and no running workspace for this project, startup fails; if other projects' workspaces are running, the error names them and says to pick one with `--workspace-id <id>`, give a port with `--port`, or start this project's with `--start`. An explicit `--workspace-id` that is not running is an error and never falls back to a different workspace. Tool output shows which workspace a call touched: `describe` starts with a `Workspace: <id>` line, and `flush`, `remove_class` and `rename_class` end with one (`Workspace: (explicit --port)` when the server was given `--port`).
 
-Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `test` (file) and `export_traces` are confined to the project root (symlinks and `..` are resolved); pass `--allow-outside-project` to `beamtalk-mcp` to lift that. `--access read,change` limits what the server may do in the workspace to the [access classes](repl-protocol.md#access-classes-bt-5727) named (`read`, `change`, `save`, `admin`; `read` is always included): with `read,change` an agent can run and edit code in memory, and `flush` is refused. It states what the agent is meant to do and does not contain it, as evaluated code can write files itself. `--interrupt-on-disconnect` makes the workspace stop what the server is still evaluating as soon as the server ends, also when it is killed; processes that the evaluated code started, and a method already running in an actor, go on. Every edit made on an MCP connection, by a tool or by evaluating code, is recorded in the ChangeLog as an agent's, and so is one made by a block that code forks or by an actor while it handles the session's message. Every tool carries MCP `readOnlyHint`, and every non-read-only tool a `destructiveHint`. `beamtalk-mcp --print-read-only-tools` prints the names of the tools that need no more than `read` access and exits, for a program that asks a person before an agent's other calls.
+Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `test` (file) and `export_traces` are confined to the project root (symlinks and `..` are resolved); pass `--allow-outside-project` to `beamtalk-mcp` to lift that. `--access read,change` limits what the server may do in the workspace to the [access classes](repl-protocol.md#access-classes-bt-5727) named (`read`, `change`, `save`, `admin`; `read` is always included): with `read,change` an agent can run and edit code in memory, and `flush` is refused. It states what the agent is meant to do and does not contain it, as evaluated code can write files itself. `--interrupt-on-disconnect` makes the workspace stop what the server is still evaluating as soon as the server ends, also when it is killed; processes that the evaluated code started, and a method already running in an actor, go on. `--turns <key>` is for an IDE that starts the server for its agent: the ChangeLog then records with each edit which question it was made for (`ChangeEntry turn`). Every edit made on an MCP connection, by a tool or by evaluating code, is recorded in the ChangeLog as an agent's, and so is one made by a block that code forks or by an actor while it handles the session's message. Every tool carries MCP `readOnlyHint`, and every non-read-only tool a `destructiveHint`. `beamtalk-mcp --print-read-only-tools` prints the names of the tools that need no more than `read` access and exits, for a program that asks a person before an agent's other calls.
 
 | MCP Tool | Description |
 |----------|-------------|
@@ -1466,7 +1466,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 
 Every read-only tool works on a server started with `--access read` (BT-7274); `supervision_tree` with `scope: "system"`, which shows every process on the node, needs `change`. `evaluate`, and `remove_method` with `if_absent`, run code.
 
-All MCP tools map to the same `Workspace` and `Beamtalk` APIs available in the REPL. The tracing tools correspond to the `Tracing` stdlib class (see [Language Features — Actor Observability](beamtalk-language-features.md#actor-observability-and-tracing-adr-0069)). The live-edit save tools (`read_method`, `save_method`, `try_method`, `save_class`, `remove_method`, `remove_class`, `rename_class`, `rename_method`, `flush`, `list_changes`, `dirty_methods`) correspond to the ChangeLog model (see [Language Features — Saving live edits back to disk](beamtalk-language-features.md#saving-live-edits-back-to-disk--compilesource-changelog-and-flush-adr-0082)); the same operations are exposed to editors via the LSP `executeCommand` handlers `beamtalk.flush`, `beamtalk.flush.class`, `beamtalk.flush.file`, `beamtalk.flush.kind`, `beamtalk.saveClass`, and `beamtalk.removeMethod`, which emit `workspace/applyEdit` on each flushed file so open buffers refresh automatically. When a destructive flush deletes a `.bt` file, the LSP emits a typed `DeleteFile` resource operation so the editor closes any open buffer for the removed file. When a destructive flush renames/moves a class file, the LSP sends a custom `beamtalk-lsp/documentMoved` notification (`{oldUri, newUri}`) so the VS Code extension can retarget open tabs; cross-file reference rewrites emit `TextDocumentEdit` per confirmed site (see [surface-parity.md](development/surface-parity.md) for the full breakdown).
+All MCP tools map to the same `Workspace` and `Beamtalk` APIs available in the REPL. The tracing tools correspond to the `Tracing` stdlib class (see [Language Features — Actor Observability](guide-observability.md#actor-observability-and-tracing-adr-0069)). The live-edit save tools (`read_method`, `save_method`, `try_method`, `save_class`, `remove_method`, `remove_class`, `rename_class`, `rename_method`, `flush`, `list_changes`, `dirty_methods`) correspond to the ChangeLog model (see [Language Features — Saving live edits back to disk](guide-live-code.md#saving-live-edits-back-to-disk--compilesource-changelog-and-flush-adr-0082)); the same operations are exposed to editors via the LSP `executeCommand` handlers `beamtalk.flush`, `beamtalk.flush.class`, `beamtalk.flush.file`, `beamtalk.flush.kind`, `beamtalk.saveClass`, and `beamtalk.removeMethod`, which emit `workspace/applyEdit` on each flushed file so open buffers refresh automatically. When a destructive flush deletes a `.bt` file, the LSP emits a typed `DeleteFile` resource operation so the editor closes any open buffer for the removed file. When a destructive flush renames/moves a class file, the LSP sends a custom `beamtalk-lsp/documentMoved` notification (`{oldUri, newUri}`) so the VS Code extension can retarget open tabs; cross-file reference rewrites emit `TextDocumentEdit` per confirmed site (see [surface-parity.md](development/surface-parity.md) for the full breakdown).
 
 ## VS Code Extension
 
@@ -1514,7 +1514,7 @@ If there is none, a release or a nightly asks once and downloads the archive of 
 
 The page is described in [the IDE guide](deployment/remote-liveview-ide.md#the-screens). `/`, the address without anything after it, leads to `/next` as well. The older screen, the cockpit, is at `/classic`; *Old screen* below the list of classes goes there. It gets bug fixes only and is to be removed later.
 
-What you typed for a method in `/next` and did not accept is still there after the page is loaded again or the IDE is started again, under *Changes* and as *Go on editing* at the method. It is in `ide-drafts.json` in the workspace's directory, readable by you only. With sign-in, or for a workspace on another machine, it lasts only as long as the page.
+What you typed for a method in `/next` and did not accept is still there after the page is loaded again or the IDE is started again, under *Changes* and as *Go on editing* at the method. It is in `ide-drafts.json` in the workspace's directory, readable by you only. With sign-in, or for a workspace on another machine, it lasts only as long as the page. `ide-last-page.json` beside it has the address and title of the page you read last, for *Go on with* on the project's page.
 
 `/next` can also run Claude Code beside the Workspace. It is off by default; see [The Agent in the IDE](https://github.com/jamesc/beamtalk/blob/main/docs/beamtalk-ide-agent.md).
 
@@ -1710,7 +1710,7 @@ Coverage is defined as **(expressions with non-Dynamic inferred type) / (total e
 
 ### Narrowing Casts (BT-4719)
 
-A local annotation narrower than its right-hand side, such as `n :: Integer := opts at: #max`, is an unchecked cast: nothing verifies it at runtime. `type-coverage` counts these separately, per class (the `narrowing` column) and in total, and `--detail` lists each as `file:line:col (:: Integer from Dynamic)`. JSON output carries `narrowing_casts` on the report and on each class, plus `narrowing_entries` under `--detail`. The coverage percentage is unchanged. To flag them as diagnostics, enable the opt-in `narrowing-cast` lint under `[diagnostics]` (off by default). See [Local Variable Type Annotations](beamtalk-language-features.md#local-variable-type-annotations).
+A local annotation narrower than its right-hand side, such as `n :: Integer := opts at: #max`, is an unchecked cast: nothing verifies it at runtime. `type-coverage` counts these separately, per class (the `narrowing` column) and in total, and `--detail` lists each as `file:line:col (:: Integer from Dynamic)`. JSON output carries `narrowing_casts` on the report and on each class, plus `narrowing_entries` under `--detail`. The coverage percentage is unchanged. To flag them as diagnostics, enable the opt-in `narrowing-cast` lint under `[diagnostics]` (off by default). See [Local Variable Type Annotations](guide-types.md#local-variable-type-annotations).
 
 ### Detail Mode
 
@@ -1731,7 +1731,7 @@ Dynamic expressions:
   ...
 ```
 
-Each Dynamic expression shows its `file:line:col` location and the reason the type could not be determined. The reason strings match those shown in LSP hover (see [Dynamic Type Visibility](beamtalk-language-features.md#dynamic-type-visibility-adr-0077)).
+Each Dynamic expression shows its `file:line:col` location and the reason the type could not be determined. The reason strings match those shown in LSP hover (see [Dynamic Type Visibility](guide-types.md#dynamic-type-visibility-adr-0077)).
 
 ### CI Integration
 

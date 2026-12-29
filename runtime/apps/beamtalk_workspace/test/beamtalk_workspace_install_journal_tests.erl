@@ -103,7 +103,7 @@ recovery_keeps_the_save_mark() ->
         sources => [],
         removes => 'Bt7274NoSuchClass',
         finish => fun(_) ->
-            Test ! {may_save, beamtalk_refactor_support:may_save()},
+            Test ! {save_mark, beamtalk_refactor_support:save_mark()},
             retry
         end,
         logged_before => []
@@ -112,14 +112,19 @@ recovery_keeps_the_save_mark() ->
         begin
             _ = insert_as(self(), journaled, maps:merge(Step, Mark)),
             _ = beamtalk_workspace_install_journal:recover(self()),
-            ?assertEqual(MaySave, receive_may_save())
+            ?assertEqual(Expected, receive_save_mark())
         end
-     || {Mark, MaySave} <- [{#{may_save => false}, false}, {#{may_save => true}, true}, {#{}, true}]
+     || {Mark, Expected} <- [
+            {#{save_mark => {no_save, undefined}}, {no_save, undefined}},
+            {#{save_mark => {no_save, <<"q1">>}}, {no_save, <<"q1">>}},
+            {#{save_mark => may_save}, may_save},
+            {#{}, may_save}
+        ]
     ].
 
-receive_may_save() ->
+receive_save_mark() ->
     receive
-        {may_save, MaySave} -> MaySave
+        {save_mark, Mark} -> Mark
     after 0 -> none
     end.
 

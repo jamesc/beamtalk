@@ -1,0 +1,13 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Starts the depot.
+typed Supervisor subclass: DepotAppSup
+
+  strategy -> SupervisionStrategy => #oneForOne
+
+  childSpecs -> List(SupervisionSpec) =>
+    #(
+      Stock supervisionSpec withName: #stock withRestart: #permanent,
+      Reservations supervisionSpec withName: #reservations withRestart: #permanent
+    )

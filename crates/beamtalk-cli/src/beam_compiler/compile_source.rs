@@ -465,7 +465,12 @@ pub(crate) fn analyse_source_with_bindings(
     // Semantic analysis + all post-analysis passes + @expect suppression are now
     // handled by a single function shared between CLI and LSP.
     let diag_ctx = beamtalk_core::compilation::project_diagnostics::ProjectDiagnosticContext {
-        options: options.clone(),
+        options: beamtalk_core::CompilerOptions {
+            // The other options are the package's; this one is the file's.
+            is_test_source: options.current_package.is_some()
+                && beamtalk_project::package::is_test_source(source_path.as_std_path()),
+            ..options.clone()
+        },
         // The package's classes, protocols and cross-file/package type aliases
         // from Pass 1, shared by every file. Analysis leaves out the classes
         // this file declares itself (`exclude_own_classes`) and the module's

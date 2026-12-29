@@ -43,9 +43,9 @@ below). Nothing here needs to know about backpressure or cancellation because
 there is no unbounded fan-out left to bound.
 
 **ADR 0107 Phase A** reuses this same queue for the leaf-change
-re-check (`beamtalk_repl_loader_recheck:maybe_trigger_leaf_change_recheck/1`,
+re-check (`beamtalk_repl_loader_recheck:maybe_trigger_leaf_change_recheck/2`,
 enqueued via `enqueue_leaf_change/1`) instead of a second dedicated worker:
-`trigger_leaf_change/1` is at least as expensive a compiler-port sweep as a
+`trigger_leaf_change/2` is at least as expensive a compiler-port sweep as a
 shape re-check (a whole-image recompile, per its own doc), so it needs the
 exact same "at most one in flight" guarantee, and the event that triggers
 it (a class gaining its first subclass) is rarer still than an ordinary
