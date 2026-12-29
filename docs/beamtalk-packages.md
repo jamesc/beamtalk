@@ -840,7 +840,7 @@ error: Unknown package 'foo' in type 'foo@Bar'
    = help: Add 'foo' to [dependencies] in beamtalk.toml
 
 error: No class is called json@Parsr.
-   = help: Package 'json' has no class, protocol or type alias of this name
+   = help: Package 'json' has no public class, protocol or type alias of this name
 ```
 
 Writing the package gives no access to an `internal` class: `json@Tokenizer` as a type is the same error as `Tokenizer` when `Tokenizer` is internal to `json`.

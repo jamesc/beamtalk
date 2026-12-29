@@ -220,6 +220,27 @@ fn a_qualified_protocol_is_checked_as_the_build_checks_it() {
     }
 }
 
+/// Without a `beamtalk.toml` nothing tells the project's package, so a qualified
+/// type isn't refused, as `beamtalk check` of a file outside a package doesn't.
+#[test]
+fn a_qualified_type_is_not_refused_where_the_package_is_unknown() {
+    let mut service = SimpleLanguageService::new();
+    update(&mut service, CTR, ctr("Ctr"));
+    update(
+        &mut service,
+        "app/src/own.bt",
+        "Protocol define: Own\n  size -> Integer\n\ntype Size = Integer | Nil\n".into(),
+    );
+    for ty in ["app@Ctr", "app@Own", "app@Size"] {
+        update(
+            &mut service,
+            USER,
+            format!("Object subclass: User\n  run: x :: {ty} -> Integer => 1\n"),
+        );
+        assert_eq!(messages(&service), Vec::<String>::new(), "{ty}");
+    }
+}
+
 #[test]
 fn a_qualified_type_can_be_followed_hovered_and_renamed() {
     let mut service = typed_service();

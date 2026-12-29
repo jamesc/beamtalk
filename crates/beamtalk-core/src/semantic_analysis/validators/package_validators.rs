@@ -17,7 +17,7 @@ use crate::ast_walker::{for_each_class_name_in_types, walk_expression};
 use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
-use crate::semantic_analysis::trait_expansion::missing_protocol_diagnostic;
+use crate::semantic_analysis::trait_expansion::{known_package, missing_protocol_diagnostic};
 use crate::source_analysis::Diagnostic;
 use std::collections::HashSet;
 
@@ -252,14 +252,15 @@ enum Declared<'a> {
 impl<'a> TypeNames<'a> {
     fn declared(&self, name: &str, module: &Module) -> Declared<'a> {
         let by = |package: Option<&'a str>, what| {
-            package.map_or(Declared::Somewhere, |package| Declared::By(package, what))
+            known_package(package)
+                .map_or(Declared::Somewhere, |package| Declared::By(package, what))
         };
         if self.hierarchy.is_shadowed_class(name) {
             return Declared::Somewhere;
         }
         let class = self.hierarchy.get_class(name);
         if let Some(package) = class.and_then(|class| class.package.as_deref()) {
-            return Declared::By(package, "class");
+            return by(Some(package), "class");
         }
         // Before a class without a package, since a protocol is one too. A
         // protocol of the current package carries none.
@@ -300,7 +301,7 @@ impl<'a> TypeNames<'a> {
             Declared::Somewhere => return None,
             Declared::By(owner, what) => other_package_hint(pkg, name, owner, what),
             Declared::Nowhere => format!(
-                "Package '{}' has no class, protocol or type alias of this name",
+                "Package '{}' has no public class, protocol or type alias of this name",
                 pkg.name
             ),
         };
@@ -670,12 +671,12 @@ mod tests {
             (
                 "json@Nope",
                 "No class is called json@Nope.",
-                "Package 'json' has no class, protocol or type alias of this name",
+                "Package 'json' has no public class, protocol or type alias of this name",
             ),
             (
                 "json@Dynamic",
                 "No class is called json@Dynamic.",
-                "Package 'json' has no class, protocol or type alias of this name",
+                "Package 'json' has no public class, protocol or type alias of this name",
             ),
         ] {
             assert_eq!(
