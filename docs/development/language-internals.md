@@ -369,7 +369,7 @@ The check accepts as last statement: a bare `self`, a field assignment, a `with<
 | `@primitive` | dispatch by selector; the selector is that of the method. Preferred |
 | `@primitive "selector"` | the same with another runtime name: `class signal -> Never => @primitive "classSignal"` |
 | `@intrinsic name` | the compiler generates the code inline |
-| `@intrinsic "name"` | the same for the dispatch act itself and the life of an actor, such as `"=="` or `"actorStop"` |
+| `@intrinsic "name"` | the dispatch act itself, such as `"=="`, and the life of an actor, such as `"actorStop"`. The actor ones call the runtime by name: a new one needs a clause in `beamtalk_actor:intrinsic_selector/1` and one in `sync_send/3`, or it raises `does_not_understand` |
 
 All give the same AST node. They are allowed in the standard library only (or with `--allow-primitives`).
 
