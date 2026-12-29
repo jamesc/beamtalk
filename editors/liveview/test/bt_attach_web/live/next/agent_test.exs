@@ -376,6 +376,27 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert told =~ ": Counter » a."
     end
 
+    test "an undo is told also when the workspace's answer to it doesn't come", %{conn: conn} do
+      before = [change(1, "a"), change(2, "b")]
+      Stub.set_turns(turns(before), turns([change(1, "a", active: false), change(2, "b")]))
+      Stub.lose_revert_answer()
+      view = answered(conn)
+      view |> element(".said.changed button", "Undo") |> render_click()
+      assert_receive {:asked, {:undone, "q1", text, told}}
+      assert text =~ "Undone: 1 change in Counter."
+      assert text =~ "Counter » b: it was not undone"
+      assert told =~ ": Counter » a."
+    end
+
+    test "when nobody knows whether it was undone, it says so", %{conn: conn} do
+      Stub.set_turns(turns([change(1, "a")]))
+      Stub.lose_revert_answer()
+      view = answered(conn)
+      view |> element(".said.changed button", "Undo") |> render_click()
+      assert has_element?(view, ".trouble", "it is not certain whether this was undone")
+      refute_received {:asked, {:undone, _, _, _}}
+    end
+
     test "an address that names no question asks for none", %{conn: conn} do
       Stub.set_turns(turns([change(1, "a")]))
       view = answered(conn)

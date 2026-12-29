@@ -499,7 +499,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
     # Read again, as the page may show less than there is now.
     with {:ok, _rows, false, before} <- Facade.dispatch(:changes, %{turns: true}, ctx),
          {:ok, seqs} <- Turns.undoing(before, turn),
-         {:ok, count, left} <- revert(seqs, ctx) do
+         {:ok, count, left} <- seqs |> revert(ctx) |> settled(before, turn, ctx) do
       {undone, later} = became(before, turn, count, left, ctx)
       left = left ++ Turns.saved(before, turn) ++ Turns.only_defined(later, turn)
       if undone != [] or left != [], do: note(turn, undone, left)
@@ -522,6 +522,18 @@ defmodule BtAttachWeb.Live.Next.Changes do
     end
   end
 
+  # The workspace can have undone it although its answer didn't come. The list says so.
+  defp settled({:error, {:unreachable, _}}, before, turn, ctx) do
+    with {:ok, _rows, false, later} <- Facade.dispatch(:changes, %{turns: true}, ctx),
+         [_ | _] = undone <- Turns.gone(before, later, turn) do
+      {:ok, length(undone), Turns.not_gone(before, undone, turn)}
+    else
+      _ -> {:error, :not_known}
+    end
+  end
+
+  defp settled(answer, _before, _turn, _ctx), do: answer
+
   # The undo has happened, so it is told also when the list can't be read in full again.
   defp became(before, turn, count, left, ctx) do
     case Facade.dispatch(:changes, %{turns: true}, ctx) do
@@ -539,6 +551,10 @@ defmodule BtAttachWeb.Live.Next.Changes do
   defp not_undone({:error, :cut}),
     do:
       "There are too many changes to know all that belong to this question. Undo them one by one."
+
+  defp not_undone({:error, :not_known}),
+    do:
+      "The project did not answer, so it is not certain whether this was undone. Look at the changes before you try again."
 
   defp not_undone(other), do: Code.error_text(other)
 

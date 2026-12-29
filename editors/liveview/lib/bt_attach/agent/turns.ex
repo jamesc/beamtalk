@@ -214,6 +214,14 @@ defmodule BtAttach.Agent.Turns do
         do: target
   end
 
+  @doc "The others, as `saved/2` has them, when the workspace didn't say why it left them."
+  @spec not_gone(t(), [target()], String.t()) :: [map()]
+  def not_gone(before, undone, turn) do
+    for target <- Map.get(before.of, turn, []), target.unsaved != [], target not in undone do
+      %{class: target.class, selector: target.selector, reason: "it was not undone"}
+    end
+  end
+
   @doc """
   What stays because it is saved already, with the reason, as
   `BtAttach.Workspace.revert_entries/1` has it.
