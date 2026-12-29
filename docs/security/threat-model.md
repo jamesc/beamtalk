@@ -349,7 +349,8 @@ so its texts are not trusted.
   and mail addresses become links; they open a tab of their own, and a link's text can say
   another address than it has, as on any page. *Try it* puts code in the Workspace's box
   and runs nothing. An agent reads these texts too, so HTML comments and characters that
-  don't show, or that turn the text around, are shown as text.
+  don't show, or that turn the text around, are shown as text. The layout leaves out a
+  few other things, such as the title of a link; *As written* shows the text with all of it.
 - *How long it takes.* A small text can be made that takes minutes or gigabytes to lay out.
   So this is done in a process with a limit on both (`BtAttach.DocFormat`), as it is for
   a long comment in code. A text that goes over it is shown as it is written.

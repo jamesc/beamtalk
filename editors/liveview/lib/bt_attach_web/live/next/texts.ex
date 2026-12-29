@@ -8,7 +8,8 @@ defmodule BtAttachWeb.Live.Next.Texts do
 
   The project can come from anywhere, and an agent reads these texts as well. So the page
   shows what a reader would otherwise not see of them: HTML comments, and characters that
-  don't show or turn the text around.
+  don't show or turn the text around. For whatever else its layout leaves out, the text can
+  be seen as it is written.
   """
 
   use BtAttachWeb, :html
@@ -16,6 +17,7 @@ defmodule BtAttachWeb.Live.Next.Texts do
   import BtAttachWeb.Live.Next.Components, only: [doc: 1, trouble: 1]
 
   alias BtAttach.Agent.Quoted
+  alias BtAttach.DocFormat
   alias BtAttach.Facade
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.RequestContext
@@ -53,6 +55,15 @@ defmodule BtAttachWeb.Live.Next.Texts do
       </div>
       <.trouble :if={@text.error}>{@text.error}</.trouble>
       <.doc text={@text.text} try={@try} rows={@rows} named all />
+      <details
+        :if={@text.text != ""}
+        id="text-written"
+        class="written"
+        phx-mounted={JS.ignore_attributes(["open"])}
+      >
+        <summary>As written</summary>
+        {DocFormat.plain(@text.text)}
+      </details>
       <p :if={@text.truncated} class="mute">The file goes on, but only its start is shown.</p>
     </section>
     """

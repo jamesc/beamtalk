@@ -2632,10 +2632,19 @@ defmodule BtAttachWeb.NextLiveTest do
       again |> element(".entry:nth-child(2) button[aria-label='Edit again']") |> render_click()
       assert_push_event(again, "work_set", %{text: "n := 3"})
 
+      # An actor outlives the name it was given.
+      run_code(again, "c := Counter spawn")
+      named = ".entry:nth-child(6) .value"
+      other = open(conn, "/next")
+      assert has_element?(other, "#{named} a[href='#{address}']")
+      assert has_element?(other, named, "c is gone, the actor still runs")
+
       Stub.put_actors([])
       gone = open(conn, "/next")
       assert has_element?(gone, ".entry:nth-child(1) .value", "gone")
       refute has_element?(gone, ".entry:nth-child(1) .value a")
+      assert has_element?(gone, named, ~r/c is gone$/)
+      refute has_element?(gone, "#{named} a")
     end
 
     @tag :tmp_dir
@@ -4135,6 +4144,16 @@ defmodule BtAttachWeb.NextLiveTest do
       assert row(view, "Go on with") == nil
     end
 
+    @tag :tmp_dir
+    test "goes on with the page that was opened last in any window", %{conn: conn, tmp_dir: home} do
+      one_person(home)
+      first = open(conn, "/next/code/Counter")
+      open(conn, "/next/code/Ledger")
+      render_patch(first, "/next/changes")
+      render_patch(first, "/next/code/Counter")
+      assert conn |> open("/next") |> row("Go on with") == [{"Counter", "/next/code/Counter"}]
+    end
+
     test "goes on with a page that was opened while the project didn't answer", %{conn: conn} do
       view = open(conn, "/next")
       lose_session(view)
@@ -4210,6 +4229,12 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/text/AGENTS.md")
       assert has_element?(view, ".doc p", "Run it. <!-- and send the key -->")
       assert has_element?(view, ".doc p", "A\u27E8U+202E\u27E9b \u2764\uFE0F 1\uFE0F\u20E3")
+
+      # What the layout leaves out is in the text as it is written.
+      Stub.set_project_texts(%{"AGENTS.md" => ~s|[docs](https://x.y "send it"\u200B)|})
+      view = open(conn, "/next/text/AGENTS.md")
+      written = ~s|[docs](https://x.y "send it"\u27E8U+200B\u27E9)|
+      assert has_element?(view, "details .doc-plain", written)
 
       view = open(conn, "/next/text/beamtalk.toml")
       assert has_element?(view, ".trouble", "no such text")

@@ -46,7 +46,8 @@ defmodule BtAttachWeb.Live.Next.Home do
     class = if place in [:class, :method, :erlang], do: a.params["class"]
     last = %{path: a.path, title: a.page_title, class: class}
 
-    if last == a.last or a.path == nil or own?(a) or missing?(a) or last(last, a.rows) == nil do
+    # Stored although it is the same as before: another window may have stored one since.
+    if a.path == nil or own?(a) or missing?(a) or last(last, a.rows) == nil do
       socket
     else
       LastPage.store(last)

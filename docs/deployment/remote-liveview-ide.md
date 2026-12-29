@@ -123,8 +123,9 @@ project what to do first. Without a project it opens on the first class.
   terminal are not here; the panel names the page that does the same. A String with several lines is shown with its line breaks, and an answer of more
   than 15 lines is folded.
   What you ran, with its results as text, is listed again when you come back, as long as the
-  project runs: the last 200. Nothing runs again. A result whose object has ended or whose
-  name was forgotten says that it is gone. A second window begins with the same list and
+  project runs: the last 200. Nothing runs again. The names
+  you gave are forgotten, and the line says so. An actor that still runs is a link, with
+  which you get back to it, and any other object is gone. A second window begins with the same list and
   then has its own; *Clear the list* forgets what was kept for all of them. With sign-in, or
   for a project on another machine, nothing is kept and the list ends with the window.
   The *Try it* button on a Beamtalk example in the documentation of a class or a method puts

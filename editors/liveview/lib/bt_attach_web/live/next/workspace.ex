@@ -225,7 +225,6 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     }
   end
 
-  # The names went with the session that they were given in.
   defp from_texts(run, running) do
     object = run["object"]
     there? = object in running
@@ -240,16 +239,15 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       warnings: run["warnings"],
       form: kept_form(run),
       object: if(there?, do: object),
-      gone: if(object != nil and not there?, do: gone(object))
+      gone: if(object != nil, do: gone(name(run["code"]), there?))
     }
   end
 
-  defp gone(address) do
-    case Path.basename(address) do
-      <<digit, _::binary>> when digit in ?0..?9 -> "gone"
-      name -> "#{name} is gone"
-    end
-  end
+  # A name went with the session that it was given in. An actor runs on without one.
+  defp gone(nil, true), do: nil
+  defp gone(nil, false), do: "gone"
+  defp gone(name, true), do: "#{name} is gone, the actor still runs"
+  defp gone(name, false), do: "#{name} is gone"
 
   defp kept_form(%{"form" => "help", "help" => text}) when is_binary(text), do: {:help, text}
   defp kept_form(%{"form" => "lines", "value" => value}) when is_binary(value), do: :lines
@@ -282,9 +280,14 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     do: address(pid)
 
   def object(_term, code) do
+    if name = name(code), do: Paths.object([name])
+  end
+
+  # The name that `code` gives to what it answers, or that it only reads.
+  defp name(code) do
     # A full stop with more behind it may start another statement, whose value this is.
     case Regex.run(~r/\A\s*([a-z]\w*)\s*(?::=(?:(?!\.\s+\S).)*)?\.?\s*\z/s, code) do
-      [_, name] when name not in ~w(true false nil self super) -> Paths.object([name])
+      [_, name] when name not in ~w(true false nil self super) -> name
       _ -> nil
     end
   end
