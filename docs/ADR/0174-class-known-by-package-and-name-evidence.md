@@ -87,6 +87,12 @@ A script rewrote 180 classes and 4230 uses of them in five packages to full name
 
 **The case that started this.** A project with the rewritten `liquid`, `ofs` and `yaml` and the class `Page` of the ADR (`liquid@Liquid` for `Liquid`): `Page render:with:` answers `Result ok: "Hello Ada"`, and `Page countStages: ofs@Scope new` answers 0.
 
+### Full names for one package only
+
+**The same project, with `liquid` alone rewritten.** `ofs` and `yaml` are their unchanged sources, and `Page` says `liquid@Liquid` and plain `Scope`. Same answers. The 208 tests of `ofs` pass.
+
+**Adding a package to a running workspace.** Small packages again; `ofs` has the short name and `liquid` the full one. The workspace runs with `ofs` only, and an actor of its `Scope` is at count 1. A line for `liquid` is added to `beamtalk.toml`, then `:sync`: "Reloaded 0 of 1 files (1 unchanged); dependencies reloaded: liquid". `liquid@Scope new` works; the actor counts on to 2, its class is `Scope`, and `isKindOf:` that class is `true`.
+
 ### Measurements
 
 A package with a value, its superclass and an actor, built with `--optimize`, in two copies that differ only in the names. Receivers come through an untyped method, so that sends are dynamic. Best of five loops of 300 000 (20 000 for the actor), in ns per iteration, loop included. The two copies in turns:
@@ -105,10 +111,13 @@ Start: the whole command `beamtalk run Probe run` in `ofs` with `yaml`, already 
 
 ## Only read, not tried
 
-- The rules by which a plain name is resolved, `[aliases]`, `fullName`, the table of short names, and the choice between short and full text. They don't exist.
+- The rules by which a plain name is resolved, `[names]`, and `fullName` with a short `name`. They don't exist. In the trial `name` was the full name, so it doesn't show what breaks when two classes answer the same `name`.
+- A live patch in a release whose source has plain names of a package with full names.
 - Two nodes, one with old and one with new names, and any reading of old names.
 - MCP, the language server, the IDE, VS Code, `beamtalk doc`.
 - Rename and refactoring of a class with a full name. They use one text both as key and as source.
 - Protocols and type aliases of two packages with the same name.
+
+An independent review of a first version, which gave every package full names, found the last of the gaps about `name` and about live patches, and most of what the ADR lists under "Full names for every package: later". It read the code of the live patch, the wire format and the standard library, and ran today's version.
 
 The counts of places to change in the ADR (compiler, runtime, tools) come from a reading of `main` at 7159915 and are ±20%.
