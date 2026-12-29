@@ -1486,7 +1486,7 @@ The page is described in [the IDE guide](deployment/remote-liveview-ide.md#the-s
 
 What you typed for a method in `/next` and did not accept is still there after the page is loaded again or the IDE is started again, under *Changes* and as *Go on editing* at the method. It is in `ide-drafts.json` in the workspace's directory, readable by you only. With sign-in, or for a workspace on another machine, it lasts only as long as the page.
 
-`/next` can also run Claude Code beside the Workspace. It is off by default; see [The Agent in the IDE](beamtalk-ide-agent.md).
+`/next` can also run Claude Code beside the Workspace. It is off by default; see [The Agent in the IDE](https://github.com/jamesc/beamtalk/blob/main/docs/beamtalk-ide-agent.md).
 
 **Capabilities of the cockpit at `/classic`:**
 
