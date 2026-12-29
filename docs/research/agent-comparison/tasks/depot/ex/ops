@@ -5,7 +5,7 @@ own=$(cd "$(dirname "$0")" && pwd)
 cd "${DEPOT_DIR:-$own}" || exit 1
 export MIX_ENV=dev
 node="depot$(pwd | cksum | cut -d" " -f1)@localhost"
-rpc() { elixir --sname "ops$$@localhost" --rpc-eval "$node" "$1" 2>&1; }
+rpc() { elixir --sname "ops$$-${node%@*}@localhost" --rpc-eval "$node" "$1" 2>&1; }
 case "$1" in
   start)  mix compile && { elixir --sname "$node" --erl "-detached" -S mix run --no-halt --no-compile
           until [ "$(rpc 'IO.puts(is_pid(Process.whereis(Depot.Reservations)))')" = true ]; do sleep 0.2; done; echo "Started depot"; } ;;

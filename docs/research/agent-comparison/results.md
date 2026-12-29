@@ -4,7 +4,7 @@ Part of the [design of the comparison](README.md). **Date:** 2026-12-29. Tasks A
 
 ## In short
 
-- **All 24 runs of A and B solved their task.** The agents of C report success, but its check is still running: **C is pending.**
+- **All 36 runs solved their task,** with every point of the check.
 - **So the round can't say who solves more.** The three tasks are too easy for this model. Only effort differs.
 - **Beamtalk cost 1.6 to 3.6 times as much as Elixir** with files only, in every task. Between half and three quarters of the extra cost is reading documentation.
 - **In Beamtalk, the live system saved nothing** where it should help, on the running depot (B and C): $0.70 a run with it, $0.68 without. In Elixir it was $0.39 both ways.
@@ -27,16 +27,16 @@ Mean of three runs. Cost is at list price.
 | | Beamtalk, live | 3 of 3 | **$0.69** | 0.88, 0.63, 0.55 | 1.9 | 19 | 8, 8, 7 |
 | | Elixir, files | 3 of 3 | **$0.37** | 0.35, 0.40, 0.36 | 1.6 | 8 | |
 | | Elixir, live | 3 of 3 | **$0.38** | 0.35, 0.41, 0.37 | 1.5 | 10 | 2, 3, 3 |
-| **C** new shape of the state | Beamtalk, files | pending | **$0.65** | 0.64, 0.61, 0.69 | 2.1 | 12 | |
-| | Beamtalk, live | pending | **$0.70** | 0.71, 0.70, 0.68 | 2.8 | 20 | 7, 9, 8 |
-| | Elixir, files | pending | **$0.41** | 0.37, 0.44, 0.41 | 1.8 | 8 | |
-| | Elixir, live | pending | **$0.40** | 0.43, 0.39, 0.37 | 1.5 | 11 | 2, 4, 2 |
+| **C** new shape of the state | Beamtalk, files | 3 of 3 | **$0.65** | 0.64, 0.61, 0.69 | 2.1 | 12 | |
+| | Beamtalk, live | 3 of 3 | **$0.70** | 0.71, 0.70, 0.68 | 2.8 | 20 | 7, 9, 8 |
+| | Elixir, files | 3 of 3 | **$0.41** | 0.37, 0.44, 0.41 | 1.8 | 8 | |
+| | Elixir, live | 3 of 3 | **$0.40** | 0.43, 0.39, 0.37 | 1.5 | 11 | 2, 4, 2 |
 
 ## What a round with tasks that are too easy can show
 
 **It can show** that the set-up works, what a run costs, which arm needs more effort on small tasks, and where agents stumble.
 
-**It can't show** whether agents get *further* with the live system or in one of the languages. When everything is solved (for C this is still to be confirmed), a better tool has nothing to improve. It also says nothing about large programs: the depot has under 200 lines, and nearly every agent read all of it with its first command. That is exactly where a live system has least to offer. "The live system saved nothing" holds for such a depot, and not beyond it.
+**It can't show** whether agents get *further* with the live system or in one of the languages. When everything is solved, a better tool has nothing to improve. It also says nothing about large programs: the depot has under 200 lines, and nearly every agent read all of it with its first command. That is exactly where a live system has least to offer. "The live system saved nothing" holds for such a depot, and not beyond it.
 
 ## Where Beamtalk's extra cost goes
 
@@ -116,7 +116,7 @@ Nearly every mistake was right at the next try, so the messages are mostly good.
 2. **The running system was not sealed off in the first 16 runs.** Code run inside it could have read our solutions and the container's environment. The review of the pull request found this. No command or live call in these runs did so. The other 20 ran in a closed set-up.
 3. **`git` failed at first in 19 of those 20 runs,** in both languages alike, because my filter for secrets removed a harmless setting. The agents went around it with one to three commands. It is corrected.
 
-The last review of the pull request found more gaps in the closed set-up: a way out through `/proc`, files that an agent could have changed, and a script that several runs shared. No run used them, by a search of all transcripts, and they are closed for later runs.
+The last review of the pull request found more gaps in the closed set-up: a way out through `/proc`, files that an agent could have changed, and a script that several runs shared. No run used them, by a search of all transcripts, and they are closed for later runs. That newer version of the program has been tried with a stand-in only, not with an agent.
 
 So the 36 runs were not made under exactly the same conditions. The arms were hit alike by 2 and 3, and the costs of the first and the later runs don't differ visibly. For a trial round that is enough; for a result it would not be.
 

@@ -63,20 +63,25 @@ def git(folder, message):                                           # every fold
     if not os.path.exists(folder + "/.git"): open(folder + "/.gitignore", "w").write("/_build/\n/deps/\n/log/\n"); sh("git init -q", folder)
     sh(f"git add -A && git -c user.name=depot -c user.email=depot@localhost -c commit.gpgsign=false commit -q -m '{message}'", folder)
 
+def end(p):
+    """Ends a program and all that it started: nsenter and unshare stand between us and the program itself."""
+    try: os.killpg(p.pid, signal.SIGKILL)
+    except ProcessLookupError: pass
+
 def mcp_alive(lang, folder, port):
     """The live tool answers a call before the agent begins, and it is the one of this folder."""
     if lang == "bt":
         init = {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "check", "version": "1"}}
         msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": init}, {"jsonrpc": "2.0", "method": "notifications/initialized"},
                 {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "evaluate", "arguments": {"code": "3 + 4"}}}]
-        p = subprocess.Popen([*ENTER, "beamtalk-mcp", "--start"], env={**os.environ, "DEPOT_DIR": folder}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-        timer = threading.Timer(60, p.kill); timer.start()
+        p = subprocess.Popen([*ENTER, "beamtalk-mcp", "--start"], env={**os.environ, "DEPOT_DIR": folder}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+        timer = threading.Timer(60, end, [p]); timer.start()
         try:
             p.stdin.write("".join(json.dumps(m) + "\n" for m in msgs)); p.stdin.flush()
             for l in p.stdout:
                 if '"id":2' in l.replace(" ", ""): return re.search(r'"text":"7\b', l.replace('"text": ', '"text":')) is not None
         except OSError: pass
-        finally: timer.cancel(); p.kill()
+        finally: timer.cancel(); end(p)
         return False
     import urllib.request
     o = urllib.request.build_opener(urllib.request.ProxyHandler({})); call = {"name": "project_eval", "arguments": {"code": "{3 + 4, File.cwd!()}"}}
@@ -119,15 +124,10 @@ class Sealed:
         except ProcessLookupError: pass
         self.p.wait()
 
-def note(name):
-    usd = read(name).get("usd")
-    if usd: open(T + "/results/ledger.txt", "a").write(f"{name} {usd}\n")
-
 def act(folder, task):
     name = os.environ["RUN_NAME"]; _, lang, arm, _ = name.split("-"); port = os.environ.get("DEPOT_LIVE"); out = f"{T}/results/{name}"
-    # an earlier attempt is kept under another name, and its cost counts even if it was interrupted
+    # an earlier attempt is kept under another name, and its cost still counts
     old = 1 + max([int(re.search(r"\.attempt(\d+)", f)[1]) for f in glob.glob(out + ".attempt*")], default=0)
-    if os.path.exists(out + ".jsonl") and not os.path.exists(out + ".meta.json"): note(name)
     for f in glob.glob(out + ".*"):
         if ".attempt" not in f: os.rename(f, f.replace(out, f"{out}.attempt{old}"))
     open(folder + "/AGENTS.md", "w").write(guide(task, lang, arm)); open(folder + "/CLAUDE.md", "w").write("@AGENTS.md\n")
@@ -147,9 +147,9 @@ def act(folder, task):
         with open(out + ".jsonl", "w") as f, open(out + ".err", "w") as e:
             p = subprocess.Popen(["nsenter", "-t", ENTER[-1], "-m", "-p", "bash", "-c", AGENT_SH, "agent", folder] + cmd, stdin=subprocess.DEVNULL, stdout=f, stderr=e, start_new_session=True)
             try: p.wait(LIMIT_S)
-            except subprocess.TimeoutExpired: meta["timeout"] = True; os.killpg(p.pid, signal.SIGTERM); time.sleep(3); os.killpg(p.pid, signal.SIGKILL) if p.poll() is None else None; p.wait()
+            except subprocess.TimeoutExpired: meta["timeout"] = True; os.killpg(p.pid, signal.SIGTERM); time.sleep(3); end(p); p.wait()
         meta["seconds"] = round(time.time() - t)
-    json.dump(meta, open(out + ".meta.json", "w")); note(name)
+    json.dump(meta, open(out + ".meta.json", "w"))
     shutil.rmtree(out + ".work", True); shutil.copytree(folder, out + ".work", ignore=shutil.ignore_patterns("_build", "deps", "log", ".git"), symlinks=True)
 
 def free_port():
@@ -201,8 +201,9 @@ def line(name):
     r = read(name); live = sum(n for t, n in r["tools"].items() if t.startswith("mcp__"))
     return f'{name:14} {r["check"]:14} ${r.get("usd") or 0:.2f} {(r.get("seconds") or 0) / 60:5.1f} min  {r.get("turns") or 0:3} turns  out {r.get("out") or 0:6}  live {r.get("live_ok")} {r.get("servers")} calls {live}  {r.get("end")}  hits {len(r["hits"])}'
 def names(): return sorted(f[:-10] for f in os.listdir(T + "/results") if re.fullmatch(r"\w-\w\w-\w+-\d+\.meta\.json", f))
-def spent():                                                        # every attempt counts, the invalid ones too
-    f = T + "/results/ledger.txt"; return sum(float(l.split()[1]) for l in open(f)) if os.path.exists(f) else 0
+def spent():
+    """Every attempt that left a transcript: finished, invalid, interrupted, or still at work."""
+    return sum(read(f[:-6]).get("usd") or 0 for f in os.listdir(T + "/results") if f.endswith(".jsonl"))
 
 if __name__ == "__main__":
     a = sys.argv[1:]

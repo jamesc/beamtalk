@@ -7,7 +7,7 @@
 
 - **Two questions.** (1) Does an agent get further with the live system than with files? (2) How does Beamtalk do beside Elixir, which models know well?
 - **Four arms:** Beamtalk and Elixir, each with files only and with its live tool. Twelve tasks, eight of them on a system that runs and has state.
-- **Three tasks are finished** in both languages, with checks. In the trial round agents solved every run of A and B; the check of C is still running. They look too easy.
+- **Three tasks are finished** in both languages, with checks. In the trial round agents solved all 36 runs, so the tasks are too easy.
 - **Cost:** the trial round of 36 runs cost $17.18. A full round of 480 runs with harder tasks is about $500 to $800, plus about $145 for the blind review.
 - **The trial round proves nothing about Beamtalk.** It showed that the set-up works, that the tasks must be harder, and what a run costs.
 - **I expect Beamtalk to lose to Elixir with files only,** and I wouldn't be surprised if the live system gains little. What we do then is written [below](#what-we-do-with-the-result).
@@ -71,7 +71,7 @@ There are two main comparisons, fixed now. Everything else is reported, but is a
 1. **Live or files:** Beamtalk with the live system against Beamtalk with files, on the eight running tasks.
 2. **Beamtalk or Elixir:** both with files only, on all twelve tasks.
 
-I calculated how often a real difference would be noticed with 10 runs per task and arm. I assumed 60% solved, effort that varies by half between runs of one task, and an effect that differs between tasks. In the trial round, effort varied by 2 to 30%, so the numbers for effort are on the safe side. For "solved" it gave no number, because all runs of A and B were solved (C is pending).
+I calculated how often a real difference would be noticed with 10 runs per task and arm. I assumed 60% solved, effort that varies by half between runs of one task, and an effect that differs between tasks. In the trial round, effort varied by 2 to 30%, so the numbers for effort are on the safe side. For "solved" it gave no number, because everything was solved.
 
 | | 20 points more solved | 30 points more | a third less effort | half the effort |
 |---|---|---|---|---|
@@ -96,12 +96,13 @@ One container, without a new cloud session for each run. [`run_round.py`](tasks/
 - `claude -p` works inside a cloud session and reports tokens, cost and time. Its options keep out the owner's connectors and settings, and limit the cost.
 - Each run gets a fresh copy of its system with its own node. The system, the live tool and the agent share one sealed view with its own files and processes (`unshare`), without our sources, the checks, or other runs. The system gets an empty environment, and `./ops` lies outside the agent's folder, read-only.
 - The arms take turns, so that a slow hour or a change at the provider hits all of them alike.
-- The program starts no agent whose limit could take the round past its budget. It counts every attempt.
+- The program starts no agent whose limit could take the round past its budget. It counts every attempt that left a transcript.
 
 **Not possible today:**
 
 - **Cloud sessions as runs.** They bring the owner's connectors with them, and start with about 96,000 tokens of context instead of 10,000 to 32,000.
 - **Closing the network, and keeping an agent with files only off the node.** GitHub is blocked by name only, and the agent could read the node's cookie. The agent can also reach the sign-in that it runs with. The transcripts are searched for all of this. A second user for the system would be better.
+- **A file system of its own for each run.** The set-up is read-only inside a run, but the home folder and the installed tools are shared and can be written. A run could leave something there for a later one.
 
 **Still to write:** tasks D to L and their checks, and the program for the blind review.
 
