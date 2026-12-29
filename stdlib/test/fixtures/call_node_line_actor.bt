@@ -9,5 +9,11 @@ Actor subclass: CallNodeLineActor
     self fieldAt: #slot
     nil
 
+  readTyped =>
+    next := self.slot + 1
+    next * 2
+
   /// The stack of the error, which a method of this actor raised.
   traceOfRead => [self readSlot] on: Exception do: [:e | e stackTrace]
+
+  traceOfTyped => [self readTyped] on: Exception do: [:e | e stackTrace]
