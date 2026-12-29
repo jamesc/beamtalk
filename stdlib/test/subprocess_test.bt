@@ -174,8 +174,13 @@ TestCase subclass: SubprocessTest
   testPendingCallToAClosedSubprocess =>
     agent := (Subprocess open: self sleepExe args: self sleepArgs) unwrap
     agent close
-    self assert: (self send: #close to: agent) unwrap equals: nil
-    self assert: (self send: #exitCode to: agent) error kind equals: #actor_dead
+    server := PendingCallServer spawn
+    server ask: #close send: #close to: agent
+    server ask: #exitCode send: #exitCode to: agent
+    self waitUntil: [server count =:= 2]
+    self assert: (server answer: #close) unwrap equals: nil
+    self assert: (server answer: #exitCode) error kind equals: #actor_dead
+    server stop
 
   testStopLifecycle =>
     // Standard Actor lifecycle: isAlive, stop, deny isAlive
