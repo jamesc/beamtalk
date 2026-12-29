@@ -496,7 +496,6 @@ fn reason(error: &BrokerError) -> String {
 mod tests {
     use super::*;
     use crate::launcher::Launcher;
-    use beamtalk_desktop_broker::cancel::Cancel;
     use std::time::Duration;
 
     fn workspace(id: &str, folder: &Path, alive: bool) -> WorkspaceSummary {
@@ -589,6 +588,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn opening_the_browser_again_leaves_the_running_ide_alone() {
+        use beamtalk_desktop_broker::cancel::Cancel;
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::TempDir::new().unwrap();
         let program = dir.path().join("beamtalk");
