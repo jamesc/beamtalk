@@ -1270,13 +1270,15 @@ fn register_type_aliases(
         // declarations cannot affect: take that outcome, and leave in the
         // consulted surface what seeding here would have.
         result.alias_registry = seeding.registry.clone();
-        result.diagnostics.extend(
-            seeding
-                .diagnostics
-                .iter()
-                .filter(|d| !skips_alias_collision(package, d))
-                .cloned(),
-        );
+        let replayed = (seeding.diagnostics.iter())
+            .filter(|d| !skips_alias_collision(package, d))
+            .cloned()
+            .collect();
+        result.diagnostics.extend(drop_reported_alias_problems(
+            package,
+            current_package,
+            replayed,
+        ));
         for name in &seeding.consulted_names {
             consulted::record_name(name);
         }
@@ -1292,13 +1294,17 @@ fn register_type_aliases(
             package.aliases(),
             current_package,
         );
-        result.diagnostics.extend(
-            diagnostics
-                .into_iter()
-                .filter(|seeded| !is_left_to_the_build(module, package, seeded))
-                .map(|seeded| at_the_typed_name(module, package, seeded))
-                .filter(|d| !skips_alias_collision(package, d)),
-        );
+        let seeded = diagnostics
+            .into_iter()
+            .filter(|seeded| !is_left_to_the_build(module, package, seeded))
+            .map(|seeded| at_the_typed_name(module, package, seeded))
+            .filter(|d| !skips_alias_collision(package, d))
+            .collect();
+        result.diagnostics.extend(drop_reported_alias_problems(
+            package,
+            current_package,
+            seeded,
+        ));
     }
     if !module.type_aliases.is_empty() {
         let alias_diags = result.alias_registry.register_module(
@@ -1313,7 +1319,11 @@ fn register_type_aliases(
             (&result.class_hierarchy, &result.protocol_registry),
             alias_diags,
         );
-        result.diagnostics.extend(alias_diags);
+        result.diagnostics.extend(drop_reported_alias_problems(
+            package,
+            current_package,
+            alias_diags,
+        ));
     }
 }
 
@@ -1471,8 +1481,29 @@ fn drop_reported_local_collisions(
         .collect()
 }
 
+/// `diagnostics` without the ones the package's caller reports itself
+/// ([`PackageContext::alias_collisions`]). A recursive alias is found again by
+/// every file that sees its aliases, with the same text and span; only an equal
+/// diagnostic is dropped, so one the caller does not have is kept.
+fn drop_reported_alias_problems(
+    package: &PackageContext,
+    current_package: Option<&str>,
+    mut diagnostics: Vec<Diagnostic>,
+) -> Vec<Diagnostic> {
+    if diagnostics.is_empty() || !package.alias_collisions_reported_by_caller() {
+        return diagnostics;
+    }
+    let reported = package.alias_collisions(current_package);
+    diagnostics.retain(|d| {
+        !reported.iter().any(|c| c.diagnostic == *d)
+            && !package.reported_alias_problems().contains(d)
+    });
+    diagnostics
+}
+
 impl PackageContext {
-    /// The package's pre-loaded alias collisions for `current_package`: an alias
+    /// The package's pre-loaded alias problems for `current_package`: a
+    /// recursive alias ADR 0164 §3 rejects (BT-7404), or a collision, an alias
     /// named like a class or a protocol, or declared twice differently. Found
     /// once per package (the same cached seeding every file replays) and
     /// attributed to the file that declares the colliding alias, so every
@@ -1586,11 +1617,18 @@ fn build_alias_seeding(
     );
     let collisions = attributed
         .iter()
-        .filter(|s| s.diagnostic.subject == Some(DiagnosticSubject::PreLoadedAliasCollision))
         .filter_map(|s| {
+            // A recursive alias without a file (the stdlib's baked snapshot)
+            // has no place to be reported once: each file keeps it.
+            let alias = match &s.recursive {
+                Some(alias) => s.file.as_ref().and(Some(alias)),
+                None => s.alias.as_ref().filter(|_| {
+                    s.diagnostic.subject == Some(DiagnosticSubject::PreLoadedAliasCollision)
+                }),
+            }?;
             Some(package_context::AliasCollision {
                 file: s.file.clone(),
-                alias: s.alias.clone()?,
+                alias: alias.clone(),
                 diagnostic: s.diagnostic.clone(),
             })
         })

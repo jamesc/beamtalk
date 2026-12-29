@@ -1425,7 +1425,7 @@ impl LanguageService for SimpleLanguageService {
                 let source_file_stem = file.file_stem().map(std::string::ToString::to_string);
                 // This file's view of the project: everything the index holds
                 // except the file's own contribution (so it differs per file).
-                let alias_collisions = self.project_index.alias_collisions_declared_in(file);
+                let alias_collisions = self.project_index.alias_collisions_for(file);
                 let package = beamtalk_core::semantic_analysis::PackageContext::new()
                     .with_shared_classes(cross_file_classes)
                     .with_shared_protocols(pre_loaded_protocols)
@@ -1435,9 +1435,7 @@ impl LanguageService for SimpleLanguageService {
                     // leaves out the file's own aliases, so name the ones
                     // reported for it.
                     .with_alias_collisions_reported_by_caller()
-                    .with_reported_alias_names(
-                        alias_collisions.iter().map(|c| c.alias.clone()).collect(),
-                    );
+                    .with_reported_alias_collisions(file.as_str(), &alias_collisions);
                 let ctx = crate::queries::diagnostic_provider::ProjectDiagnosticContext {
                     options,
                     package: Some(&package),
@@ -1470,7 +1468,7 @@ impl LanguageService for SimpleLanguageService {
                 self.anchor_provisions(&mut diags, &data.module);
                 // BT-6135: the package's alias collisions declared in this
                 // file — each is reported once, here, not in every file.
-                diags.extend(alias_collisions.into_iter().map(|c| c.diagnostic));
+                diags.extend(alias_collisions.into_iter().filter_map(|c| c.reported_in(file.as_str())));
                 // BT-5080: the same class in two project files. The sorted-first
                 // path wins deterministically; say so on the losing/winning
                 // definition so the conflict is visible instead of silent.

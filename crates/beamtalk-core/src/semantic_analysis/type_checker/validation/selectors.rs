@@ -228,7 +228,7 @@ impl TypeChecker {
                 // Fall back to return types inferred earlier in this pass.
                 // Return the full InferredType (including type_args).
                 let key = (class_name.clone(), EcoString::from(selector), true);
-                if let Some(ret_ty) = self.method_return_types.get(&key) {
+                if let Some(ret_ty) = self.inferred_return_for_callers(&key) {
                     return ret_ty.clone();
                 }
                 // When no class-side method exists, the runtime

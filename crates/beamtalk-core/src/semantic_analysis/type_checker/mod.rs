@@ -994,6 +994,21 @@ impl TypeChecker {
         std::mem::take(&mut self.known_remote_spans)
     }
 
+    /// The inferred return type of an undeclared method that a send of it
+    /// answers. A union is left out: nobody declared it, and the caller often
+    /// knows which member it gets (a test helper that answers `#none` or a
+    /// tuple), so checking the send against every member warns about correct
+    /// code (BT-7404). Such a send is unchecked until the method declares its
+    /// return type.
+    pub(super) fn inferred_return_for_callers(
+        &self,
+        key: &MethodReturnKey,
+    ) -> Option<&InferredType> {
+        self.method_return_types
+            .get(key)
+            .filter(|ty| !matches!(ty, InferredType::Union { .. }))
+    }
+
     /// Takes ownership of the method return types map, leaving an empty map.
     pub fn take_method_return_types(&mut self) -> HashMap<MethodReturnKey, InferredType> {
         std::mem::take(&mut self.method_return_types)
