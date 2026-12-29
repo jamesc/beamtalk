@@ -185,6 +185,25 @@ fn stop_waits_for_a_start_that_has_begun_its_node_and_stops_that() {
     assert!(start.wait().unwrap().success(), "it was not killed");
 }
 
+/// As after Ctrl-C while the project compiles for the first time.
+#[test]
+fn stop_finds_the_running_workspace_and_not_one_that_was_never_used() {
+    let project = Project::new();
+    let build = project.hold_build();
+    let mut killed = project.start();
+    project.wait_for_status("starting");
+    killed.kill().unwrap();
+    killed.wait().unwrap();
+    drop(build);
+
+    let name = format!("used-{}", std::process::id());
+    let out = project.run(&["workspace", "create", &name, "--background"]);
+    assert!(out.status.success(), "{out:?}");
+    let out = project.run(&["workspace", "stop"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(project.statuses(), ["stopped", "stopped"]);
+}
+
 /// `workspace stop` would find it instead of the project's running one (BT-7352).
 #[test]
 fn a_service_that_does_not_compile_leaves_no_workspace() {
@@ -198,4 +217,17 @@ fn a_service_that_does_not_compile_leaves_no_workspace() {
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && said.contains("Building"), "{said}");
     assert_eq!(project.statuses(), Vec::<String>::new(), "{out:?}");
+
+    // Of two at once, the one that ends last removes it.
+    let runs = [(); 2].map(|()| {
+        let mut run = project.command(&["run", "."]);
+        run.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        run.spawn().expect("run beamtalk")
+    });
+    for mut run in runs {
+        assert!(!run.wait().unwrap().success());
+    }
+    assert_eq!(project.statuses(), Vec::<String>::new());
 }

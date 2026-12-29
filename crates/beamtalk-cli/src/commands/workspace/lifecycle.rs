@@ -32,9 +32,9 @@ use super::node_state::{
 use super::process::{is_starting, start_detached_node};
 use super::storage::{
     NodeInfo, WorkspaceMetadata, acquire_workspace_lock, cleanup_stale_node_info, generate_cookie,
-    get_node_info, get_workspace_metadata, read_port_file, save_workspace_cookie,
-    save_workspace_metadata, validate_workspace_name, workspace_dir, workspace_exists,
-    workspace_id_for, workspaces_base_dir,
+    get_node_info, get_workspace_metadata, is_unused, mark_unused, mark_used, read_port_file,
+    save_workspace_cookie, save_workspace_metadata, validate_workspace_name, workspace_dir,
+    workspace_exists, workspace_id_for, workspaces_base_dir,
 };
 
 /// Best-effort project-identity fingerprint for `project_path`:
@@ -264,7 +264,9 @@ pub fn create_workspace(
     // The lock is released when `_lock` is dropped at end of scope.
     let _lock = acquire_workspace_lock(env, paths, &workspace_id)?;
 
-    create_workspace_impl(paths, &workspace_id, project_path)
+    let metadata = create_workspace_impl(paths, &workspace_id, project_path)?;
+    mark_used(paths, &workspace_id)?;
+    Ok(metadata)
 }
 
 /// A start of a project's workspace by this process. From [`begin`](Self::begin) on,
@@ -276,8 +278,6 @@ pub struct ProjectStart<'a> {
     project_path: &'a Path,
     workspace_id: String,
     record: Option<StartRecord>,
-    /// Whether the workspace was created for this start, which hasn't got a node yet.
-    only_created: bool,
 }
 
 impl<'a> ProjectStart<'a> {
@@ -291,18 +291,20 @@ impl<'a> ProjectStart<'a> {
         beam_paths: &BeamPaths,
     ) -> Result<Self> {
         let workspace_id = workspace_id_for(project_path, workspace_name)?;
-        let mut only_created = false;
         // Without the lock if there is one: another start may hold it for minutes.
         if get_workspace_metadata(paths, &workspace_id).is_err() {
             let _lock = acquire_workspace_lock(env, paths, &workspace_id)?;
-            if !workspace_exists(paths, &workspace_id)? {
+            let is_new = !workspace_exists(paths, &workspace_id)?;
+            if is_new {
                 // A start that is refused (BT-7352) leaves no new workspace behind:
                 // `workspace stop` in this project would find it instead of the
                 // running one.
                 require_matching_runtime(env, beam_paths)?;
-                only_created = true;
             }
             create_workspace_impl(paths, &workspace_id, project_path)?;
+            if is_new {
+                mark_unused(paths, &workspace_id)?;
+            }
         }
         let record = StartRecord::write(&workspace_dir(paths, &workspace_id)?)
             .inspect_err(|e| errln!("warning: could not record the start of the workspace: {e}"))
@@ -313,34 +315,34 @@ impl<'a> ProjectStart<'a> {
             project_path,
             workspace_id,
             record,
-            only_created,
         })
     }
 
     /// Go on to start the node, with the workspace's lock held.
     fn claim(&mut self) -> Result<()> {
-        let Some(record) = &mut self.record else {
-            return Ok(());
-        };
         // `prune` may have removed the workspace just before the record was written.
-        if !record.claim().into_diagnostic()? && workspace_exists(self.paths, &self.workspace_id)? {
+        if let Some(record) = &mut self.record
+            && !record.claim().into_diagnostic()?
+            && workspace_exists(self.paths, &self.workspace_id)?
+        {
             return Err(miette!(
                 "The start of workspace '{}' was ended by `beamtalk workspace stop`",
                 self.workspace_id
             ));
         }
-        self.only_created = false;
-        Ok(())
+        mark_used(self.paths, &self.workspace_id)
     }
 
-    /// Remove the workspace that this start created and then didn't use.
+    /// Remove the workspace if a start created it and none used it.
     fn discard(&self) -> Result<()> {
         // Another start uses it, and may hold the lock for minutes.
         if start_under_way(self.paths, &self.workspace_id) {
             return Ok(());
         }
         let _lock = acquire_workspace_lock(self.env, self.paths, &self.workspace_id)?;
-        if probe_node_status(self.paths, &self.workspace_id).0 == WorkspaceStatus::Stopped {
+        if is_unused(self.paths, &self.workspace_id)
+            && probe_node_status(self.paths, &self.workspace_id).0 == WorkspaceStatus::Stopped
+        {
             remove_stopped(self.paths, &self.workspace_id, false, false)?;
         }
         Ok(())
@@ -350,7 +352,7 @@ impl<'a> ProjectStart<'a> {
 impl Drop for ProjectStart<'_> {
     fn drop(&mut self) {
         self.record = None;
-        if self.only_created
+        if is_unused(self.paths, &self.workspace_id)
             && let Err(e) = self.discard()
         {
             tracing::warn!(error = %e, "could not remove the workspace of a start that failed");
@@ -1383,6 +1385,11 @@ pub(super) fn find_workspace_by_project_path(
         let Some(ws_id) = workspace_id_from_path(&path) else {
             continue;
         };
+
+        // Left by a first start that was killed: the project may have another one.
+        if is_unused(paths, &ws_id) && !start_under_way(paths, &ws_id) {
+            continue;
+        }
 
         let Ok(metadata) = get_workspace_metadata(paths, &ws_id) else {
             continue;
