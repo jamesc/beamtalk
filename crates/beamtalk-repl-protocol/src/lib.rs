@@ -16,6 +16,7 @@ pub mod actor_tree;
 pub mod blocking;
 #[cfg(feature = "ws-client")]
 pub mod call;
+mod command;
 #[cfg(feature = "ws-client")]
 pub mod connection;
 pub mod format;
@@ -41,6 +42,7 @@ pub mod test_versions;
 #[cfg(feature = "ws-client")]
 pub mod ws_client;
 
+pub use command::{CommandAnswer, CommandRequest};
 pub use request::{
     Author, AuthorKind, FLUSH_KINDS, FlushScope, PropertyOptions, READ_ONLY_OPS, RequestBuilder,
     is_resend_safe, next_msg_id,

@@ -1001,6 +1001,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `diagnostics` | `code` | `mode`, `source_path` | `compiler` | `read` | `beamtalk_repl_ops_dev` |
 | `statements` | `code` | — | `compiler` | `read` | `beamtalk_repl_ops_dev` |
 | `input-finished` | `code` | — | `compiler` | `read` | `beamtalk_repl_ops_dev` |
+| `command` | `line` | — | `always` | `read` | `beamtalk_repl_commands` |
 | `show-codegen` | — | `code`, `class`, `selector` | `compiler` | `read` | `beamtalk_repl_ops_dev` |
 | `erlang-help` | `module` | `function` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `erlang-complete` | — | `prefix`, `module` | `always` | `read` | `beamtalk_repl_ops_dev` |
@@ -1087,6 +1088,23 @@ one after the other, in one session, for the result of each. Together they do wh
 `code` does, except that what comes before a part that fails has run. A text that
 does not parse is one part, so that nothing of it runs. So is a class definition,
 and everything from a statement with a `^` that would end the evaluation.
+
+`command` answers what a `line` that starts with a colon means (BT-7358), as a map
+with a `kind`. It does nothing itself: the client sends each of the `requests` as
+the op it is, so a command needs the access of those ops and no other.
+
+| `kind` | Other keys | What the client does |
+|--------|------------|----------------------|
+| `run` | `command`, `requests` | sends the requests in order and shows what they answer. Each is `{"op": "eval", "code": …}`, `{"op": "load-project", "include_tests": …}` (the client adds `path`) or `{"op": "erlang-help", "module": …}`, also with `function` |
+| `commands` | `commands` | shows the list, one `{"name", "aliases", "help", "kind"}` each. A bare `:help` answers it |
+| `usage` | `command`, `message` | shows the message: the command takes other arguments |
+| `client` | `command` | does it by itself, such as `:exit` |
+| `unsupported` | `command` | knows it from elsewhere, or says that it is a command of the terminal, such as `:remove-class` |
+| `unknown` | `command`, `nearest` | says so; `nearest` is the name that is close, or `null` |
+
+Example: `:test Cart` answers
+`{"kind": "run", "command": ":test", "requests": [{"op": "load-project", "include_tests": true}, {"op": "eval", "code": "Workspace test: Cart"}]}`.
+A client must expect a `kind` that it does not know.
 
 `input-finished` answers `{"finished": true}` when `code`, as typed so far, can
 be sent to `eval`, and `false` when it needs another line: a bracket is open, or
@@ -1213,7 +1231,7 @@ contract; the table gives the shape per operation family.
 | Workspace state | `flush`, `changes`, `info`, `packages` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated, pending_truncated, dirty}` (at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`; `pending_truncated` is `true` when a pending one may be missing; `dirty` lists every changed selector by class; an entry's `holdsAutoflush` is `true` when autoflush is on and waits because of it, see below; `hiddenByTries` lists the `seq`s of later tries of the same method that hide an entry although a flush still writes it, and is empty for any other: such an entry is `shadowed` but has its `diff`, and is undone together with those tries through `revert-entries`) · `#{version, node, workspace_id, settings, project}`, wire-shaped (binary keys, `null` for absent); `project` is `#{name, dependencies}`, or `null` without a package; `dependencies` lists the packages that the project itself depends on, and is `null` while its application is not loaded |
 | Git | `git-status`, `git-diff`, `git-log`, `git-stage`, `git-unstage`, `git-commit`, `git-revert-file` | `{value, Map}`, wire-shaped: a status, a diff pair, a commit list, or the path / `committed` echoed back |
 | Process navigation | `children`, `process-info`, `process-tree`, `process-tree-system`, `nodes` | `{children, #{children, truncated}}` (rows keep a live `handle` over distribution; `encode/2` sends its stable id) · `{value, #{pid, alive, ...}}` · `{value, #{nodes => [Row], truncated}}` (process trees) · `{value, [Row]}` (`nodes`) |
-| Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `statements`, `input-finished`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `load-tests`, `cancel-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |
+| Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `statements`, `input-finished`, `command`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `load-tests`, `cancel-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |
 | Browse and navigation | `browse-*`, `nav-query`, `nav-symbols`, `reload-findings`, `export-traces` | `{value, JsonValue}` |
 
 The complete tag table is in `beamtalk_repl_ops`'s module doc and `op_result()`

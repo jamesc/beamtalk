@@ -69,10 +69,14 @@ start(Files, Schedulers) ->
         aliases = beamtalk_compiler_server:get_aliases()
     }.
 
--doc "Half of the schedulers, at least one and at most four. None for few files.".
+-doc """
+One for each scheduler, at most four. None for few files.
+
+They run at low priority, so the actors go first also when each scheduler has one (BT-7365). More than four would mostly wait for our own compiler.
+""".
 -spec workers(non_neg_integer(), pos_integer()) -> non_neg_integer().
 workers(Files, _Schedulers) when Files < ?FEWEST_FILES -> 0;
-workers(_Files, Schedulers) -> max(1, min(?MOST_WORKERS, Schedulers div 2)).
+workers(_Files, Schedulers) -> min(?MOST_WORKERS, Schedulers).
 
 -doc """
 Compile the file at `Path`. `Ask` asks our compiler, and answers the source with the options and the

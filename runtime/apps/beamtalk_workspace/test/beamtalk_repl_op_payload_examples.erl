@@ -130,6 +130,8 @@ examples() ->
         {<<"statements">>, <<"statements">>,
             {value, #{<<"statements">> => [<<"a := 1">>, <<"a + 1">>]}}},
         {<<"input-finished">>, <<"input-finished">>, {value, #{<<"finished">> => false}}},
+        {<<"command">>, <<"command">>, {value, beamtalk_repl_commands:answer(<<":test Cart">>)}},
+        {<<"command/usage">>, <<"command">>, {value, beamtalk_repl_commands:answer(<<":sync x">>)}},
         {<<"show-codegen">>, <<"show-codegen">>,
             {codegen, <<"module 'bt@counter' []">>, [<<"a warning">>]}},
         {<<"erlang-help">>, <<"erlang-help">>, {docs, <<"lists:map/2\n\nApply a function.">>}},
