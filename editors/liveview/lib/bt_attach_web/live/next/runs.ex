@@ -3,25 +3,22 @@
 
 defmodule BtAttachWeb.Live.Next.Runs do
   @moduledoc """
-  What a person ran in the Workspace of `/next`, kept for when they come back (BT-7376).
+  What the person ran in the Workspace of `/next`, kept for when they come back (BT-7376).
 
   The runs are kept in the workspace's node, because the front ends with its window, and
-  in memory only. In that node other code runs, too: the agent evaluates there, and with
-  sign-in other people do. So each run is encrypted here, and the workspace
-  (`beamtalk_workspace_kept_runs`) has neither the key nor the name of the person.
+  in memory only. Clients of the workspace and code that is evaluated there shall not
+  come across them, so each run is encrypted here, and the workspace
+  (`beamtalk_workspace_kept_runs`) doesn't have the key.
 
-  ## The key
+  The key is a random one in `ide-runs.key`, beside the workspace's cookie and like it for
+  its owner only (`BtAttach.KeptFile`). `forget/1` deletes it, so that nobody can read a
+  copy of the runs from before.
 
-    * Without sign-in it is a random one in `ide-runs.key`, beside the workspace's
-      cookie and like it readable by its owner only. Without a directory there
-      (`BtAttach.KeptFile`: a workspace on another machine), nothing is kept.
-    * With sign-in it is derived from the front's `SECRET_KEY_BASE` and the account, so
-      each person has their own, and none is written down. An account without a subject
-      keeps nothing.
-
-  It is a wall between people who sign in, and against reading by accident. It is none
-  against code that runs as the same user of the operating system and looks for the key:
-  that can read every file of the person.
+  **It is no wall against code that looks for the key.** Such code runs as the person and
+  can read their files, and it can call the front, which is a node like the workspace's.
+  So nothing is kept where the front serves several people (with sign-in): any of them who
+  may evaluate could get at the runs of the others. For a workspace on another machine
+  there is no place for the key, and nothing is kept either.
   """
 
   require Logger
@@ -37,6 +34,12 @@ defmodule BtAttachWeb.Live.Next.Runs do
   # What is in a run, and so how it is read, is a part of what is authenticated.
   @form "beamtalk ide run 1"
 
+  # What the workspace keeps at most (`beamtalk_workspace_kept_runs`). What it answers is
+  # not trusted to be within that.
+  @max_runs 200
+  @max_run_bytes 1_048_576
+  @max_bytes 2_097_152
+
   # What of a run is kept: texts, or `nil`.
   @texts ~w(code value error output warnings form help object)
 
@@ -45,64 +48,73 @@ defmodule BtAttachWeb.Live.Next.Runs do
   `object` the address of what it answered. `rest` are the statements that did not run.
   """
   @type run :: %{String.t() => String.t() | nil | [String.t()]}
-  @type key :: {whose :: binary(), secret :: binary()}
 
-  @doc "Keep `run` as the latest one of the person in `ctx`."
+  @doc "Keep `run` as the latest one. One that is too long leaves a note in its place."
   @spec keep(run(), map()) :: :ok
   def keep(run, ctx) do
-    with {whose, _secret} = key <- key(ctx[:user]),
-         {:ok, sealed} <- seal(run, key),
-         do: Facade.dispatch(:keep_run, %{whose: whose, sealed: sealed}, ctx)
+    with key when is_binary(key) <- key(path()),
+         {:ok, json} <- Jason.encode(run) do
+      json = if byte_size(json) > @max_run_bytes - 1_000, do: too_long(), else: json
+      Facade.dispatch(:keep_run, %{sealed: seal(json, key)}, ctx)
+    end
 
     :ok
   end
 
-  @doc "The runs that are kept for the person in `ctx`, the oldest first."
+  defp too_long,
+    do:
+      Jason.encode!(%{"code" => "", "rest" => [], "error" => "This run was too long to be kept."})
+
+  @doc "The runs that are kept, the oldest first."
   @spec kept(map()) :: [run()]
   def kept(ctx) do
-    with {whose, _secret} = key <- key(ctx[:user]),
-         {:ok, all} when is_list(all) <- Facade.dispatch(:kept_runs, %{whose: whose}, ctx) do
-      Enum.flat_map(all, &open(&1, key))
+    # `length/1` in the guard refuses a list without a proper end.
+    with key when is_binary(key) <- key(path()),
+         {:ok, all} when length(all) >= 0 <- Facade.dispatch(:kept_runs, %{}, ctx) do
+      all |> latest() |> Enum.flat_map(&open(&1, key))
     else
       _ -> []
     end
   end
 
-  @doc "Forget the runs of the person in `ctx`, those of their other windows too."
-  @spec forget(map()) :: :ok
+  defp latest(all) do
+    all
+    |> Enum.take(-@max_runs)
+    |> Enum.reverse()
+    |> Enum.reduce_while({[], 0}, fn sealed, {taken, bytes} ->
+      bytes = bytes + if(is_binary(sealed), do: byte_size(sealed), else: 0)
+
+      if bytes <= @max_bytes,
+        do: {:cont, {[sealed | taken], bytes}},
+        else: {:halt, {taken, bytes}}
+    end)
+    |> elem(0)
+  end
+
+  @doc """
+  Forget all runs, those of other windows too. `:error` means that they are still there.
+
+  Without their key they can't be read, so it is enough that one of the two is gone.
+  """
+  @spec forget(map()) :: :ok | :error
   def forget(ctx) do
-    with {whose, _secret} <- key(ctx[:user]),
-         do: Facade.dispatch(:forget_runs, %{whose: whose}, ctx)
+    case path() do
+      nil ->
+        :ok
 
-    :ok
+      file ->
+        forgotten = Facade.dispatch(:forget_runs, %{}, ctx)
+        deleted = File.rm(file)
+        if deleted in [:ok, {:error, :enoent}] or forgotten == :ok, do: :ok, else: :error
+    end
   end
 
-  @doc "The key of `user`, and the name that the workspace has for them; `nil` keeps nothing."
-  @spec key(term()) :: key() | nil
-  def key(user) do
-    secret =
-      case Application.get_env(:bt_attach, :oidc) do
-        nil -> file_key(KeptFile.path(@key_file))
-        oidc -> account_key(oidc, user)
-      end
-
-    # The name says nothing about the key or the account.
-    secret && {:crypto.mac(:hmac, :sha256, secret, "whose"), secret}
-  end
-
-  defp account_key(oidc, %{"sub" => sub}) when is_binary(sub) and sub != "" do
-    base = Application.fetch_env!(:bt_attach, BtAttachWeb.Endpoint)[:secret_key_base]
-
-    if is_binary(base) and base != "",
-      do: :crypto.mac(:hmac, :sha256, base, ["beamtalk ide runs", 0, oidc.issuer, 0, sub])
-  end
-
-  defp account_key(_oidc, _user), do: nil
+  defp path, do: KeptFile.path(@key_file)
 
   @doc false
-  def file_key(nil), do: nil
+  def key(nil), do: nil
 
-  def file_key(file) do
+  def key(file) do
     case File.read(file) do
       {:ok, <<key::binary-size(@key_bytes)>>} ->
         key
@@ -123,51 +135,45 @@ defmodule BtAttachWeb.Live.Next.Runs do
   # time both get the same key. The file has its mode before the key is in it.
   defp make_key(file) do
     tmp = "#{file}.#{System.pid()}.#{System.unique_integer([:positive])}.tmp"
+    key = :crypto.strong_rand_bytes(@key_bytes)
 
     made =
       with :ok <- File.write(tmp, "", [:exclusive]),
            :ok <- File.chmod(tmp, 0o600),
-           :ok <- File.write(tmp, :crypto.strong_rand_bytes(@key_bytes)),
+           :ok <- File.write(tmp, key),
            do: File.ln(tmp, file)
 
     _ = File.rm(tmp)
 
-    if made in [:ok, {:error, :eexist}] do
-      file_key(file)
-    else
-      Logger.warning("The runs can't be kept: no key in #{file} (#{reason(made)})")
-      nil
+    case made do
+      :ok ->
+        key
+
+      {:error, :eexist} ->
+        key(file)
+
+      {:error, _reason} ->
+        Logger.warning("The runs can't be kept: no key in #{file} (#{reason(made)})")
+        nil
     end
   end
 
-  defp seal(run, {whose, secret}) do
-    with {:ok, json} <- Jason.encode(run) do
-      iv = :crypto.strong_rand_bytes(@iv_bytes)
-
-      {sealed, tag} =
-        :crypto.crypto_one_time_aead(:aes_256_gcm, secret, iv, json, @form <> whose, true)
-
-      {:ok, iv <> tag <> sealed}
-    end
+  @doc false
+  def seal(json, key) do
+    iv = :crypto.strong_rand_bytes(@iv_bytes)
+    {sealed, tag} = :crypto.crypto_one_time_aead(:aes_256_gcm, key, iv, json, @form, true)
+    iv <> tag <> sealed
   end
 
   # One that this front can't read is left out: of another key, or changed on the way.
   defp open(
          <<iv::binary-size(@iv_bytes), tag::binary-size(@tag_bytes), sealed::binary>>,
-         {whose, secret}
+         key
        ) do
     with json when is_binary(json) <-
-           :crypto.crypto_one_time_aead(
-             :aes_256_gcm,
-             secret,
-             iv,
-             sealed,
-             @form <> whose,
-             tag,
-             false
-           ),
-         {:ok, %{"code" => code, "rest" => rest} = run} when is_binary(code) and is_list(rest) <-
-           Jason.decode(json),
+           :crypto.crypto_one_time_aead(:aes_256_gcm, key, iv, sealed, @form, tag, false),
+         {:ok, %{"code" => code, "rest" => rest} = run}
+         when is_binary(code) and is_list(rest) <- Jason.decode(json),
          true <- Enum.all?(@texts, &(run[&1] == nil or is_binary(run[&1]))),
          true <- Enum.all?(rest, &is_binary/1) do
       [Map.take(run, ["rest" | @texts])]

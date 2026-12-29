@@ -8,7 +8,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   because another place is opened, and the list is kept with the tab's session, so it is
   still there after a lost connection or a reload.
 
-  What was run is also kept for the person as long as the workspace runs, as texts
+  What was run is also kept as long as the workspace runs, as texts
   (`BtAttachWeb.Live.Next.Runs`). A page without a list of its own begins with it, and
   then goes its own way.
   Nothing of it runs again.
@@ -119,10 +119,21 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     add(socket, %{code: code, error: error}, rest)
   end
 
-  @doc "Clear the list, and forget what is kept for the person, whichever page ran it."
+  @doc "Clear the list, and forget what is kept, whichever page ran it."
   def clear(socket) do
-    Runs.forget(RequestContext.build(socket))
-    socket |> assign(entries: [], entries_dropped: 0) |> keep()
+    case Runs.forget(RequestContext.build(socket)) do
+      :ok ->
+        socket |> assign(entries: [], entries_dropped: 0) |> keep()
+
+      # It would be listed again in the next window.
+      :error ->
+        id = System.unique_integer([:positive, :monotonic])
+        error = "The list could not be cleared: the project doesn't answer. Try it again."
+
+        socket
+        |> update(:entries, &(&1 ++ [%{id: id, code: "", rest: [], error: error}]))
+        |> keep()
+    end
   end
 
   @doc "Show all of the entry `id`, or fold it again."

@@ -437,11 +437,11 @@ defmodule BtAttach.Facade do
 
   defp invoke(:lend, %{owner: owner, lent: lent}, _ctx), do: client().lend(owner, lent)
 
-  defp invoke(:keep_run, %{whose: whose, sealed: sealed}, _ctx),
-    do: client().keep_run(whose, sealed)
+  defp invoke(:keep_run, %{sealed: sealed}, _ctx),
+    do: client().keep_run(sealed)
 
-  defp invoke(:kept_runs, %{whose: whose}, _ctx), do: client().kept_runs(whose)
-  defp invoke(:forget_runs, %{whose: whose}, _ctx), do: client().forget_runs(whose)
+  defp invoke(:kept_runs, _params, _ctx), do: client().kept_runs()
+  defp invoke(:forget_runs, _params, _ctx), do: client().forget_runs()
 
   defp invoke(:changes, _params, _ctx), do: client().change_history()
 

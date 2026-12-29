@@ -33,7 +33,7 @@ defmodule BtAttachWeb.Live.Next.RunsWorkspaceTest do
     assert Runs.kept(@ctx) == []
   end
 
-  test "code in the workspace finds nothing that says what was run" do
+  test "what the workspace has doesn't say what was run" do
     Runs.keep(@run, @ctx)
     assert [%{"value" => @marker}] = Runs.kept(@ctx)
 
@@ -51,9 +51,8 @@ defmodule BtAttachWeb.Live.Next.RunsWorkspaceTest do
 
     refute :erlang.term_to_binary([seen, tables]) =~ @marker
 
-    # Also not to one that asks as the front does.
-    {whose, _secret} = Runs.key(nil)
-    assert {:ok, [sealed]} = remote(:beamtalk_repl_ops, :kept_runs, [whose])
+    # Also not one that asks as the front does.
+    assert {:ok, [sealed]} = remote(:beamtalk_repl_ops, :kept_runs, [])
     refute sealed =~ @marker
   end
 

@@ -240,7 +240,7 @@ defmodule BtAttach.WorkspaceRpcTest do
     end
   end
 
-  describe "the runs that are kept for a person (BT-7376)" do
+  describe "the kept runs (BT-7376)" do
     test "each has a call of its own" do
       test = self()
 
@@ -250,11 +250,11 @@ defmodule BtAttach.WorkspaceRpcTest do
         {:beamtalk_repl_ops, :forget_runs} => fn args -> send(test, args) && :ok end
       })
 
-      assert Workspace.keep_run("me", "sealed") == :ok
-      assert_received ["me", "sealed"]
-      assert Workspace.kept_runs("me") == {:ok, ["one"]}
-      assert Workspace.forget_runs("me") == :ok
-      assert_received ["me"]
+      assert Workspace.keep_run("sealed") == :ok
+      assert_received ["sealed"]
+      assert Workspace.kept_runs() == {:ok, ["one"]}
+      assert Workspace.forget_runs() == :ok
+      assert_received []
     end
 
     test "a workspace without them, or none, is an error in each" do
@@ -270,9 +270,9 @@ defmodule BtAttach.WorkspaceRpcTest do
           {:beamtalk_repl_ops, :forget_runs} => reply
         })
 
-        assert Workspace.keep_run("me", "sealed") == {:error, reason}
-        assert Workspace.kept_runs("me") == {:error, reason}
-        assert Workspace.forget_runs("me") == {:error, reason}
+        assert Workspace.keep_run("sealed") == {:error, reason}
+        assert Workspace.kept_runs() == {:error, reason}
+        assert Workspace.forget_runs() == {:error, reason}
       end
     end
   end

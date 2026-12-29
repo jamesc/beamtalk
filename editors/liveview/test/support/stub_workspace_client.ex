@@ -81,8 +81,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # Inspect → children-render → drill-through path against the stub. `[]`
               # = no bindings (the default, matching a fresh session).
               bindings: [],
-              # What `keep_run/2` was given, by whose it is (BT-7376).
-              kept_runs: %{},
+              # What `keep_run/1` was given (BT-7376), and what the three calls fail with.
+              kept_runs: [],
+              kept_runs_error: nil,
               # BT-2636: seeded net-vs-disk diff strings per `{class, selector}`,
               # surfaced by `change_history` so the Changes-pane disclosure caret +
               # structured diff render can be driven without a real workspace.
@@ -339,20 +340,18 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   end
 
   # As `beamtalk_workspace_kept_runs` does, without its limits.
-  def keep_run(whose, sealed) do
-    update(:kept_runs, &Map.update(&1, whose, [sealed], fn runs -> runs ++ [sealed] end))
-    :ok
+  def keep_run(sealed) do
+    get(:kept_runs_error) || update(:kept_runs, &(&1 ++ [sealed]))
   end
 
-  def kept_runs(whose), do: {:ok, Map.get(get(:kept_runs), whose, [])}
+  def kept_runs, do: get(:kept_runs_error) || {:ok, get(:kept_runs)}
+  def forget_runs, do: get(:kept_runs_error) || put(:kept_runs, [])
 
-  def forget_runs(whose) do
-    update(:kept_runs, &Map.delete(&1, whose))
-    :ok
-  end
+  @doc "Test helper: what the workspace answers when it is asked for the kept runs."
+  def set_kept_runs(runs), do: put(:kept_runs, runs)
 
-  @doc "Test helper: all runs that are kept, by whose they are."
-  def all_kept_runs, do: get(:kept_runs)
+  @doc "Test helper: what each call about the kept runs fails with."
+  def fail_kept_runs(error), do: put(:kept_runs_error, error)
 
   @doc "Test helper: what `name_term/3` answers instead of naming the term."
   def put_name_term_result(result), do: put(:name_term_result, result)

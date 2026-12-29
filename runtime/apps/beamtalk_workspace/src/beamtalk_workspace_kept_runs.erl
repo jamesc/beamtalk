@@ -6,24 +6,18 @@
 %%% **DDD Context:** Workspace Context
 
 -moduledoc """
-What a person ran in the IDE, kept as long as the workspace runs (BT-7376), so that
-the list is there again when they come back. The IDE's own process ends with its window.
+What the person ran in the IDE, kept as long as the workspace runs (BT-7376), so that the
+list is there again when they come back. The IDE's own process ends with its window.
 
-This process can't read what it keeps. The IDE encrypts each run
-(`BtAttachWeb.Live.Next.Runs`), and gives it here under a name that only it can work out
-for the person. So a run needs no guarding here: not from code that is evaluated in this
-node, not in a report of a crash or a dump of the node.
+This process can't read what it keeps: the IDE encrypts each run, and says in
+`BtAttachWeb.Live.Next.Runs` against what that helps and against what it doesn't.
 
   - **It is on no wire.** `beamtalk_repl_ops` has the functions for the IDE, which is
     attached over distribution; no operation leads here, so that `beamtalk-mcp`, the
     REPL and other clients have none to ask with.
-  - **Nothing is listed.** The table is private, and there is no function that says for
-    whom something is kept.
   - **It is in memory only,** and gone with this process.
 
-For one person the last `?MAX_RUNS` are kept, and at most `?MAX_BYTES`; the oldest go
-first. With more than `?MAX_PEOPLE`, all of the person who ran nothing for the longest
-time goes.
+The last `?MAX_RUNS` are kept, and at most `?MAX_BYTES`; the oldest go first.
 
 This process runs in workspace mode only.
 """.
@@ -32,44 +26,36 @@ This process runs in workspace mode only.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([start_link/0, keep/2, kept/1, forget/1]).
+-export([start_link/0, keep/1, kept/0, forget/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
 -define(MAX_RUNS, 200).
 -define(MAX_RUN_BYTES, 1_048_576).
 -define(MAX_BYTES, 2_097_152).
--define(MAX_PEOPLE, 50).
--define(WHOSE_BYTES, 32).
 -define(CALL_TIMEOUT_MS, 2000).
 
-%% The number and the size of a run, the newest first.
--type runs() :: [{Number :: pos_integer(), Bytes :: non_neg_integer()}].
--type state() :: #{
-    table := ets:table(), next := pos_integer(), people := #{binary() => runs()}
-}.
+-type state() :: [Sealed :: binary()].
 
 -spec start_link() -> {ok, pid()} | {error, term()}.
 start_link() ->
     gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
 
--doc "Keep the encrypted run `Sealed` as the latest one of `Whose`.".
--spec keep(binary(), binary()) -> ok | {error, #beamtalk_error{}}.
-keep(Whose, Sealed) when
-    byte_size(Whose) =:= ?WHOSE_BYTES, is_binary(Sealed), byte_size(Sealed) =< ?MAX_RUN_BYTES
-->
-    call({keep, Whose, Sealed});
-keep(Whose, Sealed) when is_binary(Whose), is_binary(Sealed) ->
-    {error, beamtalk_repl_errors:make(not_kept, 'REPL', <<"This can't be kept">>)}.
+-doc "Keep the encrypted run `Sealed` as the latest one.".
+-spec keep(binary()) -> ok | {error, #beamtalk_error{}}.
+keep(Sealed) when is_binary(Sealed), byte_size(Sealed) =< ?MAX_RUN_BYTES ->
+    call({keep, Sealed});
+keep(Sealed) when is_binary(Sealed) ->
+    {error, beamtalk_repl_errors:make(not_kept, 'REPL', <<"This is too long to be kept">>)}.
 
--doc "The runs that are kept for `Whose`, the oldest first.".
--spec kept(binary()) -> {ok, [binary()]} | {error, #beamtalk_error{}}.
-kept(Whose) when is_binary(Whose) ->
-    call({kept, Whose}).
+-doc "The runs that are kept, the oldest first.".
+-spec kept() -> {ok, [binary()]} | {error, #beamtalk_error{}}.
+kept() ->
+    call(kept).
 
--doc "Forget all runs of `Whose`.".
--spec forget(binary()) -> ok | {error, #beamtalk_error{}}.
-forget(Whose) when is_binary(Whose) ->
-    call({forget, Whose}).
+-doc "Forget all runs.".
+-spec forget() -> ok | {error, #beamtalk_error{}}.
+forget() ->
+    call(forget).
 
 -spec call(term()) -> term().
 call(Request) ->
@@ -85,63 +71,36 @@ call(Request) ->
                 )}
     end.
 
-%%% gen_server callbacks
+%%% gen_server callbacks. The state are the runs, the newest first.
 
 -doc false.
 -spec init([]) -> {ok, state()}.
 init([]) ->
     logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
-    {ok, #{table => ets:new(?MODULE, [set, private]), next => 1, people => #{}}}.
+    {ok, []}.
 
 -doc false.
-handle_call({keep, Whose, Sealed}, _From, #{table := Table, next := N, people := People} = State) ->
+handle_call({keep, Sealed}, _From, Runs) ->
     %% A copy: this may be a part of a larger message, which would stay with it.
-    true = ets:insert(Table, {N, binary:copy(Sealed)}),
-    {Runs, Old} = newest([{N, byte_size(Sealed)} | maps:get(Whose, People, [])]),
-    drop(Table, Old),
-    {reply, ok, State#{next := N + 1, people := fewer(Table, People#{binary:copy(Whose) => Runs})}};
-handle_call({kept, Whose}, _From, #{table := Table, people := People} = State) ->
-    Runs = lists:reverse(maps:get(Whose, People, [])),
-    {reply, {ok, [ets:lookup_element(Table, N, 2) || {N, _Bytes} <- Runs]}, State};
-handle_call({forget, Whose}, _From, #{table := Table, people := People} = State) ->
-    drop(Table, maps:get(Whose, People, [])),
-    {reply, ok, State#{people := maps:remove(Whose, People)}};
-handle_call(_Request, _From, State) ->
-    {reply, {error, unknown_request}, State}.
+    {reply, ok, newest([binary:copy(Sealed) | Runs], ?MAX_RUNS, ?MAX_BYTES)};
+handle_call(kept, _From, Runs) ->
+    {reply, {ok, lists:reverse(Runs)}, Runs};
+handle_call(forget, _From, _Runs) ->
+    {reply, ok, []};
+handle_call(_Request, _From, Runs) ->
+    {reply, {error, unknown_request}, Runs}.
 
 -doc false.
-handle_cast(_Message, State) ->
-    {noreply, State}.
+handle_cast(_Message, Runs) ->
+    {noreply, Runs}.
 
 -doc false.
-handle_info(_Message, State) ->
-    {noreply, State}.
+handle_info(_Message, Runs) ->
+    {noreply, Runs}.
 
--spec newest(runs()) -> {Kept :: runs(), Dropped :: runs()}.
-newest(Runs) ->
-    {Kept, _Count, _Bytes} = lists:foldl(
-        fun
-            ({_N, Bytes} = Run, {Kept, Count, Sum}) when
-                Count < ?MAX_RUNS, Sum + Bytes =< ?MAX_BYTES
-            ->
-                {[Run | Kept], Count + 1, Sum + Bytes};
-            (_Run, {Kept, _Count, Sum}) ->
-                %% No older one either, even if it is small: the list has no gaps.
-                {Kept, ?MAX_RUNS, Sum}
-        end,
-        {[], 0, 0},
-        Runs
-    ),
-    lists:split(length(Kept), Runs).
-
--spec fewer(ets:table(), #{binary() => runs()}) -> #{binary() => runs()}.
-fewer(Table, People) when map_size(People) > ?MAX_PEOPLE ->
-    [{_Latest, Whose} | _] = lists:sort([{N, Who} || Who := [{N, _} | _] <- People]),
-    drop(Table, maps:get(Whose, People)),
-    maps:remove(Whose, People);
-fewer(_Table, People) ->
-    People.
-
--spec drop(ets:table(), runs()) -> ok.
-drop(Table, Runs) ->
-    lists:foreach(fun({N, _Bytes}) -> ets:delete(Table, N) end, Runs).
+%% Up to the first that is too much, so that the list has no gaps.
+-spec newest(state(), non_neg_integer(), integer()) -> state().
+newest([Run | Older], Count, Bytes) when Count > 0, byte_size(Run) =< Bytes ->
+    [Run | newest(Older, Count - 1, Bytes - byte_size(Run))];
+newest(_, _Count, _Bytes) ->
+    [].

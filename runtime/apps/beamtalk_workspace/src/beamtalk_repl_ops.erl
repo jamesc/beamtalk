@@ -126,9 +126,9 @@ dist-attached clients consume the live terms directly without any JSON step.
     session_bindings/1,
     session_bind/3,
     lend/2,
-    keep_run/2,
-    kept_runs/1,
-    forget_runs/1,
+    keep_run/1,
+    kept_runs/0,
+    forget_runs/0,
     session_alive/1,
     session_count/0,
     with_warnings/2,
@@ -365,25 +365,25 @@ lend(Owner, Lent) when is_pid(Owner), is_list(Lent) ->
     with_formatted_text(beamtalk_workspace_lent_names:lend(Owner, Lent)).
 
 -doc """
-Keep a run of the IDE, which the IDE has encrypted, as the latest one of `Whose`
-(BT-7376): `beamtalk_workspace_kept_runs`.
+Keep a run of the IDE, which the IDE has encrypted, as the latest one (BT-7376):
+`beamtalk_workspace_kept_runs`.
 
-Not on the wire on purpose, like `kept_runs/1` and `forget_runs/1`: what a person ran is
-for nobody else, so no other client gets an operation that leads there.
+Not on the wire on purpose, like `kept_runs/0` and `forget_runs/0`: what the person ran
+is for the IDE only, so no other client gets an operation that leads there.
 """.
--spec keep_run(binary(), binary()) -> ok | {error, #beamtalk_error{}}.
-keep_run(Whose, Sealed) when is_binary(Whose), is_binary(Sealed) ->
-    with_formatted_text(beamtalk_workspace_kept_runs:keep(Whose, Sealed)).
+-spec keep_run(binary()) -> ok | {error, #beamtalk_error{}}.
+keep_run(Sealed) when is_binary(Sealed) ->
+    with_formatted_text(beamtalk_workspace_kept_runs:keep(Sealed)).
 
--doc "The encrypted runs that are kept for `Whose`, the oldest first.".
--spec kept_runs(binary()) -> {ok, [binary()]} | {error, #beamtalk_error{}}.
-kept_runs(Whose) when is_binary(Whose) ->
-    with_formatted_text(beamtalk_workspace_kept_runs:kept(Whose)).
+-doc "The encrypted runs that are kept, the oldest first.".
+-spec kept_runs() -> {ok, [binary()]} | {error, #beamtalk_error{}}.
+kept_runs() ->
+    with_formatted_text(beamtalk_workspace_kept_runs:kept()).
 
--doc "Forget all runs that are kept for `Whose`.".
--spec forget_runs(binary()) -> ok | {error, #beamtalk_error{}}.
-forget_runs(Whose) when is_binary(Whose) ->
-    with_formatted_text(beamtalk_workspace_kept_runs:forget(Whose)).
+-doc "Forget the runs that are kept.".
+-spec forget_runs() -> ok | {error, #beamtalk_error{}}.
+forget_runs() ->
+    with_formatted_text(beamtalk_workspace_kept_runs:forget()).
 
 -spec is_variable_name(binary()) -> boolean().
 is_variable_name(Name) ->

@@ -10,6 +10,7 @@ defmodule BtAttachWeb.NextLiveTest do
 
   import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
+  import BtAttachWeb.WorkspaceDirectory
 
   alias BtAttachWeb.Live.Next.Workspace, as: Work
   alias BtAttachWeb.StubWorkspaceClient, as: Stub
@@ -169,24 +170,10 @@ defmodule BtAttachWeb.NextLiveTest do
     view
   end
 
-  # A workspace that runs on this machine, with its directory below `home`.
-  defp workspace_directory(home) do
-    names = ["BEAMTALK_HOME", "BT_WORKSPACE_NODE", "BT_WORKSPACE_COOKIE_FILE"]
-    before = Map.new(names, &{&1, System.get_env(&1)})
-    on_exit(fn -> System.put_env(before) end)
-
-    dir = Path.join([home, "workspaces", "abc"])
-
-    System.put_env(%{
-      "BEAMTALK_HOME" => home,
-      "BT_WORKSPACE_NODE" => "beamtalk_workspace_abc@localhost",
-      "BT_WORKSPACE_COOKIE_FILE" => Path.join(dir, "cookie")
-    })
-
-    File.mkdir_p!(dir)
-    File.write!(Path.join(dir, "metadata.json"), "{}")
-    File.write!(Path.join(dir, "cookie"), "cookie of abc")
-    dir
+  # Without sign-in, on a workspace of this machine: what outlives the window is kept.
+  defp one_person(home) do
+    Application.delete_env(:bt_attach, :oidc)
+    workspace_directory(home)
   end
 
   # Run `code` in the Workspace panel, to the end of its last statement.
@@ -2426,7 +2413,12 @@ defmodule BtAttachWeb.NextLiveTest do
       assert evals() == ["a := 1\na + 1"]
     end
 
-    test "the list is still there after a lost connection, with what ran then", %{conn: conn} do
+    @tag :tmp_dir
+    test "the list is still there after a lost connection, with what ran then", %{
+      conn: conn,
+      tmp_dir: home
+    } do
+      one_person(home)
       gate = gate_eval()
       # Where the registry asks whether the session is still alive.
       node = System.get_env("BT_WORKSPACE_NODE")
@@ -2460,10 +2452,6 @@ defmodule BtAttachWeb.NextLiveTest do
       render_async(view)
       refute_receive {:evaluating, "c", _}, 50
       assert has_element?(view, ".entry:last-child .bad", "went on in another page")
-      # The row is kept once, as the new screen lists it.
-      kept = put_connect_params(conn, %{}) |> open("/next") |> render()
-      assert length(String.split(kept, "The connection was lost")) == 2
-      refute kept =~ "went on in another page"
 
       # But both can be alive, when a tab is duplicated: it runs what is written there.
       view |> form("#print-form", code: "e\nf") |> render_submit()
@@ -2477,7 +2465,12 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(open(conn, "/next"), ".entry")
     end
 
-    test "who comes back finds what they ran, as text, and nothing runs again", %{conn: conn} do
+    @tag :tmp_dir
+    test "who comes back finds what they ran, as text, and nothing runs again", %{
+      conn: conn,
+      tmp_dir: home
+    } do
+      one_person(home)
       {term, row} = actor("Counter")
       Stub.put_actors([row])
 
@@ -2522,7 +2515,12 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(gone, ".entry:nth-child(1) .value a")
     end
 
-    test "a second window goes its own way, and Clear forgets for all of them", %{conn: conn} do
+    @tag :tmp_dir
+    test "a second window goes its own way, and Clear forgets for all of them", %{
+      conn: conn,
+      tmp_dir: home
+    } do
+      one_person(home)
       first = open(conn, "/next")
       run_code(first, "x one")
       second = open(conn, "/next")
@@ -2536,19 +2534,57 @@ defmodule BtAttachWeb.NextLiveTest do
       refute conn |> open("/next") |> has_element?(".entry")
     end
 
-    test "nobody else sees what a person ran", %{conn: conn} do
-      run_code(open(conn, "/next"), "a")
+    @tag :tmp_dir
+    test "a row that another page has taken over is kept by that one only", %{tmp_dir: home} do
+      one_person(home)
 
-      other =
-        Plug.Test.init_test_session(conn, %{
-          "bt_user" => %{"sub" => "bob", "groups" => ["owners"]}
-        })
+      add = fn taken? ->
+        assigns =
+          Map.merge(Work.init_assigns(), %{
+            work_taken: taken?,
+            row_kept: true,
+            token: nil,
+            role: :owner
+          })
 
-      refute other |> open("/next") |> has_element?(".entry")
-      assert conn |> open("/next") |> has_element?(".entry")
+        socket = Phoenix.Component.assign(%Phoenix.LiveView.Socket{}, assigns)
+        Work.add(socket, %{code: "a"}, [])
+        {:ok, kept} = Stub.kept_runs()
+        length(kept)
+      end
+
+      assert add.(true) == 0
+      assert add.(false) == 1
     end
 
-    test "a long result is kept as far as it is shown, and long code whole", %{conn: conn} do
+    @tag :tmp_dir
+    test "Clear says so when it could not forget, and keeps the list", %{
+      conn: conn,
+      tmp_dir: home
+    } do
+      dir = one_person(home)
+      view = open(conn, "/next")
+      run_code(view, "a")
+      File.rm!(Path.join(dir, "ide-runs.key"))
+      File.mkdir!(Path.join(dir, "ide-runs.key"))
+      Stub.fail_kept_runs({:error, :timeout})
+      view |> element("button[aria-label='Clear the list']") |> render_click()
+      assert has_element?(view, ".entry:nth-child(1)", "a")
+      assert has_element?(view, ".entry:nth-child(2) .bad", "could not be cleared")
+    end
+
+    test "with sign-in the list is the window's own", %{conn: conn} do
+      run_code(open(conn, "/next"), "a")
+      refute conn |> open("/next") |> has_element?(".entry")
+      assert Stub.kept_runs() == {:ok, []}
+    end
+
+    @tag :tmp_dir
+    test "a long result is kept as far as it is shown, and long code whole", %{
+      conn: conn,
+      tmp_dir: home
+    } do
+      one_person(home)
       lines = Enum.map_join(1..10_000, "\n", &"line #{&1}")
       Stub.put_eval_result({:ok, 1, lines, []})
       code = String.duplicate("1 + ", 10_000) <> "1"
