@@ -10112,6 +10112,8 @@ Internal class 'TokenBuffer' appears in public signature of 'Parser >> tokenize:
 
 All methods on an internal class are effectively internal. The method-level modifier is only meaningful on public classes. The check applies equally to a same-file `>>` method (`Parser >> tokenize: …`) and to a live `>>` patch.
 
+The files of the package's `test/` folder are left out of this check: nothing outside the package can use what they declare, so a test class or a fixture may name the package's internal classes in its signatures and fields. An internal class of another package stays an error there too (`E0401`).
+
 #### Metadata
 
 Visibility is recorded in `__beamtalk_meta/0` as a compile-time constant atom (`public` or `internal`). Tooling (LSP, REPL completions) uses this field to filter internal items from cross-package suggestions while still showing them in `:help` output.

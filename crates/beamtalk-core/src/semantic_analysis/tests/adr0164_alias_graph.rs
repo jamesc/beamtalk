@@ -1089,6 +1089,7 @@ mod generated {
             &hierarchy,
             &registry,
             Some("pkg"),
+            false,
             &std::collections::HashMap::new(),
             &mut diags,
         );

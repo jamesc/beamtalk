@@ -127,8 +127,8 @@ impl FixtureCompiler<'_> {
                 // `ProjectComplete`, cross-file receivers stay `Open` and their
                 // DNU/Type diagnostics are suppressed, so `test
                 // --warnings-as-errors` would pass code the REPL rejects.
-                // `current_package: Some(_)` makes the E0401/E0402 visibility
-                // checks fire.
+                // `current_package: Some(_)` makes the visibility checks fire
+                // (E0401; E0402 only for a file outside `test/`, BT-7390).
                 let scope = test_compile_scope(source_path);
                 let options = beamtalk_core::CompilerOptions {
                     stdlib_mode: false,
@@ -163,6 +163,7 @@ impl FixtureCompiler<'_> {
                     optimize_beam: false,
                     warnings_as_errors: self.warnings_as_errors,
                     current_package: None,
+                    is_test_source: false,
                     knowledge_scope: beamtalk_core::semantic_analysis::KnowledgeScope::default(),
                     // No manifest, so no package set to validate against.
                     known_packages: None,

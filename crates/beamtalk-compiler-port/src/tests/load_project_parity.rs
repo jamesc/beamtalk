@@ -1362,3 +1362,34 @@ fn every_request_knows_the_erlang_modules_of_the_workspace_project() {
         assert!(!warns(handle, messages, request, true), "{what}");
     }
 }
+
+/// BT-7390: loading a test file whose signature names an internal class of the
+/// project works, as `beamtalk test` accepts it; the same file in `src/` fails.
+#[test]
+fn compile_file_lets_only_a_test_file_leak_an_internal_class() {
+    let (dir, _state_path) = write_parity_project();
+    let source = "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         internal Object subclass: HiddenThing\n\
+         \x20 one => 1\n\
+         \n\
+         Object subclass: ThingHelper\n\
+         \x20 thing -> HiddenThing => HiddenThing new\n";
+    let leaks = |folder: &str| {
+        let folder = dir.path().join(folder);
+        fs::create_dir_all(&folder).expect("fixture folder");
+        let file = folder.join("thing_helper.bt");
+        fs::write(&file, source).expect("fixture file");
+        let response = handle_compile(&load_like_compile_request(source, &file));
+        let Term::Map(ref m) = response else {
+            panic!("Expected map response: {response:?}");
+        };
+        map_get(m, "status") == Some(&atom("error"))
+            && error_diagnostic_messages(&response)
+                .iter()
+                .any(|msg| msg.contains("Internal class 'HiddenThing' appears"))
+    };
+    assert!(!leaks("test"));
+    assert!(leaks("src"));
+}

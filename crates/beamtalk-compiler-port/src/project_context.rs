@@ -285,6 +285,13 @@ impl RequestScope {
         find_project_root(self.own_file.as_deref()?.to_str()?)
     }
 
+    /// Whether the request's own file is a test source of its package.
+    pub(crate) fn is_test_source(&self) -> bool {
+        self.own_file
+            .as_deref()
+            .is_some_and(beamtalk_project::package::is_test_source)
+    }
+
     /// The dependencies of the project the workspace runs, or else of the request's
     /// file, in the order `beamtalk build` compiles them.
     pub(crate) fn dependency_order(&self) -> Vec<String> {
