@@ -112,3 +112,85 @@ fn a_file_marked_as_stdlib_after_indexing_gets_its_package() {
     service.mark_stdlib_file(Utf8PathBuf::from(CTR));
     assert_eq!(not_found(&service), ["Class 'app@Ctr' not found"]);
 }
+
+// BT-7398: `pkg@Class` as a type.
+
+fn messages(service: &SimpleLanguageService) -> Vec<String> {
+    service
+        .diagnostics(&Utf8PathBuf::from(USER))
+        .into_iter()
+        .filter(|d| d.severity == beamtalk_core::source_analysis::Severity::Error)
+        .map(|d| d.message.to_string())
+        .collect()
+}
+
+fn typed_user(ty: &str) -> String {
+    format!("Object subclass: User\n  run: x :: {ty} -> Integer => x size\n")
+}
+
+/// The 0-based position of `needle` in the second line of [`typed_user`].
+fn on(text: &str, needle: &str) -> Position {
+    let line = text.lines().nth(1).unwrap();
+    Position::new(1, u32::try_from(line.find(needle).unwrap()).unwrap())
+}
+
+fn typed_service() -> SimpleLanguageService {
+    let mut service = SimpleLanguageService::new();
+    roots(&mut service);
+    update(&mut service, CTR, ctr("Mine"));
+    update(
+        &mut service,
+        DEP_CTR,
+        "Object subclass: Ctr\n  size -> Integer => 1\n".into(),
+    );
+    service
+}
+
+#[test]
+fn a_qualified_type_is_checked_as_the_build_checks_it() {
+    let mut service = typed_service();
+    for (ty, expected) in [
+        ("json@Ctr", &[][..]),
+        ("app@Ctr", &["No class is called app@Ctr."]),
+        ("json@Mine", &["No class is called json@Mine."]),
+        ("xml@Ctr", &["Unknown package 'xml' in type 'xml@Ctr'"]),
+    ] {
+        update(&mut service, USER, typed_user(ty));
+        assert_eq!(messages(&service), expected, "{ty}");
+    }
+}
+
+#[test]
+fn a_qualified_type_can_be_followed_hovered_and_renamed() {
+    let mut service = typed_service();
+    let text = typed_user("json@Ctr");
+    update(&mut service, USER, text.clone());
+    let user = Utf8PathBuf::from(USER);
+    let at = on(&text, "Ctr");
+
+    let target = service.goto_definition(&user, at).expect("a definition");
+    assert_eq!(target.file, Utf8PathBuf::from(DEP_CTR));
+
+    let hover = service.hover(&user, at).expect("a hover");
+    assert!(hover.contents.contains("Ctr"), "{hover:?}");
+
+    let references = service.find_references(&user, at);
+    let files: Vec<_> = references.iter().map(|l| l.file.as_str()).collect();
+    assert!(files.contains(&USER), "{files:?}");
+    assert!(files.contains(&DEP_CTR), "{files:?}");
+}
+
+#[test]
+fn after_a_package_only_its_names_are_completed() {
+    let mut service = typed_service();
+    let text = "Object subclass: User\n  run: x :: json@ -> Integer => 1\n";
+    update(&mut service, USER, text.into());
+    let mut at = on(text, "json@");
+    at.column += 5;
+    let labels: Vec<_> = service
+        .completions(&Utf8PathBuf::from(USER), at)
+        .into_iter()
+        .map(|c| c.label.to_string())
+        .collect();
+    assert_eq!(labels, ["Ctr"]);
+}

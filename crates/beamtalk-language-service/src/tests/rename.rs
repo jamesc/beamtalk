@@ -494,6 +494,24 @@ fn class_rename_skips_references_qualified_by_another_package() {
     );
 }
 
+/// BT-7398: also where the name is a type.
+#[test]
+fn class_rename_keeps_the_package_of_a_qualified_type() {
+    let (mut svc, file, pos) = setup(&[
+        ("/p/Json.bt", "Object subclass: Js@@on\n  go => 1\n"),
+        (
+            "/p/use.bt",
+            "Object subclass: Use\n  a: x :: mine@Json -> http@Json => x match: [y :: mine@Json -> y]\n",
+        ),
+    ]);
+    svc.set_root_packages(vec![(Utf8PathBuf::from("/p"), "mine".into())]);
+    let plan = svc.plan_rename(&file, pos, "Doc").expect("plan");
+    assert_eq!(
+        apply(&svc, "/p/use.bt", &plan.confirmed),
+        "Object subclass: Use\n  a: x :: mine@Doc -> http@Json => x match: [y :: mine@Doc -> y]\n"
+    );
+}
+
 #[test]
 fn selector_rename_reports_symbols_and_perform_arguments_as_candidates() {
     let (svc, file, pos) = setup(&[(

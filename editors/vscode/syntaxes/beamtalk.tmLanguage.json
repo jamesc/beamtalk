@@ -14,6 +14,7 @@
     { "include": "#operators" },
     { "include": "#class-definition" },
     { "include": "#method-definition" },
+    { "include": "#package-qualifier" },
     { "include": "#constants" },
     { "include": "#identifiers" }
   ],
@@ -260,13 +261,15 @@
         },
         {
           "comment": "Slot declarations, optionally `late` (ADR 0124). `late` is a contextual keyword only directly before these.",
-          "match": "\\b(?:(late)\\s+)?(state:|field:)\\s+([a-zA-Z_][a-zA-Z0-9_]*)(?:\\s*(::)\\s*([A-Z][a-zA-Z0-9_]*))?",
+          "match": "\\b(?:(late)\\s+)?(state:|field:)\\s+([a-zA-Z_][a-zA-Z0-9_]*)(?:\\s*(::)\\s*(?:([a-z][a-zA-Z0-9_]*)(@))?([A-Z][a-zA-Z0-9_]*))?",
           "captures": {
             "1": { "name": "keyword.other.modifier.beamtalk" },
             "2": { "name": "keyword.other.declaration.beamtalk" },
             "3": { "name": "variable.other.field.beamtalk" },
             "4": { "name": "keyword.operator.type-annotation.beamtalk" },
-            "5": { "name": "entity.name.type.class.beamtalk" }
+            "5": { "name": "entity.name.namespace.beamtalk" },
+            "6": { "name": "punctuation.separator.namespace.beamtalk" },
+            "7": { "name": "entity.name.type.class.beamtalk" }
           }
         }
       ]
@@ -279,6 +282,18 @@
             "1": { "name": "storage.modifier.class.beamtalk" },
             "2": { "name": "entity.name.function.beamtalk" },
             "3": { "name": "keyword.operator.arrow.beamtalk" }
+          }
+        }
+      ]
+    },
+    "package-qualifier": {
+      "patterns": [
+        {
+          "comment": "The package of a class: `json@` in `json@Parser new` or `x :: json@Parser` (ADR 0070).",
+          "match": "\\b([a-z][a-zA-Z0-9_]*)(@)(?=[A-Z])",
+          "captures": {
+            "1": { "name": "entity.name.namespace.beamtalk" },
+            "2": { "name": "punctuation.separator.namespace.beamtalk" }
           }
         }
       ]

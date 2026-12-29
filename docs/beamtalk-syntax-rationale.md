@@ -461,6 +461,7 @@ self store: (st withWebsock: websock
 | List | `#(a, b, c)` | `#(1, 2, 3)` |
 | List cons | `#(head \| tail)` | `#(0 \| #(1, 2))` |
 | Package-qualified superclass | `pkg@Class subclass: Name` | `json@Parser subclass: Lenient` |
+| Package-qualified type | `name :: pkg@Class` | `parse: p :: json@Parser -> Nil` |
 | Statement separator | newline or `.` | implicit |
 
 ---

@@ -1055,10 +1055,10 @@ impl TypeChecker {
                 .as_ref()
                 .and_then(|registry| registry.get(class_name))
                 .map(|info| {
-                    let reference = TypeAnnotation::Simple(crate::ast::Identifier {
-                        name: info.name.clone(),
-                        span: info.span,
-                    });
+                    let reference = TypeAnnotation::Simple(crate::ast::Identifier::new(
+                        info.name.clone(),
+                        info.span,
+                    ));
                     let (resolved, arg_alias_deps) =
                         type_resolver::resolve_type_annotation_with_alias_deps(
                             &reference,

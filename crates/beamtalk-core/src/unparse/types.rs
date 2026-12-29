@@ -5,8 +5,8 @@
 //! Split from `mod.rs`; see the module docs there.
 
 use super::{
-    Document, Literal, ShapeField, TypeAnnotation, break_, concat, docvec, group, join_docs, leaf,
-    nest, nil, unparse_literal,
+    Document, Identifier, Literal, ShapeField, TypeAnnotation, break_, concat, docvec, group,
+    join_docs, leaf, nest, nil, unparse_literal,
 };
 
 // --- Type annotation unparsing ---
@@ -54,9 +54,18 @@ fn applied_type(
     ])
 }
 
+/// A class name in a type annotation or a type pattern, with its package
+/// qualifier if it was written with one: `json@Parser`.
+pub(super) fn unparse_type_class_name(name: &Identifier) -> Document<'static> {
+    match &name.package {
+        Some(package) => docvec![leaf::ident(&package.name), "@", leaf::ident(&name.name)],
+        None => leaf::ident(&name.name),
+    }
+}
+
 fn annotation(ty: &TypeAnnotation, wrap: bool) -> Document<'static> {
     match ty {
-        TypeAnnotation::Simple(id) => leaf::ident(&id.name),
+        TypeAnnotation::Simple(id) => unparse_type_class_name(id),
         TypeAnnotation::Singleton { name, .. } => {
             docvec!["#", leaf::ident(name)]
         }
@@ -76,7 +85,7 @@ fn annotation(ty: &TypeAnnotation, wrap: bool) -> Document<'static> {
         }
         TypeAnnotation::Generic {
             base, parameters, ..
-        } => applied_type(leaf::ident(&base.name), parameters, wrap),
+        } => applied_type(unparse_type_class_name(base), parameters, wrap),
         TypeAnnotation::SelfApplied { arguments, .. } => {
             applied_type(Document::Str("Self"), arguments, wrap)
         }
@@ -104,7 +113,7 @@ fn annotation(ty: &TypeAnnotation, wrap: bool) -> Document<'static> {
         TypeAnnotation::SelfType { .. } => Document::Str("Self"),
         TypeAnnotation::SelfClass { .. } => Document::Str("Self class"),
         TypeAnnotation::ClassOf { class_name, .. } => {
-            docvec![leaf::ident(&class_name.name), " class"]
+            docvec![unparse_type_class_name(class_name), " class"]
         }
         TypeAnnotation::Shape { fields, open, .. } => unparse_shape_type(fields, *open, wrap),
     }

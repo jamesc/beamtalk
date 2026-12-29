@@ -1838,10 +1838,7 @@ fn cross_file_value_sub_subclass_finds_new() {
     child_class.state.push(StateDeclaration {
         declared_keyword: crate::ast::DeclaredKeyword::Field,
         ..StateDeclaration::new(
-            crate::ast::Identifier {
-                name: EcoString::from("count"),
-                span: test_span(),
-            },
+            crate::ast::Identifier::new("count", test_span()),
             test_span(),
         )
     });
