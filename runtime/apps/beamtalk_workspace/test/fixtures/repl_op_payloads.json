@@ -922,6 +922,9 @@
             "autoflush": false
           },
           "project": {
+            "dependencies": [
+              "http"
+            ],
             "name": "bank"
           }
         }

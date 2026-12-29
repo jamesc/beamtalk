@@ -73,11 +73,11 @@ defmodule BtAttachWeb.Live.Next.Native do
 
   @doc """
   Show the Erlang module `module`, whether a class is behind it or not. The list of
-  modules is read first: a workspace that just started finds a module by its name only
-  after that, and a pasted link would say that there is none.
+  modules has to be read before: a workspace that just started finds a module by its name
+  only after that, and a pasted link would say that there is none.
   """
   def show_module(socket, module) do
-    socket = Code.with_others(socket)
+    socket = Code.retry_others(socket)
     ctx = RequestContext.build(socket)
     source = source(Facade.dispatch(:browse_native_module_source, %{module: module}, ctx))
     show(socket, nil, module, source, ctx)
@@ -120,7 +120,7 @@ defmodule BtAttachWeb.Live.Next.Native do
     Code.sites(Facade.dispatch(:callers_of_native_module, %{module: module}, ctx))
   end
 
-  @doc "The names of the Erlang modules of every loaded package, as `Code.groups/5` lists them."
+  @doc "The names of the Erlang modules of every loaded package, as `Code.other/4`."
   def listed(ctx) do
     case Facade.dispatch(:browse_native_modules, %{}, ctx) do
       {:value, rows} when is_list(rows) ->

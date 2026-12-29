@@ -32,7 +32,7 @@ defmodule BtAttach.Agent.ConversationTest do
     {:ok, closed} = ClosedFiles.rules(@more)
     opts = [name: __MODULE__, runtime: __MODULE__.Runtime, claude: fn -> {:ok, claude} end]
     opts = opts ++ [closed: closed]
-    opts = opts ++ Enum.to_list(Map.take(context, [:idle_ms]))
+    opts = opts ++ Enum.to_list(Map.take(context, [:idle_ms, :look_ms]))
     opts = opts ++ [servers: fn -> servers(dir, context[:servers] || []) end]
     server = start_supervised!({Conversation, opts})
     Conversation.subscribe()
@@ -137,6 +137,35 @@ defmodule BtAttach.Agent.ConversationTest do
     assert %{state: :ok, result: "it ran"} = Enum.find(done.entries, &(&1.kind == :step))
     assert %{"linear" => given, "beamtalk" => _} = started(dir)["mcp"]["mcpServers"]
     assert given["headers"] == %{"Authorization" => "Bearer #{@key}"}
+  end
+
+  @tag servers: ["linear"]
+  test "in Auto a tool that its server marks as reading runs, and is a use", %{server: server} do
+    :ok = Conversation.set_mode(server, :auto)
+    done = answer(server, ~s(tool mcp__linear__read {"id": "BT-1"}))
+    assert %{state: :ok, result: "it ran"} = Enum.find(done.entries, &(&1.kind == :step))
+    assert %{used: ["linear"], servers: [%{state: "connected"}]} = done
+
+    :ok = Conversation.ask(server, ~s(mcp evaluate {"code": "6 * 7"}))
+    asked = until(&(&1.questions != []))
+    assert [%{kind: :code} = question] = asked.questions
+    :ok = Conversation.answer(server, question.id, {:no, nil})
+    until(&(&1.status == :idle))
+
+    :ok = Conversation.set_mode(server, :ask)
+    :ok = Conversation.ask(server, "tool mcp__linear__read {}")
+    asked = until(&(&1.questions != []))
+    assert [%{kind: "mcp__linear__read"} = question] = asked.questions
+    :ok = Conversation.answer(server, question.id, :once)
+    until(&(&1.status == :idle))
+  end
+
+  @tag servers: ["linear"], look_ms: 100
+  test "a server that connects later is asked for its tools again", %{server: server} do
+    :ok = Conversation.set_mode(server, :auto)
+    done = answer(server, "late mcp__linear__read {}")
+    assert %{state: :ok} = Enum.find(done.entries, &(&1.kind == :step))
+    assert %{used: ["linear"], servers: [%{state: "connected"}]} = done
   end
 
   @tag servers: ["linear"]

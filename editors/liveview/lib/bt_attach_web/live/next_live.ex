@@ -31,6 +31,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Agent
   alias BtAttachWeb.Live.Next.Aliases
   alias BtAttachWeb.Live.Next.Changes
+  alias BtAttachWeb.Live.Next.ClassList
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Files
   alias BtAttachWeb.Live.Next.Find
@@ -241,7 +242,7 @@ defmodule BtAttachWeb.NextLive do
            do: {if(side == "class", do: "class", else: "instance"), selector},
            else: (_ -> nil)
 
-    socket |> Native.show_file(class, method) |> title("#{class} in Erlang")
+    socket |> Native.show_file(class, method) |> Code.reveal(class) |> title("#{class} in Erlang")
   end
 
   defp read(socket, :module, %{"module" => module}),
@@ -298,12 +299,13 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("filter_classes", %{"q" => q}, socket) when is_binary(q) do
     # Once when a search begins, not again with every key when it can't be read.
     begins = String.trim(q) != "" and String.trim(socket.assigns.class_filter) == ""
-    socket = if begins, do: Code.with_others(socket), else: socket
+    socket = if begins, do: Code.retry_others(socket), else: socket
     {:noreply, assign(socket, :class_filter, q)}
   end
 
-  def handle_event("class_order", %{"order" => order}, socket) when order in ["tree", "az"],
-    do: {:noreply, assign(socket, :class_order, order)}
+  def handle_event("class_order", %{"order" => order}, socket)
+      when order in ["folders", "tree", "az"],
+      do: {:noreply, assign(socket, :class_order, order)}
 
   def handle_event("toggle_group", %{"key" => key}, socket) when is_binary(key),
     do: {:noreply, Code.toggle_group(socket, key)}

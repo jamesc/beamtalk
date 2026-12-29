@@ -99,10 +99,12 @@ pub(super) fn has_failed(ws_dir: &Path) -> bool {
 ///
 /// Fails with [`StartupEnded`] when it says it did not, or is gone. A node
 /// still starting after `budget` is left to the caller's readiness checks.
+/// `while_waiting` is called again and again until then.
 pub(super) fn wait_for_boot(
     ws_dir: &Path,
     budget: Duration,
     is_alive: impl Fn() -> bool,
+    mut while_waiting: impl FnMut(),
 ) -> Result<()> {
     let deadline = Instant::now() + budget;
     loop {
@@ -121,6 +123,7 @@ pub(super) fn wait_for_boot(
                 return Ok(());
             }
             None => {
+                while_waiting();
                 std::thread::sleep(POLL_INTERVAL);
                 continue;
             }
@@ -175,7 +178,7 @@ mod tests {
     use super::*;
 
     fn ended(ws: &Path, alive: bool) -> StartupEnded {
-        wait_for_boot(ws, Duration::from_secs(5), || alive)
+        wait_for_boot(ws, Duration::from_secs(5), || alive, || ())
             .expect_err("the node did not start")
             .downcast::<StartupEnded>()
             .expect("a StartupEnded error")
@@ -185,7 +188,7 @@ mod tests {
     fn a_started_node_is_ok() {
         let ws = tempfile::tempdir().unwrap();
         std::fs::write(ws.path().join(STATUS_FILE), "ok").unwrap();
-        wait_for_boot(ws.path(), Duration::from_secs(5), || true).unwrap();
+        wait_for_boot(ws.path(), Duration::from_secs(5), || true, || ()).unwrap();
     }
 
     #[test]
@@ -229,6 +232,6 @@ mod tests {
     #[test]
     fn a_node_still_starting_after_the_budget_is_left_to_the_caller() {
         let ws = tempfile::tempdir().unwrap();
-        wait_for_boot(ws.path(), Duration::ZERO, || true).unwrap();
+        wait_for_boot(ws.path(), Duration::ZERO, || true, || ()).unwrap();
     }
 }

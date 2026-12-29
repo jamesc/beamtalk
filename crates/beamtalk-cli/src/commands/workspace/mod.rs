@@ -2269,4 +2269,53 @@ mod tests {
             "Error should indicate workspace is not running, got: {err}"
         );
     }
+
+    /// BT-7352: a node of another version was left running, and the start waited
+    /// for it for over a minute. The versions are compared before a node is started
+    /// (`get_or_start_workspace`), so this starts one directly.
+    #[test]
+    #[ignore = "integration test — requires Erlang/OTP runtime"]
+    #[serial(workspace_integration)]
+    fn test_a_started_node_of_another_version_is_stopped_at_once_integration() {
+        let env = &crate::commands::test_support::node_env();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let tw = TestWorkspace::new(paths, "integ_other_version");
+        let project_path = crate::commands::test_support::stable_project_dir();
+        create_workspace(env, paths, &project_path, Some(&tw.id)).unwrap();
+
+        let mut beam_paths = beam_dirs_for_tests();
+        let ebin = tempfile::TempDir::new().unwrap();
+        for file in fs::read_dir(&beam_paths.workspace_ebin).unwrap() {
+            let file = file.unwrap();
+            fs::copy(file.path(), ebin.path().join(file.file_name())).unwrap();
+        }
+        let app = ebin.path().join("beamtalk_workspace.app");
+        let version = beamtalk_repl_protocol::handshake::beamtalk_version();
+        let text = fs::read_to_string(&app).unwrap();
+        assert!(text.contains(version), "the runtime is of this version");
+        fs::write(&app, text.replace(version, "0.0.0-stale")).unwrap();
+        beam_paths.workspace_ebin = ebin.path().to_path_buf();
+
+        let error = start_detached_node(
+            env,
+            paths,
+            &tw.id,
+            &beam_paths,
+            &[],
+            &test_workspace_config(),
+        )
+        .expect_err("the node refuses this command")
+        .to_string();
+        assert!(error.starts_with("Version mismatch: "), "{error}");
+        assert!(error.contains("0.0.0-stale"), "{error}");
+        assert!(error.contains("it was stopped again"), "{error}");
+        assert!(get_node_info(paths, &tw.id).unwrap().is_none());
+        assert!(
+            !tw.dir().join("pid").exists(),
+            "nothing is left of the start"
+        );
+        let node_name = beamtalk_workspace::workspace_node_name(&tw.id);
+        assert!(!beamtalk_workspace::epmd::is_registered(&node_name).unwrap());
+    }
 }
