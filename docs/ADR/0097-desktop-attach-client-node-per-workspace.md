@@ -668,8 +668,9 @@ BT-3252.
 | Linux, Windows | the app ends: nothing on the screen would show that it runs | its last window |
 
 - **The last window** is the last one that can be seen or is minimised. While the app
-  opens, stops or restarts a project it doesn't end by itself. If that leaves no
-  window, or fails with the list hidden, the list comes back and says what happened.
+  does something with a project (opening it here or in the browser, creating, starting,
+  stopping or restarting it) or asks something, it doesn't end by itself. If that leaves
+  no window, or fails with the list hidden, the list comes back and says what happened.
 - **The list over an IDE** needs that IDE's window. When the window goes, the list
   becomes an ordinary window. As such, Escape doesn't hide it, and closing it counts
   like closing any other.
@@ -678,13 +679,14 @@ BT-3252.
   that each start opens a project. *Open in the browser* is treated alike, and on
   macOS what it started now outlives the last window, until the app ends.
 - **If the app dies uncleanly,** its next start sweeps up the fronts, as before. An
-  IDE in the browser belongs to a `beamtalk ide` of its own and goes on until that is
-  ended, as before.
+  IDE in the browser belongs to a `beamtalk ide` of its own, which on Windows ends with
+  the app and elsewhere goes on until somebody ends it, as before.
 - **No way of ending the app stops a project's workspace.**
 - **The question before a working agent is stopped** comes when its window closes and
   when the app quits, as before; the Dock's *Quit* and logging out don't ask, as
   before. A question belongs to a window that can be seen, never to the hidden list:
-  a ⌘Q must not wait for an answer that nobody is asked for.
+  a ⌘Q must not wait for an answer that nobody is asked for. With no such window the
+  list is shown for it, and stays if the answer keeps the app.
 
 ### 3. How the IDE asks for the list
 
@@ -741,7 +743,7 @@ over that window.
   outdated or broken, and the way to the repair tools leads through it. That is why the
   first window is the app's own until the project is really there, why the list can be
   opened in it at once, why a failure ends there and is not tried again, and why the key
-  works on every page of a project's window.
+  works on every page of the IDE, the old screens included.
 - **Starting the app starts a program.** A project runs again because the app was
   opened, even one that the person stopped by hand, with the code that is in its folder
   now, and it runs until somebody stops it. It is only ever the project they chose last
