@@ -17,12 +17,19 @@ export const AgentBox = {
     const fit = () => {
       writeTab(QUESTION, this.el.value)
       this.el.style.height = "auto"
-      // Not shown, it has no height yet: `box_switched` comes back to it.
+      // Not shown, it has no height yet: it is done again when it has a width.
       if (this.el.scrollHeight > 0) this.el.style.height = `${this.el.scrollHeight}px`
     }
     openTab(this.el.dataset.owner)
     this.el.value = readTab(QUESTION) || this.el.value
     fit()
+    // Another width breaks the lines elsewhere.
+    let width = this.el.clientWidth
+    this.sizes = new ResizeObserver(() => {
+      if (this.el.clientWidth !== width) fit()
+      width = this.el.clientWidth
+    })
+    this.sizes.observe(this.el)
     this.el.addEventListener("input", fit)
     this.el.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" || event.shiftKey || event.isComposing) return
@@ -92,6 +99,9 @@ export const AgentBox = {
       this.el.focus()
       this.el.setSelectionRange(front.length, front.length)
     })
+  },
+  destroyed() {
+    this.sizes.disconnect()
   },
   // No answer comes any more. What was sent is still in the box, to look at.
   disconnected() {

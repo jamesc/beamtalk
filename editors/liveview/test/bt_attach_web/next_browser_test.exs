@@ -533,7 +533,22 @@ defmodule BtAttachWeb.NextBrowserTest do
         "document.querySelector('#agent-choice summary').textContent = 'Sonnet 9.1 · Extra high'"
       )
       |> evaluate(fits, &assert(&1 == [25, 25, true, true, true]))
-      |> evaluate("document.querySelector('.work').style.width = '340px'")
+      |> evaluate("""
+      const box = document.getElementById("agent-in")
+      box.value = "a half written question ".repeat(3)
+      box.dispatchEvent(new Event("input", { bubbles: true }))
+      document.querySelector(".work").style.width = "340px"
+      """)
+      # All of the text shows in the other width, too.
+      |> evaluate(
+        """
+        new Promise((r) => setTimeout(() => {
+          const box = document.getElementById("agent-in")
+          r(box.scrollHeight <= box.clientHeight)
+        }, 200))
+        """,
+        &assert/1
+      )
       |> evaluate(fits, &assert([25, 25, _, true, true] = &1))
     end
 

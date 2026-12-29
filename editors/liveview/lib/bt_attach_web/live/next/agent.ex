@@ -140,13 +140,17 @@ defmodule BtAttachWeb.Live.Next.Agent do
     end
   end
 
-  # What was run and was meant as a question.
+  # What was run and was meant as a question. Once: a second click can be on its way
+  # before the page shows that the first one counted.
   defp handle(socket, "instead", %{"id" => id}) do
     with %{} = entry <- run(socket, id),
+         %{} = agent <- call(fn -> Conversation.snapshot() end),
+         false <- asked?(agent, entry),
          :ok <- call(fn -> Conversation.ask(entry.code) end) do
       Panel.box(socket, :ask)
     else
       nil -> socket
+      true -> Panel.box(socket, :ask)
       :gone -> gone(socket)
       {:error, :brings_in} -> trouble(socket, @brings_in)
       {:error, :too_many} -> trouble(socket, "No more messages can wait. Take one back first.")
@@ -245,8 +249,18 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   def code_of(_assigns, _id), do: nil
 
+  @doc "Whether the text of a run was sent to the agent after it ran, or waits to be."
+  def asked?(%{waiting: waiting, entries: said}, run) do
+    text = String.trim(run.code)
+
+    Enum.any?(waiting, &(&1.text == text)) or
+      Enum.any?(said, &(&1.kind == :question and &1.text == text and &1.at > run.id))
+  end
+
   # The runs that go along, as quoted lines in front of the question. The agent is told what
   # they are (`BtAttach.Agent.Claude`), and `quoted/1` finds them again.
+  # Every line needs its `>`: what follows an `@` on another line is a file that Claude Code
+  # brings in by itself, and a result can have been written by anyone.
   defp quotes([]), do: ""
 
   defp quotes(runs) do
@@ -701,10 +715,14 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   # A message that waits, on one line.
   defp waiting(assigns) do
+    {quoted, text} = quoted(assigns.message.text)
+    assigns = assign(assigns, quoted: quoted, text: text)
+
     ~H"""
     <li id={"agent-next-#{@message.id}"}>
       <span class="mute">{if @message.held, do: "Not sent", else: "Next"}</span>
-      <span class="what" title={@message.text}>{@message.text}</span>
+      <span class="what" title={@text}>{@text}</span>
+      <span :if={@quoted != ""} class="mute" title={@quoted}>+ code</span>
       <button
         :if={@message.held}
         type="button"
@@ -907,7 +925,11 @@ defmodule BtAttachWeb.Live.Next.Agent do
       <div :if={@entry[:code]} class="its-code">
         <.code lines={SourceLines.split(visible(@entry.code))} />
         <p class="mute small">
-          In the agent’s own session: it doesn’t know your names, nor you its.
+          {case @entry.state do
+            :refused -> "This did not run."
+            :stopped -> "This was stopped."
+            _ -> "In the agent’s own session: it doesn’t know your names, nor you its."
+          end}
           <button
             type="button"
             class="link small"

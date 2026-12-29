@@ -305,9 +305,9 @@ defmodule BtAttachWeb.Live.Next.Panel do
   defp said?(nil), do: false
 
   # Both links are at the latest thing only. Further up, it was meant as it was.
-  defp ask_instead(%{agent: %{}}, {:run, %{error: error, code: code} = entry})
+  defp ask_instead(%{agent: %{} = agent}, {:run, %{error: error, code: code} = entry})
        when is_binary(error),
-       do: if(Stream.prose?(code), do: entry.id)
+       do: if(Stream.prose?(code) and not Agent.asked?(agent, entry), do: entry.id)
 
   defp ask_instead(_assigns, _last), do: nil
 

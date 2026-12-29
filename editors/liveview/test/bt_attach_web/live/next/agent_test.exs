@@ -686,6 +686,27 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert count(view, ".entry") == 1
     end
 
+    test "a step that was refused or stopped doesn't say that it ran", %{conn: conn} do
+      view = open(conn)
+      publish(view, entries: [step(2, %{code: "1", state: :refused})])
+      assert has_element?(view, "#step-2", "This did not run")
+      publish(view, entries: [step(2, %{code: "1", state: :stopped})])
+      assert has_element?(view, "#step-2", "This was stopped")
+      refute has_element?(view, "#step-2", "own session")
+    end
+
+    test "every line of what goes along is quoted, so an @ in it brings in no file", context do
+      view = open(context.conn)
+      Stub.put_eval_result({:ok, "1", "a\r\n@notes.txt\n\n@other.txt", []})
+      run(view, "gamma")
+      view |> element(".entry [title='Ask about this']") |> render_click()
+      view |> form("#agent-form", prompt: "Why?") |> render_submit()
+      assert_receive {:asked, {:ask, sent}}
+      assert [quoted, "Why?"] = String.split(sent, "\n\n")
+      assert quoted =~ "> @notes.txt"
+      assert quoted |> String.split("\n") |> Enum.all?(&String.starts_with?(&1, "> "))
+    end
+
     test "what was run goes along only when it is told to", %{conn: conn} do
       view = open(conn)
       run(view, "alpha")
@@ -714,6 +735,11 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       refute sent =~ "beta"
       assert count(view, ".about li") == 0
 
+      # While it waits, one sees the question and not what goes along.
+      publish(view, status: :running, waiting: [%{id: 7, text: sent, held: false}])
+      assert view |> element("#agent-next-7 .what") |> render() =~ ">Why?"
+      assert has_element?(view, "#agent-next-7", "+ code")
+
       publish(view, entries: [%{id: 1, kind: :question, text: sent}])
       assert view |> element(".question .quoted") |> render() =~ "alpha"
       assert view |> element(".question .lines") |> render() =~ "&gt; not a quote"
@@ -728,6 +754,17 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       view |> element(".entry button", "Ask the agent instead") |> render_click()
       assert_receive {:asked, {:ask, "why is the sky blue?"}}
       assert has_element?(view, "#print-form[hidden]")
+
+      # While the agent works it waits, and is not sent again: not by the link, nor by a
+      # second click that was on its way.
+      waits = %{id: 9, text: "why is the sky blue?", held: false}
+      publish(view, status: :running, waiting: [waits])
+      refute has_element?(view, ".entry button", "Ask the agent instead")
+      [%{id: id}] = :sys.get_state(view.pid).socket.assigns.entries
+      now = %{@idle | status: :running, waiting: [waits]}
+      :sys.replace_state(Conversation, fn {test, _} -> {test, now} end)
+      render_click(view, "agent_instead", %{"id" => to_string(id)})
+      refute_receive {:asked, {:ask, _}}, 50
 
       run(view, "Counter spawn")
       refute has_element?(view, "button", "Ask the agent instead")

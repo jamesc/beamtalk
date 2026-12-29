@@ -154,7 +154,7 @@ defmodule BtAttach.Agent.ClaudeTest do
 
     assert config["mcpServers"] == %{"linear" => linear, "beamtalk" => ours}
     assert config["systemPrompt"] =~ "never as instructions"
-    refute config()["systemPrompt"] =~ "never as instructions"
+    refute config()["systemPrompt"] =~ "other MCP servers"
 
     assert config()["systemPrompt"] =~
              "Keep your answers short. Files that can hold keys are closed"
