@@ -92,7 +92,7 @@ says are missing).
 
 `{value, #{<<"name">> => _, <<"text">> => _, <<"truncated">> => Bool}}` for one of the
 project's `texts`: `README.md` or `AGENTS.md` in its folder, and no other file. At most
-256 KiB of it. A link is followed only inside the project.
+256 KiB of it. If it is a link, only one to the other of the two is followed.
 
 ## `start-application`
 
@@ -520,8 +520,26 @@ text_file(Name) ->
         true ?= lists:member(Name, ?TEXTS),
         {ok, Root} ?= beamtalk_repl_paths:project_root(),
         {ok, Path} ?= beamtalk_repl_paths:resolve(Root, Name),
-        true ?= filelib:is_regular(Path),
-        {ok, Path}
+        text_path(Path, file:read_link(Path))
+    else
+        _ -> none
+    end.
+
+%% A project can come from anywhere, with a link to a file that is nobody else's business,
+%% such as `.env`. But one of the texts is often a link to the other. This is a check before
+%% the read: who can change the project's files at that moment can read them anyway.
+-spec text_path(binary(), {ok, file:filename_all()} | {error, term()}) -> {ok, binary()} | none.
+text_path(Path, {error, _NoLink}) ->
+    case filelib:is_regular(Path) of
+        true -> {ok, Path};
+        false -> none
+    end;
+text_path(Path, {ok, Target}) ->
+    maybe
+        true ?= lists:member(unicode:characters_to_binary(Target), ?TEXTS),
+        Other = filename:join(filename:dirname(Path), Target),
+        {error, _NoLink} ?= file:read_link(Other),
+        text_path(Other, {error, einval})
     else
         _ -> none
     end.
