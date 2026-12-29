@@ -83,7 +83,7 @@ Loading a class again works while one of its constructors runs, also in a releas
 
 ## Internal methods of another package
 
-**A send to a union is refused if one of its classes has the method as an `internal` one of another package.** `client buildHeaders: r` was already an error for a `client :: HttpClient`. Now it is one for `client :: HttpClient | Nil`, too. Use a public method of the package, or ask its author for one. `beamtalk check` finds every such send. See [Visibility and Access Control](guide-names-and-visibility.md#visibility-and-access-control-adr-0071).
+**A send to a union is refused if one of its classes has the method as an `internal` one of another package.** `client buildHeaders: r` was already an error for a `client :: HttpClient`. Now it is one for `client :: HttpClient | Nil`, too. Use a public method of the package, or ask its author for one. `beamtalk check` finds every such send. See [Visibility](guide-names-and-visibility.md#visibility).
 
 ## `nil`, `true` and `false` in patterns and names
 
