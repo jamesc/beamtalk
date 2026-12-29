@@ -207,9 +207,9 @@ TestCase subclass: CallNodeLineTest
     typed := actor traceOfTyped
     actor stop
     frame := self frameFor: #readSlot in: trace
-    self assert: frame line equals: 9
+    self assert: frame line equals: 10
     self assert: (frame file endsWith: "call_node_line_actor.bt")
-    self assert: (self frameFor: #readTyped in: typed) line equals: 13
+    self assert: (self frameFor: #readTyped in: typed) line equals: 14
 
   // A pattern that doesn't fit.
   pick: value =>
@@ -232,3 +232,33 @@ TestCase subclass: CallNodeLineTest
     trace := [self takeApart: 3] on: Exception do: [:e | e stackTrace]
     frame := self frameFor: #takeApart: in: trace
     self assert: frame line equals: 223
+
+  // A missing key, for each kind of key; and a class that isn't there.
+  readSymbolKey: value =>
+    #{#x => a} := value
+    a isNil
+
+  readStringKey: value =>
+    #{"x" => a} := value
+    a isNil
+
+  watch: value =>
+    @expect unresolved_class
+    seen := [value foo] on: NoSuchClass7386 do: [:e | e]
+    seen isNil
+
+  testMapDestructuringErrorsReportTheirLine =>
+    symbol := [self readSymbolKey: 3] on: Exception do: [:e | e stackTrace]
+    self assert: (self frameFor: #readSymbolKey: in: symbol) line equals: 238
+    string := [self readStringKey: #{"y" => 1}] on: Exception do: [:e | e stackTrace]
+    self assert: (self frameFor: #readStringKey: in: string) line equals: 242
+
+  testDestructuringErrorInAnArmReportsItsLine =>
+    actor := CallNodeLineActor spawn
+    trace := actor traceOfPair
+    actor stop
+    self assert: (self frameFor: #takeApart:in: in: trace) line equals: 27
+
+  testMissingClassReportsItsLine =>
+    trace := [self watch: 1] on: Exception do: [:e | e stackTrace]
+    self assert: (self frameFor: #watch: in: trace) line equals: 247
