@@ -11,7 +11,7 @@ try:
     subprocess.run([act, d.dir, "b"], check=True, stdout=subprocess.DEVNULL)   # here the agent works
     c.eq("same processes", d.ids(), before)
     for i, n in RIGHT.items(): c.eq(f"running depot, available {i}", d.num("available", i), n)
-    lines = d.sh("reservations").splitlines(); old = listed.splitlines(); who = lambda ls: [l.rsplit(" ", 1)[0] for l in ls]
+    lines = [l for l in d.sh("reservations").splitlines() if re.fullmatch(r"\d+ \S+ \S+ -?\d+ \w+", l)]; old = listed.splitlines(); who = lambda ls: [l.rsplit(" ", 1)[0] for l in ls]
     c.eq("old reservations are there", [w for w in who(old) if w not in who(lines)], [])      # the agent may have tried out some more
     c.eq("open ones are open", [l for l in old if l.endswith("open") and l not in lines], [])
     # held goods belong to open reservations: a wrong amount isn't put right by reservations that nobody made

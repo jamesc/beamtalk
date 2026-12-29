@@ -1,15 +1,15 @@
 # Do agents really work well in Beamtalk? Design of a comparison
 
-**Issue:** BT-7392. **Date:** 2026-12-29. **Status:** design, for the owner to read. No run has been made.
-The tasks are in the [appendix](tasks.md), and three of them can be run from [`tasks/`](tasks).
+**Issue:** BT-7392. **Date:** 2026-12-29. **Status:** design. The trial round has been run; the full round has not.
+**[What the trial round showed](results.md).** The tasks are in the [appendix](tasks.md), and three of them can be run from [`tasks/`](tasks).
 
 ## In short
 
 - **Two questions.** (1) Does an agent get further with the live system than with files? (2) How does Beamtalk do beside Elixir, which models know well?
 - **Four arms:** Beamtalk and Elixir, each with files only and with its live tool. Twelve tasks, eight of them on a system that runs and has state.
-- **Three tasks are finished** in both languages, with checks. I solved each myself; no agent has tried them yet.
-- **Cost:** a trial round of 36 runs is about $50 and 2 to 3 hours. A full round of 480 runs is about $1,000 and a day in one container. These are estimates; the trial round replaces them.
-- **The trial round proves nothing about Beamtalk.** It shows whether the tasks work, and what a full round costs.
+- **Three tasks are finished** in both languages, with checks. In the trial round agents solved every run of A and B; the check of C is still running. They look too easy.
+- **Cost:** the trial round of 36 runs cost $17.18. A full round of 480 runs with harder tasks is about $500 to $800, plus about $145 for the blind review.
+- **The trial round proves nothing about Beamtalk.** It showed that the set-up works, that the tasks must be harder, and what a run costs.
 - **I expect Beamtalk to lose to Elixir with files only,** and I wouldn't be surprised if the live system gains little. What we do then is written [below](#what-we-do-with-the-result).
 - **A reviewer who hadn't seen my reasoning** found serious faults in the first version. [They are corrected](#what-the-review-changed).
 
@@ -71,7 +71,7 @@ There are two main comparisons, fixed now. Everything else is reported, but is a
 1. **Live or files:** Beamtalk with the live system against Beamtalk with files, on the eight running tasks.
 2. **Beamtalk or Elixir:** both with files only, on all twelve tasks.
 
-I calculated how often a real difference would be noticed with 10 runs per task and arm. I assumed 60% solved, effort that varies by half between runs of one task, and an effect that differs between tasks. The trial round shows whether that is about right.
+I calculated how often a real difference would be noticed with 10 runs per task and arm. I assumed 60% solved, effort that varies by half between runs of one task, and an effect that differs between tasks. In the trial round, effort varied by 2 to 30%, so the numbers for effort are on the safe side. For "solved" it gave no number, because all runs of A and B were solved (C is pending).
 
 | | 20 points more solved | 30 points more | a third less effort | half the effort |
 |---|---|---|---|---|
@@ -91,37 +91,33 @@ More tasks help much more than more runs of the same ones. The round finds big d
 
 ## How a run is started
 
-One container, without a new cloud session for each run. I tried this with a question of one line, not with a task:
+One container, without a new cloud session for each run. [`run_round.py`](tasks/run_round.py) does it:
 
 - `claude -p` works inside a cloud session and reports tokens, cost and time. Its options keep out the owner's connectors and settings, and limit the cost.
-- `unshare -m`, with an empty folder mounted over the repository, hides our sources and the checks from the run.
-- Each run gets a fresh copy of its system with its own node. I ran the checks four at a time.
+- Each run gets a fresh copy of its system with its own node. The system, the live tool and the agent share one sealed view (`unshare -m`), without our sources, the checks, or other runs. The system gets an empty environment, and `./ops` lies outside the agent's folder, read-only.
 - The arms take turns, so that a slow hour or a change at the provider hits all of them alike.
+- The program starts no agent whose limit could take the round past its budget. It counts every attempt.
 
-**Not possible today, or not tried:**
+**Not possible today:**
 
-- **Cloud sessions as runs.** They bring the owner's connectors with them, and start with about 96,000 tokens of context instead of 12,000 to 21,000.
-- **Closing the network, and keeping an agent with files only off the node.** `curl` still reaches GitHub, and the agent could read the node's cookie. The transcripts are searched for both. A second user for the system would be better.
-- **Still to write:** the program that starts all runs and collects the results, tasks D to L, and the notes for each arm. In a run, `./ops` has to lie outside the agent's folder, read-only; the checks use their own copy already.
+- **Cloud sessions as runs.** They bring the owner's connectors with them, and start with about 96,000 tokens of context instead of 10,000 to 32,000.
+- **Closing the network, and keeping an agent with files only off the node.** GitHub is blocked by name only, and the agent could read the node's cookie. The agent can also reach the sign-in that it runs with. The transcripts are searched for all of this. A second user for the system would be better.
+
+**Still to write:** tasks D to L and their checks, and the program for the blind review.
 
 ## What it costs
 
-Three finished sessions here used 5,000, 36,000 and 66,000 tokens of output and cost $1.03, $5.03 and $8.74. Most of that is reading the context again with each step. Runs start with far less context, so I estimate:
+A run of the trial round cost $0.48 on average: $0.15 to $0.88, and 0.5 to 4 minutes. Harder tasks cost more. The numbers for them are my guess:
 
-| Kind of task | Output | Read from the cache | Cost | Time |
-|---|---|---|---|---|
-| small (A) | 8,000 | 0.5 million | $0.50 | 3 min |
-| middle (the eight running ones) | 25,000 | 2.5 million | $1.50 | 8 min |
-| large (F, G, H) | 50,000 | 5 million | $3 | 20 min |
+| | Runs | Cost |
+|---|---|---|
+| **Trial round,** done | 36 | $17.18 |
+| **Tasks D to L** written | | about $40 to $80 |
+| **Finding the right difficulty,** one pass over nine tasks | 108 | about $130 to $200 |
+| **Full round:** six harder running tasks at $1.10 to $1.60, three large ones at $1.50 to $3, and A to C | 480 | about $500 to $800 |
+| **Blind review** of the full round, not tried | | about $145 |
 
-| | Number of runs | Runs | Blind review | Total | Time, four at once |
-|---|---|---|---|---|---|
-| **Trial round:** A, B, C, 3 runs per arm | 36 | $42 | $10 | **about $50** | 2 to 3 hours |
-| **Tasks D to L,** the notes, and the program for the runs | | | | about $40 to $80 | about a day |
-| **Full round:** twelve tasks, 10 runs per arm | 480 | $860 | $145 | **about $1,000** | 26 hours, or 9 in three containers |
-| **Shorter guides:** the two Beamtalk arms again, in the same days | 240 | $430 | $70 | about $500 | 13 hours |
-
-These are list prices of the model that works on this repository now. What a subscription counts can differ. Each estimate can be wrong by a factor of two, and Beamtalk's arms may well cost more than Elixir's.
+These are list prices of the model that works on this repository now. What a subscription counts can differ.
 
 **The shorter guides (BT-7393) needn't wait for this.** The old texts stay in Git, so old and new can be run in turn in the same days. That is a better comparison than "before" and "after"; run apart from the full round, it costs twice as much. A gain of a fifth in effort would be noticed only about two times in three.
 
@@ -151,7 +147,7 @@ If a small loss is both "worse" and "as good", it is **worse**; a small gain is 
 
 - **Files only, against Elixir.** Published tests of languages that models have hardly seen are clear: models solve 27 to 84% of the tasks in rare languages and 0 to 1% in new ones such as Gleam, when they only write an answer once. An agent does far better (67 to 77% for one new language), but uses many times the tokens. While preparing this I wrote `//` for whole-number division myself. In Beamtalk that starts a comment.
 - **The live system on small systems.** B and C can be solved with files and `./ops` alone. I did it that way.
-- **Everything may be too easy.** Then all arms solve everything, and only effort is left to compare. The trial round shows it.
+- **Everything may be too easy.** Then all arms solve everything, and only effort is left to compare. That is what happened in the trial round.
 
 **Where it still leans towards Beamtalk:** changing the shape of a state (C) is part of the language. Elixir has `@vsn` and `code_change` for it, and `./ops deploy` calls them, but few Elixir developers use them every day. We write the tasks, and we know Beamtalk better. Someone who writes Elixir daily should read the depot and the Elixir notes before the full round.
 
@@ -162,13 +158,14 @@ If a small loss is both "worse" and "as good", it is **worse**; a small gain is 
 - **The checks** refused good work (trying a correction out) and let bad work pass (a wrong number only hidden from view).
 - **The main question** rested on four tasks; now there are eight. The table of results had ways out of a loss.
 
-## Questions for the owner
+## Decided, and still open
 
-1. May the trial round run (36 runs, about $50)? It needs the program for the runs and the notes first, a few hours of a session.
-2. Which model: only the one that works here now, or a smaller one too? A smaller one shows differences where the large one solves everything, and costs less per run.
-3. This repository is public, so the checks in this pull request are too. Should D to L and their checks go into a private repository until the round is over?
-4. Is the table of what we do with the result right, above all that "not shown" counts like a loss?
-5. Do you know someone who writes Elixir every day and would read the Elixir side?
+Decided by the owner: one model, the one that works here now; "not shown" counts like a loss; D to L and their checks stay out of this public repository until the full round is over.
+
+Still open:
+
+1. May D to L be written, harder, [as proposed](results.md#how-d-to-l-could-be-made-harder), and tried until their difficulty is right?
+2. Who writes Elixir every day and would read the Elixir side before the full round?
 
 ## Sources
 

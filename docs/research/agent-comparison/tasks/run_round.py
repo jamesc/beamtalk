@@ -101,7 +101,7 @@ ENTER_SH = r"""#!/bin/bash
 pid=$1; shift
 exec nsenter -t "$pid" -m env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TERM=dumb DEPOT_DIR="$DEPOT_DIR" ${DEPOT_LIVE:+DEPOT_LIVE="$DEPOT_LIVE"} bash -c 'cd "$DEPOT_DIR" && exec "$@"' _ "$@"
 """
-AGENT_SH = r"""for v in $(compgen -e | grep -E 'TOKEN|SECRET|PASSW|KEY|CREDENTIAL' | grep -vE '^(CLAUDE|ANTHROPIC)'); do unset "$v"; done
+AGENT_SH = r"""for v in $(compgen -e | grep -E 'TOKEN|SECRET|PASSW|KEY|CREDENTIAL' | grep -vE '^(CLAUDE|ANTHROPIC|GIT_CONFIG)'); do unset "$v"; done
 unset TMPDIR DEPOT_SRC DEPOT_OPS DEPOT_ENTER DEPOT_LIVE DEPOT_DIR RUN_NAME TIMER_MS MODEL EFFORT STOP_USD
 export NO_PROXY="$NO_PROXY,localhost,127.0.0.1,github.com,api.github.com" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null; export no_proxy="$NO_PROXY"
 cd "$1" && shift && exec "$@"
@@ -188,10 +188,10 @@ def read(name):
                     tools[b["name"]] = tools.get(b["name"], 0) + 1; s = b["input"].get("file_path", "") if b["name"] in ("Edit", "Write") else json.dumps(b["input"])
                     if re.search(pat, s): hits.append(s[:160])
         if d.get("type") == "result": r.update(usd=d.get("total_cost_usd"), turns=d.get("num_turns"), end=d.get("subtype"), out=d["usage"]["output_tokens"], cached=d["usage"].get("cache_read_input_tokens"))
-    if "usd" not in r and msgs: r.update(usd=round(sum(map(price, msgs.values())), 2), turns=len(msgs), end="cut off")
+    if not r.get("usd") and msgs: r.update(usd=round(sum(map(price, msgs.values())), 2), turns=len(msgs), end="cut off")
     c = open(out + ".check").read() if os.path.exists(out + ".check") else ""; r["check"] = (re.findall(r"^(?:PASS|FAIL|INVALID).*", c, re.M) or ["none"])[0][:15]
     if arm == "live" and (not r.get("live_ok") or r.get("servers") != ["connected"]): r["check"] = "INVALID"      # a run without its live tool isn't a loss
-    if "usd" not in r and "seconds" in r: r["check"] = "INVALID"          # the agent never began
+    if not r.get("usd") and "seconds" in r: r["check"] = "INVALID"          # the agent never began
     if r.get("timeout") or "budget" in str(r.get("end")): r["check"] = "LIMIT, not solved"
     r.update(tools=tools, hits=hits); return r
 def line(name):
