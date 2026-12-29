@@ -45,6 +45,7 @@ See also: docs/ADR/0070-package-namespaces-and-dependencies.md Section 8
     declared_modules/1,
     class_entry_module/1,
     dependencies/1,
+    fetched_from/1,
     find_app_for_package/1,
     declared_native_modules/0,
     native_modules_of_app/1,
@@ -516,9 +517,23 @@ build_package_info(AppName, PkgName) ->
     }.
 
 -doc """
+The `https` page of the Git repository that a package was fetched from, as the
+`beamtalk.lock` of the project that built it had it. `undefined` for a package
+that was not fetched, whose repository has no such page, or that isn't there.
+
+Unlike `repository` it is not what the package says about itself.
+""".
+-spec fetched_from(binary()) -> binary() | undefined.
+fetched_from(PkgName) ->
+    case find_app_for_package(PkgName) of
+        {ok, AppName} -> maps:get(fetched_from, package_metadata(AppName), undefined);
+        error -> undefined
+    end.
+
+-doc """
 What the `[package]` section of a package's `beamtalk.toml` says about it for
 people: the `{package_metadata, #{...}}` env key that `beamtalk build` writes,
-with only the keys the package declares. `#{}` when it declares none, or was
+with only the keys the package declares, and `fetched_from/1`. `#{}` when it declares none, or was
 built by a Beamtalk that did not write the key yet.
 """.
 -spec package_metadata(atom()) -> map().

@@ -534,6 +534,15 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.browse_native_modules() == {:value, []}
     end
 
+    test "packages dispatches packages, and says when the reply is none" do
+      asks = fn decoded -> assert %{"op" => "packages"} = decoded end
+      mock_rpc(decode_asserting(asks, {:value, %{"packages" => [%{"name" => "http"}]}}))
+      assert Workspace.packages() == {:ok, [%{"name" => "http"}]}
+
+      mock_rpc(decode_asserting(asks, {:value, []}))
+      assert Workspace.packages() == {:error, {:unexpected_reply, {:value, []}}}
+    end
+
     test "browse_type_aliases dispatches browse-type-aliases" do
       mock_rpc(
         decode_asserting(

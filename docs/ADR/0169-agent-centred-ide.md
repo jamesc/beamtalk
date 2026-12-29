@@ -277,6 +277,7 @@ As of 2026-12-28 (BT-7339), for conditions 1 and 5. "Yes" means that the new scr
 | `nodes` | **Dropped:** the processes of other connected nodes. Decision 5 gives each system its own front |
 | `browse_classes`, `browse_protocols`, `browse_categories`, `browse_class_definition`, `browse_method_source`, `browse_native_source`, `symbols`, `subscribe_classes` | Yes: Code and *Go to anything* |
 | `browse_type_aliases`, `browse_alias_source` | Yes: in the list, in the package they are from, and a page for each |
+| `packages` | Yes, and only there: the page of a package (BT-7367) |
 | `browse_native_modules`, `browse_native_module_source`, `callers_of_native_module` | Yes: in the list, in the package they are from, and a page for each, with its callers |
 | `conforming_classes` | Yes: on the protocol's page |
 | `type_users` | Yes: on the page of a type alias, as the methods and fields whose types name it. Only the new screens have it (BT-7360) |

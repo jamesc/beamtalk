@@ -135,6 +135,11 @@ defmodule BtAttachWeb.Live.Next.ClassList do
     end
   end
 
+  @doc "The key of the group of the package `name`."
+  def key_of("stdlib", _project), do: package_key(:stdlib)
+  def key_of(name, %{name: name}), do: package_key(:project)
+  def key_of(name, _project), do: package_key(name)
+
   defp package_key(:project), do: "project"
   defp package_key(:stdlib), do: "stdlib"
   defp package_key(name), do: "package:#{name}"
@@ -147,9 +152,9 @@ defmodule BtAttachWeb.Live.Next.ClassList do
   # ── The groups ──────────────────────────────────────────────────────────────
 
   @doc """
-  The list as groups, one below the other: `%{key, title, level, open, count, rows}`.
-  `level` is how deep a group stands in others, and `open` is `nil` for a heading that
-  does not fold. Each row is `%{name, depth, to, note}`. A closed group has no rows, and
+  The list as groups, one below the other: `%{key, title, to, level, open, count, rows}`.
+  `to` is the page of a package, `nil` for a group that is none. `level` is how deep a
+  group stands in others, and `open` is `nil` for a heading that does not fold. Each row is `%{name, depth, to, note}`. A closed group has no rows, and
   what is below it is left out.
 
   With a filter there is one group, of everything whose name matches. `order` is one of
@@ -206,10 +211,21 @@ defmodule BtAttachWeb.Live.Next.ClassList do
     open = if classes[:project], do: open, else: MapSet.put(open, "stdlib")
 
     show = fn package, title, level ->
+      to =
+        case package do
+          :project -> project[:name] && Paths.package(project.name)
+          :stdlib -> Paths.package("stdlib")
+          name -> name && Paths.package(name)
+        end
+
       rows = classes[package] || []
       # The tree of the library says something, and it has no folders.
       order = if package == :stdlib and order == "folders", do: "tree", else: order
-      package(package, title, level, rows, others[package] || [], places, order, open)
+
+      [group | below] =
+        package(package, title, level, rows, others[package] || [], places, order, open)
+
+      [%{group | to: to} | below]
     end
 
     names = (Map.keys(classes) ++ Map.keys(others)) |> Enum.uniq()
@@ -315,7 +331,7 @@ defmodule BtAttachWeb.Live.Next.ClassList do
   defp group(key, title, level, open, count, rows) do
     open = open && MapSet.member?(open, key)
     rows = if open == false, do: [], else: rows.()
-    %{key: key, title: title, level: level, open: open, count: count, rows: rows}
+    %{key: key, title: title, to: nil, level: level, open: open, count: count, rows: rows}
   end
 
   defp ordered(rows, "az"),
@@ -367,7 +383,27 @@ defmodule BtAttachWeb.Live.Next.ClassList do
           {group.title} <span :if={group.count} class="tally">{group.count}</span>
         </span>
         <button
-          :if={group.open != nil}
+          :if={group.open != nil and group.to}
+          type="button"
+          class="fold"
+          phx-click="toggle_group"
+          phx-value-key={group.key}
+          aria-expanded={to_string(group.open)}
+          aria-label={"What is in #{group.title}"}
+        >
+          <.chevron />
+        </button>
+        <.link
+          :if={group.open != nil and group.to}
+          patch={group.to}
+          title={group.title}
+          class={["to", group.to == @shown && "on"]}
+        >
+          <span class="cut">{group.title}</span>
+          <span :if={group.count} class="tally">{group.count}</span>
+        </.link>
+        <button
+          :if={group.open != nil and group.to == nil}
           type="button"
           class="fold"
           phx-click="toggle_group"

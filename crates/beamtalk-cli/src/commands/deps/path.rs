@@ -170,10 +170,13 @@ pub(crate) fn canonicalize_dep_path(
 /// directly, else the chain of dependencies it is reached through. The
 /// default is a direct dependency. A dependency's class-name clash errors name
 /// it by this position, so they read as the root build prints them (BT-5800).
+///
+/// `fetched_from` is where it came from, as a page for a browser (BT-7367).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GraphPosition {
     pub(crate) is_direct: bool,
     pub(crate) via_chain: Vec<String>,
+    pub(crate) fetched_from: Option<String>,
 }
 
 impl GraphPosition {
@@ -183,6 +186,7 @@ impl GraphPosition {
         Self {
             is_direct: true,
             via_chain: Vec::new(),
+            fetched_from: None,
         }
     }
 }
@@ -547,6 +551,7 @@ fn compile_dependency_with_context(
             own_class_module_index: &own_class_module_index,
         },
         &source_files,
+        position.fetched_from.as_deref(),
     )?;
 
     info!(dep = %dep_name, "Dependency compiled successfully");
@@ -756,6 +761,7 @@ fn generate_dependency_app_file(
     module_names: &[String],
     classes: &DepAppClasses<'_>,
     source_files: &[Utf8PathBuf],
+    fetched_from: Option<&str>,
 ) -> Result<()> {
     // A dependency's manifest is read leniently (BT-5133/BT-5186): one written
     // for a newer toolchain may carry keys this one does not know.
@@ -792,6 +798,7 @@ fn generate_dependency_app_file(
             .application
             .as_ref()
             .map(|a| a.supervisor.as_str()),
+        fetched_from,
     )?;
 
     // Generate per-package corpus files for MCP discovery.

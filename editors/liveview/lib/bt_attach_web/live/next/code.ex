@@ -47,7 +47,7 @@ defmodule BtAttachWeb.Live.Next.Code do
       # The order chosen for the list; until then `ClassList.order/2` says.
       class_order: nil,
       open_groups: MapSet.new(["project"]),
-      # The class whose groups were opened last, see `reveal/2`.
+      # The class whose groups were opened last, or `{:package, name}`: see `reveal/2`.
       revealed: nil,
       # The type aliases and the Erlang modules by kind, each `{:ok, rows}` as of
       # `other/4` or `{:error, message}`.
@@ -59,6 +59,8 @@ defmodule BtAttachWeb.Live.Next.Code do
       erlang: nil,
       # The page of a type alias (`Aliases.show/2`).
       alias: nil,
+      # The page of a package (`Packages.show/2`).
+      package: nil,
       method_filter: "",
       inherited: false,
       uses: nil,
@@ -184,6 +186,15 @@ defmodule BtAttachWeb.Live.Next.Code do
         |> update(:open_groups, &MapSet.union(&1, MapSet.new(ClassList.keys_to(places, class))))
         |> assign(:revealed, {class, place})
     end
+  end
+
+  @doc "Open the group of the package `name`, once when the page turns to it, as `reveal/2`."
+  def reveal_package(%{assigns: %{revealed: {:package, name}}} = socket, name), do: socket
+
+  def reveal_package(%{assigns: %{project: project}} = socket, name) do
+    socket
+    |> update(:open_groups, &MapSet.put(&1, ClassList.key_of(name, project)))
+    |> assign(:revealed, {:package, name})
   end
 
   # ── A class page ────────────────────────────────────────────────────────────

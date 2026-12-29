@@ -93,6 +93,18 @@ defmodule BtAttachWeb.Live.Next.ClassListTest do
              shape(groups(shop(), open: ["stdlib"]))
   end
 
+  test "a package has a page, and what is in it has none" do
+    pages = for g <- groups(shop()), g.to, do: {g.title, g.to}
+
+    assert pages == [
+             {"shop", "/next/package/shop"},
+             {"http", "/next/package/http"},
+             {"mint", "/next/package/mint"},
+             {"yaml", "/next/package/yaml"},
+             {"Standard library", "/next/package/stdlib"}
+           ]
+  end
+
   test "what is below the tests directory is with the tests, in its folders" do
     open = ["project", "project#tests", "project#tests/cart"]
     groups = groups(shop(), open: open)
