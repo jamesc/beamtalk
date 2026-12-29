@@ -47,7 +47,7 @@ use renderer::{write_detail_page, write_index_page};
 /// Returns an error if the index cannot be resolved (an unreachable git URL,
 /// or a local directory missing its `packages/` subdirectory), or if writing
 /// the output fails.
-#[instrument(skip_all, fields(index, output = %output_dir))]
+#[instrument(skip_all, fields(index = %crate::commands::git_exec::redact_url_credentials(index), output = %output_dir))]
 pub fn run_site(env: &Env, index: &str, output_dir: &str) -> Result<()> {
     info!("Generating registry site");
     let output_path = Utf8PathBuf::from(output_dir);

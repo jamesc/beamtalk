@@ -24,7 +24,7 @@
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::Result;
 use std::collections::HashMap;
-use tracing::debug;
+use tracing::{debug, trace};
 
 use beamtalk_core::semantic_analysis::consulted::{ConsultedScope, ConsultedSurface};
 use beamtalk_core::source_analysis::Diagnostic;
@@ -250,7 +250,7 @@ pub(crate) fn compile_unit(
             );
             let surface = scope.finish();
             let diagnostics = result?;
-            debug!(
+            trace!(
                 file = %file,
                 scanned_classes = surface.scanned_classes,
                 scanned_protocols = surface.scanned_protocols,
@@ -260,7 +260,7 @@ pub(crate) fn compile_unit(
                 names = ?surface.names,
                 "Consulted analysis surface"
             );
-            debug!("Generated Core Erlang: {core_file}");
+            trace!("Generated Core Erlang: {core_file}");
             Ok(UnitCompiled {
                 diagnostics,
                 surface: Some(surface),
