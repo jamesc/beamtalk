@@ -42,6 +42,7 @@ Used by protocol handlers and op modules.
     {class_not_found, 2},
     {class_not_found, 4},
     {method_not_found, 3},
+    {class_method_not_found, 3},
     {method_span_unresolved, 3},
     {core_compile_error, 2}
 ]).
@@ -167,6 +168,17 @@ name. The hint depends on where the lookup failed (`Context`):
 - `release`: a release launcher (`bin/<name> rpc|eval`) — name a class compiled
   into the release; no REPL, workspace or `--connect` advice applies
 """.
+-spec method_not_there(atom(), instance | class, atom() | binary()) -> #beamtalk_error{}.
+method_not_there(ClassName, Side, Selector) ->
+    beamtalk_error:method_not_there(
+        ClassName,
+        Side,
+        Selector,
+        iolist_to_binary([
+            <<"Use :help ">>, format_name(ClassName), <<" to see available methods.">>
+        ])
+    ).
+
 -spec class_not_found(term(), class_not_found_context()) -> #beamtalk_error{}.
 class_not_found(Name, Context) ->
     NameBin = format_name(Name),
@@ -323,29 +335,9 @@ ensure_structured_error({invalid_request, Reason}) ->
 ensure_structured_error({class_not_found, ClassName}) ->
     class_not_found(ClassName, repl);
 ensure_structured_error({method_not_found, ClassName, Selector}) ->
-    %% canonical DNU message — call beamtalk_error:generate_message/3
-    %% (via with_selector/2 when Selector is an atom) instead of hand-rolling it.
-    Err0 = beamtalk_error:new(does_not_understand, ClassName),
-    Err1 =
-        case Selector of
-            S when is_atom(S) ->
-                beamtalk_error:with_selector(Err0, S);
-            _ ->
-                %% Selector arrived as a binary (e.g. no existing atom for it,
-                %% so the caller couldn't safely mint one) — still render via
-                %% generate_message/3.
-                beamtalk_error:with_message(
-                    Err0,
-                    beamtalk_error:generate_message(does_not_understand, ClassName, Selector)
-                )
-        end,
-    beamtalk_error:with_near(
-        Err1,
-        {selector, ClassName, instance, Selector},
-        iolist_to_binary([
-            <<"Use :help ">>, format_name(ClassName), <<" to see available methods.">>
-        ])
-    );
+    method_not_there(ClassName, instance, Selector);
+ensure_structured_error({class_method_not_found, ClassName, Selector}) ->
+    method_not_there(ClassName, class, Selector);
 ensure_structured_error({class_not_found, Expected, Path, Defined}) when is_list(Defined) ->
     %% beamtalk_repl_loader_reload:verify_class_present/3: the file compiled but does
     %% not define the class the caller expected.

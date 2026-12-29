@@ -371,12 +371,12 @@ handle_help_selector(Meta, SelectorArg) when ?IS_METACLASS_OBJECT(Meta) ->
         false ->
             {error, make_class_not_found_error(ClassName)};
         true ->
-            case ensure_atom(ClassName, SelectorArg) of
+            case ensure_atom(ClassName, class, SelectorArg) of
                 {error, Err} ->
                     {error, Err};
                 SelectorAtom ->
                     while_there(ClassName, fun() ->
-                        resolve_class_side_help_method(ClassName, SelectorAtom)
+                        resolve_class_side_help_method(ClassName, SelectorAtom, class)
                     end)
             end
     end;
@@ -435,15 +435,16 @@ resolve_help_method(ClassName, SelectorAtom) ->
             DefiningClass = find_defining_class(ClassName, SelectorAtom),
             format_method_help(ClassName, SelectorAtom, DefiningClass, MethodObj);
         nil ->
-            resolve_class_side_help_method(ClassName, SelectorAtom)
+            resolve_class_side_help_method(ClassName, SelectorAtom, instance)
     end.
 
 %% Class-side table first, then the `Class` protocol (the class object's own
 %% methods — e.g. `name`, `superclass`). Shared by the instance-first walk above
-%% and by `Counter class selector:` (BT-6184).
--spec resolve_class_side_help_method(atom(), atom()) ->
+%% and by `Counter class selector:` (BT-6184). `Asked` is the side that was asked about,
+%% which an error names.
+-spec resolve_class_side_help_method(atom(), atom(), instance | class) ->
     binary() | {error, #beamtalk_error{}}.
-resolve_class_side_help_method(ClassName, SelectorAtom) ->
+resolve_class_side_help_method(ClassName, SelectorAtom, Asked) ->
     case beamtalk_object_class_read:compiled_method_safe(ClassName, class, SelectorAtom) of
         ClassMethodObj when is_map(ClassMethodObj) ->
             DefiningClass = find_defining_class_method(ClassName, SelectorAtom),
@@ -451,13 +452,13 @@ resolve_class_side_help_method(ClassName, SelectorAtom) ->
         nil ->
             case beamtalk_class_registry:class_exists('Class') of
                 false ->
-                    {error, make_method_not_found_error(ClassName, SelectorAtom)};
+                    {error, make_method_not_found_error(ClassName, Asked, SelectorAtom)};
                 true ->
                     case beamtalk_method_resolver:resolve('Class', SelectorAtom) of
                         ProtoObj when is_map(ProtoObj) ->
                             format_method_help(ClassName, SelectorAtom, 'Class', ProtoObj);
                         nil ->
-                            {error, make_method_not_found_error(ClassName, SelectorAtom)}
+                            {error, make_method_not_found_error(ClassName, Asked, SelectorAtom)}
                     end
             end
     end.
@@ -518,13 +519,18 @@ resolve_class_name(_Other) ->
 %% the error of an unknown selector, and no new atom.
 -spec ensure_atom(atom(), atom() | binary() | beamtalk_string:t()) ->
     atom() | {error, #beamtalk_error{}}.
-ensure_atom(_ClassName, A) when is_atom(A) -> A;
+ensure_atom(ClassName, Selector) -> ensure_atom(ClassName, instance, Selector).
+
+-spec ensure_atom(atom(), instance | class, atom() | binary() | beamtalk_string:t()) ->
+    atom() | {error, #beamtalk_error{}}.
+ensure_atom(_ClassName, _Side, A) when is_atom(A) -> A;
 %% BT-4173: a String selector arrives tagged — unwrap to bytes.
-ensure_atom(ClassName, {beamtalk_string, B}) when is_binary(B) -> ensure_atom(ClassName, B);
-ensure_atom(ClassName, B) when is_binary(B) ->
+ensure_atom(ClassName, Side, {beamtalk_string, B}) when is_binary(B) ->
+    ensure_atom(ClassName, Side, B);
+ensure_atom(ClassName, Side, B) when is_binary(B) ->
     case beamtalk_text:to_existing_atom(B) of
         {ok, Atom} -> Atom;
-        error -> {error, make_method_not_found_error(ClassName, B)}
+        error -> {error, make_method_not_found_error(ClassName, Side, B)}
     end.
 
 -doc "Format class-level help output.".
@@ -1116,21 +1122,15 @@ make_class_not_found_error(ClassName) ->
 -doc "Build a structured error for a method not found.".
 -spec make_method_not_found_error(atom(), atom() | binary()) -> #beamtalk_error{}.
 make_method_not_found_error(ClassName, Selector) ->
+    make_method_not_found_error(ClassName, instance, Selector).
+
+-spec make_method_not_found_error(atom(), instance | class, atom() | binary()) ->
+    #beamtalk_error{}.
+make_method_not_found_error(ClassName, Side, Selector) ->
     NameBin = atom_to_binary(ClassName, utf8),
-    %% Don't hand-roll the DNU message — with_selector/2 already regenerates it via
-    %% the canonical beamtalk_error:generate_message/3.
-    Err0 = beamtalk_error:new(does_not_understand, ClassName),
-    Err1 =
-        case is_atom(Selector) of
-            true ->
-                beamtalk_error:with_selector(Err0, Selector);
-            false ->
-                beamtalk_error:with_message(
-                    Err0, beamtalk_error:generate_message(does_not_understand, ClassName, Selector)
-                )
-        end,
-    beamtalk_error:with_near(
-        Err1,
-        {selector, ClassName, instance, Selector},
+    beamtalk_error:method_not_there(
+        ClassName,
+        Side,
+        Selector,
         iolist_to_binary([<<"Use Beamtalk help: ">>, NameBin, <<" to see available methods.">>])
     ).
