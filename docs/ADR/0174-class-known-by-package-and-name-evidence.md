@@ -8,9 +8,15 @@ What was tried, measured and only read for [ADR 0174](0174-class-known-by-packag
 - **"Trial"** is `main` at 7159915 with a throwaway change of about 25 lines in `beamtalk-core` and none in the runtime. The lexer reads `liquid@Scope` as one name, the parser's checks for a capital letter look at the part after `@`, and so does the check of the file name. Everything behind the parser then takes the full name for the class's name, and the emitted atom is `'liquid@Scope'`.
 - **What the trial leaves out:** turning a plain name into a full one. The sources were written with full names, by hand or by a script.
 - OTP 28, Linux, a shared cloud machine with 4 virtual CPUs.
-- The packages are at their `main` of 2026-12-29.
+- The packages are at their `main` of the morning of 2026-12-29 (`liquid` 35fca1a). Later that day `liquid` renamed its helpers (bea67b7), and `Scope` no longer clashes there. The published 0.1.0 has it.
 
-## The packages today
+## All 15 packages, later on 2026-12-29
+
+A second count, of the 14 packages in the registry and `willow`, each at its `main`: 748 classes. `DirectoryLock` and `LoadedCode` (`exdura`, `willow`) are the only names used twice. `internal`: liquid 24 of 28, ofs 9, agents 5, catalina 4, mint 1, oauth 1.
+
+Native code (`.erl`) that names a class of a package: a tag in `yaml_native.erl:1419` and `announcements_recording_announcer.erl:33,43`; look-ups in `oauth_provider_worker.erl:471,480` (through its own `send_class`) and `:730` (`HTTPClient`, of `http`); the class of an error for display in `yaml_native.erl` and `ofs_native.erl:133`.
+
+## The nine packages of the trial
 
 Classes in `src/`. "Named after it" counts classes that begin with the name of their package or product (`HTTP`, `H2`, `Exdura`, `Factory` and so on).
 
@@ -29,9 +35,9 @@ Classes in `src/`. "Named after it" counts classes that begin with the name of t
 
 Names in two packages: `Scope` (`liquid`, `ofs`), `DirectoryLock` and `LoadedCode` (`exdura`, `willow`), and the type alias `RunEnd` (`exdura`, `willow`). `willow` does not depend on `exdura`.
 
-The issue says that `liquid` gives nearly all its classes a prefix for this reason. At the commit used here (35fca1a) it doesn't: `AstNode`, `Parser`, `Lexer`, `Token`, `Scope`.
+At the commit used here `liquid` had no prefixes yet: `AstNode`, `Parser`, `Lexer`, `Token`, `Scope`.
 
-Class names as data: `class name` occurs in 46 lines of `src/` (`willow` 30, `exdura` 9, `ofs` 4, `agents` 3). `classNamed:` occurs in 4, all in `exdura`, which stores the names of activities. One line of native code builds a value by its tag (`yaml`).
+Class names as data: `class name` occurs in 46 lines of `src/` (`willow` 30, `exdura` 9, `ofs` 4, `agents` 3). `classNamed:` occurs in 4, all in `exdura`, which stores the names of activities. 
 
 ## Tried with today's version
 
@@ -112,7 +118,7 @@ Start: the whole command `beamtalk run Probe run` in `ofs` with `yaml`, already 
 ## Only read, not tried
 
 - The rules by which a plain name is resolved, `[names]`, and `fullName` with a short `name`. They don't exist. In the trial `name` was the full name, so it doesn't show what breaks when two classes answer the same `name`.
-- A live patch in a release whose source has plain names of a package with full names.
+- A live patch, in a workspace or a release, whose source has plain names of a package with full names.
 - Two nodes, one with old and one with new names, and any reading of old names.
 - MCP, the language server, the IDE, VS Code, `beamtalk doc`.
 - Rename and refactoring of a class with a full name. They use one text both as key and as source.
