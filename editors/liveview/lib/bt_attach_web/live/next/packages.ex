@@ -69,6 +69,7 @@ defmodule BtAttachWeb.Live.Next.Packages do
   defp texts(_none), do: []
 
   attr :package, :map, required: true, doc: "as of `show/2`"
+  attr :listed, :integer, required: true, doc: "how many classes the list has for it"
 
   def page(assigns) do
     ~H"""
@@ -92,9 +93,11 @@ defmodule BtAttachWeb.Live.Next.Packages do
         </div>
         <.others :if={@package.needs != []} label="Needs" names={@package.needs} />
         <.others :if={@package.needed_by != []} label="Needed by" names={@package.needed_by} />
+        <%!-- The number beside its name in the list, which also counts what isn't in its
+        application file. Before its files are loaded there is only that. --%>
         <div class="sec">
           <h2>Classes</h2>
-          <p>{@package.classes}</p>
+          <p>{if @listed > 0, do: @listed, else: @package.classes}</p>
         </div>
       </div>
     </section>
@@ -133,9 +136,9 @@ defmodule BtAttachWeb.Live.Next.Packages do
     ~H"""
     <div class="sec">
       <h2>{@label}</h2>
-      <div class="flow">
-        <.link :for={name <- @names} patch={Paths.package(name)} class="sel">{name}</.link>
-      </div>
+      <p class="names">
+        <.link :for={name <- @names} patch={Paths.package(name)} class="link">{name}</.link>
+      </p>
     </div>
     """
   end

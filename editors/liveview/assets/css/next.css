@@ -319,7 +319,7 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .facts { display: grid; }
 .facts > .lines { padding: 2px 0 8px; max-width: 72ch; }
 .facts > .sec:last-child { border-bottom: 1px solid var(--line); }
-.facts .sec > :is(p, .flow) { padding-top: 0; min-height: 24px; display: flex; align-items: center; }
+.facts p:not(.lines) { min-height: 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; }
 .none { padding-top: 8px; border-top: 1px solid var(--line); }
 .open { grid-column: 1 / -1; background: var(--side); border-radius: 8px; padding: 8px 12px; margin: 2px 0 4px; display: grid; gap: 6px; }
 .open > *, .edit > * { min-width: 0; }

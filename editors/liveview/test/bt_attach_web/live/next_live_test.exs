@@ -3272,7 +3272,7 @@ defmodule BtAttachWeb.NextLiveTest do
       |> Floki.find(".facts .sec")
       |> Enum.find_value(fn sec ->
         if sec |> Floki.find("h2") |> Floki.text() == label,
-          do: sec |> Floki.find("p, .flow") |> Floki.text(sep: " ") |> String.split()
+          do: sec |> Floki.find("p") |> Floki.text(sep: " ") |> String.split()
       end)
     end
 
@@ -3293,6 +3293,10 @@ defmodule BtAttachWeb.NextLiveTest do
 
       view |> element(".list .to", "Standard library") |> render_click()
       assert_patch(view, "/next/package/stdlib")
+      # The same number as in the list, not the one of its application file.
+      [classes] = fact(view, "Classes")
+      assert has_element?(view, ".list .to.on .tally", classes)
+      refute classes == "133"
       assert has_element?(view, ~s(.fold[phx-value-key="stdlib"][aria-expanded="true"]))
     end
 

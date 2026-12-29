@@ -136,9 +136,17 @@ defmodule BtAttachWeb.Live.Next.ClassList do
   end
 
   @doc "The key of the group of the package `name`."
-  def key_of("stdlib", _project), do: package_key(:stdlib)
-  def key_of(name, %{name: name}), do: package_key(:project)
-  def key_of(name, _project), do: package_key(name)
+  def key_of(name, project), do: name |> named(project) |> package_key()
+
+  @doc "How many classes the list has for the package `name`."
+  def count(places, name, project) do
+    package = named(name, project)
+    Enum.count(places, fn {_class, place} -> place.package == package end)
+  end
+
+  defp named("stdlib", _project), do: :stdlib
+  defp named(name, %{name: name}), do: :project
+  defp named(name, _project), do: name
 
   defp package_key(:project), do: "project"
   defp package_key(:stdlib), do: "stdlib"

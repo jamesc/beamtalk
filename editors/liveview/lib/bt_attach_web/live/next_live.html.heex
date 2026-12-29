@@ -468,7 +468,11 @@
           </div>
         </section>
 
-        <Packages.page :if={@view == :code and @package} package={@package} />
+        <Packages.page
+          :if={@view == :code and @package}
+          package={@package}
+          listed={ClassList.count(@places, @package.name, @project)}
+        />
 
         <%!-- ── Code: an Erlang file ─────────────────────────────────── --%>
         <section :if={@view == :code and @erlang}>
