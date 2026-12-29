@@ -112,14 +112,14 @@ defmodule BtAttachWeb.Live.Next.Agent do
     update(socket, :agent_pictures, &(&1 ++ [picture]))
   end
 
+  defp attach(socket, {:error, reason}), do: trouble(socket, refused(reason))
+
   # Which ones to take off, only the person knows.
   defp too_many_pictures(socket) do
     if length(socket.assigns.agent_pictures) > Picture.max_count(),
       do: trouble(socket, refused(:too_many_files)),
       else: socket
   end
-
-  defp attach(socket, {:error, reason}), do: trouble(socket, refused(reason))
 
   defp refused(:too_large), do: "A picture can have 3.7 MB at most."
   defp refused(:too_wide), do: "A picture can have 8000 pixels on a side at most."

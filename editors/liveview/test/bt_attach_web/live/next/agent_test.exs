@@ -673,7 +673,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     view |> form("#agent-form", prompt: "And save") |> render_submit()
     assert_receive {:asked, {:ask, "And save", []}}
 
-    publish(view, waiting: [%{message | held: true}])
+    publish(view, waiting: [%{message | held: true, pictures: 0}])
     assert view |> element("#agent-next-7") |> render() =~ "Not sent"
     view |> element("#agent-next-7 [title=Send]") |> render_click()
     assert_receive {:asked, {:release, 7}}
@@ -875,7 +875,11 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert view |> element("#agent-next-7 .what") |> render() =~ ">Why?"
       assert has_element?(view, "#agent-next-7", "+ code")
       # Without a question after it, a `>` is the person's own.
-      publish(view, status: :running, waiting: [%{id: 7, text: "> what is this", held: false}])
+      publish(view,
+        status: :running,
+        waiting: [%{id: 7, text: "> what is this", held: false, pictures: 0}]
+      )
+
       assert view |> element("#agent-next-7 .what") |> render() =~ "what is this"
       refute has_element?(view, "#agent-next-7", "+ code")
 
