@@ -25,7 +25,7 @@ Nothing changes for a constructor that only computes a value, for `spawn` and it
 
 ### What you see
 
-- From `beamtalk lint`, with 0.11 too: "constructor `…` calls `…`, which creates a resource tied to the process that runs it" (`class-method-process-resource`). The lint can't see everything: [What the lint can't see](beamtalk-language-features.md#class-side-methods-adr-0048) has the list.
+- From `beamtalk lint`, with 0.11 too: "constructor `…` calls `…`, which creates a resource tied to the process that runs it" (`class-method-process-resource`). The lint can't see everything: [What the lint can't see](guide-classes-and-values.md#class-side-methods-adr-0048) has the list.
 - In the log, when a class that `beamtalk build`, `test`, `run` or the prompt compiled makes one (not in a release, an escript or an `--optimize` build): "`Cache class >> new ran in the calling process <0.123.0> and left there: the ETS table app_cache (…). It ends with that process. Create it in an Actor, which then owns it`". It sees what the lint can't, but only for a constructor that ran, and not a timer. The process that a `startLink` or `startLink:` answers may be linked, so that is not reported.
 - At run time, without the change: a table that is gone when the next process reads it, a port or socket that is closed, a timer that never fires, or a linked process that ends together with a caller that failed.
 
@@ -75,11 +75,11 @@ Loading a class again works while one of its constructors runs, also in a releas
 ## Messages between actors
 
 - **Rename your own `after:`, `watch:then:`, `ask:then:` and `ask:then:withArguments:` in actor classes.** `Actor` has sealed methods with these names now, so a method of your own with one of them is a compile error.
-- **A cast that the actor has no method for no longer crashes it.** `worker news: x!` is logged as an error, and the actor carries on. An error raised inside a method still ends the actor. If the sender should hear of the mistake, leave out the `!`: the send then raises `does_not_understand`. See [Explicit Async Cast](beamtalk-language-features.md#explicit-async-cast-).
+- **A cast that the actor has no method for no longer crashes it.** `worker news: x!` is logged as an error, and the actor carries on. An error raised inside a method still ends the actor. If the sender should hear of the mistake, leave out the `!`: the send then raises `does_not_understand`. See [Explicit Async Cast](guide-actors.md#explicit-async-cast-).
 - **`beamtalk test` fails a test during which such a cast is logged.** Correct the name, or write `self allowUnknownCast: #news:` in the test if it means it.
 - **The compiler checks casts, and literal names in `perform:` and `continueWith:`.** Where an unknown name is meant, write `@expect dnu` before the statement.
 
-`PendingCall send:to:` and `answerIn:` go on working but are deprecated. [When the Answer Comes Later](beamtalk-language-features.md#when-the-answer-comes-later) describes what takes their place.
+`PendingCall send:to:` and `answerIn:` go on working but are deprecated. [When the Answer Comes Later](guide-servers-and-timers.md#when-the-answer-comes-later) describes what takes their place.
 
 ## `nil`, `true` and `false` in patterns and names
 

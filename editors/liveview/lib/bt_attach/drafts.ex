@@ -6,17 +6,14 @@ defmodule BtAttach.Drafts do
   What was typed into the editors of `/next` and not accepted, on disk (BT-7338).
 
   The IDE ends with its window in the desktop app, and a page ends when it is loaded
-  again. The drafts are in the directory of the workspace, beside its cookie and like
-  it readable by its owner only, so they go when the workspace is deleted.
-
-  A workspace on another machine has no directory here, and with sign-in several people
-  share one: in both cases nothing is kept, and a draft lives as long as its page.
+  again. `BtAttach.KeptFile` says where the drafts are, and when nothing is kept: then a
+  draft lives as long as its page.
   """
 
   require Logger
 
   alias BtAttach.AtomicFile
-  alias BtAttach.BeamtalkHome
+  alias BtAttach.KeptFile
 
   @file_name "ide-drafts.json"
 
@@ -26,7 +23,7 @@ defmodule BtAttach.Drafts do
 
   @doc "The drafts of this workspace; none when there is no file, or one that can't be read."
   @spec load(Path.t() | nil) :: %{key() => draft()}
-  def load(file \\ file())
+  def load(file \\ KeptFile.path(@file_name))
   def load(nil), do: %{}
 
   def load(file) do
@@ -46,7 +43,7 @@ defmodule BtAttach.Drafts do
   that makes no sense is renamed to `*.unreadable`, and any other is left as it is.
   """
   @spec store([{key(), draft() | nil}], Path.t() | nil) :: :ok
-  def store(changed, file \\ file())
+  def store(changed, file \\ KeptFile.path(@file_name))
   def store(_changed, nil), do: :ok
 
   def store(changed, file) do
@@ -109,14 +106,5 @@ defmodule BtAttach.Drafts do
           do: Map.merge(draft, %{class: class, side: side, selector: selector})
 
     with {:error, _what_was_typed} <- Jason.encode(entries), do: {:error, :not_text}
-  end
-
-  defp file do
-    with nil <- Application.get_env(:bt_attach, :oidc),
-         {:ok, _id, dir} <- BeamtalkHome.dir_of(BtAttach.Workspace.node_name()) do
-      Path.join(dir, @file_name)
-    else
-      _ -> nil
-    end
   end
 end

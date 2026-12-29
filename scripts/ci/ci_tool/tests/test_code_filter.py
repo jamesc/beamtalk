@@ -24,6 +24,7 @@ FORMER_PULL_REQUEST_PATHS = [
     "!docs/**",
     "docs/learning/**",
     "docs/beamtalk-language-features.md",
+    "docs/guide-*.md",
     "docs/beamtalk-tooling.md",
     "docs/beamtalk-agent-native-development.md",
     "docs/beamtalk-native-erlang.md",
@@ -43,6 +44,7 @@ FORMER_PULL_REQUEST_PATHS = [
 PROBES = [
     "README.md", "CHANGELOG.md", "crates/x/README.md", "docs/a.md", "docs/deep/dir/x.md",
     "docs/learning/ch1.md", "docs/learning/sub/dir/ch2.md", "docs/beamtalk-language-features.md",
+    "docs/guide-actors.md", "docs/deep/guide-x.md",
     "docs/repl-protocol.md", "docs/development/surface-parity.md", "docs/development/other.md",
     "docs/ADR/0001.md", ".devcontainer/Dockerfile", ".devcontainer/a/b.json", "LICENSE",
     "SECURITY.md", "src/new.rs", ".github/workflows/ci.yml", ".github/workflows/ci-platforms.yml",

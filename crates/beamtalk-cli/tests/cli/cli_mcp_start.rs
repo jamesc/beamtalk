@@ -162,6 +162,50 @@ impl McpClient {
         }
     }
 
+    /// `initialize` as `client`. The answer doesn't wait for the workspace (BT-7373).
+    pub(crate) fn initialize(&mut self, client: &str) {
+        let request = serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": client, "version": "0"}
+            }
+        });
+        self.send(&request.to_string());
+        let init = self.reply(1, Duration::from_secs(30));
+        assert!(init.get("error").is_none(), "initialize failed: {init}");
+        self.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+    }
+
+    /// What `evaluate` answers for `code`, asked again while the workspace starts.
+    pub(crate) fn evaluate(&mut self, code: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(150);
+        for id in 1000.. {
+            let request = serde_json::json!({
+                "jsonrpc": "2.0", "id": id, "method": "tools/call",
+                "params": {"name": "evaluate", "arguments": {"code": code}}
+            });
+            self.send(&request.to_string());
+            let eval = self.reply(id, Duration::from_mins(1));
+            let text = eval["result"]["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|block| block["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            if text.contains("still starting") && Instant::now() < deadline {
+                continue;
+            }
+            if eval["result"]["isError"] != serde_json::Value::Bool(false) {
+                self.fail(&format!("evaluate failed: {eval}"));
+            }
+            return text;
+        }
+        unreachable!("ids don't run out")
+    }
+
     /// Close stdin (ending the session) and require end of output on stdout
     /// and stderr within `limit`: nothing the server started may keep the
     /// client's pipes open.
@@ -196,8 +240,8 @@ impl McpClient {
     }
 }
 
-/// BT-5376: `beamtalk-mcp --start` boots the project's workspace, answers
-/// `initialize` and a tool call, and once its client closes stdin it exits
+/// BT-5376: `beamtalk-mcp --start` answers `initialize`, boots the project's
+/// workspace, answers a tool call, and once its client closes stdin it exits
 /// and both its output pipes reach end of output. On Windows the workspace
 /// node (via the launcher) used to inherit copies of the server's stdio,
 /// i.e. the client's pipes: `initialize` went unanswered within uat's 120 s
@@ -220,22 +264,9 @@ fn mcp_start_answers_and_releases_a_piped_client_bt_5376() {
     };
     let mut mcp = McpClient::start(project.path());
 
-    mcp.send(
-        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"bt-5376","version":"0"}}}"#,
-    );
-    let init = mcp.reply(1, Duration::from_secs(150));
-    assert!(init.get("error").is_none(), "initialize failed: {init}");
-
-    mcp.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
-    mcp.send(
-        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"evaluate","arguments":{"code":"1 + 1"}}}"#,
-    );
-    let eval = mcp.reply(2, Duration::from_mins(1));
-    assert!(eval.get("error").is_none(), "evaluate failed: {eval}");
-    let text = eval["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap_or_default();
-    assert!(text.contains('2'), "unexpected evaluate result: {eval}");
+    mcp.initialize("bt-5376");
+    let text = mcp.evaluate("1 + 1");
+    assert!(text.contains('2'), "unexpected evaluate result: {text}");
 
     mcp.close_and_expect_eof(Duration::from_secs(30));
 }
@@ -268,29 +299,10 @@ fn mcp_start_runs_its_own_installs_beamtalk_not_paths_bt_5411() {
     std::fs::set_permissions(&decoy, std::fs::Permissions::from_mode(0o755)).expect("chmod");
 
     let mut mcp = McpClient::start_with_path_first(project.path(), decoy_dir.path());
-    mcp.send(
-        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"bt-5411","version":"0"}}}"#,
-    );
-    let init = mcp.reply(1, Duration::from_secs(150));
-    assert!(init.get("error").is_none(), "initialize failed: {init}");
-    mcp.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
-    mcp.send(
-        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"evaluate","arguments":{"code":"1 + 1"}}}"#,
-    );
-    let eval = mcp.reply(2, Duration::from_mins(1));
-    assert!(eval.get("error").is_none(), "evaluate failed: {eval}");
-    assert_eq!(
-        eval["result"]["isError"],
-        serde_json::Value::Bool(false),
-        "evaluate: {eval}"
-    );
-    assert!(
-        eval["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap_or_default()
-            .contains('2'),
-        "unexpected evaluate result: {eval}"
-    );
+    mcp.initialize("bt-5411");
+    let text = mcp.evaluate("1 + 1");
+    assert!(text.contains('2'), "unexpected evaluate result: {text}");
+
     mcp.close_and_expect_eof(Duration::from_secs(30));
     assert!(
         !marker.exists(),
@@ -368,12 +380,8 @@ fn mcp_client_killed_during_flush_leaves_no_staging_file_in_src_bt_5648() {
     for (trial, delay_ms) in [2u64, 5, 10].into_iter().enumerate() {
         let before = std::fs::read_to_string(&file).expect("read big.bt");
         let mut mcp = McpClient::start(project.path());
-        mcp.send(
-            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"bt-5648","version":"0"}}}"#,
-        );
-        let init = mcp.reply(1, Duration::from_secs(150));
-        assert!(init.get("error").is_none(), "initialize failed: {init}");
-        mcp.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+        mcp.initialize("bt-5648");
+        mcp.evaluate("1 + 1"); // the workspace is there
 
         for i in 0..SAVED {
             let id = 10 + i as u64;

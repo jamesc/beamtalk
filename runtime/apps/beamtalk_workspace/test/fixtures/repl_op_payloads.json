@@ -1030,7 +1030,11 @@
             "dependencies": [
               "http"
             ],
-            "name": "bank"
+            "name": "bank",
+            "supervisor": "BankSupervisor",
+            "texts": [
+              "README.md"
+            ]
           },
           "application": {
             "state": "failed",
@@ -1276,6 +1280,21 @@
               "version": "0.4.0"
             }
           ]
+        }
+      }
+    },
+    "project-text": {
+      "op": "project-text",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "name": "README.md",
+          "text": "# Bank\n",
+          "truncated": false
         }
       }
     }

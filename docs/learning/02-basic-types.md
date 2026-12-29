@@ -64,7 +64,7 @@ Floats are 64-bit IEEE 754 doubles. Division of integers always returns a Float.
 
 A number with an exponent (`e` or `E`, then digits) is always a Float, even without a
 decimal point: `1e3 class` is `Float`. See
-[Number Literals](../beamtalk-language-features.md#number-literals) for the details.
+[Number Literals](../guide-text-and-numbers.md#number-literals) for the details.
 
 Division produces a float:
 
