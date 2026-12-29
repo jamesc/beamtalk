@@ -34,6 +34,8 @@ from pathlib import Path
 EXACT_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 # The name becomes a file name in the registry, so keep it a plain identifier.
 PACKAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+# Keys of `[package]` that a release's `[[versions]]` block repeats, in order.
+OPTIONAL_KEYS = ("min-beamtalk", "repository", "documentation")
 ZERO_SHA = "0" * 40
 
 
@@ -62,30 +64,33 @@ def escape_toml_string(s):
     return "".join(out)
 
 
-def render_version_block(version, git_url, tag, min_beamtalk=None):
+def render_version_block(version, git_url, tag, optional=None):
+    """`optional`: the keys of `OPTIONAL_KEYS` that the release has."""
     block = (
         "[[versions]]\n"
         f'version = "{escape_toml_string(version)}"\n'
         f'git = "{escape_toml_string(git_url)}"\n'
         f'tag = "{escape_toml_string(tag)}"\n'
     )
-    if min_beamtalk:
-        block += f'min-beamtalk = "{escape_toml_string(min_beamtalk)}"\n'
+    for key in OPTIONAL_KEYS:
+        value = (optional or {}).get(key)
+        if value:
+            block += f'{key} = "{escape_toml_string(value)}"\n'
     return block
 
 
-def render_new_entry(name, description, licenses, version, git_url, tag, min_beamtalk=None):
+def render_new_entry(name, description, licenses, version, git_url, tag, optional=None):
     out = f'name = "{escape_toml_string(name)}"\n'
     if description is not None:
         out += f'description = "{escape_toml_string(description)}"\n'
     if licenses:
         items = ", ".join(f'"{escape_toml_string(item)}"' for item in licenses)
         out += f"licenses = [{items}]\n"
-    return out + "\n" + render_version_block(version, git_url, tag, min_beamtalk)
+    return out + "\n" + render_version_block(version, git_url, tag, optional)
 
 
-def append_version_block(existing, version, git_url, tag, min_beamtalk=None):
-    return existing.rstrip() + "\n\n" + render_version_block(version, git_url, tag, min_beamtalk)
+def append_version_block(existing, version, git_url, tag, optional=None):
+    return existing.rstrip() + "\n\n" + render_version_block(version, git_url, tag, optional)
 
 
 def read_package(manifest_text):
@@ -134,12 +139,12 @@ def plan_entry(existing_text, package, git_url):
         if listed:
             return existing_text, True
         return append_version_block(
-            existing_text, version, git_url, tag, package.get("min-beamtalk")
+            existing_text, version, git_url, tag, package
         ), False
     licenses = package.get("licenses") or []
     return render_new_entry(
         name, package.get("description"), licenses, version, git_url, tag,
-        package.get("min-beamtalk"),
+        package,
     ), False
 
 

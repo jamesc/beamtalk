@@ -115,7 +115,8 @@ supervisorClass(#{?BT_CLASS_TAG_KEY := 'Package', name := PkgName}) ->
 Returns a package info map for the given package name.
 
 The name can be a binary (`<<"stdlib">>`) or an atom (`stdlib`).
-Returns a map with keys: name, version, classes, dependencies, source.
+Returns a map with keys: name, version, classes, dependencies, source,
+description, licenses, repository, documentation.
 Raises `#beamtalk_error{}` with kind `package_not_found` if no such package.
 """.
 -spec named(binary() | beamtalk_string:t() | atom()) -> term().
@@ -487,21 +488,45 @@ build_package_info(AppName, PkgName) ->
     Deps = dependencies(PkgName),
     Source =
         case application:get_key(AppName, description) of
-            {ok, Desc} when is_list(Desc) -> list_to_binary(Desc);
+            {ok, Desc} when is_list(Desc) -> unicode:characters_to_binary(Desc);
             {ok, Desc} when is_binary(Desc) -> Desc;
             _ -> <<"">>
         end,
     %% BT-4173: name/version/source are Strings (`Deps` already tagged by
     %% dependencies/1); class names stay symbols.
     S = fun beamtalk_primitive:string_from_binary/1,
+    Metadata = package_metadata(AppName),
+    Text = fun(Key) ->
+        case Metadata of
+            #{Key := Value} when is_binary(Value) -> S(Value);
+            _ -> nil
+        end
+    end,
     #{
         ?BT_CLASS_TAG_KEY => 'Package',
         name => S(PkgName),
         version => S(Version),
         classes => ClassNames,
         dependencies => Deps,
-        source => S(Source)
+        source => S(Source),
+        description => Text(description),
+        licenses => [S(L) || L <- maps:get(licenses, Metadata, []), is_binary(L)],
+        repository => Text(repository),
+        documentation => Text(documentation)
     }.
+
+-doc """
+What the `[package]` section of a package's `beamtalk.toml` says about it for
+people: the `{package_metadata, #{...}}` env key that `beamtalk build` writes,
+with only the keys the package declares. `#{}` when it declares none, or was
+built by a Beamtalk that did not write the key yet.
+""".
+-spec package_metadata(atom()) -> map().
+package_metadata(AppName) ->
+    case application:get_env(AppName, package_metadata) of
+        {ok, #{} = Metadata} -> Metadata;
+        _ -> #{}
+    end.
 
 -doc "Look up the package name for a class from .app metadata.".
 -spec package_name_from_app_metadata(atom()) -> binary() | nil.

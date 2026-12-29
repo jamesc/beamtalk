@@ -56,6 +56,7 @@ mod cli_native_deps;
 mod cli_new;
 mod cli_null_stdin;
 mod cli_otp_matrix;
+mod cli_package_addresses;
 mod cli_path_dep_priv;
 mod cli_publish_warnings;
 mod cli_release;

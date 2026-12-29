@@ -10,7 +10,7 @@
 //! them too.
 
 use beamtalk_core::compilation::{DependencyMap, DependencySource};
-use beamtalk_package::manifest::ParsedManifest;
+use beamtalk_package::manifest::{ParsedManifest, is_page_of_remote};
 use beamtalk_project::dependencies::parse_manifest_dependencies;
 use camino::Utf8Path;
 
@@ -19,10 +19,12 @@ use crate::commands::deps::registry::{RegistryEntry, compare_versions};
 use crate::commands::git_exec;
 
 /// What the author of the package in `project_root` should know before it is
-/// published. `entry` is what the registry has of the package.
+/// published. `origin_url` is where the release comes from, `entry` what the
+/// registry has of the package.
 pub(super) fn warnings(
     project_root: &Utf8Path,
     manifest: &ParsedManifest,
+    origin_url: &str,
     entry: Option<&RegistryEntry>,
 ) -> Vec<String> {
     let mut found = moved_dependencies(project_root, manifest, entry);
@@ -32,6 +34,15 @@ pub(super) fn warnings(
              to update; without it, the package may fail to compile or crash there."
                 .to_string(),
         );
+    }
+    if let Some(repository) = &manifest.package.repository
+        && !is_page_of_remote(repository, origin_url)
+    {
+        found.push(format!(
+            "repository in beamtalk.toml is {repository}, but this release comes from \
+             {origin_url}. The key is only shown to people; the package is fetched from the \
+             second address."
+        ));
     }
     let overridden: Vec<&str> = manifest.overrides.iter().map(|(name, _)| name).collect();
     if !overridden.is_empty() {
@@ -121,4 +132,38 @@ fn dependencies_at(project_root: &Utf8Path, tag: &str) -> Result<DependencyMap, 
 
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use beamtalk_package::manifest::parse_manifest_text;
+
+    #[test]
+    fn a_repository_is_compared_with_the_origin() {
+        let said = |repository: &str| {
+            let text = format!(
+                "[package]\nname = \"p\"\nversion = \"0.1.0\"\nmin-beamtalk = \"0.12.0\"\n{repository}"
+            );
+            let manifest = parse_manifest_text(&text, Utf8Path::new("beamtalk.toml")).unwrap();
+            warnings(
+                Utf8Path::new("."),
+                &manifest,
+                "git@github.com:me/p.git",
+                None,
+            )
+        };
+        assert_eq!(said(""), Vec::<String>::new());
+        assert_eq!(
+            said("repository = \"https://github.com/me/p\"\n"),
+            Vec::<String>::new()
+        );
+        let other = said("repository = \"https://github.com/me/q\"\n");
+        assert_eq!(other.len(), 1, "{other:?}");
+        assert!(
+            other[0].contains("https://github.com/me/q")
+                && other[0].contains("git@github.com:me/p.git"),
+            "{other:?}"
+        );
+    }
 }

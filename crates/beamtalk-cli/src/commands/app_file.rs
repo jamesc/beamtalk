@@ -96,7 +96,8 @@ pub struct AliasMetadata {
 /// - `{applications, [kernel, stdlib, ...bt_deps..., ...hex_deps..., beamtalk_runtime, beamtalk_workspace]}`
 /// - `{mod, {beamtalk_{appname}_app, []}}` when `app_callback_module` is `Some`
 /// - `{env, [{classes, [...]}]}` class→module mapping, plus `{supervisor, 'X'}`
-///   when `supervisor_class` is `Some` (the `[application] supervisor` class)
+///   when `supervisor_class` is `Some` (the `[application] supervisor` class),
+///   and `{package_metadata, #{...}}` ([`format_package_metadata_entry`])
 #[allow(clippy::too_many_arguments)]
 pub fn generate_app_file(
     build_dir: &Utf8Path,
@@ -167,6 +168,12 @@ fn format_app_file(
     let type_aliases_entry = format_type_aliases_entry(alias_metadata);
     let applications_list = format_applications_list(bt_dep_names, hex_dep_names);
     let supervisor_entry = format_supervisor_entry(supervisor_class);
+    let package_metadata_entry = format_package_metadata_entry(
+        manifest.description.as_deref(),
+        manifest.licenses.as_deref().unwrap_or_default(),
+        manifest.repository.as_deref(),
+        manifest.documentation.as_deref(),
+    );
 
     let mod_entry = match app_callback_module {
         Some(cb_module) => format!("\n    {{mod, {{{cb_module}, []}}}},"),
@@ -181,7 +188,7 @@ fn format_app_file(
     {{registered, []}},
     {{applications, [{applications}]}},{mod_entry}
     {{env, [
-        {{classes, [{classes}]}}{native_modules}{type_aliases}{supervisor}
+        {{classes, [{classes}]}}{native_modules}{type_aliases}{supervisor}{package_metadata}
     ]}}
 ]}}.
 "#,
@@ -196,6 +203,7 @@ fn format_app_file(
         native_modules = native_modules_entry,
         type_aliases = type_aliases_entry,
         supervisor = supervisor_entry,
+        package_metadata = package_metadata_entry,
     )
 }
 
@@ -209,6 +217,45 @@ fn format_supervisor_entry(supervisor_class: Option<&str>) -> String {
     supervisor_class.map_or_else(String::new, |class_name| {
         format!(",\n        {{supervisor, '{class_name}'}}")
     })
+}
+
+/// Format the `{package_metadata, #{...}}` entry for the `.app` `env` section
+/// (BT-7367): what `[package]` says about the package for people, with only the
+/// keys it declares. `(Package named: "http") repository` and its siblings read
+/// it back. It is in `env` because OTP drops unknown keys of the application
+/// itself (such as `licenses`) when it loads one.
+///
+/// Returns an empty string when the package declares none of them.
+///
+/// `pub(crate)`: the stdlib build writes the same entry.
+pub(crate) fn format_package_metadata_entry(
+    description: Option<&str>,
+    licenses: &[String],
+    repository: Option<&str>,
+    documentation: Option<&str>,
+) -> String {
+    let binary = |text: &str| format!("<<\"{}\"/utf8>>", escape_erlang_string(text));
+    let mut entries: Vec<String> = Vec::new();
+    if let Some(description) = description {
+        entries.push(format!("description => {}", binary(description)));
+    }
+    if !licenses.is_empty() {
+        let items: Vec<String> = licenses.iter().map(|l| binary(l)).collect();
+        entries.push(format!("licenses => [{}]", items.join(", ")));
+    }
+    if let Some(repository) = repository {
+        entries.push(format!("repository => {}", binary(repository)));
+    }
+    if let Some(documentation) = documentation {
+        entries.push(format!("documentation => {}", binary(documentation)));
+    }
+    if entries.is_empty() {
+        return String::new();
+    }
+    format!(
+        ",\n        {{package_metadata, #{{{}}}}}",
+        entries.join(", ")
+    )
 }
 
 /// Format the `{applications, [...]}` list for the `.app` file.
@@ -389,6 +436,8 @@ mod tests {
             version: version.to_string(),
             description: description.map(String::from),
             licenses: None,
+            repository: None,
+            documentation: None,
             strict_deps: false,
             min_beamtalk: None,
         }
@@ -416,6 +465,30 @@ mod tests {
             None,
         );
         assert!(!none.contains("licenses"), "{none}");
+    }
+
+    #[test]
+    fn test_format_app_file_writes_package_metadata() {
+        let format = |manifest: &PackageManifest| {
+            format_app_file(manifest, &[], &[], None, &[], &[], &[], &[], None)
+        };
+        let mut manifest = test_manifest("my_app", "0.1.0", Some("Say \"hé\""));
+        manifest.licenses = Some(vec!["MIT".to_string()]);
+        manifest.repository = Some("https://example.test/my_app".to_string());
+        manifest.documentation = Some("https://docs.example.test/".to_string());
+        let result = format(&manifest);
+        assert!(
+            result.contains(
+                "{package_metadata, #{description => <<\"Say \\\"hé\\\"\"/utf8>>, \
+                 licenses => [<<\"MIT\"/utf8>>], \
+                 repository => <<\"https://example.test/my_app\"/utf8>>, \
+                 documentation => <<\"https://docs.example.test/\"/utf8>>}}"
+            ),
+            "{result}"
+        );
+        // The default description of the application is not the package's.
+        let none = format(&test_manifest("my_app", "0.1.0", None));
+        assert!(!none.contains("package_metadata"), "{none}");
     }
 
     #[test]

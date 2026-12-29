@@ -161,16 +161,17 @@ class RegistryEntryFixture(unittest.TestCase):
         cases = json.loads((FIXTURES / "registry-entry-cases.json").read_text())["cases"]
         self.assertTrue(cases)
         for case in cases:
+            optional = {key: case.get(key.replace("-", "_")) for key in pr.OPTIONAL_KEYS}
             with self.subTest(case["name"]):
                 if case["existing"] is not None:
                     got = pr.append_version_block(
                         case["existing"], case["version"], case["git"], case["tag"],
-                        case.get("min_beamtalk"),
+                        optional,
                     )
                 else:
                     got = pr.render_new_entry(
                         case["package"], case.get("description"), case.get("licenses", []),
-                        case["version"], case["git"], case["tag"], case.get("min_beamtalk"),
+                        case["version"], case["git"], case["tag"], optional,
                     )
                 self.assertEqual(got, case["expected"])
 

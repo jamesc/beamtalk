@@ -6399,6 +6399,10 @@
       "classes",
       "dependencies",
       "source",
+      "description",
+      "licenses",
+      "repository",
+      "documentation",
       "supervisorClass",
       "printString",
       "all",
@@ -6431,7 +6435,27 @@
       {
         "selector": "source",
         "signature": "source",
-        "doc": "The package source description."
+        "doc": "The description of the package's OTP application. It has nothing to do\nwith where the source is: that is `repository`.\n\nIt is the text of `description`, or \"A beamtalk package\" for a package\nthat has none. Use `description` to tell the two apart.\n\n## Examples\n```beamtalk\n(Package named: \"stdlib\") source\n// => _\n```"
+      },
+      {
+        "selector": "description",
+        "signature": "description",
+        "doc": "What the package is, as its `beamtalk.toml` says, or `nil` if it doesn't.\n\n## Examples\n```beamtalk\n(Package named: \"stdlib\") description\n// => \"The standard library of Beamtalk\"\n```"
+      },
+      {
+        "selector": "licenses",
+        "signature": "licenses",
+        "doc": "The SPDX identifiers of the package's licences, as its `beamtalk.toml`\nhas them in `licenses`. An empty List if it names none.\n\n## Examples\n```beamtalk\n(Package named: \"stdlib\") licenses\n// => #(\"Apache-2.0\")\n```"
+      },
+      {
+        "selector": "repository",
+        "signature": "repository",
+        "doc": "The `https` address of the package's source, as its `beamtalk.toml` has\nit in `repository`, or `nil`.\n\nIt is only information for people, which the author wrote down. Where a\ndependency is really fetched from stands in `beamtalk.lock`.\n\n## Examples\n```beamtalk\n(Package named: \"stdlib\") repository\n// => \"https://github.com/jamesc/beamtalk\"\n```"
+      },
+      {
+        "selector": "documentation",
+        "signature": "documentation",
+        "doc": "The `https` address of the package's documentation, as its\n`beamtalk.toml` has it in `documentation`, or `nil`.\n\n## Examples\n```beamtalk\n(Package named: \"stdlib\") documentation\n// => \"https://www.beamtalk.dev/apidocs/\"\n```"
       },
       {
         "selector": "supervisorClass",

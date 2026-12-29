@@ -385,6 +385,52 @@ named_resolves_types_only_package_test() ->
         _ = application:unload(App)
     end.
 
+%% BT-7367: what `[package]` says for people comes from the env key that
+%% `beamtalk build` writes; a key the package does not declare is `nil`.
+named_reads_package_metadata_test() ->
+    setup(),
+    App = bt_fake_metadata_pkg,
+    Info = fun(Env) ->
+        _ = application:unload(App),
+        ok = application:load(
+            {application, App, [
+                {description, "Köln"},
+                {vsn, "1.0.0"},
+                {env, [{type_aliases, [#{name => 'J', internal => false}]} | Env]}
+            ]}
+        ),
+        try
+            maps:with(
+                [source, description, licenses, repository, documentation],
+                beamtalk_package:named(<<"bt_fake_metadata_pkg">>)
+            )
+        after
+            _ = application:unload(App)
+        end
+    end,
+    S = fun(Text) -> {beamtalk_string, Text} end,
+    ?assertEqual(
+        #{
+            source => S(<<"Köln"/utf8>>),
+            description => S(<<"Köln"/utf8>>),
+            licenses => [S(<<"MIT">>)],
+            repository => S(<<"https://example.test/p">>),
+            documentation => nil
+        },
+        Info([
+            {package_metadata, #{
+                description => <<"Köln"/utf8>>,
+                licenses => [<<"MIT">>],
+                repository => <<"https://example.test/p">>
+            }}
+        ])
+    ),
+    %% Built by a Beamtalk that did not write the key yet.
+    ?assertMatch(
+        #{description := nil, licenses := [], repository := nil, documentation := nil},
+        Info([])
+    ).
+
 %% package_name_for_app/1 must NOT fall through to type_aliases when classes
 %% is non-empty but malformed (no `package` key on any entry) — a non-empty
 %% classes env means "not types-only", even if type_aliases is also present.
