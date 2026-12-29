@@ -35,10 +35,10 @@ pub fn has_screen(env: &Env) -> bool {
 /// # Errors
 ///
 /// If it can't be started. The error names it.
-pub fn start_program(program: &str, args: &[&str]) -> io::Result<()> {
+pub fn start_program(program: &Path, args: &[&str]) -> io::Result<()> {
     let mut command = Command::new(program);
     command.args(args);
-    start(command, program)
+    start(command, &program.to_string_lossy())
 }
 
 /// Open `address` in the browser; does nothing where there is no screen.

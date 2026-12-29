@@ -5,7 +5,7 @@
 // commands. It talks to the Rust side only through `pickerIpc`
 // (`tauri-bridge.js`, loaded first).
 
-import { projectList, stillHolds } from "./list.js";
+import { oneByOne, projectList, stillHolds } from "./list.js";
 
 const { invoke, listen } = window.pickerIpc;
 
@@ -133,8 +133,9 @@ async function open(workspaceId) {
   list.reset();
 }
 
-// Ask `question` in this window. What has the focus, and Escape, is *Cancel*.
-function ask({ title, message }) {
+// Ask in this window. What has the focus, and Escape, is *Cancel*. Two projects
+// may have a question at once, and an answer is for the one that it names.
+const ask = oneByOne(({ title, message }) => {
   byId("ask-title").textContent = title;
   byId("ask-text").textContent = message;
   asks.returnValue = "";
@@ -145,7 +146,7 @@ function ask({ title, message }) {
       once: true,
     });
   });
-}
+});
 
 // Whether the project has stopped: the person may be asked, and say no.
 async function stop(workspaceId) {

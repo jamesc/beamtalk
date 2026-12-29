@@ -30,6 +30,10 @@ const BUNDLE: &str = "Beamtalk.app";
 const IDENTIFIER: &str = "dev.beamtalk.desktop";
 const PROGRAM: &str = "beamtalk-desktop";
 
+/// The first version whose app can be told which project to open. An older one
+/// ignores it and shows its list.
+const TAKES_A_PROJECT: (u32, u32, u32) = (0, 12, 0);
+
 /// Prefix of the folder a download is unpacked in, before it is put in place.
 const STAGING_PREFIX: &str = ".beamtalk-download-";
 
@@ -37,8 +41,8 @@ const STAGING_PREFIX: &str = ".beamtalk-download-";
 pub(super) enum App {
     /// A bundle, on macOS.
     Bundle(PathBuf),
-    /// The program on the `PATH`.
-    Program,
+    /// The program, elsewhere.
+    Program(PathBuf),
 }
 
 /// Find the app, and on macOS install or update it first. `version` is this
@@ -56,14 +60,27 @@ pub(super) fn ready(
     if cfg!(target_os = "macos") {
         return ready_on_macos(env, paths, version, download).map(App::Bundle);
     }
-    let path = env.var_os("PATH").unwrap_or_default();
-    if !search_path::has_program(path, PROGRAM) {
-        return Err(not_installed(std::env::consts::OS, version));
-    }
+    let program = search_path::program(env.var_os("PATH").unwrap_or_default(), PROGRAM)
+        .or_else(|| installed_on_windows(env))
+        .ok_or_else(|| not_installed(std::env::consts::OS, version))?;
     if !browser::has_screen(env) {
         miette::bail!("there is no screen to open the desktop app on");
     }
-    Ok(App::Program)
+    Ok(App::Program(program))
+}
+
+/// Where the two installers for Windows put the app; neither adds it to the
+/// `PATH`.
+fn installed_on_windows(env: &Env) -> Option<PathBuf> {
+    ["LOCALAPPDATA", "ProgramFiles"]
+        .iter()
+        .filter_map(|folder| env.var_os(folder))
+        .map(|folder| {
+            Path::new(folder)
+                .join("Beamtalk")
+                .join("beamtalk-desktop.exe")
+        })
+        .find(|program| program.is_file())
 }
 
 /// What to do where this command can't install the app.
@@ -73,35 +90,39 @@ fn not_installed(os: &str, version: &str) -> miette::Report {
         None => format!("{RELEASES}/latest"),
     };
     let how = match os {
-        "windows" => {
-            "with its installer (`-setup.exe`), and open the project from the Start \
-                      menu's Beamtalk"
-        }
+        "windows" => "with its installer (`-setup.exe`), then run this again",
         _ => "(the `.deb`), then run this again",
     };
     with_help(
         miette!(
-            "`beamtalk ide --app` installs the desktop app on macOS only, and there is no \
-             `{PROGRAM}` on your PATH"
+            "`beamtalk ide --app` installs the desktop app on macOS only, and found no \
+             `{PROGRAM}` here"
         ),
         format!("install it from {from} {how}; without the app, `beamtalk ide` opens your browser"),
     )
 }
 
 /// Open the project's workspace in the app, which goes on by itself. One that
-/// runs already opens it.
+/// runs already opens it. Returns what to tell the person.
 ///
 /// # Errors
 ///
 /// If the app can't be started.
-pub(super) fn open(app: &App, workspace_id: &str) -> Result<()> {
+pub(super) fn open(app: &App, workspace_id: &str) -> Result<String> {
     let args = ["--workspace", workspace_id];
     match app {
-        App::Program => browser::start_program(PROGRAM, &args).into_diagnostic(),
+        App::Program(program) => {
+            browser::start_program(program, &args).into_diagnostic()?;
+            Ok(opened(None))
+        }
         App::Bundle(bundle) => {
+            // Whichever copy runs gets the project.
+            let programs = programs().unwrap_or_default();
+            let receiver = running_app(&programs).unwrap_or(bundle);
+            let version = version_of(receiver);
             // `-n`: macOS else only shows an app that runs, and tells it
             // nothing. The second one hands over to the first and ends.
-            let opened = Command::new("open")
+            let status = Command::new("open")
                 .arg("-n")
                 .arg(bundle)
                 .arg("--args")
@@ -109,11 +130,33 @@ pub(super) fn open(app: &App, workspace_id: &str) -> Result<()> {
                 .stdin(Stdio::null())
                 .status()
                 .into_diagnostic()?;
-            if !opened.success() {
+            if !status.success() {
                 miette::bail!("macOS did not open {}", bundle.display());
             }
-            Ok(())
+            Ok(opened(version.as_deref()))
         }
+    }
+}
+
+/// What to tell the person after the app of `version`, if known, was asked to
+/// open the project.
+fn opened(version: Option<&str>) -> String {
+    let (major, minor, patch) = TAKES_A_PROJECT;
+    let since = format!("{major}.{minor}.{patch}");
+    // Also of a nightly or a build from source: `0.12.0-dev+abc1234`.
+    let number = |version: &str| release_number(version.split(['-', '+']).next()?);
+    match version {
+        Some(version) if number(version) >= Some(TAKES_A_PROJECT) => {
+            "Opened the project in the Beamtalk app.".to_string()
+        }
+        Some(version) => format!(
+            "Pick the project in the app's list: this app is version {version}, and only {since} \
+             and newer open a project from the terminal."
+        ),
+        None => format!(
+            "Asked the Beamtalk app to open the project. An app older than {since} only shows its \
+             list; pick the project there."
+        ),
     }
 }
 
@@ -132,14 +175,22 @@ impl Found {
         let Ok(what) = std::fs::symlink_metadata(bundle) else {
             return Self::Nothing;
         };
-        let info = std::fs::read_to_string(bundle.join("Contents/Info.plist")).unwrap_or_default();
-        if what.is_dir() && plist_text(&info, "CFBundleIdentifier") == Some(IDENTIFIER) {
-            let version = plist_text(&info, "CFBundleShortVersionString");
-            Self::Ours(version.map(str::to_string))
+        if what.is_dir() && info_of(bundle, "CFBundleIdentifier").as_deref() == Some(IDENTIFIER) {
+            Self::Ours(version_of(bundle))
         } else {
             Self::Another
         }
     }
+}
+
+fn version_of(bundle: &Path) -> Option<String> {
+    info_of(bundle, "CFBundleShortVersionString")
+}
+
+/// The text of `key` in the bundle's `Info.plist`.
+fn info_of(bundle: &Path, key: &str) -> Option<String> {
+    let info = std::fs::read_to_string(bundle.join("Contents/Info.plist")).ok()?;
+    plist_text(&info, key).map(str::to_string)
 }
 
 /// The text of `key` in an `Info.plist` written as XML, as the app's is.
@@ -197,6 +248,25 @@ fn plan(found: &Found, version: &str, runs: bool) -> Plan {
     Plan::Update(there.to_string())
 }
 
+/// Whether the copy in `/Applications` does for `version`, so that none has to
+/// be downloaded.
+fn does_for(copy: &Found, version: &str) -> bool {
+    let Found::Ours(Some(there)) = copy else {
+        return false;
+    };
+    there == version || release_number(there) > release_number(version)
+}
+
+fn not_ours(bundle: &Path) -> miette::Report {
+    with_help(
+        miette!(
+            "{} is not an app that Beamtalk put there, so it stays",
+            bundle.display()
+        ),
+        "move it away, then run this again",
+    )
+}
+
 fn ready_on_macos(
     env: &Env,
     paths: &BeamtalkPaths,
@@ -211,26 +281,17 @@ fn ready_on_macos(
         lock: ide_source::ide_home(paths.root()?).join("app.lock"),
     };
     let (target, for_all) = (place.target(), Path::new("/Applications").join(BUNDLE));
-    let also = matches!(Found::at(&for_all), Found::Ours(_));
+    let copy = Found::at(&for_all);
+    let also = matches!(copy, Found::Ours(_));
 
-    let found = Found::at(&target);
-    let runs = matches!(found, Found::Ours(_)) && is_running(&target)?;
-    let (question, instead) = match plan(&found, version, runs) {
+    let (question, instead) = match place.plan(version, is_running)? {
         Plan::Open(note) => {
             if let Some(note) = note {
                 errln!("{note}");
             }
             return Ok(target);
         }
-        Plan::NotOurs => {
-            return Err(with_help(
-                miette!(
-                    "{} is not an app that Beamtalk put there, so it stays",
-                    target.display()
-                ),
-                "move it away, then run this again",
-            ));
-        }
+        Plan::NotOurs => return Err(not_ours(&target)),
         Plan::Unpublished if also => {
             errln!(
                 "No app is published for Beamtalk {version}; this opens the one in /Applications."
@@ -238,6 +299,7 @@ fn ready_on_macos(
             return Ok(for_all);
         }
         Plan::Unpublished => return Err(unpublished(version)),
+        Plan::Install if does_for(&copy, version) => return Ok(for_all),
         Plan::Install => (
             format!("The desktop app isn't in {} yet.", place.folder.display()),
             None,
@@ -256,12 +318,17 @@ fn ready_on_macos(
     };
     if !download {
         if !super::is_interactive() {
+            let how = format!(
+                "`beamtalk ide --app --download` downloads it from {} and opens it",
+                archive.url()
+            );
+            if let Some(installed) = instead {
+                errln!("{question} Version {version} was not downloaded; {how}.");
+                return Ok(installed);
+            }
             return Err(with_help(
                 miette!("{question} Version {version} was not downloaded"),
-                format!(
-                    "`beamtalk ide --app --download` downloads it from {} and opens it",
-                    archive.url()
-                ),
+                how,
             ));
         }
         let question = format!(
@@ -274,8 +341,9 @@ fn ready_on_macos(
                 .ok_or_else(|| miette!("the app was not downloaded, and nothing was opened"));
         }
     }
-    outln!("Downloading the app...");
-    place.install(env, &archive, published::fetch, ditto, is_running)?;
+    if !place.install(env, &archive, published::fetch, ditto, is_running)? {
+        return Ok(target);
+    }
     outln!("Installed the Beamtalk app {version}: {}", target.display());
     if also {
         outln!(
@@ -327,9 +395,17 @@ impl Place {
         self.folder.join(BUNDLE)
     }
 
+    fn plan(&self, version: &str, is_running: impl Fn(&Path) -> Result<bool>) -> Result<Plan> {
+        let target = self.target();
+        let found = Found::at(&target);
+        let runs = matches!(found, Found::Ours(_)) && is_running(&target)?;
+        Ok(plan(&found, version, runs))
+    }
+
     /// Fetch the app, check it against its published checksum, unpack it beside
     /// its place, check that it is what it should be, and swap it in in one
-    /// step. If any of that fails, what was there is untouched.
+    /// step. If any of that fails, what was there is untouched. `false` if
+    /// nothing is left to do, since another call was faster.
     fn install(
         &self,
         env: &Env,
@@ -337,7 +413,7 @@ impl Place {
         fetch: impl Fn(&str) -> Result<Vec<u8>>,
         unpack: impl Fn(&Path, &Path) -> Result<()>,
         is_running: impl Fn(&Path) -> Result<bool>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         for folder in [
             &self.folder,
             &PathBuf::from(self.lock.parent().unwrap_or(&self.folder)),
@@ -350,7 +426,18 @@ impl Place {
             errln!("Waiting for another `beamtalk ide --app` that downloads the app...");
         })?;
         remove_leftovers(&self.folder);
+        match self.plan(archive.version, &is_running)? {
+            Plan::Open(note) => {
+                if let Some(note) = note {
+                    errln!("{note}");
+                }
+                return Ok(false);
+            }
+            Plan::NotOurs => return Err(not_ours(&self.target())),
+            Plan::Install | Plan::Update(_) | Plan::Unpublished => {}
+        }
 
+        outln!("Downloading the app...");
         let bytes = fetch_checked(&archive.url(), &archive.file_name(), fetch)?;
         let staging = tempfile::Builder::new()
             .prefix(STAGING_PREFIX)
@@ -387,7 +474,8 @@ impl Place {
         };
         swapped
             .into_diagnostic()
-            .wrap_err_with(|| format!("cannot put the app in place at {}", target.display()))
+            .wrap_err_with(|| format!("cannot put the app in place at {}", target.display()))?;
+        Ok(true)
     }
 }
 
@@ -452,6 +540,15 @@ fn ditto(zip: &Path, folder: &Path) -> Result<()> {
 
 /// Whether a program of `bundle` runs: the app, or an IDE that it brings.
 fn is_running(bundle: &Path) -> Result<bool> {
+    let programs = programs()?;
+    let real = bundle.canonicalize().unwrap_or_else(|_| bundle.into());
+    Ok([bundle, &real]
+        .iter()
+        .any(|bundle| one_is_in(&programs, bundle)))
+}
+
+/// The programs that run, a path on each line.
+fn programs() -> Result<String> {
     let output = Command::new("ps")
         .args(["-axww", "-o", "comm="])
         .stdin(Stdio::null())
@@ -461,11 +558,17 @@ fn is_running(bundle: &Path) -> Result<bool> {
     if !output.status.success() {
         miette::bail!("cannot tell whether the app runs: `ps` failed");
     }
-    let programs = String::from_utf8_lossy(&output.stdout).into_owned();
-    let real = bundle.canonicalize().unwrap_or_else(|_| bundle.into());
-    Ok([bundle, &real]
-        .iter()
-        .any(|bundle| one_is_in(&programs, bundle)))
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// The bundle of the app that runs, wherever it is.
+fn running_app(programs: &str) -> Option<&Path> {
+    programs
+        .lines()
+        .map(|program| Path::new(program.trim()))
+        .find(|program| program.ends_with(Path::new(BUNDLE).join("Contents/MacOS").join(PROGRAM)))?
+        .ancestors()
+        .nth(3)
 }
 
 /// Whether one of `programs`, a path on each line, is in `bundle`.
@@ -518,8 +621,8 @@ mod tests {
         place: &Place,
         intact: bool,
         unpack: impl Fn(&Path),
-        runs: bool,
-    ) -> std::result::Result<(), String> {
+        runs: impl Fn() -> bool,
+    ) -> std::result::Result<bool, String> {
         let fetch = |url: &str| {
             Ok(match url.strip_suffix(".sha256") {
                 Some(of) => {
@@ -540,7 +643,7 @@ mod tests {
                     unpack(folder);
                     Ok(())
                 },
-                |_| Ok(runs),
+                |_| Ok(runs()),
             )
             .map_err(|e| format!("{e:?}"))
     }
@@ -644,7 +747,8 @@ mod tests {
         let (_home, place) = place();
         std::fs::create_dir_all(place.folder.join("Other.app")).unwrap();
         std::fs::create_dir_all(place.folder.join(format!("{STAGING_PREFIX}killed"))).unwrap();
-        install(&place, true, |to| put_app(to, IDENTIFIER, "0.12.0"), false).unwrap();
+        let good = |to: &Path| put_app(to, IDENTIFIER, "0.12.0");
+        assert_eq!(install(&place, true, good, || false), Ok(true));
         assert_eq!(Found::at(&place.target()), ours("0.12.0"));
         let mut left = names(&place.folder);
         left.sort();
@@ -657,7 +761,8 @@ mod tests {
         let (_home, place) = place();
         put_app(&place.folder, IDENTIFIER, "0.11.0");
         std::fs::write(place.target().join("Contents/only-in-the-old-one"), "").unwrap();
-        install(&place, true, |to| put_app(to, IDENTIFIER, "0.12.0"), false).unwrap();
+        let good = |to: &Path| put_app(to, IDENTIFIER, "0.12.0");
+        assert_eq!(install(&place, true, good, || false), Ok(true));
         assert_eq!(Found::at(&place.target()), ours("0.12.0"));
         assert_eq!(names(&place.target().join("Contents")), ["Info.plist"]);
         assert_eq!(names(&place.folder), [BUNDLE]);
@@ -678,10 +783,70 @@ mod tests {
         for (intact, unpack, runs, why) in cases {
             let (_home, place) = place();
             put_app(&place.folder, IDENTIFIER, "0.11.0");
-            let said = install(&place, intact, unpack, runs).unwrap_err();
+            // It is opened during the download.
+            let unpacked = std::cell::Cell::new(false);
+            let unpack = |to: &Path| {
+                unpacked.set(true);
+                unpack(to);
+            };
+            let said = install(&place, intact, unpack, || runs && unpacked.get()).unwrap_err();
             assert!(said.contains(why), "{said}");
             assert_eq!(Found::at(&place.target()), ours("0.11.0"));
             assert_eq!(names(&place.folder), [BUNDLE]);
+        }
+    }
+
+    /// What another call, or a newer command, put there while this one waited.
+    #[test]
+    fn after_the_wait_nothing_is_downloaded_twice() {
+        for there in ["0.12.0", "0.13.0"] {
+            let (_home, place) = place();
+            put_app(&place.folder, IDENTIFIER, there);
+            let unpack = |_: &Path| panic!("downloaded again");
+            assert_eq!(install(&place, true, unpack, || false), Ok(false));
+            assert_eq!(Found::at(&place.target()), ours(there));
+        }
+    }
+
+    #[test]
+    fn a_copy_for_everyone_does_unless_it_is_older() {
+        assert!(does_for(&ours("0.12.0"), "0.12.0"));
+        assert!(does_for(&ours("0.13.0"), "0.12.0"));
+        assert!(!does_for(&ours("0.11.0"), "0.12.0"));
+        assert!(!does_for(&Found::Another, "0.12.0"));
+        assert!(!does_for(&Found::Nothing, "0.12.0"));
+    }
+
+    #[test]
+    fn an_app_that_cannot_open_the_project_is_not_said_to() {
+        for takes_it in ["0.12.0", "0.12.0-dev+abc1234", "1.0.0"] {
+            assert!(opened(Some(takes_it)).starts_with("Opened"), "{takes_it}");
+        }
+        for older in ["0.11.0", "0.11.2", "0.11.0-nightly", "?"] {
+            assert!(opened(Some(older)).starts_with("Pick"), "{older}");
+        }
+        assert!(opened(None).contains("older than 0.12.0"));
+    }
+
+    #[test]
+    fn the_app_that_runs_is_found_wherever_it_is() {
+        let programs = "/sbin/launchd\n/Users/x/Applications/Beamtalk.app/Contents/Resources/erl\n\
+                        /Applications/Beamtalk.app/Contents/MacOS/beamtalk-desktop\n";
+        let app = Path::new("/Applications/Beamtalk.app");
+        assert_eq!(running_app(programs), Some(app));
+        assert_eq!(running_app("/usr/bin/beamtalk-desktop\n"), None);
+    }
+
+    #[test]
+    fn both_windows_installers_places_are_looked_in() {
+        for folder in ["LOCALAPPDATA", "ProgramFiles"] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let env = Env::from_pairs([(folder, tmp.path().to_str().unwrap())]);
+            assert_eq!(installed_on_windows(&env), None);
+            let program = tmp.path().join("Beamtalk").join("beamtalk-desktop.exe");
+            std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+            std::fs::write(&program, "").unwrap();
+            assert_eq!(installed_on_windows(&env), Some(program));
         }
     }
 
@@ -692,7 +857,7 @@ mod tests {
             put_app(to, IDENTIFIER, "0.12.0");
             put_app(&place.folder, "com.example.other", "1");
         };
-        install(&place, true, meanwhile, false).unwrap_err();
+        install(&place, true, meanwhile, || false).unwrap_err();
         assert_eq!(Found::at(&place.target()), Found::Another);
     }
 

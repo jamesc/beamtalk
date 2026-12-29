@@ -67,16 +67,21 @@ project in the app.
 It replaces nothing else and never while it could hurt:
 
 - An app that **runs** is not updated. The command says so, and opens the project
-  in it; quit the app and run the command again for the update.
+  in it; quit the app and run the command again for the update. An app older than
+  0.12.0 can't be told which project to open: it shows its list, and the command
+  says to pick the project there.
 - Something in `~/Applications/Beamtalk.app` that is not the Beamtalk app, or a
   link, stays, and the command says so. So does a newer app.
-- A copy in **`/Applications`** is not touched; the command says that it is there
-  when it installs. If one of the two runs already, that one opens the project.
+- A copy in **`/Applications`** is not touched. If it is your `beamtalk`'s version
+  or a newer one, and there is none in `~/Applications`, the command opens it and
+  downloads nothing; else it says that the copy is there when it installs. If one
+  of the two runs already, that one opens the project.
 
 Only releases have a published app. With a nightly or a build from source, the
 command opens the app that is installed, else it says how to get one. On Linux
-and Windows it installs nothing: it opens a `beamtalk-desktop` on your `PATH`, or
-says where the installer is.
+and Windows it installs nothing: it opens a `beamtalk-desktop` on your `PATH`, on
+Windows also the one that the installer put in its usual place, or says where the
+installer is.
 
 ### What macOS asks
 

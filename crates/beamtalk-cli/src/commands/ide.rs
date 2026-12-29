@@ -114,8 +114,7 @@ pub fn run(env: &Env, paths: &BeamtalkPaths, args: &IdeArgs) -> Result<()> {
         // Before the workspace: without the app nothing gets started.
         let app = app::ready(env, paths, beamtalk_version(), args.download)?;
         start_workspace()?;
-        app::open(&app, &target.workspace_id)?;
-        outln!("Opened the project in the Beamtalk app.");
+        outln!("{}", app::open(&app, &target.workspace_id)?);
         return Ok(());
     }
     let running_dir = ide_source::ide_home(paths.root()?).join("running");

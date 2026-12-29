@@ -184,7 +184,9 @@ pub struct PickerView {
 /// among them: it is optional, and its panel says where it looked for it.
 pub fn missing_programs(path: &OsStr, beamtalk_found: bool) -> Option<String> {
     let beamtalk = (!beamtalk_found).then_some("`beamtalk`");
-    let erl = (!search_path::has_program(path, "erl")).then_some("`erl`");
+    let erl = search_path::program(path, "erl")
+        .is_none()
+        .then_some("`erl`");
     let names: Vec<_> = beamtalk.into_iter().chain(erl).collect();
     (!names.is_empty()).then(|| {
         format!(

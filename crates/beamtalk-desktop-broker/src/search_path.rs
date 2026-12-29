@@ -110,11 +110,11 @@ fn find(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
         .find(|program| program.is_file())
 }
 
-/// Whether the program `name` (without an extension) is on `path`.
+/// The program `name` (without an extension) on `path`.
 #[must_use]
-pub fn has_program(path: &std::ffi::OsStr, name: &str) -> bool {
+pub fn program(path: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
     let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    find(&dirs_of(path), &name).is_some()
+    find(&dirs_of(path), &name)
 }
 
 /// Stands around the answer: a profile may print something of its own.
@@ -265,8 +265,8 @@ mod tests {
             let own = bin.to_str().unwrap();
             let env = Env::from_pairs([("PATH", own), ("SHELL", "/nonexistent/shell")]);
             assert_eq!(resolve(&env, Some(home.path())), own);
-            assert!(has_program(own.as_ref(), "erl"));
-            assert!(!has_program("/nonexistent".as_ref(), "erl"));
+            assert!(super::program(own.as_ref(), "erl").is_some());
+            assert_eq!(super::program("/nonexistent".as_ref(), "erl"), None);
         }
 
         #[test]
