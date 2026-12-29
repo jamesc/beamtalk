@@ -562,7 +562,7 @@ fn extract_erlang_atom_list_field(content: &str, key: &str) -> Option<Vec<String
 
 /// Extract the string value of `{key, "…"}` from an Erlang term's source
 /// text. Handles `\"`/`\\` escapes; anything else is taken literally.
-fn extract_erlang_string_field(content: &str, key: &str) -> Option<String> {
+pub(crate) fn extract_erlang_string_field(content: &str, key: &str) -> Option<String> {
     let pattern = format!("{{{key},");
     let after_key = &content[content.find(&pattern)? + pattern.len()..];
     let quote_start = after_key.find('"')?;

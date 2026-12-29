@@ -285,3 +285,8 @@ on how to fix them. Common problems:
 - **Missing `erlc`** — usually installed alongside `erl`; reinstall Erlang if missing.
 - **Missing stdlib (development)** — run `just build` from the repository root.
 - **Missing stdlib (installed)** — reinstall Beamtalk via the install script or set `BEAMTALK_RUNTIME_DIR` to point to a valid sysroot.
+- **"Version mismatch: this command is … but its runtime is …"** — the command and the
+  runtime it uses were built from two versions, so no node was started. The message
+  names both files and the command that puts it right: `just build` in a checkout,
+  `just dist` for the copy in its `dist/` folder, the installer for an installed
+  Beamtalk. If `BEAMTALK_RUNTIME_DIR` is set, it names the runtime; unset it.
