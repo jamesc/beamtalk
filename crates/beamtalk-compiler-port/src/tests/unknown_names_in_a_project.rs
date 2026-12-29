@@ -131,12 +131,16 @@ fn a_project_with_a_missing_part_reports_no_unknown_class() {
 #[test]
 fn a_superclass_that_is_declared_but_not_loaded_is_reported() {
     let source = "Gone subclass: Kid\n  a => 1\n";
-    let project = project(&[("src/kid.bt", source), ("src/gone.bt", DECLARES_GONE)]);
-    for found in about_gone_in(project.path(), "src/kid.bt", source) {
-        assert_eq!(
-            found,
-            ["Superclass `Gone` is not loaded, so `Kid` is compiled as an actor"]
-        );
+    // BT-7434: also when it is written with its package.
+    for source in [source, "p@Gone subclass: Kid\n  a => 1\n"] {
+        let project = project(&[("src/kid.bt", source), ("src/gone.bt", DECLARES_GONE)]);
+        for found in about_gone_in(project.path(), "src/kid.bt", source) {
+            assert_eq!(
+                found,
+                ["Superclass `Gone` is not loaded, so `Kid` is compiled as an actor"],
+                "{source}"
+            );
+        }
     }
     let response = handle_compile(&Map::from([
         (atom("command"), atom("compile")),

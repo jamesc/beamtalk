@@ -12,14 +12,14 @@
 //! name is not that of another package's class (BT-7121).
 
 use super::structural_validators::{EXISTS_WHEN_IT_RUNS, is_resolver_known_type_name};
-use crate::ast::{Expression, Identifier, Module};
+use crate::ast::{Expression, Identifier, Module, TypeParamDecl};
 use crate::ast_walker::{for_each_class_name_in_types, walk_expression};
 use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::near_names::{near_names, no_class_message, with_near_names};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::trait_expansion::{known_package, missing_protocol_diagnostic};
-use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject};
+use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 use ecow::{EcoString, eco_format};
 use std::collections::HashSet;
 
@@ -265,7 +265,7 @@ impl<'a> PackageNames<'a> {
             ));
         }
         let is_type = position == Position::Type;
-        if is_type && is_type_param_at(name, module) {
+        if is_type && is_type_param_at(name, module, self.hierarchy) {
             return Some(
                 Diagnostic::error(
                     format!(
@@ -354,18 +354,29 @@ impl<'a> PackageNames<'a> {
 /// Whether `name`, a type in `module`, stands where a class, a protocol or an
 /// alias has a type parameter of that name. The type is resolved by its bare
 /// name, and the parameter comes first.
-fn is_type_param_at(name: &Identifier, module: &Module) -> bool {
-    let classes = module.classes.iter().map(|c| (c.span, &c.type_params));
-    let protocols = module.protocols.iter().map(|p| (p.span, &p.type_params));
-    let aliases = module.type_aliases.iter().map(|a| (a.span, &a.params));
-    classes
-        .chain(protocols)
-        .chain(aliases)
-        .any(|(scope, params)| {
-            scope.start() <= name.span.start()
-                && name.span.end() <= scope.end()
-                && params.iter().any(|param| param.name.name == name.name)
-        })
+///
+/// A `Box >> put: x => …` sees the parameters of `Box` but is written outside
+/// it, so a class's scope is its own text and that of each of its methods. The
+/// class of one that is not folded into it is only in the hierarchy.
+fn is_type_param_at(name: &Identifier, module: &Module, hierarchy: &ClassHierarchy) -> bool {
+    let is_in = |scope: Span| scope.start() <= name.span.start() && name.span.end() <= scope.end();
+    let has = |params: &[TypeParamDecl]| params.iter().any(|p| p.name.name == name.name);
+    module.classes.iter().any(|class| {
+        let mut methods = class.methods.iter().chain(&class.class_methods);
+        has(&class.type_params) && (is_in(class.span) || methods.any(|method| is_in(method.span)))
+    }) || module.method_definitions.iter().any(|def| {
+        is_in(def.span)
+            && hierarchy
+                .get_class(&def.class_name.name)
+                .is_some_and(|class| class.type_params.contains(&name.name))
+    }) || module
+        .protocols
+        .iter()
+        .any(|protocol| is_in(protocol.span) && has(&protocol.type_params))
+        || module
+            .type_aliases
+            .iter()
+            .any(|alias| is_in(alias.span) && has(&alias.params))
 }
 
 /// Checks every `package@Name` written as a type, in an annotation or a type
@@ -661,6 +672,10 @@ mod tests {
             class("Ctr", Some("app")),
             class("Parser", Some("json")),
             class("Loose", None),
+            ClassInfo {
+                type_params: vec!["Parser".into()],
+                ..class("Crate", Some("app"))
+            },
         ]);
         let mut aliases = AliasRegistry::new();
         aliases.add_pre_loaded(
@@ -840,21 +855,31 @@ mod tests {
     /// A type parameter hides a class of its name, with or without the package.
     #[test]
     fn a_type_parameter_hides_the_class_of_its_name() {
-        let errors = |src: &str| {
+        let module_errors = |module: &Module| {
             let mut diags = Vec::new();
             with_names(Unknown::NotReported, |names| {
-                check_type_name_packages(&parse_bt(src), names, &mut diags);
+                check_type_name_packages(module, names, &mut diags);
             });
             diags
                 .iter()
                 .map(|d| d.message.to_string())
                 .collect::<Vec<_>>()
         };
+        // As a build sees it: with the `>>` methods in their class.
+        let errors = |src: &str| {
+            let mut module = parse_bt(src);
+            crate::compilation::same_file_fold::fold_same_file_extensions(&mut module);
+            module_errors(&module)
+        };
         for src in [
             "Object subclass: Box(Parser)\n  put: x :: json@Parser => x",
             "Object subclass: Box(Parser)\n  put: x => x match: [y :: json@Parser -> y; _ -> 1]",
             "Protocol define: Box(Parser)\n  put: x :: json@Parser -> Integer",
             "type Pair(Parser) = List(json@Parser)",
+            "Object subclass: Box(Parser)\n  a => 1\n\nBox >> put: x :: json@Parser => x",
+            "Object subclass: Box(Parser)\n  a => 1\n\nBox class >> put: x :: json@Parser => x",
+            // The class is not in this file, as at the prompt.
+            "Crate >> put: x :: json@Parser => x",
         ] {
             assert_eq!(
                 errors(src),
@@ -866,6 +891,10 @@ mod tests {
         let other = "Object subclass: Box(Parser)\n  a => 1\n\nObject subclass: Foo\n  \
                      put: x :: json@Parser => x";
         assert_eq!(errors(other), [""; 0]);
+        let other = "Object subclass: Box(Parser)\n  a => 1\n\nObject subclass: Foo\n  a => 1\n\n\
+                     Foo >> put: x :: json@Parser => x";
+        assert_eq!(errors(other), [""; 0]);
+        assert_eq!(errors("Ctr >> put: x :: json@Parser => x"), [""; 0]);
     }
 
     /// The whole analysis says it once: no "unknown class" or "unknown

@@ -248,8 +248,9 @@ pub(super) fn unresolved_class_diagnostic(
 /// the class again when that one arrives. `None` for a build,
 /// which knows every class of the package and its dependencies.
 ///
-/// `qualified_is_error`: an unknown superclass written `package@Name` is
-/// `check_package_qualifiers`'s error, so nothing is said of it here.
+/// `qualified_is_error`: a superclass written `package@Name` that nothing
+/// declares is `check_package_qualifiers`'s error, so nothing is said of it
+/// here. One that is declared but not loaded is still reported.
 pub(crate) fn check_superclass_known(
     module: &Module,
     hierarchy: &ClassHierarchy,
@@ -271,7 +272,11 @@ pub(crate) fn check_superclass_known(
         if loaded.is_none() && hierarchy.is_declared(&unknown) {
             continue;
         }
-        if qualified_is_error && class.superclass_package.is_some() && unknown == superclass.name {
+        if qualified_is_error
+            && class.superclass_package.is_some()
+            && unknown == superclass.name
+            && !hierarchy.is_declared(&unknown)
+        {
             continue;
         }
         let (message, hint) = if loaded.is_some() {

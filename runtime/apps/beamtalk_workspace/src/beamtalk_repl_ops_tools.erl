@@ -165,17 +165,9 @@ known_class(Class, Help) ->
 -spec class_help(binary(), binary() | undefined, pid()) -> beamtalk_string:t() | binary().
 class_help(Class, undefined, SessionPid) ->
     case beamtalk_repl_eval:alias_help(Class, session_aliases(SessionPid)) of
-        {ok, Text} ->
-            Text;
-        {other_package, Alias, Package} ->
-            Hint = beamtalk_error:format_text(
-                "The type alias ~ts is not from package '~ts'", [Alias, Package]
-            ),
-            beamtalk_error:raise(
-                beamtalk_error:with_hint(beamtalk_repl_errors:class_not_found(Class, repl), Hint)
-            );
-        error ->
-            beamtalk_interface:help(Class)
+        {ok, Text} -> Text;
+        {error, Error} -> beamtalk_error:raise(Error);
+        not_found -> beamtalk_interface:help(Class)
     end;
 class_help(Class, Selector, _SessionPid) ->
     beamtalk_interface:help(Class, beamtalk_primitive:string_from_binary(Selector)).
