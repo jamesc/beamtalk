@@ -870,7 +870,7 @@ TestResult(2 tests, 2 passed (0.0s))
 
 The live-edit save model: live patches install in memory and append to the
 workspace **ChangeLog**; the on-disk `.bt` files are only updated when you
-`flush`. See [Language Features — Saving live edits back to disk](guide-live-code.md#saving-live-edits-back-to-disk--compilesource-changelog-and-flush-adr-0082)
+`flush`. See [Language Features — Saving live edits back to disk](guide-live-code.md#saving-live-edits)
 for the full model.
 
 | Command | Native equivalent | Description |
@@ -1179,7 +1179,7 @@ Outside a workspace there is no wait and no warning: `code:load_file/1` and an O
 
 ### Workspace and Reflection Facades
 
-`Beamtalk` and `Workspace` are ordinary sealed, stateless classes whose API is entirely class-side (ADR 0129) — no `current` accessor, no injected name. `Beamtalk` works in the REPL, in compiled code and via the MCP server; `Workspace` works wherever a workspace runs and raises `no_workspace` elsewhere (`Workspace isAvailable` asks without raising). See the [language reference](guide-workspace-and-reflection.md#workspace-and-reflection-api) for the full tables.
+`Beamtalk` and `Workspace` are ordinary sealed, stateless classes whose API is entirely class-side (ADR 0129) — no `current` accessor, no injected name. `Beamtalk` works in the REPL, in compiled code and via the MCP server; `Workspace` works wherever a workspace runs and raises `no_workspace` elsewhere (`Workspace isAvailable` asks without raising). See the [language reference](guide-workspace-and-reflection.md#workspace-and-reflection) for the full tables.
 
 **`Beamtalk`** — system reflection:
 
@@ -1468,7 +1468,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 
 Every read-only tool works on a server started with `--access read` (BT-7274); `supervision_tree` with `scope: "system"`, which shows every process on the node, needs `change`. `evaluate`, and `remove_method` with `if_absent`, run code.
 
-All MCP tools map to the same `Workspace` and `Beamtalk` APIs available in the REPL. The tracing tools correspond to the `Tracing` stdlib class (see [Language Features — Actor Observability](guide-observability.md#tracing)). The live-edit save tools (`read_method`, `save_method`, `try_method`, `save_class`, `remove_method`, `remove_class`, `rename_class`, `rename_method`, `flush`, `list_changes`, `dirty_methods`) correspond to the ChangeLog model (see [Language Features — Saving live edits back to disk](guide-live-code.md#saving-live-edits-back-to-disk--compilesource-changelog-and-flush-adr-0082)); the same operations are exposed to editors via the LSP `executeCommand` handlers `beamtalk.flush`, `beamtalk.flush.class`, `beamtalk.flush.file`, `beamtalk.flush.kind`, `beamtalk.saveClass`, and `beamtalk.removeMethod`, which emit `workspace/applyEdit` on each flushed file so open buffers refresh automatically. When a destructive flush deletes a `.bt` file, the LSP emits a typed `DeleteFile` resource operation so the editor closes any open buffer for the removed file. When a destructive flush renames/moves a class file, the LSP sends a custom `beamtalk-lsp/documentMoved` notification (`{oldUri, newUri}`) so the VS Code extension can retarget open tabs; cross-file reference rewrites emit `TextDocumentEdit` per confirmed site (see [surface-parity.md](development/surface-parity.md) for the full breakdown).
+All MCP tools map to the same `Workspace` and `Beamtalk` APIs available in the REPL. The tracing tools correspond to the `Tracing` stdlib class (see [Language Features — Actor Observability](guide-observability.md#tracing)). The live-edit save tools (`read_method`, `save_method`, `try_method`, `save_class`, `remove_method`, `remove_class`, `rename_class`, `rename_method`, `flush`, `list_changes`, `dirty_methods`) correspond to the ChangeLog model (see [Language Features — Saving live edits back to disk](guide-live-code.md#saving-live-edits)); the same operations are exposed to editors via the LSP `executeCommand` handlers `beamtalk.flush`, `beamtalk.flush.class`, `beamtalk.flush.file`, `beamtalk.flush.kind`, `beamtalk.saveClass`, and `beamtalk.removeMethod`, which emit `workspace/applyEdit` on each flushed file so open buffers refresh automatically. When a destructive flush deletes a `.bt` file, the LSP emits a typed `DeleteFile` resource operation so the editor closes any open buffer for the removed file. When a destructive flush renames/moves a class file, the LSP sends a custom `beamtalk-lsp/documentMoved` notification (`{oldUri, newUri}`) so the VS Code extension can retarget open tabs; cross-file reference rewrites emit `TextDocumentEdit` per confirmed site (see [surface-parity.md](development/surface-parity.md) for the full breakdown).
 
 ## VS Code Extension
 

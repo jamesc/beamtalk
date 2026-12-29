@@ -79,7 +79,7 @@ fn compiled(send: &str) -> Option<String> {
 /// A selector of the shape of `selector` that nothing defines.
 fn unknown_like(selector: &str) -> String {
     if is_binary(selector) {
-        // No class defines it (`docs/beamtalk-language-features.md`).
+        // No class defines it (`docs/guide-messages.md`).
         "->".to_string()
     } else if selector.contains(':') {
         ('A'..='Z')

@@ -130,7 +130,7 @@ SystemAnnouncer current when: SupervisionChildNameHeld do: [:e |
 
 ### Different Versions of a Class
 
-Two nodes may have different [shape versions](guide-live-code.md#shape-versioning-adr-0123) of a `Value` class, for example during an upgrade. An older object is migrated on arrival with the `migrateFromVN:` methods. A newer one is refused with `shape_version_ahead`:
+Two nodes may have different [shape versions](guide-live-code.md#shape-versions) of a `Value` class, for example during an upgrade. An older object is migrated on arrival with the `migrateFromVN:` methods. A newer one is refused with `shape_version_ahead`:
 
 - **In a message,** the actor never sees it, and the sender gets the error.
 - **In an answer, the method has already run,** and the actor's state has changed. Only the caller can't read the answer. `details` has `#direction => #reply`.

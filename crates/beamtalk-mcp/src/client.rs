@@ -3233,7 +3233,7 @@ mod tests {
         let client = ReplClient::connect(port, &cookie, None).await?;
 
         // `Object subclass:` classes are not instantiable (class-methods-only,
-        // see "Object's Three Roles" in docs/beamtalk-language-features.md) —
+        // see "Kinds of Class" in docs/guide-classes-and-values.md) —
         // use `Actor subclass:` + `spawn` for a real instance to message,
         // mirroring `remove_selector.btscript`'s instance-side removal case.
         let resp = client

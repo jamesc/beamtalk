@@ -1,8 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-5353: the examples in `docs/beamtalk-language-features.md`
-// § "When to write `&` or `\`" (ADR 0102, ADR 0068), kept compiling.
+// BT-5353: the examples in `docs/guide-unions-and-shapes.md`
+// § Difference and Intersection Types (ADR 0102, ADR 0068), kept compiling.
 //
 // `just test-bunit` compiles with --warnings-as-errors and Type-category
 // warnings are promoted to errors, so if any example below stopped

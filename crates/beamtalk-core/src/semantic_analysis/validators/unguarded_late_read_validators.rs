@@ -11,7 +11,7 @@
 //! of an unassigned `late` slot there raises `UninitializedStateError` that
 //! never surfaces: shutdown "completes" while whatever the read was for is
 //! silently skipped. This is the real hazard in Symphony's
-//! `terminate: → stopProcess` (`docs/beamtalk-language-features.md` § `late`
+//! `terminate: → stopProcess` (`docs/guide-types.md` § `late`
 //! Slots). In `handleInfo:` the same error crashes the server (ADR 0134,
 //! BT-3958), turning an ordinary message into a crash and restart — still
 //! worth a guard, so both hooks are checked.

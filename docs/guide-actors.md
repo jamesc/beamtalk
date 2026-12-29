@@ -44,7 +44,7 @@ c incrementBy: 4                              // => 5
 
 ### A Spawned Actor Has No Supervisor
 
-`spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` start an actor that isn't linked to its creator, also for a `native:` actor. If it crashes, the crash is logged and the actor stays gone. Nothing restarts it, and its creator carries on. To have it restarted, list it in the `childSpecs` of a [`Supervisor`](guide-supervision.md#a-supervisor-and-its-children), or start it under a `DynamicSupervisor`.
+`spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` start an actor that isn't linked to its creator, also for a `native:` actor. If it crashes, the crash is logged and the actor stays gone. Nothing restarts it, and its creator carries on. To have it restarted, list it in the `childSpecs` of a [`Supervisor`](guide-supervision.md#a-supervisor-and-its-children), or start it under a `DynamicSupervisor`, and give it a [restart policy](guide-supervision.md#restart-policy): the default for actors is never to restart.
 
 ## Sending Without Waiting
 

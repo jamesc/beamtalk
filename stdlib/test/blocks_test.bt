@@ -191,7 +191,7 @@ TestCase subclass: BlocksTest
     // state via a threaded StateAcc that only a call-site-aware caller can
     // supply — perform: has no such state, so this raises a clear,
     // purpose-built error instead of a wrong-selector does_not_understand.
-    // Exact repro from docs/beamtalk-language-features.md's former "known
+    // Exact repro from the language guide's former "known
     // limitation" note.
     // (A pure block of the Tier 2 arity stands in for one: see the note
     // above testPerformWithWrongArityOnPureBlockAlsoRaisesSameErrorKind.)

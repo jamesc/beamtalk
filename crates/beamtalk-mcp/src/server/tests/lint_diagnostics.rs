@@ -475,7 +475,7 @@ fn run_lint_structured_cross_file_classes() {
 
 /// Write a fixture project whose `src/` declares an `internal` class in
 /// one file and leaks it through a public method's signature in a
-/// *sibling* file, mirroring `docs/beamtalk-language-features.md`'s
+/// *sibling* file, mirroring `docs/guide-names-and-visibility.md`'s
 /// TokenBuffer/Parser example (and the CLI's `cli_build.rs` regression
 /// for the same fixture). Returns the fixture's `TempDir` (keep
 /// it alive for the duration of the test) and the path to

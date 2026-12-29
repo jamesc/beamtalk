@@ -1259,7 +1259,9 @@ fn guide_page_desc(output_file: &str) -> &'static str {
         "guide-names-and-visibility.html" => {
             "Class names across packages, protected names and internal."
         }
-        "guide-tests-and-warnings.html" => "TestCase, @expect and compiler pragmas.",
+        "guide-tests-and-warnings.html" => {
+            "TestCase, @expect and what the compiler and lint report."
+        }
         _ => "",
     }
 }

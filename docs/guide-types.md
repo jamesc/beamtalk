@@ -226,9 +226,9 @@ w isOpen                 // => false
 
 - Reading an unset slot raises `UninitializedStateError`, with `self.file` and with `fieldAt: #file`.
 - `hasField: #file` tells whether it is set, `clearField: #file` unsets it.
-- A value in `spawnWith:` sets it too, which is handy to inject a substitute in a test: see [Actor Message Passing](guide-actors.md#defining-and-using-an-actor).
+- A value in `spawnWith:` sets it too, which is handy to inject a substitute in a test: see [Types of Actor Messages](guide-actors.md#types-of-actor-messages).
 - Set means that something was stored, not that it fits: a `nil` that arrives by `fieldAt:put:`, `perform:` or a non-literal `spawnWith:` map counts, and the read answers `nil`.
-- Changing a slot to or from `late` changes the shape of the state: bump `shapeVersion:`, see [Chain and reconcile semantics](guide-live-code.md#chain-and-reconcile-semantics).
+- Changing a slot to or from `late` changes the shape of the state: bump `shapeVersion:`, see [Chain and reconcile semantics](guide-live-code.md#what-happens-to-the-fields).
 
 **When to use it.** For something that is acquired once by a call and stays right until it is released: a subprocess, a listener, an open file. Ask whether an old value could be wrong. A reference to another actor becomes stale when a supervisor restarts that actor, so look the actor up by name in a method each time instead. If `nil` has a meaning of its own, keep `| Nil`.
 
@@ -279,7 +279,7 @@ typed Actor subclass: Dispatcher
     handler doWork    // no warning
 ```
 
-`@expect type` silences all type warnings of the next expression: mismatches, does-not-understand hints and `Dynamic` in a typed class. `@expect all` silences more. Other categories and the rules for all of them are in [Diagnostic Suppression](guide-tests-and-warnings.md#diagnostic-suppression-expect).
+`@expect type` silences all type warnings of the next expression: mismatches, does-not-understand hints and `Dynamic` in a typed class. `@expect all` silences more. Other categories and the rules for all of them are in [Diagnostic Suppression](guide-tests-and-warnings.md#silencing-a-warning-with-expect).
 
 - **Write it on a line of its own,** before the expression. `@expect type nil`, `x := @expect type`, a method that consists of a directive only, and a directive with nothing below it at the prompt are compile errors.
 - **A directive that matches nothing is reported as stale.** Two exceptions: in a `.bt` file outside any package, a directive that rests on inferred types (`type`, `dnu`, `all` and the like) is never called stale, because the types of Erlang functions are missing there. And a directive with several categories is stale only if every one of them was checked: `build` doesn't judge `@expect dead_assignment, dnu` around a block, since only `lint` looks for that dead assignment.

@@ -968,7 +968,7 @@ Use `self delegate` for operations that modify state or need gen_server guarante
 
 ### Related Documentation
 
-- [Erlang FFI](guide-erlang.md#erlang-ffi) -- FFI syntax reference
+- [Erlang FFI](guide-erlang.md#calls) -- FFI syntax reference
 - [ADR 0055](ADR/0055-erlang-backed-class-authoring-protocol.md) -- Erlang-backed class authoring protocol
 - [ADR 0056](ADR/0056-native-erlang-backed-actors.md) -- Native actors design decisions
 - [ADR 0072](ADR/0072-user-erlang-sources-in-packages.md) -- User Erlang sources in packages

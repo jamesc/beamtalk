@@ -137,4 +137,4 @@ TestCase subclass: BasketTest
 
 ## Changing What a Running Actor Holds
 
-New code reaches running actors by a reload. A new slot gets its default. For a slot that is renamed or has another type, write `shapeVersion: 2` and `class migrateFromV1:`. See [Shape Versions](guide-live-code.md#shape-versioning-adr-0123).
+New code reaches running actors by a reload. A new slot gets its default. For a slot that is renamed or has another type, write `shapeVersion: 2` and `class migrateFromV1:`. See [Shape Versions](guide-live-code.md#shape-versions).

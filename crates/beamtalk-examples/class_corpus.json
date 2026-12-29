@@ -469,12 +469,12 @@
       {
         "selector": "announceAndWait:",
         "signature": "announceAndWait: anEvent",
-        "doc": "Announce an event synchronously — wait for every handler to complete,\nwith per-handler fault isolation and a default 5s timeout.\n\n## Examples\n```beamtalk\nannouncer announceAndWait: (PriceChanged newPrice: 42)\n```"
+        "doc": "Announce an event synchronously — wait for every handler to complete,\nwith per-handler fault isolation and a limit of 5 seconds for the whole wait.\n\n## Examples\n```beamtalk\nannouncer announceAndWait: (PriceChanged newPrice: 42)\n```"
       },
       {
         "selector": "announceAndWait:timeout:",
         "signature": "announceAndWait: anEvent timeout: ms",
-        "doc": "Announce an event synchronously with a custom per-handler timeout: an\nInteger of milliseconds or a `Duration`.\n\n## Examples\n```beamtalk\nannouncer announceAndWait: event timeout: 10000\n```"
+        "doc": "Announce an event synchronously with a custom timeout: an Integer of\nmilliseconds or a `Duration`. It limits the whole wait, not each handler; a handler\nthat still runs then is killed.\n\n## Examples\n```beamtalk\nannouncer announceAndWait: event timeout: 10000\n```"
       },
       {
         "selector": "unsubscribe:",
@@ -1389,7 +1389,7 @@
       {
         "selector": "renameSelector:to:",
         "signature": "renameSelector: aSelector to: aNewSelector",
-        "doc": "Rename `aSelector` to `aNewSelector` on the receiver's side,\nauto-rewriting only the self/super sends the cross-reference index can\nprove are structurally safe, raising if `aSelector` is not defined\nlocally.\n\nSide follows `removeSelector:`'s own convention: sent to a class\nobject this touches the instance-side method table; sent to that\nclass's metaclass (`Counter class`) it touches the class-side table.\nLocal method table only.\n\n`sendersOf: aSelector` (ADR 0087) reports every textual send of that\nselector project-wide, regardless of which class's implementation the\nsender actually meant — auto-rewriting all of them could silently\ncorrupt unrelated code that happens to share a selector name. Only a\n`self`/`super` send whose owner is this class or one of its\nsubclasses, AND ONLY when no override of `aSelector` exists anywhere\nin that subclass tree, is auto-rewritten. Everything else — an\narbitrary-receiver send (the common external-caller case), an\nunrelated class sharing the selector name, a send in the default value of\na field, or every self/super site\nwhen an override exists anywhere — is reported as a `candidate_sites`\nentry on the resulting ChangeLog entry for human/agent review, never\nrewritten automatically.\n\nA collision with an existing local selector is refused loudly rather\nthan silently overwritten, the same way `renameTo:` refuses an\nexisting class name.\n\nA class object stands for its class name. If no class holds the name any more\n(it crashed and was removed, or was removed on purpose) this raises a\nstructured `class_not_found` error naming the class; it never answers\nsilently. If a class holds the name again (a new one after a redefine), it\nacts on that class.\n\n## Examples\n```beamtalk\nCounter renameSelector: #increment to: #incrementBy\nCounter class renameSelector: #ofSize: to: #withCapacity:\nCounter renameSelector: #increment to: #decrement\n// => error: Counter already defines #decrement locally — refusing to overwrite\n//    hint: removeSelector: #decrement first, or choose a different target name\n```"
+        "doc": "Rename `aSelector` to `aNewSelector` on the receiver's side,\nauto-rewriting only the self/super sends the cross-reference index can\nprove are structurally safe, raising if `aSelector` is not defined\nlocally.\n\nSide follows `removeSelector:`'s own convention: sent to a class\nobject this touches the instance-side method table; sent to that\nclass's metaclass (`Counter class`) it touches the class-side table.\nLocal method table only.\n\n`sendersOf: aSelector` (ADR 0087) reports every textual send of that\nselector project-wide, regardless of which class's implementation the\nsender actually meant — auto-rewriting all of them could silently\ncorrupt unrelated code that happens to share a selector name. The method,\nevery override of it in a subclass, and the `self`/`super` sends in this\nclass and its subclasses are renamed together. Renaming only an override\nis refused: send the message to the class that defines the method first.\nEverything else — an arbitrary-receiver send (the common external-caller\ncase), an unrelated class sharing the selector name, a send in the default\nvalue of a field — is reported as a `candidate_sites` entry on the\nresulting ChangeLog entry for human/agent review, never rewritten\nautomatically.\n\nA collision with an existing local selector is refused loudly rather\nthan silently overwritten, the same way `renameTo:` refuses an\nexisting class name.\n\nA class object stands for its class name. If no class holds the name any more\n(it crashed and was removed, or was removed on purpose) this raises a\nstructured `class_not_found` error naming the class; it never answers\nsilently. If a class holds the name again (a new one after a redefine), it\nacts on that class.\n\n## Examples\n```beamtalk\nCounter renameSelector: #increment to: #incrementBy\nCounter class renameSelector: #ofSize: to: #withCapacity:\nCounter renameSelector: #increment to: #decrement\n// => error: Counter already defines #decrement locally — refusing to overwrite\n//    hint: removeSelector: #decrement first, or choose a different target name\n```"
       },
       {
         "selector": "renameSelector:to:ifAbsent:",
@@ -8498,7 +8498,7 @@
   {
     "name": "SupervisionChildCrashed",
     "superclass": "Announcement",
-    "doc": "SupervisionChildCrashed — system event announced when a supervised child\nfails to start or crashes (ADR 0093, consumer ADR 0092).\n\nPublished on `SystemAnnouncer current` from `beamtalk_supervisor` when a\nDynamicSupervisor child start fails. The `reason` field carries the failure\ncause. Tooling subscribes to surface supervision-tree faults live.\n\n## Examples\n```beamtalk\nSystemAnnouncer current when: SupervisionChildCrashed do: [:e |\n  Transcript showCr: e childClass asString\n]\n```",
+    "doc": "SupervisionChildCrashed — system event announced when a `DynamicSupervisor`\nfails to start a child (ADR 0093, consumer ADR 0092). A later crash of a running\nchild is not announced.\n\nPublished on `SystemAnnouncer current` from `beamtalk_supervisor` when a\nDynamicSupervisor child start fails. The `reason` field carries the failure\ncause; `childPid` is always `nil`. Tooling subscribes to surface supervision-tree faults live.\n\n## Examples\n```beamtalk\nSystemAnnouncer current when: SupervisionChildCrashed do: [:e |\n  Transcript showCr: e childClass asString\n]\n```",
     "methods": [],
     "is_sealed": true,
     "is_abstract": false
@@ -9472,7 +9472,7 @@
       {
         "selector": "should:raise:",
         "signature": "should: block raise: errorKind",
-        "doc": "Assert that evaluating `block` raises an error of kind `errorKind`.\n\n## Examples\n```beamtalk\nself should: [1 / 0] raise: #zero_division\n```"
+        "doc": "Assert that evaluating `block` raises an error of kind `errorKind`.\n\n## Examples\n```beamtalk\nself should: [1 / 0] raise: #type_error\n```"
       },
       {
         "selector": "allowUnknownCast:",

@@ -8,8 +8,8 @@
 // has no construction site at all — `label` is typed and defaulted nowhere,
 // but `Binary deserialize:` is not `new`/`new:`, so the checker never
 // inspects it and reports nothing here, consistent with ADR 0100's silence
-// where knowledge is absent. See "Definite assignment" in
-// docs/beamtalk-language-features.md.
+// where knowledge is absent. See "Fields Without a Default" in
+// docs/guide-types.md.
 
 typed Value subclass: DeserializedNoDefaultValue
   field: label :: String

@@ -112,7 +112,7 @@ Chain semantics (ADR 0123 § Runtime contract):
    (`classAllFieldKindsByName/1`, ADR 0124 §8/B9), which is never defaulted
    or failed when absent: it simply **stays absent** from the reconciled
    map, on both a `typed` and an untyped class (a `late` field can declare
-   no default in the first place — `docs/beamtalk-language-features.md`'s
+   no default in the first place — `docs/guide-types.md`'s
    `late` Slots section — so this check runs before the typed-no-default
    failure above, not as a fallback from it). An undeclared key is dropped
    with a `?LOG_WARNING`.
@@ -342,7 +342,7 @@ assigned. A field absent from `ChainedFields` whose `KindsMap` entry is
 fallback reports) is left absent from `Acc` entirely: no `nil`, no
 `typed_field_unset` error, checked **before** the has-default/`IsTyped`
 branches below — a `late` field cannot declare a default in the first
-place (parse-time rejected, `docs/beamtalk-language-features.md`'s `late`
+place (parse-time rejected, `docs/guide-types.md`'s `late`
 Slots section), so `HasDefaultMap`'s entry for it is always `false` and
 would otherwise fall straight into the `typed_field_unset` branch on a
 `typed` class.
