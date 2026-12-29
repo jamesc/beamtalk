@@ -210,3 +210,21 @@ class_info(Name, Superclass, InstanceMethods, ClassMethods) ->
         class_methods => ClassMethods,
         fields => []
     }.
+
+%% BT-7396: the modifiers in a help text, from `__method_info__`.
+method_tags_test() ->
+    Tags = fun beamtalk_hierarchy_docs:method_tags/1,
+    ?assertEqual([], Tags(#{})),
+    ?assertEqual([], Tags(#{visibility => public, is_sealed => false})),
+    ?assertEqual([internal], Tags(#{visibility => internal})),
+    ?assertEqual([internal, sealed], Tags(#{is_sealed => true, visibility => internal})),
+    ?assertEqual([], Tags(nil)).
+
+tags_in_text_test() ->
+    ?assertEqual(<<"foo">>, beamtalk_hierarchy_docs:append_tags(<<"foo">>, [])),
+    ?assertEqual(
+        <<"foo [internal] [sealed]">>,
+        beamtalk_hierarchy_docs:append_tags(<<"foo">>, [internal, sealed])
+    ),
+    ?assertEqual(<<>>, beamtalk_hierarchy_docs:tag_line([])),
+    ?assertEqual(<<"\n[internal]">>, beamtalk_hierarchy_docs:tag_line([internal])).

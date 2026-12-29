@@ -1,0 +1,17 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Internal members on both sides, for the help texts (BT-7396).
+typed Value subclass: InternalHelp
+  field: name :: String = "none"
+  internal field: nodes :: List(String) = #()
+
+  class internal build -> InternalHelp => self new
+
+  /// How fast.
+  speed -> Integer => self secret + 1
+
+  /// Only for this package.
+  internal secret -> Integer => 41
+
+  internal sealed fixed -> Integer => 1

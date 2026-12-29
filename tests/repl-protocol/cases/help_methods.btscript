@@ -70,3 +70,42 @@ Beamtalk help: #NoSuchClass
 // (canonical, quoted selector) instead of a hand-rolled unquoted copy.
 Beamtalk help: Integer selector: #noSuchMethod
 // => ERROR: has no `noSuchMethod`
+
+// ===========================================================================
+// INTERNAL METHODS ARE LISTED AND MARKED (BT-7396)
+// ===========================================================================
+
+// @load tests/repl-protocol/fixtures/internal_help.bt
+
+internalHelp := Beamtalk help: InternalHelp
+// => "== InternalHelp < Value ==_"
+
+internalHelp includesSubstring: "\n  secret -> Integer [internal]\n"
+// => true
+
+internalHelp includesSubstring: "\n  speed -> Integer\n"
+// => true
+
+internalHelp includesSubstring: "\n  fixed -> Integer [internal] [sealed]\n"
+// => true
+
+// On the class side
+internalHelp includesSubstring: "\n  build -> InternalHelp [internal]\n"
+// => true
+
+// The methods that an internal field makes
+internalHelp includesSubstring: "\n  nodes -> List(String) [internal]\n"
+// => true
+
+internalHelp includesSubstring: "\n  name -> String\n"
+// => true
+
+(Beamtalk help: InternalHelp class) includesSubstring: "\n  build -> InternalHelp [internal]\n"
+// => true
+
+// One method: the mark is under the title, where [sealed] is
+(Beamtalk help: InternalHelp selector: #secret) startsWith: "== InternalHelp >> secret ==\n[internal]\n"
+// => true
+
+(Beamtalk help: InternalHelp selector: #speed) includesSubstring: "[internal]"
+// => false

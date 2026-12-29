@@ -81,7 +81,7 @@ erlang_help_2_unknown_function_raises_not_found_test() ->
     ?assertBtError(not_found, beamtalk_interface:erlangHelp(<<"lists">>, no_such_function_xyz)).
 
 %%====================================================================
-%% instance_selectors/1, validated_own_categories/2, method_sig_line/2 —
+%% instance_selectors/1, validated_own_categories/2 —
 %% grouped `Instance methods:` rendering for `:help`/`docs`.
 %%====================================================================
 
@@ -108,10 +108,10 @@ validated_own_categories_groups_when_selectors_match_test() ->
         #{name => <<"Construction">>, methods => [#{selector => <<"foo">>, side => instance}]},
         #{name => <<"Arithmetic">>, methods => [#{selector => <<"bar">>, side => instance}]}
     ],
-    SealedMap = #{foo => false, bar => false},
+    OwnTags = #{foo => [], bar => []},
     ?assertEqual(
         [{<<"Construction">>, [foo]}, {<<"Arithmetic">>, [bar]}],
-        beamtalk_interface:validated_own_categories(Categories, SealedMap)
+        beamtalk_interface:validated_own_categories(Categories, OwnTags)
     ).
 
 validated_own_categories_drops_class_side_methods_test() ->
@@ -128,10 +128,10 @@ validated_own_categories_drops_class_side_methods_test() ->
             ]
         }
     ],
-    SealedMap = #{foo => false},
+    OwnTags = #{foo => []},
     ?assertEqual(
         [{<<"Construction">>, [foo]}],
-        beamtalk_interface:validated_own_categories(Categories, SealedMap)
+        beamtalk_interface:validated_own_categories(Categories, OwnTags)
     ).
 
 validated_own_categories_no_dividers_falls_back_to_undefined_test() ->
@@ -141,10 +141,10 @@ validated_own_categories_no_dividers_falls_back_to_undefined_test() ->
     Categories = [
         #{methods => [#{selector => <<"foo">>, side => instance}]}
     ],
-    SealedMap = #{foo => false},
+    OwnTags = #{foo => []},
     ?assertEqual(
         undefined,
-        beamtalk_interface:validated_own_categories(Categories, SealedMap)
+        beamtalk_interface:validated_own_categories(Categories, OwnTags)
     ).
 
 validated_own_categories_single_named_category_is_kept_test() ->
@@ -153,10 +153,10 @@ validated_own_categories_single_named_category_is_kept_test() ->
     Categories = [
         #{name => <<"OnlySection">>, methods => [#{selector => <<"foo">>, side => instance}]}
     ],
-    SealedMap = #{foo => false},
+    OwnTags = #{foo => []},
     ?assertEqual(
         [{<<"OnlySection">>, [foo]}],
-        beamtalk_interface:validated_own_categories(Categories, SealedMap)
+        beamtalk_interface:validated_own_categories(Categories, OwnTags)
     ).
 
 validated_own_categories_uncovered_live_selector_becomes_trailing_bucket_test() ->
@@ -170,10 +170,10 @@ validated_own_categories_uncovered_live_selector_becomes_trailing_bucket_test() 
     Categories = [
         #{name => <<"Section">>, methods => [#{selector => <<"foo">>, side => instance}]}
     ],
-    SealedMap = #{foo => false, bar => false},
+    OwnTags = #{foo => [], bar => []},
     ?assertEqual(
         [{<<"Section">>, [foo]}, {undefined, [bar]}],
-        beamtalk_interface:validated_own_categories(Categories, SealedMap)
+        beamtalk_interface:validated_own_categories(Categories, OwnTags)
     ).
 
 validated_own_categories_uncovered_selectors_fold_into_leading_unnamed_bucket_test() ->
@@ -185,10 +185,10 @@ validated_own_categories_uncovered_selectors_fold_into_leading_unnamed_bucket_te
         #{methods => [#{selector => <<"bar">>, side => instance}]},
         #{name => <<"Section">>, methods => [#{selector => <<"foo">>, side => instance}]}
     ],
-    SealedMap = #{foo => false, bar => false, accessorZ => false},
+    OwnTags = #{foo => [], bar => [], accessorZ => []},
     ?assertEqual(
         [{undefined, [bar, accessorZ]}, {<<"Section">>, [foo]}],
-        beamtalk_interface:validated_own_categories(Categories, SealedMap)
+        beamtalk_interface:validated_own_categories(Categories, OwnTags)
     ).
 
 validated_own_categories_all_uncovered_collapses_to_flat_undefined_test() ->
@@ -198,21 +198,21 @@ validated_own_categories_all_uncovered_collapses_to_flat_undefined_test() ->
     %% bucket, which is identical to the flat rendering, so this still
     %% returns `undefined` (never a lone "(uncategorized)" header).
     Categories = [],
-    SealedMap = #{x => false, withX => false},
+    OwnTags = #{x => [], withX => []},
     ?assertEqual(
         undefined,
-        beamtalk_interface:validated_own_categories(Categories, SealedMap)
+        beamtalk_interface:validated_own_categories(Categories, OwnTags)
     ).
 
-validated_own_categories_drops_selector_not_in_sealed_map_test() ->
+validated_own_categories_drops_selector_without_own_method_test() ->
     %% Safety property: a selector present in the on-disk category (parsed
-    %% AST) but absent from `SealedMap` (the live image) — e.g. a brand-new
+    %% AST) but absent from `OwnTags` (the live image) — e.g. a brand-new
     %% `>>` patch method that hasn't been flushed/reloaded yet — must never
     %% be invented into the rendered output. `ghost` is referenced as an
     %% atom literal below so it is guaranteed to already be an interned atom
     %% (mirroring how every real selector reaches this code as an atom from
     %% the class's own compiled method table), isolating this test to the
-    %% `SealedMap`-membership filter rather than the unknown-atom path
+    %% `OwnTags`-membership filter rather than the unknown-atom path
     %% `instance_selectors_drops_unknown_atom_selector_test` already covers.
     Categories = [
         #{
@@ -223,10 +223,10 @@ validated_own_categories_drops_selector_not_in_sealed_map_test() ->
             ]
         }
     ],
-    SealedMap = #{foo => false},
+    OwnTags = #{foo => []},
     ?assertEqual(
         [{<<"Section">>, [foo]}],
-        beamtalk_interface:validated_own_categories(Categories, SealedMap)
+        beamtalk_interface:validated_own_categories(Categories, OwnTags)
     ).
 
 validated_own_categories_empty_category_is_omitted_test() ->
@@ -236,19 +236,11 @@ validated_own_categories_empty_category_is_omitted_test() ->
         #{name => <<"ClassSideOnly">>, methods => [#{selector => <<"new">>, side => class}]},
         #{name => <<"Real">>, methods => [#{selector => <<"foo">>, side => instance}]}
     ],
-    SealedMap = #{foo => false},
+    OwnTags = #{foo => []},
     ?assertEqual(
         [{<<"Real">>, [foo]}],
-        beamtalk_interface:validated_own_categories(Categories, SealedMap)
+        beamtalk_interface:validated_own_categories(Categories, OwnTags)
     ).
-
-method_sig_line_sealed_appends_suffix_test() ->
-    ?assertEqual(
-        <<"foo [sealed]">>, beamtalk_interface:method_sig_line(<<"foo">>, true)
-    ).
-
-method_sig_line_unsealed_is_unchanged_test() ->
-    ?assertEqual(<<"foo">>, beamtalk_interface:method_sig_line(<<"foo">>, false)).
 
 %%====================================================================
 %% render_own_methods_part/2 — the actual `Instance methods:`
@@ -263,7 +255,7 @@ render_own_methods_part_empty_own_docs_is_empty_test() ->
     ?assertEqual(<<>>, beamtalk_interface:render_own_methods_part([], undefined)).
 
 render_own_methods_part_flat_indents_every_line_test() ->
-    OwnDocs = [{bar, <<"bar">>, false}, {foo, <<"foo">>, false}],
+    OwnDocs = [{bar, <<"bar">>, []}, {foo, <<"foo">>, []}],
     Result = beamtalk_interface:render_own_methods_part(OwnDocs, undefined),
     ?assertEqual(<<"\nInstance methods:\n  bar\n  foo">>, Result).
 
@@ -271,13 +263,13 @@ render_own_methods_part_flat_sealed_suffix_is_indented_too_test() ->
     %% Regression guard: the flat-fallback branch must
     %% indent every rendered line, sealed or not — a prior version of this
     %% function rendered the flat branch flush at column 0.
-    OwnDocs = [{foo, <<"foo">>, true}],
+    OwnDocs = [{foo, <<"foo">>, [sealed]}],
     Result = beamtalk_interface:render_own_methods_part(OwnDocs, undefined),
     ?assertEqual(<<"\nInstance methods:\n  foo [sealed]">>, Result),
     ?assertEqual(nomatch, binary:match(Result, <<"\nfoo">>)).
 
 render_own_methods_part_grouped_indents_header_and_methods_test() ->
-    OwnDocs = [{bar, <<"bar">>, false}, {foo, <<"foo">>, false}],
+    OwnDocs = [{bar, <<"bar">>, []}, {foo, <<"foo">>, []}],
     Categories = [{<<"Section">>, [foo, bar]}],
     Result = beamtalk_interface:render_own_methods_part(OwnDocs, Categories),
     ?assertEqual(
@@ -285,7 +277,7 @@ render_own_methods_part_grouped_indents_header_and_methods_test() ->
     ).
 
 render_own_methods_part_grouped_uncategorized_leading_bucket_test() ->
-    OwnDocs = [{bar, <<"bar">>, false}, {foo, <<"foo">>, false}],
+    OwnDocs = [{bar, <<"bar">>, []}, {foo, <<"foo">>, []}],
     Categories = [{undefined, [foo]}, {<<"Section">>, [bar]}],
     Result = beamtalk_interface:render_own_methods_part(OwnDocs, Categories),
     ?assertEqual(
@@ -294,7 +286,21 @@ render_own_methods_part_grouped_uncategorized_leading_bucket_test() ->
     ).
 
 render_own_methods_part_grouped_sealed_method_is_indented_test() ->
-    OwnDocs = [{foo, <<"foo">>, true}],
+    OwnDocs = [{foo, <<"foo">>, [sealed]}],
     Categories = [{<<"Section">>, [foo]}],
     Result = beamtalk_interface:render_own_methods_part(OwnDocs, Categories),
     ?assertEqual(<<"\nInstance methods:\n  === Section ===\n  foo [sealed]">>, Result).
+
+render_own_methods_part_marks_internal_methods_test() ->
+    %% BT-7396
+    OwnDocs = [
+        {bar, <<"bar">>, []}, {baz, <<"baz">>, [internal, sealed]}, {foo, <<"foo">>, [internal]}
+    ],
+    ?assertEqual(
+        <<"\nInstance methods:\n  bar\n  baz [internal] [sealed]\n  foo [internal]">>,
+        beamtalk_interface:render_own_methods_part(OwnDocs, undefined)
+    ),
+    ?assertEqual(
+        <<"\nInstance methods:\n  === Section ===\n  foo [internal]\n  bar\n  baz [internal] [sealed]">>,
+        beamtalk_interface:render_own_methods_part(OwnDocs, [{<<"Section">>, [foo, bar, baz]}])
+    ).

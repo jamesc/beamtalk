@@ -548,7 +548,7 @@ An actor's internal `state:` without a default is not refused at `spawn`, since 
 
 **Metadata.** `__beamtalk_meta/0` lists the names under `internal_fields`, when there are any. `field_types` still has the field, and changing `internal` doesn't change the shape of the object: hot reload and `migrate:from:` see no difference.
 
-**Not enforced**, for the reasons in [Visibility Controls Dependency, Not Knowledge](#visibility-controls-dependency-not-knowledge): `perform:`, `fieldAt:`, a receiver whose type the compiler doesn't know, the arguments in a supervision spec (`withArgs:`), and code at the prompt. `printString`, the Inspector and `:help` show an internal field like any other.
+**Not enforced**, for the reasons in [Visibility Controls Dependency, Not Knowledge](#visibility-controls-dependency-not-knowledge): `perform:`, `fieldAt:`, a receiver whose type the compiler doesn't know, the arguments in a supervision spec (`withArgs:`), and code at the prompt. `printString` and the Inspector show an internal field like any other, and `:help` lists its methods, marked `[internal]`.
 
 One case is found by `beamtalk build` but not when a file is loaded into a workspace that knows the package only from its compiled modules: a generated constructor of a *subclass* that leaves out an inherited internal field without a default. The metadata of a class doesn't say which of its constructors are generated, and a hand-written one must not be refused.
 
