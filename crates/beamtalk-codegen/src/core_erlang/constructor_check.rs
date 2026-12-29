@@ -14,14 +14,14 @@
 //! part of the constructor's own function, so every route to it (static,
 //! dynamic, `perform:`) is covered.
 //!
-//! The constructor a `Value` class gets from the compiler
-//! is checked when one of its field defaults runs code: a literal creates
-//! nothing.
+//! A constructor that a `Value` class gets from the compiler (`new`, or the one
+//! over its public fields, ADR 0071) is checked when a field default that it
+//! fills in runs code: a literal creates nothing.
 
 use super::CoreErlangGenerator;
 use beamtalk_cerl_doc::form::{Layout, call, let_in, seq};
 use beamtalk_cerl_doc::{Document, leaf};
-use beamtalk_core::ast::ClassDefinition;
+use beamtalk_core::ast::{ClassDefinition, StateDeclaration};
 use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
 
 const CHECK_MODULE: &str = "beamtalk_constructor_check";
@@ -42,22 +42,24 @@ impl CoreErlangGenerator {
         }
     }
 
-    /// `body`, the body of the `new/0` the compiler generates for the `Value`
-    /// class `class`, checked when a default of one of its own fields runs code.
+    /// `body`, the body of the constructor `selector` that the compiler generates
+    /// for the `Value` class `class`, checked when a default of one of its own
+    /// `fields`, those that the constructor fills in itself, runs code.
     /// An inherited field is the business of the superclass's `new/0`, which this
     /// one calls.
-    pub(in crate::core_erlang) fn checked_value_new_body(
+    pub(in crate::core_erlang) fn checked_generated_constructor_body<'a>(
         &self,
         class: &ClassDefinition,
+        selector: &str,
+        fields: impl IntoIterator<Item = &'a StateDeclaration>,
         body: Document<'static>,
     ) -> Document<'static> {
-        let runs_code = class
-            .state
-            .iter()
+        let runs_code = fields
+            .into_iter()
             .filter_map(|field| field.default_value.as_ref())
             .any(|default| !Self::is_trivial_subexpr(default));
         if runs_code {
-            self.checked_constructor_body(class, "new", body)
+            self.checked_constructor_body(class, selector, body)
         } else {
             body
         }
