@@ -192,6 +192,10 @@ impl Cli<'_> {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // As in `launch_front`: once the app quits, nothing may start.
+        if cancel.is_cancelled() {
+            return Err(BrokerError::Cancelled);
+        }
         let mut child = command.spawn()?;
         let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
         let mut process = SpawnedFront::from_child(child)?;

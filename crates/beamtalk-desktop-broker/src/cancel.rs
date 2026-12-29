@@ -24,3 +24,10 @@ impl Cancel {
         self.0.load(Ordering::SeqCst)
     }
 }
+
+/// A flag that something else sets, such as a signal.
+impl From<Arc<AtomicBool>> for Cancel {
+    fn from(flag: Arc<AtomicBool>) -> Self {
+        Self(flag)
+    }
+}

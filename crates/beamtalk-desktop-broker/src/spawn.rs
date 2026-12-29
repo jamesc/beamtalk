@@ -950,6 +950,11 @@ pub fn launch_front(config: &LaunchConfig) -> Result<(SpawnedFront, u16)> {
         cli_path: config.cli_path.clone(),
         path: config.path.clone(),
     };
+    // Once more here, not only while waiting: who quits waits for what is counted
+    // as being started, and after that nothing may start.
+    if config.cancel.is_cancelled() {
+        return Err(BrokerError::Cancelled);
+    }
     let mut front = spawn_front(&spawn_config)?;
     let port_file = front.port_file().to_path_buf();
     match port::wait_for_reported_port(
@@ -1794,6 +1799,23 @@ mod tests {
             matches!(result, Err(BrokerError::LauncherNotFound(ref p)) if *p == launcher.display().to_string()),
             "expected LauncherNotFound({launcher:?}), got {result:?}"
         );
+    }
+
+    #[test]
+    fn nothing_is_launched_once_it_is_cancelled() {
+        let mut config = LaunchConfig::new(PathBuf::from("no-such-launcher"), "abc123");
+        config.cancel.cancel();
+        let result = launch_front(&config);
+        assert!(
+            matches!(result, Err(BrokerError::Cancelled)),
+            "got {result:?}"
+        );
+        // Else it looks for the launcher.
+        config.cancel = Cancel::default();
+        assert!(!matches!(
+            launch_front(&config),
+            Err(BrokerError::Cancelled)
+        ));
     }
 
     /// Shell snippet a test launcher runs to act like a booted front: write
