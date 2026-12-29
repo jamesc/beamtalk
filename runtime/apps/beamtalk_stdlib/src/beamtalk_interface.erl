@@ -621,7 +621,7 @@ format_class_help(ClassName) ->
         <<"Inherited class methods from ">>, InheritedClassGrouped
     ),
 
-    HintPart = <<"\nUse Beamtalk help: ClassName selector: #method for method details.">>,
+    HintPart = method_hint(<<"ClassName">>),
 
     AllParts =
         [Header, ModifierPart, DocPart, OwnMethodsPart, OwnClassMethodsPart] ++
@@ -650,14 +650,14 @@ format_class_side_help(ClassName) ->
         [iolist_to_binary([<<"== ">>, NameBin, <<" class ==">>])] ++
             [render_own_class_methods_part(OwnClassDocs)] ++
             render_inherited_parts(<<"Inherited class methods from ">>, InheritedClassGrouped) ++
-            [
-                iolist_to_binary([
-                    <<"\nUse Beamtalk help: ">>,
-                    NameBin,
-                    <<" class selector: #method for method details.">>
-                ])
-            ],
+            [method_hint(<<NameBin/binary, " class">>)],
     iolist_to_binary([P || P <- Parts, P =/= <<>>]).
+
+%% The text is shown for the command and for the message, so it names both.
+-spec method_hint(binary()) -> binary().
+method_hint(Receiver) ->
+    <<"\nUse :help ", Receiver/binary, " selector for method details, or Beamtalk help: ",
+        Receiver/binary, " selector: #method in code.">>.
 
 -doc """
 Collect the class-side methods for `format_class_help/1`.

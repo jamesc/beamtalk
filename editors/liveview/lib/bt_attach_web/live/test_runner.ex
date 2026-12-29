@@ -679,7 +679,8 @@ defmodule BtAttachWeb.Live.TestRunner do
     )
   end
 
-  defp new_run_id, do: 18 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+  @doc "An id that a run or a load can be stopped by."
+  def new_run_id, do: 18 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
 
   # Apply a completed `run_tests` dispatch to the socket. Pure (no dispatch);
   # shared by `handle_async/3` so the async path and any future sync caller agree

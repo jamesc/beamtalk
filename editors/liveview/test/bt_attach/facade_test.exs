@@ -133,6 +133,8 @@ defmodule BtAttach.FacadeTest do
     def statements(pid, code), do: record({:statements, pid, code}) && {:ok, [code]}
 
     def input_finished(pid, code), do: record({:input_finished, pid, code}) && {:ok, false}
+    def command(line), do: record({:command, line}) && {:ok, %{"kind" => "unknown"}}
+    def erlang_help(module, function), do: record({:erlang_help, module, function}) && {:ok, "t"}
 
     # BT-2556: parse-only diagnostics for the CodeMirror editors. BT-2569: `mode`
     # selects the parse grammar ("expression" | "method").
@@ -171,6 +173,9 @@ defmodule BtAttach.FacadeTest do
       do:
         record({:load_tests, run}) &&
           {:ok, %{"classes" => ["FooTest"], "errors" => [], "summary" => "Reloaded 1 of 1 files"}}
+
+    def load_project(pid, run),
+      do: record({:load_project, pid, run}) && {:ok, %{"classes" => [], "errors" => []}}
 
     # BT-5728: the test-runner Stop.
     def cancel_tests(run), do: record({:cancel_tests, run}) && {:ok, 1}
@@ -775,6 +780,26 @@ defmodule BtAttach.FacadeTest do
     assert Facade.dispatch(:statements, %{session_pid: self(), code: "1"}) == {:ok, ["1"]}
     assert {:statements, self(), "1"} in RecordingClient.calls()
     assert Facade.dispatch(:statements, %{session_pid: self()}) == {:error, :invalid_params}
+  end
+
+  test "command and erlang_help route to the client, for the Observer too (BT-7358)" do
+    assert Facade.capability(:command) == :read
+    assert Facade.dispatch(:command, %{line: ":x"}) == {:ok, %{"kind" => "unknown"}}
+    assert Facade.dispatch(:command, %{}) == {:error, :invalid_params}
+    assert Facade.capability(:erlang_help) == :read
+    assert Facade.dispatch(:erlang_help, %{module: "lists", function: nil}) == {:ok, "t"}
+    assert Facade.dispatch(:erlang_help, %{module: :lists}) == {:error, :invalid_params}
+    assert [{:erlang_help, "lists", nil}, {:command, ":x"}] = RecordingClient.calls()
+  end
+
+  test "load_project routes to the client and changes, so not for the Observer (BT-7358)" do
+    pid = self()
+    assert Facade.capability(:load_project) == :change
+    assert {:ok, _} = Facade.dispatch(:load_project, %{session_pid: pid, run: "r1"})
+    assert [{:load_project, ^pid, "r1"}] = RecordingClient.calls()
+
+    for bad <- [%{run: "r1"}, %{session_pid: pid, run: ""}, %{session_pid: "x"}],
+        do: assert(Facade.dispatch(:load_project, bad) == {:error, :invalid_params})
   end
 
   test "input_finished routes to the client, for the Observer too (BT-7358)" do

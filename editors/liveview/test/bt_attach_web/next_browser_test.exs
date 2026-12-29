@@ -176,6 +176,18 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> press("#work-cm .cm-content", "Home")
     |> press("#work-cm .cm-content", "Enter")
     |> assert_has("#work-cm .cm-line:nth-child(2)", text: "[ :n | n")
+    # A selected text is replaced, and what is typed next goes below.
+    |> evaluate(set_text("#(1, xx"))
+    |> evaluate("""
+    document.querySelector("#work-cm").cmView.dispatch({ selection: { anchor: 5, head: 7 } })
+    """)
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has("#work-cm .cm-line", count: 2)
+    |> type("#work-cm .cm-content", "2)")
+    |> evaluate(
+      "document.querySelector('#work-cm').cmView.state.doc.toString()",
+      fn text -> assert text == "#(1, \n2)" end
+    )
     # A definition ends with a blank line, and Ctrl-Enter runs whatever is there.
     |> evaluate(set_text("Object subclass: EnterProbe"))
     |> press("#work-cm .cm-content", "Enter")
@@ -260,6 +272,39 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> refute_has(".entry")
     |> press("#work-cm .cm-content", "Enter")
     |> assert_has(".entry .value", text: "Collection")
+  end
+
+  test "a colon offers the commands, and one of them runs", %{conn: conn} do
+    conn
+    |> visit("/next")
+    |> assert_has("body .phx-connected")
+    |> type("#work-cm .cm-content", "answer := 42")
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has(".entry .value", text: "42")
+    |> type("#work-cm .cm-content", ":")
+    |> assert_has(".cm-tooltip-autocomplete li", text: ":test")
+    |> assert_has(".cm-tooltip-autocomplete li", text: "List the names you gave")
+    |> evaluate(
+      """
+      (() => {
+        const list = document.querySelector(".cm-tooltip-autocomplete").getBoundingClientRect()
+        const panel = document.querySelector(".work").getBoundingClientRect()
+        return list.left >= panel.left && list.right <= panel.right
+      })()
+      """,
+      &assert(&1, "the offer is wider than the panel")
+    )
+    |> type("#work-cm .cm-content", "bi")
+    |> assert_has(".cm-tooltip-autocomplete li[aria-selected]", text: ":bindings")
+    # The first Enter takes it, once the list has been there for 75 ms. The second runs.
+    |> evaluate("new Promise((done) => setTimeout(done, 150))")
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has("#work-cm .cm-line", text: ":bindings", exact: true)
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has(".entry:last-child .pairs dt a", text: "answer")
+    |> assert_has(".entry:last-child .pairs dd", text: "42")
+    |> type("#work-cm .cm-content", ~s(Package named: "std))
+    |> assert_has(".cm-tooltip-autocomplete li", text: "stdlib")
   end
 
   test "help is documentation, and a String keeps its lines but is copied as it is written", %{

@@ -1841,7 +1841,7 @@ defmodule BtAttachWeb.NextLiveTest do
       asked = "Beamtalk help: Counter selector: #increment"
       Stub.put_eval_result({:ok, {:beamtalk_string, @help}, "", []})
       view = open(conn, "/next")
-      run_code(view, ":help Counter increment")
+      run_command(view, ":help Counter increment")
       run_code(view, asked)
 
       # The command is listed as it was typed.
@@ -1861,15 +1861,223 @@ defmodule BtAttachWeb.NextLiveTest do
       assert Enum.filter(Stub.calls(), &match?({:eval, _}, &1)) == [eval: asked, eval: asked]
     end
 
-    test "a command that is not for this panel says so, and none is wrong while it is typed", %{
+    # Each request of a command is a task of its own.
+    defp run_command(view, code) do
+      run_code(view, code)
+      for _ <- 1..3, do: render_async(view)
+      refute has_element?(view, "#work-stop")
+    end
+
+    defp last(selector \\ ""), do: ".entry:last-child #{selector}"
+
+    test "`:help` alone lists the commands of the box", %{conn: conn} do
+      view = open(conn, "/next")
+      run_command(view, ":help")
+
+      for name <- ~w(:help :test :sync :bindings :clear),
+          do: assert(has_element?(view, last("dt"), name))
+
+      refute has_element?(view, last("dt"), ":unload")
+    end
+
+    test "`:help Erlang` shows the documentation of a function", %{conn: conn} do
+      view = open(conn, "/next")
+      run_command(view, ":help Erlang lists reverse")
+      assert has_element?(view, last(".doc h4"), "lists")
+      assert {:erlang_help, "lists", "reverse"} in Stub.calls()
+    end
+
+    test "`:test` loads the tests, runs them, and names those that failed", %{conn: conn} do
+      Stub.set_run_tests(
+        {:ok,
+         %{
+           "total" => 2,
+           "passed" => 1,
+           "failed" => 1,
+           "skipped" => 0,
+           "tests" => [
+             %{"name" => "testInc", "class" => "CounterTest", "status" => "pass", "detail" => ""},
+             %{
+               "name" => "testDec",
+               "class" => "CounterTest",
+               "status" => "fail",
+               "detail" => "Expected 1, got 2"
+             }
+           ]
+         }}
+      )
+
+      view = open(conn, "/next")
+      run_command(view, ":test")
+      assert has_element?(view, last(".bad"), "2 tests, 1 passed, 1 failed")
+
+      assert has_element?(
+               view,
+               last(~s|.failed a[href="/next/code/CounterTest/instance/testDec"]|),
+               "CounterTest » testDec"
+             )
+
+      assert has_element?(view, last(".failed p"), "Expected 1, got 2")
+      assert {:load_tests} in Stub.calls()
+      assert {:run_tests, nil} in Stub.calls()
+
+      none = %{"total" => 0, "passed" => 0, "failed" => 0, "skipped" => 0, "tests" => []}
+      Stub.set_run_tests({:ok, none})
+      run_command(view, ":t  CounterTest ")
+      assert has_element?(view, last(".note"), "There are no tests.")
+      refute has_element?(view, last(".bad"))
+      assert {:run_tests, "CounterTest"} in Stub.calls()
+    end
+
+    test "the tests run although a file did not load, and it is said", %{conn: conn} do
+      errors = [%{"path" => "test/a_test.bt", "line" => 3, "message" => "Unexpected token"}]
+      Stub.set_load_tests({:ok, %{"classes" => [], "errors" => errors}})
+      view = open(conn, "/next")
+      run_command(view, ":test")
+      assert has_element?(view, last(".bad"), "test/a_test.bt:3: Unexpected token")
+      assert has_element?(view, last(".failed"))
+    end
+
+    test "no tests run when the load has not answered, as it may still go on", %{conn: conn} do
+      Stub.set_load_tests({:error, {:unreachable, :timeout}})
+      view = open(conn, "/next")
+      run_command(view, ":test")
+      assert has_element?(view, last(".bad"))
+      refute Enum.any?(Stub.calls(), &match?({:run_tests, _}, &1))
+    end
+
+    test "Stop ends a command that loads, and its tests do not run", %{conn: conn} do
+      Stub.hold_load_tests(self())
+      view = open(conn, "/next")
+      view |> form("#print-form", code: ":test") |> render_submit()
+      assert_receive {:loading, loader}, 1_000
+      assert has_element?(view, "#entry-now", ":test")
+      # The box can still be written in.
+      assert has_element?(view, "#work-cm")
+      view |> element("#work-stop") |> render_click()
+      send(loader, :go_on)
+      for _ <- 1..2, do: render_async(view)
+      assert has_element?(view, last(".bad"), "Stopped.")
+      refute Enum.any?(Stub.calls(), &match?({:run_tests, _}, &1))
+      assert {:cancel_tests, Stub.last_test_run_id()} in Stub.calls()
+    end
+
+    test "a Stop that did not reach the command says so and can be pressed again", %{conn: conn} do
+      Stub.set_cancel_tests({:error, {:unreachable, :timeout}})
+      Stub.hold_load_tests(self())
+      view = open(conn, "/next")
+      view |> form("#print-form", code: ":test") |> render_submit()
+      assert_receive {:loading, loader}, 1_000
+      view |> element("#work-stop") |> render_click()
+      assert has_element?(view, ".entry .bad")
+      assert has_element?(view, "#work-stop")
+      send(loader, :go_on)
+      for _ <- 1..2, do: render_async(view)
+    end
+
+    test "`:sync` says what it loaded in words", %{conn: conn} do
+      synced = fn classes, errors ->
+        {:ok,
+         %{
+           "summary" => "Reloaded #{length(classes)} of 5 files",
+           "classes" => classes,
+           "errors" => errors,
+           "warnings" => ["Counter was in another package"]
+         }}
+      end
+
+      Stub.set_load_project(synced.(["Greeter", "Counter"], []))
+      view = open(conn, "/next")
+      run_command(view, ":sync")
+      assert has_element?(view, last(".note"), "Reloaded 2 of 5 files")
+      assert has_element?(view, last(~s|.names a[href="/next/code/Counter"]|))
+      assert has_element?(view, last(), "Counter was in another package")
+
+      # What did not load, a dependency too.
+      error = %{"path" => "some_dep", "message" => "No such class"}
+      Stub.set_load_project(synced.([], [error]))
+      run_command(view, ":sync")
+      assert has_element?(view, last(".bad"), "some_dep: No such class")
+
+      stopped = {:beamtalk_error, :interrupted, :TestRunner, nil, "Test run stopped", nil, %{}}
+      Stub.set_load_project({:error, stopped})
+      run_command(view, ":sync")
+      assert has_element?(view, last(".bad"), "Stopped.")
+
+      run_command(view, ":sync now")
+      assert has_element?(view, last(".bad"), "takes no arguments")
+      assert evals() == []
+    end
+
+    test "`:bindings` lists the names with their values, each a link", %{conn: conn} do
+      view = open(conn, "/next")
+      run_command(view, ":b")
+      assert has_element?(view, last(".note"), "No names yet.")
+
+      Stub.put_bindings([{"n", 42}, {"s", {:beamtalk_string, "a"}}])
+      run_command(view, ":bindings")
+      assert has_element?(view, last(~s|dt a[href="/next/objects/n"]|), "n")
+      assert has_element?(view, last("dd"), "42")
+      assert evals() == []
+    end
+
+    test "`:clear` forgets the names, as in the terminal, and keeps the list", %{conn: conn} do
+      view = open(conn, "/next")
+      Stub.put_bindings([{"n", 1}, {"m", 2}])
+      run_code(view, "n := 1")
+      run_command(view, ":clear")
+      assert evals() == ["n := 1", "Session current clear"]
+      assert has_element?(view, last(".note"), "Forgot 2 names. The Clear button above")
+      assert has_element?(view, ".entry:first-child", "n := 1")
+
+      Stub.put_bindings([{"n", 1}])
+      run_command(view, ":clear")
+      assert has_element?(view, last(".note"), "Forgot 1 name.")
+
+      Stub.put_bindings([])
+      run_command(view, ":clear")
+      assert has_element?(view, last(".note"), "There were no names to forget.")
+
+      Stub.put_eval_result({:error, "It broke", "", []})
+      run_command(view, ":clear")
+      assert has_element?(view, last(".bad"), "It broke")
+      refute has_element?(view, last(".note"))
+    end
+
+    test "a command that is not of the box says where it is, or what is near", %{conn: conn} do
+      view = open(conn, "/next")
+      run_command(view, ":tset")
+      assert has_element?(view, last(".bad"), "There is no command :tset. Did you mean :test?")
+      run_command(view, ":xyzzy")
+      assert has_element?(view, last(".bad"), "There is no command :xyzzy. :help lists them.")
+      run_command(view, ":flush")
+      assert has_element?(view, last(~s|.note a[href="/next/changes"]|), "Changes")
+      run_command(view, ":remove-class Counter")
+      assert has_element?(view, last(".note"), "the page of the class")
+      run_command(view, ":show-codegen 1")
+      assert has_element?(view, last(".note"), "a command of the terminal only")
+      run_command(view, ":quit")
+      assert has_element?(view, last(".note"), "nothing to leave")
+
+      Stub.put_command_error({:beamtalk_error, :unknown_op, :REPL, nil, "Unknown", nil, %{}})
+      run_command(view, ":sync")
+      assert has_element?(view, last(".bad"), "older Beamtalk")
+      assert evals() == []
+    end
+
+    test "a colon offers the commands, and what they are about is completed as code", %{
       conn: conn
     } do
       view = open(conn, "/next")
-      run_code(view, ":help")
-      assert has_element?(view, ".entry:nth-child(1) .out", ":help Counter")
-      run_code(view, ":sync")
-      assert has_element?(view, ".entry:nth-child(2) .bad", "only `:help` is")
-      refute Enum.any?(Stub.calls(), &match?({:eval, _}, &1))
+      render_hook(view, "complete", %{"code" => ":"})
+      assert_reply(view, %{"completions" => [%{"label" => ":help", "detail" => _} | _] = all})
+      assert length(all) == 5
+      render_hook(view, "complete", %{"code" => ":te"})
+      assert_reply(view, %{"completions" => [%{"label" => ":test"}]})
+
+      render_hook(view, "complete", %{"code" => ":help Counter si"})
+      assert_reply(view, %{"completions" => _})
+      assert {:complete, "Counter si"} in Stub.calls()
 
       render_hook(view, "diagnostics", %{"code" => ":help Counter"})
       assert_reply(view, %{"diagnostics" => []})

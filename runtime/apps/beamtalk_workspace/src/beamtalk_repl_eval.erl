@@ -339,8 +339,8 @@ statements(trace, #{step_assignments := StepAssignments, step_classes := StepCla
 -doc """
 Intercept `:help <Alias>` before compilation (ADR 0108 Phase 8).
 
-`:help <Name>` is client-side sugar (`crates/beamtalk-cli/src/commands/repl/mod.rs`'s
-`handle_help_topic`) for evaluating `Beamtalk help: <Name>`, ordinarily routed
+`:help <Name>` is client-side sugar (`crates/beamtalk-cli/src/commands/repl/handlers.rs`'s
+`handle_workspace_command`) for evaluating `Beamtalk help: <Name>`, ordinarily routed
 through `beamtalk_interface:handle_help/1` — which only resolves *global*
 `beamtalk_class_registry` entries. A REPL-session-declared type alias has no
 live BEAM class or process to register there (aliases erase entirely at

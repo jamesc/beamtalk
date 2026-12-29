@@ -104,6 +104,10 @@ defmodule BtAttach.Facade do
     # parses it.
     statements: :read,
     input_finished: :read,
+    # BT-7358: what a `:` line means. It does nothing: what the line asks for is
+    # dispatched here again, each op by its own class.
+    command: :read,
+    erlang_help: :read,
     changes: :read,
     # ADR 0096 (BT-2488): the System Browser browse facade — four read-only
     # ops backing the four-pane navigator. They trigger no user code (pure
@@ -232,6 +236,8 @@ defmodule BtAttach.Facade do
     # the same gate `run_tests`/`eval` use. Populates the test-runner catalogue
     # and the System Browser "Tests" group from an empty (src-only) image.
     load_tests: :change,
+    # BT-7358: `:sync` in the Workspace. It compiles and loads the project's code.
+    load_project: :change,
     # ADR 0082 Amendment 1 (BT-2586): the cockpit git panel — the post-flush,
     # human-facing VCS surface (disk↔HEAD), distinct from the ChangeLog dirty
     # indicator (memory↔disk). Read ops (`git_status`/`git_diff`/`git_log`) are
@@ -297,6 +303,8 @@ defmodule BtAttach.Facade do
     diagnostics: ["diagnostics"],
     statements: ["statements"],
     input_finished: ["input-finished"],
+    command: ["command"],
+    erlang_help: ["erlang-help"],
     changes: ["changes"],
     browse_classes: ["browse-classes"],
     browse_protocols: ["browse-protocols"],
@@ -331,6 +339,7 @@ defmodule BtAttach.Facade do
     run_tests: ["test", "test-all"],
     cancel_tests: ["cancel-tests"],
     load_tests: ["load-tests"],
+    load_project: ["load-project"],
     git_status: ["git-status"],
     git_diff: ["git-diff"],
     git_log: ["git-log"],
@@ -697,6 +706,15 @@ defmodule BtAttach.Facade do
 
   defp invoke(:input_finished, _params, _ctx), do: {:error, :invalid_params}
 
+  defp invoke(:command, %{line: line}, _ctx) when is_binary(line), do: client().command(line)
+  defp invoke(:command, _params, _ctx), do: {:error, :invalid_params}
+
+  defp invoke(:erlang_help, %{module: module, function: function}, _ctx)
+       when is_binary(module) and (is_binary(function) or is_nil(function)),
+       do: client().erlang_help(module, function)
+
+  defp invoke(:erlang_help, _params, _ctx), do: {:error, :invalid_params}
+
   # BT-2557: the cockpit test-runner pane. `list_tests` discovers test classes
   # (no args, pure reflection). `run_tests` runs all tests (`class` is nil) or a
   # single class (`class` is a binary). A non-binary, non-nil class is a bad
@@ -720,6 +738,13 @@ defmodule BtAttach.Facade do
     run = Map.get(params, :run)
     if run_id?(run), do: client().load_tests(run), else: {:error, :invalid_params}
   end
+
+  defp invoke(:load_project, %{session_pid: pid} = params, _ctx) when is_pid(pid) do
+    run = Map.get(params, :run)
+    if run_id?(run), do: client().load_project(pid, run), else: {:error, :invalid_params}
+  end
+
+  defp invoke(:load_project, _params, _ctx), do: {:error, :invalid_params}
 
   # BT-5728: Stop. The workspace stops the run started with this `run` id.
   defp invoke(:cancel_tests, %{run: run}, _ctx) when is_binary(run) and run != "",

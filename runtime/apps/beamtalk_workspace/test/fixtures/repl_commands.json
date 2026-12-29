@@ -7,7 +7,7 @@
         ":h",
         ":?"
       ],
-      "help": "Show help, or `:help <Class>` / `:help <Class> <selector>` for docs",
+      "help": "Show help; add a class or method for its docs",
       "kind": "run"
     },
     {
@@ -22,7 +22,7 @@
     {
       "name": ":clear",
       "aliases": [],
-      "help": "Clear the current session's local bindings",
+      "help": "Forget the names you gave",
       "kind": "run"
     },
     {
@@ -42,7 +42,7 @@
       "aliases": [
         ":b"
       ],
-      "help": "List the current session's local binding names",
+      "help": "List the names you gave",
       "kind": "run"
     },
     {
@@ -50,7 +50,7 @@
       "aliases": [
         ":s"
       ],
-      "help": "Sync the workspace with the project on disk (takes no arguments)",
+      "help": "Load what changed on disk",
       "kind": "run"
     },
     {
@@ -64,7 +64,7 @@
       "aliases": [
         ":t"
       ],
-      "help": "Run tests, optionally scoped to one class: `:test [<ClassName>]`",
+      "help": "Run the tests, or those of one class",
       "kind": "run"
     },
     {
@@ -437,6 +437,20 @@
       "answer": {
         "kind": "unsupported",
         "command": ":remove-class"
+      }
+    },
+    {
+      "line": ":flush",
+      "answer": {
+        "kind": "unsupported",
+        "command": ":flush"
+      }
+    },
+    {
+      "line": ":show-codegen 1",
+      "answer": {
+        "kind": "unsupported",
+        "command": ":show-codegen"
       }
     },
     {

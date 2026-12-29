@@ -65,6 +65,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               test_classes: nil,
               run_tests_result: nil,
               load_tests_result: nil,
+              load_project_result: nil,
               # BT-2598: seeded `reload_file` result (nil = derive class from path)
               # so a test can drive the revert reload error path.
               reload_file_result: nil,
@@ -925,11 +926,32 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def load_tests(run) do
     record({:load_tests})
     put(:test_run_id, run)
+
+    if holder = get(:load_tests_hold) do
+      send(holder, {:loading, self()})
+      receive do: (:go_on -> :ok)
+    end
+
     get(:load_tests_result) || {:ok, default_load_result()}
   end
 
+  def load_project(_pid, run) do
+    record({:load_project})
+    put(:test_run_id, run)
+
+    get(:load_project_result) ||
+      {:ok,
+       %{"classes" => [], "errors" => [], "summary" => "Reloaded 0 of 0 files", "warnings" => []}}
+  end
+
+  @doc "Test helper: what `load_project` answers."
+  def set_load_project(result), do: put(:load_project_result, result)
+
   # BT-5728: the test-runner Stop, recorded so a test can prove Stop is an op.
-  def cancel_tests(run), do: record({:cancel_tests, run}) && {:ok, 1}
+  def cancel_tests(run),
+    do: record({:cancel_tests, run}) && (get(:cancel_tests_result) || {:ok, 1})
+
+  def set_cancel_tests(result), do: put(:cancel_tests_result, result)
 
   @doc "Test helper (BT-5728): the run id the last `run_tests`/`load_tests` carried."
   def last_test_run_id, do: get(:test_run_id)
@@ -945,6 +967,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   @doc "Test helper: seed the simulated `load_tests` result."
   def set_load_tests(result), do: put(:load_tests_result, result)
+
+  @doc "Test helper: hold every later load until its process, told to `pid`, gets `:go_on`."
+  def hold_load_tests(pid), do: put(:load_tests_hold, pid)
 
   defp default_test_classes do
     [%{"class" => "StubDemoTest", "selectors" => ["testOne", "testTwo"]}]
@@ -1825,7 +1850,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper: seed the classes `symbol_index/1` answers."
   def set_symbols(classes) when is_list(classes), do: put(:symbols, classes)
 
-  def complete(_pid, _code), do: {:ok, []}
+  def complete(_pid, code), do: record({:complete, code}) && {:ok, []}
 
   # BT-2555: live-image hover docs for the CodeMirror editors. The stub returns
   # docs for a known class name so the UI flow can be exercised, and "" otherwise
@@ -1873,6 +1898,31 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   @doc "Test helper: what every later `statements/2` answers, or a function of the text."
   def put_statements(reply), do: put(:statements, reply)
+
+  # BT-7358: as the fixture says that the workspace and the terminal are tested with.
+  @commands Path.expand(
+              "../../../../runtime/apps/beamtalk_workspace/test/fixtures/repl_commands.json",
+              __DIR__
+            )
+  @external_resource @commands
+  @commands @commands |> File.read!() |> :json.decode()
+
+  def command(line) do
+    listed = %{"kind" => "commands", "commands" => @commands["commands"]}
+
+    case get(:command) || Enum.find(@commands["cases"], &(String.trim(&1["line"]) == line)) do
+      {:error, _} = error -> error
+      _ when line == ":help" -> {:ok, listed}
+      %{"answer" => answer} -> {:ok, Map.reject(answer, fn {_, value} -> value == :null end)}
+      nil -> raise "repl_commands.json has no case for #{line}"
+    end
+  end
+
+  @doc "Test helper: the error that every later `command/1` answers."
+  def put_command_error(reason), do: put(:command, {:error, reason})
+
+  def erlang_help(module, function),
+    do: record({:erlang_help, module, function}) && {:ok, "Erlang module: #{module}\n"}
 
   # BT-7358: a text that ends in a colon goes on, or what `put_input_finished/1`
   # says. The real rule is the compiler's.

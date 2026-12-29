@@ -2662,3 +2662,16 @@ show_codegen_of_a_class_removed_after_the_look_up_test_() ->
                 )
             )
         end}.
+
+%%% Names of packages (BT-7358)
+
+package_names_complete_in_their_string_test() ->
+    Complete = fun beamtalk_repl_ops_dev_complete:get_context_completions/1,
+    All = lists:sort([Name || {beamtalk_string, Name} <- beamtalk_package:all()]),
+    [First | _] = All,
+    ?assertEqual(All, Complete(<<"Package classes: \"">>)),
+    ?assertEqual(All, Complete(<<"p := Package  named:\"">>)),
+    ?assert(lists:member(First, Complete(<<"Package named: \"", First/binary>>))),
+    ?assertEqual([], Complete(<<"Package named: \"no_such_package">>)),
+    %% The String is over, so what follows is a message.
+    ?assertNotEqual(All, Complete(<<"Package classes: \"", First/binary, "\" ">>)).

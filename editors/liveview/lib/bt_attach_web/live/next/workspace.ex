@@ -18,6 +18,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
 
   alias BtAttach.HelpText
   alias BtAttach.SessionRegistry
+  alias BtAttachWeb.Live.Next.Commands
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
 
@@ -44,6 +45,8 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       box: :run,
       # The row of statements ends with the one that runs now.
       work_stopped: false,
+      # What a load of the command that runs now is stopped by.
+      work_load: nil,
       # The session has gone to another page, and had not when the row began.
       work_taken: false,
       row_kept: false
@@ -363,6 +366,23 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       <p class="given mono value lined" phx-no-format><span class="mute" aria-hidden="true">→ </span><span class="string-lines"><.link :if={@entry[:object]} patch={@entry.object} class="link">{@text}</.link><span :if={!@entry[:object]}>{@text}</span></span></p>
     </.folding>
     <.cut :if={@cut?} />
+    """
+  end
+
+  defp answer(%{entry: %{form: form}} = assigns) when is_tuple(form) do
+    assigns = assign(assigns, lines: lines(assigns.entry.value), open_lines: @open_lines)
+
+    ~H"""
+    <.folding
+      id={"answer-#{@entry.id}"}
+      long={@lines > @open_lines}
+      open={@entry[:unfolded] == true}
+      click="work_unfold"
+      value={@entry.id}
+      more="Show all of it"
+    >
+      <Commands.answer form={@entry.form} />
+    </.folding>
     """
   end
 
