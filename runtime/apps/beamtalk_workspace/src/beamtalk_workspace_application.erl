@@ -174,10 +174,15 @@ status() ->
 %% when the client that asked for it goes away or interrupts its request.
 -spec to_its_end(fun(() -> T)) -> T.
 to_its_end(Fun) ->
-    {_, Ref} = spawn_monitor(fun() -> exit({?MODULE, alone(Fun)}) end),
+    Self = self(),
+    Tag = make_ref(),
+    {_, Monitor} = spawn_monitor(fun() -> Self ! {Tag, alone(Fun)} end),
     receive
-        {'DOWN', Ref, process, _, {?MODULE, Result}} -> Result;
-        {'DOWN', Ref, process, _, Reason} -> erlang:error(Reason)
+        {Tag, Result} ->
+            true = erlang:demonitor(Monitor, [flush]),
+            Result;
+        {'DOWN', Monitor, process, _, Reason} ->
+            erlang:error(Reason)
     end.
 
 %% One start at a time. The report's capture is one for the node, too.
