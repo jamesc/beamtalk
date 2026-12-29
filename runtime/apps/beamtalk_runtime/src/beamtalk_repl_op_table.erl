@@ -158,7 +158,7 @@ ops() ->
             [],
             always,
             read,
-            <<"`Package classes:`; empty for a package that is not loaded.">>
+            <<"`Package classes:`; `package_not_found` for a package that is not loaded.">>
         ),
         %% --- Tests ---
         %% BT-5728: `run` names a run `cancel-tests` can stop.

@@ -186,10 +186,11 @@ package_classes_answers_as_message() ->
     assert_same(<<"Package classes: \"stdlib\"">>, <<"package-classes">>, #{
         <<"package">> => <<"stdlib">>
     }),
-    %% As the message: an unknown package has no classes.
-    assert_same(<<"Package classes: \"noSuchPackage\"">>, <<"package-classes">>, #{
-        <<"package">> => <<"noSuchPackage">>
-    }).
+    %% As the message, for a package that is not loaded too.
+    ?assertMatch(
+        {error, #beamtalk_error{kind = package_not_found, selector = 'classes:'}},
+        request(<<"package-classes">>, #{<<"package">> => <<"noSuchPackage">>})
+    ).
 
 precheck_installs_nothing() ->
     define_class(<<"ToolsOpsPrecheck">>),

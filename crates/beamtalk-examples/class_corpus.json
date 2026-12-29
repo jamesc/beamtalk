@@ -6494,13 +6494,13 @@
       {
         "selector": "classes:",
         "signature": "classes: name",
-        "doc": "Return a List of class names (Symbols) belonging to the given package.\n\nReturns an empty List if the package is not found.\n\n## Examples\n```beamtalk\nPackage classes: \"stdlib\"\n// => _\n```",
+        "doc": "Return a List of class names (Symbols) belonging to the given package.\n\nRaises `package_not_found`, as `Package named:` does, if the package is not\nloaded. `Package all` answers the names of those that are.\n\n## Examples\n```beamtalk\nPackage classes: \"stdlib\"\n// => _\n```",
         "class_side": true
       },
       {
         "selector": "dependencies:",
         "signature": "dependencies: name",
-        "doc": "Return a List of dependency package names (Strings) for the given package.\n\nReturns an empty List if the package is not found.\n\n## Examples\n```beamtalk\nPackage dependencies: \"stdlib\"\n// => _\n```",
+        "doc": "Return a List of dependency package names (Strings) for the given package.\n\nRaises `package_not_found`, as `Package named:` does, if the package is not\nloaded. `Package all` answers the names of those that are.\n\n## Examples\n```beamtalk\nPackage dependencies: \"stdlib\"\n// => _\n```",
         "class_side": true
       },
       {

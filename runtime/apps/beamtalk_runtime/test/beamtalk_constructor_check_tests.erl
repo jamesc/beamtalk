@@ -8,10 +8,17 @@
 -moduledoc """
 The development check of a constructor (ADR 0167 §4). The classes are
 compiled by `beamtalk build` without `--optimize`, so these tests cover the generated code too.
+
+They run on a node of their own. The check compares the number of ETS tables of the whole node, so
+it misses a table when another process deletes one meanwhile, and names an older one when another
+process creates one (its documented limits). On the node of the suite, others do both.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
 -include("beamtalk.hrl").
+
+%% Called on the node of the tests.
+-export([setup/0]).
 
 -define(CLASS, 'CheckedConstructor').
 
@@ -62,7 +69,22 @@ send(Class, Selector, Args) ->
     ).
 
 check_test_() ->
-    {setup, fun setup/0, fun(_) -> ok end, [
+    {setup, fun start_node/0, fun peer:stop/1, fun(Peer) ->
+        [
+            {Title, fun() -> peer:call(Peer, erlang, apply, [Test, []]) end}
+         || {Title, Test} <- tests()
+        ]
+    end}.
+
+start_node() ->
+    {ok, Peer, _Node} = peer:start_link(#{
+        connection => standard_io, args => ["-pa" | code:get_path()]
+    }),
+    ok = peer:call(Peer, ?MODULE, setup, [], 60000),
+    Peer.
+
+tests() ->
+    [
         {"nothing is logged for a constructor that leaves nothing", fun() ->
             ?assertEqual([], checked(fun() -> make_ref() end)),
             ?assertEqual([], warnings(fun() -> send(?CLASS, new, []) end)),
@@ -285,7 +307,7 @@ check_test_() ->
                 end)
             )
         end}
-    ]}.
+    ].
 
 stop(Pid) ->
     true = unlink(Pid),
