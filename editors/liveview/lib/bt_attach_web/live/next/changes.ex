@@ -526,23 +526,38 @@ defmodule BtAttachWeb.Live.Next.Changes do
   end
 
   # What was just saved goes into the next commit, and so does a file that is gone
-  # because its class got another name. Not a file that Git listed before: there may be
-  # something in it that was not made here. Without the whole list of before, none.
+  # because its class got another name. Not a file that Git listed before, unless it was
+  # wholly ticked: there may be something in it that was not made here. If that is so for
+  # the file a class left, nothing is ticked, or the class would be in the commit twice.
+  # Without the whole list of before, nothing either.
   defp tick_saved(%{assigns: %{git: %{files: files}}} = socket, saved, waiting, %{
          files: before,
          cut: false
        }) do
-    known = MapSet.new(before, & &1.path)
+    known = for file <- before, not ticked?(file), into: MapSet.new(), do: file.path
 
-    for file <- files,
-        file.path not in known,
-        ours = if(file.deleted, do: saved ++ waiting, else: saved),
-        Enum.any?(ours, &names?(file.path, &1)),
-        reduce: socket,
-        do: (socket -> toggle_file(socket, file.path))
+    ours =
+      for file <- files,
+          names = if(file.deleted, do: saved ++ waiting, else: saved),
+          Enum.any?(names, &names?(file.path, &1)),
+          do: file
+
+    if Enum.any?(ours, &(&1.deleted and &1.path in known)) do
+      socket
+    else
+      ours
+      |> Enum.reject(&(ticked?(&1) or &1.path in known))
+      |> Enum.reduce_while(socket, fn file, socket ->
+        socket = toggle_file(socket, file.path)
+        # The next one that works would take the message away.
+        {if(socket.assigns.commit_error, do: :halt, else: :cont), socket}
+      end)
+    end
   end
 
   defp tick_saved(socket, _saved, _waiting, _before), do: socket
+
+  defp ticked?(file), do: file.in and not file.more
 
   # Whether Git's `path` is the file `saved`. A folder that is new to Git is listed as
   # one path, `src/shapes/`.

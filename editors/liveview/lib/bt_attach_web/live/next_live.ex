@@ -352,6 +352,10 @@ defmodule BtAttachWeb.NextLive do
   # ── Events ──────────────────────────────────────────────────────────────────
 
   @impl true
+  # The page may have connected by itself meanwhile.
+  def handle_event("reconnect", _params, %{assigns: %{attached: true}} = socket),
+    do: {:noreply, socket}
+
   def handle_event("reconnect", _params, socket), do: {:noreply, back(socket, 0)}
   def handle_event("back_seen", _params, socket), do: {:noreply, assign(socket, :back, nil)}
 

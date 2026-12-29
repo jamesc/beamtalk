@@ -532,6 +532,10 @@ defmodule BtAttachWeb.NextLiveTest do
       # What was typed is still there, in the open editor.
       assert :sys.get_state(view.pid).socket.assigns.editing.text == typed
 
+      # A click that was on its way when the page connected by itself.
+      render_click(view, "reconnect")
+      assert has_element?(view, ".banner.calm", "names you gave")
+
       view |> element(".banner.calm button") |> render_click()
       refute has_element?(view, ".banner")
     end
@@ -3104,6 +3108,62 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/changes")
       view |> element("button", "Save to disk") |> render_click()
       assert has_element?(view, ".good", "Saved.")
+      assert ticked() == []
+    end
+
+    # Git's entry for the file it left keeps what was in the next commit before.
+    defmodule RenamedAgain do
+      use BtAttachWeb.StubClientOverrides
+
+      def flush(opts) do
+        {:ok, %{files: before}} = Stub.git_status()
+        index = Enum.find_value(before, :unmodified, & &1.index)
+
+        files = [
+          %{path: "src/counter.bt", index: index, worktree: :deleted},
+          %{path: "src/tally.bt", index: :untracked, worktree: :untracked}
+        ]
+
+        Stub.set_git_status({:ok, %{branch: "main", truncated: false, files: files}})
+        Stub.flush(opts)
+      end
+
+      def git_stage("src/counter.bt" = path) do
+        if Application.get_env(:bt_attach, :git_locked),
+          do: {:error, "index.lock is there"},
+          else: Stub.git_stage(path)
+      end
+
+      def git_stage(path), do: Stub.git_stage(path)
+    end
+
+    defp rename_counter(conn) do
+      Application.put_env(:bt_attach, :workspace_client, RenamedAgain)
+      Stub.put_flush_summary(%{flushed: 1, files: ["/home/ada/bank/src/tally.bt"]})
+      files = ["/home/ada/bank/src/counter.bt"]
+      Stub.seed_change_row(row(selector: "(class)", kind: "rename-class", files: files))
+      view = open(conn, "/next/changes")
+      view |> element("button", "Rename it on disk") |> render_click()
+      view
+    end
+
+    test "a renamed class that was ticked before is ticked again", %{conn: conn} do
+      git_file("src/counter.bt", :modified, :unmodified)
+      rename_counter(conn)
+      assert ticked() == ["src/counter.bt", "src/tally.bt"]
+    end
+
+    test "a renamed class with other changes in its file is not ticked at all", %{conn: conn} do
+      git_file("src/counter.bt", :unmodified, :modified)
+      rename_counter(conn)
+      assert ticked() == []
+    end
+
+    test "a file that could not be ticked is said so, and the rest is left", %{conn: conn} do
+      Application.put_env(:bt_attach, :git_locked, true)
+      on_exit(fn -> Application.delete_env(:bt_attach, :git_locked) end)
+      view = rename_counter(conn)
+      assert has_element?(view, ".page", "index.lock is there")
       assert ticked() == []
     end
 
