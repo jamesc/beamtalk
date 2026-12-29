@@ -41,6 +41,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     waiting: [],
     todo: [],
     memory: nil,
+    guide: nil,
     summing: false,
     entries: [],
     choice: @default,
@@ -69,6 +70,14 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
   defp open(conn, snapshot \\ @idle) do
     start_supervised!({Played, {self(), numbered(snapshot)}})
     {:ok, view, _html} = live(conn, "/next")
+
+    # The page looks at the project's guide when it opens, if it has an agent.
+    receive do
+      {:asked, :look_at_guide} -> :ok
+    after
+      0 -> :ok
+    end
+
     view
   end
 
@@ -913,12 +922,69 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert has_element?(view, ".goes-along .amber", "cut")
     end
 
+    @guide %{
+      name: "AGENTS.md",
+      on: true,
+      files: [
+        %{name: "AGENTS.md", text: "Use <b>tabs</b>\u202e"},
+        %{name: "docs/a.md", text: "And"}
+      ],
+      left_out: [],
+      cut: false,
+      problem: nil
+    }
+
+    test "the project's text for agents is shown as it is sent, and switched off", context do
+      view = open(context.conn)
+      refute has_element?(view, "#agent-guide")
+      publish(view, guide: @guide)
+      assert has_element?(view, "#agent-guide summary[title='AGENTS.md goes along']")
+      assert has_element?(view, "#work-log > p", "AGENTS.md goes along")
+      text = view |> element("#agent-guide .guide-text") |> render()
+      assert text =~ "&lt;b&gt;tabs&lt;/b&gt;⟨U+202E⟩"
+      assert text =~ "docs/a.md"
+
+      # What it says now, and not when it was last looked at.
+      view |> element("#agent-guide summary") |> render_click()
+      assert_receive {:asked, :look_at_guide}
+      view |> element("#agent-guide button", "Off") |> render_click()
+      assert_receive {:asked, {:use_guide, false}}
+      # What can't be remembered is said.
+      Application.put_env(:bt_attach, :played_reply, {:error, "This could not be remembered."})
+      view |> element("#agent-guide button", "Off") |> render_click()
+      assert has_element?(view, "[role=alert]", "This could not be remembered.")
+
+      publish(view, guide: %{@guide | on: false})
+      assert has_element?(view, "#agent-guide.off summary[title='AGENTS.md is not used']")
+      refute has_element?(view, "#work-log > p", "AGENTS.md goes along")
+
+      publish(view, guide: %{@guide | cut: true, left_out: ["a.md is left out: <why>"]})
+      assert has_element?(view, "#agent-guide.loud", "only the first 40 KB go along")
+      assert has_element?(view, "#agent-guide .amber", "a.md is left out: <why>")
+      problem = "AGENTS.md is not used: it is not a text."
+      publish(view, guide: %{@guide | files: [], problem: problem})
+      assert has_element?(view, "#agent-guide.loud .amber", problem)
+    end
+
+    test "a question says that the project's text went with it, or no longer applies", context do
+      view = open(context.conn)
+      asked = %{id: 1, kind: :question, text: "Why?", guide: "AGENTS.md"}
+      publish(view, entries: [asked, Map.merge(asked, %{id: 2, guide_gone: true})])
+      assert has_element?(view, "#agent-1", "With AGENTS.md")
+      assert has_element?(view, "#agent-2", "AGENTS.md no longer applies")
+    end
+
     test "a selected text is drawn as one, without the marks that it is sent with", context do
       view = open(context.conn)
       text = "> Selected from Counter » x\n> > one\n> > two\n> About the class Counter\n\nWhy?"
       publish(view, entries: [%{id: 1, kind: :question, text: text}])
       assert view |> element(".quoted .text") |> render() =~ ">one\ntwo<"
       refute view |> element(".quoted") |> render() =~ "&gt;"
+      # What a run printed is not one.
+      text = "> It printed:\n> > done\n\nWhy?"
+      publish(view, entries: [%{id: 1, kind: :question, text: text}])
+      refute has_element?(view, ".quoted .text")
+      assert has_element?(view, ".quoted", "> done")
     end
 
     test "a failed run that reads like a question offers the agent, and does nothing alone",

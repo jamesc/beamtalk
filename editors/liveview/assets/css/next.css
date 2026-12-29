@@ -311,6 +311,12 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .memory circle + circle { stroke: currentColor; transform: rotate(-90deg); transform-origin: center; }
 .box-row details.memory.loud summary { color: var(--amberink); }
 .memory .btn { justify-self: start; }
+/* The project's AGENTS.md */
+.guide.off summary { opacity: .6; }
+.guide-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.guide-text { max-height: 34vh; overflow: auto; padding: 8px; border-radius: 6px; background: var(--side); }
+.guide-text pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.box-row .guide-text pre + p { margin: 10px 0 2px; }
 /* The agent's to-do list */
 .todo { margin-bottom: 4px; font-size: 12.5px; }
 .todo summary, .todo li { display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 0 8px 0 10px; }
@@ -568,7 +574,7 @@ a.slot:hover { background: var(--side); }
 
 /* A finger needs more room than a mouse, also in a wide window */
 @media (max-width: 900px), (pointer: coarse) {
-  .btn, .link, .sel, .item, .slot, .hit, .change .name, .dialog input { min-height: 44px; }
+  .btn, .link, .sel, .item, .slot, .hit, .ask-selected, .change .name, .dialog input { min-height: 44px; }
   :is(.work, .doc) .icon::after, .to-ask::after, .round::after, .run::after { inset: -10px; }
   .field, .proc { min-height: 40px; }
   .tab, .fold, .file, .def summary, .seg button { min-height: 36px; }

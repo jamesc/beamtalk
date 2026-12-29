@@ -607,6 +607,31 @@ In one stream this is easier to miss than on two sides, so the stream says it: a
 - **One coloured sign in the box in place of the switch.** It saves a line on a narrow screen. Rejected: one has to know that it can be clicked.
 - **Guess from the text what is meant.** Rejected, as in Decision 1: `Bank reset` can be both, and one of them changes the program.
 
+## Amendment 3: The project's `AGENTS.md` (2026-12-29, BT-7346)
+
+**Status:** Accepted (2026-12-28, with the issue). How it is sent was decided while building it.
+
+Decision 3 starts Claude Code without settings files, so it doesn't read the project's `CLAUDE.md` or `AGENTS.md`. In the terminal people rely on that file. The front now reads it and sends it.
+
+### What is decided
+
+1. **`AGENTS.md` in the project's folder, else `CLAUDE.md`,** with the files it names with `@`, as in Claude Code. One that can't be used is said and not replaced by the other. Limits: 40 KB in all as it is sent, 20 files, 100 names, 1.5 seconds, inside the project after all links, none that is closed to the agent.
+2. **With a question, as quoted lines, and not in the system prompt.** Claude Code writes the system prompt down once for a conversation and uses that again on every resume, whatever it is started with, until it sums the conversation up. This was tried with version 2.1.358 and a stand-in for the model. A changed file, or a switch to *Off*, would never have arrived. It is also the more careful place: it stays recognisable as the project's text, and not the person's or the front's.
+3. **Only when it is needed:** with the first question, after a change, and when the front can't be sure that the agent has it (a turn that failed or was stopped, an older conversation, after summing up). When it is switched off or gone, one line says that it no longer applies.
+4. **The person sees it.** A symbol in the box shows the text and switches it off, for this project. The front looks at the file when a page opens and when the person goes into the box. The question says that it went along.
+5. **It decides nothing.** Mode, tools, questions, the person's servers and `save` stay with the front, which never reads them from a text.
+
+### Consequences
+
+- The same finding holds for `@instructions` in `BtAttach.Agent.Claude`, and for its sentence about the person's servers: a conversation that began before one was named, or before an update of the IDE, keeps the old ones. The questions before a use of a server don't depend on that sentence.
+- The text takes room in the agent's memory, up to about 10,000 tokens, and again each time it is sent.
+- On by default means that a stranger's text reaches the model before the person has read it. Reading the project's files does that, too, and asks nobody either.
+
+### Alternatives
+
+- **Let Claude Code load it** (`--setting-sources=project`): brings the project's settings, hooks and servers with it, which Decision 3 keeps out.
+- **Off until switched on:** safer for a stranger's project, but the person would miss it in each of their own without knowing. The box shows that it is on instead.
+
 ## References
 
 - Related issues: BT-6876 (this epic), BT-5727 (access grants), BT-5807 (private LiveView sessions), BT-6730 (`spawn_clean`), BT-6903 (the trial), BT-7274 (rest of Phase 2a), BT-7277 (the first agent)

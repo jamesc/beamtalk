@@ -16,7 +16,16 @@ defmodule BtAttach.Agent.KeptTest do
   defp head(change \\ %{}),
     do:
       Map.merge(
-        %{id: Kept.new_id(), at: 5, title: "Why?", session: "s1", used: [], version: "v1"},
+        %{
+          id: Kept.new_id(),
+          at: 5,
+          title: "Why?",
+          session: "s1",
+          used: [],
+          version: "v1",
+          guide: nil,
+          guide_gone: false
+        },
         change
       )
 

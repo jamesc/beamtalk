@@ -57,8 +57,10 @@ export const AskAbout = {
       const { offsetWidth: width, offsetHeight: height } = this.el
       const middle = tapped.matches ? (seen.left + seen.right) / 2 : end.right
       const left = Math.min(middle - width / 2, seen.right - width - GAP)
+      const low = seen.bottom - height - GAP
+      // At the lower edge, unless it would lie on what is selected.
       const top = tapped.matches
-        ? seen.bottom - height - GAP
+        ? end.bottom > low ? seen.top + GAP : low
         : Math.min(end.bottom + GAP, window.innerHeight - height - GAP)
       this.el.style.left = `${Math.max(left, seen.left + GAP, GAP)}px`
       this.el.style.top = `${top}px`
