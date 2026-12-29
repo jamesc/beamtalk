@@ -19,7 +19,7 @@ longer has (`beamtalk_workspace_dependency_sync`).
     remove_class/2,
     remove_native/1,
     remove_unused_native/1,
-    unload_moved/2,
+    unload_classless/2,
     users/1
 ]).
 
@@ -106,8 +106,9 @@ remove_unused_native(Module) ->
     ok.
 
 -doc """
-Unload the module of a class that is in another module now (BT-7365), after `users/1` found no
-user. `Binary` is the module's file. The answer is `kept` when the module has to stay all the same.
+Unload a module that has no class any more (BT-7365), say because another module has it now. It
+comes after `users/1` found no user. `Binary` is the module's file. The answer is `kept` when the
+module has to stay all the same.
 
 `users/1` can't see every block: one in the state of a hibernated process, in a mailbox or in a
 private ETS table, say. The VM doesn't count them either (`check_process_code/2`). A block goes on
@@ -116,8 +117,8 @@ calls a function by the module's name. So a module stays when one of its blocks 
 call, and also when that can't be told: it has code from before a reload, or runs other code than
 `Binary`.
 """.
--spec unload_moved(module(), binary()) -> ok | kept.
-unload_moved(Module, Binary) ->
+-spec unload_classless(module(), binary() | undefined) -> ok | kept.
+unload_classless(Module, Binary) ->
     case
         erlang:module_loaded(Module) andalso
             (erlang:check_old_code(Module) orelse
@@ -210,7 +211,7 @@ Those of the loaded `Modules` that something uses, each with who does, for the u
   where a waiting actor has its state;
 - an ETS table with a block of it.
 
-This finds each actor, but not each block (`unload_moved/2`).
+This finds each actor, but not each block (`unload_classless/2`).
 
 Compiled code that names a class is no user: once the class is in another module, it looks the
 class up (`beamtalk_class_assumptions`).

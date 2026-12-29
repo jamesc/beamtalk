@@ -75,6 +75,8 @@ dependency_sync_test_() ->
             with(fun an_old_module_that_was_reloaded_stays/1),
             with(fun a_class_that_moved_back_leaves_again_when_a_later_load_fails/1),
             with(fun undoing_a_move_ends_no_process/1),
+            with(fun a_move_that_was_undone_is_done_by_the_next_sync/1),
+            with(fun a_module_without_a_class_is_unloaded/1),
             with(fun a_class_moves_back_to_a_module_that_stayed/1),
             with(fun a_class_that_moved_goes_back_when_a_later_load_fails/1),
             with(fun a_removed_class_stays_while_it_runs/1),
@@ -1169,6 +1171,45 @@ undoing_a_move_ends_no_process(Dir) ->
     after
         exit(Running, kill),
         beamtalk_test_module:unload(New)
+    end.
+
+%% Its module stayed loaded, and the file is still the same.
+a_move_that_was_undone_is_done_by_the_next_sync(Dir) ->
+    New = 'bt@bt6888_a@folder@base',
+    Block = io_lib:format("{ok, _} -> put(block, fun() -> ~p:version() end), ok", [New]),
+    ok = file:delete(
+        filename:join([Dir, "_build/deps/bt6888_a/ebin", atom_to_list(?BASE) ++ ".beam"])
+    ),
+    write_class(Dir, "bt6888_a", New, 'Bt6888Base', 'Object', 2, Block),
+    write_class(
+        Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2, "{ok, _} -> {error, broken}"
+    ),
+    %% sleep: a file counts as the same by its times once it is two seconds old
+    timer:sleep(2100),
+    try
+        {error, _} = sync(Dir),
+        ?assertEqual({ok, ?BASE}, beamtalk_class_metadata:lookup_module('Bt6888Base')),
+        ?assert(erlang:module_loaded(New)),
+        write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2),
+        ?assertMatch({ok, _}, sync(Dir)),
+        ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_module('Bt6888Base'))
+    after
+        beamtalk_test_module:unload(New)
+    end.
+
+%% As one that only defines a protocol.
+a_module_without_a_class_is_unloaded(Dir) ->
+    Module = 'bt@bt6888_b@shapes',
+    Ebin = filename:join(Dir, "_build/deps/bt6888_b/ebin"),
+    write_module(Ebin, version_source(Module, 1)),
+    try
+        ?assertMatch({ok, #{errors := []}}, sync(Dir)),
+        ?assertEqual(1, Module:version()),
+        ok = file:delete(filename:join(Ebin, atom_to_list(Module) ++ ".beam")),
+        ?assertMatch({ok, #{warnings := []}}, sync(Dir)),
+        ?assertNot(erlang:module_loaded(Module))
+    after
+        beamtalk_test_module:unload(Module)
     end.
 
 move_back_and_fail(Dir, New) ->
