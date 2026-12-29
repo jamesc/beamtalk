@@ -67,7 +67,7 @@
 - **Fix: the panel of the IDE no longer jumps to the start of its lists when you leave *Changes* (BT-7359, #7508).**
 - **Fix: signing in to the IDE with OIDC arrives at the page that was asked for, also when the provider shows a sign-in form (BT-7339, #7481).** Before, the browser could go round in circles.
 - **A class of a dependency can be changed live in a workspace (BT-5166, #7485):** with `Dep >> selector => ...` at the prompt, `compile:source:`, MCP `save_method` and the IDE. The change is in memory only and can be undone; it is never written to the dependency. When a sync loads a new version of the dependency, the files win and a warning names the edits that are gone. This also works in a release with `include-compiler`, for its own classes too. A dependency that an older version compiled is compiled again by the next build.
-- **Fix: a release with `include-compiler` uses the compiler that it contains (BT-5166, #7485).** Before, it did not start on a machine without Beamtalk on the `PATH`. Workaround for 0.11.0 and 0.11.2: set `BEAMTALK_COMPILER_PORT_BIN` to the release's `bin/beamtalk-compiler-port`.
+- **Fix: a release with `include-compiler` uses the compiler that it contains (BT-5166, #7485).** Before, one built with `--no-include-erts` did not start on a machine without Beamtalk on the `PATH`. Workaround for 0.11.0 and 0.11.2: set `BEAMTALK_COMPILER_PORT_BIN` to the release's `bin/beamtalk-compiler-port`.
 - **`beamtalk-mcp --print-read-only-tools` prints the names of the tools that only read, one per line (BT-7277, #7437).**
 - **The MCP tools `remove_method`, `rename_method` and `precheck_method` refuse a field they don't know, such as `side` (BT-7277, #7437, #7440).** They work on the instance side only and ignored it before.
 - **An unknown class is reported as `Unknown class: Name`, with a hint (BT-7298, #7444, #7445, #7446):** by the MCP tools `docs`, `read_method` and `save_method`, by `NoSuch >> foo => 1` (it said `Class source not available`), and by `flush` with a selector (`:flush NoSuch>>#foo`), which reported that nothing was flushed. The browse operations of the REPL protocol report it with the kind `class_not_found` instead of `argument_error`.
@@ -116,6 +116,8 @@
 0.11.1 was never released, because the builds of its browser IDE and desktop app failed.
 
 Only fixes for 0.11.0. Your code needs no change, and packages compiled with 0.11.0 still load (`module_abi` is still 9). As before every update, save your live edits (`Workspace flush`) and stop your workspaces before you install.
+
+Known problem, also in 0.11.0: a release with `include-compiler` that is built with `--no-include-erts` does not start on a machine without Beamtalk on the `PATH` (#7485). Workaround: set `BEAMTALK_COMPILER_PORT_BIN` to the release's `bin/beamtalk-compiler-port`.
 
 ### Tooling
 
