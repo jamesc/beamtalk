@@ -49,8 +49,8 @@ Proposed with §5 of the ADR:
 | Place that takes or gives a class's name | Then |
 |---|---|
 | Stored by a program (activities in `exdura`) | `fullName`, to be changed by its author |
-| Default id of a supervisor's child, cache keys, order of classes | `fullName` |
-| `className` in `ClassLoaded`, `ClassRemoved`, `ChangeEntry`, `NodeShapeSkew` and other events | `fullName` |
+| Default id of a supervisor's child, cache keys, order of classes | the identity: short for a package with short names, so unchanged there |
+| `className` in `ClassLoaded`, `ClassRemoved`, `ChangeEntry`, `NodeShapeSkew` and other events | the identity, likewise |
 | `RetryPolicy nonRetryableErrors:` | accepts both; a short name matches every class that has it |
 | `conformsTo: #P`, `usesProtocol: #P` | as `classNamed:`; and an unknown protocol answers `false` without a word today; the prompt should say so |
 | `ClassBuilder name:` | short names only; `@` is refused |

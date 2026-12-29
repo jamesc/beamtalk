@@ -136,7 +136,7 @@ true
 **Two kinds of clash are not so easy**, because every package in them is already in use: an update of one brings a name that another has, or the project adds a class of its own that a dependency has. In the second case the project can choose another name. In the first, a package in use has to be renamed as a whole, or the update has to wait. **The line then belongs on the package that newly brought the name, never on the one that had it.** If an update of `liquid` brings a `Scope` and `liquid` gets full names, old values of `ofs`'s `Scope` keep their meaning, and old values of `liquid`'s other classes can't be read. If `ofs` got them instead, its old values would be taken for `liquid`'s `Scope`, without an error. So:
 
 - `:sync` refuses to give another identity to the classes of a package that is loaded, and says that the workspace has to be restarted. Everything else in the project still loads. **This is the one exception to "hot loading always works"**, accepted with this ADR and to be looked at again when the step is built. The alternative is to go through all actors and values and rename their classes, which can't reach what is on disk.
-- `beamtalk release --upgrade-from` is an error if a short name of the old release now belongs to another class, while the old class is still there under its full name. (A class that only moved from one package with short names to another is no error, as today.) Otherwise it reports the rename and compares the shapes by the old names. Without that the check only said "Removed classes: Scope" and no longer saw a field that had changed its type *(trial)*.
+- `beamtalk release --upgrade-from` refuses in the same way if a class of the old release has another identity in the new one, because its running actors would no longer be instances of it. It names the pairs and compares the shapes by the old names. An option can allow it, for a system that is stopped for the upgrade and has no stored values of these classes. (A class that only moved from one package with short names to another keeps its identity, as today.) Without that the check only said "Removed classes: Scope" and no longer saw a field that had changed its type *(trial)*.
 - Values that are stored have to be dealt with by hand. So do nodes that disagree: a node could compare names with its peer when they connect and log a warning, as it does for shapes (`NodeShapeSkew`).
 
 ### 3. The error says what to do
@@ -154,7 +154,7 @@ true
 
 It works for any package in the graph, also one that only another package uses. Only the project being built decides, as with `[overrides]`. A library that needs two packages with short names has the line for its own build, and each of its users has to write it too. They get this message, not a riddle. With packages that have full names from birth nobody has to.
 
-Between a class of the project and one of a dependency it works the same way, with the dependency in `full`. A package may also name itself there, so that its author can run its tests as a user would have it. For a class in `test/` the error advises another name instead: a test shouldn't change what classes are called in production. Names of the standard library stay reserved.
+Between a class of the project and one of a dependency that is being added it works the same way, with the dependency in `full`. If the dependency is already in use and the project's class is the new one, the error advises another name for the project's class (§2). A package may also name itself there, so that its author can run its tests as a user would have it. For a class in `test/` the error advises another name instead: a test shouldn't change what classes are called in production. Names of the standard library stay reserved.
 
 ### 4. What a plain name means
 
@@ -163,7 +163,7 @@ It depends on the package whose file it is in, and never on which packages have 
 1. `p`'s own `Scope`, if it has one, public or `internal`;
 2. otherwise the one public `Scope` among all packages that `p` can see: those it declares, those they depend on (with today's warning, or today's error if `p` has `strict-deps = true`), and the standard library. **If there are two, that is an error at the use, which lists both**, also if `p` declares only one of them. With `strict-deps` the packages that `p` doesn't declare don't count, since `p` can't mean them;
 3. otherwise E0401, if a package that `p` can see has an `internal` `Scope`;
-4. otherwise what it is today: a warning, and a look-up when the code runs, of `p`'s own class with this name, which may have been added since, then of a class whose identity is exactly this name.
+4. otherwise what it is today: a warning, and a look-up when the code runs, of `p`'s own class with this name, which may have been added since, then of a class without a package, such as one from `ClassBuilder`. Today it finds any class with that name, also one of a package that `p` can't see. That would depend on which packages have full names, so it ends.
 
 So nothing is hidden without a word. If a class of `p` has the name of a public class it can see, `p`'s own wins and its definition gets a warning that says whose it hides. An `internal` class of another package never stops or changes anything for `p`.
 
@@ -173,7 +173,7 @@ Files in `test/`, methods that come from a protocol and files outside any projec
 
 **The compiler works this out for every package, whichever names it has.** The result is a pair, package and name, and types and later phases carry that pair. Only code generation asks whether the package has full names and picks the atom. If a resolved plain name were only a string again, the next phase would have to guess, as today.
 
-**Every compile therefore needs two things**: what the file's package can see, from that package's manifest, and which packages have full names, from the project that is being run. The second is missing today in more places than one. A patch at the prompt takes its scope from the nearest `beamtalk.toml` above the class's file (`compile_method.rs:413`). For a class of `liquid` that is `liquid`'s own, which knows nothing of the project's `[names]`. The patch of `liquid@Scope` would be compiled as `Scope` and replace `ofs`'s class. The trial didn't show it, as its sources had full names. There are [many such places](0174-class-known-by-package-and-name-evidence.md#places-that-compile), so there must be one way into the compiler that can't be called without the two.
+**Every compile therefore needs two things**: what the file's package can see, from that package's manifest, and which packages have full names, from the project that is being run. The second isn't read anywhere yet. A patch at the prompt does carry the running project (`RequestScope::in_workspace`), but only for Erlang modules and aliases. It takes the package's scope from the nearest `beamtalk.toml` above the class's file (`compile_method.rs:413`). For a class of `liquid` that is `liquid`'s own, which knows nothing of the project's `[names]`. The patch of `liquid@Scope` would be compiled as `Scope` and replace `ofs`'s class. The trial didn't show it, as its sources had full names. There are [many such places](0174-class-known-by-package-and-name-evidence.md#places-that-compile), so there must be one way into the compiler that can't be called without the two.
 
 After a change of what a package can see, its files are compiled anew even if they didn't change. The cache of built dependencies has to take that into account. In a workspace that also holds for a class that is added, renamed or removed: the files that use its plain name are compiled again. In a release, code that is loaded keeps the class it was compiled with.
 
@@ -198,15 +198,15 @@ After a change of what a package can see, its files are compiled anew even if th
 | `Beamtalk classNamed: #'liquid@Scope'` | the class |
 | `Beamtalk classNamed: #Scope` | the class whose identity is exactly `#Scope`, so `ofs`'s. If there is none, `nil`, as today; the prompt adds which full names there are |
 
-**`fullName` answers `package@Name` for every class of a package**, also one that isn't in `full`, and `classNamed:` accepts that. For the standard library it is `stdlib@Name`, and for a class without a package the plain name, so whatever `fullName` answers can be looked up. It never picks "the only one with that name", because its answer would then change when a package is added. `class_named/1` for native code and the look-up of rule 4 do the same. So a name stored today is still right if the package gets a line later, or if full names come for all.
+**`fullName` answers `package@Name` for every class of a package**, also one that isn't in `full`, and `classNamed:` accepts that. For the standard library it is `stdlib@Name`, and for a class without a package the plain name, so whatever `fullName` answers can be looked up. It never picks "the only one with that name", because its answer would then change when a package is added. `class_named/1` for native code does the same. So a name stored today is still right if the package gets a line later, or if full names come for all.
 
 **`name` stays short because the author of a package can't know whether a user gives it full names.** With full names in `name`, 10 of `exdura`'s 876 tests failed, all because they compare `e class name` with a symbol like `#WaitTimeoutError`. Such code has to work either way.
 
 The price is that `name` is no longer unique. The standard library uses it as a key in at least six places, and they have to change first: the default id of a supervisor's child, the cache of `JsonMapping` (which would otherwise encode one class with the other's mapping, without an error), `RetryPolicy`, the order of classes, `SystemNavigation`, and the look-up of a class's package. `printString` and several error texts are built from it as well. 
 
-**The principle: what is shown or compared by a person may be `name`; what identifies a class is `fullName`.**
+**The principle: what is shown or compared by a person may be `name`; a key in the running system is the identity (§1); what a program stores is `fullName`.** The identity is the short name for a package with short names, so nothing changes there: a supervisor's child still has the id `#Counter`.
 
-So the default id of a supervisor's child, cache keys and the `className` of events become `fullName`, and `RetryPolicy` accepts both. The [evidence](0174-class-known-by-package-and-name-evidence.md#places-that-take-or-give-a-name) has the decision for each place.
+So the default id of a supervisor's child, cache keys and the `className` of events become the identity, and `RetryPolicy` accepts both. The [evidence](0174-class-known-by-package-and-name-evidence.md#places-that-take-or-give-a-name) has the decision for each place.
 
 Such a stored `fullName` has a price of its own: moving a class to another package breaks it, which a short name survives.
 
@@ -343,7 +343,7 @@ They settle a name in source, not the identity in a running system, so everythin
 - Libraries that begin with full names never clash, with each other or with older ones. Neither author nor user has to do anything, and their classes have one identity everywhere.
 - A clash of two older packages is settled by the user with one line, without a fork and without the author.
 - Adding a package this way changes the identity of no class that exists.
-- Everything that exists stays as it is. Nothing has to be migrated.
+- Everything that exists stays as it is, apart from the exception under [Migration Path](#migration-path).
 - The work in the compiler, `fullName` and the tools is also what full names for all would need.
 
 ### Negative
@@ -393,7 +393,7 @@ Together 13 to 17, or 10 to 14 without step 0. Full names for all would come on 
 
 ## Migration Path
 
-Nothing changes without one of the lines.
+Nothing changes without one of the lines, with one exception: a plain name that the compiler can't resolve, and warns about, no longer finds a class of a package that the file's package can't see (§4, rule 4).
 
 - **`full-names` in a dependency** is an unknown key for an older Beamtalk. It would ignore it with a warning and build the package with short names, so with another identity. A package with the line must therefore set `min-beamtalk`, which an older one obeys unless `BEAMTALK_ALLOW_OLDER_TOOLCHAIN` is set. The line without `min-beamtalk` is an error in every build, not only in `publish`, since a package can come from git or a path.
 - **`[names]`** in the project's own `beamtalk.toml` is an unknown table for an older Beamtalk and an error there. In a dependency's it has no effect.
