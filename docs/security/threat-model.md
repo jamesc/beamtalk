@@ -197,7 +197,8 @@ does. Confirm is consent, not a sandbox:
 Without them the agent reads the project and its own program. With Linear or GitHub it
 reads what others wrote, and a stranger's issue can instruct an agent that can run code.
 So a use of such a server is a question, and after the first one the agent asks in *Auto*,
-too, before it runs code or changes anything, until a new conversation
+too, before it runs code or changes anything, until a new conversation;
+the file of a kept conversation says so, too, and one that doesn't say counts as used
 (`BtAttach.Agent.Permission`, `Conversation`). In *Auto* only the tools that the server
 marks as reading run without a question, and that counts as a use. What that leaves open:
 
@@ -224,9 +225,22 @@ could answer a question itself. It gains no power by that: it runs as the same p
 already. But it is why a question's answer proves nothing to a third party, and why the
 agent is not offered where the front serves more than one person.
 
-**The conversation** is in the front's memory only. Claude Code keeps its own
-transcript under `~/.claude/projects`, with the values the agent has seen. The front's
-log holds no questions, code or results.
+**The conversations** are in the front's memory and in `ide-conversations` in the
+workspace's directory, beside its cookie: questions, answers, steps and the first 4,000
+characters of each result, so also live values. The files are for their owner only (`0600`
+in a directory with `0700`), outside the project, 50 at most, and gone with the workspace or
+when the person deletes one. Files that end in `.used` have the names of the person's own
+servers that a session has used; they stay until the workspace is deleted, so that no other
+conversation with the same session forgets it. Claude Code keeps its own transcript under
+`~/.claude/projects`, with the values the agent has seen; deleting a conversation in the
+panel does not delete that. Evaluated code can read both, as it can read every file of the
+person. The front's log holds no questions, code or results.
+
+**A picture** goes to the model's provider when a person sends it with a question. Only
+PNG, JPEG, GIF and WebP go, judged by their first bytes, none with a
+name that is closed to the agent (`ClosedFiles`), and of a size and number that the
+server checks (`BtAttach.Agent.Picture`). Until then it is in the front's memory only, not
+in a temporary file. A picture can show a secret, and nothing looks for that.
 
 ## Residual risks (accepted)
 

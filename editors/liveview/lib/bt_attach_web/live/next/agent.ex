@@ -18,12 +18,16 @@ defmodule BtAttachWeb.Live.Next.Agent do
   import BtAttachWeb.Live.Next.Components,
     only: [code: 1, cross: 1, diff: 1, doc: 1, folding: 1, pencil: 1, trouble: 1]
 
-  import Phoenix.LiveView, only: [push_event: 3]
+  import Phoenix.LiveView,
+    only: [allow_upload: 3, cancel_upload: 3, consume_uploaded_entry: 3, push_event: 3]
 
   alias BtAttach.Agent, as: Setting
   alias BtAttach.Agent.Choice
   alias BtAttach.Agent.Claude
+  alias BtAttach.Agent.ClosedFiles
   alias BtAttach.Agent.Conversation
+  alias BtAttach.Agent.Picture
+  alias BtAttach.Agent.PictureUpload
   alias BtAttach.Agent.Servers
   alias BtAttach.Agent.Tools
   alias BtAttach.Facade
@@ -51,6 +55,10 @@ defmodule BtAttachWeb.Live.Next.Agent do
       # The questions shown in full.
       agent_whole: MapSet.new(),
       agent_error: nil,
+      # What goes with the next message of this page.
+      agent_pictures: [],
+      # The older conversations while they are listed, else `nil`.
+      agent_older: nil,
       # The long answers shown in full, by their id.
       agent_unfolded: MapSet.new(),
       # What the person ran that goes along with the next question, oldest first.
@@ -61,6 +69,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   def follow(socket) do
     if allowed?(socket) do
       Conversation.subscribe()
+      socket = with_pictures(socket)
 
       case call(fn -> Conversation.snapshot() end) do
         %{} = snapshot -> take(socket, snapshot)
@@ -70,6 +79,53 @@ defmodule BtAttachWeb.Live.Next.Agent do
       socket
     end
   end
+
+  defp with_pictures(socket) do
+    allow_upload(socket, :agent_pictures,
+      accept: Picture.extensions(),
+      max_entries: Picture.max_count(),
+      max_file_size: Picture.max_bytes(),
+      auto_upload: true,
+      writer: fn _name, _entry, _socket -> {PictureUpload, []} end,
+      progress: &uploaded/3
+    )
+  end
+
+  defp uploaded(:agent_pictures, %{done?: true} = entry, socket) do
+    taken =
+      consume_uploaded_entry(socket, entry, &{:ok, Picture.read(entry.client_name, &1.data)})
+
+    full? = length(socket.assigns.agent_pictures) >= Picture.max_count()
+
+    {:noreply,
+     cond do
+       not allowed?(socket) -> socket
+       full? -> trouble(socket, refused(:too_many_files))
+       true -> attach(socket, taken)
+     end}
+  end
+
+  defp uploaded(:agent_pictures, _entry, socket), do: {:noreply, socket}
+
+  defp attach(socket, {:ok, picture}) do
+    picture = %{picture | id: "p#{System.unique_integer([:positive])}"}
+    update(socket, :agent_pictures, &(&1 ++ [picture]))
+  end
+
+  defp attach(socket, {:error, reason}), do: trouble(socket, refused(reason))
+
+  # Which ones to take off, only the person knows.
+  defp too_many_pictures(socket) do
+    if length(socket.assigns.agent_pictures) > Picture.max_count(),
+      do: trouble(socket, refused(:too_many_files)),
+      else: socket
+  end
+
+  defp refused(:too_large), do: "A picture can have 3.7 MB at most."
+  defp refused(:too_wide), do: "A picture can have 8000 pixels on a side at most."
+  defp refused(:closed), do: ClosedFiles.sentence()
+  defp refused(:too_many_files), do: "#{Picture.max_count()} pictures at most go with a message."
+  defp refused(_reason), do: "Only pictures can be added: PNG, JPEG, GIF or WebP."
 
   defp allowed?(%{assigns: assigns}),
     do: assigns[:role] == :owner and match?({:on, _}, Setting.status())
@@ -84,6 +140,8 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
       socket
       |> assign(agent: snapshot, agent_parts: parts)
+      # Another page asked something: that is what counts now.
+      |> update(:agent_older, &if(snapshot.status == :idle, do: &1))
       |> update(:agent_whole, &MapSet.filter(&1, fn id -> is_map_key(parts, id) end))
     else
       socket
@@ -115,13 +173,25 @@ defmodule BtAttachWeb.Live.Next.Agent do
   @brings_in "Not sent: `/name:` and `@name:` would bring in a server's text without a question " <>
                "to you. Ask for it in words instead."
 
-  defp handle(socket, "ask", %{"prompt" => prompt}) when is_binary(prompt) do
-    text =
-      if String.trim(prompt) == "", do: "", else: quotes(socket.assigns.agent_about) <> prompt
+  # Otherwise the question would go without a picture that is on its way here.
+  defp handle(
+         %{assigns: %{uploads: %{agent_pictures: %{entries: [_ | _]}}}} = socket,
+         "ask",
+         _params
+       ),
+       do: socket |> not_asked() |> trouble("A picture is still being read. Send again.")
 
-    case call(fn -> Conversation.ask(text) end) do
+  defp handle(socket, "ask", %{"prompt" => prompt}) when is_binary(prompt) do
+    pictures = Enum.map(socket.assigns.agent_pictures, &%{&1 | id: nil})
+    nothing? = String.trim(prompt) == "" and pictures == []
+    text = if nothing?, do: "", else: quotes(socket.assigns.agent_about) <> prompt
+
+    case call(fn -> Conversation.ask(Conversation, text, pictures) end) do
       :ok ->
-        socket |> assign(:agent_about, []) |> push_event("agent_asked", %{})
+        socket |> assign(agent_about: [], agent_pictures: []) |> push_event("agent_asked", %{})
+
+      {:error, :too_many_pictures} ->
+        socket |> not_asked() |> trouble(refused(:too_many_files))
 
       {:error, :empty} ->
         not_asked(socket)
@@ -188,11 +258,39 @@ defmodule BtAttachWeb.Live.Next.Agent do
   # Back into the box of this page, to change it. Another page may have been faster.
   defp handle(socket, "edit", %{"id" => id}) do
     case call(fn -> Conversation.take_back(number(id)) end) do
-      {:ok, text} -> socket |> Panel.box(:ask) |> push_event("agent_text", %{text: text})
-      {:error, :gone} -> socket
-      :gone -> gone(socket)
+      {:ok, text, pictures} ->
+        pictures
+        |> Enum.reduce(socket, &attach(&2, {:ok, &1}))
+        |> Panel.box(:ask)
+        |> push_event("agent_text", %{text: text})
+        |> too_many_pictures()
+
+      {:error, :gone} ->
+        socket
+
+      :gone ->
+        gone(socket)
     end
   end
+
+  # Files were chosen, dropped or pasted. Those that are refused are taken off at once.
+  defp handle(%{assigns: %{uploads: %{agent_pictures: upload}}} = socket, "picked", _params) do
+    refused =
+      for entry <- upload.entries, [why | _] <- [upload_errors(upload, entry)], do: {entry, why}
+
+    # With too many none goes: which ones to leave out, only the person knows.
+    {gone, reasons} =
+      case upload_errors(upload) do
+        [] -> {Enum.map(refused, &elem(&1, 0)), Enum.map(refused, &elem(&1, 1))}
+        reasons -> {upload.entries, reasons}
+      end
+
+    socket = Enum.reduce(gone, socket, &cancel_upload(&2, :agent_pictures, &1.ref))
+    if reasons == [], do: socket, else: trouble(socket, refused(hd(reasons)))
+  end
+
+  defp handle(socket, "unpick", %{"id" => id}),
+    do: update(socket, :agent_pictures, fn all -> Enum.reject(all, &(&1.id == id)) end)
 
   defp handle(socket, "drop", %{"id" => id}),
     do: done(socket, fn -> Conversation.take_back(number(id)) end)
@@ -206,7 +304,29 @@ defmodule BtAttachWeb.Live.Next.Agent do
   end
 
   defp handle(socket, "stop", _params), do: done(socket, fn -> Conversation.stop() end)
-  defp handle(socket, "new", _params), do: done(socket, fn -> Conversation.clear() end)
+
+  defp handle(socket, "new", _params),
+    do: socket |> assign(:agent_older, nil) |> done(fn -> Conversation.clear() end)
+
+  defp handle(%{assigns: %{agent_older: nil}} = socket, "older", _params), do: list(socket)
+  defp handle(socket, "older", _params), do: assign(socket, :agent_older, nil)
+
+  defp handle(socket, "open", %{"id" => id}) when is_binary(id) do
+    case call(fn -> Conversation.open(id) end) do
+      :ok -> socket |> assign(:agent_older, nil) |> Panel.box(:ask)
+      {:error, :busy} -> trouble(socket, "The agent is at work. Open it when it is done.")
+      {:error, :gone} -> socket |> list() |> trouble("This conversation can't be read any more.")
+      :gone -> gone(socket)
+    end
+  end
+
+  defp handle(socket, "delete", %{"id" => id}) when is_binary(id) do
+    case call(fn -> Conversation.delete(id) end) do
+      :ok -> list(socket)
+      {:error, :not_deleted} -> trouble(socket, "This conversation could not be deleted.")
+      :gone -> gone(socket)
+    end
+  end
 
   defp handle(socket, "mode", %{"mode" => mode}) when mode in ["ask", "auto"],
     do: done(socket, fn -> Conversation.set_mode(String.to_existing_atom(mode)) end)
@@ -235,6 +355,13 @@ defmodule BtAttachWeb.Live.Next.Agent do
   end
 
   defp handle(socket, _event, _params), do: socket
+
+  defp list(socket) do
+    case call(fn -> Conversation.older() end) do
+      older when is_list(older) -> assign(socket, :agent_older, older)
+      _ -> gone(socket)
+    end
+  end
 
   defp run(socket, id), do: Enum.find(socket.assigns.entries, &(&1.id == number(id)))
 
@@ -286,13 +413,13 @@ defmodule BtAttachWeb.Live.Next.Agent do
       else: text
   end
 
-  defp quoted(text) do
+  defp quoted(text, pictures) do
     {quoted, rest} =
       text |> String.split("\n") |> Enum.split_while(&String.starts_with?(&1, "> "))
 
-    # Nothing after them: they are what the person wrote.
+    # With nothing after them they are what the person wrote, unless pictures are the question.
     case quoted != [] and Enum.drop_while(rest, &(&1 == "")) do
-      [_ | _] = rest ->
+      rest when is_list(rest) and (rest != [] or pictures > 0) ->
         {Enum.map_join(quoted, "\n", &String.slice(&1, 2..-1//1)), Enum.join(rest, "\n")}
 
       _ ->
@@ -551,12 +678,29 @@ defmodule BtAttachWeb.Live.Next.Agent do
   attr :agent, :map, required: true
   attr :owner, :string, required: true, doc: "whose the text kept in the browser tab is"
   attr :hidden, :boolean, required: true
+  attr :pictures, :list, required: true, doc: "what goes with the next message"
+  attr :upload, :any, required: true
   slot :inner_block, required: true, doc: "the switch to the other mode"
 
   @doc "The box a question is written in."
   def box(assigns) do
     ~H"""
     <form id="agent-form" class="work-form ask-box" phx-submit="agent_ask" hidden={@hidden}>
+      <ul :if={@pictures != []} class="pictures" aria-label="Pictures for this message">
+        <li :for={picture <- @pictures} id={"agent-#{picture.id}"}>
+          <img src={Picture.address(picture)} alt={picture.name} title={picture.name} />
+          <button
+            type="button"
+            class="icon"
+            phx-click="agent_unpick"
+            phx-value-id={picture.id}
+            title="Remove"
+            aria-label={"Remove #{picture.name}"}
+          >
+            <.cross />
+          </button>
+        </li>
+      </ul>
       <label class="sr" for="agent-in">Ask the agent</label>
       <textarea
         id="agent-in"
@@ -568,6 +712,24 @@ defmodule BtAttachWeb.Live.Next.Agent do
         phx-update="ignore"
         data-owner={@owner}
       ></textarea>
+      <label
+        :if={@upload}
+        class="icon pick"
+        for={@upload.ref}
+        title="Add a picture. You can also paste or drop one"
+      >
+        <span class="sr">Add a picture</span>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
+          <path
+            d="M2.5 3.5h11v9h-11zM3 11l3-3 2.5 2.5L10.5 8.5 13 11M10.2 6.1h.1"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </label>
       <div class="box-row">
         {render_slot(@inner_block)}
         <div class="seg may-do" role="group" aria-label="What the agent may do without asking">
@@ -627,8 +789,89 @@ defmodule BtAttachWeb.Live.Next.Agent do
       </div>
       <span class="sr" role="status">{status(@agent)}</span>
     </form>
+    <form :if={@upload} id="agent-pick" class="sr" phx-change="agent_picked" phx-submit="agent_picked">
+      <.live_file_input upload={@upload} aria-label="Add a picture" />
+    </form>
     """
   end
+
+  attr :agent, :map, required: true
+  attr :listed, :boolean, required: true, doc: "whether the older conversations are listed"
+
+  @doc "The button to the older conversations. Only between turns."
+  def to_older(assigns) do
+    ~H"""
+    <button
+      :if={@agent.status == :idle}
+      id="agent-to-older"
+      type="button"
+      class="icon"
+      phx-click="agent_older"
+      aria-pressed={to_string(@listed)}
+      title="Older conversations"
+      aria-label="Older conversations"
+    >
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
+        <path
+          d="M8 2.2a5.8 5.8 0 1 0 0 11.6A5.8 5.8 0 0 0 8 2.2ZM8 4.8V8l2.3 1.6"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.4"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+    </button>
+    """
+  end
+
+  attr :older, :list, required: true
+  attr :error, :string, required: true
+
+  @doc "The older conversations, in place of the stream and the box."
+  def older(assigns) do
+    ~H"""
+    <div id="agent-older" class="older" phx-window-keydown="agent_older" phx-key="Escape">
+      <.trouble :if={@error}>{@error}</.trouble>
+      <p :if={@older == []} class="mute">There are no older conversations yet.</p>
+      <ul :if={@older != []} aria-label="Older conversations">
+        <li :for={one <- @older} id={"agent-older-#{one.id}"}>
+          <button type="button" class="words" phx-click="agent_open" phx-value-id={one.id}>
+            <span class="what">{one.title}</span>
+            <time class="mute" datetime={DateTime.to_iso8601(DateTime.from_unix!(one.at))}>{at(one.at)}</time>
+          </button>
+          <button
+            type="button"
+            class="icon"
+            phx-click="agent_delete"
+            phx-value-id={one.id}
+            data-confirm={"Delete “#{one.title}”? Claude Code keeps a record of its own until it tidies up."}
+            title="Delete"
+            aria-label="Delete this conversation"
+          >
+            <.cross />
+          </button>
+        </li>
+      </ul>
+    </div>
+    """
+  end
+
+  # In the time of this machine, which is the person's: there is no agent elsewhere.
+  defp at(seconds, now \\ :calendar.local_time()) do
+    {{year, month, day}, {hour, minute, _}} =
+      :calendar.system_time_to_local_time(seconds, :second)
+
+    date = Date.new!(year, month, day)
+
+    case now do
+      {{^year, ^month, ^day}, _} -> "#{two(hour)}:#{two(minute)}"
+      {{^year, _, _}, _} -> Calendar.strftime(date, "%-d %b")
+      _ -> Calendar.strftime(date, "%-d %b %Y")
+    end
+  end
+
+  defp two(number), do: number |> to_string() |> String.pad_leading(2, "0")
 
   attr :entry, :map, required: true
 
@@ -714,7 +957,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   # A message that waits, on one line.
   defp waiting(assigns) do
-    {quoted, text} = quoted(assigns.message.text)
+    {quoted, text} = quoted(assigns.message.text, assigns.message.pictures)
     assigns = assign(assigns, quoted: quoted, text: text)
 
     ~H"""
@@ -722,6 +965,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
       <span class="mute">{if @message.held, do: "Not sent", else: "Next"}</span>
       <span class="what" title={@text}>{@text}</span>
       <span :if={@quoted != ""} class="mute" title={@quoted}>+ code</span>
+      <span :if={@message.pictures > 0} class="mute">+ {count(@message.pictures)}</span>
       <button
         :if={@message.held}
         type="button"
@@ -1015,17 +1259,21 @@ defmodule BtAttachWeb.Live.Next.Agent do
   end
 
   defp entry(%{entry: %{kind: :question}} = assigns) do
-    {quoted, text} = quoted(assigns.entry.text)
+    {quoted, text} = quoted(assigns.entry.text, Map.get(assigns.entry, :pictures, 0))
     assigns = assign(assigns, quoted: quoted, text: text)
 
     ~H"""
     <p :if={@quoted != ""} class="quoted mono" phx-no-format>{@quoted}</p>
-    <p class="lines" phx-no-format>{@text}</p>
+    <p :if={@text != ""} class="lines" phx-no-format>{@text}</p>
+    <p :if={Map.get(@entry, :pictures, 0) > 0} class="mute small">{count(@entry.pictures)}</p>
     """
   end
 
   defp entry(%{entry: %{kind: :error}} = assigns), do: ~H|<.trouble>{@entry.text}</.trouble>|
   defp entry(assigns), do: ~H|<p class="lines">{@entry.text}</p>|
+
+  defp count(1), do: "1 picture"
+  defp count(pictures), do: "#{pictures} pictures"
 
   # All that went to one of the person's servers.
   defp sent(entry), do: visible(entry[:sent] || "")

@@ -682,6 +682,40 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> evaluate(fits, &assert([25, 25, _, true, true] = &1))
     end
 
+    test "pictures are pasted and dropped, and go with a message without a word", %{conn: conn} do
+      # A paste with text in it is text: what copies it adds a picture of it sometimes.
+      give = fn event, text ->
+        """
+        (() => {
+          const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0])
+          const data = new DataTransfer()
+          data.items.add(new File([png], "a.png", { type: "image/png" }))
+          if (#{text}) data.setData("text/plain", "text")
+          const given = { bubbles: true, cancelable: true }
+          document.getElementById("agent-in").dispatchEvent(
+            "#{event}" === "paste"
+              ? new ClipboardEvent("paste", { ...given, clipboardData: data })
+              : new DragEvent("drop", { ...given, dataTransfer: data }))
+        })()
+        """
+      end
+
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected .which button")
+      |> to_agent()
+      |> evaluate(give.("paste", true))
+      |> evaluate(give.("paste", false))
+      |> assert_has(".pictures li", count: 1)
+      |> evaluate(give.("drop", false))
+      |> assert_has(".pictures li", count: 2)
+      |> click(".pictures li:first-child button")
+      |> assert_has(".pictures li", count: 1)
+      |> press("#agent-in", "Enter")
+      |> refute_has(".pictures")
+      |> assert_has(".said.text", text: "image/png")
+    end
+
     # A line's indent is the agent's to choose. It must not move code out of sight while the
     # question can be allowed.
     test "shows all the code it asks about, however far it is indented", %{conn: conn} do

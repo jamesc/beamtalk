@@ -1066,6 +1066,9 @@
       whole={@agent_whole}
       unfolded={@agent_unfolded}
       error={@agent_error}
+      older={@agent_older}
+      pictures={@agent_pictures}
+      upload={assigns[:uploads][:agent_pictures]}
       changed={Enum.count(@changes, &(&1.by == "Agent"))}
     />
   </div>

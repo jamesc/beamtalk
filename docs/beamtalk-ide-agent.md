@@ -46,8 +46,8 @@ instead*. Nothing happens until you click.
 - **You and the agent have sessions of your own.** A name you give a value is unknown to the
   agent, and the other way round. Open a step that ran code and click *Run it here* to
   run the same in yours. Classes, methods and actors are the same for both.
-- **The round button at the top clears what you ran** from the list. *New conversation* makes
-  the agent forget; what you ran stays.
+- **The round button at the top clears what you ran** from the list. *New conversation* starts
+  an empty one with the agent; what you ran stays.
 - **You can run code while the agent works.**
 - **The page beside it can go.** The cross at its top, or Esc on the page, closes it, and the
   conversation has the room. Open anything, or go back in the browser, and the page is there
@@ -63,6 +63,10 @@ instead*. Nothing happens until you click.
   out when the turn has ended. Until then the pencil puts it back into the box, and the
   cross takes it back. If you stop the agent, or a turn fails, it is *Not sent*: send it
   with the arrow, change it, or take it back. To say something at once, stop the agent first.
+- **Pictures go with a question:** paste one, drop it on the box, or choose it with the
+  picture button. The cross takes it off again. Up to 5, each of 3.75 MB and 8000 pixels
+  on a side at most, as PNG, JPEG, GIF or WebP. They leave the IDE when the question is
+  sent, and the list then says how many there were. Claude Code keeps them in its own record.
 - **Each step is one line,** and steps that follow each other become one line when the agent
   goes on. Click it to see them, and a step to see what came back. A long answer is
   folded when you send your next question.
@@ -76,9 +80,17 @@ instead*. Nothing happens until you click.
   can get lost. For something new, start a new conversation: click the ring, or use
   *New conversation* above.
 - **Closing the tab stops nothing.** Open `/next` again and the conversation is there,
-  also with an open question. Stopping the IDE ends the agent and forgets the
-  conversation. In the desktop app closing the window stops the IDE, so
+  also with an open question. Stopping the IDE ends the agent; the conversation is
+  then among the older ones. In the desktop app closing the window stops the IDE, so
   the app asks first if the agent is at work.
+- **The clock at the top lists the older conversations** of this workspace, the latest 50.
+  Click one to read it, and ask to go on with it; it starts in *Confirm* again. The cross
+  deletes one. They are files in `ide-conversations` in the directory of the workspace,
+  readable by you only, and go when the workspace is deleted. What the agent remembers is
+  in Claude Code's own record, which it deletes after 30 days if you haven't set another
+  time. An older conversation can then still be read, but the agent doesn't know it any
+  more. Deleting one here doesn't delete that record.
+  A file with the names of your own servers that the agent used stays, too.
 - **What it changed is under *Changes***, marked *Agent*. A change is live at once and
   not saved. Undo one change, or all of the agent's with *Undo the agent's changes*.
   What you edited or tried out afterwards stays, and the page lists what it left and why.
@@ -165,7 +177,8 @@ claude mcp login linear
 - **In Auto, a tool that only reads runs without a question.** Which ones those are, the
   server says itself, and nobody checks it. A tool that says nothing about it asks.
 - **After the first use, reading included, the agent asks in Auto, too,** before it runs code
-  or changes something, until you start a new conversation. Anyone who can write an issue or a comment
+  or changes something, until you start a new conversation, and again if you open
+  this one later. Anyone who can write an issue or a comment
   can put instructions into it, and the agent might follow them. What you allowed for the
   turn before that is asked again.
 - **You still have to look.** Code can look harmless, and "allow all code for this turn"

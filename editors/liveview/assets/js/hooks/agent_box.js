@@ -37,12 +37,28 @@ export const AgentBox = {
       event.preventDefault()
       this.el.form.requestSubmit()
     })
+    // Pictures, pasted or dropped. The server says which of them it takes.
+    const add = (event, files) => {
+      if (files.length === 0) return
+      event.preventDefault()
+      this.upload("agent_pictures", files)
+    }
+    this.el.addEventListener("paste", (event) => {
+      // Copied text can come with a picture of itself.
+      if (event.clipboardData.types.includes("text/plain")) return
+      add(event, [...event.clipboardData.files])
+    })
+    this.el.form.addEventListener("dragover", (event) => {
+      if (event.dataTransfer.types.includes("Files")) event.preventDefault()
+    })
+    this.el.form.addEventListener("drop", (event) => add(event, [...event.dataTransfer.files]))
     // One at a time: until the server has answered, the box still holds what was sent, and
     // sending again would send it twice. What was written on by then goes afterwards.
     this.sent = null
     this.again = false
     this.el.form.addEventListener("submit", (event) => {
-      const empty = this.el.value.trim() === ""
+      const pictures = this.el.form.querySelector(".pictures") !== null
+      const empty = this.el.value.trim() === "" && !pictures
       if (this.sent === null && !empty) {
         this.sent = this.el.value
         return
