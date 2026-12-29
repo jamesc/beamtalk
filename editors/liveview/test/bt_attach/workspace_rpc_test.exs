@@ -1048,6 +1048,7 @@ defmodule BtAttach.WorkspaceRpcTest do
           send(test_pid, {:sent, op, params})
 
           case op do
+            "load-tests" when is_map_key(params, "background") -> {:value, %{"load" => params}}
             "load-tests" -> {:value, %{"classes" => []}}
             _ -> {:test_results, %{tests: []}}
           end
@@ -1059,11 +1060,31 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert {:ok, _} = Workspace.load_tests("r3")
       assert {:ok, _} = Workspace.run_tests(nil)
 
+      for {class, more} <- [{nil, %{}}, {"CounterTest", %{"class" => "CounterTest"}}] do
+        sent = Map.merge(%{"run" => "r4", "background" => true}, more)
+        assert Workspace.start_loading_tests("r4", class) == {:ok, sent}
+      end
+
       assert_received {:sent, "test-all", %{"run" => "r1"}}
       assert_received {:sent, "test", %{"class" => "CounterTest", "run" => "r2"}}
       assert_received {:sent, "load-tests", %{"run" => "r3"}}
       assert_received {:sent, "test-all", params}
       refute Map.has_key?(params, "run")
+    end
+
+    test "what is not there in the test files or their load is nil, not `:null`" do
+      row = %{"name" => "FooTest", "superclass" => :null}
+      load = %{"run" => "r1", "of" => :null, "state" => "starting"}
+      told = %{"state" => "ready", "classes" => [row], "load" => load}
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, told}))
+
+      assert {:value, %{"classes" => [%{"superclass" => nil}], "load" => %{"of" => nil}}} =
+               Workspace.project_tests(%{"kind" => "classes"})
+
+      assert {:ok, %{"of" => nil}} = Workspace.start_loading_tests("r1", nil)
+
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, %{told | "load" => :null}}))
+      assert {:value, %{"load" => nil}} = Workspace.project_tests(%{"kind" => "load"})
     end
 
     test "cancel_tests/1 sends cancel-tests with the run id, on the short timeout" do

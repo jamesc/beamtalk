@@ -21,6 +21,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Components
   alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.TestFiles
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.TestRunner
 
@@ -35,7 +36,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
       tests_running: false,
       tests_discover_keep_error: false,
       test_op_run: nil,
-      # What was run last: a class, `:all`, or `:load`.
+      # What was run last: a class or `:all`.
       test_of: nil,
       # The last result of each class, by name; nil for a failure of no class.
       test_runs: %{},
@@ -57,11 +58,9 @@ defmodule BtAttachWeb.Live.Next.Tests do
   # ── Running ─────────────────────────────────────────────────────────────────
 
   @doc """
-  Run the tests of `of`, or `:all`, or `:load` them from disk. Asks before a run when
+  Run the tests of `of`, or `:all`. Those that are not loaded are loaded first. Asks when
   the application of the project runs in the same system, or when that is not known.
   """
-  def start(socket, :load), do: go(socket, :load)
-
   def start(%{assigns: %{role: :owner}} = socket, of) do
     case application(socket) do
       [] -> go(socket, of)
@@ -99,46 +98,81 @@ defmodule BtAttachWeb.Live.Next.Tests do
     end
   end
 
-  defp go(socket, of) do
+  defp go(%{assigns: a} = socket, of) do
+    socket = assign(socket, test_ask: nil, test_loaded: false)
+
+    cond do
+      a.role != :owner -> run(socket, of)
+      of == :all and not all_loaded?(a) -> {:noreply, TestFiles.start(socket, nil, :all)}
+      TestFiles.unloaded?(a.rows, of) -> {:noreply, TestFiles.start(socket, of, of)}
+      true -> run(socket, of)
+    end
+  end
+
+  defp all_loaded?(%{rows: rows, test_files: files}),
+    do: files.state == "ready" and not_loaded(rows) == []
+
+  defp run(socket, of) do
+    # `finish/2` can so tell a result from none. The earlier ones stay until then, also when
+    # the run is stopped or fails.
+    socket = assign(socket, test_of: of, test_results: nil)
+
+    case of do
+      :all -> TestRunner.handle_event("run_tests", %{}, socket)
+      class -> TestRunner.handle_event("run_test_class", %{"class" => class}, socket)
+    end
+  end
+
+  # ── Loading ─────────────────────────────────────────────────────────────────
+
+  @doc "Load the test files."
+  def load_files(socket),
+    do: {:noreply, socket |> assign(:test_loaded, false) |> TestFiles.start(nil, nil)}
+
+  @doc "Stop the run, or the load."
+  def stop(%{assigns: assigns} = socket, params) do
+    if TestFiles.loading?(assigns),
+      do: {:noreply, TestFiles.stop(socket)},
+      else: TestRunner.handle_event("tests_stop", params, socket)
+  end
+
+  @doc "Go on after the load of the test files that this page has shown has ended."
+  def loaded(socket, load) do
+    next = socket.assigns.test_next
+    socket = socket |> assign(:test_next, nil) |> Code.load_rows() |> TestFiles.read_files()
+    result = load["result"] || %{}
+    errors = result["errors"] || []
+
     socket =
       assign(socket,
-        test_of: of,
-        test_ask: nil,
-        test_loaded: false,
-        # So that `finish/2` can tell a result from none. The earlier ones stay until
-        # then, also when the run is stopped or fails.
-        test_results: nil
+        # The earlier results are of the code before the load.
+        test_runs: if(load["of"], do: socket.assigns.test_runs, else: %{}),
+        # Not when a file failed: that is said as an error.
+        test_loaded: load["state"] == "finished" and errors == [] and load["of"] == nil,
+        test_seen: load["run"],
+        test_warnings: warnings(socket, result["warnings"])
       )
 
-    {event, params} =
-      case of do
-        :all -> {"run_tests", %{}}
-        :load -> {"load_tests", %{}}
-        class -> {"run_test_class", %{"class" => class}}
-      end
+    rows = socket.assigns.rows
 
-    TestRunner.handle_event(event, params, socket)
+    cond do
+      next == nil or load["state"] != "finished" -> {:noreply, socket}
+      # The load of another page or of one class went before this one.
+      next == :all and load["of"] != nil -> {:noreply, TestFiles.start(socket, nil, :all)}
+      next == :all and loaded_classes(rows) != [] -> run(socket, :all)
+      next == :all -> {:noreply, socket}
+      not TestFiles.unloaded?(rows, next) -> run(socket, next)
+      load["of"] in [nil, next] -> {:noreply, socket}
+      true -> {:noreply, TestFiles.start(socket, next, next)}
+    end
   end
 
-  @doc "Take over what `TestRunner` was `answered`, once a run or a load has ended."
-  def finish(%{assigns: %{test_of: :load}} = socket, {:ok, {:load, {:ok, loaded}}}) do
-    socket = Code.load_rows(socket)
+  @doc "Take over what `TestRunner` was answered, once a run has ended."
+  def finish(%{assigns: %{test_results: nil}} = socket), do: socket
 
-    # The earlier results are of the code before the load.
-    assign(socket,
-      test_runs: %{},
-      # Not when a file failed: that is said as an error.
-      test_loaded: Map.get(loaded, "errors", []) == [],
-      test_warnings: warnings(socket, Map.get(loaded, "warnings"))
-    )
-  end
-
-  def finish(%{assigns: %{test_of: :load}} = socket, _answered), do: Code.load_rows(socket)
-  def finish(%{assigns: %{test_results: nil}} = socket, _answered), do: socket
-
-  def finish(%{assigns: %{test_of: of, test_results: results, rows: rows}} = socket, _answered) do
+  def finish(%{assigns: %{test_of: of, test_results: results, rows: rows}} = socket) do
     tests = results["tests"] || []
-    known = classes(rows)
+    known = loaded_classes(rows)
 
     {earlier, ran} =
       if of == :all do
@@ -322,9 +356,20 @@ defmodule BtAttachWeb.Live.Next.Tests do
 
   # ── What is shown ───────────────────────────────────────────────────────────
 
-  @doc "The loaded classes that can be run, by name."
+  @doc "The classes that can be run, loaded or not, by name."
   def classes(rows),
     do: for(%{"is_test" => true, "name" => name} <- rows, do: name) |> Enum.sort()
+
+  defp loaded_classes(rows), do: rows |> Enum.reject(&TestFiles.unloaded?/1) |> classes()
+
+  @doc "Whether there is something to load, as far as that is known."
+  def loadable?(%{rows: rows, test_files: files}) do
+    not_loaded(rows) != [] or files.broken != [] or
+      (classes(rows) == [] and TestFiles.unsure(files) != nil)
+  end
+
+  @doc "Those of them that are not loaded."
+  def not_loaded(rows), do: rows |> Enum.filter(&TestFiles.unloaded?/1) |> classes()
 
   @doc "Whether `class` can be run."
   def test_class?(rows, class),
@@ -356,16 +401,36 @@ defmodule BtAttachWeb.Live.Next.Tests do
 
   @doc "What to say of the tests of `of`, as `{tone, text}`, or nil when nothing is known."
   def said(assigns, of) do
+    all? = of == :all
+    unsure = TestFiles.unsure(assigns.test_files)
+
     cond do
-      of == :all and none?(assigns) and assigns.test_loaded -> {"mute", "There are none on disk."}
-      of == :all and none?(assigns) -> {"mute", "None are loaded."}
-      of == :all and assigns.test_loaded -> {"good", loaded_text(classes(assigns.rows))}
-      true -> known(assigns, of)
+      all? and none?(assigns) -> {"mute", unsure || "The project has no tests."}
+      all? and assigns.test_loaded -> {"good", "#{class_count(classes(assigns.rows))} loaded."}
+      said = known(assigns, of) -> said
+      all? -> not_loaded_text(assigns)
+      TestFiles.unloaded?(assigns.rows, of) -> {"mute", "Not loaded yet."}
+      true -> nil
     end
   end
 
-  defp loaded_text([_]), do: "1 test class loaded."
-  defp loaded_text(classes), do: "#{length(classes)} test classes loaded."
+  defp class_count([_]), do: "1 test class"
+  defp class_count(classes), do: "#{length(classes)} test classes"
+
+  # What there is before anything was run, and what a load that did not get to its end left.
+  defp not_loaded_text(%{rows: rows, test_load: load}) do
+    count = rows |> classes() |> class_count()
+    ended = if load["state"] == "stopped", do: "Stopped. "
+
+    case length(not_loaded(rows)) do
+      0 -> nil
+      left -> {"mute", "#{ended}#{count}, #{left_text(left, count(rows))}"}
+    end
+  end
+
+  defp count(rows), do: rows |> classes() |> length()
+  defp left_text(all, all), do: "not loaded yet."
+  defp left_text(left, _all), do: "#{left} not loaded yet."
 
   # Nothing to run, and nothing was.
   defp none?(%{rows: rows, test_runs: runs}), do: classes(rows) == [] and runs == %{}
@@ -396,9 +461,15 @@ defmodule BtAttachWeb.Live.Next.Tests do
   defp classes_text(1), do: "1 class"
   defp classes_text(n), do: "#{n} classes"
 
-  # Whether the run that is going on includes `of`.
-  defp running?(%{tests_running: running, test_of: now}, of),
-    do: running and (of == :all or now in [:all, of])
+  # Whether the run that is going on includes `of`, or the load that it comes after.
+  defp running?(%{tests_running: true, test_of: now}, of), do: of == :all or now in [:all, of]
+  defp running?(%{test_next: nil}, _of), do: false
+
+  defp running?(%{test_next: next} = state, of),
+    do: TestFiles.loading?(state) and (of == :all or next in [:all, of])
+
+  # One thing at a time.
+  defp busy?(state), do: state.tests_running or TestFiles.loading?(state)
 
   attr :of, :any, required: true, doc: "a class, or `:all`"
   attr :id, :string, required: true
@@ -432,9 +503,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
       }
       phx-value-class={@of != :all && @of}
       phx-throttle="400"
-      disabled={
-        (@state.tests_running and not @running) or (@of == :all and none?(@state) and not @running)
-      }
+      disabled={(busy?(@state) and not @running) or (@of == :all and none?(@state) and not @running)}
       title={if @running, do: "Stop the tests", else: @label}
       aria-label={if @running, do: "Stop the tests", else: @label}
     >
@@ -452,19 +521,24 @@ defmodule BtAttachWeb.Live.Next.Tests do
 
   @doc "One line: that they run, or what came of it, and before a run where it would be."
   def outcome(assigns) do
+    running = running?(assigns.state, assigns.of)
+
     assigns =
       assign(assigns,
-        running: running?(assigns.state, assigns.of),
+        running: running,
+        # The load of one class shows on its page and on that of all tests.
+        loading:
+          TestFiles.loading?(assigns.state) and
+            (assigns.of == :all or assigns.state.test_load["of"] == assigns.of or running),
         said: said(assigns.state, assigns.of)
       )
 
     ~H"""
     <span role="status">
-      <span :if={@running} class="mute">
-        {if @state.test_of == :load, do: "Loading…", else: "Running…"}
-      </span>
-      <span :if={!@running && @said} class={elem(@said, 0)}>{elem(@said, 1)}</span>
-      <span :if={!@running && !@said && @where && @state.role == :owner} class="mute">
+      <span :if={@loading} class="mute">{TestFiles.progress(@state.test_load)}</span>
+      <span :if={@running && !@loading} class="mute">Running…</span>
+      <span :if={!@running && !@loading && @said} class={elem(@said, 0)}>{elem(@said, 1)}</span>
+      <span :if={!@running && !@loading && !@said && @where && @state.role == :owner} class="mute">
         {if @of == :all, do: "They run", else: "Runs"} in the running system
       </span>
     </span>
@@ -510,17 +584,20 @@ defmodule BtAttachWeb.Live.Next.Tests do
   attr :state, :map, required: true
   attr :class, :string, default: nil
 
-  @doc "Loads the test classes from disk."
+  @doc "Loads the test classes from disk, and while that goes on, stops it."
   def load(assigns) do
+    assigns = assign(assigns, :loading, TestFiles.loading?(assigns.state))
+
     ~H"""
     <button
-      :if={@state.role == :owner}
+      :if={@state.role == :owner and not (@loading and @state.test_load["stopping"] == true)}
       type="button"
       class={["link", @class]}
-      phx-click="load_tests"
+      phx-click={if @loading, do: "tests_stop", else: "load_tests"}
+      phx-throttle="400"
       disabled={@state.tests_running}
     >
-      Load from disk
+      {if @loading, do: "Stop loading", else: "Load from disk"}
     </button>
     """
   end
@@ -538,17 +615,131 @@ defmodule BtAttachWeb.Live.Next.Tests do
         failures: if(r = result_of(assigns.state, assigns.of), do: r.failures, else: []),
         error:
           (assigns.of == :all or assigns.state.test_of in [:all, assigns.of]) &&
-            assigns.state.tests_error
+            assigns.state.tests_error,
+        unloaded: load_trouble(assigns.state, assigns.of)
       )
 
     ~H"""
     <Components.trouble :if={@error}>{@error}</Components.trouble>
+    <Components.trouble :for={line <- @unloaded}>{line}</Components.trouble>
     <div :for={test <- @failures} class="failed">
       <.link :if={test.to} patch={test.to} class="link mono">{if @of == :all and
                                                                    test.name != test.class,
                                                                  do: "#{test.class} » "}{test.name}</.link>
       <span :if={!test.to} class="mono">{test.name}</span>
       <p class="mono small">{test.detail}</p>
+    </div>
+    """
+  end
+
+  # Why the last load did not bring all it was for. It stays until that is loaded, also for a
+  # page that was opened later.
+  defp load_trouble(%{test_load: %{"of" => of} = load} = state, shown)
+       when shown == :all or of in [nil, shown] do
+    missing = if of, do: Enum.filter([of], &TestFiles.unloaded?(state.rows, &1))
+    missing = missing || Enum.filter(state.rows, &TestFiles.unloaded?/1)
+
+    old? = missing == [] and state.test_files.broken == [] and load["run"] != state.test_seen
+
+    if old? or TestFiles.loading?(state) do
+      []
+    else
+      files = for error <- get_in(load, ["result", "errors"]) || [], do: file_error(error)
+      why = load["error"]
+      if(why, do: ["The load ended early: #{why}"], else: []) ++ files
+    end
+  end
+
+  defp load_trouble(_state, _of), do: []
+
+  defp file_error(error) do
+    at = Enum.reject([relative_path(error["path"]), error["line"]], &is_nil/1)
+    Enum.join([Enum.join(at, ":"), error["message"]], ": ")
+  end
+
+  # Below the project's `test` or `src`.
+  defp relative_path(nil), do: nil
+
+  defp relative_path(path) do
+    segments = Path.split(path)
+
+    case Enum.find_index(Enum.reverse(segments), &(&1 in ["test", "src"])) do
+      nil -> path
+      at -> segments |> Enum.take(-(at + 1)) |> Path.join()
+    end
+  end
+
+  attr :page, :map, required: true
+  attr :state, :map, required: true
+
+  @doc """
+  On the page of a class of the project: the tests that name it, to be run from here. On that
+  of a test: the classes that it names.
+  """
+  def section(%{page: %{tests: %{by: by, of: of} = tests}} = assigns) do
+    test? = test_class?(assigns.state.rows, assigns.page.name)
+
+    assigns =
+      assign(assigns,
+        test?: test?,
+        of: if(test?, do: of, else: []),
+        by: Enum.split(by, 12),
+        # What was run or loaded last from here.
+        last:
+          [assigns.state.test_of, assigns.state.test_load["of"]]
+          |> Enum.uniq()
+          |> Enum.filter(&(&1 in by)),
+        asked: with(%{of: asked} <- assigns.state.test_ask, true <- asked in by, do: asked),
+        unsure: TestFiles.uncounted(tests.state)
+      )
+
+    ~H"""
+    <div :if={@of != []} class="sec">
+      <h2>What it tests</h2>
+      <div class="flow">
+        <.link :for={class <- @of} patch={Paths.class(class)} class="sel mono">{class}</.link>
+      </div>
+    </div>
+    <div :if={elem(@by, 0) != [] or not @test?} class="sec">
+      <h2>Tests</h2>
+      <div>
+        <.question :if={@asked} of={@asked} state={@state} back={"#" <> button(@asked)} />
+        <.runs classes={elem(@by, 0)} state={@state} />
+        <details
+          :if={elem(@by, 1) != []}
+          id={"tests-of-#{@page.name}"}
+          phx-mounted={JS.ignore_attributes(["open"])}
+        >
+          <summary>{length(elem(@by, 1))} more</summary>
+          <.runs classes={elem(@by, 1)} state={@state} />
+        </details>
+        <.failures :for={class <- @last} of={class} state={@state} />
+        <p :if={@unsure} class="mute small">{@unsure}</p>
+        <p :if={@by == {[], []} and @unsure == nil} class="mute">No test names it.</p>
+      </div>
+    </div>
+    """
+  end
+
+  def section(assigns), do: ~H""
+
+  attr :classes, :list, required: true
+  attr :state, :map, required: true
+  attr :said, :boolean, default: false, doc: "whether the page says so when none is loaded"
+
+  # Test classes, each with its button and what came of it.
+  defp runs(assigns) do
+    left = not_loaded(assigns.state.rows)
+    left = if assigns.said and length(left) == length(assigns.classes), do: [], else: left
+    assigns = assign(assigns, left: MapSet.new(left))
+
+    ~H"""
+    <div class="tests">
+      <div :for={class <- @classes} class="test">
+        <.control of={class} id={"run-#{class}"} state={@state} />
+        <.link patch={Paths.class(class)} class="link">{class}</.link>
+        <.brief of={class} state={@state} left={class in @left} />
+      </div>
     </div>
     """
   end
@@ -588,23 +779,31 @@ defmodule BtAttachWeb.Live.Next.Tests do
           <span :if={warning.at} class="mute mono">{warning.at}</span>
         </div>
       </details>
-      <div class="tests">
-        <div :for={class <- classes(@state.rows)} class="test">
-          <.control of={class} id={"run-#{class}"} state={@state} />
-          <.link patch={Paths.class(class)} class="link">{class}</.link>
-          <.brief of={class} state={@state} />
-        </div>
-      </div>
+      <p :if={classes(@state.rows) != [] and TestFiles.unsure(@state.test_files)} class="mute small">
+        {TestFiles.unsure(@state.test_files)} There may be more than these.
+      </p>
+      <p :for={file <- @state.test_files.broken} class="amber small">
+        <span class="mono">{relative_path(file)}</span>
+        has an error, so something in it may be missing here.
+      </p>
+      <.runs classes={classes(@state.rows)} state={@state} said />
     </section>
     """
   end
 
   # The result of one class among many.
   defp brief(assigns) do
-    assigns = assign(assigns, r: result_of(assigns.state, assigns.of))
+    state = assigns.state
+    loading? = TestFiles.loading?(state) and state.test_load["of"] == assigns.of
+    assigns = assign(assigns, r: result_of(state, assigns.of), loading: loading?)
 
     ~H"""
-    <span :if={running?(@state, @of)} class="mute small">Running…</span>
+    <span :if={@loading} class="mute small">{TestFiles.progress(@state.test_load)}</span>
+    <span :if={running?(@state, @of) and @state.tests_running} class="mute small">Running…</span>
+    <span
+      :if={@left and @r == nil and not running?(@state, @of) and not @loading}
+      class="mute small"
+    >not loaded</span>
     <span
       :if={@r && !running?(@state, @of)}
       class={[

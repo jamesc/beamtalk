@@ -1150,6 +1150,16 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
+  What is in the project's test files, whether they are loaded or not: the `project-tests` op
+  (BT-7374) with `params` as the op takes them. The answer has `"state"`: while it is `"reading"`,
+  what is missing may still be there.
+  """
+  @spec project_tests(map()) :: {:value, map()} | {:error, term()} | {:badrpc, term()}
+  def project_tests(%{"kind" => _} = params) do
+    with {:value, told} <- dispatch_browse("project-tests", params), do: {:value, nils_in(told)}
+  end
+
+  @doc """
   Run tests via the `test` / `test-all` ops (BT-2557) — the cockpit test-runner
   pane's execution path.
 
@@ -1224,6 +1234,25 @@ defmodule BtAttach.Workspace do
 
       other ->
         {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  @doc """
+  Start a load of the project's tests that belongs to the workspace (BT-7374): it goes on when
+  the page that asked for it is closed. `class` names the one test class to load, with what it
+  needs; `nil` loads all. Answers the load that runs now, which is another one when that was
+  there first, as `project_tests/1` has it for the kind `load`.
+  """
+  @spec start_loading_tests(String.t(), String.t() | nil) :: {:ok, map()} | {:error, term()}
+  def start_loading_tests(run, class)
+      when is_binary(run) and (is_binary(class) or is_nil(class)) do
+    params = maybe_put_param(%{"run" => run, "background" => true}, "class", class)
+
+    case dispatch_simple("load-tests", params) do
+      {:value, %{"load" => %{} = load}} -> {:ok, nils_in(load)}
+      {:error, reason} -> {:error, reason}
+      {:badrpc, reason} -> {:error, {:unreachable, reason}}
+      other -> {:error, {:unexpected_reply, other}}
     end
   end
 
@@ -2681,6 +2710,11 @@ defmodule BtAttach.Workspace do
 
   defp null_to_nil(:null), do: nil
   defp null_to_nil(value), do: value
+
+  # The same for every value in an answer.
+  defp nils_in(%{} = map), do: Map.new(map, fn {key, value} -> {key, nils_in(value)} end)
+  defp nils_in(list) when is_list(list), do: Enum.map(list, &nils_in/1)
+  defp nils_in(value), do: null_to_nil(value)
 
   @doc """
   Current live snapshot of reload-induced findings (ADR 0105 Phase 1,

@@ -150,6 +150,9 @@ defmodule BtAttach.FacadeTest do
           {:ok, [%{"from" => 0, "to" => 3, "severity" => "error", "message" => "boom"}]}
 
     # BT-2557: test-runner pane — discovery + run.
+    def project_tests(params),
+      do: record({:project_tests, params}) && {:value, %{"state" => "ready", "broken" => []}}
+
     def list_tests,
       do: record({:list_tests}) && {:ok, [%{"class" => "FooTest", "selectors" => ["testOne"]}]}
 
@@ -169,6 +172,9 @@ defmodule BtAttach.FacadeTest do
            }}
 
     # BT-2557: load the project's test/ files into the live image.
+    def start_loading_tests(run, class),
+      do: record({:start_loading_tests, run, class}) && {:ok, %{"run" => run}}
+
     def load_tests(run),
       do:
         record({:load_tests, run}) &&
@@ -236,7 +242,7 @@ defmodule BtAttach.FacadeTest do
                      browse_class_definition browse_native_source
                      browse_native_modules browse_native_module_source browse_type_aliases
                      browse_alias_source
-                     list_tests
+                     list_tests project_tests
                      senders implementors required_methods conforming_classes type_users
                      callers_of_native_module keyword_selector symbols
                      git_status git_diff git_log
@@ -910,6 +916,24 @@ defmodule BtAttach.FacadeTest do
       assert {:list_tests} in RecordingClient.calls()
     end
 
+    test "project_tests sends each kind with what it needs" do
+      for {params, sent} <- [
+            {%{kind: :classes}, %{"kind" => "classes"}},
+            {%{kind: :load}, %{"kind" => "load"}},
+            {%{kind: :senders, selector: "go"}, %{"kind" => "senders", "selector" => "go"}},
+            {%{kind: :tests_of, class: "Foo"}, %{"kind" => "tests-of", "class" => "Foo"}},
+            {%{kind: :class, class: "FooTest"}, %{"kind" => "class", "class" => "FooTest"}}
+          ] do
+        assert {:value, %{"state" => "ready"}} = Facade.dispatch(:project_tests, params)
+        assert {:project_tests, sent} in RecordingClient.calls()
+      end
+
+      assert Facade.dispatch(:project_tests, %{kind: :senders}) == {:error, :invalid_params}
+
+      assert Facade.dispatch(:project_tests, %{kind: :class, class: nil}) ==
+               {:error, :invalid_params}
+    end
+
     test "the observer role may list tests (read capability)" do
       observer = %{role: :observer}
 
@@ -936,6 +960,17 @@ defmodule BtAttach.FacadeTest do
 
       assert Facade.dispatch(:run_tests, %{class: nil}, observer) == {:error, :unauthorized}
       assert RecordingClient.calls() == []
+    end
+
+    test "a load that belongs to the workspace has an id and may name a class (BT-7374)" do
+      load = &Facade.dispatch(:load_tests, Map.put(&1, :background, true))
+      assert load.(%{run: "r1"}) == {:ok, %{"run" => "r1"}}
+      assert load.(%{run: "r2", class: "FooTest"}) == {:ok, %{"run" => "r2"}}
+      assert {:start_loading_tests, "r1", nil} in RecordingClient.calls()
+      assert {:start_loading_tests, "r2", "FooTest"} in RecordingClient.calls()
+
+      for bad <- [%{}, %{run: ""}, %{run: "r3", class: 1}],
+          do: assert(load.(bad) == {:error, :invalid_params})
     end
 
     test "load_tests routes to the client (BT-2557)" do

@@ -26,6 +26,7 @@ defmodule BtAttachWeb.Live.Next.Code do
   alias BtAttachWeb.Live.Next.Native
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
+  alias BtAttachWeb.Live.Next.TestFiles
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.Warnings
 
@@ -82,6 +83,7 @@ defmodule BtAttachWeb.Live.Next.Code do
 
     case Facade.dispatch(:browse_classes, %{}, ctx) do
       {:value, rows} when is_list(rows) ->
+        rows = TestFiles.with_tests(rows, socket.assigns.test_files)
         # A class that was removed or renamed is not one to go back to.
         recent =
           Enum.filter(socket.assigns.recent, fn class -> Enum.any?(rows, &(name(&1) == class)) end)
@@ -144,7 +146,8 @@ defmodule BtAttachWeb.Live.Next.Code do
     project != nil and
       not Enum.any?(
         rows,
-        &(origin(&1) == "project" and is_binary(Map.get(&1, "source_file")))
+        &(origin(&1) == "project" and is_binary(Map.get(&1, "source_file")) and
+            not TestFiles.unloaded?(&1))
       )
   end
 
@@ -153,6 +156,7 @@ defmodule BtAttachWeb.Live.Next.Code do
   one, or else the first class there is.
   """
   def first_class(rows) do
+    rows = Enum.reject(rows, &TestFiles.unloaded?/1)
     project = Enum.filter(rows, &(origin(&1) == "project" and Map.get(&1, "is_test") != true))
     filed = Enum.filter(project, &is_binary(Map.get(&1, "source_file")))
 
@@ -217,32 +221,75 @@ defmodule BtAttachWeb.Live.Next.Code do
       {:value, definition} when is_map(definition) ->
         socket
         |> assign(:page, page(socket.assigns.rows, class, definition, sections(class, ctx), ctx))
-        |> then(&if(same?, do: &1, else: assign(&1, method_filter: "")))
-        |> update(:recent, &Enum.take([class | List.delete(&1, class)], @recent_shown))
-        |> assign(uses: nil)
-        |> load_inherited()
-        |> show_method(class, method)
-        |> reveal(class)
+        |> shown(class, method, same?)
+
+      {:error, reason} = error when elem(reason, 1) == :class_not_found ->
+        show_file_class(socket, class, method, same?, error_text(error), ctx)
 
       other ->
-        assign(socket,
-          page: %{
-            name: class,
-            error: error_text(other),
-            unknown: match?({:error, error} when elem(error, 1) == :class_not_found, other)
-          },
-          method: nil,
-          uses: nil
-        )
+        no_page(socket, %{name: class, error: error_text(other)})
     end
   end
 
+  defp shown(socket, class, method, same?) do
+    socket
+    |> then(&if(same?, do: &1, else: assign(&1, method_filter: "")))
+    |> update(:recent, &Enum.take([class | List.delete(&1, class)], @recent_shown))
+    |> assign(uses: nil)
+    |> load_inherited()
+    |> show_method(class, method)
+    |> reveal(class)
+  end
+
+  defp no_page(socket, page), do: assign(socket, page: page, method: nil, uses: nil)
+
+  # A class of the project's tests that is not loaded: the page shows what its file has.
+  defp show_file_class(socket, class, method, same?, unknown, ctx) do
+    case Facade.dispatch(:project_tests, %{kind: :class, class: class}, ctx) do
+      {:value, %{"class" => %{"methods" => _} = row}} ->
+        page = page(socket.assigns.rows, class, row, file_sections(row), ctx)
+
+        socket
+        |> assign(:page, Map.put(page, :unloaded, row))
+        |> shown(class, method, same?)
+
+      {:value, %{"state" => "ready"}} ->
+        no_page(socket, %{name: class, error: unknown})
+
+      {:value, %{"state" => "reading"}} ->
+        no_page(socket, %{name: class, error: nil, state: "reading"})
+
+      _not_read ->
+        no_page(socket, %{name: class, error: "#{unknown} The project's tests could not be read."})
+    end
+  end
+
+  # What a file tells of a class: its methods, without the headings between them.
+  defp file_sections(%{"methods" => methods}) do
+    for {title, class_side} <- [{"Methods", false}, {"Class side", true}],
+        [_ | _] = own <- [Enum.filter(methods, &(&1["class_side"] == class_side))] do
+      side = if class_side, do: "class", else: "instance"
+      own = for m <- own, do: %{selector: m["selector"], side: side}
+      %{title: title, from: nil, methods: own}
+    end
+  end
+
+  defp file_method(%{"methods" => methods}, side, selector),
+    do:
+      Enum.find(
+        methods,
+        &(&1["selector"] == selector and &1["class_side"] == (side == "class"))
+      )
+
   defp page(rows, class, definition, sections, ctx) do
-    row = Enum.find(rows, %{}, &(name(&1) == class))
+    row = Enum.find(rows, definition, &(name(&1) == class))
 
     %{
       name: class,
       error: nil,
+      # What the workspace knows of a class that is only in a test file.
+      unloaded: nil,
+      tests: tests(rows, row, class, ctx),
       line: ancestors(rows, class),
       subclasses:
         rows
@@ -262,6 +309,26 @@ defmodule BtAttachWeb.Live.Next.Code do
       sections: sections,
       inherited: []
     }
+  end
+
+  # Which tests name the class, or for a test which classes of the project it names. Only
+  # for the project's own: many tests name a class like `Array`.
+  defp tests(rows, row, class, ctx) do
+    if origin(row) == "project" do
+      case Facade.dispatch(:project_tests, %{kind: :tests_of, class: class}, ctx) do
+        {:value, %{"state" => state, "tests" => tests, "names" => names}} ->
+          %{state: state, by: for(test <- tests, do: test["class"]), of: tested(rows, names)}
+
+        _not_read ->
+          %{state: "failed", by: [], of: []}
+      end
+    end
+  end
+
+  defp tested(rows, names) do
+    places = ClassList.places(rows)
+    ours? = &match?(%{package: :project, test?: false}, places[&1])
+    names |> Enum.filter(ours?) |> Enum.sort()
   end
 
   # The classes that have every method the protocol asks for, the project's first.
@@ -375,6 +442,14 @@ defmodule BtAttachWeb.Live.Next.Code do
   defp protocol_title(name, "class"), do: "Class side: " <> name
   defp protocol_title(name, _side), do: String.capitalize(name)
 
+  # A superclass can be in a test file that is not loaded either.
+  defp sections(rows, class, ctx) do
+    case Enum.find(rows, &(name(&1) == class and TestFiles.unloaded?(&1))) do
+      nil -> sections(class, ctx)
+      row -> file_sections(row)
+    end
+  end
+
   def toggle_inherited(socket, on?), do: socket |> assign(:inherited, on?) |> load_inherited()
 
   defp load_inherited(%{assigns: %{inherited: true, page: %{line: line} = page}} = socket) do
@@ -382,7 +457,7 @@ defmodule BtAttachWeb.Live.Next.Code do
 
     inherited =
       for class <- Enum.reverse(line),
-          methods = class |> sections(ctx) |> Enum.flat_map(& &1.methods),
+          methods = socket.assigns.rows |> sections(class, ctx) |> Enum.flat_map(& &1.methods),
           methods != [] do
         %{title: "From " <> class, from: class, methods: Enum.sort_by(methods, & &1.selector)}
       end
@@ -412,27 +487,38 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   defp show_method(socket, _class, nil), do: assign(socket, method: nil)
 
-  defp show_method(socket, class, {side, selector}) do
+  defp show_method(%{assigns: %{page: page, rows: rows}} = socket, class, {side, selector}) do
     ctx = RequestContext.build(socket)
-    params = %{class: class, side: side, selector: selector}
-
-    method =
-      case Facade.dispatch(:browse_method_source, params, ctx) do
-        {:value, info} when is_map(info) ->
-          class |> method(side, selector, info) |> with_erlang(info, ctx)
-
-        other ->
-          Map.put(method(class, side, selector, %{}), :error, error_text(other))
-      end
+    method = read_method(page.unloaded, class, side, selector, ctx)
 
     assign(
       socket,
       :method,
       Map.merge(method, %{
         senders: refs(senders(selector, ctx)),
-        implementors: refs(implementors(selector, ctx))
+        implementors: refs(implementors(rows, selector, ctx))
       })
     )
+  end
+
+  defp read_method(nil, class, side, selector, ctx) do
+    case Facade.dispatch(
+           :browse_method_source,
+           %{class: class, side: side, selector: selector},
+           ctx
+         ) do
+      {:value, info} when is_map(info) ->
+        class |> method(side, selector, info) |> with_erlang(info, ctx)
+
+      other ->
+        Map.put(method(class, side, selector, %{}), :error, error_text(other))
+    end
+  end
+
+  # With its comment, which the file has among the code.
+  defp read_method(row, class, side, selector, _ctx) do
+    method = method(class, side, selector, file_method(row, side, selector) || %{})
+    %{method | lines: method.all_lines}
   end
 
   # A `self delegate` method says nothing about what it does: its Erlang does.
@@ -473,22 +559,50 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   # ── Senders and implementors ────────────────────────────────────────────────
 
-  defp refs({sites, error}),
-    do: %{count: length(sites), shown: Enum.take(sites, @refs_shown), error: error}
+  defp refs({sites, error}), do: refs({sites, error, "ready"})
 
-  defp senders(selector, ctx),
-    do: sites(Facade.dispatch(:senders, %{selector: selector}, ctx))
+  defp refs({sites, error, tests}),
+    do: %{
+      count: length(sites),
+      shown: Enum.take(sites, @refs_shown),
+      error: error,
+      # Whether the tests that are not loaded are among them, as of `TestFiles.uncounted/1`.
+      tests: tests
+    }
+
+  # Those that are loaded and those of the test files that are not, as `{sites, error, state}`.
+  defp senders(selector, ctx) do
+    {loaded, error} = sites(Facade.dispatch(:senders, %{selector: selector}, ctx))
+
+    case Facade.dispatch(:project_tests, %{kind: :senders, selector: selector}, ctx) do
+      {:value, %{"state" => state, "sites" => _}} = answer ->
+        {in_tests, _none} = sites(answer)
+        {sort(loaded ++ in_tests), error, state}
+
+      _not_read ->
+        {loaded, error, "failed"}
+    end
+  end
 
   @doc "How many methods send `selector`, or `nil` when that could not be read."
   def count_senders(socket, selector) do
     case senders(selector, RequestContext.build(socket)) do
-      {sites, nil} -> length(sites)
-      {_none, _error} -> nil
+      {sites, nil, "ready"} -> length(sites)
+      _not_sure -> nil
     end
   end
 
-  defp implementors(selector, ctx),
-    do: sites(Facade.dispatch(:implementors, %{selector: selector}, ctx))
+  defp implementors(rows, selector, ctx) do
+    {loaded, error} = sites(Facade.dispatch(:implementors, %{selector: selector}, ctx))
+
+    in_tests =
+      for %{"name" => class, "methods" => methods} = row <- rows,
+          TestFiles.unloaded?(row),
+          %{"selector" => ^selector} = method <- methods,
+          do: site(class, %{"method" => selector, "class_side" => method["class_side"]})
+
+    {sort(loaded ++ in_tests), error}
+  end
 
   @doc """
   The methods that a reply about senders, implementors, callers or users of a type names,
@@ -503,12 +617,14 @@ defmodule BtAttachWeb.Live.Next.Code do
               site = site(class, site),
               do: site
 
-        {found |> Enum.uniq() |> Enum.sort_by(&{&1.class, &1.side, &1.selector}), nil}
+        {sort(found), nil}
 
       other ->
         {[], error_text(other)}
     end
   end
+
+  defp sort(sites), do: sites |> Enum.uniq() |> Enum.sort_by(&{&1.class, &1.side, &1.selector})
 
   defp site(class, %{"method" => method} = row) when is_binary(method) do
     side = if row["class_side"] == true, do: "class", else: "instance"
@@ -523,8 +639,8 @@ defmodule BtAttachWeb.Live.Next.Code do
   @doc "Show everything that has or sends `selector`."
   def show_uses(socket, selector) do
     ctx = RequestContext.build(socket)
-    {implementors, implementors_error} = implementors(selector, ctx)
-    {senders, senders_error} = senders(selector, ctx)
+    {implementors, implementors_error} = implementors(socket.assigns.rows, selector, ctx)
+    {senders, senders_error, tests} = senders(selector, ctx)
 
     same? = match?(%{selector: ^selector}, socket.assigns.uses)
 
@@ -537,10 +653,18 @@ defmodule BtAttachWeb.Live.Next.Code do
         implementors: implementors,
         implementors_error: implementors_error,
         senders: senders,
-        senders_error: senders_error
+        senders_error: senders_error,
+        tests: tests
       }
     )
   end
+
+  @doc "What the workspace said of the test files when it told what the page shows, or `nil`."
+  def tests_state(%{uses: %{tests: state}}), do: state
+  def tests_state(%{method: %{senders: %{tests: state}}}) when state != "ready", do: state
+  def tests_state(%{page: %{tests: %{state: state}}}), do: state
+  def tests_state(%{page: %{state: state}}), do: state
+  def tests_state(_other), do: nil
 
   @doc "The senders on a selector page whose class matches `filter`."
   def filtered_senders(%{senders: senders}, filter) do
@@ -556,6 +680,9 @@ defmodule BtAttachWeb.Live.Next.Code do
   @no_method "none"
 
   @doc "Open the editor on the method shown, or on a new one."
+  # What is only in a file has nothing running to change.
+  def edit(%{assigns: %{page: %{unloaded: %{}}}} = socket, _what), do: socket
+
   def edit(%{assigns: %{method: %{source: source} = m}} = socket, "method") do
     key = {m.class, m.side, m.selector}
 

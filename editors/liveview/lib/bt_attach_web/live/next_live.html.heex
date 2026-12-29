@@ -140,6 +140,7 @@
         open={@open_groups}
         project={@project}
         others={@others}
+        unsure={TestFiles.unsure(@test_files)}
         shown={
           if not shut?(%{
                closed: @closed,
@@ -264,13 +265,14 @@
         <section :if={@view == :code and match?(%{error: error} when is_binary(error), @page)}>
           <h1>{@page.name}</h1>
           <.trouble>{@page.error}</.trouble>
-          <p :if={@page[:unknown] and String.ends_with?(@page.name, "Test")} class="mute">
-            Test classes are loaded only when you ask for them, under <.link
-              patch={Paths.tests()}
-              class="link"
-            >Tests</.link>.
-          </p>
           <.drafts drafts={Enum.filter(Code.open_drafts(@drafts), &(&1.class == @page.name))} />
+        </section>
+
+        <section :if={@view == :code and match?(%{state: "reading"}, @page)}>
+          <h1>{@page.name}</h1>
+          <p class="mute" role="status">
+            The project's tests are being read. It may be one of them…
+          </p>
         </section>
 
         <section :if={@view == :code and match?(%{sections: _}, @page)} data-from={@page.name}>
@@ -284,7 +286,7 @@
           </nav>
           <div class="title">
             <h1>{@page.name}</h1>
-            <About.button :if={@agent} class={@page.name} />
+            <About.button :if={@agent && !@page.unloaded} class={@page.name} />
             <%= if Tests.test_class?(@rows, @page.name) do %>
               <Tests.control of={@page.name} id="run-class" state={assigns} />
               <Tests.outcome of={@page.name} state={assigns} />
@@ -302,7 +304,16 @@
               In Erlang:
               <.link patch={Paths.erlang(@page.name)} class="link mono">{@page.erlang}</.link>
             </span>
-            <span :if={@role == :owner and @page.origin == "project"} class="end">
+            <span
+              :if={@page.unloaded && not Tests.test_class?(@rows, @page.name)}
+              class="mute"
+            >
+              Not loaded yet.
+            </span>
+            <span
+              :if={@role == :owner and @page.origin == "project" and !@page.unloaded}
+              class="end"
+            >
               <button
                 type="button"
                 class="link"
@@ -369,7 +380,7 @@
               value={@method_filter}
               event="filter_methods"
             />
-            <span :if={@role == :owner} class="end">
+            <span :if={@role == :owner and !@page.unloaded} class="end">
               <button type="button" class="link" phx-click="edit" phx-value-what="new-instance">
                 New method
               </button>
@@ -394,6 +405,8 @@
               </.link>
             </div>
           </div>
+
+          <Tests.section page={@page} state={assigns} />
 
           <div :if={@page.protocol?} class="sec">
             <h2>Conforming classes</h2>
@@ -475,7 +488,7 @@
                 running={Code.running_instead(assigns)}
                 draft={Code.draft?(@drafts, @method)}
                 behind={Changes.about(@findings, @method)}
-                owner={@role == :owner}
+                owner={@role == :owner and !@page.unloaded}
                 try={work?(@attached, @role)}
                 rows={@rows}
                 form={if match?(%{kind: :rename_method}, @form), do: @form}
@@ -589,7 +602,7 @@
             {Changes.count(length(@uses.implementors), "method")} with this name, sent from {Changes.count(
               length(@uses.senders),
               "method"
-            )}
+            )}. {TestFiles.uncounted(@uses.tests)}
           </p>
           <h2 class="part">Who has it</h2>
           <div class="flow">
@@ -618,7 +631,9 @@
           <.by_class sites={senders} />
           <.trouble :if={@uses.senders_error}>{@uses.senders_error}</.trouble>
           <p :if={senders == [] and @uses.senders_error == nil} class="mute">
-            {if @uses.senders == [], do: "Nothing sends it by name.", else: "No class matches."}
+            {if @uses.senders == [],
+              do: TestFiles.uncounted(@uses.tests) || "Nothing sends it by name.",
+              else: "No class matches."}
           </p>
         </section>
 
@@ -893,7 +908,7 @@
               <Tests.control of={:all} id="run-tests" state={assigns} />
               <.link patch={Paths.tests()} class="link">Tests</.link>
               <Tests.outcome of={:all} state={assigns} />
-              <Tests.load :if={Tests.classes(@rows) == []} state={assigns} />
+              <Tests.load :if={Tests.loadable?(assigns)} state={assigns} />
               <.link :if={@test_warnings != []} patch={Paths.tests()} class="link">
                 {Tests.warned(assigns)}
               </.link>
@@ -1165,7 +1180,9 @@
         :if={@hits == [] and String.trim(@find_query) != "" and @find_error == nil}
         class="mute pad"
       >
-        {if @find_index, do: "Nothing matches.", else: "Reading the names…"}
+        {if @find_index,
+          do: TestFiles.unsure(@test_files) || "Nothing matches.",
+          else: "Reading the names…"}
       </p>
     </.focus_wrap>
   </div>

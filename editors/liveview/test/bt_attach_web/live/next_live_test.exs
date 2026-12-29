@@ -3480,7 +3480,11 @@ defmodule BtAttachWeb.NextLiveTest do
       }
 
       Stub.set_browse_classes([
-        Map.merge(row, %{"name" => "Counter", "superclass" => "Object"}),
+        Map.merge(row, %{
+          "name" => "Counter",
+          "superclass" => "Object",
+          "source_file" => "src/counter.bt"
+        }),
         Map.merge(row, %{"name" => "SharedTest", "is_test" => false}),
         Map.merge(row, %{"name" => "StubDemoTest", "is_test" => true}),
         Map.merge(row, %{"name" => "LowerTest", "superclass" => "SharedTest", "is_test" => true})
@@ -3580,6 +3584,17 @@ defmodule BtAttachWeb.NextLiveTest do
       click_run(view, @all)
       assert has_element?(view, ".failed", "setUpOnce")
       refute has_element?(view, ".failed a")
+    end
+
+    defp load_from_disk(view) do
+      view |> element("button", "Load from disk") |> render_click()
+      load_goes_on(view)
+    end
+
+    # The page asks for the load twice a second.
+    defp load_goes_on(view) do
+      send(view.pid, {:ask, :test_load})
+      for _ <- 1..3, do: render_async(view)
     end
 
     defp app_runs(over \\ %{}) do
@@ -3689,8 +3704,7 @@ defmodule BtAttachWeb.NextLiveTest do
       click_run(view, @all)
       assert has_element?(view, ".failed")
 
-      view |> element("button", "Load from disk") |> render_click()
-      render_async(view)
+      load_from_disk(view)
       assert has_element?(view, ".title .good", "2 test classes loaded.")
       refute has_element?(view, ".failed")
       refute has_element?(view, ".test .bad")
@@ -3701,32 +3715,45 @@ defmodule BtAttachWeb.NextLiveTest do
 
     test "a load that fails keeps the results, and says why also under Changes", %{conn: conn} do
       Stub.set_load_tests({:error, :nope})
-      rows = Stub.browse_classes() |> elem(1)
-      Stub.set_browse_classes(Enum.reject(rows, & &1["is_test"]))
+
+      Stub.put_test_files([
+        Stub.test_file_class("ShopTest", [{"testOne", "testOne => 1", [], []}])
+      ])
+
       view = open(conn, "/next/changes")
-      view |> element("button", "Load from disk") |> render_click()
-      render_async(view)
+      load_from_disk(view)
       assert has_element?(view, ".trouble", "nope")
       refute page_text(view) =~ "classes loaded."
       assert has_element?(view, "button", "Load from disk")
     end
 
-    test "a load in which a file failed does not say that there is nothing, or that it worked",
-         %{conn: conn} do
-      failed = %{"path" => "test/a_test.bt", "message" => "Expected ]"}
+    test "a load in which a file failed says which, until its classes are loaded", %{conn: conn} do
+      Stub.put_test_files([
+        Stub.test_file_class("ShopTest", [{"testOne", "testOne => 1", [], []}])
+      ])
+
+      failed = %{
+        "path" => "/home/me/shop/test/shop_test.bt",
+        "line" => 3,
+        "message" => "Expected ]"
+      }
+
       Stub.set_load_tests({:ok, %{"classes" => [], "errors" => [failed], "warnings" => []}})
       view = open(conn, "/next/tests")
-      view |> element("button", "Load from disk") |> render_click()
-      render_async(view)
-      assert has_element?(view, ".trouble", "failed to load")
+      load_from_disk(view)
+      assert has_element?(view, ".trouble", "test/shop_test.bt:3: Expected ]")
       refute page_text(view) =~ "classes loaded."
+      refute page_text(view) =~ "/home/me"
 
-      Stub.set_browse_classes(Enum.reject(Stub.browse_classes() |> elem(1), & &1["is_test"]))
-      view = open(conn, "/next/changes")
-      view |> element("button", "Load from disk") |> render_click()
-      render_async(view)
-      assert has_element?(view, ".trouble", "failed to load")
-      refute page_text(view) =~ "none on disk"
+      # A page that is opened later says it as well.
+      view = open(conn, "/next/tests")
+      assert has_element?(view, ".trouble", "Expected ]")
+      assert has_element?(view, ".test", ~r/ShopTest\s+not loaded/)
+
+      loaded = %{"name" => "ShopTest", "is_test" => true, "source_origin" => "project"}
+      Stub.set_browse_classes([loaded | Stub.browse_classes() |> elem(1)])
+      view = open(conn, "/next/tests")
+      refute has_element?(view, ".trouble")
     end
 
     test "after the question the focus goes back to the control that asked", %{conn: conn} do
@@ -3773,7 +3800,7 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/changes")
       view |> element(@all) |> render()
       render_hook(view, "load_tests", %{})
-      render_async(view)
+      load_goes_on(view)
       refute has_element?(view, ".trouble")
       view |> element(".title a", "3 warnings") |> render_click()
 
@@ -3827,18 +3854,148 @@ defmodule BtAttachWeb.NextLiveTest do
       assert Enum.count(Stub.calls(), &(elem(&1, 0) == :implementors)) == 1
     end
 
-    test "tests that are not loaded are said so, and can be loaded", %{conn: conn} do
+    @tests_of_counter [
+      {"testUp", "testUp => Counter new increment", ["increment"], ["Counter", "Array"]},
+      {"testDown", "testDown => 2", [], []}
+    ]
+
+    # Only in a test file, not loaded.
+    defp not_loaded(state \\ "ready"),
+      do: Stub.put_test_files([Stub.test_file_class("UnloadedTest", @tests_of_counter)], state)
+
+    defp now_loaded do
+      row = %{"name" => "UnloadedTest", "superclass" => "TestCase", "is_test" => true}
+      row = Map.merge(row, %{"source_origin" => "project", "source_file" => "test/u.bt"})
+      Stub.set_browse_classes([row | Stub.browse_classes() |> elem(1)])
+    end
+
+    test "a project without tests says so, and while they are read it does not", %{conn: conn} do
       rows = Stub.browse_classes() |> elem(1)
       Stub.set_browse_classes(Enum.reject(rows, & &1["is_test"]))
       view = open(conn, "/next/tests")
-      assert has_element?(view, ".title", "None are loaded.")
+      assert has_element?(view, ".title", "The project has no tests.")
       assert has_element?(view, @all <> "[disabled]")
 
-      Stub.set_browse_classes(rows)
-      view |> element("button", "Load from disk") |> render_click()
+      for {state, said} <- [{"reading", "aren't read yet"}, {"failed", "could not be read"}] do
+        Stub.put_test_files([], state)
+        view = open(conn, "/next/tests")
+        assert has_element?(view, ".title", said)
+        refute page_text(view) =~ "has no tests"
+      end
+    end
+
+    test "a test that is not loaded is in the list and the search, and has a page", %{conn: conn} do
+      not_loaded()
+      view = open(conn, "/next/code/UnloadedTest")
+      assert has_element?(view, ".list .item.on", "UnloadedTest")
+      assert has_element?(view, ".title", "Not loaded yet.")
+      assert has_element?(view, ".doc", "What UnloadedTest is for.")
+      # There is nothing running to change.
+      refute has_element?(view, "[phx-click=edit]")
+      refute has_element?(view, "[phx-click=structure][phx-value-what=rename-class]")
+
+      view |> element(".sel", "testUp") |> render_click()
+      assert has_element?(view, "#open-method", "Counter new increment")
+      refute has_element?(view, "#open-method button")
+
+      render_click(view, "find")
       render_async(view)
-      assert has_element?(view, ".test", "StubDemoTest")
-      assert has_element?(view, @all <> ":not([disabled])")
+      view |> form("#find-form", q: "testDown") |> render_change()
+      assert has_element?(view, ~s|.hit[href="/next/code/UnloadedTest/instance/testDown"]|)
+
+      # The page a project opens on is none of its tests.
+      assert has_element?(open(conn, "/next"), "h1", "Counter")
+    end
+
+    test "who sends a method counts the tests that are not loaded", %{conn: conn} do
+      not_loaded("reading")
+      view = open(conn, "/next/code/Counter/instance/increment")
+      assert has_element?(view, ".refs", "The project's tests aren't counted yet.")
+      refute has_element?(view, ".refs", "Nothing sends it by name")
+      assert has_element?(open(conn, "/next/uses/increment"), "section", "aren't counted yet")
+
+      not_loaded()
+      send(view.pid, {:ask, :test_files})
+      render_async(view)
+      sender = ~s|a[href="/next/code/UnloadedTest/instance/testUp"]|
+      assert has_element?(view, ".refs #{sender}")
+      refute page_text(view) =~ "counted yet"
+      view = open(conn, "/next/uses/increment")
+      assert has_element?(view, "section #{sender}")
+      refute page_text(view) =~ "counted yet"
+    end
+
+    test "a class leads to its tests, a test to what it tests, and it runs from there",
+         %{conn: conn} do
+      not_loaded()
+      app_runs()
+      view = open(conn, "/next/code/Counter")
+      assert has_element?(view, ".test", ~r/UnloadedTest\s+not loaded/)
+      results([{"UnloadedTest", "testUp", "pass"}])
+      view |> element("#run-UnloadedTest") |> render_click()
+      refute {:start_loading_tests, "UnloadedTest"} in Stub.calls()
+      view |> element("#ask-tests button[phx-click=run_tests_asked]") |> render_click()
+      assert {:start_loading_tests, "UnloadedTest"} in Stub.calls()
+      assert has_element?(view, ".test", "Looking for what to load…")
+      refute ran?()
+
+      now_loaded()
+      load_goes_on(view)
+      assert {:run_tests, "UnloadedTest"} in Stub.calls()
+      assert has_element?(view, ".test .good", "1 passed")
+
+      view |> element(".test a", "UnloadedTest") |> render_click()
+      # `Array` is not of this project.
+      assert has_element?(view, ".sec", ~r/What it tests\s+Counter\s*$/)
+    end
+
+    test "all tests run after those that are missing are loaded", %{conn: conn} do
+      not_loaded()
+      view = open(conn, "/next/tests")
+      assert has_element?(view, ".title", "3 test classes, 1 not loaded yet.")
+      view |> element(@all) |> render_click()
+      assert {:start_loading_tests, nil} in Stub.calls()
+      assert has_element?(view, @all <> "[aria-label='Stop the tests']")
+      now_loaded()
+      load_goes_on(view)
+      assert {:run_tests, nil} in Stub.calls()
+    end
+
+    test "a load shows how far it is, also on a page opened later, and can be stopped",
+         %{conn: conn} do
+      not_loaded()
+      going = %{"run" => "r9", "of" => nil, "state" => "compiling", "stopping" => false}
+      Stub.put_test_load(Map.merge(going, %{"done" => 3, "total" => 9}))
+      view = open(conn, "/next/tests")
+      assert has_element?(view, ".title", "Compiling 3 of 9 files…")
+      assert has_element?(view, @all <> "[disabled]")
+      assert has_element?(open(conn, "/next/changes"), ".title", "Compiling 3 of 9 files…")
+
+      view |> element("button", "Stop loading") |> render_click()
+      assert {:cancel_tests, "r9"} in Stub.calls()
+      Stub.put_test_load(Map.merge(going, %{"stopping" => true}))
+      load_goes_on(view)
+      assert has_element?(view, ".title", "Stopping…")
+      refute has_element?(view, "button", "Stop loading")
+      stopped = %{"state" => "stopped", "result" => %{"classes" => [], "errors" => []}}
+      Stub.put_test_load(Map.merge(going, stopped))
+      load_goes_on(view)
+      assert has_element?(view, ".title", "Stopped. 3 test classes, 1 not loaded yet.")
+      assert has_element?(view, "button", "Load from disk")
+      refute ran?()
+    end
+
+    test "a load that broke off says why, and what is missing", %{conn: conn} do
+      not_loaded()
+      Stub.put_test_load(%{"run" => "r9", "of" => nil, "state" => "failed", "error" => "killed"})
+      view = open(conn, "/next/tests")
+      assert has_element?(view, ".trouble", "The load ended early: killed")
+      assert has_element?(view, ".test", ~r/UnloadedTest\s+not loaded/)
+    end
+
+    test "a file with an error may have more in it than is shown", %{conn: conn} do
+      Stub.put_test_files([], "ready", ["/home/me/shop/test/unit/a_test.bt"])
+      assert has_element?(open(conn, "/next/tests"), ".amber", "test/unit/a_test.bt")
     end
 
     test "while one class runs, only that can be stopped on its page", %{conn: conn} do
