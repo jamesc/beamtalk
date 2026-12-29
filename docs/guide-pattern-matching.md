@@ -265,6 +265,7 @@ pull match: [#{"head" => #{"repo" => #{"full_name" => name}}} -> name; _ -> "non
 - Put into one pattern what must be there together. Give a part that may be missing a `match:` of its own, as above.
 - Other keys are ignored at every level, so `#{"head" => #{}}` matches any `Dictionary` under `"head"`, but no `Value`.
 - An `Array`, a `Set` and a `Bag` match no map pattern.
+- Some other values that the runtime builds, such as a `Queue`, a `Stream` or an exception, still match by the names of their inner parts (BT-7449). Don't rely on it: send them messages instead.
 - With `:=` take two steps: `#{"head" => head} := pull`, then `#{"sha" => sha} := head`.
 - A `Value` that was built before a [hot reload](beamtalk-tooling.md#values-built-before-a-reload) added a field has the default of that field.
 
