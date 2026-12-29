@@ -62,12 +62,18 @@ impl CoreErlangGenerator {
             .map(|m| m.selector.name().to_string())
             .collect();
 
-        // Populate auto-generated keyword constructor selector for Value subclass: classes.
+        // Populate auto-generated keyword constructor selectors for Value subclass: classes.
         // This allows `ClassName slot: value` inside a class method to route to the correct
         // class-side constructor instead of falling through to the instance-side getter.
-        self.set_class_slot_constructor_selector(
+        self.set_class_slot_constructor_selectors(
             crate::core_erlang::value_accessors::compute_auto_slot_methods(class)
-                .and_then(|auto| auto.keyword_constructor),
+                .into_iter()
+                .flat_map(|auto| {
+                    auto.keyword_constructor
+                        .into_iter()
+                        .chain(auto.public_constructor)
+                })
+                .collect(),
         );
 
         let mut docs: Vec<Document<'static>> = Vec::new();
@@ -151,7 +157,7 @@ impl CoreErlangGenerator {
             // `in_class_method`, and restoring the selector.
         }
         self.class_method_selectors_mut().clear();
-        self.set_class_slot_constructor_selector(None);
+        self.set_class_slot_constructor_selectors(Vec::new());
         docs.push(self.undefined_class_function_handler_doc(class));
         Ok(Document::Vec(docs))
     }

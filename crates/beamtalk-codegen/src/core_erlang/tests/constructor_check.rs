@@ -91,3 +91,20 @@ fn a_generated_new_calls_its_superclass_outside_the_check() {
     let check = after.find("'check'('Tag', 'new'").expect("check of Tag");
     assert!(snapshot < check, "{code}");
 }
+
+/// The constructor over the public fields runs the defaults of the internal ones
+/// (ADR 0071), so it is checked as `new` is; the one over every field runs none.
+#[test]
+fn a_generated_public_constructor_checks_the_defaults_it_runs() {
+    let field = "  field: name = nil\n  internal field: id = ";
+    assert_eq!(
+        checked(&format!(
+            "Value subclass: Tag\n{field}(Erlang erlang) make_ref\n"
+        )),
+        ["new", "name:"]
+    );
+    assert_eq!(
+        checked(&format!("Value subclass: Tag\n{field}0\n")),
+        Vec::<String>::new()
+    );
+}

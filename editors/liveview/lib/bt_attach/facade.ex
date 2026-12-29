@@ -448,6 +448,7 @@ defmodule BtAttach.Facade do
   defp invoke(:kept_runs, _params, _ctx), do: client().kept_runs()
   defp invoke(:forget_runs, _params, _ctx), do: client().forget_runs()
 
+  defp invoke(:changes, %{turns: true}, _ctx), do: client().changes_and_turns()
   defp invoke(:changes, _params, _ctx), do: client().change_history()
 
   # BT-5199: the Inspector's "Kill actor" action and the actor list, each the

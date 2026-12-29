@@ -65,6 +65,16 @@ test("late slot declarations", () => {
   assert.deepEqual(categorised("  late := 1")[0], [":=", "keyword"]);
 });
 
+test("internal slot declarations", () => {
+  for (const modifiers of [["internal"], ["internal", "late"], ["late", "internal"]]) {
+    const pairs = categorised(`  ${modifiers.join(" ")} state: engine :: WorkflowEngine`);
+    assert.deepEqual(
+      pairs.slice(0, modifiers.length + 1),
+      [...modifiers, "state:"].map((word) => [word, "keyword"]),
+    );
+  }
+});
+
 test("class header modifiers and native: module", () => {
   const pairs = categorised("abstract sealed typed Value subclass: Uuid native: beamtalk_uuid");
   for (const word of ["abstract", "sealed", "typed", "subclass:", "native:"]) {

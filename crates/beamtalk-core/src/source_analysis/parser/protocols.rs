@@ -476,13 +476,13 @@ impl Parser {
             // semantic-analysis concern (`trait_expansion::check_after_
             // hierarchy`, BT-3589) — they parse as ordinary expressions and
             // can't be rejected here.
-            // An optional `late` prefix is looked through (both parse fns
-            // consume it themselves), so `late state:` doesn't leak a phantom
-            // `late` required selector.
-            if is_state_like_declaration_keyword(self.current_kind()) || self.is_at_late_modifier()
+            // An optional `late` or `internal` prefix is looked through (both
+            // parse fns consume it themselves), so `late state:` doesn't leak a
+            // phantom `late` required selector.
+            if is_state_like_declaration_keyword(self.current_kind()) || self.is_at_slot_modifier()
             {
                 let decl_span = if is_class_state_keyword(self.current_kind())
-                    || self.is_at_late_class_state_keyword()
+                    || self.is_at_modified_class_state()
                 {
                     self.parse_classvar_declaration().map(|d| d.span)
                 } else {

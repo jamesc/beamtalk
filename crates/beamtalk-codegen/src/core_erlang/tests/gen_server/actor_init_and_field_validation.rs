@@ -233,6 +233,7 @@ fn make_actor_typed_no_default(field_name: &str, ty: TypeAnnotation) -> Module {
         state: vec![StateDeclaration {
             type_annotation: Some(ty),
             slot_kind: beamtalk_core::ast::SlotKind::default(),
+            is_internal: false,
             ..StateDeclaration::new(Identifier::new(field_name, s), s)
         }],
         ..ClassDefinition::test_at("TestActor", Some("Actor"), ClassKind::Actor, s)

@@ -674,6 +674,52 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> assert_has(".said.step .given", text: "42")
     end
 
+    # Whether a page is wider than its window, and whether the line of a question is.
+    @too_wide """
+    ["html", ".said.changed"].map((name) => {
+      const it = document.querySelector(name)
+      return it.scrollWidth > it.clientWidth
+    })
+    """
+
+    for {where, width} <- [{"a computer", 1280}, {"a phone", 390}] do
+      @tag browser_context_opts: [viewport: %{width: width, height: 800}]
+      test "what was changed for a question is undone with one click, on #{where}", %{conn: conn} do
+        class = "AgentUndo#{System.unique_integer([:positive])}"
+        code = ~s(#{class} class compile: #one source: "one => 1")
+        :ok = BtAttach.Agent.Conversation.set_mode(:auto)
+
+        # The page connects to the workspace.
+        conn = conn |> visit("/next") |> assert_has(".phx-connected #box")
+        session = BtAttach.Workspace.start_session(class)
+        {:ok, _, _, _} = BtAttach.Workspace.eval(session, "Object subclass: #{class}")
+
+        on_exit(fn ->
+          BtAttach.Workspace.eval(session, "#{class} removeFromSystem")
+          BtAttach.Workspace.close_session(session)
+        end)
+
+        conn
+        |> to_agent()
+        |> type("#agent-in", "mcp evaluate " <> Jason.encode!(%{code: code}))
+        |> press("#agent-in", "Enter")
+        |> assert_has(".said.changed .link", text: "1 change in #{class}", timeout: 40_000)
+        |> evaluate(@too_wide, &assert(&1 == [false, false]))
+        |> click(".said.changed button", "Undo")
+        |> assert_has(".said.changed", text: "1 change in #{class}, undone")
+        |> refute_has(".said.changed button")
+        |> assert_has(".said.note", text: "Undone: 1 change in #{class}.")
+        # Its link leads to the changes of this question alone.
+        |> visit("/next/changes?turn=" <> undone_turn())
+        |> assert_has("#of-question", text: "1 change in #{class}, undone")
+      end
+    end
+
+    defp undone_turn do
+      %{entries: entries} = BtAttach.Agent.Conversation.snapshot()
+      Enum.find(entries, &(&1.kind == :question)).turn
+    end
+
     @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
     test "a question has more room on a phone, and shows its beginning first", %{conn: conn} do
       height = "Math.round(document.querySelector('.work').getBoundingClientRect().height)"

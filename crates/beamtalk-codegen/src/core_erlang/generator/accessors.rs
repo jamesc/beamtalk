@@ -421,19 +421,19 @@ impl CoreErlangGenerator {
         &mut self.class_context_mut().sealed_method_selectors
     }
 
-    /// Returns the class slot constructor selector, if any.
-    pub(in crate::core_erlang) fn class_slot_constructor_selector(&self) -> Option<&String> {
+    /// Returns the class slot constructor selectors.
+    pub(in crate::core_erlang) fn class_slot_constructor_selectors(&self) -> &[String] {
         self.class_context
             .as_ref()
-            .and_then(|ctx| ctx.class_slot_constructor_selector.as_ref())
+            .map_or(&[], |ctx| &ctx.class_slot_constructor_selectors)
     }
 
-    /// Sets the class slot constructor selector.
-    pub(in crate::core_erlang) fn set_class_slot_constructor_selector(
+    /// Sets the class slot constructor selectors.
+    pub(in crate::core_erlang) fn set_class_slot_constructor_selectors(
         &mut self,
-        sel: Option<String>,
+        selectors: Vec<String>,
     ) {
-        self.class_context_mut().class_slot_constructor_selector = sel;
+        self.class_context_mut().class_slot_constructor_selectors = selectors;
     }
 
     /// Returns whether we're in a class method body.

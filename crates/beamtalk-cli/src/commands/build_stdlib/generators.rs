@@ -506,12 +506,15 @@ pub(super) fn generate_class_entry(code: &mut String, meta: &ClassMeta) {
     // `meta.auto_kw` (captured before synthesis): `meta.class_methods`
     // already holds the synthesized keyword itself.
     let auto_ctors = if meta.is_value_subclass {
-        match &meta.auto_kw {
-            Some(sel) => {
-                format!("Some(AutoConstructors {{ keyword_constructor: Some(\"{sel}\".into()) }})")
-            }
-            None => "Some(AutoConstructors { keyword_constructor: None })".to_string(),
-        }
+        let selector = |sel: &Option<String>| match sel {
+            Some(sel) => format!("Some(\"{sel}\".into())"),
+            None => "None".to_string(),
+        };
+        format!(
+            "Some(AutoConstructors {{ keyword_constructor: {}, public_constructor: {} }})",
+            selector(&meta.auto_kw),
+            selector(&meta.auto_public_ctor),
+        )
     } else {
         "None".to_string()
     };
@@ -582,6 +585,22 @@ pub(super) fn generate_class_entry(code: &mut String, meta: &ClassMeta) {
             );
         }
         code.push_str("]),\n");
+    }
+
+    // internal_state (ADR 0071): the fields only this package may name.
+    if meta.internal_state.is_empty() {
+        code.push_str("            internal_state: BTreeSet::new(),\n");
+    } else {
+        let fields: Vec<String> = meta
+            .internal_state
+            .iter()
+            .map(|field| format!("\"{field}\".into()"))
+            .collect();
+        let _ = writeln!(
+            code,
+            "            internal_state: BTreeSet::from([{}]),",
+            fields.join(", ")
+        );
     }
 
     // initialize_assigns (ADR 0124 A2a): this class's own `initialize`
