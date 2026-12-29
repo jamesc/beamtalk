@@ -2684,12 +2684,17 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(again, ".entry .string-lines", "Counts")
       refute has_element?(again, ".entry .doc")
 
+      # What `:help` answers is the text itself: a `\n` in it is in the code of an example.
+      add_run(%{code: ":help Counter", form: {:help, ""}, value: ~S(say: "a\nb")})
+      again = open(conn, "/next")
+      assert has_element?(again, ".entry:nth-child(2) .string-lines", ~S(say: "a\nb"))
+
       # A long one says that it was cut, also where its line ends are written as two characters.
       long = ~S("a\nb\nc\n) <> String.duplicate("x", 30_000) <> ~S(")
       add_run(%{code: "Beamtalk help: Ledger", form: {:help, ""}, value: long})
       again = open(conn, "/next")
-      assert has_element?(again, ".entry:nth-child(2) .string-lines")
-      assert has_element?(again, ".entry:nth-child(2) .note", "Only the beginning is shown.")
+      assert has_element?(again, ".entry:nth-child(3) .string-lines")
+      assert has_element?(again, ".entry:nth-child(3) .note", "Only the beginning is shown.")
     end
 
     @tag :tmp_dir
@@ -4517,6 +4522,42 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(first, ".banner", "Not connected")
       assert conn |> open("/next") |> row("Go on with") == [{"Ledger", "/next/code/Ledger"}]
       assert has_element?(second, "h1", "Ledger")
+    end
+
+    test "says that the application runs, and leaves the rest to the banner", %{conn: conn} do
+      application = %{
+        state: "running",
+        name: "my_app",
+        reason: nil,
+        report: nil,
+        missing: [],
+        workspace: nil
+      }
+
+      changed = fn view, now ->
+        Stub.set_application(now)
+        send(view.pid, {:beamtalk_announcement, nil, :ApplicationChanged, nil, %{}})
+        # Until it has read that.
+        render(view)
+      end
+
+      view = open(conn, "/next")
+      assert row(view, "Application") == nil
+
+      changed.(view, application)
+      assert row(view, "Application") == [{"Processes", "/next/processes"}]
+      assert has_element?(view, ".facts .sec", "Running")
+      refute has_element?(view, ".banner.app")
+
+      changed.(view, %{application | state: "stopped"})
+      assert row(view, "Application") == nil
+      assert has_element?(view, ".banner.app", "The application has stopped.")
+
+      changed.(view, application)
+      # While it can't be read, what is known stays.
+      changed.(view, {:error, {:unreachable, :timeout}})
+      assert row(view, "Application") != nil
+      refute conn |> open("/next/package/HTTP") |> row("Application")
     end
 
     test "goes on with a page that was opened while the project didn't answer", %{conn: conn} do
