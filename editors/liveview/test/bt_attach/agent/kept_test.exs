@@ -14,7 +14,11 @@ defmodule BtAttach.Agent.KeptTest do
   setup %{tmp_dir: dir}, do: {:ok, dir: Path.join(dir, "kept")}
 
   defp head(change \\ %{}),
-    do: Map.merge(%{id: Kept.new_id(), at: 5, title: "Why?", session: "s1", used: []}, change)
+    do:
+      Map.merge(
+        %{id: Kept.new_id(), at: 5, title: "Why?", session: "s1", used: [], version: "v1"},
+        change
+      )
 
   @step %{kind: :step, tool: "test", label: "test", what: "A", use: "u", result: "héllo\n"}
 
@@ -35,6 +39,7 @@ defmodule BtAttach.Agent.KeptTest do
     assert :ok = Kept.store(dir, head, entries)
     assert Kept.load(dir, head.id) == {:ok, head, entries}
     assert Kept.list(dir) == [head]
+    assert Kept.look(dir, head.id) == {:ok, head}
     assert (File.stat!(dir).mode &&& 0o777) == 0o700
     assert (File.stat!(Path.join(dir, head.id <> ".json")).mode &&& 0o777) == 0o600
   end

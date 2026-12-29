@@ -71,6 +71,8 @@ defmodule BtAttach.Agent.Conversation do
             # The file it is kept in, and its first words. Nothing is kept before a question.
             kept: nil,
             title: nil,
+            # What this front has last read or written there (`Kept`).
+            version: nil,
             worker: nil,
             mode: :ask,
             questions: [],
@@ -304,9 +306,8 @@ defmodule BtAttach.Agent.Conversation do
         end_worker(state.worker)
         kept = Map.take(state, [:next, :choice, :worked, :waiting])
         state = struct!(new(state.opts), kept)
-        # Not known counts as used.
-        used = if head.used == :unknown, do: ["a server"], else: head.used
-        state = %{state | kept: id, title: head.title, session: head.session, used: used}
+        state = %{state | kept: id, version: head.version, title: head.title}
+        state = %{state | session: head.session, used: used(head)}
         {:reply, :ok, publish(Enum.reduce(entries, state, &add(&2, &1)))}
 
       :error ->
@@ -518,27 +519,57 @@ defmodule BtAttach.Agent.Conversation do
   defp keep(%{kept: nil} = state), do: state
 
   defp keep(state) do
+    state = apart(state)
+    version = Kept.new_id()
+
     head = %{
       id: state.kept,
       at: System.os_time(:second),
       title: state.title,
       session: state.session,
-      used: state.used
+      used: state.used,
+      version: version
     }
 
-    Kept.store(
-      dir(state),
-      head,
-      state.entries |> Enum.reverse() |> Enum.map(&Map.drop(&1, [:id, :at]))
-    )
+    entries = state.entries |> Enum.reverse() |> Enum.map(&Map.drop(&1, [:id, :at]))
 
-    state
+    case Kept.store(dir(state), head, entries) do
+      :ok -> %{state | version: version}
+      {:error, :not_kept} -> state
+    end
   end
+
+  # Another front of the person has gone on with this conversation. Neither may overwrite the
+  # other, so from here on it is one of its own. Both can have the same session of Claude
+  # Code, and then a server that was used there has its texts here, too.
+  defp apart(%{version: version} = state) do
+    case Kept.look(dir(state), state.kept) do
+      {:ok, head} when head.version != version ->
+        new = used(head) -- state.used
+        state = %{state | kept: Kept.new_id(), used: state.used ++ new}
+
+        cond do
+          new == [] -> state
+          state.mode == :auto -> tell_why(%{state | allowed: MapSet.new()})
+          true -> %{state | allowed: MapSet.new()}
+        end
+
+      _ ->
+        state
+    end
+  end
+
+  # Not known counts as used.
+  defp used(%{used: :unknown}), do: ["a server"]
+  defp used(%{used: names}), do: names
 
   # Start a turn. The pictures go with it, and only their number stays here.
   defp begin(state, prompt, pictures, servers) do
     state = add(state, %{kind: :question, text: prompt, pictures: length(pictures)})
-    title = if prompt == "", do: "A picture", else: Kept.title(prompt)
+
+    title =
+      if pictures != [] and Kept.asked(prompt) == "", do: "A picture", else: Kept.title(prompt)
+
     state = %{state | kept: state.kept || Kept.new_id(), title: state.title || title}
     given = Choice.given(state.choice, state.default)
     same_model? = state.choice.model == state.asked.model

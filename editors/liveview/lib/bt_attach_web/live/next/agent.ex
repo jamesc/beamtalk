@@ -413,13 +413,13 @@ defmodule BtAttachWeb.Live.Next.Agent do
       else: text
   end
 
-  defp quoted(text) do
+  defp quoted(text, pictures) do
     {quoted, rest} =
       text |> String.split("\n") |> Enum.split_while(&String.starts_with?(&1, "> "))
 
-    # Nothing after them: they are what the person wrote.
+    # With nothing after them they are what the person wrote, unless pictures are the question.
     case quoted != [] and Enum.drop_while(rest, &(&1 == "")) do
-      [_ | _] = rest ->
+      rest when is_list(rest) and (rest != [] or pictures > 0) ->
         {Enum.map_join(quoted, "\n", &String.slice(&1, 2..-1//1)), Enum.join(rest, "\n")}
 
       _ ->
@@ -957,7 +957,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   # A message that waits, on one line.
   defp waiting(assigns) do
-    {quoted, text} = quoted(assigns.message.text)
+    {quoted, text} = quoted(assigns.message.text, assigns.message.pictures)
     assigns = assign(assigns, quoted: quoted, text: text)
 
     ~H"""
@@ -1259,7 +1259,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   end
 
   defp entry(%{entry: %{kind: :question}} = assigns) do
-    {quoted, text} = quoted(assigns.entry.text)
+    {quoted, text} = quoted(assigns.entry.text, Map.get(assigns.entry, :pictures, 0))
     assigns = assign(assigns, quoted: quoted, text: text)
 
     ~H"""

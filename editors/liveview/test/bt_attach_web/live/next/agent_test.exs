@@ -543,7 +543,14 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       view |> element(".entry [title='Ask about this']") |> render_click()
       add(view, [{"a.png", @png}])
       view |> form("#agent-form", prompt: "") |> render_submit()
-      assert_receive {:asked, {:ask, "> alpha\n" <> _, [%{name: "a.png"}]}}
+      assert_receive {:asked, {:ask, "> alpha\n" <> _ = sent, [%{name: "a.png"}]}}
+
+      entry = %{id: 3, at: 3, kind: :question, text: String.trim(sent), pictures: 1}
+      message = %{id: 7, text: String.trim(sent), held: false, pictures: 1}
+      publish(view, status: :running, entries: [entry], waiting: [message])
+      assert view |> element("#agent-3 .quoted") |> render() =~ "alpha"
+      refute has_element?(view, "#agent-3 .lines")
+      assert has_element?(view, "#agent-next-7", "+ code")
     end
 
     test "nothing else gets in, and not too many", %{conn: conn} do

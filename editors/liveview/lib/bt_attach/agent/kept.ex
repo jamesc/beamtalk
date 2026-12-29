@@ -36,14 +36,16 @@ defmodule BtAttach.Agent.Kept do
 
   @typedoc """
   `used` are the person's own MCP servers that the agent has used in it, or `:unknown`, which
-  counts as some (ADR 0169 Amendment 1).
+  counts as some (ADR 0169 Amendment 1). `version` is another one each time it is written, so
+  that a front sees when another front on this workspace has written the file since.
   """
   @type head :: %{
           id: String.t(),
           at: integer(),
           title: String.t(),
           session: String.t() | nil,
-          used: [String.t()] | :unknown
+          used: [String.t()] | :unknown,
+          version: String.t() | nil
         }
 
   @doc "Where the conversations of this workspace are, or nil if it isn't on this machine."
@@ -58,14 +60,24 @@ defmodule BtAttach.Agent.Kept do
   @spec new_id() :: String.t()
   def new_id, do: Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
 
+  @doc """
+  What the person wrote. What was run and goes along stands before it, each line with a `>`.
+  """
+  @spec asked(String.t()) :: String.t()
+  def asked(text) do
+    text
+    |> String.split("\n")
+    |> Enum.drop_while(&(&1 == "" or String.starts_with?(&1, "> ")))
+    |> Enum.join("\n")
+  end
+
   # Not cut by letters: one can have any number of accents, and the head has to stay short.
   @doc "The first words of a conversation, on one line."
   @spec title(String.t()) :: String.t()
   def title(text) do
-    # What was run and goes along stands before the question, each line with a `>`.
-    asked = text |> String.split("\n") |> Enum.drop_while(&(&1 == "" or &1 =~ ~r/\A> /))
+    asked = asked(text)
 
-    if(asked == [], do: text, else: Enum.join(asked, "\n"))
+    if(asked == "", do: text, else: asked)
     |> String.slice(0, 2 * @max_title)
     |> String.split()
     |> Enum.join(" ")
@@ -92,7 +104,7 @@ defmodule BtAttach.Agent.Kept do
   end
 
   @doc "Write one, and take away the oldest if there are too many."
-  @spec store(Path.t() | nil, head(), [map()]) :: :ok
+  @spec store(Path.t() | nil, head(), [map()]) :: :ok | {:error, :not_kept}
   def store(nil, _head, _entries), do: :ok
 
   def store(dir, head, entries) do
@@ -111,9 +123,13 @@ defmodule BtAttach.Agent.Kept do
         with {:ok, %{used: used}} when used != head.used <- head(file(dir, head.id)),
              do: File.rm(file(dir, head.id))
 
-        :ok
+        {:error, :not_kept}
     end
   end
+
+  @doc "What the list shows of one of them, as it is now."
+  @spec look(Path.t() | nil, String.t()) :: {:ok, head()} | :error
+  def look(dir, id), do: if(dir != nil and id?(id), do: head(file(dir, id)), else: :error)
 
   @doc "One of them, with its entries, oldest first."
   @spec load(Path.t() | nil, String.t()) :: {:ok, head(), [map()]} | :error
@@ -153,7 +169,9 @@ defmodule BtAttach.Agent.Kept do
          true <- id?(id) and Path.basename(file) == id <> ".json",
          true <- is_integer(at) and is_binary(title) do
       session = if is_binary(head["session"]), do: head["session"]
-      {:ok, %{id: id, at: at, title: title, session: session, used: used(head["used"])}}
+      version = if is_binary(head["version"]), do: head["version"]
+      used = used(head["used"])
+      {:ok, %{id: id, at: at, title: title, session: session, used: used, version: version}}
     else
       _ -> :error
     end

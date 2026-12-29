@@ -712,6 +712,50 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       assert may(server, ask(server), "3", "evaluate", %{"code" => "1"}) == :wait
     end
 
+    @tag servers: ["linear"]
+    test "are not overwritten by a second front, and the mark counts in both", context do
+      %{server: one, opts: opts} = context
+      worker = ask(one, "First")
+      says(one, worker, %{"session_id" => "s1"})
+      send(one, {:agent_turn, worker, :ok})
+      _ = Conversation.snapshot(one)
+      two = start_supervised!({Conversation, Keyword.put(opts, :name, :second_front)}, id: :two)
+      [%{id: id}] = Conversation.older(two)
+      :ok = Conversation.open(two, id)
+      :ok = Conversation.set_mode(two, :auto)
+
+      # The first one uses a server; the second one has the conversation from before that.
+      :ok = Conversation.ask(one, "With linear")
+      assert may(one, worker, "1", "mcp__linear__get_issue") == :wait
+      :ok = Conversation.answer(one, "1", :once)
+      send(one, {:agent_turn, worker, :ok})
+      _ = Conversation.snapshot(one)
+
+      other = ask(two, "Without")
+      assert may(two, other, "2", "evaluate", %{"code" => "1"}) == :wait
+      assert Conversation.snapshot(two).used == ["linear"]
+      send(two, {:agent_turn, other, :ok})
+      _ = Conversation.snapshot(two)
+
+      dir = opts[:kept].()
+      assert [_, _] = kept = Kept.list(dir)
+      assert Enum.all?(kept, &(&1.used == ["linear"] and &1.session == "s1"))
+
+      said = fn %{id: id} ->
+        {:ok, _, entries} = Kept.load(dir, id)
+        for %{kind: :question, text: text} <- entries, do: text
+      end
+
+      assert kept |> Enum.map(said) |> Enum.sort() ==
+               [["First", "With linear"], ["First", "Without"]]
+
+      # Each goes on in its own file.
+      :ok = Conversation.ask(one, "More")
+      send(one, {:agent_turn, worker, :ok})
+      _ = Conversation.snapshot(one)
+      assert length(Kept.list(dir)) == 2
+    end
+
     test "keep the session from the moment it is known", %{server: server} do
       worker = ask(server)
       says(server, worker, %{"session_id" => "s1"})
