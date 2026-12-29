@@ -78,7 +78,7 @@ pub use method_category::{
     CategorizeMethodsError, CategorizedMethod, MethodCategory, categorize_methods,
     categorize_methods_in_source, parse_divider_name,
 };
-pub use method_span::{MethodSide, SpanResolveError, resolve_method_span};
+pub use method_span::{MethodSide, SpanResolveError, definition_span, resolve_method_span};
 pub use parser::{
     Diagnostic, DiagnosticCategory, DiagnosticNote, DiagnosticSubject, ProvisionOrigin, Severity,
     equality_operator_is_negated, finished_input, is_equality_operator, is_input_complete,
