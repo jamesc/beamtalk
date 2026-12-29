@@ -312,6 +312,21 @@ defmodule BtAttachWeb.NextBrowserTest do
     )
   end
 
+  @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
+  test "in a narrow window the list has the whole width, and what one opens shows", %{conn: conn} do
+    wide = "document.querySelector('.list').getBoundingClientRect().width"
+
+    conn
+    |> visit("/next/code/Collection?page=closed")
+    |> assert_has(".phx-connected .body.shut")
+    |> click(".bar .phone", "Classes")
+    |> assert_has(".list-open .list .item")
+    |> evaluate(wide, &assert(&1 == 390))
+    # The class whose page was closed.
+    |> click("#next .list .item[href='/next/code/Collection']", "Collection")
+    |> assert_has(".body:not(.shut) #page h1", text: "Collection")
+  end
+
   test "the line beside the panel moves, is remembered, and keeps the end in view", %{conn: conn} do
     width = "Math.round(document.querySelector('.work').getBoundingClientRect().width)"
 
@@ -347,13 +362,15 @@ defmodule BtAttachWeb.NextBrowserTest do
     document.dispatchEvent(mouse("mousemove", x + 80))
     document.dispatchEvent(mouse("mouseup", x + 80))
     """)
-    |> evaluate(width, &assert(&1 in 339..341))
+    |> evaluate(width, &assert(&1 == 340))
     |> evaluate(at_end, &assert(&1 == [true, true]))
     |> visit("/next/changes")
     |> assert_has(".phx-connected #work-line")
-    |> evaluate(width, &assert(&1 in 339..341))
+    |> evaluate(width, &assert(&1 == 340))
     |> press("#work-line", "ArrowLeft")
-    |> evaluate(width, &assert(&1 in 358..362))
+    |> evaluate(width, &assert(&1 == 360))
+    |> press("#work-line", "ArrowRight")
+    |> evaluate(width, &assert(&1 == 340))
     |> evaluate(
       "document.getElementById('work-line').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))"
     )
