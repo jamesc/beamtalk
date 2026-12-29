@@ -166,12 +166,10 @@ TestCase subclass: SubprocessTest
     ] on: Error do: [:e | e hint]
     self assert: (hint includesSubstring: "before `close`")
 
-  testCloseThroughATimeoutProxy =>
+  testCloseWithATimeLimit =>
     agent := (Subprocess open: self sleepExe args: self sleepArgs) unwrap
-    proxy := agent withTimeout: 5000
-    self assert: proxy close equals: nil
-    self assert: proxy close equals: nil
-    proxy stop
+    self assert: (agent perform: #close withArguments: #() timeout: 5000) equals: nil
+    self assert: (agent perform: #close withArguments: #() timeout: 5000) equals: nil
 
   testStopLifecycle =>
     // Standard Actor lifecycle: isAlive, stop, deny isAlive

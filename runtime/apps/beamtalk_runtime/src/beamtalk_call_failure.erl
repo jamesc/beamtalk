@@ -31,7 +31,9 @@ on who the callee is. Each caller maps `other` to its own error:
 
 -include("beamtalk.hrl").
 
--export([classify/2, callee_ended/1, unreachable_node/2, erpc/5, erpc/6, tolerate_gone/2, tolerate_gone/3]).
+-export([
+    classify/2, callee_ended/1, unreachable_node/2, erpc/5, erpc/6, tolerate_gone/2, tolerate_gone/3
+]).
 -export([when_room/2, no_room/1, no_room_error/3]).
 -export([remote_call_timeout/0, without_arguments/1, callee_reason/1]).
 
