@@ -320,7 +320,8 @@ Object subclass: Actor
   /// every connected node.
   ///
   /// Error cases: as `named:`, plus `type_error` when `scope` is neither
-  /// `#local` nor `#global`.
+  /// `#local` nor `#global`. When the node of a `#global` name does not answer,
+  /// the error is `name_not_registered` too, though the actor may still run.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -332,8 +333,8 @@ Object subclass: Actor
   /// Return every currently-registered Beamtalk actor as `Actor` proxies.
   ///
   /// Filters out raw Erlang-registered processes (kernel, logger, user FFI
-  /// registrations) — only actors carrying the `'$beamtalk_actor'` marker
-  /// appear. Each returned proxy carries its real class, so
+  /// registrations): the actors that `Actor named:` finds, also one that is
+  /// still starting. Each returned proxy carries its real class, so
   /// `Actor allRegistered first class` returns the concrete subclass, not
   /// `Actor`.
   ///

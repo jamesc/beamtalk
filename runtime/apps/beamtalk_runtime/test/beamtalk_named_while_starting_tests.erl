@@ -76,6 +76,14 @@ while_supervisor_starts(Fun) ->
         Fun
     ).
 
+%% Whether `Actor allRegistered` has the actor under its (local) name.
+is_listed() ->
+    Listed = beamtalk_actor_ffi:allRegistered(beamtalk_class_object:new(?CLASS)),
+    lists:member(
+        {?CLASS, {registered, ?NAME}},
+        [{Class, Ref} || #beamtalk_object{class = Class, pid = Ref} <- Listed]
+    ).
+
 named(Scope, Class) ->
     beamtalk_actor_ffi:named_lookup(Scope, Class, ?NAME, 'named:').
 
@@ -91,6 +99,7 @@ actor_is_found_while_it_starts_test_() ->
                 ?assertMatch(#beamtalk_object{class = ?CLASS, class_mod = ?MODULE}, Found),
                 ?assertEqual(Ref, Found#beamtalk_object.pid),
                 ?assertEqual([?CLASS], beamtalk_actor_registry:pid_class_candidates(Pid)),
+                ?assertEqual(Scope =:= local, is_listed()),
                 %% What is sent to it now is answered once it has started.
                 Request = gen_server:send_request(Pid, ping),
                 Pid ! go_on,
@@ -110,6 +119,7 @@ process_that_is_not_an_actor_is_wrong_class_test() ->
     true = register(?NAME, Pid),
     try
         ?assertMatch({error, #beamtalk_error{kind = wrong_class}}, named(local, ?CLASS)),
+        ?assertNot(is_listed()),
         ?assertMatch(
             #beamtalk_error{kind = wrong_class},
             beamtalk_actor_ffi:no_class_error(Pid, ?CLASS, ?NAME, 'named:')
@@ -125,6 +135,15 @@ actor_that_ended_during_the_lookup_is_not_registered_test() ->
         #beamtalk_error{kind = name_not_registered, class = ?CLASS, selector = 'named:'},
         beamtalk_actor_ffi:no_class_error(Pid, ?CLASS, ?NAME, 'named:')
     ).
+
+%% The actor may still run there, so the error doesn't say that the name is free or that
+%% the process is somebody else's.
+actor_on_a_node_that_does_not_answer_is_reported_as_such_test() ->
+    Pid = beamtalk_dist_test_helper:unreachable_pid(bt7380_ghost),
+    ?assertEqual(unknown, beamtalk_actor_registry:pid_class_candidates_remote_safe(Pid)),
+    #beamtalk_error{kind = name_not_registered, hint = Hint} =
+        beamtalk_actor_ffi:no_class_error(Pid, ?CLASS, ?NAME, 'named:'),
+    ?assert(beamtalk_test_assert:contains(Hint, <<"did not answer">>)).
 
 %%% ---------------------------------------------------------------------
 %%% Supervisors

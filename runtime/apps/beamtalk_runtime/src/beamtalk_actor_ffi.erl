@@ -674,6 +674,8 @@ named_lookup(Scope, ReceiverClass, Name, Selector) ->
             of
                 none ->
                     {error, no_class_error(Pid, ReceiverClass, Name, Selector)};
+                unknown ->
+                    {error, node_not_asked_error(Pid, ReceiverClass, Name, Selector)};
                 {shared, Candidates} ->
                     %% BT-4664: a `native:` actor whose backing module is shared
                     %% by several live classes — a Beamtalk actor, but the
@@ -761,8 +763,7 @@ name_not_registered_error(ReceiverClass, Name, Selector) ->
 
 %% Why the process found under `Name` has no class. Only one that is alive is somebody
 %% else's: one that ended after the name was looked up was an actor, maybe one that its
-%% supervisor is about to start again, and has no name any more (BT-7380). The same
-%% goes for one on a node that can't be asked.
+%% supervisor is about to start again, and has no name any more (BT-7380).
 -spec no_class_error(pid(), atom(), atom(), atom()) -> #beamtalk_error{}.
 no_class_error(Pid, ReceiverClass, Name, Selector) ->
     case beamtalk_pid:probe_alive(Pid) of
@@ -774,17 +775,31 @@ no_class_error(Pid, ReceiverClass, Name, Selector) ->
                 "Name '~ts' is registered to a non-Beamtalk process",
                 [Name]
             );
-        _ ->
-            name_not_registered_error(ReceiverClass, Name, Selector)
+        {ok, false} ->
+            name_not_registered_error(ReceiverClass, Name, Selector);
+        {error, _} ->
+            node_not_asked_error(Pid, ReceiverClass, Name, Selector)
     end.
+
+%% The node of a `global` name's process did not say which class it has. The actor is
+%% out of reach, which says nothing about whether it still runs.
+-spec node_not_asked_error(pid(), atom(), atom(), atom()) -> #beamtalk_error{}.
+node_not_asked_error(Pid, ReceiverClass, Name, Selector) ->
+    beamtalk_error:new_fmt(
+        name_not_registered,
+        ReceiverClass,
+        Selector,
+        "Name '~ts' belongs to a process on ~ts, which did not answer; it may still be running",
+        [Name, node(Pid)]
+    ).
 
 -doc """
 FFI shim for `class allRegistered -> List(Actor)`.
 
 Returns a list of `#beamtalk_object{}` proxies for every currently-registered
-Beamtalk actor (those carrying the `'$beamtalk_actor'` marker, or a
-`native:` actor's backing process, whose class `pid_class_name/1` derives from
-its backing module, BT-4657). Kernel
+Beamtalk actor (those carrying the `'$beamtalk_actor'` marker, and a `native:`
+actor's backing process or an actor that is still starting, whose class
+`pid_class_name/1` derives from its module, BT-4657, BT-7380). Kernel
 processes and raw OTP-registered processes are excluded.
 """.
 -spec allRegistered(#beamtalk_object{}) -> [#beamtalk_object{}].
@@ -1116,7 +1131,10 @@ proxy_pid(#beamtalk_object{class = ClassName, pid = Other}, Selector) ->
 %% process of that module, so answering with the receiver's class (or its one
 %% matching descendant) rather than the class the process was spawned through
 %% is not a misclassification.
--spec resolve_named_class(atom(), [atom()]) -> none | {ok, atom()} | {shared, [atom()]}.
+-spec resolve_named_class(atom(), [atom()] | unknown) ->
+    none | unknown | {ok, atom()} | {shared, [atom()]}.
+resolve_named_class(_ReceiverClass, unknown) ->
+    unknown;
 resolve_named_class(_ReceiverClass, []) ->
     none;
 resolve_named_class(_ReceiverClass, [Class]) ->

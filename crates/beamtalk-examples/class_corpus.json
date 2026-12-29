@@ -276,13 +276,13 @@
       {
         "selector": "named:scope:",
         "signature": "named: name scope: scope",
-        "doc": "Look up an actor by name in the requested cluster scope, checked\nagainst the receiver class.\n\n`scope: #local` behaves identically to `named:` (this node's local\nregistry). `scope: #global` checks OTP's cluster-wide `global`\nregistry instead — the same name resolves to the same actor from\nevery connected node.\n\nError cases: as `named:`, plus `type_error` when `scope` is neither\n`#local` nor `#global`.\n\n## Examples\n```beamtalk\ns := (Scheduler named: #scheduler scope: #global) unwrap\n```",
+        "doc": "Look up an actor by name in the requested cluster scope, checked\nagainst the receiver class.\n\n`scope: #local` behaves identically to `named:` (this node's local\nregistry). `scope: #global` checks OTP's cluster-wide `global`\nregistry instead — the same name resolves to the same actor from\nevery connected node.\n\nError cases: as `named:`, plus `type_error` when `scope` is neither\n`#local` nor `#global`. When the node of a `#global` name does not answer,\nthe error is `name_not_registered` too, though the actor may still run.\n\n## Examples\n```beamtalk\ns := (Scheduler named: #scheduler scope: #global) unwrap\n```",
         "class_side": true
       },
       {
         "selector": "allRegistered",
         "signature": "allRegistered",
-        "doc": "Return every currently-registered Beamtalk actor as `Actor` proxies.\n\nFilters out raw Erlang-registered processes (kernel, logger, user FFI\nregistrations) — only actors carrying the `'$beamtalk_actor'` marker\nappear. Each returned proxy carries its real class, so\n`Actor allRegistered first class` returns the concrete subclass, not\n`Actor`.\n\nIntended for tooling and REPL discovery; production code should use\n`Actor named:` to address known names directly.\n\nThis lists only **name-registered** actors. To list *every* live actor\n(named or not) use `Node current actors`; every registered actor is also\nin that set.\n\n## Examples\n```beamtalk\nActor allRegistered  // => #(Actor(TranscriptStream, registered, Transcript))\n```",
+        "doc": "Return every currently-registered Beamtalk actor as `Actor` proxies.\n\nFilters out raw Erlang-registered processes (kernel, logger, user FFI\nregistrations): the actors that `Actor named:` finds, also one that is\nstill starting. Each returned proxy carries its real class, so\n`Actor allRegistered first class` returns the concrete subclass, not\n`Actor`.\n\nIntended for tooling and REPL discovery; production code should use\n`Actor named:` to address known names directly.\n\nThis lists only **name-registered** actors. To list *every* live actor\n(named or not) use `Node current actors`; every registered actor is also\nin that set.\n\n## Examples\n```beamtalk\nActor allRegistered  // => #(Actor(TranscriptStream, registered, Transcript))\n```",
         "class_side": true
       },
       {
