@@ -21,13 +21,14 @@ defmodule BtAttach.DocFormat.Inline do
   @doc """
   The text as HTML, all of it escaped but for the tags of its spans.
 
-  `class_link` is as the `:class_link` option of `BtAttach.DocFormat.to_html/2`.
+  `class_link` and `code_link` are as the options of `BtAttach.DocFormat.to_html/2`.
   """
-  @spec html(binary(), (binary() -> Phoenix.HTML.Safe.t() | nil) | nil) :: iodata()
-  def html(text, class_link \\ nil) do
+  @spec html(binary(), link, link) :: iodata()
+        when link: (binary() -> Phoenix.HTML.Safe.t() | nil) | nil
+  def html(text, class_link \\ nil, code_link \\ nil) do
     text
     |> scan(nil, "", [])
-    |> Enum.map(&see(&1, class_link))
+    |> Enum.map(&linked(&1, class_link, code_link))
     |> pair([])
     |> Enum.map(&node_html/1)
   end
@@ -40,7 +41,8 @@ defmodule BtAttach.DocFormat.Inline do
 
   # Cut the text into nodes: `{:text, text}`, `{:html, iodata}` for a finished span,
   # and `{:run, character, count, opens?, closes?}` for a run that may be emphasis.
-  # `{:class, name}` is the class an `@see` line names. `before` is the character
+  # `{:class, name}` is the class an `@see` line names, and `{:code, code}` a span of code.
+  # `before` is the character
   # before `text`, `plain` the text not yet in a node.
   defp scan("", _before, plain, nodes), do: Enum.reverse(flush(plain, nodes))
 
@@ -66,7 +68,7 @@ defmodule BtAttach.DocFormat.Inline do
     rest = after_prefix(text, ticks)
 
     case String.split(rest, ~r/(?<!`)#{ticks}(?!`)/, parts: 2) do
-      [code, rest] -> scan(rest, ?`, "", [{:html, code(code)} | flush(plain, nodes)])
+      [code, rest] -> scan(rest, ?`, "", [{:code, code} | flush(plain, nodes)])
       [_] -> scan(rest, ?`, plain <> ticks, nodes)
     end
   end
@@ -114,14 +116,21 @@ defmodule BtAttach.DocFormat.Inline do
   defp scan_char(<<byte, rest::binary>>, _before, plain, nodes),
     do: scan(rest, ??, <<plain::binary, byte>>, nodes)
 
-  defp see({:class, name}, class_link) do
+  defp linked({:class, name}, class_link, _code_link) do
     case class_link && class_link.(name) do
       nil -> {:text, name}
       link -> {:html, Phoenix.HTML.Safe.to_iodata(link)}
     end
   end
 
-  defp see(node, _class_link), do: node
+  defp linked({:code, code}, _class_link, code_link) do
+    case code_link && code_link.(code) do
+      nil -> {:html, code(code)}
+      link -> {:html, Phoenix.HTML.Safe.to_iodata(link)}
+    end
+  end
+
+  defp linked(node, _class_link, _code_link), do: node
 
   defp flush("", nodes), do: nodes
   defp flush(plain, nodes), do: [{:text, plain} | nodes]

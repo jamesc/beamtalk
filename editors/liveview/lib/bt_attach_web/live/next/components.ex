@@ -53,13 +53,15 @@ defmodule BtAttachWeb.Live.Next.Components do
 
   attr :text, :string, required: true, doc: "a doc comment, or `nil`"
   attr :try, :boolean, required: true, doc: "whether there is a Workspace to put an example in"
-  attr :rows, :list, required: true, doc: "the classes an `@see` line can link to"
+  attr :rows, :list, required: true, doc: "the classes a name can link to"
+  attr :named, :boolean, default: false, doc: "whether code that is a class's name opens it"
 
   @doc "The documentation of a class or a method."
   def doc(assigns) do
     control = if assigns.try, do: &try_it(%{__changed__: nil, code: &1})
     link = &class_link(assigns.rows, &1)
-    html = DocFormat.to_html(assigns.text, control: control, class_link: link)
+    named = if assigns.named, do: &named_class(assigns.rows, &1)
+    html = DocFormat.to_html(assigns.text, control: control, class_link: link, code_link: named)
     assigns = assign(assigns, :html, html)
 
     ~H"""
@@ -73,6 +75,16 @@ defmodule BtAttachWeb.Live.Next.Components do
 
       ~H"""
       <.link patch={Paths.class(@name)} class="link" phx-no-format>{@name}</.link>
+      """
+    end
+  end
+
+  defp named_class(rows, name) do
+    if Enum.any?(rows, &(&1["name"] == name)) do
+      assigns = %{__changed__: nil, name: name}
+
+      ~H"""
+      <.link patch={Paths.class(@name)} class="named-class" phx-no-format><code>{@name}</code></.link>
       """
     end
   end

@@ -82,7 +82,13 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
 
   defp run(view, code) do
     render_submit(view, "print", %{"code" => code})
+    settle(view)
+  end
+
+  # To the end of its last statement: finding the statements is a step of its own.
+  defp settle(view) do
     render_async(view, 2_000)
+    if has_element?(view, "#work-stop"), do: settle(view), else: render(view)
   end
 
   defp count(view, selector),
@@ -654,6 +660,16 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert has_element?(view, "#text-5.short")
     end
 
+    test "a loaded class that the agent names opens on the page", %{conn: conn} do
+      view = open(conn)
+      text = "`Counter`, `Nowhere`, `Counter spawn` and Counter."
+      publish(view, entries: [%{id: 5, kind: :text, text: text}])
+      assert count(view, "#agent-5 a") == 1
+      view |> element("#agent-5 a", "Counter") |> render_click()
+      assert_patch(view, "/next/code/Counter")
+      assert has_element?(view, "#agent-5")
+    end
+
     test "code of the agent runs in the person's own session on a click", %{conn: conn} do
       view = open(conn)
       publish(view, entries: [step(2, %{code: "x := 6 * 7", what: "x := 6 * 7"}), step(3)])
@@ -661,7 +677,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       refute has_element?(view, "#step-3", "Run it here")
       render_hook(view, "box", %{"mode" => "ask"})
       view |> element("#step-2 button", "Run it here") |> render_click()
-      render_async(view, 2_000)
+      settle(view)
       assert has_element?(view, ".entry .entry-code", "x := 6 * 7")
       assert has_element?(view, "#agent-form[hidden]")
       # A step that is not code has nothing to run.
@@ -724,7 +740,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       publish(view, entries: [%{@asked | text: "a := 1 + 2"}, %{id: 2, kind: :text, text: "So."}])
       assert count(view, ".entry") == 0
       view |> element("button", "Run it instead") |> render_click()
-      render_async(view, 2_000)
+      settle(view)
       assert has_element?(view, ".entry .entry-code", "a := 1 + 2")
       refute has_element?(view, "button", "Run it instead")
     end

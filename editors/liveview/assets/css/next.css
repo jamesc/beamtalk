@@ -195,6 +195,8 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .said:not(.question, .note, .steps .said) { padding-left: 6px; border-left: 2px solid color-mix(in srgb, var(--ask) 35%, transparent); }
 .said.steps .said { margin-left: 15px; }
 .quoted { margin-bottom: 4px; padding-left: 7px; border-left: 2px solid var(--ask); color: var(--mute); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 126px; overflow-y: auto; }
+.named-class { color: var(--amberink); }
+.named-class:hover { text-decoration: underline; text-underline-offset: 3px; }
 .its-code { padding: 2px 4px 4px 19px; }
 .instead { align-self: flex-start; margin: 0 8px; color: var(--ask); }
 .instead.right { align-self: flex-end; margin: -6px 4px 0; color: var(--amberink); }

@@ -940,7 +940,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
       value={@entry.id}
       more="Show all"
     >
-      <.doc text={@entry.text} try={true} rows={@rows} />
+      <.doc text={@entry.text} try={true} rows={@rows} named />
     </.folding>
     """
   end
