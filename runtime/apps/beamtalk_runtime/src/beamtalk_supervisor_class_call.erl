@@ -28,7 +28,8 @@ recorded child MFAs call keep their module and name there.
 %% return within the start timeout (`?BT_INITIALIZE_TIMEOUT`, formatted in).
 -define(ACTOR_CHILD_INIT_TIMEOUT_HINT_FMT,
     "`initialize` did not return within ~b ms, and the supervisor waits for it. "
-    "Move slow setup into a `continueWith:` step."
+    "Move slow setup, or a call to an actor that waits for this start, into a "
+    "`continueWith:` step."
 ).
 
 -doc """
