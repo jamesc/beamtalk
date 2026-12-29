@@ -47,7 +47,7 @@ use handlers::{
     handle_reindent_method_source, handle_replace_class_definition, handle_reshape_method_source,
     handle_resolve_class_span, handle_resolve_completion_type, handle_resolve_method_insertion,
     handle_resolve_method_span, handle_scan_source_dependencies, handle_statement_texts,
-    handle_version,
+    handle_unaffected_files, handle_version,
 };
 use respond::error_response;
 
@@ -165,6 +165,7 @@ fn dispatch_command(command: &str, map: &Map) -> Term {
         "check_min_beamtalk" => handle_check_min_beamtalk(map),
         "dependency_state" => handle_dependency_state(map),
         "batch_interfaces" => handle_batch_interfaces(map),
+        "unaffected_files" => handle_unaffected_files(map),
         "project_alias_declarations" => handle_project_alias_declarations(map),
         _ => error_response(&[format!("Unknown command: {command}")]),
     }

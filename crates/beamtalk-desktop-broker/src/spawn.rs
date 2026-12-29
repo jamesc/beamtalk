@@ -123,6 +123,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
+use crate::cancel::Cancel;
 use crate::cli_ops::CLI_PATH_OVERRIDE_ENV;
 use crate::error::{BrokerError, Result};
 use crate::oidc_guard::{default_ide_config_path, oidc_configured};
@@ -894,6 +895,8 @@ pub struct LaunchConfig {
     /// Upper bound on waiting for a still-running front to report its bound
     /// port — see [`crate::port::wait_for_reported_port`].
     pub port_report_timeout: Duration,
+    /// Says to stop waiting for the front, and to end it.
+    pub cancel: Cancel,
 }
 
 impl LaunchConfig {
@@ -910,6 +913,7 @@ impl LaunchConfig {
             cli_path: None,
             path: None,
             port_report_timeout: port::DEFAULT_PORT_REPORT_TIMEOUT,
+            cancel: Cancel::default(),
         }
     }
 }
@@ -932,7 +936,8 @@ impl LaunchConfig {
 /// launcher problems, spawn I/O), and
 /// [`crate::port::wait_for_reported_port`]'s:
 /// [`BrokerError::FrontExitedBeforeReportingPort`] if the front dies during
-/// boot, [`BrokerError::PortReportTimedOut`] if it never reports, or
+/// boot, [`BrokerError::PortReportTimedOut`] if it never reports,
+/// [`BrokerError::Cancelled`] if [`LaunchConfig::cancel`] says so, or
 /// [`BrokerError::InvalidPortFile`].
 pub fn launch_front(config: &LaunchConfig) -> Result<(SpawnedFront, u16)> {
     let spawn_config = SpawnConfig {
@@ -945,9 +950,19 @@ pub fn launch_front(config: &LaunchConfig) -> Result<(SpawnedFront, u16)> {
         cli_path: config.cli_path.clone(),
         path: config.path.clone(),
     };
+    // Once more here, not only while waiting: who quits waits for what is counted
+    // as being started, and after that nothing may start.
+    if config.cancel.is_cancelled() {
+        return Err(BrokerError::Cancelled);
+    }
     let mut front = spawn_front(&spawn_config)?;
     let port_file = front.port_file().to_path_buf();
-    match port::wait_for_reported_port(&mut front, &port_file, config.port_report_timeout) {
+    match port::wait_for_reported_port(
+        &mut front,
+        &port_file,
+        config.port_report_timeout,
+        &config.cancel,
+    ) {
         Ok(port) => Ok((front, port)),
         Err(e) => {
             let _ = front.kill();
@@ -1784,6 +1799,23 @@ mod tests {
             matches!(result, Err(BrokerError::LauncherNotFound(ref p)) if *p == launcher.display().to_string()),
             "expected LauncherNotFound({launcher:?}), got {result:?}"
         );
+    }
+
+    #[test]
+    fn nothing_is_launched_once_it_is_cancelled() {
+        let mut config = LaunchConfig::new(PathBuf::from("no-such-launcher"), "abc123");
+        config.cancel.cancel();
+        let result = launch_front(&config);
+        assert!(
+            matches!(result, Err(BrokerError::Cancelled)),
+            "got {result:?}"
+        );
+        // Else it looks for the launcher.
+        config.cancel = Cancel::default();
+        assert!(!matches!(
+            launch_front(&config),
+            Err(BrokerError::Cancelled)
+        ));
     }
 
     /// Shell snippet a test launcher runs to act like a booted front: write

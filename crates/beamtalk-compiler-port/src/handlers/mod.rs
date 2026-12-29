@@ -24,6 +24,7 @@ mod min_beamtalk;
 mod module_name;
 mod project_aliases;
 mod source_queries;
+mod unaffected_files;
 
 pub(crate) use batch_interfaces::handle_batch_interfaces;
 pub(crate) use categorize::handle_categorize_methods;
@@ -53,3 +54,4 @@ pub(crate) use source_queries::{
     handle_find_field_writers_in_source, handle_find_names_in_source, handle_input_finished,
     handle_statement_texts,
 };
+pub(crate) use unaffected_files::handle_unaffected_files;

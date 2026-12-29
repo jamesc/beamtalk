@@ -726,6 +726,18 @@ assert_command_recognized(<<"batch_interfaces">>) ->
             #{path => <<"bt7240.bt">>, source => <<"Object subclass: Bt7240\n">>}
         ])
     );
+assert_command_recognized(<<"unaffected_files">>) ->
+    Request = #{
+        since => 0,
+        names => [],
+        sources => [<<"Object subclass: Bt7365\n">>],
+        files => [#{path => <<"bt7365.bt">>, module_name => <<"bt@bt7365">>}]
+    },
+    %% No build has left a record there.
+    ?assertEqual(
+        {ok, [], [<<"Bt7365">>]},
+        beamtalk_compiler:unaffected_files(<<"bt7365_no_build">>, Request)
+    );
 assert_command_recognized(Command) ->
     %% A corpus entry with no dispatch clause is a test-authoring gap, not a
     %% vocabulary mismatch — fail loudly rather than silently skipping it.

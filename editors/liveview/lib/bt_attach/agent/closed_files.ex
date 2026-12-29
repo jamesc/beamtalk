@@ -65,6 +65,58 @@ defmodule BtAttach.Agent.ClosedFiles do
     do: is_binary(pattern) and pattern =~ ~r/\A[^,()\s!#]([^,()\x00-\x1f]*[^,()\s])?\z/
 
   @doc """
+  Whether a file called `name` is closed. The browser gives a chosen file's name without its
+  folder, so a pattern with a folder in it can't tell.
+  """
+  @spec closed_name?(String.t(), term()) :: boolean()
+  def closed_name?(name, more \\ Application.get_env(:bt_attach, :agent_deny_read)) do
+    more = if is_list(more), do: Enum.filter(more, &usable?/1), else: []
+
+    Enum.reduce(@patterns ++ more, false, fn
+      "!" <> pattern, closed -> closed and not matches?(name, pattern)
+      pattern, closed -> closed or matches?(name, pattern)
+    end)
+  end
+
+  # `**/` and `/` in front only say where the file can be. macOS can give a name with its
+  # accents apart.
+  defp matches?(name, pattern) do
+    glob =
+      ~r/\\.|\[[!^]?\]?(?:\[:\w+:\]|\\.|[^\]\\])*\]|./su
+      |> Regex.scan(String.replace(pattern, ~r/\A(\*\*)?\//, "") |> String.normalize(:nfc))
+      |> Enum.map_join(fn [part] -> glob(part) end)
+
+    case Regex.compile("\\A" <> glob <> "\\z", "isu") do
+      {:ok, regex} -> String.normalize(name, :nfc) =~ regex
+      # A range such as `[z-a]`, which has nothing in it, or a `[:name:]` that there isn't.
+      {:error, _} -> false
+    end
+  end
+
+  defp glob("*"), do: ".*"
+  defp glob("?"), do: "."
+  defp glob("\\" <> text) when text != "", do: Regex.escape(text)
+
+  defp glob("[" <> rest) when rest != "" do
+    {start, rest} =
+      if rest =~ ~r/\A[!^]/, do: {"[^", binary_slice(rest, 1..-1//1)}, else: {"[", rest}
+
+    inside = Regex.scan(~r/\[:\w+:\]|\\.|./su, binary_slice(rest, 0..-2//1))
+    start <> Enum.map_join(inside, fn [part] -> in_class(part) end) <> "]"
+  end
+
+  defp glob(text), do: Regex.escape(text)
+
+  # Only `-` between two others means something.
+  defp in_class("-"), do: "-"
+  # `[:digit:]`, which means the same in both.
+  defp in_class("[:" <> _ = name), do: name
+  defp in_class("\\" <> text) when text != "", do: in_class_escaped(text)
+  defp in_class(text), do: in_class_escaped(text)
+
+  defp in_class_escaped(text), do: if(text =~ ~r/\w/u, do: text, else: "\\" <> text)
+
+  @doc """
   Whether an error of one of Claude Code's own tools says that a rule for a file refused
   it. Claude Code mostly reports that in a message of its own as well (`Claude.entries/1`),
   but not always. Should it say it in other words then, the panel shows those.

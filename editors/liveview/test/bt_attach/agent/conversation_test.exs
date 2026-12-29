@@ -9,7 +9,12 @@ defmodule BtAttach.Agent.ConversationTest do
   """
   use ExUnit.Case, async: false
 
-  alias BtAttach.Agent.{ClosedFiles, Conversation, Runtime, Servers}
+  require Logger
+
+  # Modules of the installed Beamtalk, as in `Backend`.
+  @compile {:no_warn_undefined, :beamtalk_class_dispatch}
+
+  alias BtAttach.Agent.{ClosedFiles, Conversation, Picture, Runtime, Servers}
   alias BtAttach.Workspace
 
   @stand_in Path.expand("../../support/agent/claude", __DIR__)
@@ -31,7 +36,7 @@ defmodule BtAttach.Agent.ConversationTest do
     start_supervised!({Runtime, name: __MODULE__.Runtime, find: &BtAttach.AgentSetup.find/0})
     {:ok, closed} = ClosedFiles.rules(@more)
     opts = [name: __MODULE__, runtime: __MODULE__.Runtime, claude: fn -> {:ok, claude} end]
-    opts = opts ++ [closed: closed]
+    opts = opts ++ [closed: closed, kept: fn -> Path.join(dir, "kept") end]
     opts = opts ++ Enum.to_list(Map.take(context, [:idle_ms, :look_ms]))
     opts = opts ++ [servers: fn -> servers(dir, context[:servers] || []) end]
     server = start_supervised!({Conversation, opts})
@@ -160,6 +165,31 @@ defmodule BtAttach.Agent.ConversationTest do
     until(&(&1.status == :idle))
   end
 
+  test "pictures reach Claude Code as they are, in their order", %{server: server} do
+    pictures =
+      for {start, kind} <- [
+            {<<0x89, "PNG\r\n", 0x1A, "\n">>, "png"},
+            {<<"GIF89a", 9, 0, 9, 0>>, "gif"}
+          ] do
+        {:ok, picture} = Picture.read("a." <> kind, start <> :crypto.strong_rand_bytes(300_000))
+        picture
+      end
+
+    seen =
+      Enum.map_join(
+        pictures,
+        " ",
+        &"#{&1.kind} #{Base.encode16(:erlang.md5(&1.data), case: :lower)}"
+      )
+
+    :ok = Conversation.ask(server, "What is this?", pictures)
+    assert last(until(&(&1.status == :idle))).text == "You said: What is this? " <> seen
+
+    # Without a word, and in the program that runs already.
+    :ok = Conversation.ask(server, "", pictures)
+    assert last(until(&(&1.status == :idle))).text == "You said:  " <> seen
+  end
+
   @tag servers: ["linear"], look_ms: 100
   test "a server that connects later is asked for its tools again", %{server: server} do
     :ok = Conversation.set_mode(server, :auto)
@@ -214,6 +244,58 @@ defmodule BtAttach.Agent.ConversationTest do
     refute log =~ @key
   end
 
+  test "a picture is in no log, after a crash of each process that has it, too", context do
+    %{server: server} = context
+    level = Logger.level()
+    Logger.configure(level: :debug)
+    on_exit(fn -> Logger.configure(level: level) end)
+    {:ok, picture} = Picture.read("a.gif", <<"GIF89a", 9, 0, 9, 0>> <> "in-the-picture")
+    # That of the test before can still be on its way out.
+    others = backends()
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        :ok = Conversation.ask(server, "hang", [picture])
+        until(&Enum.any?(&1.entries, fn entry -> entry.kind == :step end))
+        :ok = Conversation.ask(server, "next", [picture])
+
+        # The backend first, with the picture as the message that it dies of.
+        for {pid, module} <- backends() -- others do
+          turn = {:"startTurn:prompt:pictures:title:", ["", "", [beamtalk(picture)], "IDE"]}
+          status = module.format_status(%{state: :sys.get_state(pid), message: turn})
+          send(self(), :formatted)
+          Logger.error(inspect(status, limit: :infinity, printable_limit: :infinity))
+          :sys.terminate(pid, :forced)
+        end
+
+        until(&(&1.status == :idle))
+        assert %{waiting: [%{pictures: 1}]} = Conversation.snapshot(server)
+        ref = Process.monitor(server)
+        GenServer.cast(server, :nobody_takes_this)
+        assert_receive {:DOWN, ^ref, :process, _, _}, 10_000
+        Logger.flush()
+      end)
+
+    assert_received :formatted
+    assert log =~ "nobody_takes_this"
+    assert log =~ "startTurn:prompt:pictures:title:"
+    # As a text, and as the numbers that Erlang writes for bytes.
+    refute log =~ "in-the-picture"
+    refute log =~ ~r/105,\s*110,\s*45,\s*116,\s*104,\s*101/
+  end
+
+  defp beamtalk(%{data: data, kind: kind}),
+    do: :beamtalk_class_dispatch.class_send(:AgentPicture, :"bytes:mediaType:", [data, kind])
+
+  # The actor of `agents` that talks to Claude Code, with its module.
+  defp backends do
+    for pid <- Process.list(),
+        {:dictionary, dictionary} <- [Process.info(pid, :dictionary)],
+        {module, :init, 1} <- [dictionary[:"$initial_call"]],
+        to_string(module) =~ "claude_backend",
+        do: {pid, module}
+  end
+
   test "its to-do list is kept without a question and is no step", %{server: server} do
     :ok = Conversation.ask(server, "todo completed in_progress pending")
     assert %{questions: []} = snapshot = until(&(length(&1.todo) == 3))
@@ -228,6 +310,18 @@ defmodule BtAttach.Agent.ConversationTest do
 
     assert %{entries: [%{kind: :question}, %{kind: :text}], todo: [_, _, _]} =
              until(&(&1.status == :idle))
+  end
+
+  test "an older conversation goes on in the session it had", %{server: server, tmp_dir: dir} do
+    answer(server, "one")
+    :ok = Conversation.clear(server)
+    refute "--resume" in (answer(server, "two") && started(dir)["argv"])
+    [%{id: id, session: "session-1"}] = Conversation.older(server)
+    :ok = Conversation.open(server, id)
+    assert [_, _, %{text: "three"}, %{text: "You said: three"}] = answer(server, "three").entries
+
+    assert ["--resume", "session-1" | _] =
+             Enum.drop_while(started(dir)["argv"], &(&1 != "--resume"))
   end
 
   test "it says how full its memory is, and that it was summed up", %{server: server} do

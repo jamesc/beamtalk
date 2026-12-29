@@ -23,6 +23,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use crate::cancel::Cancel;
 use crate::error::{BrokerError, Result};
 use crate::search_path::usual_dirs;
 use crate::spawn::SpawnedFront;
@@ -109,6 +110,12 @@ fn resolve_cli_path_with(
         .ok_or(BrokerError::CliNotFound)
 }
 
+/// How long `beamtalk ide` may take to end: it gives its own front 3 seconds.
+pub const BROWSER_IDE_GRACE: Duration = Duration::from_secs(5);
+
+/// How soon a cancel is seen while waiting for `beamtalk ide`.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
+
 /// What `--idle-timeout` gets for a workspace that is to run until a person
 /// stops it, in seconds: 136 years. Every release since 0.9 has that option.
 const UNTIL_STOPPED: u32 = u32::MAX;
@@ -173,18 +180,22 @@ impl Cli<'_> {
     }
 
     /// Open the IDE of the installed Beamtalk on the workspace `id` in the
-    /// browser, and wait until it is there.
+    /// browser, and wait until it is there. `cancel` ends it before that.
     ///
     /// # Errors
     ///
-    /// As [`Self::start_workspace`].
-    pub fn open_ide(&self, id: &str) -> Result<BrowserIde> {
+    /// As [`Self::start_workspace`], and [`BrokerError::Cancelled`].
+    pub fn open_ide(&self, id: &str, cancel: &Cancel) -> Result<BrowserIde> {
         let args = ["ide", "--workspace", id].map(str::to_string);
         let mut command = self.command(&args, None);
         command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // As in `launch_front`: once the app quits, nothing may start.
+        if cancel.is_cancelled() {
+            return Err(BrokerError::Cancelled);
+        }
         let mut child = command.spawn()?;
         let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
         let mut process = SpawnedFront::from_child(child)?;
@@ -199,8 +210,16 @@ impl Cli<'_> {
         });
         let complaint = std::thread::spawn(move || lines(stderr).collect::<Vec<_>>().join("\n"));
         // Without an address the CLI has closed its output: it ended.
-        if let Ok(port) = address.recv() {
-            return Ok(BrowserIde { process, port });
+        loop {
+            match address.recv_timeout(CANCEL_POLL) {
+                Ok(port) => return Ok(BrowserIde { process, port }),
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) if cancel.is_cancelled() => {
+                    process.stop(BROWSER_IDE_GRACE);
+                    return Err(BrokerError::Cancelled);
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
         }
         let status = process.wait()?;
         Err(BrokerError::CliFailed(
@@ -411,11 +430,40 @@ mod tests {
             program: &program,
             path: "/usr/bin:/bin".as_ref(),
         };
-        let mut ide = cli.open_ide("w1").unwrap();
+        let mut ide = cli.open_ide("w1", &Cancel::default()).unwrap();
         assert_eq!(ide.port, 4321);
         assert!(ide.process.try_wait().unwrap().is_none());
         ide.stop(Duration::from_secs(3));
         assert!(ide.process.try_wait().unwrap().is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_ide_that_is_not_there_yet_ends_when_the_app_quits() {
+        let (dir, program) = stand_in("echo $$ > \"$(dirname \"$0\")/pid\"; exec sleep 60");
+        let cli = Cli {
+            program: &program,
+            path: "/usr/bin:/bin".as_ref(),
+        };
+        let cancel = Cancel::default();
+        let pid_file = dir.path().join("pid");
+        let pid = std::thread::scope(|scope| {
+            let opening = scope.spawn(|| cli.open_ide("w1", &cancel));
+            let pid = loop {
+                let written = std::fs::read_to_string(&pid_file).unwrap_or_default();
+                if let Ok(pid) = written.trim().parse::<u32>() {
+                    break pid;
+                }
+                std::thread::yield_now();
+            };
+            cancel.cancel();
+            assert!(matches!(
+                opening.join().unwrap(),
+                Err(BrokerError::Cancelled)
+            ));
+            pid
+        });
+        assert!(!beamtalk_workspace::pid_liveness::is_process_alive(pid));
     }
 
     #[cfg(unix)]
@@ -426,7 +474,7 @@ mod tests {
             program: &program,
             path: "/usr/bin:/bin".as_ref(),
         };
-        let error = cli.open_ide("w1").unwrap_err();
+        let error = cli.open_ide("w1", &Cancel::default()).unwrap_err();
         assert!(
             matches!(error, BrokerError::CliFailed(_, 1, ref why) if why == "no IDE yet"),
             "{error:?}"

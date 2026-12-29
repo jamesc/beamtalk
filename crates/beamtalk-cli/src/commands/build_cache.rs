@@ -25,6 +25,9 @@
 
 use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
 use beamtalk_process::errln;
+use beamtalk_project::build_record::{
+    BEAM_HASH_CACHE_FILENAME, BEAM_HASH_CACHE_VERSION, BeamHashCache, loaded_key, stored_key,
+};
 use camino::{Utf8Path, Utf8PathBuf};
 use ecow::EcoString;
 use miette::{Context, IntoDiagnostic, Result};
@@ -179,63 +182,6 @@ fn rekey_map<V>(map: &mut HashMap<String, V>, f: &dyn Fn(&str) -> Option<String>
         .drain()
         .filter_map(|(key, value)| f(&key).map(|key| (key, value)))
         .collect();
-}
-
-/// Marks a sidecar key stored relative to the sidecar's own directory
-/// (BT-5391). No real path starts with `\0`.
-const RELATIVE_KEY_MARKER: char = '\0';
-
-/// The on-disk form of the per-file key `key` (a source path, possibly with a
-/// `\0own`-style suffix) in a sidecar under `build_dir` (BT-5391).
-///
-/// Source paths are spelled however the build was asked for: `beamtalk build`
-/// gives `./src/a.bt`, `beamtalk run .` an absolute `/home/u/app/src/a.bt`.
-/// Both name the same file, and `build_dir` is spelled with the same prefix
-/// (`./_build/dev/ebin`, `/home/u/app/_build/dev/ebin`), so storing the key
-/// relative to `build_dir` (`\0../../../src/a.bt`) gives one entry whichever
-/// command built last. A key that shares no such prefix with `build_dir` is
-/// stored as it is.
-fn stored_key(build_dir: &Utf8Path, key: &str) -> String {
-    use camino::Utf8Component;
-    let key_path = Utf8Path::new(key);
-    if key_path.is_absolute() != build_dir.is_absolute() {
-        return key.to_string();
-    }
-    let base: Vec<Utf8Component<'_>> = build_dir.components().collect();
-    let parts: Vec<Utf8Component<'_>> = key_path.components().collect();
-    let common = base.iter().zip(&parts).take_while(|(a, b)| a == b).count();
-    let ups = &base[common..];
-    let rest = &parts[common..];
-    // Only plain names on both sides: a `..` in `ups` cannot be climbed back
-    // out of, and one in `rest` would read as another climb on load.
-    let plain = |c: &Utf8Component<'_>| matches!(c, Utf8Component::Normal(_));
-    if rest.is_empty() || !ups.iter().all(plain) || !rest.iter().all(plain) {
-        return key.to_string();
-    }
-    let mut relative = String::new();
-    relative.push(RELATIVE_KEY_MARKER);
-    for _ in ups {
-        relative.push_str("../");
-    }
-    relative.push_str(rest.iter().collect::<Utf8PathBuf>().as_str());
-    relative
-}
-
-/// The inverse of [`stored_key`]: the in-memory key for the stored `key`,
-/// spelled with `build_dir`'s prefix. `None` (the entry is dropped, a cache
-/// miss) when the relative key climbs above all of `build_dir`.
-fn loaded_key(build_dir: &Utf8Path, key: &str) -> Option<String> {
-    let Some(mut relative) = key.strip_prefix(RELATIVE_KEY_MARKER) else {
-        return Some(key.to_string());
-    };
-    let mut base = build_dir.to_path_buf();
-    while let Some(rest) = relative.strip_prefix("../") {
-        if !base.pop() {
-            return None;
-        }
-        relative = rest;
-    }
-    Some(base.join(relative).into_string())
 }
 
 /// Load sidecar `S` from `build_dir`; `None` on no file, corrupt JSON, or a
@@ -419,27 +365,6 @@ pub(crate) fn discard_pass1_cache(build_dir: &Utf8Path) {
     }
 }
 
-/// Name of the sidecar file recording, for each source file, the content
-/// hash that produced its currently-compiled `.beam`.
-const BEAM_HASH_CACHE_FILENAME: &str = ".beamtalk-beam-hashes.json";
-
-/// Format version for the beam-hash sidecar. Bump when the layout changes or
-/// the meaning of a stored key does (2: a file keys on the slice of the
-/// cross-file surface it consulted, BT-4690).
-const BEAM_HASH_CACHE_VERSION: u32 = 2;
-
-/// On-disk representation of the beam-hash sidecar.
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct BeamHashCache {
-    /// Format version — if this doesn't match `BEAM_HASH_CACHE_VERSION` the
-    /// cache is discarded silently (every file is then treated as changed
-    /// until the next successful build repopulates it).
-    version: u32,
-    /// Source path (as string) → content hash of the source that produced
-    /// the `.beam` currently on disk for it.
-    hashes: HashMap<String, String>,
-}
-
 /// Load the beam-hash sidecar for `build_dir`.
 ///
 /// Returns an empty map on any miss — no file, corrupt JSON, or a version
@@ -476,6 +401,7 @@ pub(crate) fn invalidate_beam_hashes<'a>(
 pub(crate) fn save_beam_hash_cache(build_dir: &Utf8Path, hashes: &HashMap<String, String>) {
     let cache = BeamHashCache {
         version: BEAM_HASH_CACHE_VERSION,
+        compiler: crate::commands::build_stamp::current_beamtalk_version().to_string(),
         hashes: hashes.clone(),
     };
 
@@ -1082,43 +1008,6 @@ mod system_time_serde {
 mod tests {
     use super::*;
     use tempfile::TempDir;
-
-    /// BT-5391: a key is stored relative to the sidecar's directory, so the
-    /// relative and absolute spellings of one project share it, and loading
-    /// gives it back in the loader's own spelling.
-    #[cfg(unix)] // the expected strings use `/`
-    #[test]
-    fn stored_keys_are_spelling_independent() {
-        let rel_dir = Utf8Path::new("./_build/dev/ebin");
-        let abs_dir = Utf8Path::new("/home/u/app/_build/dev/ebin");
-        for suffix in ["", "\u{0}own", "\u{0}consulted"] {
-            let rel = stored_key(rel_dir, &format!("./src/a.bt{suffix}"));
-            let abs = stored_key(abs_dir, &format!("/home/u/app/src/a.bt{suffix}"));
-            assert_eq!(rel, abs);
-            assert_eq!(
-                loaded_key(rel_dir, &abs).unwrap(),
-                format!("./src/a.bt{suffix}")
-            );
-            assert_eq!(
-                loaded_key(abs_dir, &rel).unwrap(),
-                format!("/home/u/app/src/a.bt{suffix}")
-            );
-        }
-        // A manifest-less single-file build: `build/` beside `a.bt`.
-        let key = stored_key(Utf8Path::new("build"), "a.bt");
-        assert_eq!(loaded_key(Utf8Path::new("build"), &key).unwrap(), "a.bt");
-        // Keys with no shared prefix, and keys from before BT-5391, load as
-        // they are.
-        assert_eq!(stored_key(abs_dir, "src/a.bt"), "src/a.bt");
-        let outside = stored_key(Utf8Path::new("./_build/dev/ebin"), "./../lib/a.bt");
-        assert_eq!(
-            outside, "./../lib/a.bt",
-            "a `..` below the prefix is kept as is"
-        );
-        assert_eq!(loaded_key(abs_dir, "./src/a.bt").unwrap(), "./src/a.bt");
-        // A key that climbs above the directory is a miss, not a wrong path.
-        assert_eq!(loaded_key(Utf8Path::new("ebin"), "\u{0}../../a.bt"), None);
-    }
 
     /// BT-5391: the diagnostics sidecar written under one spelling is read
     /// back under the other.

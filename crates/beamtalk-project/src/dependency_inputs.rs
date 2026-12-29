@@ -20,7 +20,7 @@
 //! "changed", so a workspace never takes up half-written artifacts: it runs the
 //! build itself, which waits for the other one's project lock.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -229,6 +229,26 @@ pub fn sources_changed(project_root: &Utf8Path, now: &DependencyInputs, name: &s
     read_record(project_root).is_some_and(|record| {
         without_native(record.packages.get(name)) != without_native(now.packages.get(name))
     })
+}
+
+/// The dependencies whose files, `native/` included, are all those that were
+/// recorded when they were last compiled (BT-7365). None without a record.
+#[must_use]
+pub fn with_recorded_files(project_root: &Utf8Path, now: &DependencyInputs) -> BTreeSet<String> {
+    let Some(record) = read_record(project_root) else {
+        return BTreeSet::new();
+    };
+    now.dependencies
+        .iter()
+        .map(|dependency| &dependency.name)
+        .filter(|name| {
+            record
+                .packages
+                .get(*name)
+                .is_some_and(|files| now.packages.get(*name) == Some(files))
+        })
+        .cloned()
+        .collect()
 }
 
 /// The files of a package that its compiled `ebin/` and copied `priv/` come from.

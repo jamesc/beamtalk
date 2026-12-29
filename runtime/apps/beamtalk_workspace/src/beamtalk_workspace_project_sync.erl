@@ -87,8 +87,8 @@ Returns `{ok, ResultMap}` where ResultMap contains:
   - `dependencies` — names of the dependencies whose changed code was loaded
 
 Changed dependencies are built and loaded before anything of the project
-(`beamtalk_workspace_dependency_sync`, BT-6888); all project files are then
-compiled again.
+(`beamtalk_workspace_dependency_sync`, BT-6888). The project files that the change can
+reach are then compiled again (BT-7365).
 
 Returns `{error, #beamtalk_error{}}` if no beamtalk.toml found, if the project or
 a dependency needs a newer Beamtalk (`min-beamtalk`, BT-6837), or if a changed
@@ -386,7 +386,7 @@ do_sync_project_clean(
     Recompiled =
         case RecompileAll of
             false -> [P || P <- UnchangedBt, is_map_key(P, FileUses)];
-            true -> UnchangedBt
+            true -> UnchangedBt -- unaffected(AbsPath, UnchangedBt -- maps:keys(FileUses))
         end,
     %% Not for a forced load, which takes every file from disk.
     PutOff = [P || not Force, P <- put_off(ChangedBt, PrevBtMtimes)],
@@ -661,6 +661,17 @@ launcher_project_path() ->
     %% The classes that its code refers to when it runs.
     refers := [binary()]
 }.
+
+%% Those of these files that a changed dependency leaves as they are.
+-spec unaffected(string(), [string()]) -> [string()].
+unaffected(AbsPath, Files) ->
+    beamtalk_workspace_dependency_sync:unaffected(AbsPath, [
+        % elp:fixme W0023 intentional atom creation
+        {File, binary_to_atom(Module)}
+     || File <- Files,
+        {ok, Module} <- [beamtalk_repl_loader_reload:compute_package_module_name(File)],
+        is_binary(Module)
+    ]).
 
 %% What the file defines and what it needs from other files. A protocol that it had when
 %% it was last loaded (`Tracked`) goes when it is loaded, so that is before its users too.

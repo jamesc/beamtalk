@@ -54,6 +54,9 @@ defmodule BtAttachWeb.Live.Next.Panel do
   attr :whole, :any, required: true, doc: "the questions shown in full"
   attr :unfolded, :any, required: true, doc: "the long answers shown in full"
   attr :error, :string, required: true
+  attr :older, :list, required: true, doc: "the older conversations, while they are listed"
+  attr :pictures, :list, required: true, doc: "what goes with the next question"
+  attr :upload, :any, required: true
   attr :changed, :integer, required: true, doc: "how many unsaved changes are the agent's"
 
   def panel(assigns) do
@@ -92,10 +95,11 @@ defmodule BtAttachWeb.Live.Next.Panel do
           type="button"
           class="link small end"
           phx-click="agent_new"
-          title="The agent forgets this one. What you ran stays in the list."
+          title="This one is kept among the older ones. What you ran stays in the list."
         >
           New conversation
         </button>
+        <Agent.to_older :if={@open and @agent != nil} agent={@agent} listed={@older != nil} />
         <button
           :if={@open and @entries != []}
           type="button"
@@ -115,10 +119,12 @@ defmodule BtAttachWeb.Live.Next.Panel do
         </button>
       </div>
       <div class="work-in" id="work-in" hidden={!@open}>
+        <Agent.older :if={@agent != nil and @older != nil} older={@older} error={@error} />
         <div
           class={["work-log", @agent && "talk"]}
           id="work-log"
           phx-hook="WorkLog"
+          hidden={@agent != nil and @older != nil}
           role="log"
           aria-label={if @agent, do: "What was run and asked", else: "What was run"}
         >
@@ -176,7 +182,12 @@ defmodule BtAttachWeb.Live.Next.Panel do
           owner={@owner}
           placeholder="Write Beamtalk here"
         />
-        <div :if={@agent} id="box" class={["one", if(@ask?, do: "asks", else: "runs")]}>
+        <div
+          :if={@agent}
+          id="box"
+          class={["one", if(@ask?, do: "asks", else: "runs")]}
+          hidden={@older != nil}
+        >
           <.trouble :if={@error}>{@error}</.trouble>
           <Agent.over_box agent={@agent} />
           <ul :if={@ask? and @about != []} class="next-up about" aria-label="Goes along">
@@ -185,7 +196,15 @@ defmodule BtAttachWeb.Live.Next.Panel do
           <Work.box running={@running} owner={@owner} placeholder="Run Beamtalk" hidden={@ask?}>
             <.modes ask={false} />
           </Work.box>
-          <Agent.box agent={@agent} owner={@owner} hidden={!@ask?}><.modes ask /></Agent.box>
+          <Agent.box
+            agent={@agent}
+            owner={@owner}
+            hidden={!@ask?}
+            pictures={@pictures}
+            upload={@upload}
+          >
+            <.modes ask />
+          </Agent.box>
           <span
             id="box-key"
             phx-hook="KeyboardShortcuts"

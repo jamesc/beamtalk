@@ -9,9 +9,11 @@ defmodule BtAttach.Agent.ConversationRulesTest do
   """
   use ExUnit.Case, async: true
 
-  alias BtAttach.Agent.{Conversation, Servers}
+  alias BtAttach.Agent.{Conversation, Kept, Servers}
 
-  setup context do
+  @moduletag :tmp_dir
+
+  setup %{tmp_dir: dir} = context do
     test = self()
     servers = start_supervised!({Agent, fn -> servers(context[:servers] || []) end})
 
@@ -22,13 +24,15 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       pass_on(test)
     end
 
-    server =
-      start_supervised!(
-        {Conversation,
-         name: __MODULE__, claude: claude, servers: fn -> Agent.get(servers, & &1) end}
-      )
+    opts = [
+      name: __MODULE__,
+      claude: claude,
+      servers: fn -> Agent.get(servers, & &1) end,
+      kept: fn -> Path.join(dir, "kept") end
+    ]
 
-    {:ok, server: server, servers: servers}
+    server = start_supervised!({Conversation, opts})
+    {:ok, server: server, servers: servers, opts: opts}
   end
 
   # The person's own servers, by name.
@@ -135,14 +139,14 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       :ok = Conversation.answer(server, "a", :kind)
 
       send(server, {:agent_turn, worker, :ok})
-      assert_receive {:told, {:ask, "Second"}}
+      assert_receive {:told, {:ask, {"Second", []}}}
       assert %{status: :running} = Conversation.snapshot(server)
       assert last(server) |> Map.take([:kind, :text]) == %{kind: :question, text: "Second"}
       assert waiting(server) == [{"Third", false}]
       assert may(server, worker, "b", "evaluate") == :wait
 
       send(server, {:agent_turn, worker, :ok})
-      assert_receive {:told, {:ask, "Third"}}
+      assert_receive {:told, {:ask, {"Third", []}}}
       send(server, {:agent_turn, worker, :ok})
       assert %{status: :idle, waiting: []} = Conversation.snapshot(server)
     end
@@ -151,7 +155,7 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       worker = ask(server)
       :ok = Conversation.ask(server, "Second")
       id = waiting_id(server, "Second")
-      assert Conversation.take_back(server, id) == {:ok, "Second"}
+      assert Conversation.take_back(server, id) == {:ok, "Second", []}
       assert Conversation.take_back(server, id) == {:error, :gone}
       assert Conversation.release(server, id) == {:error, :gone}
       send(server, {:agent_turn, worker, :ok})
@@ -168,7 +172,7 @@ defmodule BtAttach.Agent.ConversationRulesTest do
 
       # Another question goes first, and does not take the held one along.
       :ok = Conversation.ask(server, "Other")
-      assert_receive {:told, {:ask, "Other"}}
+      assert_receive {:told, {:ask, {"Other", []}}}
       send(server, {:agent_turn, worker, :ok})
       assert %{status: :idle} = Conversation.snapshot(server)
       assert waiting(server) == [{"Second", true}]
@@ -473,7 +477,7 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       assert %{answered: "claude-opus-9"} = Conversation.snapshot(server)
 
       assert Conversation.ask(server, "Again") == :ok
-      assert_receive {:told, {:ask, "Again"}}
+      assert_receive {:told, {:ask, {"Again", []}}}
       refute_received {:worker, _}
     end
 
@@ -578,6 +582,228 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     end
   end
 
+  test "pictures go with their message, and only their number stays", %{server: server} do
+    picture = %BtAttach.Agent.Picture{name: "a.png", kind: "image/png", data: "bytes"}
+    worker = ask(server)
+
+    assert Conversation.ask(server, "", List.duplicate(picture, 6)) ==
+             {:error, :too_many_pictures}
+
+    assert :ok = Conversation.ask(server, "", [picture])
+    assert %{waiting: [%{id: id, text: "", pictures: 1}]} = Conversation.snapshot(server)
+    assert Conversation.take_back(server, id) == {:ok, "", [picture]}
+
+    :ok = Conversation.ask(server, "", [picture])
+    send(server, {:agent_turn, worker, :ok})
+    assert_receive {:told, {:ask, {"", [^picture]}}}
+    assert %{kind: :question, text: "", pictures: 1} = last(server)
+    refute inspect(:sys.get_state(server), limit: :infinity) =~ "bytes"
+
+    send(server, {:agent_turn, worker, :ok})
+    :ok = Conversation.clear(server)
+    [%{id: kept}] = Conversation.older(server)
+    :ok = Conversation.open(server, kept)
+    assert %{kind: :question, pictures: 1} = last(server)
+    file = Path.join(:sys.get_state(server).opts[:kept].(), kept <> ".json")
+    refute File.read!(file) =~ "bytes"
+  end
+
+  describe "older conversations" do
+    # One turn that ended, with an answer in the session `id`.
+    defp turn(server, prompt, id) do
+      worker = ask(server, prompt)
+      text = %{"content" => [%{"type" => "text", "text" => "To #{prompt}"}]}
+      says(server, worker, %{"type" => "assistant", "session_id" => id, "message" => text})
+      send(server, {:agent_turn, worker, :ok})
+      Conversation.snapshot(server)
+    end
+
+    defp session(server), do: :sys.get_state(server).session
+
+    test "are listed, opened to go on with, and deleted", %{server: server} do
+      assert Conversation.older(server) == []
+      turn(server, "First\n  question", "s1")
+      # The one that is open isn't older.
+      assert Conversation.older(server) == []
+      :ok = Conversation.set_mode(server, :auto)
+      :ok = Conversation.clear(server)
+      turn(server, "Second", "s2")
+      assert [%{id: first, title: "First question", session: "s1"}] = Conversation.older(server)
+      assert {:error, :not_deleted} = Conversation.delete(server, :sys.get_state(server).kept)
+
+      :ok = Conversation.set_mode(server, :auto)
+      assert :ok = Conversation.open(server, first)
+      # Like a new one it asks before it does something.
+      assert %{mode: :ask, status: :idle, entries: entries} = Conversation.snapshot(server)
+
+      assert [%{kind: :question, text: "First\n  question"}, %{kind: :text}] = entries
+      assert length(Enum.uniq_by(entries, & &1.id)) == 2
+      assert session(server) == "s1"
+      assert [%{title: "Second", id: second}] = Conversation.older(server)
+
+      turn(server, "More", "s1")
+      assert Conversation.delete(server, second) == :ok
+      assert Conversation.older(server) == []
+      :ok = Conversation.clear(server)
+      assert [%{id: ^first, title: "First question"}] = Conversation.older(server)
+      assert :ok = Conversation.open(server, first)
+      assert length(Conversation.snapshot(server).entries) == 4
+    end
+
+    test "can't be opened during a turn, nor when they are gone", %{server: server} do
+      turn(server, "First", "s1")
+      :ok = Conversation.clear(server)
+      [%{id: id}] = Conversation.older(server)
+      worker = ask(server)
+      assert Conversation.open(server, id) == {:error, :busy}
+      send(server, {:agent_turn, worker, :ok})
+      assert Conversation.delete(server, id) == :ok
+      assert Conversation.open(server, id) == {:error, :gone}
+      assert Conversation.open(server, "../../cookie") == {:error, :gone}
+      assert %{entries: [_]} = Conversation.snapshot(server)
+    end
+
+    test "outlive the IDE, also in the middle of a turn", %{server: server, opts: opts} do
+      worker = ask(server, "Long work")
+      uses(server, worker, "use-1")
+      says(server, worker, %{"session_id" => "s1"})
+      _ = Conversation.snapshot(server)
+      :ok = stop_supervised(Conversation)
+
+      server = start_supervised!({Conversation, opts})
+      assert Conversation.snapshot(server).entries == []
+      assert [%{id: id, session: "s1"}] = Conversation.older(server)
+      :ok = Conversation.open(server, id)
+      assert [%{kind: :question}, %{state: :stopped}] = Conversation.snapshot(server).entries
+    end
+
+    @tag servers: ["linear"]
+    test "still ask in Auto after a server was used, whatever ended the IDE", context do
+      %{server: server, opts: opts} = context
+      worker = ask(server)
+      says(server, worker, %{"session_id" => "s1"})
+      _ = Conversation.snapshot(server)
+      dir = opts[:kept].()
+      assert [%{id: id, used: []}] = Kept.list(dir)
+      assert may(server, worker, "1", "mcp__linear__get_issue") == :wait
+      assert [%{used: []}] = Kept.list(dir)
+      :ok = Conversation.answer(server, "1", :once)
+      # Nothing else happens before the end.
+      assert [%{used: ["linear"]}] = Kept.list(dir)
+      server |> GenServer.whereis() |> Process.exit(:kill)
+      :ok = stop_supervised(Conversation)
+
+      server = start_supervised!({Conversation, opts})
+      # The server isn't among the person's any more: its texts are still there.
+      Agent.update(context.servers, fn _ -> Servers.none() end)
+      :ok = Conversation.open(server, id)
+      assert Conversation.snapshot(server).used == ["linear"]
+      :ok = Conversation.set_mode(server, :auto)
+      assert may(server, ask(server), "2", "evaluate", %{"code" => "1"}) == :wait
+
+      # Where nobody knows, it counts as used.
+      {:ok, head, entries} = Kept.load(dir, id)
+      Kept.store(dir, %{head | id: other = Kept.new_id(), used: nil}, entries)
+      :ok = stop_supervised(Conversation)
+      server = start_supervised!({Conversation, opts})
+      :ok = Conversation.open(server, other)
+      :ok = Conversation.set_mode(server, :auto)
+      assert last(server).text == "a server's texts can mislead, so Auto asks now."
+      assert may(server, ask(server), "3", "evaluate", %{"code" => "1"}) == :wait
+    end
+
+    @tag servers: ["linear"]
+    test "are not overwritten by a second front, and the mark counts in both", context do
+      %{server: one, opts: opts} = context
+      worker = ask(one, "First")
+      says(one, worker, %{"session_id" => "s1"})
+      send(one, {:agent_turn, worker, :ok})
+      _ = Conversation.snapshot(one)
+      two = start_supervised!({Conversation, Keyword.put(opts, :name, :second_front)}, id: :two)
+      [%{id: id}] = Conversation.older(two)
+      :ok = Conversation.open(two, id)
+      :ok = Conversation.set_mode(two, :auto)
+
+      # The first one uses a server; the second one has the conversation from before that.
+      :ok = Conversation.ask(one, "With linear")
+      assert may(one, worker, "1", "mcp__linear__get_issue") == :wait
+      :ok = Conversation.answer(one, "1", :once)
+      send(one, {:agent_turn, worker, :ok})
+      _ = Conversation.snapshot(one)
+
+      other = ask(two, "Without")
+      assert may(two, other, "2", "evaluate", %{"code" => "1"}) == :wait
+      assert Conversation.snapshot(two).used == ["linear"]
+      send(two, {:agent_turn, other, :ok})
+      _ = Conversation.snapshot(two)
+
+      dir = opts[:kept].()
+      assert [_, _] = kept = Kept.list(dir)
+      assert Enum.all?(kept, &(&1.used == ["linear"] and &1.session == "s1"))
+
+      said = fn %{id: id} ->
+        {:ok, _, entries} = Kept.load(dir, id)
+        for %{kind: :question, text: text} <- entries, do: text
+      end
+
+      assert kept |> Enum.map(said) |> Enum.sort() ==
+               [["First", "With linear"], ["First", "Without"]]
+
+      # Each goes on in its own file.
+      :ok = Conversation.ask(one, "More")
+      send(one, {:agent_turn, worker, :ok})
+      _ = Conversation.snapshot(one)
+      assert length(Kept.list(dir)) == 2
+    end
+
+    @tag servers: ["linear"]
+    test "have the mark of a server that another front used after they became two", context do
+      %{server: one, opts: opts} = context
+      worker = ask(one, "First")
+      says(one, worker, %{"session_id" => "s1"})
+      send(one, {:agent_turn, worker, :ok})
+      _ = Conversation.snapshot(one)
+      dir = opts[:kept].()
+      two = start_supervised!({Conversation, Keyword.put(opts, :name, :second_front)}, id: :two)
+      [%{id: id}] = Kept.list(dir)
+      :ok = Conversation.open(two, id)
+
+      # Now they are two, and neither has used a server.
+      other = ask(two, "Second front")
+      send(two, {:agent_turn, other, :ok})
+      _ = Conversation.snapshot(two)
+      :ok = Conversation.ask(one, "First front")
+      assert [%{used: [], session: "s1"}, %{used: [], session: "s1"}] = kept = Kept.list(dir)
+      :ok = Conversation.set_mode(two, :auto)
+      :ok = Conversation.ask(two, "Before")
+      assert may(two, other, "1", "evaluate", %{"code" => "1"}) == :allow
+
+      assert may(one, worker, "2", "mcp__linear__get_issue") == :wait
+      :ok = Conversation.answer(one, "2", :once)
+
+      # At once in the one that is open,
+      assert may(two, other, "3", "evaluate", %{"code" => "1"}) == :wait
+      assert last(two).text == "linear's texts can mislead, so Auto asks now."
+
+      # and in the file of it that nobody has written since, also without the other file.
+      %{id: unmarked} = Enum.find(kept, &(&1.id != id))
+      {:ok, head, entries} = Kept.load(dir, unmarked)
+      Kept.store(dir, %{head | used: []}, entries)
+      :ok = Kept.delete(dir, id)
+      three = start_supervised!({Conversation, Keyword.put(opts, :name, :third)}, id: :three)
+      :ok = Conversation.open(three, unmarked)
+      assert Conversation.snapshot(three).used == ["linear"]
+    end
+
+    test "keep the session from the moment it is known", %{server: server} do
+      worker = ask(server)
+      says(server, worker, %{"session_id" => "s1"})
+      _ = Conversation.snapshot(server)
+      dir = :sys.get_state(server).opts[:kept].()
+      assert [%{session: "s1"}] = Kept.list(dir)
+    end
+  end
+
   test "how full the memory is, that it is summed up, and a new one", %{server: server} do
     worker = ask(server)
 
@@ -648,7 +874,7 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     send(server, {:agent_turn, worker, :ok})
     assert %{status: :idle, questions: []} = Conversation.snapshot(server)
     assert Conversation.ask(server, "Next?") == :ok
-    assert_receive {:told, {:ask, "Next?"}}
+    assert_receive {:told, {:ask, {"Next?", []}}}
     assert may(server, worker, "e", "evaluate") == :wait
   end
 

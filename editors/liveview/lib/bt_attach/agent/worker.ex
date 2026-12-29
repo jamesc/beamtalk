@@ -66,20 +66,20 @@ defmodule BtAttach.Agent.Worker do
   ]
 
   @doc """
-  Start one that answers `prompt`. `session` is the one to go on with, or nil, and
-  `opts[:given]` the model and the effort, and `opts[:servers]` the person's own MCP
-  servers. They stay the same as long as it runs.
+  Start one that answers `question`, a text and its pictures. `session` is the one to go on
+  with, or nil, and `opts[:given]` the model and the effort, and `opts[:servers]` the
+  person's own MCP servers. They stay the same as long as it runs.
   """
-  def start(prompt, session, opts \\ []) do
+  def start(question, session, opts \\ []) do
     conversation = self()
     guard = spawn(fn -> guard_start(conversation) end)
-    {pid, ref} = spawn_monitor(fn -> run(conversation, guard, prompt, session, opts) end)
+    {pid, ref} = spawn_monitor(fn -> run(conversation, guard, question, session, opts) end)
     send(guard, {:watch, pid})
     {pid, ref, guard}
   end
 
   @doc "Ask the next question of a worker that has answered the one before."
-  def ask(pid, prompt), do: send(pid, {:ask, prompt})
+  def ask(pid, question), do: send(pid, {:ask, question})
 
   @doc "What the person decided about a question that was told to wait."
   @spec answer(pid(), String.t(), :allow | {:deny, String.t()}) :: term()
@@ -115,7 +115,7 @@ defmodule BtAttach.Agent.Worker do
 
   # ── The worker ───────────────────────────────────────────────────────────
 
-  defp run(conversation, guard, prompt, session, opts) do
+  defp run(conversation, guard, question, session, opts) do
     state = %__MODULE__{
       conversation: conversation,
       guard: guard,
@@ -127,7 +127,7 @@ defmodule BtAttach.Agent.Worker do
     }
 
     case start_agent(state, session, opts) do
-      {:ok, state} -> turn(state, prompt)
+      {:ok, state} -> turn(state, question)
       {:error, sentence} -> ended(state, sentence)
     end
   end
@@ -216,8 +216,8 @@ defmodule BtAttach.Agent.Worker do
     end
   end
 
-  defp turn(state, prompt) do
-    case unless_stopped(state, fn -> Backend.ask(state.backend, prompt) end) do
+  defp turn(state, {text, pictures}) do
+    case unless_stopped(state, fn -> Backend.ask(state.backend, text, pictures) end) do
       :ok -> follow(%{state | said: nil, began: now()})
       {:error, error} -> ended(state, explain(state, error, nil))
     end
@@ -310,7 +310,7 @@ defmodule BtAttach.Agent.Worker do
 
   defp idle(state) do
     receive do
-      {:ask, prompt} -> turn(state, prompt)
+      {:ask, question} -> turn(state, question)
       {:DOWN, ref, :process, _pid, _reason} when ref == state.guard_ref -> :ok
     after
       # Not without telling: the next question may be on its way here.
