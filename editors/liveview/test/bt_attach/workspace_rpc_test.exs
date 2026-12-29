@@ -1539,6 +1539,37 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.command(":x") == {:error, :unknown_op}
     end
 
+    test "load_project/2 sends load-project for the session, on the long timeout" do
+      test_pid = self()
+      error = %{"path" => "some_dep", "message" => "failed"}
+
+      :meck.expect(:erpc, :call, fn _node, :beamtalk_repl_ops, :request, args, timeout ->
+        send(test_pid, {:sent, args, timeout})
+        {:load_project, ["Counter"], [error], "Reloaded 1 of 1 files", ["a warning"]}
+      end)
+
+      assert Workspace.load_project(test_pid, "r1") ==
+               {:ok,
+                %{
+                  "classes" => ["Counter"],
+                  "errors" => [error],
+                  "summary" => "Reloaded 1 of 1 files",
+                  "warnings" => ["a warning"]
+                }}
+
+      # A project may take longer to compile than a lookup or an evaluation.
+      assert_received {:sent, ["load-project", %{"run" => "r1"}, ^test_pid], 600_000}
+
+      for {reply, answer} <- [
+            {{:error, :denied}, {:error, :denied}},
+            {{:badrpc, :timeout}, {:error, {:unreachable, :timeout}}},
+            {:odd, {:error, {:unexpected_reply, :odd}}}
+          ] do
+        mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, reply))
+        assert Workspace.load_project(test_pid) == answer
+      end
+    end
+
     test "erlang_help/2 gives the text of a module or a function" do
       for {function, sent} <- [{nil, %{}}, {"reverse", %{"function" => "reverse"}}] do
         expected = Map.merge(%{"op" => "erlang-help", "module" => "lists"}, sent)

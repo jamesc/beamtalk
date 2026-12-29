@@ -1226,6 +1226,34 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
+  Load what changed of the project on disk, as `:sync` of the terminal does (BT-7358,
+  `load-project`). `cancel_tests/1` stops the load by `run`. Answers as `load_tests/1`.
+  """
+  @spec load_project(pid(), String.t() | nil) :: {:ok, map()} | {:error, term()}
+  def load_project(session_pid, run \\ nil)
+      when is_pid(session_pid) and (is_binary(run) or is_nil(run)) do
+    case dispatch_simple("load-project", maybe_put_param(%{}, "run", run), session_pid) do
+      {:load_project, classes, errors, summary, warnings} ->
+        {:ok,
+         %{
+           "classes" => classes,
+           "errors" => errors,
+           "summary" => summary,
+           "warnings" => warnings
+         }}
+
+      {:error, reason} ->
+        {:error, reason}
+
+      {:badrpc, reason} ->
+        {:error, {:unreachable, reason}}
+
+      other ->
+        {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  @doc """
   Stop the test run or load started with id `run` (`run_tests/2`,
   `load_tests/1`) through the `cancel-tests` operation (BT-5728): the workspace
   kills the process running it, and the waiting request answers an
@@ -1242,11 +1270,6 @@ defmodule BtAttach.Workspace do
       other -> {:error, {:unexpected_reply, other}}
     end
   end
-
-  @doc "What the `TestResult` `term` says, as `run_tests/2` gives it; `nil` for another value."
-  @spec test_result(term()) :: map() | nil
-  def test_result(%{:"$beamtalk_class" => :TestResult} = term), do: normalize_test_result(term)
-  def test_result(_term), do: nil
 
   # Project a backend `TestResult` term (atom-keyed, live `tests` list) onto a
   # string-keyed wire map the LiveView can render directly.
@@ -1305,9 +1328,11 @@ defmodule BtAttach.Workspace do
   # JSON edge): **callers own the op-specific term-shape match** (`list_tests/0`
   # matches `{:value, _}`, `run_tests/2` matches `{:test_results, _}`). A new
   # caller must match its op's own result tag, not assume browse-style normalising.
-  # A whole test run is bounded by the suite, not a lookup (BT-5129); the other
-  # simple ops (list/load) stay on the long tier.
-  defp simple_op_timeout(op) when op in ["test", "test-all"], do: @rpc_test_run_timeout
+  # A whole test run is bounded by the suite, not a lookup (BT-5129), and a load by the
+  # project (BT-7358); a run id stops either. The other simple ops stay on the long tier.
+  defp simple_op_timeout(op) when op in ["test", "test-all", "load-tests", "load-project"],
+    do: @rpc_test_run_timeout
+
   # BT-5199: a session close runs from a terminating LiveView; against a hung
   # workspace it must give up quickly.
   defp simple_op_timeout("close"), do: @rpc_interactive_timeout

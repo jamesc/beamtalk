@@ -232,7 +232,7 @@ ops() ->
             [],
             always,
             change,
-            <<"Stop the `test`, `test-all` or `load-tests` request started with this `run` id.">>
+            <<"Stop the `test`, `test-all`, `load-tests` or `load-project` request started with this `run` id.">>
         ),
         %% --- Loading and workspace mutation ---
         e(<<"load-source">>, beamtalk_repl_ops_load, [<<"source">>], [], compiler, change),
@@ -240,9 +240,10 @@ ops() ->
             <<"load-project">>,
             beamtalk_repl_ops_load,
             [],
-            [<<"path">>, <<"include_tests">>, <<"force">>, <<"package_name">>],
+            [<<"path">>, <<"include_tests">>, <<"force">>, <<"package_name">>, <<"run">>],
             compiler,
-            change
+            change,
+            <<"`run`: an id that `cancel-tests` can stop the load by.">>
         ),
         e(
             <<"load-path">>,

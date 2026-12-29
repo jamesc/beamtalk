@@ -65,6 +65,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               test_classes: nil,
               run_tests_result: nil,
               load_tests_result: nil,
+              load_project_result: nil,
               # BT-2598: seeded `reload_file` result (nil = derive class from path)
               # so a test can drive the revert reload error path.
               reload_file_result: nil,
@@ -933,6 +934,18 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
     get(:load_tests_result) || {:ok, default_load_result()}
   end
+
+  def load_project(_pid, run) do
+    record({:load_project})
+    put(:test_run_id, run)
+
+    get(:load_project_result) ||
+      {:ok,
+       %{"classes" => [], "errors" => [], "summary" => "Reloaded 0 of 0 files", "warnings" => []}}
+  end
+
+  @doc "Test helper: what `load_project` answers."
+  def set_load_project(result), do: put(:load_project_result, result)
 
   # BT-5728: the test-runner Stop, recorded so a test can prove Stop is an op.
   def cancel_tests(run), do: record({:cancel_tests, run}) && {:ok, 1}

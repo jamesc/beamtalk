@@ -174,6 +174,9 @@ defmodule BtAttach.FacadeTest do
         record({:load_tests, run}) &&
           {:ok, %{"classes" => ["FooTest"], "errors" => [], "summary" => "Reloaded 1 of 1 files"}}
 
+    def load_project(pid, run),
+      do: record({:load_project, pid, run}) && {:ok, %{"classes" => [], "errors" => []}}
+
     # BT-5728: the test-runner Stop.
     def cancel_tests(run), do: record({:cancel_tests, run}) && {:ok, 1}
 
@@ -787,6 +790,16 @@ defmodule BtAttach.FacadeTest do
     assert Facade.dispatch(:erlang_help, %{module: "lists", function: nil}) == {:ok, "t"}
     assert Facade.dispatch(:erlang_help, %{module: :lists}) == {:error, :invalid_params}
     assert [{:erlang_help, "lists", nil}, {:command, ":x"}] = RecordingClient.calls()
+  end
+
+  test "load_project routes to the client and changes, so not for the Observer (BT-7358)" do
+    pid = self()
+    assert Facade.capability(:load_project) == :change
+    assert {:ok, _} = Facade.dispatch(:load_project, %{session_pid: pid, run: "r1"})
+    assert [{:load_project, ^pid, "r1"}] = RecordingClient.calls()
+
+    for bad <- [%{run: "r1"}, %{session_pid: pid, run: ""}, %{session_pid: "x"}],
+        do: assert(Facade.dispatch(:load_project, bad) == {:error, :invalid_params})
   end
 
   test "input_finished routes to the client, for the Observer too (BT-7358)" do

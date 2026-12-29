@@ -52,35 +52,10 @@ Warnings}` (unload), or `{error, #beamtalk_error{}}` — no JSON in this path.
 -spec handle_term(binary(), map(), beamtalk_repl_protocol:protocol_msg(), pid()) ->
     beamtalk_repl_ops:op_result().
 handle_term(<<"load-project">>, Params, _Msg, SessionPid) ->
-    PathBin = maps:get(<<"path">>, Params, <<".">>),
-    Path = beamtalk_native_text:to_native(PathBin),
-    IncludeTests = maps:get(<<"include_tests">>, Params, false),
-    Force = maps:get(<<"force">>, Params, false),
-    Options = #{
-        include_tests => IncludeTests,
-        force => Force,
-        session_pid => SessionPid,
-        package_name => maps:get(<<"package_name">>, Params, undefined)
-    },
-    %% Native modules are loaded in this process, so what their load has to say is
-    %% queued here; a session's own loads report through `Result` (BT-6784).
-    Synced = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
-        beamtalk_workspace_project_sync:sync_project(Path, Options)
-    end),
-    case Synced of
-        {{error, Err}, _} ->
-            {error, Err};
-        {{ok, Result}, LoadWarnings} ->
-            %% Surface collision warnings to the load-project caller
-            %% so that cross-project class collisions produce a clear
-            %% diagnostic instead of silent eviction.
-            Warnings =
-                maps:get(warnings, Result, []) ++ LoadWarnings ++
-                    beamtalk_workspace_staging:kept_warnings(),
-            {load_project, maps:get(classes, Result),
-                beamtalk_workspace_project_sync:sync_errors(Result), maps:get(summary, Result),
-                Warnings}
-    end;
+    %% With a `run` id the load is stoppable through `cancel-tests` (BT-7358).
+    beamtalk_repl_test_runs:run(maps:get(<<"run">>, Params, undefined), fun() ->
+        load_project(Params, SessionPid)
+    end);
 handle_term(<<"load-source">>, Params, _Msg, SessionPid) ->
     Source = maps:get(<<"source">>, Params, <<>>),
     case Source of
@@ -174,6 +149,38 @@ Returns `{value, Map}` — `Map` carries `module`, `source_file`, and either
 load path). A bad request (missing/blank module or source) returns
 `{error, #beamtalk_error{}}`.
 """.
+-spec load_project(map(), pid()) -> beamtalk_repl_ops:op_result().
+load_project(Params, SessionPid) ->
+    PathBin = maps:get(<<"path">>, Params, <<".">>),
+    Path = beamtalk_native_text:to_native(PathBin),
+    IncludeTests = maps:get(<<"include_tests">>, Params, false),
+    Force = maps:get(<<"force">>, Params, false),
+    Options = #{
+        include_tests => IncludeTests,
+        force => Force,
+        session_pid => SessionPid,
+        package_name => maps:get(<<"package_name">>, Params, undefined)
+    },
+    %% Native modules are loaded in this process, so what their load has to say is
+    %% queued here; a session's own loads report through `Result` (BT-6784).
+    Synced = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+        beamtalk_workspace_project_sync:sync_project(Path, Options)
+    end),
+    case Synced of
+        {{error, Err}, _} ->
+            {error, Err};
+        {{ok, Result}, LoadWarnings} ->
+            %% Surface collision warnings to the load-project caller
+            %% so that cross-project class collisions produce a clear
+            %% diagnostic instead of silent eviction.
+            Warnings =
+                maps:get(warnings, Result, []) ++ LoadWarnings ++
+                    beamtalk_workspace_staging:kept_warnings(),
+            {load_project, maps:get(classes, Result),
+                beamtalk_workspace_project_sync:sync_errors(Result), maps:get(summary, Result),
+                Warnings}
+    end.
+
 -spec save_native_source(binary(), binary()) ->
     {value, map()} | {error, #beamtalk_error{}}.
 save_native_source(<<>>, _Source) ->

@@ -422,7 +422,7 @@ Opt-in (`request_jobs` in `auth`, see above); ADR 0157 Part B. A connection that
 - **An edit is not cut short (W6).** If the job waits on an install job (a method save, a load, a reload, a rewrite) the install job is a separate process: before its commit it is cancelled, after its commit it lands, and the `interrupted` reply then carries `edit_landed: true` (BT-5928). `edit_landed` is the wire field for what ADR 0157 W6 calls `edit_in_flight`.
 - **Duplicate ids (W10).** A request whose `id` equals a live job's is refused with a `duplicate_request_id` error (`details.id`); the running job is untouched.
 - **Immediate `interrupt` and `cancel-tests` (W9).** On an opted-in connection they are answered in the socket process, never behind a running job.
-- **`cancel-tests` is an alias of `interrupt` for a run id (W4, BT-5934).** A `test`, `test-all` or `load-tests` request with a `run` param is also registered under that `run` id, so `cancel-tests {run}` and `interrupt {target: run}` both find it. `cancel-tests` interrupts the job as `interrupt` does, so the stopped test request answers `interrupted` with the job rule's message (`Interrupted`) and not the run's own (`Test run stopped`, which a connection that did not opt in still gets). The `cancel-tests` reply is unchanged: `stopped` counts run processes, `stop_not_recorded` as before. The stop is still recorded first, because a `cancel-tests` from another connection can beat the request, and a connection that did not opt in has no job to find.
+- **`cancel-tests` is an alias of `interrupt` for a run id (W4, BT-5934).** A `test`, `test-all`, `load-tests` or `load-project` request with a `run` param is also registered under that `run` id, so `cancel-tests {run}` and `interrupt {target: run}` both find it. `cancel-tests` interrupts the job as `interrupt` does, so the stopped test request answers `interrupted` with the job rule's message (`Interrupted`) and not the run's own (`Test run stopped`, which a connection that did not opt in still gets). The `cancel-tests` reply is unchanged: `stopped` counts run processes, `stop_not_recorded` as before. The stop is still recorded first, because a `cancel-tests` from another connection can beat the request, and a connection that did not opt in has no job to find.
 - **Connection close.** A job dies with its connection, except a `flush` job (BT-6001): it writes files, so a client that disconnects mid-flush does not cancel it. An explicit `interrupt {target}` stops it only before it writes its first file. An install job a job was waiting on does not die with the connection either.
 - **Streaming.** `eval` and `run-entry` keep their streaming and `pending_eval` rule (one at a time per connection, `eval_busy` otherwise, W5 unchanged); their `out` frames already carry the request `id`. No other op streams, so W2 needs no new frame today.
 - **Discovery.** `describe` carries `capabilities: {"request_jobs": true}` (W8).
@@ -684,7 +684,7 @@ failed.
 
 #### `cancel-tests` — Stop a Test Run (BT-5728)
 
-`test`, `test-all` and `load-tests` take an optional `run`, a client-chosen id
+`test`, `test-all`, `load-tests` and `load-project` take an optional `run`, a client-chosen id
 (a non-empty String of at most 256 bytes). With one, the work runs in a process
 of its own on the workspace, registered under that id, and the request waits
 for it. `cancel-tests` with the same `run` kills that process; the stopped
@@ -695,7 +695,7 @@ message is the job rule's `Interrupted`, BT-5934). If `cancel-tests`
 reaches the node before the run has registered, the run does not start and
 answers the same error. Without `run`, a test op cannot be stopped this way.
 `cancel-tests` is `change`, like the ops it stops; LiveView's Tests pane Stop
-sends it. Run ids are node-wide, not per session or connection, so any `change`
+sends it, and so does Stop in the Workspace of `/next` for `:test` and `:sync`. Run ids are node-wide, not per session or connection, so any `change`
 client that knows an id can stop that run: a client should use an id that
 cannot be guessed (LiveView sends 144 random bits).
 
@@ -1014,7 +1014,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `load-tests` | — | `run` | `compiler` | `change` | `beamtalk_repl_ops_dev` |
 | `cancel-tests` | `run` | — | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `load-source` | `source` | — | `compiler` | `change` | `beamtalk_repl_ops_load` |
-| `load-project` | — | `path`, `include_tests`, `force`, `package_name` | `compiler` | `change` | `beamtalk_repl_ops_load` |
+| `load-project` | — | `path`, `include_tests`, `force`, `package_name`, `run` | `compiler` | `change` | `beamtalk_repl_ops_load` |
 | `load-path` | `path` | — | `compiler` | `change` | `beamtalk_repl_ops_tools` |
 | `unload` | `module` | — | `workspace` | `change` | `beamtalk_repl_ops_load` |
 | `save-native-source` | `module`, `source` | — | `workspace` | `save` | `beamtalk_repl_ops_load` |

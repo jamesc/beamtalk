@@ -184,7 +184,29 @@ defmodule BtAttachWeb.Live.Next.Commands do
       {:ok, loaded} ->
         Map.merge(state, %{
           error: errors(loaded["errors"]),
-          warnings: loaded |> Map.get("warnings", []) |> joined()
+          warnings: joined(loaded["warnings"])
+        })
+
+      # The load may still go on, and tests of a half-loaded project say nothing.
+      {:error, {:unreachable, _}} = error ->
+        Map.merge(state, %{requests: [], error: failed(error)})
+
+      error ->
+        Map.put(state, :error, failed(error))
+    end
+  end
+
+  defp send_request(%{"op" => "load-project"}, state, run, ctx) do
+    case Facade.dispatch(:load_project, %{session_pid: state.pid, run: run}, ctx) do
+      {:ok, %{"summary" => summary, "classes" => classes, "errors" => errors} = loaded} ->
+        classes = Enum.sort(classes)
+
+        Map.merge(state, %{
+          value: joined([summary | classes]),
+          form: {:sync, summary, classes},
+          error: errors(errors),
+          warnings: joined(loaded["warnings"]),
+          synced: errors == []
         })
 
       error ->
@@ -192,9 +214,12 @@ defmodule BtAttachWeb.Live.Next.Commands do
     end
   end
 
-  # Through the session, so that Stop reaches it like anything else that runs there.
-  defp send_request(%{"op" => "load-project"}, state, _run, ctx),
-    do: evaluate("Workspace sync", state, ctx)
+  # As the page of the tests runs them: an evaluation ends its wait after 30 seconds.
+  defp send_request(%{"op" => "eval", "code" => "Workspace test"}, state, run, ctx),
+    do: run_tests(nil, state, run, ctx)
+
+  defp send_request(%{"op" => "eval", "code" => "Workspace test: " <> class}, state, run, ctx),
+    do: run_tests(class, state, run, ctx)
 
   defp send_request(%{"op" => "eval", "code" => code}, state, _run, ctx),
     do: evaluate(code, state, ctx)
@@ -211,6 +236,22 @@ defmodule BtAttachWeb.Live.Next.Commands do
       requests: [],
       error: "This workspace is newer than the IDE, which does not know the command yet."
     })
+  end
+
+  defp run_tests(class, state, run, ctx) do
+    case Facade.dispatch(:run_tests, %{class: class, run: run}, ctx) do
+      {:ok, result} ->
+        failed = Enum.filter(result["tests"], &(&1["status"] == "fail"))
+
+        Map.merge(state, %{
+          value:
+            joined([counted(result) | Enum.map(failed, &"#{test_name(&1)}: #{&1["detail"]}")]),
+          form: {:tests, counted(result), Enum.take(failed, @rows)}
+        })
+
+      error ->
+        Map.put(state, :error, joined([state[:error], failed(error)]))
+    end
   end
 
   defp evaluate(code, %{pid: pid} = state, ctx) do
@@ -238,33 +279,7 @@ defmodule BtAttachWeb.Live.Next.Commands do
   defp answer({:beamtalk_string, text}, %{command: ":help"}) when is_binary(text),
     do: %{value: text, form: {:help, text}}
 
-  defp answer(%{summary: summary, classes: classes, errors: errors}, %{command: ":sync"})
-       when is_list(classes) do
-    classes = classes |> Enum.map(&text/1) |> Enum.sort()
-
-    %{
-      value: joined([text(summary) | classes]),
-      form: {:sync, text(summary), classes},
-      error: errors(errors),
-      synced: errors == []
-    }
-  end
-
-  defp answer(term, _state) do
-    case Workspace.test_result(term) do
-      nil ->
-        %{value: Workspace.render_term(term)}
-
-      result ->
-        failed = Enum.filter(result["tests"], &(&1["status"] == "fail"))
-
-        %{
-          value:
-            joined([counted(result) | Enum.map(failed, &"#{test_name(&1)}: #{&1["detail"]}")]),
-          form: {:tests, counted(result), Enum.take(failed, @rows)}
-        }
-    end
-  end
+  defp answer(term, _state), do: %{value: Workspace.render_term(term)}
 
   defp counted(%{"total" => 0}), do: "There are no tests."
 
@@ -297,27 +312,25 @@ defmodule BtAttachWeb.Live.Next.Commands do
 
   defp errors(_none), do: nil
 
-  # One of an evaluation has the keys as atoms.
-  defp field(error, key) do
-    case Enum.find(error, fn {name, _} -> to_string(name) == key end) do
-      {_, value} when value not in [nil, :null] -> text(value)
-      _ -> nil
-    end
-  end
+  defp field(error, key),
+    do:
+      with(value when value not in [nil, :null] <- error[key], do: text(value), else: (_ -> nil))
 
-  defp text({:beamtalk_string, text}), do: text
   defp text(text) when is_binary(text), do: text
   defp text(other) when is_atom(other) or is_integer(other), do: to_string(other)
   defp text(other), do: inspect(other)
 
   defp joined(texts) do
-    case Enum.reject(texts, &(&1 in [nil, ""])) do
+    case Enum.reject(texts || [], &(&1 in [nil, ""])) do
       [] -> nil
       texts -> Enum.join(texts, "\n")
     end
   end
 
-  defp failed({:error, reason}), do: FacadeError.render(reason)
+  defp failed({:error, reason}) do
+    if kind(reason) == :interrupted, do: "Stopped.", else: FacadeError.render(reason)
+  end
+
   defp failed(other), do: FacadeError.render({:unexpected_reply, other})
 
   defp brief(text) do

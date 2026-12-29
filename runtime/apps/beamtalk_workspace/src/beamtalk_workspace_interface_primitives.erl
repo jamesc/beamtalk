@@ -904,11 +904,14 @@ sync() ->
     case beamtalk_workspace_project_sync:sync_project(".", #{}) of
         {ok, Result} ->
             %% For the caller's reply, such as an eval's.
-            ok = beamtalk_refactor_support:note_warnings(maps:get(warnings, Result)),
+            ok = beamtalk_refactor_support:note_warnings(
+                maps:get(warnings, Result) ++ beamtalk_workspace_staging:kept_warnings()
+            ),
             #{
                 summary => maps:get(summary, Result),
                 classes => maps:get(classes, Result),
-                errors => maps:get(errors, Result),
+                %% Those of the dependencies too, as `load-project` reports them.
+                errors => beamtalk_workspace_project_sync:sync_errors(Result),
                 changedCount => maps:get(changed_count, Result),
                 unchangedCount => maps:get(unchanged_count, Result),
                 deletedCount => maps:get(deleted_count, Result),
