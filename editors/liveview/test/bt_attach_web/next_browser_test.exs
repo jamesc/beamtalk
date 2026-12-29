@@ -483,6 +483,8 @@ defmodule BtAttachWeb.NextBrowserTest do
       width: width
     } do
       long = "NextFuse" <> String.duplicate("Long", 20)
+      # Its name shows if a class in this workspace declares a secret, and else the text.
+      error = "NextBlown" <> String.duplicate("Blown", 20)
 
       # Each as `[name whole, reason whole, its lines]`, and whether the row is as wide as the list.
       rows = """
@@ -502,10 +504,7 @@ defmodule BtAttachWeb.NextBrowserTest do
         conn
         |> type("#work-cm .cm-content", "Actor subclass: #{class}")
         |> press("#work-cm .cm-content", "Shift+Enter")
-        |> type(
-          "#work-cm .cm-content",
-          ~s|  blow => self error: "#{String.duplicate("much ", 30)}"|
-        )
+        |> type("#work-cm .cm-content", ~s|  blow => #{error} signal: "#{error}"|)
         |> press("#work-cm .cm-content", "Enter")
         |> assert_has(".entry .value", text: class)
         |> type("#work-cm .cm-content", "#{class} spawn blow!")
@@ -516,6 +515,11 @@ defmodule BtAttachWeb.NextBrowserTest do
       conn
       |> visit("/next/objects")
       |> assert_has(".phx-connected #work-cm .cm-content")
+      |> type("#work-cm .cm-content", "Error subclass: #{error}")
+      |> press("#work-cm .cm-content", "Shift+Enter")
+      |> type("#work-cm .cm-content", "  volts => 230")
+      |> press("#work-cm .cm-content", "Enter")
+      |> assert_has(".entry .value", text: error)
       |> crash.("NextFuse")
       |> crash.(long)
       |> then(&if width < 700, do: click(&1, ".bar .phone", "List"), else: &1)
