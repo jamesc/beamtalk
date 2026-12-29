@@ -225,9 +225,13 @@ Object subclass: Actor
   /// ```
   ///
   /// Error cases:
-  /// - `name_not_registered` — nothing registered under `name`
+  /// - `name_not_registered` — nothing registered under `name`, or it ended
+  ///   during the lookup
   /// - `wrong_class` — registered, but not a (subclass of) the receiver class
   /// - `type_error` — `name` is not a Symbol
+  ///
+  /// An actor that is still starting is found: what you send to it waits until
+  /// its `initialize` is done.
   ///
   /// ## Examples
   /// <!-- btskip: illustrative: `WorkflowEngine` is a placeholder class, not defined here -->
@@ -316,7 +320,8 @@ Object subclass: Actor
   /// every connected node.
   ///
   /// Error cases: as `named:`, plus `type_error` when `scope` is neither
-  /// `#local` nor `#global`.
+  /// `#local` nor `#global`, and those of `named:on:` for a node that cannot be
+  /// asked (`node_down`, `timeout`): the actor may still run there.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -328,8 +333,8 @@ Object subclass: Actor
   /// Return every currently-registered Beamtalk actor as `Actor` proxies.
   ///
   /// Filters out raw Erlang-registered processes (kernel, logger, user FFI
-  /// registrations) — only actors carrying the `'$beamtalk_actor'` marker
-  /// appear. Each returned proxy carries its real class, so
+  /// registrations): the actors that `Actor named:` finds, also one that is
+  /// still starting. Each returned proxy carries its real class, so
   /// `Actor allRegistered first class` returns the concrete subclass, not
   /// `Actor`.
   ///
@@ -338,7 +343,7 @@ Object subclass: Actor
   ///
   /// This lists only **name-registered** actors. To list *every* live actor
   /// (named or not) use `Node current actors`; every registered actor is also
-  /// in that set.
+  /// in that set once it has started.
   ///
   /// ## Examples
   /// ```beamtalk

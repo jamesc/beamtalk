@@ -37,9 +37,9 @@ beamtalk test     # Run tests
 ## MCP / Live Workspace
 
 `.mcp.json` configures the `beamtalk` MCP server. In Claude Code it starts
-automatically. Call `describe` first, then `load_project` to load all source.
+automatically. Call `load_project` with `path: "."` first to load all source.
 Use `evaluate`, `test`, `inspect`, and `show_codegen` to interact with a live
-REPL rather than inferring behaviour from source. See `AGENTS.md` for the
-full tool list and development workflow.
+REPL rather than inferring behaviour from source. The server lists its tools;
+see `AGENTS.md` for the development workflow.
 
 <!-- beamtalk:template end -->

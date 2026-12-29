@@ -158,7 +158,7 @@ defmodule BtAttach.MixProject do
       # fetches the pinned version, and `just liveview-agent-files` compiles it.
       {:beamtalk_agents,
        git: "https://github.com/jamesc/beamtalk-agents.git",
-       tag: "v0.4.0",
+       tag: "v0.5.0",
        app: false,
        compile: false,
        runtime: false},

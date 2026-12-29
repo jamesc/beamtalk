@@ -819,8 +819,19 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> press("#agent-in", "Enter")
       |> assert_has(".next-up li", text: "and then")
       |> evaluate("new Promise((resolve) => setTimeout(resolve, 600))")
+      # Without a word about the open question, and with one for after the turn beside it.
+      |> assert_has(".next-up li", text: "Read after your answer")
+      |> assert_has(".may .bt-code", text: "6 * 7")
+      |> type("#agent-in", "afterwards")
+      |> press("#agent-in", "Alt+Enter")
+      |> assert_has(".next-up li", text: "Next")
+      |> type("#agent-in", "and last")
+      |> click("#agent-send-after")
+      |> assert_has(".next-up li", text: "Next", count: 2)
       |> click(".may button", "Allow once")
-      |> assert_has(".said.text", text: "You said: and then")
+      |> assert_has(".said.text", text: "You also said: and then")
+      |> assert_has(".said.text", text: "You said: afterwards")
+      |> assert_has(".said.text", text: "You said: and last")
       |> refute_has(".next-up li")
     end
 

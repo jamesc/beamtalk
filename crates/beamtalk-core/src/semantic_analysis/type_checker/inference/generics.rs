@@ -372,6 +372,39 @@ impl TypeChecker {
         }
     }
 
+    /// The names in a `Block(..., Result)` parameter's result slot, each with what
+    /// the argument block's result says it is: the whole result for a bare name
+    /// (`R`), the type argument in the same place for a generic (`List(R)`, BT-7388), at
+    /// any depth.
+    /// A result of another class, or without type arguments, says nothing: `Dynamic`.
+    fn block_result_bindings(
+        declared: &DeclaredType,
+        actual: &InferredType,
+    ) -> Vec<(EcoString, InferredType)> {
+        match declared {
+            DeclaredType::Simple(name) => vec![(name.clone(), actual.clone())],
+            DeclaredType::Generic { base, parameters } => {
+                let type_args: &[InferredType] = match actual.without_exclusion() {
+                    InferredType::Known {
+                        class_name,
+                        type_args,
+                        ..
+                    } if class_name == base => type_args,
+                    _ => &[],
+                };
+                let unknown = InferredType::Dynamic(DynamicReason::Unknown);
+                parameters
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(i, parameter)| {
+                        Self::block_result_bindings(parameter, type_args.get(i).unwrap_or(&unknown))
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// Infer method-local type parameters from call-site arguments.
     ///
     /// Extracts type params from ANY parametric parameter type — e.g., `Block(T, R)`,
@@ -517,10 +550,13 @@ impl TypeChecker {
                             );
                         }
                     }
-                    if let Some(actual) = actual_result
-                        && let Some(result_eco) = slot_name(result_decl)
-                        && is_method_local(&result_eco)
-                    {
+                    let Some(actual) = actual_result else {
+                        continue;
+                    };
+                    for (result_eco, actual) in Self::block_result_bindings(result_decl, &actual) {
+                        if !is_method_local(&result_eco) {
+                            continue;
+                        }
                         match branch_arms.iter_mut().find(|(k, _)| *k == result_eco) {
                             Some((_, arms)) => arms.push(actual),
                             None => branch_arms.push((result_eco, vec![actual])),

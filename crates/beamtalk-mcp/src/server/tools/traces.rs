@@ -27,7 +27,7 @@ pub(crate) const STATS_OFF_PREFIX: &str = "stats are off";
 impl BeamtalkMcp {
     /// List all running actors in the workspace.
     #[tool(
-        description = "List all running actors in the workspace. Returns each actor's PID and class.",
+        description = "List the running actors with PID and class.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn list_actors(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -44,7 +44,7 @@ impl BeamtalkMcp {
 
     /// Snapshot the live supervision tree (ADR 0092).
     #[tool(
-        description = "Snapshot the live OTP supervision tree as {nodes, truncated}: a flat list of node records, capped by the server (pid, registeredName, kind, class, childCount, isSupervisor, parentPid for adjacency), and whether the tree had more. scope=\"default\" (the safe view: workspace tree, runtime plumbing filtered) or scope=\"system\" (everything, incl. runtime internals — privileged). Defaults to \"default\".",
+        description = "Snapshot of the supervision tree: a flat list of processes, each with its parentPid.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn supervision_tree(
@@ -82,7 +82,7 @@ impl BeamtalkMcp {
 
     /// List connected cluster nodes with shape-skew counts (ADR 0126 §8/§10).
     #[tool(
-        description = "List every visible connected BEAM node, each with its name and current shape-skew count (classes whose version differs from this node's, ADR 0126 Phase 4). Cluster-scoped — unlike list_actors, which is local-node-only by design.",
+        description = "List the connected BEAM nodes, each with the number of classes whose version differs from this node's.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn nodes(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -110,7 +110,7 @@ impl BeamtalkMcp {
 
     /// Enable actor trace event capture (ADR 0069).
     #[tool(
-        description = "Enable actor trace event capture. Also turns on the class-level aggregate stats (call counts, durations), which are off by default; this adds detailed per-event traces and per-actor stats. Call get_traces and actor_stats after running actor code to inspect results. Disable with disable_tracing. For the aggregates alone, at lower cost, use enable_stats.",
+        description = "Record every actor send for get_traces, and statistics per actor. Turns on enable_stats too. To find what is slow, use profile instead.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn enable_tracing(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -124,7 +124,7 @@ impl BeamtalkMcp {
 
     /// Disable actor trace event capture (ADR 0069).
     #[tool(
-        description = "Disable actor trace event capture. Per-actor detail is dropped. Class-level aggregate stats keep recording if they are on (they stay on until disable_stats). Use enable_tracing to resume capture.",
+        description = "Stop recording actor sends and drop the statistics per actor. Those per class go on until disable_stats.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn disable_tracing(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -138,7 +138,7 @@ impl BeamtalkMcp {
 
     /// Record the per-class aggregates only (BT-5984).
     #[tool(
-        description = "Start recording the class-level aggregate stats only: exact call counts and durations per class and selector, with no per-actor rows and no trace events. Off by default; an actor send does no tracing work while they are off. Read them with actor_stats. enable_tracing implies this. Stop with disable_stats.",
+        description = "Count and time actor sends per class and method, for actor_stats. Costs less than enable_tracing.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn enable_stats(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -152,7 +152,7 @@ impl BeamtalkMcp {
 
     /// Stop recording the per-class aggregates (BT-5984).
     #[tool(
-        description = "Stop recording the class-level aggregate stats. While they are off, actor_stats says so and returns nothing. Does not stop trace capture (use disable_tracing).",
+        description = "Stop counting and timing actor sends. Tracing goes on until disable_tracing.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn disable_stats(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -168,7 +168,7 @@ impl BeamtalkMcp {
 
     /// Profile one expression and report its slow and hot methods (BT-6061).
     #[tool(
-        description = "Profile an expression: run it once and report what it cost. Use this to find what is slow, instead of enable_tracing or enable_stats + evaluate + actor_stats: it turns the class-level stats on for the run only, restores them after, and counts only what the expression did (earlier activity is left out). Takes 'code' (a Beamtalk expression; it runs as the body of a block, so it can read session variables but not assign them, and its brackets must pair: a stray bracket can end the block early and run the rest outside the profile) and an optional 'top' (how many methods, default 10). Returns {value, wall_ms, methods: [{class, selector, calls, total_us, mean_us, errors}]}, the methods ordered by total time then call count. Only actor sends are counted. To profile a test run, use the test tool with profile=true.",
+        description = "Run code once and report what was slow: the total time, and calls and time per method. Counts only actor sends. For tests, use test with profile.",
         annotations(read_only_hint = false, destructive_hint = false),
         output_schema = rmcp::handler::server::common::schema_for_output::<ProfileRun>()
     )]
@@ -210,7 +210,7 @@ impl BeamtalkMcp {
 
     /// Get captured trace events with optional filtering (ADR 0069).
     #[tool(
-        description = "Get captured trace events, newest first. Filter by actor PID, method selector, class name, outcome (ok/error/timeout), minimum duration, or limit the number of results. Returns structured JSON with actor, class, selector, duration, outcome, and timestamp for each event.",
+        description = "Show recorded actor sends, newest first. Needs enable_tracing before the code ran.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn get_traces(
@@ -257,7 +257,7 @@ impl BeamtalkMcp {
 
     /// Export trace events to a JSON file with optional filtering (ADR 0069).
     #[tool(
-        description = "Export captured trace events to a JSON file. Filter by actor PID, method selector, class name, outcome (ok/error/timeout), minimum duration, or limit the number of events. Returns the file path and event count.",
+        description = "Write recorded actor sends to a JSON file. Needs enable_tracing before the code ran.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn export_traces(
@@ -308,7 +308,7 @@ impl BeamtalkMcp {
 
     /// Get aggregate actor statistics (ADR 0069).
     #[tool(
-        description = "Get aggregate call statistics: call count, total/average/min/max duration, error and timeout counts. Per-class, per-method stats are recorded only while stats are on (enable_stats, or enable_tracing which implies it): with stats off this says so instead of returning an empty result. Per-actor detail requires tracing (enable_tracing first) and is dropped when tracing is disabled. Optionally filter by actor PID.",
+        description = "Show calls, errors and durations per class and method. Needs enable_stats, or enable_tracing for one actor.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn actor_stats(

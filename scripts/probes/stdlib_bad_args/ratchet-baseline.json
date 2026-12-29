@@ -342,6 +342,11 @@
    "kind": "#type_error",
    "status": "error"
   },
+  "Collection>>flatMap: #0 on #(1, 2, 3) ~ user object implementing value": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
   "Collection>>inject:into: #1 on #(1, 2, 3) ~ user object implementing value": {
    "form": "arg",
    "kind": "#type_error",
@@ -1865,6 +1870,11 @@
    "status": "error"
   },
   "Collection>>eachWithIndex: #0 on #(1, 2, 3)": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Collection>>flatMap: #0 on #(1, 2, 3)": {
    "form": "arg",
    "kind": "#type_error",
    "status": "error"

@@ -26,6 +26,7 @@ This directory contains documentation for **contributors and AI agents** working
 | [Surface Parity](surface-parity.md) | Which operations each surface (CLI, REPL, MCP, LSP) offers; update it when adding or changing one |
 | [REPL Op Term Contract](repl-op-term-contract.md) | The `op_result()` terms the REPL op layer returns, and the subscription facade |
 | [Native Actor Facade Protocol](native-actor-protocol.md) | The facade and wire protocol a native Erlang-backed actor implements (ADR 0056) |
+| [How the Language Is Built](language-internals.md) | What the compiler and runtime do behind each page of the language guide |
 | [Actor State Cell](actor-state-cell.md) | How ADR 0137 keeps actor closures on live state: the sync-around-calls mechanism, `call_foreign/3`, verifier rules, costs and phase detail |
 | [AGENTS.md](../../AGENTS.md) | Complete guide for AI agents contributing to the codebase |
 

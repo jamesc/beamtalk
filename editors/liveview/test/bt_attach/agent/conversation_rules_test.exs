@@ -25,6 +25,8 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       pass_on(test)
     end
 
+    lendings = :counters.new(1, [])
+
     opts = [
       name: __MODULE__,
       claude: claude,
@@ -40,7 +42,16 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       # The test is the workspace, too: it says what is lent to whom, and may refuse.
       lend: fn owner, lent ->
         send(test, {:lent, owner, for(one <- lent, do: {one.name, one.object.()})})
-        context[:lends] || :ok
+        # `{:only, n}` refuses all but the first n.
+        case context[:lends] do
+          {:only, n} ->
+            if :counters.add(lendings, 1, 1) == :ok and :counters.get(lendings, 1) > n,
+              do: {:error, "The workspace is not reachable."},
+              else: :ok
+
+          lends ->
+            lends || :ok
+        end
       end
     ]
 
@@ -74,6 +85,7 @@ defmodule BtAttach.Agent.ConversationRulesTest do
   defp ask(server, prompt \\ "Why?") do
     assert :ok = Conversation.ask(server, prompt)
     assert_receive {:worker, worker}
+    send(server, {:agent_steers, worker, true})
     worker
   end
 
@@ -150,8 +162,8 @@ defmodule BtAttach.Agent.ConversationRulesTest do
 
     test "each is sent when the turn before it has ended", %{server: server} do
       worker = ask(server)
-      :ok = Conversation.ask(server, "Second")
-      :ok = Conversation.ask(server, "Third")
+      :ok = Conversation.ask(server, "Second", [], [], :after)
+      :ok = Conversation.ask(server, "Third", [], [], :after)
       assert waiting(server) == [{"Second", false}, {"Third", false}]
       refute_received {:told, _}
       # What was allowed for a turn is not allowed for the next.
@@ -173,7 +185,7 @@ defmodule BtAttach.Agent.ConversationRulesTest do
 
     test "can be taken back once, and not after it was sent", %{server: server} do
       worker = ask(server)
-      :ok = Conversation.ask(server, "Second")
+      :ok = Conversation.ask(server, "Second", [], [], :after)
       id = waiting_id(server, "Second")
       assert Conversation.take_back(server, id) == {:ok, "Second", [], []}
       assert Conversation.take_back(server, id) == {:error, :gone}
@@ -239,6 +251,342 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       ask(server)
       for n <- 1..10, do: assert(Conversation.ask(server, "Message #{n}") == :ok)
       assert Conversation.ask(server, "One more") == {:error, :too_many}
+    end
+  end
+
+  describe "a message for the turn that runs" do
+    # As the worker does it.
+    defp given(server, worker, text, key) do
+      assert_receive {:told, {:give, id, {^text, _pictures}}}
+      send(server, {:agent_given, worker, id, key})
+      id
+    end
+
+    defp read(server, worker, key),
+      do: says(server, worker, %{"type" => "message_read", "message_id" => key})
+
+    defp taken_back(server, worker, key),
+      do: says(server, worker, %{"type" => "message_taken_back", "message_id" => key})
+
+    # {text, given, held}
+    defp waits(server),
+      do: Enum.map(Conversation.snapshot(server).waiting, &{&1.text, &1.given, &1.held})
+
+    defp questions(server), do: for(%{kind: :question, text: text} <- entries(server), do: text)
+
+    # A call that waits for Claude Code, while the test plays the worker.
+    defp taking_back(server, id), do: Task.async(fn -> Conversation.take_back(server, id) end)
+
+    test "waits until the agent has read it, and then stands where it was read", context do
+      %{server: server} = context
+      worker = ask(server, "One")
+      :ok = Conversation.ask(server, "Two")
+      assert waits(server) == [{"Two", true, false}]
+      given(server, worker, "Two", "k2")
+      uses(server, worker, "t1")
+      assert waits(server) == [{"Two", true, false}]
+
+      read(server, worker, "k2")
+      assert waits(server) == []
+      assert questions(server) == ["One", "Two"]
+      assert %{kind: :question, text: "Two", pictures: 0} = last(server)
+      # Said again, it is not there twice.
+      read(server, worker, "k2")
+      assert questions(server) == ["One", "Two"]
+
+      send(server, {:agent_turn, worker, :ok})
+      assert %{status: :idle, waiting: []} = Conversation.snapshot(server)
+      refute_received {:told, {:ask, _}}
+    end
+
+    test "that comes too late is the next question, once, and the others go to that", context do
+      %{server: server} = context
+      worker = ask(server, "One")
+      for text <- ["Two", "Three", "Four"], do: :ok = Conversation.ask(server, text)
+      # The worker said so of the first, and the turn ended before it saw the others.
+      assert_receive {:told, {:give, id, {"Two", []}}}
+      send(server, {:agent_not_given, worker, id})
+      for text <- ["Three", "Four"], do: assert_receive({:told, {:give, _, {^text, []}}})
+
+      assert waits(server) == [
+               {"Two", false, false},
+               {"Three", true, false},
+               {"Four", true, false}
+             ]
+
+      send(server, {:agent_turn, worker, :ok})
+      assert_receive {:told, {:ask, {"Two", [], _}}}
+      assert questions(server) == ["One", "Two"]
+      for text <- ["Three", "Four"], do: given(server, worker, text, text)
+      read(server, worker, "Three")
+      read(server, worker, "Four")
+      send(server, {:agent_turn, worker, :ok})
+      assert %{status: :idle, waiting: []} = Conversation.snapshot(server)
+      assert questions(server) == ["One", "Two", "Three", "Four"]
+      refute_received {:told, {:ask, _}}
+      refute_received {:told, {:give, _, _}}
+    end
+
+    test "is not for a command, nor for what is meant for afterwards", %{server: server} do
+      worker = ask(server, "One")
+      :ok = Conversation.ask(server, "/compact")
+      :ok = Conversation.ask(server, "Later", [], [], :after)
+      assert waits(server) == [{"/compact", false, false}, {"Later", false, false}]
+      refute_received {:told, {:give, _, _}}
+
+      # The person has changed their mind.
+      :ok = Conversation.release(server, waiting_id(server, "Later"))
+      given(server, worker, "Later", "k")
+      :ok = Conversation.release(server, waiting_id(server, "Later"))
+      refute_receive {:told, {:give, _, _}}, 50
+      :ok = Conversation.release(server, waiting_id(server, "/compact"))
+      assert waits(server) == [{"/compact", false, false}, {"Later", true, false}]
+    end
+
+    test "waits as before where Claude Code can't take it", %{server: server} do
+      :ok = Conversation.ask(server, "One")
+      assert_receive {:worker, worker}
+      :ok = Conversation.ask(server, "Two")
+      assert %{steers: true} = Conversation.snapshot(server)
+      assert waits(server) == [{"Two", true, false}]
+      send(server, {:agent_steers, worker, false})
+      :ok = Conversation.ask(server, "Three")
+      assert waits(server) == [{"Two", false, false}, {"Three", false, false}]
+      assert %{steers: false} = Conversation.snapshot(server)
+      send(server, {:agent_turn, worker, :ok})
+      assert_receive {:told, {:ask, {"Two", [], _}}}
+      refute_received {:told, {:give, _, _}}
+      assert waits(server) == [{"Three", false, false}]
+    end
+
+    test "answers no open question, whatever it says", %{server: server} do
+      worker = ask(server)
+      assert :wait = may(server, worker, "a", "evaluate", %{"code" => "1"})
+      :ok = Conversation.ask(server, "yes, allow it")
+      given(server, worker, "yes, allow it", "k")
+      read(server, worker, "k")
+      assert ids(server) == ["a"]
+      refute_received {:told, {:answer, _, _}}
+      assert :wait = may(server, worker, "b", "evaluate", %{"code" => "2"})
+      assert %{mode: :ask} = Conversation.snapshot(server)
+    end
+
+    test "can be taken back until it is read", %{server: server} do
+      worker = ask(server)
+      picture = %{id: nil, name: "a.png", kind: "image/png", data: "x"}
+      :ok = Conversation.ask(server, "Two", [picture])
+      id = given(server, worker, "Two", "k2")
+      back = taking_back(server, id)
+      assert_receive {:told, {:take_back, "k2"}}
+      # Another page is not told that it has it, too.
+      assert {:error, :gone} = Conversation.take_back(server, id)
+      taken_back(server, worker, "k2")
+      assert {:ok, "Two", [^picture], []} = Task.await(back)
+      assert waits(server) == []
+
+      :ok = Conversation.ask(server, "Three")
+      back = taking_back(server, given(server, worker, "Three", "k3"))
+      assert_receive {:told, {:take_back, "k3"}}
+      read(server, worker, "k3")
+      assert {:error, :read} = Task.await(back)
+      assert %{text: "Three"} = last(server)
+    end
+
+    test "is asked back as soon as it is known by its key, or comes back with the turn",
+         %{server: server} do
+      worker = ask(server)
+      :ok = Conversation.ask(server, "Two")
+      assert_receive {:told, {:give, id, _}}
+      back = taking_back(server, id)
+      refute_receive {:told, {:take_back, _}}, 50
+      send(server, {:agent_given, worker, id, "k2"})
+      assert_receive {:told, {:take_back, "k2"}}
+      taken_back(server, worker, "k2")
+      assert {:ok, "Two", [], []} = Task.await(back)
+
+      :ok = Conversation.ask(server, "Three")
+      assert_receive {:told, {:give, id, _}}
+      back = taking_back(server, id)
+      refute_receive {:told, {:take_back, _}}, 50
+      send(server, {:agent_turn, worker, :ok})
+      assert {:ok, "Three", [], []} = Task.await(back)
+      assert %{status: :idle, waiting: []} = Conversation.snapshot(server)
+      refute_received {:told, {:ask, _}}
+    end
+
+    test "that comes back late is held, and not lost", %{server: server} do
+      worker = ask(server)
+      :ok = Conversation.ask(server, "Two")
+      back = taking_back(server, given(server, worker, "Two", "k2"))
+      assert {:error, :slow} = Task.await(back)
+      assert waits(server) == [{"Two", true, false}]
+      taken_back(server, worker, "k2")
+      assert waits(server) == [{"Two", false, true}]
+      send(server, {:agent_turn, worker, :ok})
+      assert %{status: :idle, waiting: [%{held: true}]} = Conversation.snapshot(server)
+    end
+
+    test "is held after a stop, unless the agent had read it", %{server: server} do
+      worker = ask(server)
+      for text <- ["Read", "Not read", "On its way"], do: :ok = Conversation.ask(server, text)
+      given(server, worker, "Read", "k1")
+      given(server, worker, "Not read", "k2")
+      assert length(waits(server)) == 3
+      :ok = Conversation.stop(server)
+      read(server, worker, "k1")
+      assert [{"Not read", false, true}, {"On its way", false, true}] = waits(server)
+      Conversation.subscribe()
+      Process.exit(worker, :kill)
+      assert_receive {:agent, %{status: :idle, waiting: [_, _]}}
+      assert questions(server) == ["Why?", "Read"]
+      refute_received {:worker, _}
+    end
+
+    test "is held when the program ends", %{server: server} do
+      worker = ask(server)
+      :ok = Conversation.ask(server, "Two")
+      back_for = given(server, worker, "Two", "k2")
+      :ok = Conversation.ask(server, "Three")
+      back = taking_back(server, back_for)
+      assert_receive {:told, {:take_back, "k2"}}
+      send(server, {:agent_ended, worker, "It ended."})
+      assert {:ok, "Two", [], []} = Task.await(back)
+      assert waits(server) == [{"Three", false, true}]
+    end
+
+    test "waits after a choice that the turn can't have any more", context do
+      %{server: server, guide: guide} = context
+
+      Agent.update(guide, fn _ ->
+        %{name: "AGENTS.md", text: "Use tabs.", cut?: false, on: true}
+      end)
+
+      ask(server)
+      assert %{steers: true} = Conversation.snapshot(server)
+      :ok = Conversation.use_guide(server, false)
+      assert %{steers: false} = Conversation.snapshot(server)
+      :ok = Conversation.ask(server, "Two")
+      :ok = Conversation.choose(server, %{effort: "low"})
+      :ok = Conversation.use_guide(server, true)
+      :ok = Conversation.ask(server, "Three")
+      assert waits(server) == [{"Two", false, false}, {"Three", false, false}]
+      refute_received {:told, {:give, _, _}}
+
+      # As it was, they go at once, in the order they were written.
+      :ok = Conversation.choose(server, %{effort: nil})
+      assert %{steers: true} = Conversation.snapshot(server)
+      assert_receive {:told, {:give, _, {first, []}}}
+      assert_receive {:told, {:give, _, {second, []}}}
+      assert {first, second} == {"Two", "Three"}
+    end
+
+    test "is not overtaken by one that was written later", %{server: server} do
+      worker = ask(server)
+      :ok = Conversation.ask(server, "One")
+      assert_receive {:told, {:give, id, {"One", []}}}
+      send(server, {:agent_not_given, worker, id})
+      assert waits(server) == [{"One", false, false}]
+
+      :ok = Conversation.ask(server, "Two")
+      assert_receive {:told, {:give, _, {first, []}}}
+      assert_receive {:told, {:give, _, {second, []}}}
+      assert {first, second} == {"One", "Two"}
+    end
+
+    test "is no message for a program with another model", %{server: server} do
+      worker = ask(server)
+      send(server, {:agent_steers, worker, false})
+      :ok = Conversation.choose(server, %{model: "opus"})
+      :ok = Conversation.ask(server, "Two")
+      :ok = Conversation.ask(server, "Three")
+      send(server, {:agent_turn, worker, :ok})
+      # The new one has not said yet what it can.
+      assert_receive {:worker, worker}
+      assert waits(server) == [{"Three", true, false}]
+      refute_received {:told, {:give, _, _}}
+      send(server, {:agent_steers, worker, true})
+      assert_receive {:told, {:give, _, {"Three", []}}}
+    end
+
+    test "can be taken back at once while the program starts", %{server: server} do
+      :ok = Conversation.ask(server, "One")
+      assert_receive {:worker, worker}
+      :ok = Conversation.ask(server, "Two")
+      :ok = Conversation.ask(server, "Three")
+      assert {:ok, "Two", [], []} = Conversation.take_back(server, waiting_id(server, "Two"))
+      send(server, {:agent_steers, worker, true})
+      assert_receive {:told, {:give, _, {"Three", []}}}
+      refute_received {:told, {:give, _, {"Two", _}}}
+    end
+
+    test "that is wanted back during a stop comes only if it was not read", context do
+      %{server: server} = context
+      worker = ask(server)
+      :ok = Conversation.ask(server, "Read")
+      :ok = Conversation.ask(server, "Not read")
+      read = given(server, worker, "Read", "k1")
+      unread = given(server, worker, "Not read", "k2")
+      :ok = Conversation.stop(server)
+      [read, unread] = for id <- [read, unread], do: taking_back(server, id)
+      refute Task.yield(unread, 50)
+      read(server, worker, "k1")
+      assert {:error, :read} = Task.await(read)
+      Process.exit(worker, :kill)
+      assert {:ok, "Not read", [], []} = Task.await(unread)
+      assert questions(server) == ["Why?", "Read"]
+      assert waits(server) == []
+    end
+
+    test "sent again during a stop goes when the agent has stopped, if it was not read",
+         %{server: server} do
+      worker = ask(server)
+      :ok = Conversation.ask(server, "Two")
+      id = given(server, worker, "Two", "k2")
+      :ok = Conversation.stop(server)
+      assert waits(server) == [{"Two", false, true}]
+      :ok = Conversation.release(server, id)
+      assert waits(server) == [{"Two", false, false}]
+      Process.exit(worker, :kill)
+      assert_receive {:worker, _}
+      assert questions(server) == ["Why?", "Two"]
+      assert waits(server) == []
+    end
+
+    test "sent again during a stop and then wanted back doesn't go", %{server: server} do
+      worker = ask(server)
+      :ok = Conversation.ask(server, "Two")
+      id = given(server, worker, "Two", "k2")
+      :ok = Conversation.stop(server)
+      :ok = Conversation.release(server, id)
+      assert {:error, :slow} = Conversation.take_back(server, id)
+      Conversation.subscribe()
+      Process.exit(worker, :kill)
+      assert_receive {:agent, %{status: :idle, waiting: [%{text: "Two", held: true}]}}
+      refute_received {:worker, _}
+    end
+
+    test "stays if the page that wanted it back is gone", %{server: server} do
+      worker = ask(server)
+      :ok = Conversation.ask(server, "Two")
+      id = given(server, worker, "Two", "k2")
+      # Who asks still waits for the reply when the connection of the page has ended.
+      page = spawn(fn -> Process.sleep(:infinity) end)
+      Task.async(fn -> Conversation.take_back(server, id, page) end)
+      assert_receive {:told, {:take_back, "k2"}}
+      Process.exit(page, :kill)
+      taken_back(server, worker, "k2")
+      assert waits(server) == [{"Two", false, true}]
+    end
+
+    test "stands after the failure that came before it", %{server: server} do
+      worker = ask(server)
+      :ok = Conversation.ask(server, "Two")
+      given(server, worker, "Two", "k2")
+      send(server, {:agent_failed_before, worker, "It failed."})
+      read(server, worker, "k2")
+
+      assert [%{kind: :error, text: "It failed."}, %{text: "Two"}] =
+               Enum.take(entries(server), -2)
     end
   end
 
@@ -609,11 +957,11 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     assert Conversation.ask(server, "", List.duplicate(picture, 6)) ==
              {:error, :too_many_pictures}
 
-    assert :ok = Conversation.ask(server, "", [picture])
+    assert :ok = Conversation.ask(server, "", [picture], [], :after)
     assert %{waiting: [%{id: id, text: "", pictures: 1}]} = snapshot(server)
     assert Conversation.take_back(server, id) == {:ok, "", [picture], []}
 
-    :ok = Conversation.ask(server, "", [picture])
+    :ok = Conversation.ask(server, "", [picture], [], :after)
     send(server, {:agent_turn, worker, :ok})
     assert_receive {:told, {:ask, {"", [^picture], _}}}
     assert %{kind: :question, text: "", pictures: 1} = last(server)
@@ -640,11 +988,11 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       refute_received {:lent, _, _}
 
       # Nothing is lent while the message waits, or when it is taken back.
-      :ok = Conversation.ask(server, "One", [], [counter])
+      :ok = Conversation.ask(server, "One", [], [counter], :after)
       assert %{waiting: [%{id: id} = waiting]} = Conversation.snapshot(server)
       refute is_map_key(waiting, :objects)
       assert {:ok, "One", [], [^counter]} = Conversation.take_back(server, id)
-      :ok = Conversation.ask(server, "One", [], [counter])
+      :ok = Conversation.ask(server, "One", [], [counter], :after)
       refute_received {:lent, _, _}
       send(server, {:agent_turn, worker, :ok})
       name = counter.name
@@ -659,6 +1007,33 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       :ok = Conversation.clear(server)
       ends(owner)
       ends(second)
+    end
+
+    test "of a message that comes back unread are lent again, and only once", context do
+      %{server: server} = context
+      counter = Lent.new(1)
+      worker = ask(server)
+      :ok = Conversation.ask(server, "One", [], [counter])
+      assert_receive {:lent, owner, _}
+      assert_receive {:told, {:give, id, _}}
+      send(server, {:agent_not_given, worker, id})
+      send(server, {:agent_turn, worker, :ok})
+      # The workspace gives a name again to its owner alone.
+      assert_receive {:lent, ^owner, [{_, 1}]}
+      assert_receive {:told, {:ask, {"One", [], _}}}
+
+      # Taken back, the agent has nothing of it. The box can send it again.
+      :ok = Conversation.ask(server, "Two", [], [counter])
+      assert_receive {:lent, second, _}
+      assert_receive {:told, {:give, id, _}}
+      send(server, {:agent_given, worker, id, "k"})
+      ref = Process.monitor(second)
+      back = Task.async(fn -> Conversation.take_back(server, id) end)
+      assert_receive {:told, {:take_back, "k"}}
+      says(server, worker, %{"type" => "message_taken_back", "message_id" => "k"})
+      assert {:ok, "Two", [], [^counter]} = Task.await(back)
+      assert_receive {:DOWN, ^ref, :process, _, _}
+      assert Process.alive?(owner)
     end
 
     test "of the oldest question go when there are more than twenty", %{server: server} do
@@ -712,15 +1087,61 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       ends(owner)
       assert %{status: :idle, entries: []} = Conversation.snapshot(server)
 
-      # One that waited goes on waiting.
+      # During a turn it is said at once, too, and nothing stays behind.
       worker = ask(server)
-      :ok = Conversation.ask(server, "Two", [], [Lent.new(1)])
+
+      assert Conversation.ask(server, "Two", [], [Lent.new(1)]) ==
+               {:error, {:not_lent, "The workspace is not reachable."}}
+
+      assert %{waiting: []} = Conversation.snapshot(server)
+      refute_received {:told, {:give, _, _}}
+
+      # One that waited goes on waiting.
+      :ok = Conversation.ask(server, "Two", [], [Lent.new(1)], :after)
       send(server, {:agent_turn, worker, :ok})
 
       assert %{status: :idle, waiting: [%{text: "Two", held: true}]} =
                Conversation.snapshot(server)
 
       assert %{kind: :error, text: "A waiting message was not sent: " <> _} = last(server)
+    end
+
+    @tag lends: {:only, 1}
+    test "that can't be lent hold their message, and not those behind it", %{server: server} do
+      worker = ask(server)
+      :ok = Conversation.ask(server, "One", [], [Lent.new(1)])
+      assert_receive {:told, {:give, one, {"One", []}}}
+      send(server, {:agent_not_given, worker, one})
+      # It goes first, and its object can't be lent this time.
+      :ok = Conversation.ask(server, "Two")
+      assert_receive {:told, {:give, _, {"Two", []}}}
+
+      assert [%{text: "One", held: true}, %{text: "Two", held: false}] =
+               Conversation.snapshot(server).waiting
+
+      assert %{kind: :error, text: "A waiting message was not sent: " <> _} = last(server)
+      refute_received {:told, {:give, _, _}}
+    end
+
+    test "are not lent while somebody else's message is taken", %{server: server} do
+      worker = ask(server)
+
+      slow =
+        for text <- ["One", "Two", "Three"] do
+          :ok = Conversation.ask(server, text, [], [Lent.new(1)])
+          assert_receive {:told, {:give, id, {^text, []}}}
+          assert_receive {:lent, _, _}
+          id
+        end
+
+      for id <- slow, do: send(server, {:agent_not_given, worker, id})
+      # All that is done for the last one is to put it in the row.
+      :erlang.trace(server, true, [:send])
+      :ok = Conversation.ask(server, "Four")
+      assert_receive {:trace, ^server, :send, :give_waiting, ^server}
+      for text <- ["One", "Two", "Three"], do: assert_receive({:told, {:give, _, {^text, []}}})
+      assert_receive {:told, {:give, _, {"Four", []}}}
+      refute_received {:told, {:give, _, _}}
     end
 
     test "have names of one form, and no two the same" do
@@ -1331,7 +1752,28 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       assert %{text: "Four"} = last(server)
     end
 
-    # Written into the state until a message can be sent in the middle of a turn (BT-7397).
+    test "an undo is told again when the question failed and only a message was answered",
+         %{server: server} do
+      worker = ask(server)
+      done(server, worker)
+      :ok = Conversation.undone(server, turn_of(server), "Undone: it.", "Undone: it.")
+
+      :ok = Conversation.ask(server, "Two")
+      assert_receive {:told, {:ask, {"> Undone: it.\n\nTwo", [], _}}}
+      :ok = Conversation.ask(server, "And?")
+      assert_receive {:told, {:give, id, {"And?", []}}}
+      send(server, {:agent_given, worker, id, "k"})
+      send(server, {:agent_failed_before, worker, "It failed."})
+      says(server, worker, %{"type" => "message_read", "message_id" => "k"})
+      done(server, worker)
+
+      :ok = Conversation.ask(server, "Three")
+      assert_receive {:told, {:ask, {"> Undone: it.\n\nThree", [], _}}}
+      done(server, worker)
+      :ok = Conversation.ask(server, "Four")
+      assert_receive {:told, {:ask, {"Four", [], _}}}
+    end
+
     test "a question in the middle of a turn begins no other one", %{server: server} do
       worker = ask(server)
       first = turn_of(server)
@@ -1341,10 +1783,13 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       # Undone while the agent works, so what runs doesn't have it.
       :ok = Conversation.undone(server, first, "Undone: it.", "Undone: it.")
 
-      :sys.replace_state(server, fn state ->
-        read = %{kind: :question, text: "And?", pictures: 0, id: state.next, at: later(state)}
-        %{state | entries: [read | state.entries], next: state.next + 1}
-      end)
+      # Nor does a message that reaches it now: it has the text of the person alone.
+      :ok = Conversation.ask(server, "And?")
+      assert_receive {:told, {:give, id, {"And?", []}}}
+      send(server, {:agent_given, worker, id, "k"})
+      says(server, worker, %{"type" => "message_read", "message_id" => "k"})
+      assert %{kind: :question, text: "And?"} = read = last(server)
+      refute is_map_key(read, :turn)
 
       done(server, worker)
       assert [%{kind: :changed, turn: ^second}] = Enum.take(all(server), -1)
@@ -1354,8 +1799,6 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       :ok = Conversation.ask(server, "Three")
       assert_receive {:told, {:ask, {"> Undone: it.\n\nThree", [], _}}}
     end
-
-    defp later(state), do: hd(state.entries).at + 1
 
     test "nothing is told when nothing was undone", %{server: server} do
       worker = ask(server)

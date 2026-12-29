@@ -30,7 +30,7 @@ use crate::server::{code_up_to_cursor, pretty_json, validate_class_name};
 impl BeamtalkMcp {
     /// Evaluate a beamtalk expression in the live REPL.
     #[tool(
-        description = "Evaluate a beamtalk expression in the live REPL. Returns the result value and any stdout output. Use this to interact with beamtalk objects, call methods, spawn actors, and explore the live system. Set trace=true to get per-statement step values instead of a single result.",
+        description = "Run Beamtalk code in the live workspace and answer its value and output. It can do whatever code can: spawn actors, change state, write files. Variables stay for the next call.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn evaluate(
@@ -128,7 +128,7 @@ impl BeamtalkMcp {
 
     /// Get autocompletion suggestions for partial beamtalk input.
     #[tool(
-        description = "Get autocompletion suggestions for partial beamtalk input. Returns a list of possible completions.",
+        description = "Completions for partial Beamtalk code.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn complete(
@@ -162,7 +162,7 @@ impl BeamtalkMcp {
 
     /// Load all `.bt` source files from a project in dependency order.
     #[tool(
-        description = "Load all .bt source files from a beamtalk project (identified by beamtalk.toml) in dependency order. Reads the src/ directory and loads files so superclasses are loaded before subclasses. Returns the list of loaded classes and any per-file errors.",
+        description = "Load all source files of a project into the workspace, superclasses first. Answers the classes and the errors per file.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn load_project(
@@ -288,7 +288,7 @@ impl BeamtalkMcp {
 
     /// Load a `.bt` source file into the workspace.
     #[tool(
-        description = "Load a .bt source file into the workspace. Compiles the file and makes its classes available. Returns the list of loaded classes.",
+        description = "Compile a .bt file and load its classes into the workspace.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn load_file(
@@ -324,7 +324,7 @@ impl BeamtalkMcp {
 
     /// Unload a class from the workspace.
     #[tool(
-        description = "Unload a class from the workspace: stops its live actors, removes the class and purges its module. Refuses stdlib classes and classes with subclasses.",
+        description = "Remove a class from the workspace and stop its running actors. As with remove_class, a later flush with confirm_destructive deletes its file.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn unload(
@@ -343,7 +343,7 @@ impl BeamtalkMcp {
 
     /// Interrupt a running evaluation.
     #[tool(
-        description = "Interrupt a running evaluation in the REPL. Use this to cancel long-running or stuck evaluations.",
+        description = "Cancel the evaluation that is running.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn interrupt(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -357,7 +357,7 @@ impl BeamtalkMcp {
 
     /// Inspect a running actor's state by PID.
     #[tool(
-        description = "Inspect a running actor's state. Provide the actor's PID (e.g. \"<0.123.0>\") to see its current state as structured data.",
+        description = "Show the state of a running actor.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn inspect(
@@ -381,7 +381,7 @@ impl BeamtalkMcp {
 
     /// Inspect the generated Core Erlang code for a beamtalk expression or loaded class.
     #[tool(
-        description = "Show the generated Core Erlang code for a beamtalk expression or loaded class. Use 'code' to compile an expression snippet, or 'class' (+ optional 'selector') to inspect a class already loaded in the session. Useful for debugging codegen and understanding compilation.",
+        description = "Show the generated Core Erlang of a loaded class, or of a snippet ('code').",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn show_codegen(
@@ -435,7 +435,7 @@ impl BeamtalkMcp {
 
     /// Run `BUnit` tests.
     #[tool(
-        description = "Run BUnit tests. Provide a class name or a file path to scope the run, or omit both to run all tests. 'class' and 'file' are mutually exclusive. Returns structured results with pass/fail counts. Property tests take propertySeed, propertyCases and propertyReplay (a replay token from a failing property reproduces it). Pass profile=true to also get a 'profile' (wall time and the methods that cost the most, with call counts and times): the way to find out why tests are slow.",
+        description = "Run BUnit tests of a class, of a file, or all. This runs the project's code.",
         annotations(read_only_hint = false, destructive_hint = false),
         output_schema = rmcp::handler::server::common::schema_for_output::<TestRun>()
     )]

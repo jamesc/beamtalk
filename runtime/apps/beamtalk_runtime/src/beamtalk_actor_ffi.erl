@@ -24,6 +24,10 @@ node), so `beamtalk_actor` keeps a delegate for it; see
 `beamtalk_actor_remote` for the compatibility rule.
 """.
 
+-ifdef(TEST).
+-export([no_class_error/4]).
+-endif.
+
 -include("beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
@@ -656,16 +660,7 @@ named_lookup(Scope, ReceiverClass, Name, Selector) ->
         end,
     case ResolvedPid of
         undefined ->
-            {error,
-                beamtalk_error:with_hint(
-                    beamtalk_error:new(name_not_registered, ReceiverClass, Selector),
-                    beamtalk_error:chars_to_binary(
-                        io_lib:format(
-                            "No actor is registered under name '~ts'",
-                            [Name]
-                        )
-                    )
-                )};
+            {error, name_not_registered_error(ReceiverClass, Name, Selector)};
         Pid when is_pid(Pid) ->
             %% A `global` lookup's Pid can be on any connected node — the
             %% entire point of a cluster-unique name — so this must use
@@ -678,17 +673,9 @@ named_lookup(Scope, ReceiverClass, Name, Selector) ->
                 )
             of
                 none ->
-                    {error,
-                        beamtalk_error:with_hint(
-                            beamtalk_error:new(wrong_class, ReceiverClass, Selector),
-                            beamtalk_error:chars_to_binary(
-                                io_lib:format(
-                                    "Name '~ts' is registered to a non-Beamtalk "
-                                    "process",
-                                    [Name]
-                                )
-                            )
-                        )};
+                    {error, no_class_error(Pid, ReceiverClass, Name, Selector)};
+                {error, Failure} ->
+                    {error, node_failure_error(Failure, Pid, ReceiverClass, Selector)};
                 {shared, Candidates} ->
                     %% BT-4664: a `native:` actor whose backing module is shared
                     %% by several live classes — a Beamtalk actor, but the
@@ -764,13 +751,50 @@ named_lookup(Scope, ReceiverClass, Name, Selector) ->
             end
     end.
 
+-spec name_not_registered_error(atom(), atom(), atom()) -> #beamtalk_error{}.
+name_not_registered_error(ReceiverClass, Name, Selector) ->
+    beamtalk_error:new_fmt(
+        name_not_registered,
+        ReceiverClass,
+        Selector,
+        "No actor is registered under name '~ts'",
+        [Name]
+    ).
+
+%% Why the process found under `Name` has no class. Only one that is alive is somebody
+%% else's: one that ended after the name was looked up was an actor, maybe one that its
+%% supervisor is about to start again, and has no name any more (BT-7380).
+-spec no_class_error(pid(), atom(), atom(), atom()) -> #beamtalk_error{}.
+no_class_error(Pid, ReceiverClass, Name, Selector) ->
+    case beamtalk_pid:probe_alive(Pid) of
+        {ok, true} ->
+            beamtalk_error:new_fmt(
+                wrong_class,
+                ReceiverClass,
+                Selector,
+                "Name '~ts' is registered to a non-Beamtalk process",
+                [Name]
+            );
+        {ok, false} ->
+            name_not_registered_error(ReceiverClass, Name, Selector);
+        {error, Failure} ->
+            node_failure_error(Failure, Pid, ReceiverClass, Selector)
+    end.
+
+%% The node of a `global` name's process could not be asked about it. The actor may still
+%% run there, so the error is the one of `named:on:` and not "nobody has this name".
+-spec node_failure_error(beamtalk_call_failure:erpc_error(), pid(), atom(), atom()) ->
+    #beamtalk_error{}.
+node_failure_error(Failure, Pid, ReceiverClass, Selector) ->
+    beamtalk_actor_remote:remote_failure_error(Failure, node(Pid), ReceiverClass, Selector).
+
 -doc """
 FFI shim for `class allRegistered -> List(Actor)`.
 
 Returns a list of `#beamtalk_object{}` proxies for every currently-registered
-Beamtalk actor (those carrying the `'$beamtalk_actor'` marker, or a
-`native:` actor's backing process, whose class `pid_class_name/1` derives from
-its backing module, BT-4657). Kernel
+Beamtalk actor (those carrying the `'$beamtalk_actor'` marker, and a `native:`
+actor's backing process or an actor that is still starting, whose class
+`pid_class_name/1` derives from its module, BT-4657, BT-7380). Kernel
 processes and raw OTP-registered processes are excluded.
 """.
 -spec allRegistered(#beamtalk_object{}) -> [#beamtalk_object{}].
@@ -1102,7 +1126,10 @@ proxy_pid(#beamtalk_object{class = ClassName, pid = Other}, Selector) ->
 %% process of that module, so answering with the receiver's class (or its one
 %% matching descendant) rather than the class the process was spawned through
 %% is not a misclassification.
--spec resolve_named_class(atom(), [atom()]) -> none | {ok, atom()} | {shared, [atom()]}.
+-spec resolve_named_class(atom(), [atom()] | {error, beamtalk_call_failure:erpc_error()}) ->
+    none | {ok, atom()} | {shared, [atom()]} | {error, beamtalk_call_failure:erpc_error()}.
+resolve_named_class(_ReceiverClass, {error, _} = Failed) ->
+    Failed;
 resolve_named_class(_ReceiverClass, []) ->
     none;
 resolve_named_class(_ReceiverClass, [Class]) ->
