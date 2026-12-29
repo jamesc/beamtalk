@@ -93,6 +93,8 @@ fixes only and is to be removed later.
   the same only when the same lines changed and nothing else in any of the methods did.
   When a rename that waits writes to one of their files, that is said instead, because
   the rename can have changed the methods too.
+  A file that you save there is ticked for the next commit, unless Git listed it before:
+  then something else may be in it. A file that is alone needs no tick.
   *Fold all* leaves a line for each class and each such edit.
   *Callers to check* lists the methods that no longer fit what they call, because that
   changed since; the method itself says so too. The page also says when an accepted edit goes to its
@@ -122,6 +124,9 @@ fixes only and is to be removed later.
   by default and not available with sign-in; see [The Agent in the IDE](../beamtalk-ide-agent.md).
 
 Every page has its own address, so back, reload and a copied link work.
+
+When the project stops answering, the page says so and tries again by itself: after two
+seconds, then less and less often, down to twice a minute. An edit you have open stays.
 
 **What only `/classic` has:**
 

@@ -118,6 +118,7 @@ html:not([data-app]) .in-app, html[data-app] :is(strong.project, .in-browser) { 
 html[data-mac] .key-ctrl, html:not([data-mac]) .key-cmd { display: none; }
 .phone { display: none; }
 .banner { flex: none; padding: 6px 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; background: var(--del); }
+.banner.calm { margin: 0; background: var(--side); border-bottom: 1px solid var(--line); }
 .body { flex: 1; min-height: 0; display: grid; }
 .list { overflow-y: auto; padding: 8px; background: var(--side); border-right: 1px solid var(--line); }
 .page { overflow-y: auto; padding: 12px 22px 32px; }

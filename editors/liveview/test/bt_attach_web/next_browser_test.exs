@@ -286,11 +286,16 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> assert_has(".cm-tooltip-autocomplete li", text: "List the names you gave")
     |> evaluate(
       """
-      (() => {
-        const list = document.querySelector(".cm-tooltip-autocomplete").getBoundingClientRect()
-        const panel = document.querySelector(".work").getBoundingClientRect()
-        return list.left >= panel.left && list.right <= panel.right
-      })()
+      new Promise((done) => {
+        const look = () => {
+          const list = document.querySelector(".cm-tooltip-autocomplete").getBoundingClientRect()
+          // The editor adds it far above the page, and puts it in its place after that.
+          if (list.bottom < 0) return requestAnimationFrame(look)
+          const panel = document.querySelector(".work").getBoundingClientRect()
+          done(list.left >= panel.left && list.right <= panel.right)
+        }
+        look()
+      })
       """,
       &assert(&1, "the offer is wider than the panel")
     )

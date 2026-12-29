@@ -46,24 +46,29 @@
   </header>
 
   <div :if={@lost or @attach_error} class="banner" role="alert">
-    <span :if={@lost}>
-      The running system went away. What you see may be out of date, and names you gave to objects may be gone.
-    </span>
-    <span :if={@attach_error}>
-      Not connected. {@attach_error}
+    <span :if={@gone} title={lost_detail(@lost, @attach_error)}>
+      The project doesn't answer{if @lost, do: ", so what you see may be out of date"}.
       <span class="in-app">
         If it has stopped, pick it in
         <a class="link" href="beamtalk-app:projects" target="_blank">the list of projects</a>
         to start it again.
       </span>
-      <span class="in-browser">
+      <span :if={not BtAttachWeb.Auth.oidc_enabled?()} class="in-browser">
         If it has stopped, <code>beamtalk ide</code> in its folder starts it again.
       </span>
+    </span>
+    <span :if={not @gone}>
+      Not connected{if @lost, do: ", so what you see may be out of date"}. {@attach_error}
     </span>
     <button type="button" class="btn" phx-click="reconnect" phx-disable-with="Connecting…">
       Connect again
     </button>
   </div>
+
+  <p :if={@back} class="banner calm" role="status">
+    <span>{@back}</span>
+    <button type="button" class="btn" phx-click="back_seen">Close</button>
+  </p>
 
   <div class={["body", @view, @list_open && "list-open", shut?(assigns) && "shut"]}>
     <nav :if={@view == :code} class="list" aria-label="Classes">
@@ -253,7 +258,7 @@
         <section :if={@view == :code and match?(%{error: error} when is_binary(error), @page)}>
           <h1>{@page.name}</h1>
           <.trouble>{@page.error}</.trouble>
-          <p :if={String.ends_with?(@page.name, "Test")} class="mute">
+          <p :if={@page[:unknown] and String.ends_with?(@page.name, "Test")} class="mute">
             Test classes are loaded only when you ask for them, under <.link
               patch={Paths.tests()}
               class="link"
