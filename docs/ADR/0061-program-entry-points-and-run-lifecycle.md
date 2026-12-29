@@ -78,6 +78,8 @@ The rule: **if `beamtalk run` returns your shell, the workspace persists. If it 
 | `beamtalk run .` (service running) | — | Print existing port → exit 0 (idempotent) |
 | `beamtalk repl .` (no workspace) | Persistent workspace → open REPL | Persistent workspace → start OTP app → open REPL |
 | `beamtalk repl .` (workspace running) | Connect to existing workspace | Connect to existing workspace |
+
+If the application fails to start, `run .` fails and leaves no workspace. `repl`, `workspace start`, `ide` and the desktop app keep the workspace and say why the application isn't running (BT-7373).
 | `beamtalk repl . --ephemeral` | Persistent workspace → REPL → **tears down on disconnect** | Persistent workspace → OTP app → REPL → **tears down on disconnect** |
 
 What an operator sees when running a service:

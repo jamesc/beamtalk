@@ -304,7 +304,10 @@ pub fn run(
     bind: Option<&str>,
     confirm_network: bool,
     log_level: &str,
+    application: &workspace::application::ApplicationArgs,
 ) -> Result<()> {
+    application.check(env)?;
+
     // Initialize color support
     color::init(env, no_color);
 
@@ -382,7 +385,9 @@ pub fn run(
             otp_app_name: otp_app_name.as_deref(),
             root_package: root_package.as_deref(),
             hex_dep_names: &hex_dep_names,
+            application: application.start(),
             caller_env: false,
+            pass_env: &application.pass_env,
         };
 
         // `_cookie_home` holds the node's private cookie directory until this
@@ -443,7 +448,9 @@ pub fn run(
             otp_app_name: otp_app_name.as_deref(),
             root_package: root_package.as_deref(),
             hex_dep_names: &hex_dep_names,
+            application: application.start(),
             caller_env: false,
+            pass_env: &application.pass_env,
         };
 
         let (node_info, is_new, workspace_id) = workspace::get_or_start_workspace(
@@ -491,6 +498,20 @@ pub fn run(
         // Display workspace info
         if let Ok(metadata) = workspace::get_workspace_metadata(paths, &workspace_id) {
             outln!("  Project:   {}", metadata.project_path.display());
+        }
+
+        let opened = workspace::application::Opened {
+            env,
+            paths,
+            beam_paths: &beam_paths,
+            project_root: &project_root,
+            workspace_id: &workspace_id,
+            node_name: &node_info.node_name,
+            name: workspace_name,
+            app: otp_app_name.as_deref(),
+        };
+        for line in opened.lines(application, is_new)? {
+            outln!("{line}");
         }
 
         // Read workspace cookie for WebSocket authentication (ADR 0020)
