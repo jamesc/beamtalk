@@ -39,7 +39,8 @@ pub struct BeamHashCache {
     pub version: u32,
     /// The version of the compiler that wrote it. Another one can look up other names for the
     /// same source, so its record tells a workspace nothing ([`unaffected`]). `beamtalk build`
-    /// compiles all files then anyway, by its provenance stamp.
+    /// compiles all files then anyway, by its provenance stamp. Compilers built from different
+    /// uncommitted edits are not told apart.
     #[serde(default)]
     pub compiler: String,
     /// Source path (as string) → content hash of the source that produced

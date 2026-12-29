@@ -614,6 +614,8 @@ nil
 
 REPL commands start with `:` and provide shortcuts for common operations. Most are thin wrappers around Beamtalk-native message sends ([ADR 0040](ADR/0040-workspace-native-repl-commands.md)), so the same operations work from compiled code, scripts, and actor methods.
 
+What `:help <topic>`, `:test`, `:sync`, `:bindings` and `:clear` mean, the workspace says. A workspace that an older Beamtalk started does not know that, and these commands then say to start it again: `beamtalk workspace stop`, then `beamtalk repl`.
+
 #### Code Loading
 
 | Command | Native equivalent | Description |
@@ -662,7 +664,7 @@ Actors go on running during a sync, those of a changed class with its new code a
 - When a changed file is kept out or does not compile, another changed file that calls a new method of its class is loaded all the same. The call raises `does_not_understand` until you have fixed the error and synced again.
 - A new class whose superclass changed is loaded after that superclass. If the superclass refers to the new class, its code runs without it for a moment. If the new class does not compile, the error says that the superclass is loaded and needs it.
 
-The Erlang compiler, which takes most of the time, works on several files at once: on half of the cores, at least one and at most four, at low priority so that the actors go first. If somebody changes a class while a sync runs, the files that are still to be loaded are compiled again, each right before its load. That takes longer, and longer between two loads. It is the same for the one sync in which two files take over each other's classes. If somebody changes a class whose own file is still to be loaded, the sync warns: when the file had changed too, the version in the file is loaded, and `Workspace changes` still lists the edit; otherwise the edit is kept.
+The Erlang compiler, which takes most of the time, works on several files at once: on as many as there are cores, at most four, at low priority so that the actors go first. If somebody changes a class while a sync runs, the files that are still to be loaded are compiled again, each right before its load. That takes longer, and longer between two loads. It is the same for the one sync in which two files take over each other's classes. If somebody changes a class whose own file is still to be loaded, the sync warns: when the file had changed too, the version in the file is loaded, and `Workspace changes` still lists the edit; otherwise the edit is kept.
 
 A changed dependency is built and loaded first, and named in the summary; see [Changing a Dependency While the Workspace Runs](beamtalk-packages.md#changing-a-dependency-while-the-workspace-runs).
 
