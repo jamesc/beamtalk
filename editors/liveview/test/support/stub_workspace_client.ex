@@ -28,6 +28,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               fail_method_source: false,
               fail_lists: false,
               shadowed_alias: false,
+              more_aliases: [],
               # BT-2655: an in-image class-definition skeleton override per class,
               # recorded so a test can make the image's `browse_class_definition`
               # body diverge from the hardcoded on-disk skeleton (modelling a `>>`
@@ -782,7 +783,12 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper: the standard library has an alias `Tree` too, and it comes first."
   def shadow_alias(shadow?), do: update(:shadowed_alias, fn _ -> shadow? end)
 
+  @doc "Test helper: these type aliases are there too."
+  def add_aliases(rows), do: update(:more_aliases, fn _ -> rows end)
+
   defp shadowed({:value, rows}) do
+    rows = rows ++ get(:more_aliases)
+
     tree = %{
       "name" => "Tree",
       "expansion" => "Integer",

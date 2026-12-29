@@ -3284,7 +3284,26 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/alias/JsonValue")
       refute has_element?(view, "#page", "Declared in")
       assert has_element?(view, "#page .path", "src/json_value.bt")
-      assert has_element?(view, "#page .own", "No method or field names it")
+      assert has_element?(view, "#page .own", "Nothing found.")
+      refute has_element?(view, "#page .own h3")
+    end
+
+    test "an alias leads to the aliases that are declared with it", %{conn: conn} do
+      row = fn name, expansion, origin ->
+        %{"name" => name, "expansion" => expansion, "source_origin" => origin}
+      end
+
+      Stub.add_aliases([
+        row.("Reply", "json@JsonValue | Nil", "dependency"),
+        row.("Body", "\#{#value => JsonValue}", "project"),
+        row.("JsonValues", "#JsonValue | JsonValueKind", "project")
+      ])
+
+      view = open(conn, "/next/alias/JsonValue")
+      assert code(view, "#page .own .sel") == ["Body", "Reply"]
+      refute has_element?(view, "#page .own", "Nothing found.")
+      view |> element("#page .own a", "Reply") |> render_click()
+      assert_patch(view, "/next/alias/Reply")
     end
 
     test "a module shows its file and who calls it", %{observer: conn} do

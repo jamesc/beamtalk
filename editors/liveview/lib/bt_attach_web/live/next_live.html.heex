@@ -444,8 +444,22 @@
             <h2 class="part">Used in</h2>
             <.trouble :if={@alias.used_error}>{@alias.used_error}</.trouble>
             <.by_class sites={@alias.used} />
-            <p :if={@alias.used == [] and @alias.used_error == nil} class="mute">
-              No method or field names it in its types.
+            <div :if={@alias.aliases != []} class="sec">
+              <h3>Type aliases</h3>
+              <div class="flow">
+                <.link
+                  :for={name <- @alias.aliases}
+                  patch={Paths.alias(name)}
+                  class="sel mono"
+                >{name}</.link>
+              </div>
+            </div>
+            <p
+              :if={@alias.used == [] and @alias.aliases == [] and @alias.used_error == nil}
+              class="mute"
+            >
+              Nothing found. Uses in the shape of a map, in a protocol, or inside a method are not
+              looked for.
             </p>
           </div>
         </section>

@@ -40,17 +40,33 @@ defmodule BtAttachWeb.Live.Next.Aliases do
             |> Enum.sort_by(&Code.place(&1.origin))
 
           if found == [],
-            do: %{name: name, declared: [], error: "There is no type alias with this name."},
-            else: %{name: name, declared: found, error: nil}
+            do: empty(name, "There is no type alias with this name."),
+            else: %{name: name, declared: found, error: nil, aliases: built_from(name, rows)}
 
         {:error, message} ->
-          %{name: name, declared: [], error: message}
+          empty(name, message)
       end
 
     {used, used_error} = if page.declared == [], do: {[], nil}, else: used(name, classes, ctx)
     page = Map.merge(page, %{used: used, used_error: used_error})
 
     assign(socket, alias: page, erlang: nil, page: nil, method: nil, uses: nil)
+  end
+
+  defp empty(name, error), do: %{name: name, declared: [], error: error, aliases: []}
+
+  # The aliases that are declared with it. In an expansion, `#name` is a symbol.
+  defp built_from(name, rows) do
+    named = ~r/(?<![\w#])#{Regex.escape(name)}(?!\w)/
+
+    for(
+      %{"name" => other} = row when other != name <- rows,
+      (text(row, "expansion") || "") =~ named,
+      do: {Code.place(Code.origin(row)), other}
+    )
+    |> Enum.sort()
+    |> Enum.map(&elem(&1, 1))
+    |> Enum.uniq()
   end
 
   # The methods and fields whose types name it, those of the project's classes first.

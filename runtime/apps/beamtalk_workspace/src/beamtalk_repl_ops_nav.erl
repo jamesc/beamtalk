@@ -52,8 +52,9 @@ mirroring how `senders`/`implementors` back the method-editor action row.
 
 The `type_users` kind lists the methods and fields that have a type with the name
 in it, such as a type alias (ADR 0108). A row of a field has `field` and no `method`.
-It reads the types that the compiler left in the class, so a type inside a method's
-body is not found, and neither are the methods the compiler derives from a field.
+It reads the types that the compiler left in the class. Not found are a type inside a
+method's body, one in the shape of a map (compiled to `Dictionary`), one in the
+signature of a protocol, and the methods the compiler derives from a field.
 
 Response shape (success):
 ```
