@@ -57,6 +57,8 @@ pub struct ReplOptions {
     pub confirm_network: bool,
     /// `--log-level`, if not the default
     pub log_level: Option<String>,
+    /// `--env`, whose values come from the remote shell, and `--no-application`
+    pub application: super::workspace::application::ApplicationArgs,
 }
 
 impl ReplOptions {
@@ -75,12 +77,16 @@ impl ReplOptions {
         value("--idle-timeout", self.idle_timeout.map(|t| t.to_string()));
         value("--bind", self.bind.clone());
         value("--log-level", self.log_level.clone());
+        for name in &self.application.pass_env {
+            value("--env", Some(name.clone()));
+        }
         for (flag, set) in [
             ("--foreground", self.foreground),
             ("--persistent", self.persistent),
             ("--ephemeral", self.ephemeral),
             ("--no-color", self.no_color),
             ("--confirm-network", self.confirm_network),
+            ("--no-application", self.application.no_application),
         ] {
             if set {
                 args.push(flag.to_string());

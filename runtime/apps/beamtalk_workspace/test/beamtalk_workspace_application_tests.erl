@@ -1,0 +1,239 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_workspace_application_tests).
+
+%%% **DDD Context:** Workspace Context
+
+-moduledoc """
+EUnit tests for beamtalk_workspace_application (BT-7373). This module is the
+callback module of the application they start, too: what its start does is in
+the environment variable `BT_TEST_SHOP`.
+""".
+
+-behaviour(application).
+
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("eunit/include/eunit.hrl").
+-include_lib("kernel/include/logger.hrl").
+
+-export([start/2, stop/1, init/1]).
+
+-define(APP, bt_test_shop).
+-define(HOW, "BT_TEST_SHOP").
+
+application_test_() ->
+    {foreach, fun setup/0, fun cleanup/1, [
+        fun(Log) -> {atom_to_list(Name), fun() -> run_test(Name, Log) end} end
+     || Name <- [
+            starts,
+            failure_leaves_the_node,
+            failure_names_the_missing_variable,
+            program_exit_leaves_the_node,
+            port_in_use,
+            needed_package_fails,
+            required_raises,
+            starts_later,
+            running_one_is_left_alone,
+            asked_not_to_start,
+            ended_the_node,
+            one_that_ended_is_stopped,
+            none,
+            none_until_one_is_named,
+            not_built,
+            announces
+        ]
+    ]}.
+
+run_test(starts, Log) ->
+    boot(optional, Log),
+    ?assertMatch(
+        #{state := running, name := <<"bt_test_shop">>, reason := undefined}, status()
+    ),
+    ?assertMatch(#{<<"state">> := <<"running">>, <<"unset">> := []}, file(Log));
+run_test(failure_leaves_the_node, Log) ->
+    shop("raise"),
+    boot(optional, Log),
+    ?assertMatch(#{state := failed, reason := <<"The shelves are empty">>}, status()),
+    ?assertMatch(
+        #{<<"state">> := <<"failed">>, <<"reason">> := <<"The shelves are empty">>}, file(Log)
+    ),
+    {ok, Written} = file:read_file(Log),
+    ?assertMatch({_, _}, binary:match(Written, <<"\n  The shelves are empty\n">>));
+run_test(failure_names_the_missing_variable, Log) ->
+    os:putenv("BT_TEST_IS_SET", "a secret"),
+    shop("log"),
+    boot(optional, Log),
+    ?assertMatch(
+        #{
+            state := failed,
+            reason := <<"For HTTP, SHOP_ROOT is not set, but BT_TEST_IS_SET is">>,
+            unset := [<<"HTTP">>, <<"SHOP_ROOT">>],
+            missing := [<<"SHOP_ROOT">>]
+        },
+        status()
+    ),
+    {ok, Json} = file:read_file(json_path(Log)),
+    ?assertEqual(nomatch, binary:match(Json, <<"a secret">>)),
+    os:unsetenv("BT_TEST_IS_SET");
+run_test(program_exit_leaves_the_node, Log) ->
+    shop("exit"),
+    boot(optional, Log),
+    ?assertMatch(
+        #{state := failed, reason := <<"It ended itself with status 3 while it started.">>},
+        status()
+    );
+run_test(port_in_use, Log) ->
+    shop("port"),
+    boot(optional, Log),
+    ?assertMatch(
+        #{reason := <<"A port it wants to listen on is in use already (eaddrinuse).">>}, status()
+    );
+run_test(needed_package_fails, Log) ->
+    shop("raise"),
+    Config = (config(optional, Log))#{app := bt_test_front, needs := [?APP]},
+    ok = beamtalk_workspace_application:boot(Config),
+    ?assertMatch(
+        #{
+            name := <<"bt_test_front">>,
+            reason :=
+                <<"bt_test_shop, which the project needs, did not start: The shelves are empty">>
+        },
+        status()
+    );
+run_test(required_raises, Log) ->
+    shop("raise"),
+    ?assertError(
+        {badmatch, {error, _}}, beamtalk_workspace_application:boot(config(required, Log))
+    );
+run_test(starts_later, Log) ->
+    shop("raise"),
+    boot(optional, Log),
+    ?assertMatch(#{state := failed}, beamtalk_workspace_application:start()),
+    shop("run"),
+    ?assertMatch(#{state := running, reason := undefined}, beamtalk_workspace_application:start()),
+    ?assertMatch(#{<<"state">> := <<"running">>}, file(Log));
+run_test(running_one_is_left_alone, Log) ->
+    boot(optional, Log),
+    Before = whereis(?MODULE),
+    ?assertMatch(#{state := running}, beamtalk_workspace_application:start()),
+    ?assertMatch({already, #{state := running}}, beamtalk_workspace_application:start(?APP)),
+    ?assertEqual(Before, whereis(?MODULE));
+run_test(asked_not_to_start, Log) ->
+    boot(asked, Log),
+    ?assertMatch(#{state := not_started, reason := undefined}, status()),
+    ?assertEqual(undefined, whereis(?MODULE)),
+    ?assertMatch(#{state := running}, beamtalk_workspace_application:start());
+run_test(ended_the_node, Log) ->
+    boot(ended, Log),
+    ?assertMatch(
+        #{state := failed, reason := <<"It ended the whole workspace while it started.">>},
+        status()
+    ),
+    ?assertEqual(undefined, whereis(?MODULE));
+run_test(one_that_ended_is_stopped, Log) ->
+    boot(optional, Log),
+    ok = application:stop(?APP),
+    ?assertMatch(#{state := stopped}, status()),
+    ?assertMatch(#{state := running}, beamtalk_workspace_application:start());
+run_test(none, _Log) ->
+    ?assertMatch(#{state := none, name := undefined}, status()),
+    ?assertMatch(#{state := none}, beamtalk_workspace_application:start());
+run_test(none_until_one_is_named, Log) ->
+    ok = beamtalk_workspace_application:boot((config(optional, Log))#{app := undefined}),
+    ?assertNot(filelib:is_file(json_path(Log))),
+    ?assertMatch(#{state := none}, status()),
+    ?assertMatch({started, #{state := running}}, beamtalk_workspace_application:start(?APP)),
+    ?assertMatch(#{<<"state">> := <<"running">>}, file(Log));
+run_test(not_built, Log) ->
+    ok = beamtalk_workspace_application:boot((config(optional, Log))#{app := bt_test_unbuilt}),
+    #{state := failed, reason := Reason} = status(),
+    ?assertMatch({_, _}, binary:match(Reason, <<"`beamtalk build`">>));
+run_test(announces, Log) ->
+    ok = beamtalk_repl_subscriptions:subscribe(classes, self()),
+    boot(optional, Log),
+    receive
+        {beamtalk_announcement, _, 'ApplicationChanged', _, _} -> ok
+    after 2000 -> ?assert(false)
+    end,
+    beamtalk_repl_subscriptions:unsubscribe(classes, self()).
+
+%%% The application
+
+start(_Type, _Args) ->
+    case os:getenv(?HOW) of
+        "raise" ->
+            Error = beamtalk_error:new(user_error, 'ShopSupervisor'),
+            {error, beamtalk_error:with_message(Error, <<"The shelves are empty">>)};
+        "log" ->
+            ?LOG_ERROR("For HTTP, SHOP_ROOT is not set, but BT_TEST_IS_SET is", [], #{
+                domain => [beamtalk, user]
+            }),
+            throw({beamtalk_script_exit, 1});
+        "exit" ->
+            throw({beamtalk_script_exit, 3});
+        "port" ->
+            {error, {shutdown, {failed_to_start_child, web, {listen_error, http, eaddrinuse}}}};
+        _ ->
+            supervisor:start_link({local, ?MODULE}, ?MODULE, [])
+    end.
+
+stop(_State) -> ok.
+
+init([]) -> {ok, {#{}, []}}.
+
+%%% Helpers
+
+setup() ->
+    {ok, _} = application:ensure_all_started(beamtalk_runtime),
+    _ = application:load(beamtalk_workspace),
+    [
+        ok = application:load(
+            {application, Name, [
+                {description, ""},
+                {vsn, "1"},
+                {modules, []},
+                {registered, []},
+                {applications, [kernel, stdlib]},
+                {mod, {?MODULE, []}}
+            ]}
+        )
+     || Name <- [?APP, bt_test_front]
+    ],
+    application:unset_env(beamtalk_workspace, project_application),
+    {beamtalk_string, Tmp} = beamtalk_file:'tempDirectory'(),
+    Dir = filename:join(Tmp, "bt_application_" ++ beamtalk_test_unique:id()),
+    ok = filelib:ensure_path(Dir),
+    filename:join(Dir, "startup.log").
+
+cleanup(Log) ->
+    os:unsetenv(?HOW),
+    [
+        begin
+            _ = application:stop(Name),
+            application:unload(Name)
+        end
+     || Name <- [bt_test_front, ?APP]
+    ],
+    application:unset_env(beamtalk_workspace, project_application),
+    file:del_dir_r(filename:dirname(Log)).
+
+shop(How) -> os:putenv(?HOW, How).
+
+config(How, Log) -> #{app => ?APP, needs => [], how => How, log => Log}.
+
+%% As the start of a detached node does it: `beamtalk_boot_report` listens.
+boot(How, Log) ->
+    ok = beamtalk_boot_report:capture(fun() ->
+        beamtalk_workspace_application:boot(config(How, Log))
+    end).
+
+status() -> beamtalk_workspace_application:status().
+
+json_path(Log) -> filename:join(filename:dirname(Log), "application.json").
+
+file(Log) ->
+    {ok, Json} = file:read_file(json_path(Log)),
+    #{<<"pid">> := Pid} = Status = json:decode(Json),
+    ?assertEqual(os:getpid(), integer_to_list(Pid)),
+    Status.

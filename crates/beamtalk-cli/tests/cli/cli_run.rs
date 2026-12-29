@@ -1690,7 +1690,8 @@ fn run_service_mode_reports_why_the_start_ended_bt_6761() {
         .stderr(contains("exited with status 3 during startup"))
         .stderr(contains("BOOT_SETTING is not set"))
         .stderr(contains("startup.log"))
-        .stderr(contains("badmatch").not());
+        .stderr(contains("badmatch").not())
+        .stderr(contains("To open the project without it: beamtalk repl"));
     run("exit0")
         .success()
         .stderr(contains("exited with status 0 during startup"))
@@ -1723,6 +1724,58 @@ fn run_service_mode_reports_why_the_start_ended_bt_6761() {
         .assert()
         .failure();
     run("start").success().stderr(contains("already running"));
+}
+
+/// BT-7373: `workspace start` opens the project when its application fails to start, or
+/// ends the node, and says why. Its code works, the application can start later, and a
+/// variable of the shell gets into the workspace only by name.
+#[test]
+#[ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"]
+fn a_project_opens_without_its_application_bt_7373() {
+    let project = startup_failure_fixture_project();
+    let _guard = WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: None,
+    };
+    let beamtalk = |mode: &str, args: &[&str]| {
+        cli_common::beamtalk()
+            .current_dir(project.path())
+            .env("BOOT_MODE", mode)
+            .args(args)
+            .assert()
+    };
+    let start = ["workspace", "start", "--env", "BOOT_MODE"];
+
+    beamtalk("crash", &start)
+        .success()
+        .stdout(contains("isn't running: BOOT_SETTING is broken"))
+        .stdout(contains("startup.log"));
+    beamtalk("", &["workspace", "status"])
+        .success()
+        .stdout(contains("not running: BOOT_SETTING is broken"));
+    beamtalk("", &["run", "Poke", "leave", "--connect"]).code(4);
+    // It fails here as in a workspace of its own, but the workspace goes on.
+    beamtalk("", &["run", "."])
+        .code(1)
+        .stderr(contains("BOOT_SETTING is broken"));
+    beamtalk("start", &start)
+        .success()
+        .stdout(contains("already running on port"))
+        .stdout(contains("isn't running").not());
+    beamtalk("", &["run", "."])
+        .success()
+        .stderr(contains("already running"));
+    beamtalk("", &["workspace", "stop"]).success();
+
+    beamtalk("halt", &start)
+        .success()
+        .stdout(contains("It ended the whole workspace while it started."));
+    beamtalk("", &["workspace", "stop"]).success();
+
+    // Without `--env` the workspace doesn't get BOOT_MODE, so this one would start.
+    beamtalk("crash", &["workspace", "start", "--no-application"])
+        .success()
+        .stdout(contains("isn't running, as you asked."));
 }
 
 /// BT-6929: output queued to a child program that stopped reading its input does not

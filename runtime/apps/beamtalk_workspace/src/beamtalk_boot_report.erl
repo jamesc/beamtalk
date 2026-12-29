@@ -30,6 +30,8 @@ so a message logged just before the node ends is not lost.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 -export([begin_boot/0, started/1, failed/3, failed/4]).
+%% For a start inside a node that goes on (`beamtalk_workspace_application`).
+-export([capture/1, explain/3]).
 -ifdef(TEST).
 -export([record_failure/4, terminal_report/3]).
 -endif.
@@ -84,25 +86,60 @@ failed(Class, Reason, Stacktrace, LogPath) ->
 -doc false.
 -spec record_failure(error | exit | throw, term(), list(), file:filename_all()) -> 0..255.
 record_failure(Class, Reason, Stacktrace, LogPath) ->
+    {Status, Code} =
+        case find_exit(Reason) of
+            {ok, N} -> {["exit ", integer_to_list(N)], N};
+            none -> {"crash", 1}
+        end,
+    #{log := Report} = explain(Class, Reason, Stacktrace),
+    _ = file:write_file(LogPath, Report, [append]),
+    write_status(LogPath, Status),
+    end_capture(),
+    Code.
+
+-doc """
+What there is to say about a start that failed: the `lines` of its report, the
+one of them that is the `reason`, and the text for `startup.log`. The messages
+are those logged since `begin_boot/0`, or in `capture/1`.
+""".
+-spec explain(error | exit | throw, term(), list()) ->
+    #{reason := unicode:chardata(), lines := [unicode:chardata()], log := binary()}.
+explain(Class, Reason, Stacktrace) ->
     Logged = logged(),
-    {Status, Code, Lines, Detail} =
+    {Said, Lines, Detail} =
         case find_exit(Reason) of
             {ok, N} ->
-                {["exit ", integer_to_list(N)], N, Logged, []};
+                Exit = ["It ended itself with status ", integer_to_list(N), " while it started."],
+                {hd(Logged ++ [Exit]), Logged, []};
             none ->
-                Trace = trace(Class, Reason, Stacktrace),
-                {"crash", 1, Logged ++ [error_text(Reason)], Trace}
+                Error = plain_text(Reason),
+                {Error, Logged ++ [Error], trace(Class, Reason, Stacktrace)}
         end,
-    Report = [
+    Log = [
         "\n=== startup report ===\n",
         [indent(Line) || Line <- Lines],
         "=== end report ===\n",
         Detail
     ],
-    _ = file:write_file(LogPath, unicode:characters_to_binary(Report), [append]),
-    write_status(LogPath, Status),
-    end_capture(),
-    Code.
+    #{reason => Said, lines => Lines, log => unicode:characters_to_binary(Log)}.
+
+-doc """
+Run `Fun` while the error-level messages of the application are captured. A
+capture that goes on already is used as it is.
+""".
+-spec capture(fun(() -> T)) -> T.
+capture(Fun) ->
+    case ets:whereis(?TABLE) of
+        undefined ->
+            ok = begin_boot(),
+            try
+                Fun()
+            after
+                end_capture()
+            end;
+        _ ->
+            Fun()
+    end.
 
 -spec trace(error | exit | throw, term(), list()) -> io_lib:chars().
 trace(Class, Reason, Stacktrace) ->
@@ -210,6 +247,34 @@ find_first(Find, [Term | Rest]) ->
         none -> find_first(Find, Rest);
         Found -> Found
     end.
+
+%% `error_text/1`, with words for the common reasons that Erlang gives as an atom.
+-spec plain_text(term()) -> unicode:chardata().
+plain_text(Reason) ->
+    Known = find_error(Reason) =:= none andalso find_known(Reason),
+    case Known of
+        {ok, {Words, Atom}} -> [Words, " (", atom_to_binary(Atom), ")."];
+        {ok, Words} -> Words;
+        _ -> error_text(Reason)
+    end.
+
+-spec find_known(term()) -> {ok, {string(), atom()} | string()} | none.
+find_known({"no such file" ++ _, File}) when is_list(File) ->
+    case filename:extension(File) of
+        ".app" ->
+            {ok,
+                "It isn't built. `beamtalk build` in the project's folder builds it, or says why not."};
+        _ ->
+            none
+    end;
+find_known(eaddrinuse) ->
+    {ok, {"A port it wants to listen on is in use already", eaddrinuse}};
+find_known(econnrefused) ->
+    {ok, {"Something it connects to doesn't answer", econnrefused}};
+find_known(nxdomain) ->
+    {ok, {"The address of a computer it connects to is not known", nxdomain}};
+find_known(Term) ->
+    find_first(fun find_known/1, children(Term)).
 
 %% The error without the layers around it: a Beamtalk error as it is shown
 %% anywhere else, or the innermost Erlang reason.

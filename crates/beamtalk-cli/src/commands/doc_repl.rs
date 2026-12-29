@@ -88,9 +88,13 @@ impl DocNode {
                 0,
                 None,
                 "info",
-                None,
                 root_package,
-                hex_dep_names,
+                repl_startup::ApplicationBoot {
+                    app: None,
+                    needs: hex_dep_names,
+                    start: repl_startup::ApplicationStart::Required,
+                    log: None,
+                },
                 &load,
             )
             .into(),

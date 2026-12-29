@@ -201,6 +201,12 @@ Options:
       --idle-timeout <IDLE_TIMEOUT>
           Max idle seconds before a newly started workspace auto-stops (default: 4 hours). Ignored when the workspace is already running
 
+      --env <NAME>
+          Pass this environment variable of the shell on to the workspace; may be given more than once. A workspace gets only a few on its own (`PATH`, `HOME`, the language, ...), and the value is not stored. If the workspace runs already and its application doesn't, the application is started
+
+      --no-application
+          Open the project without starting its application
+
   -h, --help
           Print help (see a summary with '-h')
 ```
