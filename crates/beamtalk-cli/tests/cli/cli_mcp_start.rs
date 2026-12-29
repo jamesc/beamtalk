@@ -73,6 +73,19 @@ impl McpClient {
         args: &[&str],
         extra_env: &[(&str, std::ffi::OsString)],
     ) -> Self {
+        let mcp = beamtalk_workspace::resolve_sibling_binary("beamtalk-mcp")
+            .expect("beamtalk-mcp binary not found; run `cargo build` first");
+        Self::spawn_binary(&mcp, cwd, first, args, extra_env)
+    }
+
+    /// [`Self::spawn`] of the `beamtalk-mcp` at `mcp`.
+    pub(crate) fn spawn_binary(
+        mcp: &Path,
+        cwd: &Path,
+        first: &Path,
+        args: &[&str],
+        extra_env: &[(&str, std::ffi::OsString)],
+    ) -> Self {
         cli_common::require_built_stdlib();
         let path = std::env::join_paths(std::iter::once(first.to_path_buf()).chain(
             std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
@@ -82,21 +95,18 @@ impl McpClient {
             .get_envs()
             .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v.to_owned())))
             .collect();
-        let mut child = Command::new(
-            beamtalk_workspace::resolve_sibling_binary("beamtalk-mcp")
-                .expect("beamtalk-mcp binary not found; run `cargo build` first"),
-        )
-        .args(args)
-        .envs(env)
-        .env_remove("RUST_LOG")
-        .env("PATH", path)
-        .envs(extra_env.iter().map(|(k, v)| (*k, v)))
-        .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn beamtalk-mcp");
+        let mut child = Command::new(mcp)
+            .args(args)
+            .envs(env)
+            .env_remove("RUST_LOG")
+            .env("PATH", path)
+            .envs(extra_env.iter().map(|(k, v)| (*k, v)))
+            .current_dir(cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn beamtalk-mcp");
 
         let (line_tx, lines) = mpsc::channel();
         let stdout = child.stdout.take().expect("piped stdout");

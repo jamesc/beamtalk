@@ -61,8 +61,8 @@ pub(crate) fn running_as_root() -> bool {
 // aliases the shared server type under this file's existing name, so
 // every call site below (`fake.port`) is unchanged.
 pub(crate) use beamtalk_repl_protocol::test_support::{
-    HandshakeMode, describe_reply, matching_versions, spawn as spawn_ws, spawn_sequence,
-    stale_versions, text,
+    HandshakeMode, describe_reply, matching_versions, other_build_versions, spawn as spawn_ws,
+    spawn_sequence, stale_versions, text,
 };
 
 pub(crate) type FakeRepl = beamtalk_repl_protocol::test_support::FakeWsServer;

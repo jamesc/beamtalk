@@ -49,7 +49,8 @@ A client and a workspace must speak the same protocol: `protocol_version` must b
 | `beamtalk repl`, `workspace attach`, `workspace transcript`, `run --connect` | may differ; a line says so (on stderr for the last two, whose output is the program's) |
 | `workspace status`, completion, `workspace list` and `logs` | may differ |
 | the IDE and the desktop app (Erlang distribution), the VS Code extension | may differ |
-| `beamtalk-mcp`, `beamtalk-lsp` | must be the same: `lint` and the editor's diagnostics come from their own compiler |
+| `beamtalk-mcp` | may differ; the workspace's first answer says so, and each answer that isn't the workspace's: `lint`, `diagnostic_summary`, `search_classes`, `search_examples` |
+| `beamtalk-lsp` | may differ; the editor shows a message once, as the problems shown while you type come from the server's own compiler |
 | what starts a node (`repl`, `run`, `workspace start`, `ide`, `workspace create --background`) | the node it starts must be of its own build |
 | `workspace stop` | not checked, nor is the protocol |
 

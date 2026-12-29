@@ -794,41 +794,60 @@ fn run() -> Result<i32> {
     if let Some(code) = run_remote(&command, &env)? {
         return Ok(code);
     }
-    refuse_to_build_for_another_version(&command, &env)?;
+    let for_workspace = built_for_workspace(&command, &env);
+    if let Some(version) = for_workspace
+        && let Some(why) = refused_for_version(version)
+    {
+        errln!("{why}");
+        return Ok(REFUSED_FOR_WORKSPACE);
+    }
     if let Some((dir, build)) = compiles_for_itself(&command) {
         // Absolute, as the project of `test/` is the folder above it. A path that is
         // not there is for the command to report.
         if let Ok(dir) = beamtalk_core::paths::canonicalize(std::path::Path::new(dir)) {
             let project = beamtalk_project::discover_project_root(&dir);
-            commands::workspace::compile_beside_other_builds(&env, &paths, &project, build);
+            // A workspace loads only what is in `_build` itself.
+            if for_workspace.is_some() {
+                if let Some(why) = commands::workspace::other_build_beside(&env, &paths, &project) {
+                    errln!("{why}");
+                    return Ok(REFUSED_FOR_WORKSPACE);
+                }
+            } else {
+                commands::workspace::compile_beside_other_builds(&env, &paths, &project, build);
+            }
         }
     }
     dispatch_command(command, &env, &paths).map(|()| 0)
 }
 
-/// A workspace runs `beamtalk deps build` for a `:sync` and then loads the result. If
-/// this command was replaced while the workspace runs, it is of another version, whose
-/// code the workspace doesn't load (BT-7416).
-fn refuse_to_build_for_another_version(
-    command: &Command,
-    env: &beamtalk_cli::env::Env,
-) -> Result<()> {
-    use beamtalk_repl_protocol::handshake::beamtalk_version;
+/// The exit status of a `deps build` that can't serve the workspace that runs it.
+/// `beamtalk_workspace_dependency_build` tells it from a failed build; the fixture
+/// `dependency_build_refused.json` has it for both.
+const REFUSED_FOR_WORKSPACE: i32 = 78;
+
+/// The version of the workspace that runs this command, if one does: it runs
+/// `beamtalk deps build` for a `:sync` and then loads the result (BT-7416).
+fn built_for_workspace<'a>(command: &Command, env: &'a beamtalk_cli::env::Env) -> Option<&'a str> {
     use commands::deps::cli::DepsCommand;
-    let build = matches!(
+    let builds = matches!(
         command,
         Command::Deps {
             action: DepsCommand::Build
         }
     );
-    match env.var("BEAMTALK_BUILD_FOR_VERSION") {
-        Some(version) if build && version != beamtalk_version() => miette::bail!(
-            "This workspace runs Beamtalk {version}, and the `beamtalk` command is now {}. To \
-             load the changed dependencies, stop the workspace and start it again.",
-            beamtalk_version()
-        ),
-        _ => Ok(()),
-    }
+    builds.then(|| env.var("BEAMTALK_BUILD_FOR_VERSION"))?
+}
+
+/// Why this command can't build for a workspace of `version`: it was replaced while the
+/// workspace runs, which doesn't load what another version compiled.
+fn refused_for_version(version: &str) -> Option<String> {
+    let own = beamtalk_repl_protocol::handshake::beamtalk_version();
+    (version != own).then(|| {
+        format!(
+            "This workspace runs Beamtalk {version}, and the `beamtalk` command is now {own}. To \
+             load the changed dependencies, stop the workspace and start it again."
+        )
+    })
 }
 
 /// The path of a command that compiles a project, but not to start or use its

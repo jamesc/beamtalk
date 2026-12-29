@@ -266,6 +266,8 @@ build(ProjectPath) ->
             case beamtalk_workspace_dependency_build:run(Cli, ProjectPath) of
                 {ok, Notes} ->
                     {ok, Notes};
+                {refused, Why} ->
+                    {error, build_error(ProjectPath, Why, <<"After that, sync again">>)};
                 {error, Output} ->
                     {error,
                         build_error(

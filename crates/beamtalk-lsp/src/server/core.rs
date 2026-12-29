@@ -1376,6 +1376,7 @@ impl Backend {
             let mut runtime_guard = self.runtime.lock().await;
             *runtime_guard = Some(client.clone());
         }
+        self.announce_other_build(&client).await;
         // Cancel each prior listener (shouldn't happen, but be defensive)
         // before storing its replacement.
         Self::store_listener_handle(&self.flush_listener, listener_handle).await;
@@ -1501,9 +1502,30 @@ impl Backend {
     async fn announce_missing_types(&self, mut failures: Vec<String>) {
         failures.sort();
         failures.dedup();
-        let Some(message) = beamtalk_core::ffi_type_specs::missing_types_message(&failures) else {
-            return;
-        };
+        if let Some(message) = beamtalk_core::ffi_type_specs::missing_types_message(&failures) {
+            self.announce_once(tower_lsp::lsp_types::MessageType::WARNING, message)
+                .await;
+        }
+    }
+
+    /// Say that the workspace of `runtime` is of another build, if it is
+    /// (BT-7416): what the editor shows comes from this server's compiler.
+    async fn announce_other_build(&self, runtime: &RuntimeClient) {
+        if let Some(note) = beamtalk_repl_protocol::handshake::other_build_note(
+            runtime.workspace_version(),
+            "the editor's language server",
+        ) {
+            let message = format!(
+                "{note} The problems shown while you type come from the language server, so \
+                 they can differ."
+            );
+            self.announce_once(tower_lsp::lsp_types::MessageType::INFO, message)
+                .await;
+        }
+    }
+
+    /// Show `message` unless this session has shown it.
+    async fn announce_once(&self, kind: tower_lsp::lsp_types::MessageType, message: String) {
         if self
             .type_cache
             .lock_recover()
@@ -1511,10 +1533,7 @@ impl Backend {
             .insert(message.clone())
         {
             self.client
-                .show_message(
-                    tower_lsp::lsp_types::MessageType::WARNING,
-                    format!("Beamtalk: {message}"),
-                )
+                .show_message(kind, format!("Beamtalk: {message}"))
                 .await;
         }
     }

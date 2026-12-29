@@ -249,10 +249,9 @@ pub const IDENTITY_MISMATCH: &str = "the process on this port did not prove it i
 /// client must refuse it itself here.
 ///
 /// Only the protocol must be the same (BT-7416): the workspace compiles and
-/// answers, so what counts is that the two understand each other. A client
-/// that needs the same build, because it starts the node or answers with a
-/// compiler of its own, checks the returned version with
-/// [`require_same_build`]; the others tell the person ([`other_build_note`]).
+/// answers, so what counts is that the two understand each other. Of another
+/// build the client tells the person ([`other_build_note`]); one that answers
+/// with a compiler of its own says so with the answer.
 ///
 /// # Errors
 ///
@@ -277,46 +276,14 @@ pub fn verify_server_versions(
     let server_protocol = versions.get("protocol").and_then(Value::as_str);
     match (server_beamtalk, server_protocol) {
         (Some(server), Some(p)) if p == protocol_version => Ok(server.to_string()),
-        _ => Err(client_version_mismatch(
-            server_beamtalk,
-            server_protocol,
-            beamtalk_version,
-            protocol_version,
+        _ => Err(format!(
+            "{CLIENT_VERSION_MISMATCH} node reports beamtalk {}, protocol {}; \
+             this client is beamtalk {beamtalk_version}, protocol {protocol_version}. {}",
+            server_beamtalk.unwrap_or("<missing>"),
+            server_protocol.unwrap_or("<missing>"),
+            version_mismatch_remedy(beamtalk_version, server_beamtalk),
         )),
     }
-}
-
-fn client_version_mismatch(
-    server_beamtalk: Option<&str>,
-    server_protocol: Option<&str>,
-    beamtalk_version: &str,
-    protocol_version: &str,
-) -> String {
-    format!(
-        "{CLIENT_VERSION_MISMATCH} node reports beamtalk {}, protocol {}; \
-         this client is beamtalk {beamtalk_version}, protocol {protocol_version}. {}",
-        server_beamtalk.unwrap_or("<missing>"),
-        server_protocol.unwrap_or("<missing>"),
-        version_mismatch_remedy(beamtalk_version, server_beamtalk),
-    )
-}
-
-/// For a client that needs a workspace of its own build: `workspace_version`,
-/// from [`verify_server_versions`], must be this toolchain's.
-///
-/// # Errors
-///
-/// The version-mismatch message, if the builds differ.
-pub fn require_same_build(workspace_version: &str) -> Result<(), String> {
-    if workspace_version == beamtalk_version() {
-        return Ok(());
-    }
-    Err(client_version_mismatch(
-        Some(workspace_version),
-        Some(PROTOCOL_VERSION),
-        beamtalk_version(),
-        PROTOCOL_VERSION,
-    ))
 }
 
 /// What to tell the person once if the workspace, of `workspace_version`, is
@@ -423,8 +390,8 @@ fn is_dev_version(version: &str) -> bool {
 
 /// Client side of the version check over any async transport (BT-4327,
 /// BT-4382): send a `describe` request, wait for the reply echoing its id,
-/// and check its versions with [`verify_server_versions`] and
-/// [`require_same_build`]: the callers answer with a compiler of their own.
+/// check its versions with [`verify_server_versions`] and return the node's
+/// Beamtalk version.
 ///
 /// A node predating the server gate ignores the `auth` version fields, so
 /// without this check a new client would silently compile against a stale
@@ -448,7 +415,7 @@ pub async fn verify_server_versions_via_describe<T>(
     timeout: std::time::Duration,
     send: impl AsyncFnOnce(&mut T, String) -> Result<(), String>,
     mut recv: impl AsyncFnMut(&mut T, std::time::Duration) -> Result<String, String>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let describe = crate::RequestBuilder::describe();
     let want_id = describe
         .get("id")
@@ -469,12 +436,11 @@ pub async fn verify_server_versions_via_describe<T>(
         let parsed: crate::ReplResponse = serde_json::from_str(&response)
             .map_err(|e| format!("failed to decode describe response: {e}"))?;
         if want_id.is_some() && parsed.id == want_id {
-            let workspace_version = verify_server_versions(
+            return verify_server_versions(
                 parsed.versions.as_ref(),
                 beamtalk_version(),
                 PROTOCOL_VERSION,
-            )?;
-            return require_same_build(&workspace_version);
+            );
         }
         // Anything else (actor-snapshot pushes queued ahead of our reply)
         // is not our answer — keep waiting.
@@ -992,12 +958,8 @@ mod tests {
             assert_eq!(versions_of_note(&note), versions);
             let rest = format!(" Your code is compiled and run with {other}.");
             assert_eq!(note, versions + &rest);
-            let refused = require_same_build(&found).unwrap_err();
-            assert!(version_mismatch(&refused).is_some(), "{refused}");
-            assert!(refused.contains(other), "{refused}");
         }
         assert_eq!(other_build_note(beamtalk_version(), "this REPL"), None);
-        assert_eq!(require_same_build(beamtalk_version()), Ok(()));
     }
 
     /// In-memory transport for [`verify_server_versions_via_describe`]: the
@@ -1009,7 +971,7 @@ mod tests {
 
     /// Run the shared describe check against `reply_for(describe_id)`'s
     /// frames, in order.
-    fn run_describe_check(reply_for: impl Fn(&str) -> Vec<Value>) -> Result<(), String> {
+    fn run_describe_check(reply_for: impl Fn(&str) -> Vec<Value>) -> Result<String, String> {
         let mut io = ScriptedIo {
             replies: std::collections::VecDeque::new(),
             sent: Vec::new(),
@@ -1051,7 +1013,7 @@ mod tests {
                 serde_json::json!({"id": id, "status": ["done"], "versions": matching}),
             ]
         });
-        assert_eq!(result, Ok(()));
+        assert_eq!(result.as_deref(), Ok(beamtalk_version()));
 
         let result = run_describe_check(|id| {
             vec![serde_json::json!({

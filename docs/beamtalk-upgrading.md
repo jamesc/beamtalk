@@ -102,7 +102,7 @@ An actor that is gone or doesn't answer raises a `ConcurrencyError`, a subclass 
 
 ## A workspace that goes on running
 
-From 0.12 on, `beamtalk repl` connects to a running workspace of another version, older or newer, as long as both speak the same protocol. It says which version the workspace runs. What you enter and what `:sync` loads is compiled and run with the workspace's version. The project in `_build` stays as it is. `beamtalk run .` in a project whose workspace is of another version builds nothing and says so. `beamtalk build`, `beamtalk test` and the like work too: they write to `_build/separate/` until that workspace has stopped, and say so. The first of them compiles the whole project and its dependencies again.
+From 0.12 on, `beamtalk repl` connects to a running workspace of another version, older or newer, as long as both speak the same protocol. It says which version the workspace runs. What you enter and what `:sync` loads is compiled and run with the workspace's version. The project in `_build` stays as it is. `beamtalk run .` in a project whose workspace is of another version builds nothing and says so. `beamtalk build`, `beamtalk test` and the like work too: they write to `_build/separate/` until that workspace has stopped, and say so. The first of them compiles the whole project and its dependencies again. The editor and `beamtalk-mcp` connect as well. What they check on their own, they check with their own version, and they say so.
 
 Both sides need this change: a workspace that 0.11 started still refuses a 0.12 command ("Version mismatch"), so stop it before you install, as above. The reasons are in [the REPL protocol](repl-protocol.md#version-lock-bt-4327-bt-7416).
 
