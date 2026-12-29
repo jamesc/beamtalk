@@ -457,7 +457,7 @@ pub(super) fn type_dnu_messages(source: &str) -> Vec<String> {
         .collect()
 }
 
-fn assert_parses_cleanly(source: &str) {
+pub(super) fn assert_parses_cleanly(source: &str) {
     let (_, parse_diags) =
         crate::source_analysis::parse(crate::source_analysis::lex_with_eof(source));
     assert!(

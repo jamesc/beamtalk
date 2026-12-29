@@ -18,7 +18,9 @@ use crate::semantic_analysis::block_facts::arm_outer_writes;
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::type_checker::TypeCx;
-use crate::semantic_analysis::type_checker::inference::block_outer_writes::DeferredBlockWrite;
+use crate::semantic_analysis::type_checker::inference::block_outer_writes::{
+    DeferredBlockWrite, MatchArmPath,
+};
 use crate::semantic_analysis::type_checker::narrowing::NarrowingInfo;
 use crate::semantic_analysis::type_checker::narrowing::extract::extract_variable_name;
 use crate::semantic_analysis::type_checker::narrowing::facts::{Facts, FactsCtx, LoopCondition};
@@ -665,6 +667,15 @@ impl TypeChecker {
         }
     }
 
+    /// Whether `nil` is the only value of type `ty` (BT-7435).
+    pub(in crate::semantic_analysis::type_checker) fn is_exactly_nil(
+        ty: &InferredType,
+        cx: &TypeCx<'_>,
+    ) -> bool {
+        matches!(ty, InferredType::Known { .. } | InferredType::Union { .. })
+            && matches!(Self::without_nil(ty, cx), InferredType::Never)
+    }
+
     /// `ty` without `nil`: `Never` when nothing else is in it.
     fn without_nil(ty: &InferredType, cx: &TypeCx<'_>) -> InferredType {
         let provenance =
@@ -980,6 +991,10 @@ impl TypeChecker {
         // scrutinee has nothing to narrow.
         let scrutinee_key = extract_variable_name(value.unwrap_parens());
         let mut residual_scrutinee_ty = scrutinee_ty.clone();
+        // BT-7435: what no arm so far has matched. Unlike the residual above,
+        // which types the bodies, it is `Never` once nothing is left.
+        let mut unmatched_ty = scrutinee_ty;
+        let mut paths: Vec<MatchArmPath<'_>> = Vec::new();
 
         let mut arm_writes: Vec<DeferredBlockWrite> = Vec::new();
         let arm_types: Vec<InferredType> = arms
@@ -1076,26 +1091,19 @@ impl TypeChecker {
                 let arm_deferred =
                     std::mem::replace(&mut self.deferred_block_widenings, outer_deferred);
                 arm_writes.extend(self.writes_of_match_arm(arm, arm_deferred, &arm_env, env));
+                if !matches!(unmatched_ty, InferredType::Never) {
+                    paths.push(MatchArmPath {
+                        arm,
+                        env: arm_env,
+                        comes_back: !Self::is_return_arm(arm)
+                            && !matches!(body_ty, InferredType::Never),
+                    });
+                }
                 if arm.guard.is_none() {
-                    if matches!(arm.pattern, Pattern::Nil(_)) {
-                        residual_scrutinee_ty =
-                            Self::non_nil_type(&residual_scrutinee_ty, &self.structural_cx());
-                    } else {
-                        let left = Self::left_by_pattern(
-                            &residual_scrutinee_ty,
-                            &arm.pattern,
-                            &self.cx(hierarchy),
-                        );
-                        // No value is left for the arms after a type pattern
-                        // that covers the scrutinee. After any other pattern
-                        // that does, they keep the type they had, so that
-                        // their bodies are still checked.
-                        if matches!(arm.pattern, Pattern::Type { .. })
-                            || !matches!(left, InferredType::Never)
-                        {
-                            residual_scrutinee_ty = left;
-                        }
-                    }
+                    let cx = self.cx(hierarchy);
+                    unmatched_ty = Self::left_by_pattern(&unmatched_ty, &arm.pattern, &cx);
+                    residual_scrutinee_ty =
+                        Self::residual_after_arm(residual_scrutinee_ty.clone(), &arm.pattern, &cx);
                 }
                 // BT-4458: an arm whose body is a bare `^expr` never produces a
                 // value for the match — it leaves the enclosing method — so it
@@ -1111,11 +1119,34 @@ impl TypeChecker {
             .collect();
         // The arms exclude each other, so none saw another's writes; the code
         // after the `match:` sees all of them.
-        Self::apply_deferred_block_widenings(&arm_writes, env);
+        // `matchExhaustive:` asserts that the arms cover the scrutinee, and is an
+        // error where they don't.
+        let cover = !arm_writes.is_empty()
+            && (exhaustive || Self::arms_cover(&unmatched_ty, arms, &self.cx(hierarchy)));
+        self.apply_match_arm_writes(&arm_writes, &paths, cover, hierarchy, env);
         if arm_types.is_empty() {
             InferredType::Dynamic(DynamicReason::AmbiguousControlFlow)
         } else {
             InferredType::union_of(&arm_types)
+        }
+    }
+
+    /// The type the scrutinee, a `residual` before it, has in the arms after an
+    /// unguarded arm with `pattern`.
+    fn residual_after_arm(
+        residual: InferredType,
+        pattern: &Pattern,
+        cx: &TypeCx<'_>,
+    ) -> InferredType {
+        if matches!(pattern, Pattern::Nil(_)) {
+            return Self::non_nil_type(&residual, cx);
+        }
+        // No value is left for the arms after a type pattern that covers the
+        // scrutinee. After any other pattern that does, they keep the type
+        // they had, so that their bodies are still checked.
+        match Self::left_by_pattern(&residual, pattern, cx) {
+            InferredType::Never if !matches!(pattern, Pattern::Type { .. }) => residual,
+            left => left,
         }
     }
 

@@ -7,20 +7,20 @@
 //!
 //! **DDD Context:** Semantic Analysis
 
-use crate::ast::{Expression, WellKnownSelector};
+use crate::ast::{Expression, MatchArm, WellKnownSelector};
 use crate::semantic_analysis::block_facts::{
-    OuterLocalWrite, WriteKind, lasting_state_writes, outer_local_writes,
+    OuterLocalWrite, WriteKind, arm_outer_writes, lasting_state_writes, outer_local_writes,
 };
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::type_checker::assignability::{Mode, assignable_in};
 use crate::semantic_analysis::type_checker::inference::send::receiver::SendCtx;
 use crate::semantic_analysis::type_checker::narrowing::extract::tested_variable;
 use crate::semantic_analysis::type_checker::narrowing::facts::{Facts, FactsCtx};
-use crate::semantic_analysis::type_checker::narrowing::visitors::block_has_return;
+use crate::semantic_analysis::type_checker::narrowing::visitors::{block_has_return, expr_writes};
 use crate::semantic_analysis::type_checker::type_resolver;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::semantic_analysis::type_checker::{
-    DynamicReason, EnvKey, InferredType, TypeChecker, TypeEnv,
+    DynamicReason, EnvKey, InferredType, TypeChecker, TypeCx, TypeEnv,
 };
 
 /// BT-4636: one outer local a block writes — the type the block leaves it
@@ -50,6 +50,16 @@ pub(in crate::semantic_analysis::type_checker) enum DeferredBlockWrite {
 struct ConditionalPath<'a> {
     arm: Option<&'a Expression>,
     facts: Facts,
+}
+
+/// An arm of a `match:` that can be reached, after its body was inferred
+/// (BT-7435).
+pub(in crate::semantic_analysis::type_checker::inference) struct MatchArmPath<'a> {
+    pub(in crate::semantic_analysis::type_checker::inference) arm: &'a MatchArm,
+    /// What the arm knows at its end, its tests of the scrutinee included.
+    pub(in crate::semantic_analysis::type_checker::inference) env: TypeEnv,
+    /// Whether the code after the `match:` runs after this arm.
+    pub(in crate::semantic_analysis::type_checker::inference) comes_back: bool,
 }
 
 impl DeferredBlockWrite {
@@ -239,9 +249,11 @@ impl TypeChecker {
         }
     }
 
-    /// The paths through a send that runs exactly one of its arms, or none
+    /// The possible paths through a send that runs exactly one of its arms, or none
     /// (`ifTrue:`, `ifNil:` and their two-armed forms, and `ifOk:ifError:`);
-    /// empty for any other.
+    /// `None` for any other. A path that a fact rules out, such as the one
+    /// around the block of `t ifNil: [t := "a"]` where `t` is exactly `nil`, is
+    /// left out (BT-7435).
     /// The facts are those that hold after a guard
     /// ([`Self::apply_early_return_narrowing`]), so `x isNil ifTrue: [x := …]`
     /// proves of the path around the block what `x isNil ifTrue: [^…]` does.
@@ -249,7 +261,7 @@ impl TypeChecker {
         &mut self,
         ctx: &SendCtx<'a>,
         env: &TypeEnv,
-    ) -> Vec<ConditionalPath<'a>> {
+    ) -> Option<Vec<ConditionalPath<'a>>> {
         let SendCtx {
             receiver,
             receiver_ty,
@@ -265,24 +277,24 @@ impl TypeChecker {
             && matches!(receiver_ty, InferredType::Known { class_name, .. }
                 if WellKnownClass::from_str(class_name) == Some(WellKnownClass::Result))
         {
-            return arguments
-                .iter()
-                .map(|arm| ConditionalPath {
-                    arm: Some(arm),
-                    facts: Facts::default(),
-                })
-                .collect();
+            return Some(
+                arguments
+                    .iter()
+                    .map(|arm| ConditionalPath {
+                        arm: Some(arm),
+                        facts: Facts::default(),
+                    })
+                    .collect(),
+            );
         }
-        let Some(selector) = selector.well_known() else {
-            return Vec::new();
-        };
+        let selector = selector.well_known()?;
         // What holds when the condition is true (the receiver is nil), and
         // when it is not.
         let (holds, fails) = match selector {
             WellKnownSelector::IfTrue
             | WellKnownSelector::IfFalse
             | WellKnownSelector::IfTrueIfFalse => {
-                let facts = self.condition_facts(receiver, env, hierarchy, FactsCtx::post_guard());
+                let facts = self.condition_facts(receiver, env, hierarchy, FactsCtx::path());
                 (facts.when_true, facts.when_false)
             }
             WellKnownSelector::IfNil
@@ -290,17 +302,25 @@ impl TypeChecker {
             | WellKnownSelector::IfNilIfNotNil
             | WellKnownSelector::IfNotNilIfNil => {
                 match tested_variable(receiver).and_then(|key| env.get(&key).map(|ty| (key, ty))) {
-                    Some((key, ty)) => (
-                        Facts::one(
-                            key.clone(),
-                            InferredType::known(WellKnownClass::UndefinedObject.as_str()),
-                        ),
-                        Facts::one(key, Self::non_nil_type(&ty, &self.cx(hierarchy))),
-                    ),
+                    Some((key, ty)) => {
+                        let cx = self.cx(hierarchy);
+                        let not_nil = if Self::is_exactly_nil(&ty, &cx) {
+                            InferredType::Never
+                        } else {
+                            Self::non_nil_type(&ty, &cx)
+                        };
+                        (
+                            Facts::one(
+                                key.clone(),
+                                InferredType::known(WellKnownClass::UndefinedObject.as_str()),
+                            ),
+                            Facts::one(key, not_nil),
+                        )
+                    }
                     None => (Facts::default(), Facts::default()),
                 }
             }
-            _ => return Vec::new(),
+            _ => return None,
         };
         let (first, second) = (arguments.first(), arguments.get(1));
         let (on_holds, on_fails) = match selector {
@@ -308,16 +328,33 @@ impl TypeChecker {
             WellKnownSelector::IfNotNilIfNil => (second, first),
             _ => (first, second),
         };
-        vec![
-            ConditionalPath {
-                arm: on_holds,
-                facts: holds,
-            },
-            ConditionalPath {
-                arm: on_fails,
-                facts: fails,
-            },
-        ]
+        Some(
+            [(on_holds, holds), (on_fails, fails)]
+                .into_iter()
+                .filter(|(_, facts)| !facts.are_impossible())
+                .map(|(arm, facts)| ConditionalPath { arm, facts })
+                .collect(),
+        )
+    }
+
+    /// The type a local that was a `before` has at the end of a path that
+    /// doesn't write it and on which it is known to be a `fact`.
+    ///
+    /// A fact that isn't a part of the old type tells less than it does (`x
+    /// notNil` is false for no `String`), and there is nothing to take off a
+    /// `Dynamic`.
+    fn unwritten_on_path(
+        fact: Option<&InferredType>,
+        before: &InferredType,
+        cx: &TypeCx<'_>,
+    ) -> InferredType {
+        fact.filter(|ty| {
+            !matches!(ty, InferredType::Dynamic(_))
+                && !matches!(before, InferredType::Dynamic(_))
+                && assignable_in(ty, before, cx, Mode::Strict)
+        })
+        .unwrap_or(before)
+        .clone()
     }
 
     /// Whether the code after the send, reached on `path`, may still see the
@@ -363,31 +400,66 @@ impl TypeChecker {
         let paths = if one_condition && writes_a_local {
             self.conditional_paths(ctx, env)
         } else {
-            Vec::new()
+            None
         };
-        if paths.is_empty() {
+        let Some(paths) = paths else {
             Self::apply_deferred_block_widenings(deferred, env);
             return;
-        }
+        };
         let cx = self.cx(ctx.hierarchy);
         Self::join_block_writes(deferred, env, &|name, before| {
             let key = EnvKey::local(name.clone());
             paths
                 .iter()
                 .filter(|path| self.path_keeps(path, name))
+                .map(|path| Self::unwritten_on_path(path.facts.get(&key), before, &cx))
+                .collect()
+        });
+    }
+
+    /// Join what the arms of a `match:` wrote into `env` (BT-7435). When the
+    /// arms `cover` the scrutinee exactly one of them ran, so a local has its
+    /// old type only through the arms that come back without writing it.
+    /// Otherwise the old type always counts.
+    pub(in crate::semantic_analysis::type_checker::inference) fn apply_match_arm_writes(
+        &self,
+        writes: &[DeferredBlockWrite],
+        arms: &[MatchArmPath<'_>],
+        cover: bool,
+        hierarchy: &ClassHierarchy,
+        env: &mut TypeEnv,
+    ) {
+        if !cover {
+            Self::apply_deferred_block_widenings(writes, env);
+            return;
+        }
+        let cx = self.cx(hierarchy);
+        Self::join_block_writes(writes, env, &|name, before| {
+            let key = EnvKey::local(name.clone());
+            // A guard that wrote the local may have failed after that.
+            if arms.iter().any(|path| match &path.arm.guard {
+                Some(guard) => expr_writes(guard).may_write(&key),
+                None => false,
+            }) {
+                return vec![before.clone()];
+            }
+            arms.iter()
+                .filter(|path| {
+                    path.comes_back
+                        && !arm_outer_writes(path.arm, &|bound| bound == name)
+                            .iter()
+                            .any(|write| matches!(write.kind, WriteKind::Local))
+                })
                 .map(|path| {
-                    // A fact that isn't a part of the old type tells less than
-                    // it does (`x notNil` is false for no `String`), and there
-                    // is nothing to take off a `Dynamic`.
-                    path.facts
-                        .get(&key)
-                        .filter(|ty| {
-                            !matches!(ty, InferredType::Dynamic(_))
-                                && !matches!(before, InferredType::Dynamic(_))
-                                && assignable_in(ty, before, &cx, Mode::Strict)
-                        })
-                        .unwrap_or(before)
-                        .clone()
+                    // The arm's own variable of that name is another one.
+                    let (own, _) =
+                        crate::semantic_analysis::extract_match_arm_bindings(&path.arm.pattern);
+                    let fact = if own.iter().any(|id| id.name == *name) {
+                        None
+                    } else {
+                        path.env.get_local(name)
+                    };
+                    Self::unwritten_on_path(fact.as_ref(), before, &cx)
                 })
                 .collect()
         });

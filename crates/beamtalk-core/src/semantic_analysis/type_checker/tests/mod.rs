@@ -148,6 +148,7 @@ mod bt7388_block_result_type_args;
 mod bt7391_internal_fields;
 mod bt7395_internal_methods_of_unions;
 mod bt7433_conditional_write_join;
+mod bt7435_match_arm_write_join;
 mod cast_and_sync_send;
 mod destructure_and_extension;
 mod dynamic_and_blocks;
