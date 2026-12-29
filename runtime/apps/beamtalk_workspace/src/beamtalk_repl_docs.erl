@@ -557,28 +557,7 @@ ADR 0071 Phase 5: Include [internal] annotation when present.
 """.
 -spec format_modifiers(map()) -> binary().
 format_modifiers(Modifiers) ->
-    Tags = lists:filter(fun(T) -> T =/= <<>> end, [
-        case maps:get(is_protocol, Modifiers, false) of
-            true -> <<"[protocol]">>;
-            false -> <<>>
-        end,
-        case maps:get(is_internal, Modifiers, false) of
-            true -> <<"[internal]">>;
-            false -> <<>>
-        end,
-        case maps:get(is_sealed, Modifiers, false) of
-            true -> <<"[sealed]">>;
-            false -> <<>>
-        end,
-        case maps:get(is_abstract, Modifiers, false) of
-            true -> <<"[abstract]">>;
-            false -> <<>>
-        end
-    ]),
-    case Tags of
-        [] -> <<>>;
-        _ -> iolist_to_binary([<<"\n">>, lists:join(<<" ">>, Tags)])
-    end.
+    beamtalk_hierarchy_docs:tag_line(beamtalk_hierarchy_docs:class_tags(Modifiers)).
 
 -doc "Format a single method line in the class doc method listing.".
 -spec format_method_line(own_method()) -> binary().

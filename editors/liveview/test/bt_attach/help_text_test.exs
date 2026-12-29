@@ -55,7 +55,7 @@ defmodule BtAttach.HelpTextTest do
     test "a class: its comment, and its methods as code" do
       text = """
       == Counter < Actor ==
-      [abstract]
+      [internal] [abstract]
       Counts.
 
       Instance methods:
@@ -77,7 +77,7 @@ defmodule BtAttach.HelpTextTest do
       assert HelpText.to_markdown(text) == """
              ## `Counter < Actor`
 
-             [abstract]
+             [internal] [abstract]
 
              Counts.
 

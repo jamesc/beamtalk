@@ -540,8 +540,6 @@ ensure_atom(ClassName, Side, B) when is_binary(B) ->
 -spec format_class_help(atom()) -> binary().
 format_class_help(ClassName) ->
     Superclass = beamtalk_object_class_read:superclass_safe(ClassName),
-    IsSealed = beamtalk_object_class:is_sealed(ClassName),
-    IsAbstract = beamtalk_object_class:is_abstract(ClassName),
     ModuleDoc =
         case beamtalk_object_class_read:class_doc_safe(ClassName) of
             none -> none;
@@ -601,13 +599,13 @@ format_class_help(ClassName) ->
                 ])
         end,
 
-    ModifierPart =
-        case {IsSealed, IsAbstract} of
-            {true, true} -> <<"\n[sealed] [abstract]">>;
-            {true, false} -> <<"\n[sealed]">>;
-            {false, true} -> <<"\n[abstract]">>;
-            {false, false} -> <<>>
-        end,
+    TagLine = beamtalk_hierarchy_docs:tag_line(
+        beamtalk_hierarchy_docs:class_tags(#{
+            is_internal => beamtalk_object_class:is_internal(ClassName),
+            is_sealed => beamtalk_object_class:is_sealed(ClassName),
+            is_abstract => beamtalk_object_class:is_abstract(ClassName)
+        })
+    ),
 
     DocPart =
         case ModuleDoc of
@@ -632,7 +630,7 @@ format_class_help(ClassName) ->
     HintPart = method_hint(<<"ClassName">>),
 
     AllParts =
-        [Header, ModifierPart, DocPart, OwnMethodsPart, OwnClassMethodsPart] ++
+        [Header, TagLine, DocPart, OwnMethodsPart, OwnClassMethodsPart] ++
             InheritedParts ++ InheritedClassParts ++ [HintPart],
     iolist_to_binary(
         lists:filter(

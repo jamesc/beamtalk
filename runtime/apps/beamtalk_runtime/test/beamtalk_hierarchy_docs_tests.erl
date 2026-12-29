@@ -220,6 +220,16 @@ method_tags_test() ->
     ?assertEqual([internal, sealed], Tags(#{is_sealed => true, visibility => internal})),
     ?assertEqual([], Tags(nil)).
 
+%% BT-7429
+class_tags_test() ->
+    Tags = fun beamtalk_hierarchy_docs:class_tags/1,
+    ?assertEqual([], Tags(#{})),
+    ?assertEqual([internal], Tags(#{is_internal => true, is_sealed => false})),
+    ?assertEqual(
+        [protocol, internal, sealed, abstract],
+        Tags(#{is_abstract => true, is_sealed => true, is_internal => true, is_protocol => true})
+    ).
+
 tags_in_text_test() ->
     ?assertEqual(<<"foo">>, beamtalk_hierarchy_docs:append_tags(<<"foo">>, [])),
     ?assertEqual(

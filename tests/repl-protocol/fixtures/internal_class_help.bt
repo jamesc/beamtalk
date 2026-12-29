@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Only for this package.
+internal sealed typed Value subclass: InternalClassHelp
+
+  speed -> Integer => 1
