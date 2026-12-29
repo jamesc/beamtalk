@@ -7,6 +7,11 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   list of what was run. The panel (`Panel`) stays beside every view, so it never changes
   because another place is opened, and the list is kept with the tab's session, so it is
   still there after a lost connection or a reload.
+
+  What was run is also kept for the person as long as the workspace runs, as texts
+  (`BtAttachWeb.Live.Next.Runs`). A page without a list of its own begins with it, and
+  then goes its own way.
+  Nothing of it runs again.
   """
 
   use BtAttachWeb, :html
@@ -16,11 +21,14 @@ defmodule BtAttachWeb.Live.Next.Workspace do
 
   import Phoenix.LiveView, only: [connected?: 1, get_connect_params: 1, push_event: 3]
 
+  alias BtAttach.Facade
   alias BtAttach.HelpText
+  alias BtAttachWeb.Live.Next.Runs
   alias BtAttach.SessionRegistry
   alias BtAttachWeb.Live.Next.Commands
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
+  alias BtAttachWeb.Live.RequestContext
 
   # The most entries the list keeps, and the most of one text it shows.
   @kept 200
@@ -74,10 +82,15 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     all = socket.assigns.entries ++ [entry]
     dropped = max(length(all) - @kept, 0)
 
+    socket =
+      socket
+      |> assign(entries: Enum.drop(all, dropped), pending: nil, pending_rest: [])
+      |> update(:entries_dropped, &(&1 + dropped))
+      |> keep()
+
+    # Another page that has taken the session up has listed this row already.
+    unless taken?(socket), do: Runs.keep(texts(entry), RequestContext.build(socket))
     socket
-    |> assign(entries: Enum.drop(all, dropped), pending: nil, pending_rest: [])
-    |> update(:entries_dropped, &(&1 + dropped))
-    |> keep()
   end
 
   @doc "List `code` as what runs now, the start of a new row of statements."
@@ -106,7 +119,11 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     add(socket, %{code: code, error: error}, rest)
   end
 
-  def clear(socket), do: socket |> assign(entries: [], entries_dropped: 0) |> keep()
+  @doc "Clear the list, and forget what is kept for the person, whichever page ran it."
+  def clear(socket) do
+    Runs.forget(RequestContext.build(socket))
+    socket |> assign(entries: [], entries_dropped: 0) |> keep()
+  end
 
   @doc "Show all of the entry `id`, or fold it again."
   def unfold(socket, id) do
@@ -141,12 +158,100 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   @doc "On a session taken up again, list what its last screen listed."
   def resume(%{assigns: %{entries: [], pending: nil, token: token}} = socket) do
     case SessionRegistry.work_stash(token) do
-      nil -> socket
+      nil -> return(socket)
       work -> socket |> assign(work) |> lost()
     end
   end
 
   def resume(socket), do: keep(socket)
+
+  # List what the person ran before, in a session that is gone.
+  defp return(socket) do
+    ctx = RequestContext.build(socket)
+
+    case Runs.kept(ctx) do
+      [] ->
+        socket
+
+      runs ->
+        running = if Enum.any?(runs, & &1["object"]), do: running(ctx), else: []
+        socket |> assign(:entries, Enum.map(runs, &from_texts(&1, running))) |> keep()
+    end
+  end
+
+  # The addresses of the actors that still run.
+  defp running(ctx) do
+    case Facade.dispatch(:actors, %{}, ctx) do
+      {:ok, rows} when is_list(rows) ->
+        for %{pid: pid} when is_pid(pid) <- rows, do: address(pid)
+
+      _ ->
+        []
+    end
+  end
+
+  # The code is kept whole, because it can be edited again.
+  defp texts(entry) do
+    {form, help} =
+      case entry[:form] do
+        {:help, text} -> {"help", cut_text(text)}
+        :lines -> {"lines", nil}
+        # What a command answers has its text in `value`.
+        _ -> {nil, nil}
+      end
+
+    %{
+      "code" => entry.code,
+      "rest" => entry.rest,
+      "value" => cut_text(entry[:value]),
+      "error" => cut_text(entry[:error]),
+      "output" => cut_text(entry[:output]),
+      "warnings" => cut_text(entry[:warnings]),
+      "form" => form,
+      "help" => help,
+      "object" => entry[:object]
+    }
+  end
+
+  # The names went with the session that they were given in.
+  defp from_texts(run, running) do
+    object = run["object"]
+    there? = object in running
+
+    %{
+      id: System.unique_integer([:positive, :monotonic]),
+      code: run["code"],
+      rest: run["rest"],
+      value: run["value"],
+      error: run["error"],
+      output: run["output"],
+      warnings: run["warnings"],
+      form: kept_form(run),
+      object: if(there?, do: object),
+      gone: if(object != nil and not there?, do: gone(object))
+    }
+  end
+
+  defp gone(address) do
+    case Path.basename(address) do
+      <<digit, _::binary>> when digit in ?0..?9 -> "gone"
+      name -> "#{name} is gone"
+    end
+  end
+
+  defp kept_form(%{"form" => "help", "help" => text}) when is_binary(text), do: {:help, text}
+  defp kept_form(%{"form" => "lines", "value" => value}) when is_binary(value), do: :lines
+  defp kept_form(_run), do: nil
+
+  # As much as is shown. The line after it has the page say that there was more.
+  defp cut_text(nil), do: nil
+
+  defp cut_text(text) do
+    case shown(text) do
+      {start, true} -> start <> "\n…"
+      {_all, false} -> text
+    end
+  end
 
   defp keep(%{assigns: assigns} = socket) do
     if connected?(socket) do
@@ -161,12 +266,8 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   The address of the object that running `code` answered: a running actor, or what
   `code` gave a name or read by its name. Another value has no address.
   """
-  def object({:beamtalk_object, _class, _module, pid}, _code) when is_pid(pid) do
-    # As the workspace itself writes the pid: seen from here, its first number is
-    # the workspace's node.
-    [_node, id, serial] = pid |> :erlang.pid_to_list() |> to_string() |> String.split(".")
-    Paths.object(["0.#{id}.#{String.trim_trailing(serial, ">")}"])
-  end
+  def object({:beamtalk_object, _class, _module, pid}, _code) when is_pid(pid),
+    do: address(pid)
 
   def object(_term, code) do
     # A full stop with more behind it may start another statement, whose value this is.
@@ -174,6 +275,13 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       [_, name] when name not in ~w(true false nil self super) -> Paths.object([name])
       _ -> nil
     end
+  end
+
+  # As the workspace itself writes the pid: seen from here, its first number is the
+  # workspace's node.
+  defp address(pid) do
+    [_node, id, serial] = pid |> :erlang.pid_to_list() |> to_string() |> String.split(".")
+    Paths.object(["0.#{id}.#{String.trim_trailing(serial, ">")}"])
   end
 
   attr :entry, :map, required: true
@@ -345,6 +453,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     <.link :if={@entry[:object]} patch={@entry.object} class="link small more">
       Open the String
     </.link>
+    <p :if={@entry[:gone]} class="note mute small">{@entry.gone}</p>
     """
   end
 
@@ -363,7 +472,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       value={@entry.id}
       more={"Show all #{@lines} lines"}
     >
-      <p class="given mono value lined" phx-no-format><span class="mute" aria-hidden="true">→ </span><span class="string-lines"><.link :if={@entry[:object]} patch={@entry.object} class="link">{@text}</.link><span :if={!@entry[:object]}>{@text}</span></span></p>
+      <p class="given mono value lined" phx-no-format><span class="mute" aria-hidden="true">→ </span><span class="string-lines"><.link :if={@entry[:object]} patch={@entry.object} class="link">{@text}</.link><span :if={!@entry[:object]}>{@text}</span></span><span :if={@entry[:gone]} class="mute"> · {@entry.gone}</span></p>
     </.folding>
     <.cut :if={@cut?} />
     """
@@ -388,7 +497,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
 
   defp answer(assigns) do
     ~H"""
-    <.given class="value" text={@entry.value} to={@entry[:object]} mark="→ " />
+    <.given class="value" text={@entry.value} to={@entry[:object]} mark="→ " gone={@entry[:gone]} />
     """
   end
 
@@ -406,6 +515,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   attr :class, :string, required: true
   attr :mark, :string, default: nil
   attr :to, :string, default: nil
+  attr :gone, :string, default: nil
 
   # One thing a run gave. A long one is cut: the page has to stay usable.
   defp given(assigns) do
@@ -413,7 +523,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     assigns = assign(assigns, text: text, cut?: cut?)
 
     ~H"""
-    <p class={["given mono", @class]} phx-no-format><span :if={@mark} class="mute" aria-hidden="true">{@mark}</span><.link :if={@to} patch={@to} class="link">{@text}</.link><span :if={!@to}>{@text}</span></p>
+    <p class={["given mono", @class]} phx-no-format><span :if={@mark} class="mute" aria-hidden="true">{@mark}</span><.link :if={@to} patch={@to} class="link">{@text}</.link><span :if={!@to}>{@text}</span><span :if={@gone} class="mute"> · {@gone}</span></p>
     <.cut :if={@cut?} />
     """
   end

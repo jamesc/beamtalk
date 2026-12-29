@@ -82,6 +82,10 @@ defmodule BtAttach.Facade do
     name_term: :change,
     # Lends live terms to the agent, by a name that every session knows (BT-7371).
     lend: :change,
+    # What the person ran, encrypted by the front, kept in the workspace (BT-7376).
+    keep_run: :change,
+    kept_runs: :read,
+    forget_runs: :change,
     actors: :read,
     # BT-5825 (ADR 0092): the dock's Processes pane. `processes` is the
     # default-scope supervision-tree snapshot (runtime plumbing filtered), a
@@ -300,6 +304,9 @@ defmodule BtAttach.Facade do
     bindings: :local,
     name_term: :local,
     lend: :local,
+    keep_run: :local,
+    kept_runs: :local,
+    forget_runs: :local,
     actors: ["actors"],
     processes: ["process-tree"],
     processes_system: ["process-tree-system"],
@@ -429,6 +436,12 @@ defmodule BtAttach.Facade do
     do: client().name_term(pid, name, term)
 
   defp invoke(:lend, %{owner: owner, lent: lent}, _ctx), do: client().lend(owner, lent)
+
+  defp invoke(:keep_run, %{whose: whose, sealed: sealed}, _ctx),
+    do: client().keep_run(whose, sealed)
+
+  defp invoke(:kept_runs, %{whose: whose}, _ctx), do: client().kept_runs(whose)
+  defp invoke(:forget_runs, %{whose: whose}, _ctx), do: client().forget_runs(whose)
 
   defp invoke(:changes, _params, _ctx), do: client().change_history()
 

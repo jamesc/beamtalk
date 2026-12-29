@@ -81,6 +81,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # Inspect → children-render → drill-through path against the stub. `[]`
               # = no bindings (the default, matching a fresh session).
               bindings: [],
+              # What `keep_run/2` was given, by whose it is (BT-7376).
+              kept_runs: %{},
               # BT-2636: seeded net-vs-disk diff strings per `{class, selector}`,
               # surfaced by `change_history` so the Changes-pane disclosure caret +
               # structured diff render can be driven without a real workspace.
@@ -335,6 +337,22 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     record({:lend, lent})
     :ok
   end
+
+  # As `beamtalk_workspace_kept_runs` does, without its limits.
+  def keep_run(whose, sealed) do
+    update(:kept_runs, &Map.update(&1, whose, [sealed], fn runs -> runs ++ [sealed] end))
+    :ok
+  end
+
+  def kept_runs(whose), do: {:ok, Map.get(get(:kept_runs), whose, [])}
+
+  def forget_runs(whose) do
+    update(:kept_runs, &Map.delete(&1, whose))
+    :ok
+  end
+
+  @doc "Test helper: all runs that are kept, by whose they are."
+  def all_kept_runs, do: get(:kept_runs)
 
   @doc "Test helper: what `name_term/3` answers instead of naming the term."
   def put_name_term_result(result), do: put(:name_term_result, result)

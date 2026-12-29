@@ -2460,6 +2460,10 @@ defmodule BtAttachWeb.NextLiveTest do
       render_async(view)
       refute_receive {:evaluating, "c", _}, 50
       assert has_element?(view, ".entry:last-child .bad", "went on in another page")
+      # The row is kept once, as the new screen lists it.
+      kept = put_connect_params(conn, %{}) |> open("/next") |> render()
+      assert length(String.split(kept, "The connection was lost")) == 2
+      refute kept =~ "went on in another page"
 
       # But both can be alive, when a tab is duplicated: it runs what is written there.
       view |> form("#print-form", code: "e\nf") |> render_submit()
@@ -2471,6 +2475,93 @@ defmodule BtAttachWeb.NextLiveTest do
 
       again |> element("button[aria-label='Clear the list']") |> render_click()
       refute has_element?(open(conn, "/next"), ".entry")
+    end
+
+    test "who comes back finds what they ran, as text, and nothing runs again", %{conn: conn} do
+      {term, row} = actor("Counter")
+      Stub.put_actors([row])
+
+      Stub.put_eval_results(%{
+        "Counter spawn" => {:ok, term, "", []},
+        "c := Counter spawn" => {:ok, term, "", []},
+        "n := 3" => {:ok, 3, "", []},
+        "Transcript show: 1" => {:ok, nil, "printed", ["watch out"]},
+        "lines" => {:ok, {:beamtalk_string, "one\ntwo"}, "", []},
+        "1 / 0" => {:error, "No way", "", []}
+      })
+
+      pid = row.pid |> :erlang.pid_to_list() |> to_string() |> String.trim("<")
+      address = "/next/objects/#{String.trim(pid, ">")}"
+      view = open(conn, "/next")
+
+      for code <- ["Counter spawn", "n := 3", "lines", "Transcript show: 1"],
+          do: run_code(view, code)
+
+      run_code(view, "1 / 0\n2")
+      assert has_element?(view, ".entry .value a", ~r/./)
+      ran = evals()
+
+      # Without the token of the tab, as a window that is opened anew.
+      again = open(conn, "/next")
+      assert has_element?(again, ".entry:nth-child(1) .value a[href='#{address}']")
+      assert has_element?(again, ".entry:nth-child(2) .value", "n is gone")
+      refute has_element?(again, ".entry:nth-child(2) .value a")
+      assert has_element?(again, ".entry:nth-child(3) .string-lines")
+      assert has_element?(again, ".entry:nth-child(4) .out", "printed")
+      assert has_element?(again, ".entry:nth-child(4) .amber", "watch out")
+      assert has_element?(again, ".entry:nth-child(5) .bad", "No way")
+      assert has_element?(again, ".entry:nth-child(5)", "The statement after it did not run.")
+      assert evals() == ran
+
+      again |> element(".entry:nth-child(2) button[aria-label='Edit again']") |> render_click()
+      assert_push_event(again, "work_set", %{text: "n := 3"})
+
+      Stub.put_actors([])
+      gone = open(conn, "/next")
+      assert has_element?(gone, ".entry:nth-child(1) .value", "gone")
+      refute has_element?(gone, ".entry:nth-child(1) .value a")
+    end
+
+    test "a second window goes its own way, and Clear forgets for all of them", %{conn: conn} do
+      first = open(conn, "/next")
+      run_code(first, "x one")
+      second = open(conn, "/next")
+      run_code(second, "x two")
+      assert has_element?(second, ".entry:nth-child(1)", "x one")
+      refute has_element?(first, ".entry", "x two")
+      assert conn |> open("/next") |> has_element?(".entry:nth-child(2)", "x two")
+
+      first |> element("button[aria-label='Clear the list']") |> render_click()
+      assert has_element?(second, ".entry", "x two")
+      refute conn |> open("/next") |> has_element?(".entry")
+    end
+
+    test "nobody else sees what a person ran", %{conn: conn} do
+      run_code(open(conn, "/next"), "a")
+
+      other =
+        Plug.Test.init_test_session(conn, %{
+          "bt_user" => %{"sub" => "bob", "groups" => ["owners"]}
+        })
+
+      refute other |> open("/next") |> has_element?(".entry")
+      assert conn |> open("/next") |> has_element?(".entry")
+    end
+
+    test "a long result is kept as far as it is shown, and long code whole", %{conn: conn} do
+      lines = Enum.map_join(1..10_000, "\n", &"line #{&1}")
+      Stub.put_eval_result({:ok, 1, lines, []})
+      code = String.duplicate("1 + ", 10_000) <> "1"
+      run_code(open(conn, "/next"), code)
+
+      again = open(conn, "/next")
+      out = again |> element(".entry .out") |> render()
+      assert out =~ "line 400"
+      refute out =~ "line 401"
+      assert has_element?(again, ".entry .note", "Only the beginning is shown.")
+      assert [entry] = :sys.get_state(again.pid).socket.assigns.entries
+      assert entry.code == code
+      assert byte_size(entry.output) < 10_000
     end
 
     test "a very long result is cut", %{conn: conn} do

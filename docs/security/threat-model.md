@@ -297,6 +297,46 @@ name that is closed to the agent (`ClosedFiles`), and of a size and number that 
 server checks (`BtAttach.Agent.Picture`). Until then it is in the front's memory only, not
 in a temporary file. A picture can show a secret, and nothing looks for that.
 
+## What a person ran, kept in the workspace (BT-7376)
+
+`/next` lists what a person ran again when they come back, as long as the workspace runs.
+The front ends with its window, so the runs are kept in the workspace's node, in memory
+only (`beamtalk_workspace_kept_runs`). Code, results and output can hold anything, and in
+that node other code runs: the agent evaluates there, and with OIDC other people do.
+
+**The node can't read them.** The front encrypts each run (AES-256-GCM, `Next.Runs`) and
+gives it to the node under a name that is an HMAC. The node has neither the key nor the
+account. A trace of its messages, a crash report, a core or crash dump and any code that
+runs there show how many runs there are, how large each is and when it came. The name is
+part of what is authenticated, so that the runs of one person can't be passed off as
+another's, and a run that was changed is left out.
+
+| | Whose key | Kept |
+|---|---|---|
+| Without OIDC, workspace on this machine | A random one in `ide-runs.key` beside the cookie, for its owner only (`0600`) | Yes |
+| Without OIDC, workspace on another machine | None | No |
+| With OIDC | One for each account, derived from `SECRET_KEY_BASE`, the issuer and `sub`, written down nowhere | Yes |
+
+**No client is offered them.** There is no operation for `beamtalk-mcp`, the REPL or an
+editor; the front calls three functions over distribution, as for lent objects. That keeps
+clients from asking by accident. It is not what protects the runs, the key is.
+
+**What this does not stop:**
+
+- *Code of the same OS account that looks for the key,* on one person's own machine: the
+  agent's too, once it may evaluate. It can read `ide-runs.key` as it can read the cookie.
+  With OIDC, the same holds where the front and the workspace run as one account and code
+  can get at the front's `SECRET_KEY_BASE`. Run them as two accounts if that matters.
+- *Reading at the moment something runs.* What is evaluated is in the node in plain text
+  then, and was before this.
+- *Deleting.* Any code in the node can end the process, and the runs are gone.
+- *A secret that was printed or typed.* It is kept like everything else, for that person.
+  Declared secret fields are replaced before a result is shown, and so before it is kept.
+
+*Clear the list* forgets all kept runs of that person. Otherwise the last 200 are kept (2 MB
+at most for one person, and 50 people), and all are gone when the workspace stops. Whoever
+changes `SECRET_KEY_BASE` can't read the older ones any more.
+
 ## Residual risks (accepted)
 
 - **Owner = RCE.** The facade is not a sandbox; only Observer is non-executing.

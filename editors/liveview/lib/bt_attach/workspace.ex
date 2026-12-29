@@ -1752,6 +1752,24 @@ defmodule BtAttach.Workspace do
     end
   end
 
+  @doc "Keep an encrypted run of the person `whose` (`BtAttachWeb.Live.Next.Runs`, BT-7376)."
+  def keep_run(whose, sealed) when is_binary(whose) and is_binary(sealed),
+    do: runs(rpc(:beamtalk_repl_ops, :keep_run, [whose, sealed], @rpc_lend_timeout))
+
+  @doc "The encrypted runs that are kept for `whose`, the oldest first."
+  def kept_runs(whose) when is_binary(whose),
+    do: runs(rpc(:beamtalk_repl_ops, :kept_runs, [whose], @rpc_lend_timeout))
+
+  @doc "Forget the runs that are kept for `whose`."
+  def forget_runs(whose) when is_binary(whose),
+    do: runs(rpc(:beamtalk_repl_ops, :forget_runs, [whose], @rpc_lend_timeout))
+
+  defp runs(:ok), do: :ok
+  defp runs({:ok, kept}) when is_list(kept), do: {:ok, kept}
+  defp runs({:error, reason}), do: {:error, reason}
+  defp runs({:badrpc, {:EXIT, {:undef, _stack}}}), do: {:error, :workspace_too_old}
+  defp runs(_other), do: {:error, :noconnection}
+
   @doc """
   List the current workspace bindings for `session_pid` as `{name, term}` pairs.
 

@@ -80,7 +80,8 @@ children_count_test() ->
     %% BT-5952: workspace_edit_executor added.
     %% BT-7286: eval_module_pool added.
     %% BT-7371: workspace_lent_names added.
-    ?assertEqual(19, length(ChildSpecs)).
+    %% BT-7376: workspace_kept_runs added.
+    ?assertEqual(20, length(ChildSpecs)).
 
 children_ids_test() ->
     {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
@@ -330,6 +331,8 @@ all_children_alive_test() ->
             beamtalk_workspace_findings_store,
             %% BT-7371: what the IDE lends to its agent.
             beamtalk_workspace_lent_names,
+            %% BT-7376: what a person ran in the IDE.
+            beamtalk_workspace_kept_runs,
             %% ADR 0108 hot-reload re-check trigger.
             beamtalk_alias_xref,
             'bt@stdlib@transcript_stream',
@@ -541,7 +544,8 @@ live_development_child_ids() ->
         beamtalk_alias_xref,
         beamtalk_workspace_shape_recheck_worker,
         beamtalk_workspace_findings_store,
-        beamtalk_workspace_lent_names
+        beamtalk_workspace_lent_names,
+        beamtalk_workspace_kept_runs
     ].
 
 %% The `'Transcript'` stream (the TranscriptStream actor) starts
