@@ -2577,7 +2577,8 @@ fn counter_actor(class: &str, version: u32) -> String {
 /// BT-6888: a sync builds and loads a changed path dependency before the project,
 /// with the one it depends on: classes, protocols and `native/` modules. An actor of
 /// the dependency keeps its state over two changes, unsaved edits of a project class
-/// and protocol stay, and a class the dependency no longer has goes.
+/// and protocol stay, and a class the dependency no longer has goes, as does the old
+/// module of one that moved, once nothing runs it.
 #[test]
 #[ignore = "slow test - run with `just test-repl-protocol`"]
 #[serial(e2e)]
@@ -2745,6 +2746,28 @@ fn e2e_sync_reloads_changed_dependency() {
         state(&mut client),
         ["4", "3", "3", "\"three\"", arrow, word, live]
     );
+
+    // BT-7365: the class is in another module, since its file moved. The actor runs the old one,
+    // which goes with it.
+    let lib_src = tmp_dir.path().join("lib/src");
+    fs::remove_file(lib_src.join("lib_counter.bt")).expect("move class");
+    fs::create_dir(lib_src.join("folder")).expect("folder");
+    fs::write(
+        lib_src.join("folder/lib_counter.bt"),
+        counter_actor("LibCounter", 4),
+    )
+    .expect("move class");
+    sync(&mut client, &app).expect("sync the moved class");
+    assert_eq!(
+        state(&mut client),
+        ["5", "3", "3", "\"three\"", arrow, word, live]
+    );
+    assert_eq!(client.eval("LibCounter spawn version").unwrap(), "4");
+    let old_module = "(Erlang erlang) module_loaded: #'bt@e2e_lib@lib_counter'";
+    assert_eq!(client.eval(old_module).unwrap(), "true");
+    client.eval("c stop").expect("stop");
+    sync(&mut client, &app).expect("sync after the actor stopped");
+    assert_eq!(client.eval(old_module).unwrap(), "false");
 }
 
 /// BT-7221: a package that the project does not name is raised, because one of the

@@ -411,8 +411,11 @@ do_sync_project_clean(
             %% Unload the native module from the VM before removing the mtime.
             % elp:fixme W0023 intentional atom creation
             ModName = list_to_atom(filename:basename(P, ".erl")),
-            ok = beamtalk_workspace_module_removal:remove_native(ModName),
-            beamtalk_workspace_meta:remove_file_mtime(P)
+            case beamtalk_workspace_module_removal:remove_native(ModName) of
+                ok -> beamtalk_workspace_meta:remove_file_mtime(P);
+                %% The next sync finds it deleted again.
+                in_use -> ok
+            end
         end,
         DeletedErl
     ),
