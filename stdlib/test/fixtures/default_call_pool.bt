@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7442 fixture: a pool of actors with a default value that calls back.
+// See stdlib/test/actor_start_cycle_test.bt.
+
+DynamicSupervisor(DefaultCallBackActor) subclass: DefaultCallPool
+
+  childClass => DefaultCallBackActor

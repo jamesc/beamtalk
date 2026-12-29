@@ -16,9 +16,16 @@ Includes `debug_info' for hot code reload support.
 Also supports spec reading for ADR 0075 (Erlang FFI Type Definitions).
 
 Protocol:
-  INPUT:  Erlang term on stdin, one of:
+  INPUT:  Erlang term on stdin: {build_worker, Version, Request}, with Request one of:
     {OutputDir, [CoreFile1, CoreFile2, ...]}  — compile Core Erlang
     {read_specs, [BeamFile1, BeamFile2, ...]} — read specs from .beam files
+  FIRST LINE of the output, before any work: "beamtalk-worker-protocol:<Version>",
+    with this worker's own version. If the request has another one, the parent is
+    from another build (BT-7337): the worker does nothing more, and the parent says
+    so. The shape of the request around Request and that of this line must never
+    change. Whoever changes anything else here raises `?PROTOCOL_VERSION', and
+    the one in `build_worker_protocol.rs'; both are pinned to
+    `tests/conformance/build_worker_protocol_conformance.json'.
   OUTPUT (compile):
     "beamtalk-compile-module:<module_name>:<pid>" for each compiled module. Its
       beam is in OutputDir as `<module_name>.beam.tmp-<pid>': the parent moves
@@ -30,6 +37,8 @@ Protocol:
     "beamtalk-specs-module:<module_name>:<erlang_term>" per module
     "beamtalk-specs-result-ok" on success
     "beamtalk-specs-result-error" on failure
+  OUTPUT (input that is no request): the reason on stderr and, after the first line,
+    "beamtalk-compile-result-error", whatever the parent meant to ask
   END: the parent keeps stdin open until it has read the result line, then
     closes it, and the node exits with 0. If stdin closes earlier, the parent
     is gone (killed), and with it the project build lock: the node halts at
@@ -44,10 +53,18 @@ Protocol:
     compile_core_file/2,
     compile_modules/2,
     handle_read_specs/1,
+    handle_request/1,
+    module_line/2,
+    parse_request/1,
+    result_line/2,
+    specs_line/2,
     staged_beam/2,
-    temp_file/2
+    temp_file/2,
+    version_line/0
 ]).
 -endif.
+
+-define(PROTOCOL_VERSION, 1).
 
 -spec main() -> no_return().
 main() ->
@@ -102,29 +119,71 @@ read_requests(Loop, Pending) ->
             end
     end.
 
-%% Do what one input line asks for and return the result line.
+%% Do what one input line asks for and return the last line of the answer.
+-spec handle_request(binary()) -> iodata().
 handle_request(Line) ->
-    Chars = unicode:characters_to_list(Line),
-    case erl_scan:string(Chars) of
-        {ok, Tokens, _} ->
-            case erl_parse:parse_term(Tokens) of
-                {ok, {read_specs, BeamFiles}} ->
-                    case handle_read_specs(BeamFiles) of
-                        ok -> "beamtalk-specs-result-ok\n";
-                        error -> "beamtalk-specs-result-error\n"
-                    end;
-                {ok, {OutDir, CoreFiles}} ->
-                    handle_compile(OutDir, CoreFiles);
-                _ ->
-                    invalid_input()
-            end;
-        {error, _, _} ->
-            invalid_input()
+    case parse_request(Line) of
+        {read_specs, BeamFiles} ->
+            io:put_chars(version_line()),
+            result_line(read_specs, handle_read_specs(BeamFiles));
+        {compile, OutDir, CoreFiles} ->
+            io:put_chars(version_line()),
+            handle_compile(OutDir, CoreFiles);
+        other_version ->
+            version_line();
+        {no_version, ResultLine} ->
+            beamtalk_compile_diagnostics:write_stderr(
+                "Error: this Beamtalk program is older than its runtime, so they can't work "
+                "together.~n  runtime: ~ts~nIn a source checkout run `just build' (for a program "
+                "in dist/ also `just dist'), otherwise install Beamtalk again.~n",
+                [code:which(?MODULE)]
+            ),
+            ResultLine;
+        invalid ->
+            io:put_chars(version_line()),
+            beamtalk_compile_diagnostics:write_stderr("Error: Invalid input format~n", []),
+            result_line(compile, error)
     end.
 
-invalid_input() ->
-    beamtalk_compile_diagnostics:write_stderr("Error: Invalid input format~n", []),
-    "beamtalk-compile-result-error\n".
+%% A bare request is from a program built before the protocol had a version. It knows no
+%% version line, so it gets the result line that it waits for, and shows what is on stderr.
+-spec parse_request(binary()) ->
+    {read_specs, term()}
+    | {compile, term(), term()}
+    | other_version
+    | {no_version, string()}
+    | invalid.
+parse_request(Line) ->
+    case erl_scan:string(unicode:characters_to_list(Line)) of
+        {ok, Tokens, _} ->
+            case erl_parse:parse_term(Tokens) of
+                {ok, {build_worker, ?PROTOCOL_VERSION, {read_specs, BeamFiles}}} ->
+                    {read_specs, BeamFiles};
+                {ok, {build_worker, ?PROTOCOL_VERSION, {OutDir, CoreFiles}}} ->
+                    {compile, OutDir, CoreFiles};
+                {ok, {build_worker, Version, _}} when Version =/= ?PROTOCOL_VERSION ->
+                    other_version;
+                {ok, {read_specs, _}} ->
+                    {no_version, result_line(read_specs, error)};
+                {ok, {_OutDir, _CoreFiles}} ->
+                    {no_version, result_line(compile, error)};
+                _ ->
+                    invalid
+            end;
+        {error, _, _} ->
+            invalid
+    end.
+
+-spec version_line() -> string().
+version_line() ->
+    "beamtalk-worker-protocol:" ++ integer_to_list(?PROTOCOL_VERSION) ++ "\n".
+
+%% The last line of an answer.
+-spec result_line(compile | read_specs, ok | error) -> string().
+result_line(compile, ok) -> "beamtalk-compile-result-ok\n";
+result_line(compile, error) -> "beamtalk-compile-result-error\n";
+result_line(read_specs, ok) -> "beamtalk-specs-result-ok\n";
+result_line(read_specs, error) -> "beamtalk-specs-result-error\n".
 
 %% Handle {OutDir, CoreFiles}: compile, report one line per module
 %% and return the result line.
@@ -132,17 +191,17 @@ handle_compile(OutDir, CoreFiles) ->
     case compile_modules(OutDir, CoreFiles) of
         {ok, ModuleNames} ->
             lists:foreach(
-                fun(ModuleName) ->
-                    io:put_chars([
-                        "beamtalk-compile-module:", atom_to_list(ModuleName), ":", os:getpid(), "\n"
-                    ])
-                end,
+                fun(ModuleName) -> io:put_chars(module_line(ModuleName, os:getpid())) end,
                 lists:usort(ModuleNames)
             ),
-            "beamtalk-compile-result-ok\n";
+            result_line(compile, ok);
         error ->
-            "beamtalk-compile-result-error\n"
+            result_line(compile, error)
     end.
+
+-spec module_line(module(), string()) -> string().
+module_line(ModuleName, OsPid) ->
+    "beamtalk-compile-module:" ++ atom_to_list(ModuleName) ++ ":" ++ OsPid ++ "\n".
 
 %% Handle {read_specs, BeamFiles} command via beamtalk_spec_reader.
 %%
@@ -166,13 +225,7 @@ handle_read_specs(BeamFiles) ->
                     ),
                     %% Encode specs as an Erlang term string on one line
                     TermStr = io_lib:format("~0tp", [Specs]),
-                    io:put_chars([
-                        "beamtalk-specs-module:",
-                        ModName,
-                        ":",
-                        TermStr,
-                        "\n"
-                    ]);
+                    io:put_chars(specs_line(ModName, TermStr));
                 ({_BeamFile, {ModName, {error, Reason}}}) ->
                     beamtalk_compile_diagnostics:write_stderr("Warning: ~ts: ~tp~n", [
                         ModName, Reason
@@ -189,6 +242,10 @@ handle_read_specs(BeamFiles) ->
             ),
             error
     end.
+
+-spec specs_line(unicode:chardata(), unicode:chardata()) -> unicode:chardata().
+specs_line(ModName, Specs) ->
+    ["beamtalk-specs-module:", ModName, ":", Specs, "\n"].
 
 compile_modules(OutDir, CoreFiles) ->
     case filelib:ensure_dir(filename:join(OutDir, "dummy")) of

@@ -421,7 +421,8 @@ abstract Object subclass: DynamicSupervisor(C)
   /// non-`#infinity`) `ms` `#type_error`. Sealed, like `stop` (BT-3984);
   /// `stop` stays unbounded.
   ///
-  /// `ms` is an Integer of milliseconds, a `Duration`, or `#infinity`.
+  /// `ms` is an Integer of milliseconds (at most 4294967295), a `Duration`,
+  /// or `#infinity`.
   ///
   /// ## Examples
   /// <!-- btskip: illustrative: `pool` is a placeholder receiver, not bound in the example -->

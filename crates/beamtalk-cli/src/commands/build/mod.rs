@@ -338,11 +338,15 @@ pub(crate) struct Pass2Inputs {
 /// the ADR 0075 type registry with its stub diagnostics. Call it after native
 /// compilation so freshly compiled native modules and dependency ebins are
 /// visible; `check` compiles the native sources first too (BT-5342).
+///
+/// # Errors
+///
+/// The runtime is of another build than this program.
 pub(crate) fn pass2_inputs(
     build_env: &BuildEnvironment,
     dep_ctx: &DependencyContext,
     options: &beamtalk_core::CompilerOptions,
-) -> Pass2Inputs {
+) -> Result<Pass2Inputs> {
     let scope = NativeScope::Build {
         has_manifest: build_env.pkg_manifest().is_some(),
         stdlib_mode: options.stdlib_mode,
@@ -362,19 +366,19 @@ pub(crate) fn pass2_inputs(
     // (cached in `_build/type_cache/`: incremental builds read zero .beam
     // files when the cache is fresh), resolved through the full stub chain.
     let resolved_registry =
-        resolve_native_registry(&build_env.project_root, scope, &dep_ctx.resolved_deps);
+        resolve_native_registry(&build_env.project_root, scope, &dep_ctx.resolved_deps)?;
     let stub_diagnostics: Vec<_> = resolved_registry.diagnostics().cloned().collect();
     let ResolvedTypeRegistry {
         registry,
         stub_inputs_hash,
         ..
     } = resolved_registry;
-    Pass2Inputs {
+    Ok(Pass2Inputs {
         options,
         stub_diagnostics,
         native_type_registry: registry.map(std::sync::Arc::new),
         stub_inputs_hash,
-    }
+    })
 }
 
 /// The per-file compile context for Pass 2, built from Pass 1's `index`.
@@ -484,7 +488,7 @@ fn execute_build_passes(
         stub_diagnostics,
         native_type_registry,
         stub_inputs_hash,
-    } = pass2_inputs(build_env, dep_ctx, options);
+    } = pass2_inputs(build_env, dep_ctx, options)?;
     let options = &pass2_options;
     // BT-4485 / BT-5074: type diagnostics and the inline-FFI proofs both read the
     // resolved FFI type table, so fold its digest into every file's cache key

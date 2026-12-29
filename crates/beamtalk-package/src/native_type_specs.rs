@@ -27,7 +27,6 @@ pub use beamtalk_core::ffi_type_specs::{
 
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_core::ffi_type_specs::ExtractedTypeSpecs;
-use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
 use camino::Utf8PathBuf;
 
 /// ADR 0075 Phase 1: Extract type specs from OTP and dependency
@@ -35,7 +34,9 @@ use camino::Utf8PathBuf;
 ///
 /// Thin `BuildLayout`-resolving wrapper around `beamtalk_core::
 /// ffi_type_specs::extract_type_specs` — the single source of
-/// truth for populating a [`NativeTypeRegistry`] from `.beam` files, shared
+/// truth for populating a
+/// [`NativeTypeRegistry`](beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry)
+/// from `.beam` files, shared
 /// by `beamtalk build`/`beamtalk lint`, `beamtalk-mcp`'s `lint`/
 /// `diagnostic_summary` tools, and `beamtalk-lsp`.
 ///
@@ -88,6 +89,7 @@ pub fn extract_stdlib_type_specs() -> ExtractedTypeSpecs {
             return ExtractedTypeSpecs {
                 registry: None,
                 failures: vec![format!("the Beamtalk runtime: {e}")],
+                runtime_mismatch: None,
             };
         }
     };
@@ -118,34 +120,27 @@ pub fn extract_stdlib_type_specs() -> ExtractedTypeSpecs {
     let cache_dir: Utf8PathBuf = Utf8PathBuf::from_path_buf(runtime_dir.clone())
         .unwrap_or_else(|p| Utf8PathBuf::from(p.to_string_lossy().as_ref()));
     let cache_dir = BuildLayout::new(cache_dir).type_cache_dir();
-    let ExtractedTypeSpecs {
-        registry: otp_base,
-        mut failures,
-    } = repl_startup::extract_type_specs(&cache_dir, &[]);
+    let mut specs = repl_startup::extract_type_specs(&cache_dir, &[]);
 
     let beam_files = discover_dependency_beam_files(&ebin_dirs);
     if beam_files.is_empty() {
-        failures.push(format!(
+        specs.failures.push(format!(
             "the Beamtalk runtime: no .beam files under {}",
             runtime_dir.display()
         ));
     }
-    let mut runtime_registry = extract_beam_specs(&beam_files, &cache_dir).unwrap_or_else(|e| {
-        failures.push(format!("the Beamtalk runtime: {e}"));
-        NativeTypeRegistry::new()
-    });
+    let mut runtime_registry =
+        specs.read_group("the Beamtalk runtime", &beam_files, &cache_dir, None);
     // Runtime `beamtalk_*` specs are first-party: they may prove direct FFI
     // calls (BT-4507).
     runtime_registry.trust_all_modules();
     // OTP first, as in `extract_type_specs`: earlier wins on collision.
-    let mut registry = otp_base.unwrap_or_default();
+    let mut registry = specs.registry.take().unwrap_or_default();
     registry.merge(runtime_registry);
     tracing::info!(
         modules = registry.module_count(),
         "Extracted FFI type specs for stdlib build"
     );
-    ExtractedTypeSpecs {
-        registry: (registry.module_count() > 0).then_some(registry),
-        failures,
-    }
+    specs.registry = (registry.module_count() > 0).then_some(registry);
+    specs
 }

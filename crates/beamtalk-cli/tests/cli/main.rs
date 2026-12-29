@@ -65,6 +65,7 @@ mod cli_repl_console;
 mod cli_repl_piped;
 mod cli_repl_project_dir;
 mod cli_run;
+mod cli_runtime_mismatch;
 mod cli_slow_start;
 mod cli_ssh;
 mod cli_stop_a_start;

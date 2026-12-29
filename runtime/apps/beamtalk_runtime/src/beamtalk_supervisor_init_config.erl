@@ -94,6 +94,12 @@ begin_init(Module, ClassName, {?TOP_LEVEL_TAG, Args}) ->
     ok = join_instances_group(),
     begin_init(Module, ClassName, Args);
 begin_init(Module, ClassName, Args) ->
+    %% OTP runs `init/1` again for a code change, and then nobody waits (BT-7442).
+    ok =
+        case get(?SUP_CLASS_KEY) of
+            undefined -> beamtalk_start_waiters:take_from_starter();
+            _ -> ok
+        end,
     put(?SUP_ARGS_KEY, Args),
     put(?SUP_CLASS_KEY, {ClassName, Module}),
     {beamtalk_supervisor, ClassName, Module, self()}.

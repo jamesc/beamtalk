@@ -170,7 +170,7 @@ fn lint_package(
     // below for their `stubs_dir`s (ADR 0075 layer 2).
     let (dependency_stubs, dependencies) = match sources.package_root.as_deref() {
         Some(project_root) if package.nested => dependency_infos_on_disk(project_root),
-        Some(project_root) => merge_dependency_infos(env, project_root),
+        Some(project_root) => merge_dependency_infos(env, project_root)?,
         None => (Vec::new(), DependencyMetadata::default()),
     };
 
@@ -326,13 +326,17 @@ fn lint_erl_files(erl_files: &[Utf8PathBuf], format: OutputFormat) -> Result<usi
 /// ([`beamtalk_package::dependency_classes::resolve_dependency_class_infos_with_sources`])
 /// — rather than failing, or dropping every dependency's classes and stubs,
 /// so both surfaces see the same dependencies whenever resolution fails.
+///
+/// # Errors
+///
+/// The runtime is of another build than this program (BT-7337).
 pub(crate) fn merge_dependency_infos(
     env: &Env,
     project_root: &Utf8Path,
-) -> (
+) -> Result<(
     Vec<beamtalk_package::ffi_type_registry::DependencyStubsDir>,
     DependencyMetadata,
-) {
+)> {
     let options = beamtalk_core::CompilerOptions::default();
     match super::deps::ensure_deps_resolved(env, project_root, &options) {
         Ok(resolved_deps) => {
@@ -348,15 +352,16 @@ pub(crate) fn merge_dependency_infos(
                 );
                 metadata.alias_infos.extend(dep.alias_infos.clone());
             }
-            (super::build::dependency_stub_dirs(&resolved_deps), metadata)
+            Ok((super::build::dependency_stub_dirs(&resolved_deps), metadata))
         }
+        Err(e) if e.is::<beamtalk_core::build_worker_protocol::RuntimeMismatch>() => Err(e),
         Err(e) => {
             warn!(
                 error = %e,
                 "Failed to resolve dependencies for lint; \
                  using the dependency checkouts already on disk"
             );
-            dependency_infos_on_disk(project_root)
+            Ok(dependency_infos_on_disk(project_root))
         }
     }
 }
@@ -1018,7 +1023,7 @@ mod tests {
             lint_pipeline::parse_package_sources(&consumer_file, &source_files, |f, _, e| {
                 panic!("unreadable {f}: {e}")
             });
-        let (_, dependencies) = merge_dependency_infos(env, &consumer_root);
+        let (_, dependencies) = merge_dependency_infos(env, &consumer_root).unwrap();
         let mut all_protocol_infos = sources.protocol_infos;
         all_protocol_infos.extend(dependencies.protocol_infos);
         let mut all_protocol_defs = sources.protocol_defs;
@@ -1323,7 +1328,7 @@ mod tests {
             lint_pipeline::parse_package_sources(&consumer_root, &source_files, |f, _, e| {
                 panic!("unreadable {f}: {e}")
             });
-        let (_, dependencies) = merge_dependency_infos(env, &consumer_root);
+        let (_, dependencies) = merge_dependency_infos(env, &consumer_root).unwrap();
         let all_alias_infos: Vec<_> = sources
             .alias_infos
             .iter()
@@ -1417,7 +1422,7 @@ mod tests {
             lint_pipeline::parse_package_sources(&consumer_root, &source_files, |f, _, e| {
                 panic!("unreadable {f}: {e}")
             });
-        let (_, dependencies) = merge_dependency_infos(env, &consumer_root);
+        let (_, dependencies) = merge_dependency_infos(env, &consumer_root).unwrap();
         let all_alias_infos: Vec<_> = sources
             .alias_infos
             .iter()

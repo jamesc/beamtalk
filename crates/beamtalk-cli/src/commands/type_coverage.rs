@@ -123,7 +123,7 @@ fn measure_package(
     }
     let (dependency_stubs, dependencies) = match sources.package_root.as_deref() {
         Some(project_root) if package.nested => super::lint::dependency_infos_on_disk(project_root),
-        Some(project_root) => super::lint::merge_dependency_infos(env, project_root),
+        Some(project_root) => super::lint::merge_dependency_infos(env, project_root)?,
         None => (Vec::new(), DependencyMetadata::default()),
     };
     let resolved_registry = beamtalk_package::ffi_type_registry::lint_type_registry(

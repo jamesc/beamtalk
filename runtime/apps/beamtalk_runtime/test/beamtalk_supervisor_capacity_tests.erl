@@ -137,6 +137,42 @@ checked_dynamic_start_untokened_ok_test() ->
     exit(ChildPid, kill),
     ets:delete(Tid).
 
+%% White-box: the processes that wait for a start are the pool's `'$bt_call_stack'` while
+%% it runs, and only then. A restart runs with the same start args, and nobody waits (BT-7442).
+start_token_counts_once_test() ->
+    Self = self(),
+    Start = fun() ->
+        Self ! {waiting, get('$bt_call_stack')},
+        {error, enough}
+    end,
+    {Tid, MonPid} = beamtalk_supervisor_capacity:init_child_capacity(5),
+    CapToken = {?MAX_CHILDREN_TOKEN, make_ref()},
+    true = ets:insert(Tid, {{manual, CapToken}, [Self]}),
+    Uncapped = #{max => infinity, m => erlang, f => apply, args => [Start, []]},
+    Capped = make_params(Tid, 5, MonPid, Start),
+    Token = {?START_TOKEN, atomics:new(1, []), [Self]},
+    [
+        begin
+            ?assertEqual(
+                {error, enough}, beamtalk_supervisor_capacity:checked_dynamic_start_n(Params, Extra)
+            ),
+            ?assertEqual(undefined, get('$bt_call_stack')),
+            receive
+                {waiting, Waiting} -> ?assertEqual(Expected, Waiting)
+            after 0 -> ?assert(false)
+            end
+        end
+     || {Params, Extra, Expected} <- [
+            {Uncapped, [], undefined},
+            {Uncapped, [Token], [Self]},
+            {Uncapped, [Token], undefined},
+            {Capped, [CapToken], [Self]},
+            {Capped, [CapToken], undefined}
+        ]
+    ],
+    exit(MonPid, kill),
+    ets:delete(Tid).
+
 %% White-box on purpose: the capacity table's `{count, N}` row is the counter these
 %% tests pin; no public call reads it back.
 count_of(Tid) ->

@@ -116,9 +116,11 @@ TestCase subclass: SupervisorStopWithinTest
 
   testStopWithinRejectsBadTimeout =>
     sup := (Bt4047PatientSup supervise) unwrap
-    result := sup stopWithin: -1
-    self assert: result isError
-    self assert: result error kind equals: #type_error
+    #(-1, 4294967296) do: [:timeout |
+      result := sup stopWithin: timeout
+      self assert: result isError
+      self assert: result error kind equals: #type_error
+    ]
     self assert: sup isAlive
     self letChildStop
     sup stop

@@ -1,0 +1,40 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7442 fixture: starts actors through a supervisor, so that it waits for them.
+// See stdlib/test/actor_start_cycle_test.bt.
+
+Actor subclass: StartCycleOwner
+
+  ping => #pong
+
+  startIn: pool how: how => pool startChild: #{#parent => self, #how => how}
+
+  startIn: pool how: how name: name =>
+    pool startChild: #{#parent => self, #how => how} name: name
+
+  startIn: pool => pool startChild
+
+  // `first` asks this actor, and the new actor calls `first`.
+  startIn: pool for: first => pool startChild: #{#parent => first}
+
+  ask: other toStartIn: pool => other startIn: pool for: self
+
+  startSupervisorIn: pool => pool startChild: #{#parent => self}
+
+  superviseHow: how =>
+    Result tryDo: [InitCallBackSup spawnWith: #{#parent => self, #how => how}]
+
+  // The child calls back once `log` has `#callBack`.
+  startIn: pool log: log name: name =>
+    pool startChild: #{#parent => self, #how => #whenAsked, #log => log} name: name
+
+  superviseWithLog: log =>
+    InitCallBackSup spawnWith: #{#parent => self, #how => #whenAsked, #log => log}
+
+  // Why a `spawn` in this actor failed.
+  spawnError: aClass =>
+    [
+      aClass spawn
+      nil
+    ] on: InstantiationError do: [:e | e reason]

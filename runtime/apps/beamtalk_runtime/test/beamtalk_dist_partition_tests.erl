@@ -241,7 +241,7 @@ unexpected_remote_results_are_errors(PeerNode) ->
         ok = rpc:call(PeerNode, meck, expect, [
             ?BT_ACTOR_WIRE_MODULE,
             remote_spawn_target,
-            fun(_A, _B, _C) -> bt5192_not_a_contract_answer end
+            fun(_A, _B, _C, _D) -> bt5192_not_a_contract_answer end
         ]),
         ok = rpc:call(PeerNode, meck, expect, [
             ?BT_ACTOR_WIRE_MODULE, unregister, fun(_) -> bt5192_not_ok end

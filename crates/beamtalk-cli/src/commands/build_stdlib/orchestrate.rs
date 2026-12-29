@@ -150,7 +150,7 @@ pub fn build_stdlib(env: &Env, quiet: bool, warnings: crate::commands::WarningFl
     // Extract native type specs from runtime .beam files so FFI calls in stdlib
     // get proper type inference instead of Dynamic (ADR 0075).
     let extracted = extract_stdlib_type_specs();
-    crate::commands::build::warn_missing_types(&extracted.failures);
+    crate::commands::build::warn_missing_types(&extracted)?;
     let native_type_registry = extracted.registry;
 
     // Live same-run alias pre-pass — see its doc for why.

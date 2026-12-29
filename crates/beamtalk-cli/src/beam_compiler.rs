@@ -31,6 +31,7 @@
 
 use crate::commands::fs_retry::replace_retrying;
 use crate::commands::util::to_forward_slash;
+use beamtalk_core::build_worker_protocol;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use std::io::{BufRead, BufReader, Write};
@@ -202,15 +203,23 @@ impl BeamCompiler {
         let mut child = beamtalk_package::native_type_specs::spawn_build_worker_node(&pa_args)
             .wrap_err("Failed to start BEAM node for compilation")?;
 
-        self.drive_compilation_protocol(&mut child, core_files)
+        let beams = self.drive_compilation_protocol(&mut child, core_files);
+        // Nothing stays behind that nobody listens to.
+        if beams.is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        beams
     }
 
     /// Drive the stdin/stdout compilation protocol with the build worker.
     ///
     /// Protocol:
-    ///   INPUT:  Erlang term: `{OutputDir, [CoreFile1, CoreFile2, ...]}`
-    ///   OUTPUT: `beamtalk-compile-module:<name>:<pid>` per module, then
-    ///           `beamtalk-compile-result-ok` or `beamtalk-compile-result-error`
+    ///   INPUT:  Erlang term: `{OutputDir, [CoreFile1, CoreFile2, ...]}`, with the
+    ///           version of the protocol ([`build_worker_protocol`])
+    ///   OUTPUT: the worker's version, `beamtalk-compile-module:<name>:<pid>` per
+    ///           module, then `beamtalk-compile-result-ok` or
+    ///           `beamtalk-compile-result-error`
     ///
     /// The worker leaves each beam as `<name>.beam.tmp-<pid>`; [`Self::publish`]
     /// moves them into place once all have compiled.
@@ -315,9 +324,10 @@ impl BeamCompiler {
     /// Answers what publishing gave, or `None` if the compiler reported no success.
     fn read_compilation_output(
         &self,
-        reader: BufReader<std::process::ChildStdout>,
+        mut reader: BufReader<std::process::ChildStdout>,
         stdin: std::process::ChildStdin,
     ) -> Result<Option<Result<Vec<Utf8PathBuf>>>> {
+        build_worker_protocol::check_version(&mut reader)?;
         let mut staged = Vec::new();
         let mut published = None;
         let mut stdin = Some(stdin);
@@ -325,31 +335,11 @@ impl BeamCompiler {
         for line in reader.lines() {
             let line = line.into_diagnostic()?;
             if let Some(module) = line.strip_prefix("beamtalk-compile-module:") {
-                let (module_name, pid) = module
-                    .split_once(':')
-                    .ok_or_else(|| miette::miette!("Invalid compile output format: {line}"))?;
-
-                if module_name.is_empty() {
-                    miette::bail!("Compilation produced module with empty name");
-                }
-
-                // Validate both parts to prevent path traversal
-                if !is_valid_module_name(module_name) {
-                    miette::bail!("Compilation produced module with invalid name: {module_name}");
-                }
-                let temp = format!("{module_name}.beam.tmp-{pid}");
-                if beam_temp_writer(&temp).is_none() {
-                    miette::bail!("Invalid compile output format: {line}");
-                }
-
-                staged.push(StagedBeam {
-                    from: self.output_dir.join(temp),
-                    to: self.output_dir.join(format!("{module_name}.beam")),
-                });
-            } else if line == "beamtalk-compile-result-ok" {
+                staged.push(self.staged_beam(module)?);
+            } else if line == build_worker_protocol::COMPILE_OK {
                 published = Some(Self::publish(std::mem::take(&mut staged)));
                 drop(stdin.take());
-            } else if line == "beamtalk-compile-result-error" {
+            } else if line == build_worker_protocol::COMPILE_ERROR {
                 published = None;
                 drop(stdin.take());
             }
@@ -357,9 +347,36 @@ impl BeamCompiler {
 
         Ok(published)
     }
+
+    /// The beam that a line `beamtalk-compile-module:<module>` announces, with
+    /// `module` as `<name>:<pid>`.
+    fn staged_beam(&self, module: &str) -> Result<StagedBeam> {
+        let (module_name, pid) = module
+            .split_once(':')
+            .ok_or_else(|| miette::miette!("Invalid compile output format: {module}"))?;
+
+        if module_name.is_empty() {
+            miette::bail!("Compilation produced module with empty name");
+        }
+
+        // Validate both parts to prevent path traversal
+        if !is_valid_module_name(module_name) {
+            miette::bail!("Compilation produced module with invalid name: {module_name}");
+        }
+        let temp = format!("{module_name}.beam.tmp-{pid}");
+        if beam_temp_writer(&temp).is_none() {
+            miette::bail!("Invalid compile output format: {module}");
+        }
+
+        Ok(StagedBeam {
+            from: self.output_dir.join(temp),
+            to: self.output_dir.join(format!("{module_name}.beam")),
+        })
+    }
 }
 
 /// A beam that the build worker wrote, and where it belongs.
+#[derive(Debug, PartialEq, Eq)]
 struct StagedBeam {
     from: Utf8PathBuf,
     to: Utf8PathBuf,
@@ -412,8 +429,7 @@ fn require_build_worker(compiler_ebin: &std::path::Path) -> Result<&std::path::P
 
 /// Format the Erlang term input for the compilation protocol.
 ///
-/// Produces `{OutputDir, [CoreFile1, CoreFile2, ...]}.\n` with absolute,
-/// Erlang-escaped paths. Uses absolute paths since the worker node runs from `temp_dir`.
+/// The paths in it are absolute, since the worker node runs from `temp_dir`.
 fn format_compilation_input(
     output_dir: &Utf8PathBuf,
     core_files: &[Utf8PathBuf],
@@ -421,28 +437,24 @@ fn format_compilation_input(
     let abs_output_dir = beamtalk_core::paths::canonicalize(output_dir)
         .into_diagnostic()
         .wrap_err_with(|| format!("Failed to canonicalize output directory '{output_dir}'"))?;
-    let abs_output_dir_str = abs_output_dir.to_string_lossy();
 
-    let core_files_str: Vec<String> = core_files
+    let abs_core_files: Vec<String> = core_files
         .iter()
         .map(|p| {
             match beamtalk_core::paths::canonicalize(p.as_std_path()) {
-                Ok(abs_path) => {
-                    format!("\"{}\"", escape_erlang_string(&abs_path.to_string_lossy()))
-                }
+                Ok(abs_path) => abs_path.to_string_lossy().into_owned(),
                 Err(e) => {
                     // Log warning but continue - file may still be found if cwd is correct
                     warn!("Failed to canonicalize '{}': {}. Using path as-is.", p, e);
-                    format!("\"{}\"", escape_erlang_string(p.as_str()))
+                    p.to_string()
                 }
             }
         })
         .collect();
 
-    Ok(format!(
-        "{{\"{}\",[{}]}}.\n",
-        escape_erlang_string(&abs_output_dir_str),
-        core_files_str.join(",")
+    Ok(build_worker_protocol::compile_request(
+        &abs_output_dir.to_string_lossy(),
+        &abs_core_files,
     ))
 }
 
@@ -731,27 +743,78 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_worker_outlives_the_move_of_its_beams() {
-        use std::process::{Command, Stdio};
         let temp = TempDir::new().unwrap();
         let ebin = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
-        // Stands in for the worker: once its stdin closes, it fails unless the
-        // beam is there.
+        // Once its stdin closes, it fails unless the beam is there.
+        let beams = compile_with_stand_in(
+            &ebin,
+            "echo beamtalk-worker-protocol:1; \
+             echo beam > m.beam.tmp-$$; echo beamtalk-compile-module:m:$$; \
+             echo beamtalk-compile-result-ok; cat > /dev/null; test -e m.beam",
+        )
+        .unwrap();
+        assert_eq!(beams, [ebin.join("m.beam")]);
+    }
+
+    /// A batch into `ebin`, with a shell script that runs there in place of the
+    /// build worker.
+    #[cfg(unix)]
+    fn compile_with_stand_in(ebin: &Utf8Path, script: &str) -> Result<Vec<Utf8PathBuf>> {
+        use std::process::{Command, Stdio};
         let mut worker = Command::new("sh")
-            .arg("-c")
-            .arg(
-                "echo beam > m.beam.tmp-$$; echo beamtalk-compile-module:m:$$; \
-                 echo beamtalk-compile-result-ok; cat > /dev/null; test -e m.beam",
-            )
-            .current_dir(&ebin)
+            .args(["-c", script])
+            .current_dir(ebin)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let beams = BeamCompiler::new(ebin.clone())
-            .drive_compilation_protocol(&mut worker, &[])
+        let beams = BeamCompiler::new(ebin.to_owned()).drive_compilation_protocol(&mut worker, &[]);
+        worker.wait().unwrap();
+        beams
+    }
+
+    /// BT-7337: neither a worker from before the protocol had a version nor a
+    /// later one is misread, and both end.
+    #[cfg(unix)]
+    #[test]
+    fn a_worker_of_another_build_is_a_runtime_mismatch() {
+        for answer in [
+            "beamtalk-compile-result-error",
+            "beamtalk-worker-protocol:2",
+        ] {
+            let temp = TempDir::new().unwrap();
+            let ebin = Utf8Path::from_path(temp.path()).unwrap();
+            let error = compile_with_stand_in(ebin, &format!("read _; echo {answer}; cat"))
+                .expect_err(answer);
+            assert!(
+                error.is::<build_worker_protocol::RuntimeMismatch>(),
+                "{answer}: {error}"
+            );
+            assert_eq!(fs::read_dir(ebin).unwrap().count(), 0, "{answer}");
+        }
+    }
+
+    #[test]
+    fn a_module_line_matches_the_shared_conformance_fixture() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/conformance/build_worker_protocol_conformance.json");
+        let fixture: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let module = &fixture["module"];
+        let (name, pid) = (module["name"].as_str().unwrap(), &module["pid"]);
+        let line = module["line"].as_str().unwrap();
+        let ebin = Utf8PathBuf::from("ebin");
+        let staged = BeamCompiler::new(ebin.clone())
+            .staged_beam(line.strip_prefix("beamtalk-compile-module:").unwrap())
             .unwrap();
-        assert_eq!(beams, [ebin.join("m.beam")]);
+        assert_eq!(
+            staged,
+            StagedBeam {
+                from: ebin.join(format!("{name}.beam.tmp-{pid}")),
+                to: ebin.join(format!("{name}.beam")),
+            }
+        );
     }
 
     /// A batch that fails leaves the old beams, and nothing beside them.

@@ -276,7 +276,7 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
         stub_diagnostics,
         native_type_registry,
         ..
-    } = pass2_inputs(&build_env, &dep_ctx, options);
+    } = pass2_inputs(&build_env, &dep_ctx, options)?;
     let mut cached_asts = std::mem::take(&mut index.cached_asts);
     if let Some(PackagePart { targets, .. }) = &part {
         let incomplete = incomplete_files(&build_env.source_files, targets, &cached_asts);
