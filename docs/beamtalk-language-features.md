@@ -10203,7 +10203,7 @@ See [ADR 0071](ADR/0071-class-visibility-internal-modifier.md) for the full desi
 | Class | Description |
 |-------|-------------|
 | **File**, **FileHandle** | File system operations |
-| **Subprocess**, **ReactiveSubprocess** | OS process execution ([ADR 0051](ADR/0051-subprocess-execution.md)) |
+| **Subprocess**, **ReactiveSubprocess** | OS process execution; `close` ends the program and its actor ([ADR 0051](ADR/0051-subprocess-execution.md)) |
 | **OS**, **System** | Platform info and system operations (`System findExecutable: "git"` → the program's path or `nil`; `System processorCount` → how many processors Beamtalk can use; `System memory` and `processCount` → bytes in use and processes running) |
 | **Json** | Data serialisation (JSON) |
 | **JsonMapping**, **JsonMappable** | Declarative JSON field mapping (BT-2819) — see [§ JsonMapping](#jsonmapping--declarative-json-field-mapping) |

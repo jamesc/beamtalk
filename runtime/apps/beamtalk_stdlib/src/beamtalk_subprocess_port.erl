@@ -28,6 +28,7 @@ other while keeping both DRY.
 * `handle_write_line/4` — the `writeLine:` call: unwrap, sticky drop, closed check, submit
 * `handle_stdin_event/3` — answer parked callers from an exec-port event
 * `kill_and_close/2`, `cleanup_port/1` — tear the child and port down, best effort
+* `after_end/2` — what a send to an ended server answers
 * `submit_write/6` — write a line to stdin and park the `writeLine:` caller
 * `write_queued/2`, `write_written/1`, `write_failed/3`, `write_dropped/3`,
   `fail_pending_writes/2` — answer parked callers from the port's events
@@ -68,6 +69,7 @@ other while keeping both DRY.
     handle_stdin_event/3,
     kill_and_close/2,
     cleanup_port/1,
+    after_end/2,
     submit_write/6,
     write_queued/2,
     write_written/1,
@@ -507,6 +509,26 @@ cleanup_port(State) ->
         true -> ok;
         false -> kill_and_close(maps:get(port, State), maps:get(child_id, State))
     end.
+
+-doc """
+What `Selector` answers once the server of `Class` has ended (BT-7379), as far
+as both classes agree. `close` is done, and a line can't be written. The exit
+code went with the server: `nil` would say that the program still runs, so it is
+an error that says when to ask.
+""".
+-spec after_end(atom(), atom()) -> beamtalk_actor_send:after_end().
+after_end(_Class, close) ->
+    {ok, nil};
+after_end(Class, 'writeLine:') ->
+    {error, beamtalk_error:new(port_closed, Class, 'writeLine:')};
+after_end(Class, exitCode) ->
+    {error,
+        beamtalk_error:with_hint(
+            beamtalk_error:actor_dead(Class, exitCode),
+            <<"`close` ends the actor, and its exit code is gone then: ask for `exitCode` before `close`">>
+        )};
+after_end(_Class, _Selector) ->
+    none.
 
 %%% ============================================================================
 %%% Parked writeLine: callers

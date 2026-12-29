@@ -49,7 +49,12 @@ this module only exports `start_link/1` and gen_server callbacks.
 * `{lines, []}` — returns a Stream whose generator calls readLine via gen_server:call
 * `{stderrLines, []}` — returns a Stream whose generator calls readStderrLine via gen_server:call
 * `{exitCode, []}` — returns nil while running, integer after exit
-* `{close, []}` — send kill command to helper, close port
+* `{close, []}` — send kill command to helper, close port, end this process
+
+`close` ends the server (BT-7379), so nothing is left of a program its user is
+done with. A send that comes later is answered by `'__beamtalk_after_end'/1`,
+in the sender. A program that ended by itself keeps its server, which holds the
+output and the exit code, until `close` or `stop`.
 
 == References ==
 
@@ -70,7 +75,7 @@ this module only exports `start_link/1` and gen_server callbacks.
 -endif.
 
 %% gen_server callbacks
--export([format_status/1, '__beamtalk_secrets'/0]).
+-export([format_status/1, '__beamtalk_secrets'/0, '__beamtalk_after_end'/1]).
 -export([
     init/1,
     handle_call/3,
@@ -228,12 +233,12 @@ start_state(Executable, Port, ChildId, Options) ->
 
 -doc "Dispatch sync calls.".
 -spec handle_call(term(), term(), map()) ->
-    {reply, term(), map()} | {noreply, map()}.
+    {reply, term(), map()} | {noreply, map()} | {stop, normal, nil, map()}.
 handle_call(Msg, From, State) ->
     dispatch_call(beamtalk_subprocess_port:enter_call(Msg), From, State).
 
 -spec dispatch_call(term(), term(), map()) ->
-    {reply, term(), map()} | {noreply, map()}.
+    {reply, term(), map()} | {noreply, map()} | {stop, normal, nil, map()}.
 dispatch_call({'writeLine:', [Data]}, From, State) ->
     handle_writeLine(Data, From, State);
 dispatch_call({readLine, []}, From, State) ->
@@ -340,6 +345,26 @@ a supervisor's reports would print (BT-6768). The state does not keep it.
 '__beamtalk_secrets'() ->
     {[env, cleanEnv, clean_env], ['writeLine:']}.
 
+-doc """
+What a send answers once this server has ended (BT-7379), see
+`beamtalk_actor_send:after_end/3`. There is no more output, so a read answers
+`nil` and a stream is empty, as at the end of a program's output.
+""".
+-spec '__beamtalk_after_end'(atom()) -> beamtalk_actor_send:after_end().
+'__beamtalk_after_end'(Selector) when
+    Selector =:= readLine;
+    Selector =:= 'readLine:';
+    Selector =:= readStderrLine;
+    Selector =:= 'readStderrLine:'
+->
+    {ok, nil};
+'__beamtalk_after_end'(lines) ->
+    {ok, beamtalk_stream:make_stream(fun() -> done end, stream_name(stdout))};
+'__beamtalk_after_end'(stderrLines) ->
+    {ok, beamtalk_stream:make_stream(fun() -> done end, stream_name(stderr))};
+'__beamtalk_after_end'(Selector) ->
+    beamtalk_subprocess_port:after_end('Subprocess', Selector).
+
 -doc "No-op hot reload — state schema is stable.".
 -spec code_change(term(), map(), term()) -> {ok, map()}.
 code_change(_OldVsn, State, _Extra) ->
@@ -371,17 +396,21 @@ handle_writeLine(Data, From, State) ->
 fail_pending_writes(State) ->
     beamtalk_subprocess_port:fail_pending_writes('Subprocess', State).
 
--doc "Kill subprocess and close the exec port.".
--spec handle_close(map()) -> {reply, nil, map()}.
+-doc """
+Kill the subprocess, close the exec port, answer whoever waits, and stop. The
+port can be closed already: the program has ended, or this server was closed by
+the code before BT-7379, which left it running.
+""".
+-spec handle_close(map()) -> {stop, normal, nil, map()}.
 handle_close(State) ->
     case maps:get(port_closed, State, false) of
         true ->
-            {reply, nil, State};
+            {stop, normal, nil, State};
         false ->
             #{port := Port, child_id := ChildId} = State,
             S0 = fail_pending_writes(State),
             beamtalk_subprocess_port:kill_and_close(Port, ChildId),
-            {reply, nil, close_readers(S0)}
+            {stop, normal, nil, close_readers(S0)}
     end.
 
 -doc """
@@ -531,7 +560,7 @@ Build a Stream whose generator calls readLine or readStderrLine via gen_server:c
 
 The generator executes in the caller's process (correct for Streams per ADR 0021).
 Each step sends a sync message to the actor to get the next line.
-Returns done when the subprocess sends nil (EOF).
+Returns done when the subprocess sends nil (EOF), or has ended.
 """.
 -spec make_readline_stream(pid(), channel()) -> map().
 make_readline_stream(Pid, Channel) ->
@@ -540,20 +569,25 @@ make_readline_stream(Pid, Channel) ->
             stdout -> {readLine, []};
             stderr -> {readStderrLine, []}
         end,
-    Desc =
-        case Channel of
-            stdout -> <<"Subprocess.lines">>;
-            stderr -> <<"Subprocess.stderrLines">>
-        end,
     Gen = make_readline_gen(Pid, CallKey),
-    beamtalk_stream:make_stream(Gen, Desc).
+    beamtalk_stream:make_stream(Gen, stream_name(Channel)).
+
+-spec stream_name(channel()) -> binary().
+stream_name(stdout) -> <<"Subprocess.lines">>;
+stream_name(stderr) -> <<"Subprocess.stderrLines">>.
 
 -doc "Recursive generator: calls gen_server, returns done on nil.".
 -spec make_readline_gen(pid(), term()) -> fun(() -> {binary(), fun()} | done).
 make_readline_gen(Pid, CallKey) ->
     fun() ->
-        case gen_server:call(Pid, CallKey, infinity) of
+        try gen_server:call(Pid, CallKey, infinity) of
             nil -> done;
             Line -> {Line, make_readline_gen(Pid, CallKey)}
+        catch
+            exit:Reason:Stack ->
+                case beamtalk_call_failure:callee_ended(Reason) of
+                    true -> done;
+                    false -> erlang:raise(exit, Reason, Stack)
+                end
         end
     end.

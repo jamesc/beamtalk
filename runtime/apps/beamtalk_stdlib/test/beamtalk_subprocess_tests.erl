@@ -15,7 +15,7 @@ Tests cover:
 - readLine: timeout returns nil when no data arrives within the deadline
 - exitCode: returns nil while the subprocess is running
 - exitCode: returns the exit code integer after the subprocess exits
-- close: terminates the subprocess and marks the port closed
+- close: ends the program and the server, and what a send answers afterwards
 - readStderrLine: blocks until stderr data arrives, returns nil at EOF
 - readStderrLine: stdout and stderr buffers are independent
 - lines: Stream yields correct sequence of stdout lines
@@ -126,8 +126,7 @@ writeLine_writes_line_and_returns_nil_test() ->
     %% Verify data reached the subprocess by reading it back
     Line = gen_server:call(Pid, {readLine, []}, 5000),
     ?assertEqual({beamtalk_string, <<"hello">>}, Line),
-    gen_server:call(Pid, {close, []}),
-    gen_server:stop(Pid).
+    ok = beamtalk_subprocess_test_helpers:close(Pid).
 
 %%% ============================================================================
 %%% writeLine — a child that never reads (BT-5195)
@@ -170,13 +169,12 @@ writeLine_raises_for_the_line_the_port_drops_test_() ->
         ),
         %% Sticky: the next write raises too.
         ?assertMatch({error, #beamtalk_error{}}, gen_server:call(Pid, {'writeLine:', [<<"x">>]})),
-        ?assertEqual(nil, gen_server:call(Pid, {close, []})),
+        ok = beamtalk_subprocess_test_helpers:close(Pid),
         Queued = [beamtalk_subprocess_test_helpers:await_write_reply() || _ <- lists:seq(1, 8)],
         ?assertEqual(
             lists:duplicate(8, port_closed),
             [K || {error, #beamtalk_error{kind = K}} <- Queued]
-        ),
-        gen_server:stop(Pid)
+        )
     end}.
 
 %%% BT-5259: a write to an exec port that has already died must answer a
@@ -198,8 +196,7 @@ writeLine_to_dead_port_returns_error_and_keeps_server_up_test() ->
         {error, #beamtalk_error{kind = port_closed}},
         gen_server:call(Pid, {'writeLine:', [<<"y">>]})
     ),
-    ?assertEqual(nil, gen_server:call(Pid, {close, []})),
-    gen_server:stop(Pid).
+    ok = beamtalk_subprocess_test_helpers:close(Pid).
 
 %% BT-5259: a reader parked on the dead port is answered (EOF), not left to hang.
 %% White-box: reads the subprocess server's gen_server state for its port, to kill the port under the server; the port is private.
@@ -229,8 +226,7 @@ writeLine_non_iodata_returns_type_error_test() ->
         gen_server:call(Pid, {'writeLine:', [42]})
     ),
     ?assert(is_process_alive(Pid)),
-    gen_server:call(Pid, {close, []}),
-    gen_server:stop(Pid).
+    ok = beamtalk_subprocess_test_helpers:close(Pid).
 
 %%% BT-5269: a writeLine: whose child closed its stdin before taking the line
 %%% raises (it used to return nil: the line was queued, then lost silently).
@@ -258,8 +254,7 @@ writeLine_raises_when_the_child_closed_stdin() ->
         {error, #beamtalk_error{kind = runtime_error}},
         gen_server:call(Pid, {'writeLine:', [<<"later">>]})
     ),
-    ?assertEqual(nil, gen_server:call(Pid, {close, []})),
-    gen_server:stop(Pid).
+    ok = beamtalk_subprocess_test_helpers:close(Pid).
 
 %%% ============================================================================
 %%% readLine — blocks until data arrives
@@ -289,8 +284,7 @@ readLine_blocks_until_data_arrives_test() ->
             V
         end,
     ?assertEqual({beamtalk_string, <<"world">>}, Line),
-    gen_server:call(Pid, {close, []}),
-    gen_server:stop(Pid).
+    ok = beamtalk_subprocess_test_helpers:close(Pid).
 
 %%% ============================================================================
 %%% readLine — returns nil at EOF
@@ -340,8 +334,7 @@ readLine_timeout_returns_nil_test() ->
     }),
     Result = gen_server:call(Pid, {'readLine:', [100]}, 5000),
     ?assertEqual(nil, Result),
-    gen_server:call(Pid, {close, []}),
-    gen_server:stop(Pid).
+    ok = beamtalk_subprocess_test_helpers:close(Pid).
 
 %%% ============================================================================
 %%% exitCode — nil while running
@@ -354,8 +347,7 @@ exitCode_nil_while_running_test() ->
         args => SleepArgs
     }),
     ?assertEqual(nil, gen_server:call(Pid, {exitCode, []})),
-    gen_server:call(Pid, {close, []}),
-    gen_server:stop(Pid).
+    ok = beamtalk_subprocess_test_helpers:close(Pid).
 
 %%% ============================================================================
 %%% exitCode — integer after exit
@@ -375,37 +367,103 @@ exitCode_integer_after_exit_test() ->
     gen_server:stop(Pid).
 
 %%% ============================================================================
-%%% close — terminates subprocess interaction
+%%% close — ends the program and the server (BT-7379)
 %%% ============================================================================
 
-close_terminates_subprocess_interaction_test() ->
-    {SleepExe, SleepArgs} = sleep_cmd(),
-    {ok, Pid} = beamtalk_subprocess:start(#{
-        executable => SleepExe,
-        args => SleepArgs
-    }),
-    %% exitCode should be nil while sleep is running
-    ?assertEqual(nil, gen_server:call(Pid, {exitCode, []})),
-    %% close should succeed and return nil
-    ?assertEqual(nil, gen_server:call(Pid, {close, []})),
-    %% After close, readLine must return nil immediately (port closed)
+%% Its server stays for the output and the exit code, until `close`. The port is
+%% closed by then, as in a server that the code before BT-7379 closed.
+close_ends_the_server_of_a_program_that_has_ended_test() ->
+    {EchoExe, EchoArgs} = echo_cmd(<<"bye">>),
+    {ok, Pid} = beamtalk_subprocess:start(#{executable => EchoExe, args => EchoArgs}),
+    ?assertEqual({beamtalk_string, <<"bye">>}, gen_server:call(Pid, {readLine, []}, 5000)),
     ?assertEqual(nil, gen_server:call(Pid, {readLine, []}, 5000)),
-    gen_server:stop(Pid).
+    ?assertEqual(0, gen_server:call(Pid, {exitCode, []})),
+    ok = beamtalk_subprocess_test_helpers:close(Pid).
 
-%%% ============================================================================
-%%% close — idempotent
-%%% ============================================================================
-
-close_is_idempotent_test() ->
+close_answers_the_waiting_readers_test() ->
     {SleepExe, SleepArgs} = sleep_cmd(),
     {ok, Pid} = beamtalk_subprocess:start(#{
         executable => SleepExe,
         args => SleepArgs
     }),
-    ?assertEqual(nil, gen_server:call(Pid, {close, []})),
-    %% Second close should not crash
-    ?assertEqual(nil, gen_server:call(Pid, {close, []})),
-    gen_server:stop(Pid).
+    %% Sent in order from one process, so both wait when `close` comes.
+    Out = gen_server:send_request(Pid, {readLine, []}),
+    Err = gen_server:send_request(Pid, {'readStderrLine:', [60000]}),
+    ok = beamtalk_subprocess_test_helpers:close(Pid),
+    ?assertEqual({reply, nil}, gen_server:receive_response(Out, 1000)),
+    ?assertEqual({reply, nil}, gen_server:receive_response(Err, 1000)).
+
+%% A stream that somebody still reads ends when the server is gone.
+close_ends_a_stream_that_is_being_read_test() ->
+    {ShExe, ShArgs} = shell_cmd(multiline_script()),
+    {ok, Pid} = beamtalk_subprocess:start(#{executable => ShExe, args => ShArgs}),
+    #{generator := Next} = gen_server:call(Pid, {lines, []}),
+    {{beamtalk_string, <<"alpha">>}, Rest} = Next(),
+    ok = beamtalk_subprocess_test_helpers:close(Pid),
+    ?assertEqual(done, Rest()).
+
+%% What a send answers after the end, in the sender.
+after_end_answers_test() ->
+    Reads = [readLine, 'readLine:', readStderrLine, 'readStderrLine:'],
+    [?assertEqual({ok, nil}, beamtalk_subprocess:'__beamtalk_after_end'(S)) || S <- Reads],
+    [
+        begin
+            {ok, #{generator := Next}} = beamtalk_subprocess:'__beamtalk_after_end'(S),
+            ?assertEqual(done, Next())
+        end
+     || S <- [lines, stderrLines]
+    ],
+    [
+        begin
+            ?assertEqual({ok, nil}, Mod:'__beamtalk_after_end'(close)),
+            ?assertMatch(
+                {error, #beamtalk_error{kind = port_closed, class = Class}},
+                Mod:'__beamtalk_after_end'('writeLine:')
+            ),
+            ?assertMatch(
+                {error, #beamtalk_error{kind = actor_dead, class = Class}},
+                Mod:'__beamtalk_after_end'(exitCode)
+            ),
+            ?assertEqual(none, Mod:'__beamtalk_after_end'(printString))
+        end
+     || {Mod, Class} <- [
+            {beamtalk_subprocess, 'Subprocess'},
+            {beamtalk_reactive_subprocess, 'ReactiveSubprocess'}
+        ]
+    ].
+
+%% Many programs, half of them still running, leave no process behind.
+closed_programs_leave_no_processes_test_() ->
+    [
+        {atom_to_list(Mod), fun() -> closed_programs_leave_no_processes(Mod) end}
+     || Mod <- [beamtalk_subprocess, beamtalk_reactive_subprocess]
+    ].
+
+closed_programs_leave_no_processes(Mod) ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    Nobody = #beamtalk_object{
+        class = 'Nobody', class_mod = nobody, pid = spawn(fun() -> ok end)
+    },
+    Programs = 20,
+    Run = fun(N) ->
+        {Exe, Args} =
+            case N rem 2 of
+                0 -> sleep_cmd();
+                1 -> true_cmd()
+            end,
+        {ok, Pid} = Mod:start((base_config(Mod, Exe, Nobody))#{args => Args}),
+        N rem 2 =:= 1 andalso
+            beamtalk_test_wait:until(fun() -> gen_server:call(Pid, {exitCode, []}) =:= 0 end),
+        nil = gen_server:call(Pid, {close, []})
+    end,
+    %% Whatever the first one starts for good is not counted.
+    Run(0),
+    Before = erlang:system_info(process_count),
+    lists:foreach(Run, lists:seq(1, Programs)),
+    %% Others on the node come and go, but not as many as there were programs.
+    beamtalk_test_wait:until(fun() ->
+        erlang:system_info(process_count) - Before < Programs div 4
+    end).
 
 %%% ============================================================================
 %%% readStderrLine — blocks until data, returns nil at EOF
@@ -436,8 +494,7 @@ readStderrLine_timeout_returns_nil_test() ->
     }),
     Result = gen_server:call(Pid, {'readStderrLine:', [100]}, 5000),
     ?assertEqual(nil, Result),
-    gen_server:call(Pid, {close, []}),
-    gen_server:stop(Pid).
+    ok = beamtalk_subprocess_test_helpers:close(Pid).
 
 %%% ============================================================================
 %%% readStderrLine — stdout and stderr are independent
