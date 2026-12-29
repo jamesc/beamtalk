@@ -1,0 +1,62 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7388: every collection answers `flatMap:`, always with a List. A block that
+// writes a local of the method is compiled to a fold, so each receiver is tried
+// with such a block too: both must answer the same.
+//
+// Fixture: stdlib/test/fixtures/adr0133enumerable_stdlib.bt
+
+TestCase subclass: FlatMapTest
+
+  // Both ways to run `flatMap: [:x | #(x, x)]` answer `expected`.
+  twice: receiver is: expected =>
+    self assert: (receiver flatMap: [:x | #(x, x)]) equals: expected
+    count := 0
+    written := receiver flatMap: [:x |
+      count := count + 1
+      #(x, x)
+    ]
+    self assert: written equals: expected
+    self assert: count * 2 equals: expected size
+
+  testInterval =>
+    self twice: (1 to: 3) is: #(1, 1, 2, 2, 3, 3)
+    self twice: (6 to: 1 by: -5) is: #(6, 6, 1, 1)
+
+  testList => self twice: #(1, 2) is: #(1, 1, 2, 2)
+
+  testArray => self twice: #[1, 2] is: #(1, 1, 2, 2)
+
+  testSetKeepsEqualResults =>
+    self twice: (Set withAll: #(1, 1)) is: #(1, 1)
+    self assert: ((Set withAll: #(1, 2)) flatMap: [:_x | #(0)]) equals: #(0, 0)
+
+  testDictionaryGivesItsValues => self twice: #{#a => 7} is: #(7, 7)
+
+  testBag => self twice: (Bag withAll: #(4)) is: #(4, 4)
+
+  testQueue => self twice: (Queue withAll: #(1, 2)) is: #(1, 1, 2, 2)
+
+  testTuple => self twice: (Tuple withAll: #(1, 2)) is: #(1, 1, 2, 2)
+
+  testString => self twice: "ab" is: #("a", "a", "b", "b")
+
+  testBinary =>
+    self twice: (Binary withAll: #(104, 105)) is: #(104, 104, 105, 105)
+
+  testEnumerable =>
+    items := Adr0133EnumerableStdlib new: #{#items => #(1, 2)}
+    self twice: items is: #(1, 1, 2, 2)
+
+  testEmpty =>
+    self twice: (1 to: 0) is: #()
+    self twice: #[] is: #()
+    self twice: #{} is: #()
+
+  testResultsOfDifferentLengths =>
+    self assert: ((0 to: 3) flatMap: [:i | (1 to: i) asList]) equals: #(1, 1, 2, 1, 2, 3)
+
+  testABlockThatIsAValue =>
+    block := [:x | #(x)]
+    self assert: ((1 to: 2) flatMap: block) equals: #(1, 2)

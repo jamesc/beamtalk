@@ -728,7 +728,7 @@ Actor subclass: Cart
   state: total :: Integer = 0
 
   /// v1 had only `items`; v2 caches their sum.
-  class migrateFromV1: old :: Dictionary -> Dictionary =>
+  class migrateFromV1: old :: Dictionary(Symbol, Dynamic) -> Dictionary =>
     old at: #total put: (old at: #items) sum
 ```
 
@@ -753,7 +753,7 @@ Value subclass: Money
   field: amount :: Float = 0.0
   field: currency :: Symbol = #USD
 
-  class migrateFromV1: old :: Dictionary -> Dictionary =>
+  class migrateFromV1: old :: Dictionary(Symbol, Dynamic) -> Dictionary =>
     (old at: #amount put: (old at: #cents) / 100.0) removeKey: #cents
 ```
 

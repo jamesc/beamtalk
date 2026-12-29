@@ -124,12 +124,93 @@ defmodule BtAttach.Agent.ConversationTest do
     assert Conversation.ask(server, "  ") == {:error, :empty}
   end
 
-  test "a message written during a turn goes to the same program after it", context do
+  test "a message is read during the turn, and answers no open question", %{server: server} do
+    :ok = Conversation.ask(server, ~s(mcp evaluate {"code": "1 + 1"} then evaluate {"code": "2"}))
+    [%{id: id}] = until(&(&1.questions != [])).questions
+    :ok = Conversation.ask(server, "yes, allow it")
+    :ok = Conversation.ask(server, "Not this")
+    assert %{waiting: [_, %{id: other}], questions: [%{id: ^id}]} = Conversation.snapshot(server)
+    # The question stays open, and what was not read can be taken back.
+    assert {:ok, "Not this", [], []} = Conversation.take_back(server, other)
+
+    assert %{waiting: [%{given: true, held: false}], questions: [%{id: ^id}]} =
+             Conversation.snapshot(server)
+
+    :ok = Conversation.answer(server, id, :once)
+    asked = until(&match?(%{questions: [%{id: next}], waiting: []} when next != id, &1))
+
+    assert %{kind: :question, text: "yes, allow it"} =
+             List.last(Enum.reject(asked.entries, &(&1.kind == :step)))
+
+    assert {:error, :gone} = Conversation.take_back(server, other)
+    :ok = Conversation.answer(server, hd(asked.questions).id, :once)
+    done = until(&(&1.status == :idle))
+    assert last(done).text == "You also said: yes, allow it"
+    refute inspect(done.entries) =~ "Not this"
+    assert Enum.count(done.entries, &(&1[:text] == "yes, allow it")) == 1
+  end
+
+  # A real model did this: refused, it read the "yes" and tried once more.
+  test "a message answers neither the open question nor the one after a refusal", context do
+    %{server: server} = context
+
+    :ok =
+      Conversation.ask(server, ~s(mcp evaluate {"code": "1 + 1"} then evaluate {"code": "1 + 1"}))
+
+    [%{id: first}] = until(&(&1.questions != [])).questions
+    :ok = Conversation.ask(server, "Yes, I allow it.")
+    :ok = Conversation.answer(server, first, {:no, ""})
+
+    asked = until(&match?(%{questions: [%{id: id}], waiting: []} when id != first, &1))
+    assert Enum.any?(asked.entries, &match?(%{kind: :question, text: "Yes, I allow it."}, &1))
+    # Read by now, and still it is only the person who answers.
+    Process.sleep(1_000)
+    assert Conversation.snapshot(server).questions == asked.questions
+
+    :ok = Conversation.answer(server, hd(asked.questions).id, {:no, ""})
+    steps = Enum.filter(until(&(&1.status == :idle)).entries, &(&1.kind == :step))
+    assert [%{state: :refused}, %{state: :refused}] = steps
+  end
+
+  test "a part of the turn that failed is said before the message after it", context do
+    %{server: server} = context
+    :ok = Conversation.ask(server, "waits error too much")
+    until(&(&1.steers and &1.status == :running))
+    :ok = Conversation.ask(server, "exit")
+    entries = until(&(&1.status == :idle)).entries
+    texts = for %{text: text} <- entries, do: text
+    assert ["waits error too much", failed, "exit", ended] = texts
+    assert failed =~ "Claude Code failed before it read your next message: too much"
+    # Nor is an earlier part named as the reason.
+    refute ended =~ "too much"
+
+    # A failure of the message's own is told once, whatever kind it is.
+    :ok = Conversation.ask(server, "waits error first")
+    until(&(&1.steers and &1.status == :running and &1.waiting == []))
+    :ok = Conversation.ask(server, "turns too many")
+    entries = until(&(&1.status == :idle)).entries
+    assert [first, second] = for(%{kind: :error, text: text} <- entries, do: text) |> Enum.drop(2)
+    assert first =~ "next message: first"
+    assert second =~ "too many"
+    refute second =~ "next message"
+  end
+
+  test "a message that the agent has not read when it is stopped is not sent", context do
+    %{server: server} = context
+    :ok = Conversation.ask(server, "hang")
+    until(&Enum.any?(&1.entries, fn entry -> entry.kind == :step end))
+    :ok = Conversation.ask(server, "Two")
+    until(&match?(%{waiting: [%{given: true}]}, &1))
+    :ok = Conversation.stop(server)
+    assert %{waiting: [%{text: "Two", held: true, given: false}]} = until(&(&1.status == :idle))
+  end
+
+  test "a message written for afterwards goes to the same program after the turn", context do
     %{server: server, tmp_dir: dir} = context
     :ok = Conversation.ask(server, "mcp evaluate " <> Jason.encode!(%{code: "1 + 1"}))
     [%{id: id}] = until(&(&1.questions != [])).questions
     pid = started(dir)["pid"]
-    :ok = Conversation.ask(server, "and then")
+    :ok = Conversation.ask(server, "and then", [], [], :after)
     :ok = Conversation.answer(server, id, :once)
     assert %{waiting: []} = snapshot = until(&(&1.status == :idle))
     assert last(snapshot).text == "You said: and then"
@@ -320,7 +401,7 @@ defmodule BtAttach.Agent.ConversationTest do
         ExUnit.CaptureLog.capture_log(fn ->
           :ok = Conversation.ask(server, "hang", [], [token])
           until(&Enum.any?(&1.entries, fn entry -> entry.kind == :step end))
-          :ok = Conversation.ask(server, "next", [], [token])
+          :ok = Conversation.ask(server, "next", [], [token], :after)
           ref = Process.monitor(server)
           GenServer.cast(server, :nobody_takes_this)
           assert_receive {:DOWN, ^ref, :process, _, _}, 10_000
@@ -623,6 +704,29 @@ defmodule BtAttach.Agent.ConversationTest do
       assert [%{state: :undone}] = turns().of[first]
     end
 
+    test "one undo takes back what was changed before and after a message", context do
+      %{server: server, class: class, session: session} = context
+      # The stand-in reads what was written when it asks for permission, here for the second.
+      first = edit(class, "one", 10) <> ". Timer sleep: 2000"
+      codes = [first, "1", edit(class, "two", 20)]
+      calls = Enum.map_join(codes, " then ", &("evaluate " <> Jason.encode!(%{code: &1})))
+      :ok = Conversation.ask(server, "mcp " <> calls)
+      until(&(&1.steers and &1.status == :running))
+      turn = turn(server)
+      wait_until(fn -> names(turn) == ["#{class} class » one"] end, 400)
+      :ok = Conversation.ask(server, "And two, please")
+      entries = until(&(&1.status == :idle)).entries
+
+      # The message was read between the two edits.
+      kinds = for %{kind: kind} <- entries, kind in [:question, :step], do: kind
+      assert kinds == [:question, :step, :step, :question, :step]
+      assert names(turn) == ["#{class} class » one", "#{class} class » two"]
+
+      {:ok, seqs} = BtAttach.Agent.Turns.undoing(turns(), turn)
+      assert {:ok, 2, []} = Workspace.revert_entries(seqs)
+      assert {:ok, [1, 2], _, _} = Workspace.eval(session, "\#(#{class} one, #{class} two)")
+    end
+
     # `Turns` says before the click what the workspace leaves then, by the same rules.
     test "what stays is known before", %{server: server, class: class, session: session} do
       alias BtAttach.Agent.Turns
@@ -876,6 +980,17 @@ defmodule BtAttach.Agent.ConversationTest do
     assert [%{id: ^id}] = Conversation.snapshot(server).questions
     :ok = Conversation.answer(server, id, :once)
     assert last(until(&(&1.status == :idle))).kind == :text
+
+    # A message starts the time over, and the waiting before it doesn't come on top.
+    :ok = Conversation.ask(server, ~s(mcp evaluate {"code": "1"} then hang {}))
+    [%{id: id}] = asked()
+    :ok = Conversation.ask(server, "And this")
+    Process.sleep(6_000)
+    :ok = Conversation.answer(server, id, :once)
+    until(&(&1.waiting == []))
+    began = System.monotonic_time(:millisecond)
+    assert last(until(&(&1.status == :idle))).text =~ "it worked for"
+    assert System.monotonic_time(:millisecond) - began < 5_500
 
     :ok = Conversation.ask(server, "hang")
     assert last(until(&(&1.status == :idle))).text =~ "it worked for"

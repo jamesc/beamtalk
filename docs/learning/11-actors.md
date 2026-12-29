@@ -352,7 +352,7 @@ TestCase subclass: Ch11SharedState
 
 Use an actor when the state is more than a number or needs behaviour, `Ets`
 for a cache, and a class method for a constant. See
-[Class-Side Methods](../guide-classes-and-values.md#class-side-methods-adr-0048).
+[Class-Side Methods](../guide-classes-and-values.md#class-side-methods).
 
 ## Messages to itself, later
 

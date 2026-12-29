@@ -488,6 +488,16 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
+  /// Collection `flatMap:`, parameter `block` :: `Block(E, List(R))`, passed Integer 42.
+  testCollectionFlatMapP1 =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: 42
+    call := [recv flatMap: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
   /// Collection `parallelCollect:`, parameter `block` :: `Block(E, R)`, passed Integer 42.
   testCollectionParallelCollectP1 =>
     recv := self id: #(1, 2, 3)
@@ -2219,7 +2229,7 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
-  /// List `flatMap:`, parameter `block` :: `Block(E, List)`, passed Integer 42.
+  /// List `flatMap:`, parameter `block` :: `Block(E, List(R))`, passed Integer 42.
   testListFlatMapP1 =>
     recv := self id: #(1, 2, 3)
     x0 := self id: 42

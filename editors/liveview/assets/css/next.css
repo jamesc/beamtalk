@@ -313,8 +313,9 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .box-row .seg button { min-height: 22px; padding: 0 8px; font-size: 12.5px; }
 .ask-box:not(:has(.pictures)):has(textarea:placeholder-shown) .round:not(.stop) { background: var(--pick); color: var(--mute); }
 .round:disabled { opacity: .5; }
-/* While the agent works, the button to send comes with the first letter. */
-.ask-box:not(:has(.pictures)):has(textarea:placeholder-shown) .round.later { display: none; }
+/* While the agent works, the buttons to send come with the first letter. */
+.ask-box:not(:has(.pictures)):has(textarea:placeholder-shown) .later { display: none; }
+.ask-box .later[hidden] { display: none; }
 /* ... and the one to stop stays where it is. */
 .box-row .stop { order: 1; }
 .box-row .work-do { padding: 0; }

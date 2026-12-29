@@ -294,7 +294,10 @@ async fn try_method_on_the_class_side_sends_try_method() {
         }))
         .await
         .unwrap();
-    assert_eq!(call_text(&result), "Counter class");
+    assert_eq!(
+        call_text(&result),
+        "Counter class\nThe method has a new version now: before 'save_method' with 'base_version', call 'read_method' again."
+    );
 }
 
 #[tokio::test]

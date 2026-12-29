@@ -18,6 +18,7 @@
         'detect:ifNone:',
         'do:separatedBy:',
         'eachWithIndex:',
+        'flatMap:',
         'inject:into:',
         'reject:',
         'select:',
@@ -32,6 +33,7 @@
         'detect:ifNone:',
         'do:separatedBy:',
         'eachWithIndex:',
+        'flatMap:',
         'inject:into:',
         'reject:',
         'select:'
@@ -45,6 +47,7 @@
         'detect:ifNone:',
         'do:separatedBy:',
         'eachWithIndex:',
+        'flatMap:',
         'inject:into:',
         'reject:',
         'select:'
@@ -74,6 +77,7 @@
         'count:',
         'detect:',
         'detect:ifNone:',
+        'flatMap:',
         'inject:into:',
         'reject:',
         'select:'
@@ -105,6 +109,7 @@
         'detect:ifNone:',
         'do:separatedBy:',
         'eachWithIndex:',
+        'flatMap:',
         'inject:into:',
         'reject:',
         'select:'
@@ -123,6 +128,7 @@
         'do:separatedBy:',
         'doWithKey:',
         'eachWithIndex:',
+        'flatMap:',
         'inject:into:',
         'keysAndValuesDo:',
         'reject:',
@@ -135,6 +141,7 @@
         'count:',
         'detect:',
         'detect:ifNone:',
+        'flatMap:',
         'inject:into:',
         'reject:',
         'select:'
@@ -183,6 +190,7 @@
         'detect:ifNone:',
         'do:separatedBy:',
         'eachWithIndex:',
+        'flatMap:',
         'inject:into:',
         'reject:',
         'select:'
@@ -249,6 +257,7 @@
         'detect:ifNone:',
         'do:separatedBy:',
         'eachWithIndex:',
+        'flatMap:',
         'inject:into:',
         'reject:',
         'select:'
@@ -262,6 +271,7 @@
         'detect:ifNone:',
         'do:separatedBy:',
         'eachWithIndex:',
+        'flatMap:',
         'inject:into:',
         'reject:',
         'select:'
@@ -291,6 +301,7 @@
         'detect:ifNone:',
         'do:separatedBy:',
         'eachWithIndex:',
+        'flatMap:',
         'inject:into:',
         'reject:',
         'select:'
@@ -302,6 +313,7 @@
         'count:',
         'detect:',
         'detect:ifNone:',
+        'flatMap:',
         'inject:into:',
         'reject:',
         'select:'
@@ -331,6 +343,7 @@
         'detect:ifNone:',
         'do:separatedBy:',
         'eachWithIndex:',
+        'flatMap:',
         'inject:into:',
         'reject:',
         'select:',
