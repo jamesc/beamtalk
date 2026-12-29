@@ -402,7 +402,10 @@ fn outline_source_has_methods_outside_of_the_class_and_a_superclass_with_its_pac
             (Some(&binary("make")), Some(&atom("true"))),
         ]
     );
-    assert_eq!(map_get(&methods[1], "line"), Some(&beamtalk_etf::int_term(5)));
+    assert_eq!(
+        map_get(&methods[1], "line"),
+        Some(&beamtalk_etf::int_term(5))
+    );
     assert_eq!(
         map_get(&methods[1], "source"),
         Some(&binary("/// Two.\nATest >> testTwo => Helper new go\n"))
