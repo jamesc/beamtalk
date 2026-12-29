@@ -64,11 +64,16 @@ fn assert_mismatch(output: &Output, runtime: &Path, what: &str) {
         1,
         "{what}:\n{text}"
     );
-    for part in [
-        &cli_common::beamtalk_binary().display().to_string(),
-        &runtime.display().to_string(),
-        "just build",
-    ] {
+    // Tests from a nextest archive start the program through a symlink. The program
+    // knows itself by that name on macOS, and by the file's own name on Linux.
+    let program = cli_common::beamtalk_binary();
+    let real = std::fs::canonicalize(&program).expect("the program");
+    let names = [program, real].map(|path| path.display().to_string());
+    assert!(
+        names.iter().any(|name| text.contains(name)),
+        "{what} lacks one of {names:?}:\n{text}"
+    );
+    for part in [&runtime.display().to_string(), "just build"] {
         assert!(text.contains(part), "{what} lacks {part:?}:\n{text}");
     }
 }

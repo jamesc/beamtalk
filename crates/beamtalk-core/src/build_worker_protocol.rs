@@ -26,6 +26,12 @@ use std::path::{Path, PathBuf};
 /// The form of the requests and lines that this program knows.
 const VERSION: u32 = 1;
 
+/// The last line of a compile that succeeded.
+pub const COMPILE_OK: &str = "beamtalk-compile-result-ok";
+/// The last line of a compile that failed, and of input that the worker took for
+/// no request at all.
+pub const COMPILE_ERROR: &str = "beamtalk-compile-result-error";
+
 /// The request to compile `core_files` into `output_dir`.
 #[must_use]
 pub fn compile_request(output_dir: &str, core_files: &[String]) -> String {
@@ -145,6 +151,9 @@ fn is_under(path: &Path, dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::semantic_analysis::type_checker::{
+        NativeTypeRegistry, is_specs_result_error, is_specs_result_ok, parse_specs_line,
+    };
 
     fn fixture() -> serde_json::Value {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -177,6 +186,19 @@ mod tests {
             read_specs_request(&files("read_specs"))
         );
         check(fixture["first_line"].as_str().unwrap()).unwrap();
+
+        let results = &fixture["results"];
+        assert_eq!(results["compile"]["ok"], COMPILE_OK);
+        assert_eq!(results["compile"]["error"], COMPILE_ERROR);
+        let specs_result = |of: &str| results["read_specs"][of].as_str().unwrap();
+        assert!(is_specs_result_ok(specs_result("ok")));
+        assert!(is_specs_result_error(specs_result("error")));
+        let specs = &fixture["specs_module"];
+        let mut registry = NativeTypeRegistry::new();
+        assert_eq!(
+            parse_specs_line(specs["line"].as_str().unwrap(), &mut registry).as_deref(),
+            specs["name"].as_str()
+        );
     }
 
     #[test]

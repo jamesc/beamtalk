@@ -773,6 +773,11 @@ class JustfileBuildSources(unittest.TestCase):
                      "test-parity", "test-integration", "test-mcp", "test-runtime", "test-one"):
             self.assertIn("build-erlang", self.reaches(name), name)
 
+    def test_the_stdlib_lint_builds_the_runtime_it_reads_types_with(self):
+        # BT-7337: CI's lint job restores a runtime from its cache, and the program refuses one
+        # that speaks another version of the build worker's protocol.
+        self.assertIn("build-erlang", self.reaches("lint-beamtalk-stdlib"))
+
 
 class LiveLanes(unittest.TestCase):
     """BT-7237: the ignored suites of `just coverage-rust` run side by side, none left out."""

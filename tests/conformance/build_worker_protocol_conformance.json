@@ -15,5 +15,20 @@
     "name": "demo@app@counter",
     "pid": 14259,
     "line": "beamtalk-compile-module:demo@app@counter:14259"
+  },
+  "specs_module": {
+    "name": "lists",
+    "specs": "[]",
+    "line": "beamtalk-specs-module:lists:[]"
+  },
+  "results": {
+    "compile": {
+      "ok": "beamtalk-compile-result-ok",
+      "error": "beamtalk-compile-result-error"
+    },
+    "read_specs": {
+      "ok": "beamtalk-specs-result-ok",
+      "error": "beamtalk-specs-result-error"
+    }
   }
 }

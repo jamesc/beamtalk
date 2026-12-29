@@ -38,7 +38,11 @@ protocol_matches_shared_conformance_fixture_test() ->
             <<"output_dir">> := OutDir, <<"files">> := CoreFiles, <<"request">> := Compile
         },
         <<"read_specs">> := #{<<"files">> := BeamFiles, <<"request">> := ReadSpecs},
-        <<"module">> := #{<<"name">> := Name, <<"pid">> := Pid, <<"line">> := ModuleLine}
+        <<"module">> := #{<<"name">> := Name, <<"pid">> := Pid, <<"line">> := ModuleLine},
+        <<"specs_module">> := #{
+            <<"name">> := SpecsName, <<"specs">> := Specs, <<"line">> := SpecsLine
+        },
+        <<"results">> := Results
     } = beamtalk_test_corpus:load_json_fixture([
         "tests", "conformance", "build_worker_protocol_conformance.json"
     ]),
@@ -58,7 +62,21 @@ protocol_matches_shared_conformance_fixture_test() ->
         list_to_binary(
             beamtalk_build_worker:module_line(binary_to_atom(Name), integer_to_list(Pid))
         )
-    ).
+    ),
+    ?assertEqual(
+        <<SpecsLine/binary, "\n">>,
+        iolist_to_binary(beamtalk_build_worker:specs_line(SpecsName, Specs))
+    ),
+    [
+        ?assertEqual(
+            <<
+                (maps:get(atom_to_binary(Result), maps:get(atom_to_binary(Kind), Results)))/binary,
+                "\n"
+            >>,
+            list_to_binary(beamtalk_build_worker:result_line(Kind, Result))
+        )
+     || Kind <- [compile, read_specs], Result <- [ok, error]
+    ].
 
 %% The program finds the other version in the answer. Nothing is compiled for it.
 a_request_of_another_build_compiles_nothing_test_() ->
@@ -98,6 +116,23 @@ an_older_program_is_told_what_to_do_test_() ->
                 fun(Part) -> ?assertNotEqual(nomatch, string:find(Output, Part)) end,
                 ["older than its runtime", "beamtalk_build_worker.beam", "just build"]
             )
+        end
+    end}.
+
+%% The version comes first here too, so the program doesn't take the refusal for a runtime of
+%% another build. The second request ends the node, as above.
+input_that_is_no_request_is_refused_with_the_version_test_() ->
+    {setup, fun setup_temp_dir/0, fun cleanup_temp_dir/1, fun(TmpDir) ->
+        fun() ->
+            {_Status, Output} = run_main(
+                io_lib:format("no request.~n{build_worker,1,{~tp,[{no_path}]}}.~n", [TmpDir])
+            ),
+            %% A Windows node ends its lines with `\r\n'.
+            Lines = [string:trim(L) || L <- binary:split(Output, <<"\n">>, [global])],
+            ?assertMatch(
+                [<<"beamtalk-worker-protocol:1">>, <<"beamtalk-compile-result-error">> | _], Lines
+            ),
+            ?assertNotEqual(nomatch, string:find(Output, "Invalid input format"))
         end
     end}.
 

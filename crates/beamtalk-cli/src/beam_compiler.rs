@@ -336,10 +336,10 @@ impl BeamCompiler {
             let line = line.into_diagnostic()?;
             if let Some(module) = line.strip_prefix("beamtalk-compile-module:") {
                 staged.push(self.staged_beam(module)?);
-            } else if line == "beamtalk-compile-result-ok" {
+            } else if line == build_worker_protocol::COMPILE_OK {
                 published = Some(Self::publish(std::mem::take(&mut staged)));
                 drop(stdin.take());
-            } else if line == "beamtalk-compile-result-error" {
+            } else if line == build_worker_protocol::COMPILE_ERROR {
                 published = None;
                 drop(stdin.take());
             }

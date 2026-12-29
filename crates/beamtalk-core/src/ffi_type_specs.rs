@@ -1161,7 +1161,8 @@ fn read_specs_protocol(
         } else if is_specs_result_ok(&line) {
             complete = true;
             drop(stdin.take());
-        } else if is_specs_result_error(&line) {
+        } else if is_specs_result_error(&line) || line == build_worker_protocol::COMPILE_ERROR {
+            // The second one refuses the request. The worker waits for the end of stdin.
             drop(stdin.take());
         }
     }
@@ -2323,6 +2324,20 @@ mod tests {
         stops("echo beamtalk-specs-result-error").expect_err("the reader reported an error");
         let read = stops("echo beamtalk-specs-result-ok").expect("complete");
         assert_eq!(read.len(), 1);
+    }
+
+    /// A worker of this build refuses input that is no request to it with the error
+    /// line of a compile. The stand-in ends only when its stdin closes.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_request_is_an_error_with_its_cause() {
+        let error = specs_from_stand_in(
+            "echo beamtalk-worker-protocol:1; echo 'Invalid input format' >&2; \
+             echo beamtalk-compile-result-error; cat",
+        )
+        .expect_err("refused");
+        assert!(!error.is::<RuntimeMismatch>(), "{error}");
+        assert!(error.to_string().contains("Invalid input"), "{error}");
     }
 
     #[test]

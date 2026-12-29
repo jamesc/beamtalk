@@ -9,6 +9,7 @@
 //! first write fails: nothing here depends on timing.
 
 use crate::cli_common;
+use beamtalk_core::build_worker_protocol::COMPILE_ERROR;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Output, Stdio};
 
@@ -157,14 +158,18 @@ fn a_node_survives_a_closed_stderr_bt_6971() {
         let mut stdin = child.stdin.take().expect("stdin");
         // The other nodes may be gone before they read it.
         let _ = stdin.write_all(b"not a request.\n");
-        // The worker takes a stdin that ends before its answer for a dead parent.
-        let mut answer = String::new();
-        BufReader::new(child.stdout.take().expect("stdout"))
-            .read_line(&mut answer)
-            .expect("read stdout");
+        // The worker takes a stdin that ends before the last line of its answer for
+        // a dead parent.
+        let mut answer = Vec::new();
+        for line in BufReader::new(child.stdout.take().expect("stdout")).lines() {
+            answer.push(line.expect("read stdout"));
+            if answer.last().is_some_and(|line| line == COMPILE_ERROR) {
+                break;
+            }
+        }
         drop(stdin);
         let status_code = child.wait().expect("wait").code();
-        assert_eq!(status_code, Some(status), "{what}: {answer}");
+        assert_eq!(status_code, Some(status), "{what}: {answer:?}");
     }
 }
 
