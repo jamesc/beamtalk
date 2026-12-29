@@ -1068,7 +1068,7 @@ pub(crate) fn check_redundant_local_type_annotation(
             target,
             value,
             type_annotation: Some(annotation),
-            span,
+            ..
         } = expr
         else {
             return;
@@ -1137,13 +1137,8 @@ pub(crate) fn check_redundant_local_type_annotation(
             return;
         }
 
-        let ann_str = InferredType::Known {
-            class_name: ann_class.clone(),
-            type_args: ann_args.clone(),
-            provenance: crate::semantic_analysis::type_checker::TypeProvenance::Declared(*span),
-        }
-        .display_for_diagnostic()
-        .unwrap_or_else(|| ann_class.clone());
+        // As written, so with its package if it has one.
+        let ann_str = crate::unparse::unparse_type_annotation_display(annotation);
 
         diagnostics.push(
             Diagnostic::lint(
