@@ -26,7 +26,12 @@
 /// So ask for `exitCode` before `close`; afterwards it raises `actor_dead`. The
 /// other messages have an answer: reading finds the end of the output (lines
 /// nobody had read are gone), `writeLine:` raises `port_closed`, and another
-/// `close` does nothing.
+/// `close` does nothing. A reference by name (`Subprocess named:`) raises
+/// `no_such_process` for all of them, since the name goes with the actor.
+///
+/// These answers are the same when the actor ended for another reason, such as
+/// a crash of the process it is linked to. So the end of the output alone does
+/// not prove that it is complete; `exitCode` raises if the actor is gone.
 ///
 /// ```beamtalk
 /// agent := (Subprocess open: "echo" args: #("hello")) unwrap
@@ -267,6 +272,10 @@ typed Actor subclass: Subprocess native: beamtalk_subprocess
   readStderrLine: timeout :: Integer -> String | Nil => self delegate
 
   /// Return a Stream of stdout lines. Each step sends a sync message to the actor.
+  ///
+  /// The stream also ends when the actor does, for whatever reason. To be sure
+  /// that it had all the output, ask for `exitCode` afterwards: it raises
+  /// `actor_dead` if the actor is gone.
   ///
   /// ## Examples
   /// ```beamtalk

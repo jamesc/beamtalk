@@ -54,7 +54,9 @@
 /// `close` is the last message, also when the program has ended by itself: the
 /// actor stays, with the exit code, until then. It ends the actor without a
 /// `subprocessExit:from:`. Afterwards `exitCode` raises `actor_dead`,
-/// `writeLine:` raises `port_closed`, and another `close` does nothing.
+/// `writeLine:` raises `port_closed`, and another `close` does nothing. A
+/// reference by name (`ReactiveSubprocess named:`) raises `no_such_process`
+/// instead, since the name goes with the actor.
 ///
 /// A program that cannot be started is an error `Result` naming it and the
 /// reason, as for `Subprocess`, which also says how the program is looked up.
