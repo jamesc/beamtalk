@@ -172,7 +172,7 @@ impl CoreErlangGenerator {
         let rest_doc = shared.apply();
         let mut nested = Vec::new();
         let outer_doc = self.generate_pattern_guarded(&outer, &mut nested)?;
-        let tuple_guard = super::type_tests::pattern_tuple_guard(match_var, &outer, nested);
+        let tuple_guard = super::type_tests::pattern_shape_guard(match_var, &outer, nested);
 
         // Innermost first: guard, then the tests (last test innermost), then
         // the lookups, then the `Dictionary` check.

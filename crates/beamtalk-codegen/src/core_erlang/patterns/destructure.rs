@@ -23,7 +23,7 @@ use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
-use beamtalk_core::ast::{Expression, MapPatternPair, Pattern};
+use beamtalk_core::ast::{Expression, MapPatternKey, MapPatternPair, Pattern};
 
 /// What [`CoreErlangGenerator::lower_inline_destructure`] answers.
 pub(in crate::core_erlang) struct InlineDestructure {
@@ -431,8 +431,27 @@ impl CoreErlangGenerator {
                     );
                     docs.push(docvec![indent, leaf::var(ok_var), " = ", check, terminator]);
                 }
+                if pairs.is_empty() {
+                    let ok_var = self.fresh_temp_var("DictOk");
+                    let check = self.required_dictionary_doc(rhs_var);
+                    docs.push(docvec![indent, leaf::var(ok_var), " = ", check, terminator]);
+                }
                 for pair in pairs {
                     match &pair.value {
+                        // BT-7403: `_` and `_ :: T` bind nothing, but the key
+                        // must be there, as for a name.
+                        Pattern::Wildcard(_) if !pair.is_optional() => {
+                            self.push_unbound_key_check(
+                                &pair.key, rhs_var, indent, terminator, &mut docs,
+                            );
+                        }
+                        Pattern::Type { binding, .. }
+                            if binding.name == "_" && !pair.is_optional() =>
+                        {
+                            self.push_unbound_key_check(
+                                &pair.key, rhs_var, indent, terminator, &mut docs,
+                            );
+                        }
                         // `x :: T` binds like `x`: the annotation is a trusted declared type
                         // for the type checker, not a runtime test (BT-5284).
                         // `_ :: T` (BT-5294) binds nothing, like `_` below.
@@ -486,6 +505,27 @@ impl CoreErlangGenerator {
         }
 
         Ok((docs, bound_pairs))
+    }
+
+    /// `let _Key = <read key or raise> in`, for a required key whose value is
+    /// not bound.
+    fn push_unbound_key_check(
+        &mut self,
+        key: &MapPatternKey,
+        rhs_var: &str,
+        indent: &'static str,
+        terminator: &'static str,
+        docs: &mut Vec<Document<'static>>,
+    ) {
+        let unbound = self.fresh_temp_var("Key");
+        let lookup = self.destructured_key_doc(key, rhs_var);
+        docs.push(docvec![
+            indent,
+            leaf::var(unbound),
+            " = ",
+            lookup,
+            terminator
+        ]);
     }
 
     /// BT-5831: the length check of a positional destructure
@@ -567,7 +607,7 @@ impl CoreErlangGenerator {
         self.hoist_nested_types(&mut native, &mut Vec::new());
         let mut nested = Vec::new();
         let pattern_doc = self.generate_pattern_guarded(&native, &mut nested)?;
-        let nested_guard = super::type_tests::pattern_tuple_guard(rhs_var, &native, nested);
+        let nested_guard = super::type_tests::pattern_shape_guard(rhs_var, &native, nested);
 
         let mut vars: Vec<(String, String)> = Vec::new();
         Self::collect_pattern_variables(pattern, |name, core_var| {

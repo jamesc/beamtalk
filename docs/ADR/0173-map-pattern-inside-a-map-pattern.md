@@ -219,7 +219,9 @@ matches.
 - **A miss at any level goes to the next arm.** A value on the way that is `nil`
   or not a map is a miss, not an error.
 - **Other keys are ignored** at every level. So `"a" => #{}` matches any map under
-  `"a"`, not only an empty one, as `#{}` does for a whole arm today.
+  `"a"`, not only an empty one, as `#{}` does for a whole arm today. (Since
+  BT-7403 "any map" is any `Dictionary`: `#{}` matches no `Value`, and no map
+  pattern matches an `Array`, a `Set` or a `Bag`, whose keys are the runtime's own.)
 - **Tagged maps.** A nested map pattern also matches a `Value` that has those
   fields, as one inside a tuple does today. It looks at the stored keys only, so
   a field that a hot reload added later is not filled in, although it is for the
@@ -413,7 +415,7 @@ It would be nice to have, and a reader may expect it. Not now, for three reasons
 - It is the larger half of the work: a new lowering, and a wider lookahead to
   recognise such a target.
 - It needs decisions of its own. `#{"b" => _} := m` doesn't look at `b` today, and
-  `#{} := 5` succeeds. Must `#{"head" => #{}} := pull` check that there is a
+  `#{} := 5` succeeds (both raise since BT-7403). Must `#{"head" => #{}} := pull` check that there is a
   `head`, and that it is a map? Which error names the level that failed?
 
 It can be added later without breaking code.

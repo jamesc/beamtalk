@@ -62,7 +62,7 @@ pub struct PackageContext {
     protocol_sources: ProtocolSourceMap,
     /// Type aliases declared outside the file under analysis (ADR 0108).
     aliases: Vec<Arc<AliasInfo>>,
-    /// Whether the caller reports the package's alias collisions itself
+    /// Whether the caller reports the package's alias problems itself
     /// ([`Self::alias_collisions`], once, against the declaring file), so no
     /// file's analysis repeats them. Off by default: a caller that has not
     /// opted in (a one-off analysis, a file under no project) still sees them.
@@ -74,20 +74,32 @@ pub struct PackageContext {
     /// than this context (the language service's per-file context leaves out
     /// the file's own aliases), so [`Self::alias_collisions`] cannot see them.
     reported_alias_names: Vec<EcoString>,
+    /// Errors about recursive aliases the caller reports from that wider view.
+    reported_alias_problems: Vec<Diagnostic>,
 }
 
-/// A collision between two of a package's pre-loaded type aliases (or between
-/// one and a class or protocol), found once for the whole package.
+/// A problem among a package's pre-loaded type aliases, found once for the
+/// whole package: a collision of two of them (or of one with a class or
+/// protocol), or a recursive alias ADR 0164 §3 rejects, such as a cycle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AliasCollision {
     /// The file that declares the colliding alias, when the package's alias
     /// list carries it ([`AliasInfo::file`]); `diagnostic`'s span is an offset
     /// into it.
     pub file: Option<EcoString>,
-    /// The name of the colliding alias.
+    /// The name of the colliding alias, or of the alias a recursive alias
+    /// problem is reported at.
     pub alias: EcoString,
-    /// The collision, as `AliasRegistry::add_pre_loaded` reports it.
+    /// The problem, as `AliasRegistry::add_pre_loaded` reports it.
     pub diagnostic: Diagnostic,
+}
+
+impl AliasCollision {
+    /// The diagnostic, if `file` is the one it is reported in.
+    #[must_use]
+    pub fn reported_in(self, file: &str) -> Option<Diagnostic> {
+        (self.file.as_deref() == Some(file)).then_some(self.diagnostic)
+    }
 }
 
 /// What seeding an alias registry with a package's aliases produces — the
@@ -100,8 +112,8 @@ pub(crate) struct AliasSeeding {
     pub(crate) registry: AliasRegistry,
     /// The diagnostics seeding reported, in the order it reported them.
     pub(crate) diagnostics: Vec<Diagnostic>,
-    /// The collisions among `diagnostics`, each with the file that declares
-    /// the alias it is about.
+    /// The collisions and recursive-alias problems among `diagnostics`, each
+    /// with the file it is reported in.
     pub(crate) collisions: Vec<AliasCollision>,
     /// Whether any seeding call ran, i.e. whether a file's analysis consulted the
     /// alias-seeding surface (`consulted::ScanKind::AliasSeeding`).
@@ -267,7 +279,7 @@ impl PackageContext {
         self
     }
 
-    /// Marks the caller as reporting the package's alias collisions itself
+    /// Marks the caller as reporting the package's alias problems itself
     /// ([`Self::alias_collisions`]): a file's analysis against this context
     /// leaves them out instead of repeating them in every file.
     #[must_use]
@@ -289,16 +301,32 @@ impl PackageContext {
         self.alias_problems_left_to_the_build
     }
 
-    /// Also names the aliases the caller reports a collision for from a wider
-    /// view than this context's own aliases; a file declaring one drops its own
-    /// copy of the clash.
+    /// Also hands over what the caller reports from a wider view than this
+    /// context's own aliases, for the analysis of `file`: an alias it declares
+    /// drops its own copy of a clash reported there, and a recursive-alias
+    /// problem reported in any file is not repeated.
     #[must_use]
-    pub fn with_reported_alias_names(mut self, names: Vec<EcoString>) -> Self {
-        self.reported_alias_names = names;
+    pub fn with_reported_alias_collisions(
+        mut self,
+        file: &str,
+        reported: &[AliasCollision],
+    ) -> Self {
+        self.reported_alias_names = reported
+            .iter()
+            .filter(|c| c.file.as_deref() == Some(file))
+            .map(|c| c.alias.clone())
+            .collect();
+        self.reported_alias_problems = reported.iter().map(|c| c.diagnostic.clone()).collect();
         self
     }
 
-    /// The alias names named by [`Self::with_reported_alias_names`].
+    /// The errors given to [`Self::with_reported_alias_collisions`].
+    pub(crate) fn reported_alias_problems(&self) -> &[Diagnostic] {
+        &self.reported_alias_problems
+    }
+
+    /// The aliases of the file with a clash reported there; see
+    /// [`Self::with_reported_alias_collisions`].
     pub(crate) fn reported_alias_names(&self) -> &[EcoString] {
         &self.reported_alias_names
     }

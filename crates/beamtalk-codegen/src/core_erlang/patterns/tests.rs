@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::core_erlang::CoreErlangGenerator;
+use beamtalk_cerl_doc::Document;
 use beamtalk_core::ast::{
     Expression, Identifier, Literal, MapPatternKey, MapPatternPair, MatchArm, MessageSelector,
     Pattern,
@@ -500,19 +501,46 @@ fn destructure_tuple_literal_element_emits_guard_check() {
     );
 }
 
-// Map Pattern::Wildcard value: wildcard value in a map pair skips binding.
+// Map Pattern::Wildcard value: binds nothing, but the key is read, so that a
+// missing one raises (BT-7403).
 #[test]
-fn destructure_map_wildcard_value_produces_no_binding() {
+fn destructure_map_wildcard_value_checks_the_key() {
     let mut generator = CoreErlangGenerator::new("test");
     let pat = map_pat(vec![sym_pair("key", Pattern::Wildcard(s()))]);
     let (docs, bound) = generator
         .generate_pattern_extractions_from_var(&pat, "Map1", "let ", " in ")
         .unwrap();
+    let out = Document::Vec(docs).to_pretty_string();
     assert!(
-        docs.is_empty(),
-        "map wildcard should emit no bindings. Got {docs:?}"
+        out.contains("call 'beamtalk_value_shape':'pattern_key'('key', Map1)"),
+        "the key should be checked. Got: {out}"
     );
     assert!(bound.is_empty(), "map wildcard should have no bound pairs");
+}
+
+// BT-7403: only a pattern whose keys a collection holds inside has a guard.
+#[test]
+fn map_pattern_guard_only_where_a_collection_could_match() {
+    use super::type_tests::map_pattern_guard;
+    let guard = |keys: &[&str]| {
+        let pairs: Vec<MapPatternPair> = keys
+            .iter()
+            .map(|key| sym_pair(key, Pattern::Wildcard(s())))
+            .collect();
+        map_pattern_guard("M", &pairs).map(|doc| doc.to_pretty_string())
+    };
+    assert_eq!(guard(&["name"]), None);
+    assert_eq!(guard(&["data", "name"]), None);
+    let data = guard(&["data"]).expect("an Array holds `data`");
+    assert!(
+        data.contains("'Array'") && !data.contains("'Set'"),
+        "Got: {data}"
+    );
+    let empty = guard(&[]).expect("an empty pattern matches a Dictionary only");
+    assert!(
+        empty.contains("'$beamtalk_class'") && empty.contains("'__class_mod__'"),
+        "Got: {empty}"
+    );
 }
 
 // Array nested pattern: exercises the error arm for unsupported nested patterns in the Array branch.

@@ -46,6 +46,7 @@ default of its level, also when one field is asked for, and also for printing.
     complete/2,
     current/1,
     pattern_key/2,
+    require_dictionary/1,
     view/1,
     current_fields/1,
     raise_unset/2
@@ -127,10 +128,23 @@ current(Subject) ->
 -doc """
 The value of `Key`, which the right-hand side of a destructure does not hold.
 Only a declared field of a `Value` has one; anything else raises what
-`erlang:map_get/2` does.
+`erlang:map_get/2` does. An `Array`, `Set` or `Bag` is no map here: its keys are
+the runtime's own (BT-7403).
 """.
--spec pattern_key(atom(), term()) -> term().
+-spec pattern_key(term(), term()) -> term().
 pattern_key(Key, Subject) when is_map(Subject) ->
+    case
+        beamtalk_tagged_map:is_tagged(Subject) andalso
+            beamtalk_tagged_map:is_builtin_collection(Subject)
+    of
+        true -> erlang:error({badmap, Subject});
+        false -> declared_key(Key, Subject)
+    end;
+pattern_key(_Key, NotAMap) ->
+    erlang:error({badmap, NotAMap}).
+
+-spec declared_key(term(), map()) -> term().
+declared_key(Key, Subject) ->
     case view(Subject) of
         #{fields := #{Key := Value}} ->
             Value;
@@ -141,9 +155,18 @@ pattern_key(Key, Subject) when is_map(Subject) ->
             end;
         current ->
             erlang:error({badkey, Key})
-    end;
-pattern_key(_Key, NotAMap) ->
-    erlang:error({badmap, NotAMap}).
+    end.
+
+-doc """
+The check of `#{} := Subject`: `ok` for a `Dictionary`, else the error of a
+destructure whose right-hand side is no map.
+""".
+-spec require_dictionary(term()) -> ok.
+require_dictionary(Subject) ->
+    case is_map(Subject) andalso not beamtalk_tagged_map:is_tagged(Subject) of
+        true -> ok;
+        false -> erlang:error({badmap, Subject})
+    end.
 
 %%====================================================================
 %% Reflection and printing
