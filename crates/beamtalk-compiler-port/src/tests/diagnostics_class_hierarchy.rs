@@ -495,3 +495,99 @@ fn diagnostics_treats_known_vars_as_bound() {
         "{rendered}"
     );
 }
+
+/// A `diagnostics` request for a caller of `Counter>>getCount`, with this `class_hierarchy`.
+fn get_count_request(class_hierarchy: Term) -> Term {
+    Term::from(Map::from([
+        (atom("command"), atom("diagnostics")),
+        (
+            atom("source"),
+            binary(
+                "Object subclass: Dashboard\n  refresh: c :: Counter -> Integer => (c getCount) + 1\n",
+            ),
+        ),
+        (atom("class_hierarchy"), class_hierarchy),
+    ]))
+}
+
+/// `{keep, Number, Classes}` with a `Counter>>getCount` that answers `return_type`.
+fn keep_counter(number: i32, return_type: &str) -> Term {
+    use eetf::{FixInteger, List, Tuple};
+    let get_count = Term::from(Map::from([
+        (atom("arity"), Term::from(FixInteger::from(0))),
+        (atom("param_types"), Term::from(List::from(vec![]))),
+        (atom("return_type"), atom(return_type)),
+    ]));
+    let counter = Term::from(Map::from([
+        (atom("superclass"), atom("Object")),
+        (
+            atom("method_info"),
+            Term::from(Map::from([(atom("getCount"), get_count)])),
+        ),
+    ]));
+    Term::from(Tuple::from(vec![
+        atom("keep"),
+        Term::from(FixInteger::from(number)),
+        Term::from(Map::from([(atom("Counter"), counter)])),
+    ]))
+}
+
+fn kept(number: i32) -> Term {
+    Term::from(eetf::Tuple::from(vec![
+        atom("kept"),
+        Term::from(eetf::FixInteger::from(number)),
+    ]))
+}
+
+/// The status and the number of diagnostics of the answer to `request`.
+fn status_and_findings(request: &Term) -> (Option<String>, usize) {
+    let Term::Map(answer) = handle_request(request) else {
+        panic!("Expected map response");
+    };
+    let findings = match map_get(&answer, "diagnostics") {
+        Some(Term::List(list)) => list.elements.len(),
+        _ => 0,
+    };
+    (map_get(&answer, "status").and_then(term_to_atom), findings)
+}
+
+/// BT-7374: the classes of `{keep, …}` serve the requests that only give their number.
+#[test]
+fn kept_classes_serve_later_requests() {
+    let ok = Some("ok".to_string());
+    let (status, findings) = status_and_findings(&get_count_request(keep_counter(1, "String")));
+    assert_eq!(status, ok);
+    assert!(findings > 0, "`+ 1` on a String is a finding");
+    assert_eq!(
+        status_and_findings(&get_count_request(kept(1))),
+        (ok.clone(), findings)
+    );
+    assert_eq!(
+        status_and_findings(&get_count_request(keep_counter(2, "Integer"))),
+        (ok.clone(), 0)
+    );
+    assert_eq!(status_and_findings(&get_count_request(kept(2))), (ok, 0));
+}
+
+/// Checking without the classes would answer something wrong, so the request fails.
+#[test]
+fn a_request_for_classes_that_are_not_here_is_an_error() {
+    let error = Some("error".to_string());
+    assert_eq!(status_and_findings(&get_count_request(kept(1))).0, error);
+    status_and_findings(&get_count_request(keep_counter(1, "Integer")));
+    assert_eq!(status_and_findings(&get_count_request(kept(2))).0, error);
+}
+
+/// The server counts on a `keep` that came with a request the port refuses.
+#[test]
+fn classes_are_kept_from_a_request_that_fails() {
+    let refused = Term::from(Map::from([
+        (atom("command"), atom("diagnostics")),
+        (atom("class_hierarchy"), keep_counter(7, "Integer")),
+    ]));
+    assert_eq!(status_and_findings(&refused).0, Some("error".to_string()));
+    assert_eq!(
+        status_and_findings(&get_count_request(kept(7))),
+        (Some("ok".to_string()), 0)
+    );
+}

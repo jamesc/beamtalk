@@ -11,8 +11,10 @@
 //! printed, never a value, and nothing is stored.
 
 use std::path::Path;
+use std::time::Duration;
 
 use crate::beam_compiler::escape_erlang_string;
+use crate::commands::slow_start::SlowStart;
 use crate::commands::util::to_forward_slash;
 use beamtalk_cli::env::{BeamtalkPaths, Env};
 use beamtalk_cli::repl_startup::{ApplicationStart, BeamPaths};
@@ -25,9 +27,11 @@ use super::storage::workspace_dir;
 
 /// Whether the CLI itself sets the variable `name` for the node: how it boots,
 /// where its files are and which epmd it asks. Another value would part them.
+/// `beamtalk_workspace_application:is_for_the_node/1` names no such variable as
+/// missing; `tests/conformance/workspace_env_conformance.json` holds both to it.
 fn is_for_the_node(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
-    is_node_boot_var(name.as_ref()) || upper == "BEAMTALK_HOME" || upper.starts_with("ERL_")
+    is_node_boot_var(upper.as_ref()) || upper == "BEAMTALK_HOME" || upper.starts_with("ERL_")
 }
 
 /// The options of every command that opens a project in a workspace.
@@ -85,6 +89,10 @@ impl ApplicationArgs {
     }
 }
 
+/// What there is to say if a start is asked for while one goes on.
+pub(crate) const STILL_STARTING: &str = "The application is still starting, so nothing was \
+     changed. Try again in a moment, or end it with: beamtalk workspace stop";
+
 /// The workspace a project was opened in, and what runs there.
 pub(crate) struct Opened<'a> {
     pub env: &'a Env,
@@ -109,19 +117,22 @@ impl Opened<'_> {
     /// If the workspace can't be told about the variables.
     pub(crate) fn lines(&self, args: &ApplicationArgs, is_new: bool) -> Result<Vec<String>> {
         let mut lines = Vec::new();
-        if !is_new && args.no_application && !args.pass_env.is_empty() {
-            lines.push(
-                "The workspace runs already, so `--env` changed nothing. Leave out \
-                 `--no-application` to pass the variable on and start the application."
-                    .to_string(),
-            );
-        }
         let asked = args.no_application || !args.pass_env.is_empty();
         if !is_new && asked {
             let runs = if args.no_application {
                 self.application().is_some_and(|a| !a.is_down())
             } else {
-                self.start(&args.pass_env)? == Started::Already
+                let started = self.start(&args.pass_env)?;
+                if started == Started::Now
+                    && let Some(app) = self.app
+                {
+                    lines.push(format!("The application {app} runs now."));
+                }
+                if started == Started::Starting {
+                    lines.push(STILL_STARTING.to_string());
+                    return Ok(lines);
+                }
+                started == Started::Already
             };
             if runs {
                 let option = if args.no_application {
@@ -134,6 +145,12 @@ impl Opened<'_> {
                      workspace stop` ends it.",
                     self.app.unwrap_or("of the project")
                 ));
+            } else if args.no_application && !args.pass_env.is_empty() {
+                lines.push(
+                    "The workspace runs already, so `--env` changed nothing. Leave out \
+                     `--no-application` to pass the variable on and start the application."
+                        .to_string(),
+                );
             }
         }
         lines.extend(self.notice());
@@ -191,14 +208,14 @@ impl Opened<'_> {
             .map(|name| format!("\"{name}\""))
             .collect::<Vec<_>>()
             .join(", ");
-        let output = WorkspaceClient {
+        let client = WorkspaceClient {
             env: self.env,
             paths: self.paths,
             beam_paths: self.beam_paths,
             project_root: self.project_root,
             workspace_id: self.workspace_id,
-        }
-        .eval(&format!(
+        };
+        let eval = format!(
             "Call = fun(M, F, A) -> \
                  case rpc:call('{node}', M, F, A, infinity) of \
                      {{badrpc, Reason}} -> io:format(\"~tp~n\", [Reason]), halt(1); \
@@ -208,11 +225,16 @@ impl Opened<'_> {
              Say = fun(Text) -> io:format(\"~ts~n\", [Text]), halt(0) end, \
              case Call(beamtalk_workspace_application, status, []) of \
                  #{{state := running}} -> {once_it_runs}Say(already); \
+                 #{{state := starting}} -> Say(starting); \
                  _ -> \
                      {before}\
                      [Call(os, putenv, [Name, os:getenv(Name)]) || Name <- [{names}]], \
                      case '{app}' of \
-                         undefined -> Say(started); \
+                         undefined -> \
+                             case Call(beamtalk_workspace_application, start, []) of \
+                                 #{{state := failed}} -> Say(failed); \
+                                 _ -> Say(started) \
+                             end; \
                          App -> \
                              case Call(beamtalk_workspace_application, start, [App]) of \
                                  {{failed, _}} -> Say(failed); \
@@ -220,11 +242,24 @@ impl Opened<'_> {
                              end \
                      end \
              end."
-        ))?;
+        );
+        // A supervisor may wait for as long as it likes. The person hears of it.
+        let output = std::thread::scope(|scope| {
+            let mut slow = SlowStart::new();
+            let answer = scope.spawn(|| client.eval(&eval));
+            while !answer.is_finished() {
+                slow.waiting_for("the application", None);
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            answer
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        })?;
         match String::from_utf8_lossy(&output.stdout).trim() {
             "already" if output.status.success() => Ok(Started::Already),
             "started" if output.status.success() => Ok(Started::Now),
             "failed" if output.status.success() => Ok(Started::Failed),
+            "starting" if output.status.success() => Ok(Started::Starting),
             said => Err(miette!(
                 "Can't start the application in the workspace that runs already.\n\
                  Try stopping the workspace first with: beamtalk workspace stop\n\
@@ -240,6 +275,8 @@ impl Opened<'_> {
 pub(crate) enum Started {
     /// It ran before.
     Already,
+    /// Somebody else's start isn't over yet, so this one did nothing.
+    Starting,
     Now,
     Failed,
 }
@@ -279,7 +316,12 @@ fn notice(
         .map(String::as_str)
         .filter(|name| !is_for_the_node(name) && env.var_os(name).is_some())
         .collect();
-    let missing: Vec<&str> = application.missing.iter().map(String::as_str).collect();
+    let missing: Vec<&str> = application
+        .missing
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !is_for_the_node(name))
+        .collect();
     if !here.is_empty() {
         let (is, them) = if here.len() == 1 {
             ("is", "it")
@@ -372,6 +414,29 @@ mod tests {
             "Set A_B, C_D in this shell, then: beamtalk workspace start --workspace front \
              --env A_B --env C_D"
         );
+    }
+
+    #[test]
+    fn what_is_for_the_node_matches_the_conformance_fixture() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/conformance/workspace_env_conformance.json");
+        let fixture: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for (key, expected) in [("for_the_node", true), ("of_the_project", false)] {
+            let names = fixture[key].as_array().unwrap();
+            assert!(!names.is_empty());
+            for name in names {
+                let name = name.as_str().unwrap();
+                assert_eq!(is_for_the_node(name), expected, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_variable_that_would_be_refused_is_not_advised() {
+        let shop = failed("ERL_KEY is not set", &["ERL_KEY"], &["ERL_KEY"]);
+        let lines = notice(&none(), &shop, Some("shop"), None);
+        assert!(!lines.concat().contains("--env"), "{lines:?}");
     }
 
     #[test]

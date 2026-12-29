@@ -27,6 +27,9 @@ Names of environment variables are kept, never values.
 """.
 
 -export([boot/1, start/0, start/1, status/0]).
+-ifdef(TEST).
+-export([is_for_the_node/1]).
+-endif.
 
 -define(KEY, project_application).
 -define(FILE_NAME, "application.json").
@@ -229,9 +232,9 @@ run(#{app := App, needs := Needs} = Config) ->
     case start_each(Needs ++ [App || App =/= undefined]) of
         ok ->
             note(Config, started(App));
-        {error, Name, Class, Error, Stack} ->
+        {error, Name, Since, Class, Error, Stack} ->
             #{reason := Reason, lines := Lines, log := Log} =
-                beamtalk_boot_report:explain(Class, Error, Stack),
+                beamtalk_boot_report:explain(Class, Error, Stack, Since),
             Said =
                 case Name of
                     App ->
@@ -254,15 +257,18 @@ run(#{app := App, needs := Needs} = Config) ->
 started(undefined) -> state(none);
 started(_App) -> state(running).
 
--spec start_each([atom()]) -> ok | {error, atom(), error | exit | throw, term(), list()}.
+%% With an error comes since when its messages count: those before are of another package.
+-spec start_each([atom()]) ->
+    ok | {error, atom(), integer(), error | exit | throw, term(), list()}.
 start_each([]) ->
     ok;
 start_each([Name | Rest]) ->
+    Since = beamtalk_boot_report:now_logged(),
     try application:ensure_all_started(Name) of
         {ok, _} -> start_each(Rest);
-        {error, Reason} -> {error, Name, error, Reason, []}
+        {error, Reason} -> {error, Name, Since, error, Reason, []}
     catch
-        Class:Reason:Stack -> {error, Name, Class, Reason, Stack}
+        Class:Reason:Stack -> {error, Name, Since, Class, Reason, Stack}
     end.
 
 -spec is_running(atom() | undefined) -> boolean().
@@ -337,8 +343,20 @@ missing_in(Report) ->
         re:run(Line, "\\b(set|unset|env|environment|variables?|missing|defined)\\b", [caseless]) =/=
             nomatch,
         Name <- unset_in(Line),
-        binary:match(Name, <<"_">>) =/= nomatch
+        binary:match(Name, <<"_">>) =/= nomatch,
+        not is_for_the_node(Name)
     ]).
+
+%% Whether Beamtalk itself sets the variable for the node, so that `--env` refuses it
+%% (`is_for_the_node` in the CLI's `workspace/application.rs`);
+%% `tests/conformance/workspace_env_conformance.json` holds both to it.
+-doc false.
+-spec is_for_the_node(binary()) -> boolean().
+is_for_the_node(<<"BEAMTALK_HOME">>) -> true;
+is_for_the_node(<<"BEAMTALK_COOKIE_HOME">>) -> true;
+is_for_the_node(<<"BEAMTALK_ORIG_", _/binary>>) -> true;
+is_for_the_node(<<"ERL_", _/binary>>) -> true;
+is_for_the_node(_) -> false.
 
 -spec is_set(binary()) -> boolean().
 is_set(Name) -> os:getenv(binary_to_list(Name)) =/= false.

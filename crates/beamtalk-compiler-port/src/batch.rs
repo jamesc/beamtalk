@@ -106,6 +106,13 @@ pub(crate) fn begin(token: String, package: Option<String>, files: Vec<SourceFil
     });
 }
 
+/// Whether [`begin`] was called for the load `token`, and nothing took its place since: then every
+/// request of it saw its files.
+pub(crate) fn is_known(token: &str) -> bool {
+    let current = CURRENT.lock().unwrap_or_else(PoisonError::into_inner);
+    current.as_ref().is_some_and(|batch| batch.token == token)
+}
+
 /// The interfaces of the load `token` while the files `failed` have failed. `image_protocols`
 /// are the protocols that are loaded. `None` when the port knows no such load: it was started
 /// again since, or the load has one file.

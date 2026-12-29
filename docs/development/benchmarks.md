@@ -383,7 +383,7 @@ testing-strategy.md`'s "REPL command testing — use E2E" guidance).
 
 ## Leaf-change re-check fan-out (ADR 0107 Phase A, BT-2856 follow-up, BT-2873)
 
-BT-2856 added `beamtalk_recheck:trigger_leaf_change/1`: when a live
+BT-2856 added `beamtalk_recheck:trigger_leaf_change/2`: when a live
 class-body reload gives a previously-leaf class its first subclass, this
 re-checks **every** live class's own recorded source against the updated
 hierarchy (the same "recompile everything" strategy as `trigger_image/0`,
@@ -410,14 +410,14 @@ Two parts:
 - **Part A (real hierarchy shape)** — walks the full loaded stdlib class
   hierarchy and counts classes with >= 1 direct subclass: each one underwent
   exactly one leaf -> non-leaf transition the first time its first subclass
-  loaded, so this count is the exact number of `trigger_leaf_change/1`
+  loaded, so this count is the exact number of `trigger_leaf_change/2`
   sweeps a from-scratch bulk load of this workspace already fires today.
   Also checks finding #2 directly: does any stdlib source file declare more
   than one class (real declarations only — `///` doc-comment examples like
   `actor.bt`'s `/// Actor subclass: Counter` are filtered out, since they
   are not real class definitions)?
 - **Part B (sweep cost vs. live-class count)** — drives the real
-  `beamtalk_recheck:trigger_leaf_change/1` orchestration (real compiler
+  `beamtalk_recheck:trigger_leaf_change/2` orchestration (real compiler
   port, real `beamtalk_workspace_meta`) over a synthetic set of 5 / 20 / 50 /
   100 / 200 live class sources, to measure the sweep's wall-clock cost as a
   function of workspace size.
@@ -433,7 +433,7 @@ stdlib grows over time).
 
 - **17 of 104 classes (16.3%)** have at least one direct subclass — i.e. a
   from-scratch bulk load of the full stdlib fires **17** independent
-  `trigger_leaf_change/1` sweeps today.
+  `trigger_leaf_change/2` sweeps today.
 - **0 of 104 source files declare more than one class.** Every stdlib file
   follows a strict one-class-per-file convention, so finding #2's scenario
   (a single reload making two or more superclasses newly-non-leaf at once,
@@ -459,7 +459,7 @@ stdlib grows over time).
 
 - **Per-check cost is flat, ~34-43 ms/candidate**, consistent with
   `trigger/4`'s own measured ~33-48 ms/candidate (BT-2781) — no
-  superlinear blowup; `trigger_leaf_change/1` costs scale linearly with the
+  superlinear blowup; `trigger_leaf_change/2` costs scale linearly with the
   live-class count, same shape as `trigger_image/0`.
 - **Projected worst-case cost of today's real stdlib bulk load:** 17 sweeps
   at up to ~3.6 s each (the full 104-class workspace size, an upper bound
@@ -504,7 +504,7 @@ real-world bulk loads of deep hierarchies are reported as actually
 regressing interactive responsiveness.
 
 **Finding #2's same-reload batching is implemented** (`beamtalk_recheck:
-trigger_leaf_change/1` now takes the full list of newly-non-leaf
+trigger_leaf_change/2` now takes the full list of newly-non-leaf
 superclasses from one reload event and runs a single sweep attributing
 findings to whichever of them a diagnostic names, instead of
 `maybe_trigger_leaf_change_recheck/1`'s previous one-sweep-per-superclass
@@ -514,7 +514,7 @@ reload path capable of installing multiple classes at once.
 
 No regression: `bench_recheck_fanout.escript` (BT-2781) and
 `bench_senders_xref.escript` (BT-2299) unaffected by this change (neither
-touches `trigger_leaf_change/1` or its call sites).
+touches `trigger_leaf_change/2` or its call sites).
 
 ## Self-hosting cost: pure-BT enumeration vs native primitives (BT-2692 / BT-2708)
 
