@@ -11,7 +11,7 @@ The [changelog](https://github.com/jamesc/beamtalk/blob/main/CHANGELOG.md) has t
 1. **With 0.11, run `beamtalk lint`** and look for `class-method-process-resource` at a constructor. See [Constructors run in their caller](#constructors-run-in-their-caller).
 2. **Save your live edits and stop every workspace:** `Workspace flush` in each project's REPL, then `beamtalk workspace list` and `beamtalk workspace stop <id>`.
 3. **Install 0.12** ([Installation](beamtalk-installation.md)).
-4. **Run `beamtalk check` and `beamtalk test`.**
+4. **Run `beamtalk check` and `beamtalk test`.** They find most of what [Messages between actors](#messages-between-actors) and [`nil`, `true` and `false` in patterns and names](#nil-true-and-false-in-patterns-and-names) describe.
 
 ## Constructors run in their caller
 
@@ -71,6 +71,30 @@ If ending with the caller is what you want, put `@expect class_method_process_re
 ### Loading new code
 
 Loading a class again works while one of its constructors runs, also in a release. The BEAM keeps two versions of a module. A process that waits in a constructor goes on in the old one, and ends when the class is loaded a **second** time meanwhile, as in every other method. Other processes that used the class before, and what they own, are not touched.
+
+## Messages between actors
+
+- **Rename your own `after:`, `watch:then:`, `ask:then:` and `ask:then:withArguments:` in actor classes.** `Actor` has sealed methods with these names now, so a method of your own with one of them is a compile error.
+- **A cast that the actor has no method for no longer crashes it.** `worker news: x!` is logged as an error, and the actor carries on. An error raised inside a method still ends the actor. If the sender should hear of the mistake, leave out the `!`: the send then raises `does_not_understand`. See [Explicit Async Cast](beamtalk-language-features.md#explicit-async-cast-).
+- **`beamtalk test` fails a test during which such a cast is logged.** Correct the name, or write `self allowUnknownCast: #news:` in the test if it means it.
+- **The compiler checks casts, and literal names in `perform:` and `continueWith:`.** Where an unknown name is meant, write `@expect dnu` before the statement.
+
+`PendingCall send:to:` and `answerIn:` go on working but are deprecated. [When the Answer Comes Later](beamtalk-language-features.md#when-the-answer-comes-later) describes what takes their place.
+
+## `nil`, `true` and `false` in patterns and names
+
+- **As the value of a map pattern in a `match:` arm, `nil` matches only `nil`.** It used to match anything. Write `_` where you meant that. `beamtalk check` doesn't report these arms, because they are still valid: search your `match:` arms for `=> nil`.
+- **A bare `true` or `false` in a pattern is a compile error.** Write `#{"open" => _ :: True}` instead of `#{"open" => true}`.
+- **In a destructuring assignment and in a binary pattern, all three are a compile error.** Use `_` to ignore the value, or bind a variable and compare it. Only in a list pattern with a tail, `#(nil | t) := xs`, does `nil` still test for `nil`.
+- **`nil`, `true`, `false`, `self` and `super` can't be the name of a variable.** Choose another name. `[:self | …]` and fields with these names still work.
+
+## The IDE's start page
+
+`/` leads to the new screens at `/next`. The old ones are at `/classic`. Change a script or a bookmark that uses the old screens at `/`.
+
+## Handlers for missing actors
+
+An actor that is gone or doesn't answer raises a `ConcurrencyError`, a subclass of `RuntimeError`. Handlers with `on: RuntimeError do:` and `on: Error do:` keep working. Code that compares `e class` with `RuntimeError` or `Error` should use `e isKindOf: RuntimeError`. A timeout and a missing name used to be a plain `Error`, so `on: RuntimeError do:` catches them now, too.
 
 ## Releases
 
