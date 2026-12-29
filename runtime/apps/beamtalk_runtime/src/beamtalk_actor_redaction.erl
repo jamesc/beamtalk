@@ -143,7 +143,7 @@ dictionary, which the report lists, holds the child class (BT-6798).
     module_has_secrets/1,
     may_name_secrets/2,
     project_may_have_secrets/0,
-    slots_to_hide/1,
+    slots_to_show/1,
     redact_process_state/2,
     redact_start_failure/2,
     redact_supervisor_state/1
@@ -256,20 +256,25 @@ project_may_have_secrets() ->
     end.
 
 -doc """
-The slots that the class named `Name` declares secret now, for values of its actors that were
-read before; `all` if that can't be told, as for a class that is no longer there. Never raises.
+The slots that the class named `Name` has now and doesn't declare secret, for values of its
+actors that were read before. None if that can't be told, as for a class that is no longer
+there. A slot that has another name by now isn't one of them. Never raises.
 """.
--spec slots_to_hide(binary()) -> [atom()] | all.
-slots_to_hide(Name) ->
+-spec slots_to_show(binary()) -> [atom()].
+slots_to_show(Name) ->
     try
         Class = binary_to_existing_atom(Name),
         {ok, Module} = beamtalk_class_metadata:lookup_module(Class),
         case has_unread_secrets(Class) of
-            true -> all;
-            false -> loaded_module_slots(Module)
+            true ->
+                [];
+            false ->
+                Secret = loaded_module_slots(Module),
+                Slots = beamtalk_behaviour_intrinsics:classAllFieldNamesByName(Class),
+                [Slot || Slot <- Slots, not lists:member(Slot, Secret)]
         end
     catch
-        _:_ -> all
+        _:_ -> []
     end.
 
 -spec project_has_secrets() -> boolean().
