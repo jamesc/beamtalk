@@ -14,7 +14,7 @@ use crate::semantic_analysis::block_facts::{
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::type_checker::assignability::{Mode, assignable_in};
 use crate::semantic_analysis::type_checker::inference::send::receiver::SendCtx;
-use crate::semantic_analysis::type_checker::narrowing::extract::extract_variable_name;
+use crate::semantic_analysis::type_checker::narrowing::extract::tested_variable;
 use crate::semantic_analysis::type_checker::narrowing::facts::{Facts, FactsCtx};
 use crate::semantic_analysis::type_checker::narrowing::visitors::block_has_return;
 use crate::semantic_analysis::type_checker::type_resolver;
@@ -240,7 +240,8 @@ impl TypeChecker {
     }
 
     /// The paths through a send that runs exactly one of its arms, or none
-    /// (`ifTrue:`, `ifNil:` and their two-armed forms); empty for any other.
+    /// (`ifTrue:`, `ifNil:` and their two-armed forms, and `ifOk:ifError:`);
+    /// empty for any other.
     /// The facts are those that hold after a guard
     /// ([`Self::apply_early_return_narrowing`]), so `x isNil ifTrue: [x := …]`
     /// proves of the path around the block what `x isNil ifTrue: [^…]` does.
@@ -251,11 +252,27 @@ impl TypeChecker {
     ) -> Vec<ConditionalPath<'a>> {
         let SendCtx {
             receiver,
+            receiver_ty,
             selector,
+            selector_name,
             arguments,
             hierarchy,
             ..
         } = *ctx;
+        // `ifOk:ifError:` of a `Result` (a sealed class) runs exactly one of
+        // its blocks, and proves nothing of a local.
+        if crate::state_threading_selectors::is_result_exclusive_arms_selector(selector_name)
+            && matches!(receiver_ty, InferredType::Known { class_name, .. }
+                if WellKnownClass::from_str(class_name) == Some(WellKnownClass::Result))
+        {
+            return arguments
+                .iter()
+                .map(|arm| ConditionalPath {
+                    arm: Some(arm),
+                    facts: Facts::default(),
+                })
+                .collect();
+        }
         let Some(selector) = selector.well_known() else {
             return Vec::new();
         };
@@ -271,18 +288,18 @@ impl TypeChecker {
             WellKnownSelector::IfNil
             | WellKnownSelector::IfNotNil
             | WellKnownSelector::IfNilIfNotNil
-            | WellKnownSelector::IfNotNilIfNil => match extract_variable_name(receiver)
-                .and_then(|key| env.get(&key).map(|ty| (key, ty)))
-            {
-                Some((key, ty)) => (
-                    Facts::one(
-                        key.clone(),
-                        InferredType::known(WellKnownClass::UndefinedObject.as_str()),
+            | WellKnownSelector::IfNotNilIfNil => {
+                match tested_variable(receiver).and_then(|key| env.get(&key).map(|ty| (key, ty))) {
+                    Some((key, ty)) => (
+                        Facts::one(
+                            key.clone(),
+                            InferredType::known(WellKnownClass::UndefinedObject.as_str()),
+                        ),
+                        Facts::one(key, Self::non_nil_type(&ty, &self.cx(hierarchy))),
                     ),
-                    Facts::one(key, Self::non_nil_type(&ty, &self.cx(hierarchy))),
-                ),
-                None => (Facts::default(), Facts::default()),
-            },
+                    None => (Facts::default(), Facts::default()),
+                }
+            }
             _ => return Vec::new(),
         };
         let (first, second) = (arguments.first(), arguments.get(1));

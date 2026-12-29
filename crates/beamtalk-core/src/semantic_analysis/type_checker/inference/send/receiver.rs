@@ -53,11 +53,11 @@ struct SendSite<'a> {
 #[derive(Clone, Copy)]
 pub(in crate::semantic_analysis::type_checker::inference) struct SendCtx<'a> {
     pub(in crate::semantic_analysis::type_checker::inference) receiver: &'a Expression,
-    receiver_ty: &'a InferredType,
+    pub(in crate::semantic_analysis::type_checker::inference) receiver_ty: &'a InferredType,
     /// The receiver before the `Dictionary` view, when it is a map shape.
     shape_receiver_ty: Option<&'a InferredType>,
     pub(in crate::semantic_analysis::type_checker::inference) selector: &'a MessageSelector,
-    selector_name: &'a EcoString,
+    pub(in crate::semantic_analysis::type_checker::inference) selector_name: &'a EcoString,
     pub(in crate::semantic_analysis::type_checker::inference) arguments: &'a [Expression],
     span: Span,
     pub(in crate::semantic_analysis::type_checker::inference) hierarchy: &'a ClassHierarchy,

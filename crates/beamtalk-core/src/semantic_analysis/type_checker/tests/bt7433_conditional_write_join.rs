@@ -15,6 +15,8 @@ typed Actor subclass: Repro
   need: s :: String -> String => s
   next -> String | Nil => nil
   mixed -> Integer | String | Nil => nil
+  name -> String => 1 printString
+  fetch -> Result(String, Error) => Result ok: self name
   bad: s :: String -> Boolean => s isEmpty
 
   go: p :: Boolean items: items :: List(String) other: other :: String | Nil -> Object =>
@@ -53,6 +55,9 @@ fn an_arm_that_replaces_nil_leaves_none() {
         r#"t isNil ifTrue: [p ifTrue: [t := "a"] ifFalse: [t := "b"]]"#,
         r#"t ifNil: [t := "a"] ifNotNil: [:v | v size]"#,
         r#"t ifNotNil: [:v | v size] ifNil: [t := "a"]"#,
+        // The condition assigns the local it tests.
+        r#"(t := self next) ifNil: [t := "a"]"#,
+        r#"(t := self next) isNil ifTrue: [t := "a"]"#,
     ] {
         assert_clean(&after(send));
     }
@@ -91,6 +96,9 @@ fn a_path_that_may_leave_nil_keeps_it() {
         r#"p ifTrue: [t := "a"] ifFalse: [t := nil]"#,
         r#"p ifTrue: [t := "a"] ifFalse: [p ifTrue: [^1]]"#,
         r#"p ifTrue: [t := "a"] ifFalse: [p ifTrue: [self error: "no"]]"#,
+        "self fetch ifOk: [:v | t := v] ifError: [:e | nil]",
+        "self fetch ifOk: [:v | t := v] ifError: [:e | t := nil]",
+        "self fetch ifOk: [:v | t := v]",
         // Not a conditional: the block may not run at all.
         r#"items do: [:e | t := "a"]"#,
         r#"[t isNil and: [p]] whileTrue: [t := "a"]"#,
