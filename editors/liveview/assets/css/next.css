@@ -244,7 +244,7 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .memory summary { display: flex; align-items: center; gap: 5px; min-height: 22px; }
 .memory circle { fill: none; stroke: var(--edge); stroke-width: 2; }
 .memory circle + circle { stroke: currentColor; transform: rotate(-90deg); transform-origin: center; }
-.memory.loud summary { color: var(--amberink); }
+.box-row details.memory.loud summary { color: var(--amberink); }
 .memory .btn { justify-self: start; }
 /* The agent's to-do list */
 .todo { margin-bottom: 4px; font-size: 12.5px; }
