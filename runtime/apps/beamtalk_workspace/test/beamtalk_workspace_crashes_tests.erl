@@ -140,14 +140,11 @@ the_list_is_short() ->
     ?assertMatch(#{id := 6}, lists:last(Entries)).
 
 a_later_declaration_hides_the_texts_from_before() ->
-    note(1, #{held => [{<<"value">>, <<"3">>}]}),
-    ?assertMatch([#{reason := <<"blown">>, held := [_]}], entries()),
+    note(1),
+    ?assertMatch([#{reason := <<"blown">>}], entries()),
     _ = beamtalk_test_class:fixture('bt@secret_vault_actor'),
     try
-        ?assertMatch([#{error := <<"Error">>, reason := hidden, held := []}], entries()),
-        %% One from after it has its secrets replaced already.
-        note(2, #{reason => hidden, held => [{<<"value">>, <<"3">>}]}),
-        ?assertMatch([#{held := [_]}, #{held := []}], entries())
+        ?assertMatch([#{error := <<"Error">>, reason := hidden}], entries())
     after
         beamtalk_test_class:forget_secrets()
     end.

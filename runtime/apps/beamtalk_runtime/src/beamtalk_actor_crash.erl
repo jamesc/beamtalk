@@ -35,7 +35,7 @@ the request. The place has no arguments, and a reason with either in it is left 
 
 -include("beamtalk.hrl").
 
--export([crashed/1, describe/2]).
+-export([crashed/1, describe/2, hide_declared/1]).
 -export_type([crash/0, place/0]).
 
 %% The most characters of a reason and of one value, and the most values.
@@ -94,6 +94,44 @@ describe(#{msg := {report, #{reason := Raw} = Report}}, Class) ->
         place => place(Stack),
         held => held(maps:get(state, Report, undefined))
     }.
+
+-doc """
+`Crashes` as they may be shown now: a class can declare something secret after an actor
+crashed. A text that was shown until then may quote it, and a slot of the actor may be it.
+""".
+-spec hide_declared([Crash]) -> [Crash] when
+    Crash :: #{
+        class := binary(),
+        reason := binary() | hidden,
+        held := [{binary(), binary()}],
+        atom() => term()
+    }.
+hide_declared(Crashes) ->
+    Texts = beamtalk_actor_redaction:project_may_have_secrets(),
+    [
+        Crash#{
+            reason :=
+                case Texts of
+                    true -> hidden;
+                    false -> Reason
+                end,
+            held := hide_slots(Held, beamtalk_actor_redaction:slots_to_hide(Class))
+        }
+     || #{class := Class, reason := Reason, held := Held} = Crash <- Crashes
+    ].
+
+-spec hide_slots([{binary(), binary()}], [atom()] | all) -> [{binary(), binary()}].
+hide_slots(Held, all) ->
+    [{Name, ?BT_REDACTED} || {Name, _Value} <- Held];
+hide_slots(Held, Slots) ->
+    Secret = [atom_to_binary(Slot) || Slot <- Slots],
+    [
+        case lists:member(Name, Secret) of
+            true -> {Name, ?BT_REDACTED};
+            false -> Slot
+        end
+     || {Name, _Value} = Slot <- Held
+    ].
 
 %%% The error
 

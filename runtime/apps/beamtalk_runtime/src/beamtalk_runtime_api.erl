@@ -101,7 +101,7 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
     redact_process_state/2,
     actor_crashed/1,
     describe_actor_crash/2,
-    project_may_have_secrets/0
+    hide_declared_in_crashes/1
 ]).
 
 %%% ===================================================================
@@ -411,10 +411,10 @@ actor_crashed(Event) ->
 describe_actor_crash(Event, Class) ->
     beamtalk_actor_crash:describe(Event, Class).
 
--doc "Whether a class of the project may declare something secret (BT-7386).".
--spec project_may_have_secrets() -> boolean().
-project_may_have_secrets() ->
-    beamtalk_actor_redaction:project_may_have_secrets().
+-doc "Such crashes, without what is declared secret by now (BT-7386).".
+-spec hide_declared_in_crashes([Crash]) -> [Crash] when Crash :: map().
+hide_declared_in_crashes(Crashes) ->
+    beamtalk_actor_crash:hide_declared(Crashes).
 
 %%% ====================================================================
 %%% Tagged Map Delegators
