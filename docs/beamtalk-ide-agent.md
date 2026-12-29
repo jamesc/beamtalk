@@ -175,7 +175,8 @@ If the code is long, you have to open all of it before you can allow it. A quest
 waits as long as you like. Switching to Auto also allows what is being asked at that
 moment, except for [your own servers](#your-own-servers-linear-and-github).
 
-A turn ends after 30 minutes of work; waiting for you doesn't count. Set another limit
+A turn ends after 30 minutes of work; waiting for you doesn't count, and the time starts
+over when the agent reads a message of yours. Set another limit
 with `turn_minutes = "60"` under `[agent]`, or with `BT_IDE_AGENT_TURN_MINUTES`.
 
 ## Model and effort

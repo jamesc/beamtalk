@@ -25,6 +25,8 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       pass_on(test)
     end
 
+    lendings = :counters.new(1, [])
+
     opts = [
       name: __MODULE__,
       claude: claude,
@@ -40,7 +42,16 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       # The test is the workspace, too: it says what is lent to whom, and may refuse.
       lend: fn owner, lent ->
         send(test, {:lent, owner, for(one <- lent, do: {one.name, one.object.()})})
-        context[:lends] || :ok
+        # `{:only, n}` refuses all but the first n.
+        case context[:lends] do
+          {:only, n} ->
+            if :counters.add(lendings, 1, 1) == :ok and :counters.get(lendings, 1) > n,
+              do: {:error, "The workspace is not reachable."},
+              else: :ok
+
+          lends ->
+            lends || :ok
+        end
       end
     ]
 
@@ -455,17 +466,31 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       :ok = Conversation.use_guide(server, false)
       assert %{steers: false} = Conversation.snapshot(server)
       :ok = Conversation.ask(server, "Two")
-      :ok = Conversation.use_guide(server, true)
       :ok = Conversation.choose(server, %{effort: "low"})
+      :ok = Conversation.use_guide(server, true)
       :ok = Conversation.ask(server, "Three")
       assert waits(server) == [{"Two", false, false}, {"Three", false, false}]
       refute_received {:told, {:give, _, _}}
 
-      # As it was, it can go at once.
+      # As it was, they go at once, in the order they were written.
       :ok = Conversation.choose(server, %{effort: nil})
       assert %{steers: true} = Conversation.snapshot(server)
-      :ok = Conversation.release(server, waiting_id(server, "Two"))
-      assert_receive {:told, {:give, _, {"Two", []}}}
+      assert_receive {:told, {:give, _, {first, []}}}
+      assert_receive {:told, {:give, _, {second, []}}}
+      assert {first, second} == {"Two", "Three"}
+    end
+
+    test "is not overtaken by one that was written later", %{server: server} do
+      worker = ask(server)
+      :ok = Conversation.ask(server, "One")
+      assert_receive {:told, {:give, id, {"One", []}}}
+      send(server, {:agent_not_given, worker, id})
+      assert waits(server) == [{"One", false, false}]
+
+      :ok = Conversation.ask(server, "Two")
+      assert_receive {:told, {:give, _, {first, []}}}
+      assert_receive {:told, {:give, _, {second, []}}}
+      assert {first, second} == {"One", "Two"}
     end
 
     test "is no message for a program with another model", %{server: server} do
@@ -1081,6 +1106,44 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       assert %{kind: :error, text: "A waiting message was not sent: " <> _} = last(server)
     end
 
+    @tag lends: {:only, 1}
+    test "that can't be lent hold their message, and not those behind it", %{server: server} do
+      worker = ask(server)
+      :ok = Conversation.ask(server, "One", [], [Lent.new(1)])
+      assert_receive {:told, {:give, one, {"One", []}}}
+      send(server, {:agent_not_given, worker, one})
+      # It goes first, and its object can't be lent this time.
+      :ok = Conversation.ask(server, "Two")
+      assert_receive {:told, {:give, _, {"Two", []}}}
+
+      assert [%{text: "One", held: true}, %{text: "Two", held: false}] =
+               Conversation.snapshot(server).waiting
+
+      assert %{kind: :error, text: "A waiting message was not sent: " <> _} = last(server)
+      refute_received {:told, {:give, _, _}}
+    end
+
+    test "are not lent while somebody else's message is taken", %{server: server} do
+      worker = ask(server)
+
+      slow =
+        for text <- ["One", "Two", "Three"] do
+          :ok = Conversation.ask(server, text, [], [Lent.new(1)])
+          assert_receive {:told, {:give, id, {^text, []}}}
+          assert_receive {:lent, _, _}
+          id
+        end
+
+      for id <- slow, do: send(server, {:agent_not_given, worker, id})
+      # All that is done for the last one is to put it in the row.
+      :erlang.trace(server, true, [:send])
+      :ok = Conversation.ask(server, "Four")
+      assert_receive {:trace, ^server, :send, :give_waiting, ^server}
+      for text <- ["One", "Two", "Three"], do: assert_receive({:told, {:give, _, {^text, []}}})
+      assert_receive {:told, {:give, _, {"Four", []}}}
+      refute_received {:told, {:give, _, _}}
+    end
+
     test "have names of one form, and no two the same" do
       names = for _ <- 1..200, do: Lent.new(1).name
       assert Enum.all?(names, &(&1 =~ ~r/\Aasked_[a-z0-9]{12}\z/))
@@ -1687,6 +1750,28 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       assert_receive {:told, {:ask, {"Four", [], _}}}
       # The person sees what they wrote.
       assert %{text: "Four"} = last(server)
+    end
+
+    test "an undo is told again when the question failed and only a message was answered",
+         %{server: server} do
+      worker = ask(server)
+      done(server, worker)
+      :ok = Conversation.undone(server, turn_of(server), "Undone: it.", "Undone: it.")
+
+      :ok = Conversation.ask(server, "Two")
+      assert_receive {:told, {:ask, {"> Undone: it.\n\nTwo", [], _}}}
+      :ok = Conversation.ask(server, "And?")
+      assert_receive {:told, {:give, id, {"And?", []}}}
+      send(server, {:agent_given, worker, id, "k"})
+      send(server, {:agent_failed_before, worker, "It failed."})
+      says(server, worker, %{"type" => "message_read", "message_id" => "k"})
+      done(server, worker)
+
+      :ok = Conversation.ask(server, "Three")
+      assert_receive {:told, {:ask, {"> Undone: it.\n\nThree", [], _}}}
+      done(server, worker)
+      :ok = Conversation.ask(server, "Four")
+      assert_receive {:told, {:ask, {"Four", [], _}}}
     end
 
     test "a question in the middle of a turn begins no other one", %{server: server} do

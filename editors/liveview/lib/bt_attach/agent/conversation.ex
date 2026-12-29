@@ -119,6 +119,8 @@ defmodule BtAttach.Agent.Conversation do
             asked: Choice.none(),
             worked: nil,
             refused?: false,
+            # Whether no part of the turn has failed.
+            whole?: true,
             # The question that is being answered: `%{id, began}`.
             turn: nil,
             # The guide as it is now, and the version that the agent has: nil for none,
@@ -353,9 +355,14 @@ defmodule BtAttach.Agent.Conversation do
         message = %{id: state.next, text: prompt, pictures: pictures, objects: objects}
         message = Map.merge(message, %{held: false, now: at == :now, sent: nil})
         message = Map.merge(message, %{back: nil, lent: nil, again: false})
+        # The agent gets them in the order they were written: this one after those that wait for
+        # the same turn. Their objects are not lent while the page waits, because it would take
+        # its message for lost when that takes long.
+        behind? = Enum.any?(state.waiting, &to_give?(state, &1))
+        if behind?, do: send(self(), :give_waiting)
         state = %{state | waiting: state.waiting ++ [message], next: state.next + 1}
 
-        case give(state, message) do
+        case if(behind?, do: {:ok, state}, else: give(state, message)) do
           {:ok, state} -> {:reply, :ok, publish(state)}
           {:error, sentence} -> {:reply, {:error, {:not_lent, sentence}}, without(state, message)}
         end
@@ -520,9 +527,12 @@ defmodule BtAttach.Agent.Conversation do
   def handle_call({:choose, change}, _from, state) do
     choice = Map.merge(state.choice, change)
 
-    if Choice.offered?(choice),
-      do: {:reply, :ok, publish(choose_now(state, choice))},
-      else: {:reply, {:error, :not_offered}, state}
+    if Choice.offered?(choice) do
+      send(self(), :give_waiting)
+      {:reply, :ok, publish(choose_now(state, choice))}
+    else
+      {:reply, {:error, :not_offered}, state}
+    end
   end
 
   def handle_call({:undone, turn, text, told}, _from, state) do
@@ -552,6 +562,7 @@ defmodule BtAttach.Agent.Conversation do
     # What can't be remembered holds here. And it shows at once, whatever the look gives.
     guide = state.guide && %{state.guide | on: on?}
     state = %{state | guide: guide, guide_on: if(remembered != :ok, do: on?)}
+    send(self(), :give_waiting)
     {:reply, remembered, publish(seen(state))}
   end
 
@@ -593,9 +604,15 @@ defmodule BtAttach.Agent.Conversation do
   def handle_info({:agent_steers, pid, steers?}, %{worker: {pid, _, _}} = state),
     do: {:noreply, publish(give_waiting(%{state | steers?: steers?}))}
 
-  # A part of the turn failed, and the agent went on with a message.
-  def handle_info({:agent_failed_before, pid, sentence}, %{worker: {pid, _, _}} = state),
-    do: {:noreply, publish(add(state, %{kind: :error, text: sentence}))}
+  # A choice may be again what the turn has. Whoever chose doesn't wait for the lending.
+  def handle_info(:give_waiting, state), do: {:noreply, publish(give_waiting(state))}
+
+  # A part of the turn failed, and the agent went on with a message. As when all of it fails,
+  # it is not certain that the agent has what went along with the question.
+  def handle_info({:agent_failed_before, pid, sentence}, %{worker: {pid, _, _}} = state) do
+    state = %{state | sure?: false, whole?: false}
+    {:noreply, publish(add(state, %{kind: :error, text: sentence}))}
+  end
 
   def handle_info({:agent_given, pid, id, key}, %{worker: {pid, _, _}} = state) do
     case Enum.find(state.waiting, &(&1.id == id and &1.sent == :giving)) do
@@ -851,7 +868,8 @@ defmodule BtAttach.Agent.Conversation do
         asked: state.choice,
         servers: servers,
         allowed: MapSet.new(),
-        refused?: false
+        refused?: false,
+        whole?: true
     }
 
     keep(
@@ -883,6 +901,8 @@ defmodule BtAttach.Agent.Conversation do
   # Only now it is certain that the agent has what went along. What was undone since the
   # question was sent goes with the next one. The question is the one that began the turn, not
   # one that reached the agent in the middle of it, which has no `:turn`.
+  defp told(%{whole?: false} = state), do: state
+
   defp told(state) do
     question = Enum.find(state.entries, &(&1.kind == :question and &1[:turn] != nil))
 
@@ -1046,26 +1066,38 @@ defmodule BtAttach.Agent.Conversation do
   end
 
   defp not_sent(state, why) do
-    state |> add(%{kind: :error, text: "A waiting message was not sent: #{why}"}) |> hold()
+    state |> add(unsent(why)) |> hold()
   end
 
-  # What was to reach the agent at once and came too late for the turn before.
+  # What was to reach the agent at once and came too late for the turn before. A workspace may
+  # be slow to lend, so after one lending everybody else has a turn first, a stop above all.
   defp give_waiting(state) do
-    Enum.reduce_while(state.waiting, state, fn message, state ->
-      case give(state, message) do
-        {:ok, state} -> {:cont, state}
-        # It is tried again at the end of the turn, which says so if it fails. Not one after
-        # the other now: a workspace that is slow to lend would keep everybody waiting.
-        {:error, _sentence} -> {:halt, state}
-      end
-    end)
+    case Enum.find(state.waiting, &to_give?(state, &1)) do
+      nil ->
+        state
+
+      message ->
+        state =
+          case give(state, message) do
+            {:ok, state} -> state
+            # It alone is held, so that it doesn't keep back the others.
+            {:error, why} -> state |> change(message, %{held: true}) |> add(unsent(why))
+          end
+
+        if message.objects == [] do
+          give_waiting(state)
+        else
+          send(self(), :give_waiting)
+          state
+        end
+    end
   end
+
+  defp unsent(why), do: %{kind: :error, text: "A waiting message was not sent: #{why}"}
 
   # Hand a message to the turn that runs, if it is one for that and there is such a turn.
   defp give(state, message) do
-    # What the program can is known once it runs. Until then the message is still here, so that
-    # it can be taken back.
-    if state.steers? == true and message.sent == nil and for_this_turn?(state, message) do
+    if to_give?(state, message) do
       with {:ok, state, owner} <- lend(state, message) do
         {pid, _ref, _guard} = state.worker
         Worker.give(pid, message.id, message.text, message.pictures)
@@ -1075,6 +1107,11 @@ defmodule BtAttach.Agent.Conversation do
       {:ok, state}
     end
   end
+
+  # What the program can is known once it runs. Until then the message is still here, so that
+  # it can be taken back.
+  defp to_give?(state, message),
+    do: state.steers? == true and message.sent == nil and for_this_turn?(state, message)
 
   defp for_this_turn?(state, message) do
     state.status == :running and at_once?(state) and message.now and not message.held and
