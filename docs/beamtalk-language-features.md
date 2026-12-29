@@ -3591,7 +3591,9 @@ cannot be built from a list of elements must override all of them (as
 `Interval` and `Dictionary` do). There is no default builder: the compiler
 warns about a concrete `Collection` subclass with no `class withAll:`, and if
 one reaches run time anyway, `collect:` raises `subclassResponsibility`
-(BT-6635). A class that only wants iteration, with derived results as a plain
+(BT-6635). `flatMap:` answers a `List` for every receiver, since its results
+need not fit the receiver's class: `(1 to: 2) flatMap: [:i | #(i, i)]` is
+`#(1, 1, 2, 2)` (BT-7388). A class that only wants iteration, with derived results as a plain
 `List`, should `uses: Enumerable` and define `elements` instead.
 
 ```beamtalk
