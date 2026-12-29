@@ -1003,13 +1003,12 @@ port_close_keeps_ambient_caches() ->
 %%% ---------------------------------------------------------------
 
 kept_classes_test_() ->
-    {timeout, 30,
-        {setup, fun start_compiler/0, fun stop_compiler/1, fun(_) ->
-            [
-                {"every request sees the classes of its time", ?_test(kept_classes_follow())},
-                {"an overlay does not replace them", ?_test(kept_classes_survive_an_overlay())}
-            ]
-        end}}.
+    {setup, fun start_compiler/0, fun stop_compiler/1, fun(_) ->
+        [
+            {"every request sees the classes of its time", ?_test(kept_classes_follow())},
+            {"an overlay does not replace them", ?_test(kept_classes_survive_an_overlay())}
+        ]
+    end}.
 
 %% Only a class that the compiler knows with a String result makes this a type finding.
 -define(USES_KEPT, <<
