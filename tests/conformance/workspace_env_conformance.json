@@ -1,0 +1,20 @@
+{
+  "description": "Environment variables that Beamtalk sets for a workspace's node itself (BT-7373). `--env` refuses the ones in `for_the_node`, and the workspace does not name them as missing, since its advice would be to pass them on with `--env`.",
+  "for_the_node": [
+    "BEAMTALK_HOME",
+    "BEAMTALK_COOKIE_HOME",
+    "BEAMTALK_ORIG_HOME",
+    "ERL_AFLAGS",
+    "ERL_FLAGS",
+    "ERL_LIBS",
+    "ERL_EPMD_PORT",
+    "ERL_KEY"
+  ],
+  "of_the_project": [
+    "SHOP_DB",
+    "ERLANG_KEY",
+    "BEAMTALK_HOMEPAGE",
+    "BEAMTALK_TOKEN",
+    "MY_ERL_KEY"
+  ]
+}

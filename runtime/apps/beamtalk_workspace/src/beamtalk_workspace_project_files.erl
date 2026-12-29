@@ -17,6 +17,7 @@ Split out of `beamtalk_workspace_project_sync` (BT-5048) as the leaf below `beam
 
 -export([
     scan/2,
+    scan_tests/1,
     erl_modules/3,
     find_bt_files/1,
     find_erl_files/2,
@@ -63,6 +64,31 @@ scan(Dir, Extension) ->
             false -> {[], left_out(DirBin)}
         end,
     #{files => Files, left_out => LeftOut}.
+
+-doc """
+The `.bt` files of the project at `Root` that a load of its tests loads, as `scan/2` answers them:
+what is below `test/`, except in a folder that holds another project, as `beamtalk test` has it
+(BT-7374).
+""".
+-spec scan_tests(string()) -> #{files := [found_file()], left_out := [binary()]}.
+scan_tests(Root) ->
+    Dir = filename:join(Root, "test"),
+    #{files := Files} = Found = scan(Dir, ".bt"),
+    Folders = lists:usort([filename:dirname(Path) || #{path := Path} <- Files]),
+    Theirs = #{Folder => true || Folder <- Folders, is_in_other_project(Folder, Dir)},
+    Found#{
+        files := [
+            File
+         || #{path := Path} = File <- Files, not is_map_key(filename:dirname(Path), Theirs)
+        ]
+    }.
+
+-spec is_in_other_project(string(), string()) -> boolean().
+is_in_other_project(Dir, Dir) ->
+    false;
+is_in_other_project(Folder, Dir) ->
+    filelib:is_regular(filename:join(Folder, "beamtalk.toml"), prim_file) orelse
+        is_in_other_project(filename:dirname(Folder), Dir).
 
 -spec scan_dir(string(), string(), Found) -> Found when Found :: {[found_file()], [binary()]}.
 scan_dir(Dir, Extension, Found) ->

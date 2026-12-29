@@ -42,7 +42,7 @@ pub fn next_msg_id() -> String {
 /// the connection dropped and must be sent at most once. Pinned to the `access`
 /// column of the shared op-table fixture by
 /// `read_only_ops_match_the_op_table_access_class`.
-pub const READ_ONLY_OPS: [&str; 49] = [
+pub const READ_ONLY_OPS: [&str; 50] = [
     "complete",
     "hover",
     "diagnostics",
@@ -58,6 +58,7 @@ pub const READ_ONLY_OPS: [&str; 49] = [
     "precheck-method",
     "recheck-image",
     "list-tests",
+    "project-tests",
     "changes",
     "info",
     "git-status",
@@ -71,6 +72,7 @@ pub const READ_ONLY_OPS: [&str; 49] = [
     "children",
     "process-info",
     "process-tree",
+    "project-text",
     "nodes",
     "describe",
     "methods",
@@ -491,6 +493,14 @@ impl RequestBuilder {
         author: Author<'_>,
     ) -> serde_json::Value {
         Self::with_author(Self::save_method(class, selector, source), author)
+    }
+
+    /// Say when the tool call that sends this request began, in milliseconds of the machine's
+    /// clock (`call_began_ms`, BT-7372). It goes with [`crate::handshake::AuthHandshake::with_turns`].
+    #[must_use]
+    pub fn with_call_began(mut req: serde_json::Value, began: u64) -> serde_json::Value {
+        req["call_began_ms"] = began.into();
+        req
     }
 
     /// Mark a method-edit request (`save-method`) as targeting the class side
@@ -1868,6 +1878,7 @@ mod tests {
             RequestBuilder::precheck_method("C", "s", "1"),
             RequestBuilder::recheck_image(),
             RequestBuilder::on_class_side(RequestBuilder::try_method_by("C", "s", "1", agent)),
+            RequestBuilder::with_call_began(RequestBuilder::describe(), 1),
             RequestBuilder::reload_class("C"),
             RequestBuilder::load_path("src/c.bt"),
             RequestBuilder::save_class("Object subclass: C", "src/c.bt"),
@@ -1993,7 +2004,7 @@ mod tests {
                 .collect()
         };
         // Envelope fields carried by every protocol message, not op params.
-        let envelope = ["op", "id", "session"];
+        let envelope = ["op", "id", "session", "call_began_ms"];
         let mut problems = Vec::new();
         for req in every_builder_request() {
             let op = req["op"].as_str().expect("request has an op");
@@ -2039,7 +2050,12 @@ mod tests {
         let impl_start = src.find("impl RequestBuilder {").expect("impl block");
         let impl_end = src.find("#[cfg(test)]").expect("test module");
         // Builders that only decorate another request are not constructors.
-        let decorators = ["with_package_name", "on_class_side", "from_version"];
+        let decorators = [
+            "with_package_name",
+            "on_class_side",
+            "from_version",
+            "with_call_began",
+        ];
         let constructors: BTreeSet<&str> = src[impl_start..impl_end]
             .lines()
             .filter_map(|l| l.trim_start().strip_prefix("pub fn "))

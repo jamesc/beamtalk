@@ -30,7 +30,7 @@ use beamtalk_cli::repl_startup;
 
 use super::beam_environment::BeamEnvironment;
 use super::workspace;
-use super::workspace::application::{Opened, Started};
+use super::workspace::application::{Opened, STILL_STARTING, Started};
 use super::workspace::client::{WorkspaceClient, keep_running_fragment};
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_package::manifest;
@@ -658,6 +658,19 @@ fn format_program_args_list(program_args: &[String]) -> String {
         .join(", ")
 }
 
+/// Say why the application of a workspace that runs already doesn't run, and end.
+fn exit_unless_it_runs(opened: &Opened, started: Started) {
+    let why = match started {
+        Started::Already | Started::Now => return,
+        Started::Starting => vec![STILL_STARTING.to_string()],
+        Started::Failed => opened.notice(),
+    };
+    for line in why {
+        errln!("{line}");
+    }
+    std::process::exit(1);
+}
+
 /// Run a package as a persistent OTP service.
 ///
 /// Starts a persistent workspace (with REPL server) so that all project classes
@@ -759,12 +772,7 @@ fn run_package_as_otp_application(
         };
         let started = opened.start_service()?;
 
-        if started == Started::Failed {
-            for line in opened.notice() {
-                errln!("{line}");
-            }
-            std::process::exit(1);
-        }
+        exit_unless_it_runs(&opened, started);
         if started == Started::Already {
             errln!(
                 "{} v{} is already running (REPL port {})\nConnect with: beamtalk repl",

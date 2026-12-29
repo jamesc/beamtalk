@@ -91,7 +91,9 @@ mutating_ops_are_not_read_test() ->
             <<"shutdown">>
         ]
     ),
-    ?assertEqual({ok, admin}, beamtalk_repl_op_table:access(<<"kill">>)).
+    ?assertEqual({ok, admin}, beamtalk_repl_op_table:access(<<"kill">>)),
+    %% Not `change`: an agent has that, and must not say itself which question it works on.
+    ?assertEqual({ok, admin}, beamtalk_repl_op_table:access(<<"agent-turn">>)).
 
 ws_ops_are_the_transport_ops_test() ->
     ?assertEqual(

@@ -38,7 +38,12 @@ them, so the send path costs the same number of calls as before the split.
 
 %% ADR 0168: the request and the answer of a sync send, for a caller that does
 %% not wait in between (`beamtalk_pending_call`). The format stays in this module.
--export([call_request/4, read_reply/4, raise_receiver_down/5, needs_resolved_pid/1]).
+-export([call_request/4, read_reply/4, receiver_down/5, needs_resolved_pid/1]).
+
+-export_type([after_end/0]).
+
+%% What a native actor's `'__beamtalk_after_end'/1` answers for a selector.
+-type after_end() :: {ok, term()} | {error, #beamtalk_error{}} | none.
 
 %% Driven directly on a `$bt_nlr` result by the unit tests.
 -ifdef(TEST).
@@ -328,8 +333,52 @@ sync_call(ActorPid, Selector, Args, CallTimeout, Class) ->
         exit:Reason:Stack ->
             %% ADR 0126 §7.1: a partitioned or never-connected node is
             %% `node_down` (the actor may be alive on the far side), not
-            %% `actor_dead`; a `noproc` from a pid is `actor_dead`.
-            raise_call_exit(Reason, Stack, Selector, ActorPid, Class, actor_dead)
+            %% `actor_dead`; a `noproc` from a pid is `actor_dead`, unless the
+            %% class says what the send answers then.
+            case after_end(Reason, Selector, Class) of
+                {ok, Value} -> Value;
+                {error, Error} -> beamtalk_exception_handler:reraise(Error);
+                none -> raise_call_exit(Reason, Stack, Selector, ActorPid, Class, actor_dead)
+            end
+    end.
+
+-doc """
+What a send of `Selector` answers when its call failed with `Reason` because the
+actor of `Class` has ended (BT-7379).
+
+An ended process can't answer, but some sends still have an answer: a second
+`close` is done, and nothing is left to read. So the backing module of a
+`native:` actor may export `'__beamtalk_after_end'/1`, which is asked here, in
+the sender. `none`, also for a class without it, means `actor_dead`. Only
+the path of a failed call gets here. The sender can't tell why a process is
+gone, so the answer has to hold after `stop`, `kill` and a crash too.
+""".
+-spec after_end(term(), atom(), atom()) -> after_end().
+after_end(Reason, Selector, Class) ->
+    case beamtalk_call_failure:callee_ended(Reason) andalso ending_module(Class) of
+        false -> none;
+        none -> none;
+        Backing -> Backing:'__beamtalk_after_end'(Selector)
+    end.
+
+%% The backing module of `Class` if it has `'__beamtalk_after_end'/1`, else `none`.
+-spec ending_module(atom()) -> module() | none.
+ending_module(Class) ->
+    case beamtalk_class_registry:backing_module(Class) of
+        undefined ->
+            none;
+        Module ->
+            case beamtalk_actor_start:native_backing_module(Module) of
+                none ->
+                    none;
+                Backing ->
+                    %% An actor on another node need not have it loaded here.
+                    _ = code:ensure_loaded(Backing),
+                    case erlang:function_exported(Backing, '__beamtalk_after_end', 1) of
+                        true -> Backing;
+                        false -> none
+                    end
+            end
     end.
 
 -doc """
@@ -503,20 +552,35 @@ read_reply(Dest, Reply, Selector, Class) ->
     unwrap_call_reply(Decoded, Selector, Class).
 
 -doc """
-Raise what a sync send to `Dest` raises when the receiver ends with `Reason`
-before it has answered (ADR 0168). `NoProc` is as in `raise_call_exit/6`.
+What a sync send to `Dest`, an actor of `Class`, ends in when the receiver ends
+with `Reason` before it has answered (ADR 0168): mostly a raise, else the answer
+of `after_end/3`. `NoProc` is as in `raise_call_exit/6`.
 
 A receiver whose own exit reason is `timeout` is dead. In a sync send that reason
 can't be told from the call's own timeout, but a pending call has none.
 """.
--spec raise_receiver_down(
-    term(), pid() | {atom(), node()}, atom(), atom(), actor_dead | {no_such_process, atom()}
-) -> no_return().
-raise_receiver_down(timeout, Dest, Selector, Class, _NoProc) ->
+-spec receiver_down(
+    term(),
+    pid() | {atom(), node()},
+    atom(),
+    atom(),
+    actor_dead | {no_such_process, atom()}
+) -> term().
+receiver_down(timeout, Dest, Selector, Class, _NoProc) ->
     raise_actor_dead(Class, Selector, Dest);
-raise_receiver_down(Reason, Dest, Selector, Class, NoProc) ->
+receiver_down(Reason, Dest, Selector, Class, NoProc) ->
     %% The shape `gen_server:call` exits with.
-    raise_call_exit({Reason, {gen_server, call, [Dest]}}, [], Selector, Dest, Class, NoProc).
+    Exit = {Reason, {gen_server, call, [Dest]}},
+    Answer =
+        case NoProc of
+            actor_dead -> after_end(Exit, Selector, Class);
+            {no_such_process, _Name} -> none
+        end,
+    case Answer of
+        {ok, Value} -> Value;
+        {error, Error} -> beamtalk_exception_handler:reraise(Error);
+        none -> raise_call_exit(Exit, [], Selector, Dest, Class, NoProc)
+    end.
 
 -spec dest_node(pid() | {atom(), node()}) -> node().
 dest_node({_Name, Node}) -> Node;

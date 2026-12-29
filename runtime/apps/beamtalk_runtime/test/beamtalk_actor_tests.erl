@@ -1887,7 +1887,8 @@ with_session_author_test() ->
     end.
 
 %% ADR 0169 Decision 4: the mark of a request that may not save goes wherever the author goes,
-%% next to the author, and is gone when the request is done.
+%% next to the author, and is gone when the request is done. So does the question that a hosted
+%% agent's request was made for.
 %% White-box: plants the `beamtalk_session_meta` process-dictionary entry `session_author/0` reads.
 save_mark_travels_with_the_author_test_() ->
     Mcp = #{kind => <<"mcp">>, author => <<"claude">>},
@@ -1897,13 +1898,13 @@ save_mark_travels_with_the_author_test_() ->
             Self = self(),
             Seen = fun() ->
                 {
-                    beamtalk_refactor_support:may_save(),
+                    beamtalk_refactor_support:save_mark(),
                     beamtalk_refactor_support:current_author_context()
                 }
             end,
-            ?assertEqual({true, Author}, Seen()),
-            Ctx = beamtalk_refactor_support:without_save(fun() ->
-                ?assertEqual({false, Author}, Seen()),
+            ?assertEqual({may_save, Author}, Seen()),
+            Ctx = beamtalk_refactor_support:with_save_mark(Mark, fun() ->
+                ?assertEqual({Mark, Author}, Seen()),
                 spawn(
                     beamtalk_refactor_support:with_session_author(fun() ->
                         Self ! {forked, Seen()}
@@ -1916,7 +1917,7 @@ save_mark_travels_with_the_author_test_() ->
                 ),
                 beamtalk_actor_send:get_propagated_ctx()
             end),
-            ?assertEqual({true, Author}, Seen()),
+            ?assertEqual({may_save, Author}, Seen()),
             spawn(fun() ->
                 ok = beamtalk_actor:restore_propagated_ctx(Ctx),
                 During = Seen(),
@@ -1930,13 +1931,14 @@ save_mark_travels_with_the_author_test_() ->
                 after 5000 -> ?assert(false)
                 end
              || Expected <- [
-                    {forked, {false, Author}},
-                    {marked, {false, NoAuthor}},
-                    {actor, {false, Author}, {true, NoAuthor}}
+                    {forked, {Mark, Author}},
+                    {marked, {Mark, NoAuthor}},
+                    {actor, {Mark, Author}, {may_save, NoAuthor}}
                 ]
             ]
         end)
-     || {Meta, Author} <- [
+     || Mark <- [{no_save, undefined}, {no_save, <<"q1">>}],
+        {Meta, Author} <- [
             {undefined, {<<"repl">>, human}},
             {#{kind => <<"repl">>}, {<<"repl">>, human}},
             {#{author => <<"alice">>}, {<<"alice">>, human}},

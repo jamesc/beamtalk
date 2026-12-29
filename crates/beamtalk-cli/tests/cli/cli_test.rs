@@ -98,19 +98,17 @@ fn test_fails_for_failing_suite() {
 }
 
 #[test]
-fn test_fails_with_e0402_for_internal_class_leak_in_test_file() {
-    // `beamtalk test`'s BUnit test-file compilation must set
-    // `current_package` so E0401/E0402 visibility checks run on the direct
-    // test-file path (not just the `build_packages` path). A test class
-    // leaking an internal class through a public method signature must fail
-    // the test run, matching `beamtalk build`'s behaviour.
+fn test_file_may_name_an_internal_class_in_a_signature_bt_7390() {
+    // Nothing outside the package can use a test class, so its signatures leak
+    // nothing: neither `beamtalk test` nor `beamtalk lint` reports E0402. The
+    // same signature in `src/` stays an error for both, and for `build`.
     let project = cli_common::fixture_project();
     std::fs::write(
         project.path().join("src/TokenBuffer.bt"),
         "// Copyright 2026 James Casey\n\
          // SPDX-License-Identifier: Apache-2.0\n\
          \n\
-         internal Object subclass: TokenBuffer\n\
+         internal Value subclass: TokenBuffer\n\
          \x20\x20data => nil\n",
     )
     .unwrap();
@@ -121,22 +119,78 @@ fn test_fails_with_e0402_for_internal_class_leak_in_test_file() {
          \n\
          TestCase subclass: LeakTest\n\
          \n\
-         \x20\x20tokenize: input :: String -> TokenBuffer => nil\n\
-         \x20\x20testNothing => self assert: true\n",
+         \x20\x20tokenize: _input :: String -> TokenBuffer => TokenBuffer new\n\
+         \x20\x20testData => self assert: (self tokenize: \"a\") data equals: nil\n",
     )
     .unwrap();
+
+    let run = |args: &[&str]| {
+        cli_common::beamtalk()
+            .current_dir(project.path())
+            .args(args)
+            .assert()
+    };
+    run(&["test", "--quiet"]).success();
+    run(&["lint", "test"]).success();
+
+    std::fs::write(
+        project.path().join("src/Leak.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         Object subclass: Leak\n\
+         \x20\x20tokenize: _input :: String -> TokenBuffer => TokenBuffer new\n",
+    )
+    .unwrap();
+    for args in [&["test", "--quiet"][..], &["lint", "src"], &["build"]] {
+        let output = run(args).failure().get_output().clone();
+        let text = [output.stdout, output.stderr].concat();
+        let text = String::from_utf8_lossy(&text);
+        // miette wraps the message to the terminal's width.
+        assert!(
+            text.contains("Internal class 'TokenBuffer' appears in public signature"),
+            "{args:?}: {text}"
+        );
+    }
+}
+
+/// BT-2922: `beamtalk test` knows the package of the test files it compiles, so
+/// one that names an internal class of another package is refused (E0401).
+#[test]
+fn test_file_may_not_name_an_internal_class_of_another_package() {
+    let project = cli_common::fixture_project();
+    let write = |path: &str, text: &str| {
+        let file = project.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    write(
+        "tokens/beamtalk.toml",
+        "[package]\nname = \"tokens\"\nversion = \"0.1.0\"\n",
+    );
+    write(
+        "tokens/src/TokenBuffer.bt",
+        "internal Value subclass: TokenBuffer\n  data => nil\n",
+    );
+    let manifest = std::fs::read_to_string(project.path().join("beamtalk.toml")).unwrap();
+    write(
+        "beamtalk.toml",
+        &format!("{manifest}tokens = {{ path = \"tokens\" }}\n"),
+    );
+    write(
+        "test/ForeignTest.bt",
+        "TestCase subclass: ForeignTest\n\n  testData => self assert: TokenBuffer new data equals: nil\n",
+    );
 
     cli_common::beamtalk()
         .current_dir(project.path())
         .args(["test", "--quiet"])
         .assert()
         .failure()
-        // miette word-wraps the message to terminal width, so match the two
-        // halves separately rather than the exact single-line string.
-        .stderr(
-            contains("Internal class 'TokenBuffer' appears in public signature of")
-                .and(contains("tokenize:'")),
-        );
+        // miette wraps the message to the terminal's width.
+        .stderr(contains(
+            "Class 'TokenBuffer' is internal to package 'tokens'",
+        ));
 }
 
 /// BT-7268: `test .` in a project doesn't run the tests of a project kept in a

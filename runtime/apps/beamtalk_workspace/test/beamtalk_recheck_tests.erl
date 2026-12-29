@@ -368,7 +368,7 @@ scrutinee_subject(Classes) ->
 %% A `Type`-category diagnostic about a match whose scrutinee names the class
 %% is kept — regardless of severity (the one deliberate exception to every
 %% other relevance filter in this module dropping `error` outright; see
-%% `trigger_leaf_change/1`'s doc for why).
+%% `trigger_leaf_change/2`'s doc for why).
 relevant_diagnostic_leaf_change_keeps_error_severity_test() ->
     ?assert(
         beamtalk_recheck:relevant_diagnostic_leaf_change(
@@ -1780,7 +1780,7 @@ trigger_image_empty_when_no_classes_test_() ->
 
 %%====================================================================
 %% Compiler-port exit-catch coverage (trigger_image/0 and
-%% trigger_leaf_change/1)
+%% trigger_leaf_change/2)
 %%
 %% Both `recheck_image_class/2` and `recheck_owner_for_leaf_change/3` wrap
 %% their `diagnostics/3` round trip in `try ... catch Class:Reason:Stack ->
@@ -1843,11 +1843,11 @@ trigger_leaf_change_degrades_on_compiler_port_exit_without_aborting_test_() ->
 
                 %% The injected exit degrades this class to `failed`
                 %% (recheck_owner_for_leaf_change/3's catch clause) —
-                %% trigger_leaf_change/1 itself must not crash or
+                %% trigger_leaf_change/2 itself must not crash or
                 %% propagate the exit. Never checked, so it lands in
                 %% not_verified_owners rather
                 %% than being silently dropped.
-                Result = beamtalk_recheck:trigger_leaf_change([<<"SomeSuperclass">>]),
+                Result = beamtalk_recheck:trigger_leaf_change([<<"SomeSuperclass">>], []),
                 ?assertEqual([], maps:get(findings, Result)),
                 ?assertEqual(0, maps:get(checked, Result)),
                 ?assertEqual([], maps:get(checked_owners, Result)),
@@ -1858,7 +1858,7 @@ trigger_leaf_change_degrades_on_compiler_port_exit_without_aborting_test_() ->
                 %% Not left permanently broken: after the supervisor
                 %% restarts the server, the same class checks clean.
                 ok = beamtalk_compiler_test_helper:wait_for_compiler_server_restart(),
-                Recovered = beamtalk_recheck:trigger_leaf_change([<<"SomeSuperclass">>]),
+                Recovered = beamtalk_recheck:trigger_leaf_change([<<"SomeSuperclass">>], []),
                 ?assertEqual(1, maps:get(checked, Recovered)),
                 ?assertEqual([<<"ReCheckExitFaultClass">>], maps:get(checked_owners, Recovered))
             end)

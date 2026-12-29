@@ -766,6 +766,7 @@ handle_auth_message(Decoded, State) ->
                                 admit_target(JoinId, ResumeId), Meta, State#ws_state{
                                     shutdown_only = ShutdownOnly,
                                     grant = Classes,
+                                    turns = turns_key(AuthMsg),
                                     request_jobs =
                                         maps:get(<<"request_jobs">>, AuthMsg, false) =:=
                                             true
@@ -812,6 +813,11 @@ handle_auth_message(Decoded, State) ->
             ),
             {[{text, Reply}, {close, 1008, <<"Authentication required">>}], State}
     end.
+
+%% `turns` in `auth`: a client that sends anything else than a key works on no question.
+-spec turns_key(map()) -> beamtalk_workspace_turns:key() | undefined.
+turns_key(#{<<"turns">> := Key}) when is_binary(Key), Key =/= <<>> -> Key;
+turns_key(_AuthMsg) -> undefined.
 
 %% BT-7277: `interrupt_on_disconnect` in `auth` ends what this connection still
 %% evaluates when it goes away, instead of keeping it for a `resume`.
@@ -1014,7 +1020,9 @@ handle_protocol(Data, SessionPid, State) ->
                     %% checked against this connection's access grant.
                     case check_access(Op, Msg, State) of
                         ok ->
-                            dispatch_protocol_op(Op, Msg, SessionPid, State);
+                            beamtalk_refactor_support:in_turn(turn_of(Msg, State), fun() ->
+                                dispatch_protocol_op(Op, Msg, SessionPid, State)
+                            end);
                         {error, Refusal} ->
                             {[{text, beamtalk_repl_json:encode_error(Refusal, Msg)}], State}
                     end
@@ -1025,6 +1033,15 @@ handle_protocol(Data, SessionPid, State) ->
             ErrorJson = beamtalk_repl_json:encode_unreadable_request(DecodeError),
             {[{text, ErrorJson}], State}
     end.
+
+%% The question of a hosted agent that this request is made for (ADR 0169 Decision 4). It is
+%% asked for here, when the request arrives: what a reply runs later, to show a value, has none,
+%% since another question may be open by then.
+-spec turn_of(beamtalk_repl_protocol:protocol_msg(), #ws_state{}) ->
+    beamtalk_workspace_turns:turn() | undefined.
+turn_of(Msg, #ws_state{turns = Key}) ->
+    Began = maps:get(<<"call_began_ms">>, beamtalk_repl_protocol:get_params(Msg), undefined),
+    beamtalk_workspace_turns:current(Key, Began).
 
 check_access(Op, Msg, State) ->
     case concerns_own_connection(Op, Msg, State) of

@@ -102,6 +102,17 @@ test("one that runs for long, or that stopped by itself, says so", () => {
   );
 });
 
+test("one whose application isn't running says so, and only while it is open", () => {
+  const why = { no_application: "SHOP_DB is not set" };
+  assert.equal(side(running("a", why), NOW), "without its application · 0.12.0");
+  assert.equal(
+    side(running("a", { open: true, no_application: "" }), NOW),
+    "open · without its application · 0.12.0",
+  );
+  assert.equal(side(running("a", { no_application: null }), NOW), "0.12.0");
+  assert.equal(side(stopped("a", 1, why), NOW), "yesterday");
+});
+
 test("the three opened last are shown, and more when asked or searched", () => {
   const projects = [
     running("run"),
