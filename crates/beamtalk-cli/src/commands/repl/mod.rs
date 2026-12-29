@@ -432,6 +432,9 @@ pub fn run(
             );
         }
 
+        let start =
+            workspace::ProjectStart::begin(env, paths, &project_root, workspace_name, &beam_paths)?;
+
         // Auto-compile package if beamtalk.toml is present
         let extra_code_paths = auto_compile_package(env, &project_root, OutputFormat::Text);
 
@@ -453,15 +456,8 @@ pub fn run(
             pass_env: &application.pass_env,
         };
 
-        let (node_info, is_new, workspace_id) = workspace::get_or_start_workspace(
-            env,
-            paths,
-            &project_root,
-            workspace_name,
-            &beam_paths,
-            &extra_code_paths,
-            &ws_config,
-        )?;
+        let (node_info, is_new, workspace_id) =
+            workspace::get_or_start_workspace(start, &beam_paths, &extra_code_paths, &ws_config)?;
 
         let actual_port = node_info.port;
 

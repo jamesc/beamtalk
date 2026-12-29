@@ -14,7 +14,8 @@ use miette::Result;
 use std::io::IsTerminal as _;
 
 use super::{
-    create_workspace, get_or_start_workspace, list_workspaces, stop_workspace, workspace_status,
+    ProjectStart, create_workspace, get_or_start_workspace, list_workspaces, stop_workspace,
+    workspace_status,
 };
 use crate::commands::{attach, logs, transcript};
 
@@ -430,6 +431,7 @@ pub(crate) fn start_project_workspace(
     let beamtalk_cli::repl_startup::DiscoveredRuntime {
         paths: beam_paths, ..
     } = beamtalk_cli::repl_startup::discover_beam_paths()?;
+    let start = ProjectStart::begin(env, paths, project_root, name, &beam_paths)?;
     let extra_code_paths = auto_compile_package(env, project_root, format);
     let hex_dep_names = collect_hex_dep_names_for_project(project_root)?;
     let otp_app_name = otp_app_name_for(project_root);
@@ -448,15 +450,8 @@ pub(crate) fn start_project_workspace(
         caller_env: false,
         pass_env: &application.pass_env,
     };
-    let (node_info, is_new, workspace_id) = get_or_start_workspace(
-        env,
-        paths,
-        project_root,
-        name,
-        &beam_paths,
-        &extra_code_paths,
-        &config,
-    )?;
+    let (node_info, is_new, workspace_id) =
+        get_or_start_workspace(start, &beam_paths, &extra_code_paths, &config)?;
 
     human_line(
         format,
@@ -1097,15 +1092,9 @@ fn run_create_background(
         pass_env: &[],
     };
 
-    let (node_info, _is_new, workspace_id) = get_or_start_workspace(
-        env,
-        paths,
-        &project_root,
-        Some(name),
-        &beam_paths,
-        &[],
-        &config,
-    )?;
+    let start = ProjectStart::begin(env, paths, &project_root, Some(name), &beam_paths)?;
+    let (node_info, _is_new, workspace_id) =
+        get_or_start_workspace(start, &beam_paths, &[], &config)?;
 
     outln!("Workspace '{workspace_id}' started");
     outln!("Node:      {}", node_info.node_name);

@@ -846,8 +846,8 @@ mod tests {
         let content = fs::read_to_string(project_path.join("AGENTS.md")).unwrap();
         assert!(content.contains("test_agents"));
         assert!(content.contains("beamtalk build"));
-        assert!(content.contains("beamtalk repl"));
-        assert!(content.contains("Syntax"));
+        assert!(content.contains("| repl |"));
+        assert!(content.contains("## Not Smalltalk"));
     }
 
     #[test]

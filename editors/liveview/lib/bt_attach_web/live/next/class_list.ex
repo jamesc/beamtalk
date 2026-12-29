@@ -361,6 +361,7 @@ defmodule BtAttachWeb.Live.Next.ClassList do
   attr :open, MapSet, required: true
   attr :project, :map, required: true
   attr :others, :map, required: true, doc: "`{:ok, rows}` or `{:error, message}` by kind"
+  attr :unsure, :string, required: true, doc: "why something may be missing, or `nil`"
   attr :shown, :string, required: true, doc: "the address of the row that is on the page"
 
   @doc "The groups of the list."
@@ -434,7 +435,7 @@ defmodule BtAttachWeb.Live.Next.ClassList do
         <span :if={row.note} class="note">{row.note}</span>
       </.link>
       <p :if={group.key == "found" and group.rows == [] and @error == nil} class="mute pad">
-        Nothing matches.
+        {@unsure || "Nothing matches."}
       </p>
     </div>
     <p :if={@error} class="trouble" role="alert">{@error}</p>

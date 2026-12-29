@@ -707,6 +707,14 @@ fn run_package_as_otp_application(
         return Ok(());
     }
 
+    let repl_startup::DiscoveredRuntime {
+        runtime_dir,
+        layout,
+        paths: beam_paths,
+    } = repl_startup::discover_beam_paths()?;
+    let start =
+        workspace::ProjectStart::begin(env, paths, project_root.as_std_path(), None, &beam_paths)?;
+
     // Service mode builds as `beamtalk build` does (a development build unless
     // `--optimize`). `--optimize` is part of the build provenance stamp, so a
     // different default here made every `build` after a `run .` (and the
@@ -718,12 +726,6 @@ fn run_package_as_otp_application(
         &optimize.apply(beamtalk_core::CompilerOptions::default()),
         false,
     )?;
-
-    let repl_startup::DiscoveredRuntime {
-        runtime_dir,
-        layout,
-        paths: beam_paths,
-    } = repl_startup::discover_beam_paths()?;
     ensure_runtime_built(env, &runtime_dir, layout, &beam_paths)?;
 
     let layout = BuildLayout::new(project_root);
@@ -748,10 +750,7 @@ fn run_package_as_otp_application(
     };
 
     let (node_info, is_new, workspace_id) = match workspace::get_or_start_workspace(
-        env,
-        paths,
-        project_root.as_std_path(),
-        None,
+        start,
         &beam_paths,
         &extra_code_paths,
         &ws_config,

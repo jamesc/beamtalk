@@ -23,6 +23,7 @@ its name, never by a process (ADR 0167). Replaces the per-file `start_class/N`, 
     with_known/3,
     ensure_fixture_loaded/2,
     fixture/1,
+    forget_secrets/0,
     ensure_counter_loaded/0,
     snapshot_instances/1,
     stop_instances_since/1,
@@ -160,6 +161,38 @@ fixture(Module) ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     ok = ensure_fixture_loaded(Module:class_name(), Module),
     Module.
+
+-doc """
+Remove every class outside the standard library that declares something secret, and unload its
+module. While one is there, no crash shows the text of its error
+(`beamtalk_actor_redaction:may_name_secrets/2`), so a test of such a text calls this first. A
+test that needs one of them again loads it with `fixture/1` or `ensure_fixture_loaded/2`.
+""".
+-spec forget_secrets() -> ok.
+forget_secrets() ->
+    Classes = beamtalk_class_metadata:foldl_modules(
+        fun({Class, Module}, Found) ->
+            case beamtalk_module_name:is_stdlib_module(Module) of
+                true -> Found;
+                false -> [Class || beamtalk_actor_redaction:class_has_secrets(Class)] ++ Found
+            end
+        end,
+        []
+    ),
+    lists:foreach(fun stop/1, Classes),
+    lists:foreach(
+        fun(Module) ->
+            _ = code:purge(Module),
+            true = code:delete(Module)
+        end,
+        [
+            Module
+         || {Module, _File} <- code:all_loaded(),
+            beamtalk_module_name:is_class_module(Module),
+            not beamtalk_module_name:is_stdlib_module(Module),
+            beamtalk_actor_redaction:module_has_secrets(Module)
+        ]
+    ).
 
 register_if_needed(ClassName, Module) ->
     case beamtalk_class_registry:class_exists(ClassName) of

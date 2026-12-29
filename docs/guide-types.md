@@ -421,7 +421,7 @@ nil := 5
 // => ERROR: `true` cannot be the name of a block parameter
 ```
 
-A block parameter may be `self`: a method given to a [`ClassBuilder`](guide-classes-and-values.md#programmatic-class-creation-classbuilder-adr-0038--adr-0084) as a block takes its receiver that way (`[:self | self name]`). In any other block, use another name, because of that same split. A field may have any of the five names, because it is always read through its receiver (`self.nil`).
+A block parameter may be `self`: a method given to a [`ClassBuilder`](guide-classes-and-values.md#building-a-class-at-run-time) as a block takes its receiver that way (`[:self | self name]`). In any other block, use another name, because of that same split. A field may have any of the five names, because it is always read through its receiver (`self.nil`).
 
 ### Local Variable Type Annotations
 

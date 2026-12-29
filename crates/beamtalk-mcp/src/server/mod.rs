@@ -300,13 +300,57 @@ impl BeamtalkMcp {
     /// "pub(crate)")]`; `ToolRouter` implements `Add`, so summing them here
     /// gives the one router `#[tool_handler]` below dispatches every
     /// incoming call through.
+    ///
+    /// Every agent reads all schemas before its first question, so what they repeat is
+    /// taken out here ([`slim_schema`]). `the_tool_list_stays_small` limits the total.
     pub(crate) fn tool_router() -> ToolRouter<Self> {
-        Self::evaluate_tool_router()
+        let mut router = Self::evaluate_tool_router()
             + Self::docs_tool_router()
             + Self::editing_tool_router()
             + Self::traces_tool_router()
             + Self::diagnostics_tool_router()
-            + Self::flush_tool_router()
+            + Self::flush_tool_router();
+        for route in router.map.values_mut() {
+            slim_schema(Arc::make_mut(&mut route.attr.input_schema), true);
+            if let Some(output) = route.attr.output_schema.as_mut() {
+                slim_schema(Arc::make_mut(output), false);
+            }
+        }
+        router
+    }
+}
+
+/// Take out of a JSON schema what tells a caller nothing: the dialect (MCP's default),
+/// Rust's number formats and a `null` default. An output schema loses its descriptions
+/// too: its field names say the same, and `docs/beamtalk-tooling.md` describes them.
+fn slim_schema(schema: &mut serde_json::Map<String, serde_json::Value>, descriptions: bool) {
+    schema.remove("$schema");
+    schema.remove("format");
+    if schema
+        .get("default")
+        .is_some_and(serde_json::Value::is_null)
+    {
+        schema.remove("default");
+    }
+    if !descriptions {
+        schema.remove("description");
+    }
+    for (key, value) in schema.iter_mut() {
+        match (key.as_str(), value) {
+            // Here the keys are names, not keywords.
+            ("properties" | "$defs", serde_json::Value::Object(named)) => {
+                for inner in named.values_mut().filter_map(|v| v.as_object_mut()) {
+                    slim_schema(inner, descriptions);
+                }
+            }
+            ("items", serde_json::Value::Object(inner)) => slim_schema(inner, descriptions),
+            ("anyOf" | "oneOf", serde_json::Value::Array(choices)) => {
+                for inner in choices.iter_mut().filter_map(|v| v.as_object_mut()) {
+                    slim_schema(inner, descriptions);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -460,28 +504,11 @@ fn server_config() -> ServerConfig {
                 beamtalk_repl_protocol::handshake::build_id(),
             ))
             .with_instructions(
-                "Beamtalk MCP server — interact with live beamtalk objects through the REPL. \
-                 Use 'evaluate' to run beamtalk expressions, 'load_project' to load all files \
-                 from a project in dependency order, 'load_file' to load a single source file, \
-                 'list_actors' to see running actors, 'list_classes' for a class overview with optional superclass/scope filter, \
-                 'inspect' to examine actor state, \
-                 'reload_class' for hot code reloading, 'test' to run BUnit tests, \
-                 'lint' to run style/redundancy checks on .bt source files, \
-                 'diagnostic_summary' for aggregated diagnostic counts and type-coverage stats (works offline, no REPL needed), \
-                 'search_classes' to discover Beamtalk classes by keyword or concept (works offline, no REPL needed), \
-                 'search_examples' to find Beamtalk code examples by keyword (works offline, no REPL needed), \
-                 'show_codegen' to inspect generated Core Erlang (use class+selector for loaded classes), \
-                 'list_packages' to see loaded packages with metadata, \
-                 'package_classes' to list classes in a package, \
-                 'read_method' to read a method and its version (pass it to 'save_method' as 'base_version'), \
-                 'save_method' / 'try_method' to durably or ephemerally patch a class method (ADR 0082), \
-                 'remove_method' to remove a class method (ADR 0112), \
-                 'save_class' to create a new class file pending flush, \
-                 'list_changes' / 'dirty_methods' to inspect pending workspace changes, \
-                 'flush' to write durable ChangeLog entries to disk, \
-                 'describe' for capability discovery, \
-                 'unload' to remove a class, and 'interrupt' to cancel evaluations. \
-                 'describe', 'flush', 'remove_class' and 'rename_class' name the attached \
-                 workspace in their output.",
+                "The running Beamtalk workspace of this project: its classes, actors, tests and \
+                 documentation. Call 'load_project' first. 'evaluate', 'profile' and 'test' run code. \
+                 'save_method' and the other editing tools change the running system at once, the \
+                 .bt files only with 'flush'. 'lint', 'diagnostic_summary', 'search_examples' and \
+                 'search_classes' work without the workspace. More about each tool: \
+                 https://www.beamtalk.dev/docs/tooling",
             )
 }

@@ -1,0 +1,15 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// The actor of docs/guide-start.md, loaded for the tests on that page.
+typed Actor subclass: Basket
+  state: items :: List(String) = #()
+
+  add: item :: String -> Integer =>
+    self.items := self.items add: item
+    item isEmpty ifTrue: [self error: "an item needs a name"]
+    self.items size
+
+  add: item :: String in: ms :: Integer -> Timer => (self after: ms) add: item
+
+  items -> List(String) => self.items

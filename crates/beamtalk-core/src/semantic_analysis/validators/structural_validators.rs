@@ -15,8 +15,8 @@
 //! - Arity mismatches — known Erlang functions called with wrong argument count
 
 use crate::ast::{
-    ClassKind, Expression, ExpressionStatement, MessageSelector, MethodDefinition, Module,
-    TypeAnnotation,
+    ClassKind, Expression, ExpressionStatement, Identifier, MessageSelector, MethodDefinition,
+    Module, TypeAnnotation,
 };
 use crate::ast_walker::{
     for_each_expr_type_annotation, for_each_type_child, walk_expression, walk_module,
@@ -289,7 +289,7 @@ fn first_unknown_ancestor(
 /// protocol or alias: the type-position keywords the resolver maps
 /// (`nil`, `true`, `false`) and the names it dispatches on itself
 /// (`WellKnownClass`: the gradual top `Dynamic`, the bottom `Never`, …).
-fn is_resolver_known_type_name(name: &str) -> bool {
+pub(super) fn is_resolver_known_type_name(name: &str) -> bool {
     type_keyword_class(name).is_some() || WellKnownClass::from_str(name).is_some()
 }
 
@@ -476,20 +476,23 @@ impl AnnotationChecker<'_> {
     /// Walks a type annotation's structure, checking every named position.
     fn check_annotation(&mut self, ann: &TypeAnnotation) {
         match ann {
-            TypeAnnotation::Simple(id) => self.check_name(id.name.as_str(), id.span),
+            TypeAnnotation::Simple(id) => self.check_name(id),
             TypeAnnotation::Generic { base, .. } => {
-                self.check_name(base.name.as_str(), base.span);
+                self.check_name(base);
             }
             TypeAnnotation::ClassOf { class_name, .. } => {
-                self.check_name(class_name.name.as_str(), class_name.span);
+                self.check_name(class_name);
             }
             _ => {}
         }
         for_each_type_child(ann, &mut |child| self.check_annotation(child));
     }
 
-    fn check_name(&mut self, name: &str, span: Span) {
-        if BUILTIN_CLASS_NAMES.contains(&name)
+    fn check_name(&mut self, id: &Identifier) {
+        let (name, span) = (id.name.as_str(), id.span);
+        // `package@Name` is `check_type_name_packages`'s.
+        if id.package.is_some()
+            || BUILTIN_CLASS_NAMES.contains(&name)
             || is_resolver_known_type_name(name)
             || is_generic_type_param(name)
             || self.type_params.iter().any(|tp| tp == name)

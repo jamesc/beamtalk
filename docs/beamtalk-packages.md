@@ -785,7 +785,7 @@ The `@` separator matches the BEAM module naming convention (`bt@json@parser`) a
 
 ### Where Qualified Names Work
 
-Qualified names are accepted in expressions (message sends) and as the superclass in a class definition. They are not accepted in type annotations yet (`input :: json@Parser` and `-> json@Parser` are parse errors); annotate with the unqualified class name instead.
+Qualified names are accepted wherever a class name is: in expressions (message sends), as the superclass in a class definition, and in types. A type is a parameter, a return type, a field, a local variable, a block parameter, a type alias, a protocol's signature, or the pattern of a `match:` arm. The package can be written on any name in the type, also inside a union (`json@Parser | Nil`) or type arguments (`List(json@Parser)`).
 
 <!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
@@ -795,7 +795,19 @@ json@Parser parse: "\{""key"": ""value""}"
 // Subclassing
 json@Parser subclass: LenientParser
   // ...
+
+// Types
+Object subclass: Loader
+  field: parser :: json@Parser | Nil = nil
+
+  class describe: source :: json@Parser -> String =>
+    source match: [
+      p :: json@LenientParser -> "lenient";
+      _ -> "strict"
+    ]
 ```
+
+In a type, the package only says where the class is from: `json@Parser` and `Parser` are the same type. A protocol and a type alias can be written with their package too.
 
 ### Two Packages, One Class Name
 
@@ -820,6 +832,18 @@ The class must also be that package's. If `json` has no `Ctr` and your package h
 error: Class 'json@Ctr' not found
    = help: The class Ctr is from package 'app', not 'json'. Write Ctr or app@Ctr for it
 ```
+
+In a type, the errors say the same of a class, a protocol or a type alias, and a name that the package doesn't have is an error as well:
+
+```text
+error: Unknown package 'foo' in type 'foo@Bar'
+   = help: Add 'foo' to [dependencies] in beamtalk.toml
+
+error: No class is called json@Parsr.
+   = help: Package 'json' has no public class, protocol or type alias of this name
+```
+
+Writing the package gives no access to an `internal` class: `json@Tokenizer` as a type is the same error as `Tokenizer` when `Tokenizer` is internal to `json`.
 
 Where the compiler does not know which package a class is from, such as at the prompt, the check is made when the code runs and raises the same error (`class_not_found`).
 

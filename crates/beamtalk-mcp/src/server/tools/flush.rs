@@ -28,7 +28,7 @@ impl BeamtalkMcp {
     /// `file`, and `kind` filters are mutually exclusive; at most one may be
     /// supplied. A `selector` scopes to one method, alone or with a `class`.
     #[tool(
-        description = "Write pending durable ChangeLog entries to disk via byte-span splice + atomic rename, with external-edit conflict detection. With no arguments, flushes every pending durable Tier-1 change ('Workspace flush'). At most one of 'class', 'file', or 'kind' may be supplied, except that 'selector' (a method selector such as \"increment\" or \"at:put:\") scopes the flush to that method and may be combined with 'class' to flush one method of one class (not with 'file' or 'kind'): 'class' scopes to one class ('Workspace flush: ClassName'), 'file' scopes to one source file ('Workspace flush: #{ #file => \"path\" }'), and 'kind' scopes to one ChangeEntry kind: \"new-class\", \"remove-method\", \"remove-class\", \"rename-class\" or \"rename-method\" ('Workspace flush: #'new-class'). An empty string for any of these is refused, not read as unscoped. DESTRUCTIVE when 'confirm_destructive' is true: pending 'remove-class' entries (from 'remove_class') delete their .bt file from disk — see 'confirm_destructive's own description for the required-argument gate. Returns a FlushResult summary listing files written and any conflicts; a skipped destructive entry is reported distinctly as 'skipped: destructive', not applied, and a durable edit with no file to go to as 'skipped: not flushable (reason)'. (ADR 0082 Phase 3 / ADR 0113 Phase 2, BT-2288/BT-3207.)",
+        description = "Write the pending edits to the .bt files: all, or those of one class, file, kind or method. An edit whose file was changed on disk meanwhile is reported, not written. DESTRUCTIVE with confirm_destructive: deletes and moves files.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn flush(
@@ -170,7 +170,7 @@ impl BeamtalkMcp {
     /// `Workspace changes` holds. Pair with `dirty_methods` for the per-class
     /// breakdown.
     #[tool(
-        description = "List the workspace's pending changes: what runs in memory but is not on disk yet. Returns a JSON array, oldest first, each with seq, className, selector, side, kind, authorKind ('human' or 'agent'), turn (the question to the IDE's agent it was made for, if known), flushable, sourceFile and the diff against the file. The same view as 'Workspace changes'. Pair with 'dirty_methods' for the per-class breakdown or 'flush' to write durable entries to disk. (ADR 0082 Phase 3, BT-2288.)",
+        description = "List the edits that run but are not in the files yet, each with its diff and author.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn list_changes(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -213,7 +213,7 @@ impl BeamtalkMcp {
     /// `Workspace changes dirtyMethods`: the structured "what specifically has
     /// changed?" view.
     #[tool(
-        description = "Return the per-class set of dirty selectors in the workspace — the structured 'what specifically has changed?' view, the same as 'Workspace changes dirtyMethods'. Pair with 'list_changes' for the diffs or 'flush' to write durable entries to disk. (ADR 0082 Phase 3, BT-2288.)",
+        description = "List which methods have unsaved edits, by class. For the diffs, use list_changes.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn dirty_methods(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -239,7 +239,7 @@ impl BeamtalkMcp {
     /// class the workspace has a recorded source for, not just the
     /// xref-filtered dependents of one changed selector.
     #[tool(
-        description = "Re-check every live class in the workspace against the current image, not just the dependents of the last reload. Runs 'Workspace recheckImage' (the recheck-image operation) — the explicit, on-demand, unbounded sweep (ADR 0105 Phase 3), as opposed to the automatic post-reload check which only re-checks xref-filtered dependents of one changed selector, capped per reload. Returns a report Dictionary (checked/stale/findings). (ADR 0105 Phase 3, BT-2782.)",
+        description = "Check all loaded classes for calls that no longer fit. A save checks the classes that depend on it anyway. Runs no code.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn recheck_image(&self) -> Result<CallToolResult, rmcp::ErrorData> {

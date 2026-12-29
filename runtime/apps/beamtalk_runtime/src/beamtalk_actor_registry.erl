@@ -217,10 +217,10 @@ whereis_name(Name) ->
 -doc """
 List all names currently registered to Beamtalk actors.
 
-Filters `erlang:registered/0` down to processes that carry the
-`'$beamtalk_actor'` process-dictionary marker, so kernel processes,
-gen_servers outside the Beamtalk runtime, and other raw OTP
-processes are excluded.
+Filters `erlang:registered/0` down to the processes that `named:` finds
+(`pid_class_candidates/1`): compiled and `native:` actors, also one that is still
+starting (BT-7380). Kernel processes, gen_servers outside the Beamtalk runtime, and
+other raw OTP processes are excluded.
 """.
 -spec all_registered() -> [atom()].
 all_registered() ->
@@ -229,7 +229,7 @@ all_registered() ->
      || Name <- erlang:registered(),
         case erlang:whereis(Name) of
             undefined -> false;
-            Pid -> is_beamtalk_actor(Pid)
+            Pid -> pid_class_candidates(Pid) =/= []
         end
     ].
 
@@ -466,12 +466,30 @@ several classes for a `native:` actor whose backing module is shared, and `[]`
 for a non-Beamtalk process. Local-pid only; see
 `pid_class_candidates_remote_safe/1`.
 
+An actor has its name before its `init/1` writes the marker. In between, its class is
+the one whose module it runs (`starting_class/1`, BT-7380), so a lookup by name finds
+it; what is sent to it waits in its mailbox for the end of its start.
+
 Reads the marker keys only (`beamtalk_actor_scan:info/1`), so the cost does not
 depend on the state of an actor that is running a method (BT-6848).
 """.
 -spec pid_class_candidates(pid()) -> [atom()].
 pid_class_candidates(Pid) ->
-    [Class || {_Pid, Class, _StartedAt} <- beamtalk_actor_scan:info(Pid)].
+    case beamtalk_actor_scan:info(Pid) of
+        [] -> starting_class(Pid);
+        Entries -> [Class || {_Pid, Class, _StartedAt} <- Entries]
+    end.
+
+%% A process that `proc_lib` started has its `'$initial_call'` before it has a name.
+-spec starting_class(pid()) -> [atom()].
+starting_class(Pid) ->
+    maybe
+        {ok, {Module, init, 1}} ?= beamtalk_process_dictionary:read(Pid, '$initial_call'),
+        {ok, Class} ?= beamtalk_class_registry:class_name_for_module(Module),
+        [Class]
+    else
+        _ -> []
+    end.
 
 -doc """
 The live classes whose `native:` backing module (ADR 0056) is the module of a
@@ -496,10 +514,11 @@ native_class_candidates(_) ->
 Node-aware wrapper over `pid_class_candidates/1` (ADR 0126 §4, BT-3603):
 `global:whereis_name/1` can resolve to a pid on any connected node, and
 `beamtalk_actor_scan:info/1` reads a local pid only, so a remote pid is
-read via `erpc:call/5`. An unreachable node or dead remote process resolves
-to `[]`, the same as a non-Beamtalk process.
+read via `erpc:call/5`. A dead remote process resolves to `[]`, the same as a
+non-Beamtalk process. The failure when its node could not be asked (BT-7380).
 """.
--spec pid_class_candidates_remote_safe(pid()) -> [atom()].
+-spec pid_class_candidates_remote_safe(pid()) ->
+    [atom()] | {error, beamtalk_call_failure:erpc_error()}.
 pid_class_candidates_remote_safe(Pid) when node(Pid) =:= node() ->
     pid_class_candidates(Pid);
 pid_class_candidates_remote_safe(Pid) ->
@@ -517,10 +536,11 @@ pid_class_candidates_remote_safe(Pid) ->
         %% A node that predates `pid_class_candidates/1` (rolling upgrade,
         %% ADR 0125): fall back to the single-class answer it does have.
         {error, {other, undef}} -> remote_single_class_candidates(Pid);
-        {error, _} -> []
+        {error, _} = Failed -> Failed
     end.
 
--spec remote_single_class_candidates(pid()) -> [atom()].
+-spec remote_single_class_candidates(pid()) ->
+    [atom()] | {error, beamtalk_call_failure:erpc_error()}.
 remote_single_class_candidates(Pid) ->
     case
         beamtalk_call_failure:erpc(
@@ -528,7 +548,8 @@ remote_single_class_candidates(Pid) ->
         )
     of
         {ok, Class} when is_atom(Class), Class =/= nil, Class =/= undefined -> [Class];
-        _ -> []
+        {ok, _} -> [];
+        {error, _} = Failed -> Failed
     end.
 
 -spec name_registered_error(atom()) -> {error, #beamtalk_error{}}.

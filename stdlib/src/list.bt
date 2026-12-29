@@ -359,7 +359,7 @@ sealed typed Collection(E) subclass: List(E)
   /// ```beamtalk
   /// #(1, 2) flatMap: [:x | #(x, x * 10)]   // => #(1, 10, 2, 20)
   /// ```
-  flatMap: block :: Block(E, List) -> List => @primitive
+  flatMap: block :: Block(E, List(R)) -> List(R) => @primitive
 
   /// Count elements for which `block` returns true.
   ///

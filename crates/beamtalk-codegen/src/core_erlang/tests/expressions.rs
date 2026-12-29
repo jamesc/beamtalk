@@ -104,10 +104,7 @@ fn test_generate_binary_op_no_wrap_for_identifiers() {
     // Since ADR-0043 all actor sends are sync — no expression produces a future.
     // Binary op codegen must NOT wrap any operand with maybe_await.
     let mut generator = CoreErlangGenerator::new("test");
-    let left = Expression::Identifier(Identifier {
-        name: "x".into(),
-        span: Span::new(0, 1),
-    });
+    let left = Expression::Identifier(Identifier::new("x", Span::new(0, 1)));
     let right = vec![Expression::Literal(Literal::Integer(1), Span::new(4, 5))];
     let doc = generator.generate_binary_op("+", &left, &right).unwrap();
     let output = doc.to_pretty_string();
@@ -1213,10 +1210,7 @@ fn test_generate_power_op_no_wrap() {
     );
 
     // Non-literal operands: also no maybe_await (ADR-0043: all sends are sync).
-    let left_var = Expression::Identifier(Identifier {
-        name: "base".into(),
-        span: Span::new(0, 4),
-    });
+    let left_var = Expression::Identifier(Identifier::new("base", Span::new(0, 4)));
     let right_lit = vec![Expression::Literal(Literal::Integer(2), Span::new(7, 8))];
     let doc2 = generator
         .generate_binary_op("**", &left_var, &right_lit)
@@ -1249,10 +1243,10 @@ fn test_generate_concat_op_no_wrap() {
 
     // Non-literal right operand: also no maybe_await (ADR-0043: all sends are sync).
     let left_lit = Expression::Literal(Literal::String("hi".into()), Span::new(0, 4));
-    let right_var = vec![Expression::Identifier(Identifier {
-        name: "suffix".into(),
-        span: Span::new(8, 14),
-    })];
+    let right_var = vec![Expression::Identifier(Identifier::new(
+        "suffix",
+        Span::new(8, 14),
+    ))];
     let doc2 = generator
         .generate_binary_op("++", &left_lit, &right_var)
         .unwrap();
@@ -1300,10 +1294,10 @@ fn test_generate_string_concatenation_operator() {
 }
 
 fn concat_ident(name: &str, at: u32) -> Expression {
-    Expression::Identifier(Identifier {
-        name: name.into(),
-        span: Span::new(at, at + u32::try_from(name.len()).unwrap()),
-    })
+    Expression::Identifier(Identifier::new(
+        name,
+        Span::new(at, at + u32::try_from(name.len()).unwrap()),
+    ))
 }
 
 fn concat_send(left: Expression, right: Expression, span: Span) -> Expression {
@@ -1377,10 +1371,7 @@ fn test_concat_chain_with_a_class_reference_or_free_name_stays_nested() {
     // step's check: `"a" ++ x ++ Missing` stays nested.
     for third in [
         Expression::ClassReference {
-            name: Identifier {
-                name: "Missing".into(),
-                span: Span::new(10, 17),
-            },
+            name: Identifier::new("Missing", Span::new(10, 17)),
             package: None,
             span: Span::new(10, 17),
         },
@@ -1599,14 +1590,11 @@ fn test_concat_op_identifier_left_uses_runtime_dispatch() {
     // should emit a runtime is_list check that dispatches to either
     // erlang:'++' or a binary construction depending on the runtime value.
     let mut generator = CoreErlangGenerator::new("test");
-    let left = Expression::Identifier(Identifier {
-        name: "xs".into(),
-        span: Span::new(0, 2),
-    });
-    let right = vec![Expression::Identifier(Identifier {
-        name: "ys".into(),
-        span: Span::new(6, 8),
-    })];
+    let left = Expression::Identifier(Identifier::new("xs", Span::new(0, 2)));
+    let right = vec![Expression::Identifier(Identifier::new(
+        "ys",
+        Span::new(6, 8),
+    ))];
     let doc = generator.generate_binary_op("++", &left, &right).unwrap();
     let output = doc.to_pretty_string();
     assert_has(
