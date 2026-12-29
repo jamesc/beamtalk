@@ -1475,7 +1475,7 @@ impl Parser {
                     *at == self.current
                         && match kind {
                             TokenKind::BinarySelector(op) => op != ",",
-                            TokenKind::Keyword(_) | TokenKind::Arrow | TokenKind::GtGt => true,
+                            TokenKind::Keyword(_) | TokenKind::GtGt => true,
                             _ => false,
                         }
                 }) =>

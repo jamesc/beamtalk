@@ -131,7 +131,7 @@
           </.link>
         </span>
       </div>
-      <p :if={@rows_error} class="trouble" role="alert">{@rows_error}</p>
+      <p :if={@rows_error} class="trouble" role="alert"><.words text={@rows_error} /></p>
       <ClassList.list
         rows={@rows}
         places={@places}
@@ -326,7 +326,7 @@
             state={assigns}
           />
           <p :if={Code.note(@edit_note, @page)} class="amber lines" role="status">
-            {Code.note(@edit_note, @page)}
+            <.words text={Code.note(@edit_note, @page)} />
           </p>
           <.doc text={@page.doc} try={work?(@attached, @role)} rows={@rows} />
           <details class="def">

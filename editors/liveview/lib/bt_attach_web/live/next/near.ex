@@ -49,11 +49,12 @@ defmodule BtAttachWeb.Live.Next.Near do
     name = Regex.escape(from)
     ends = if String.ends_with?(from, ":"), do: "(?!=)", else: "(?![\\w:]|\\s*:=)"
 
-    # A variable of this name keeps it: then only what stands after a receiver is the message.
+    # A variable can have the name of a unary message, and `code` is only one statement: only
+    # what stands after a receiver, or the `;` of a cascade, is surely the message.
     starts =
-      if Regex.match?(~r/(?<!\w)#{name}\s*:=/u, code),
-        do: "(?<=[\\w)\\]}\"][ \\t])",
-        else: "(?<!\\w)"
+      if String.ends_with?(from, ":") or from =~ ~r/\A[[:upper:]]/u,
+        do: "(?<!\\w)",
+        else: "(?<=[\\w)\\]}\"][ \\t]|;|; )"
 
     word = Regex.compile!(starts <> name <> ends, "u")
 

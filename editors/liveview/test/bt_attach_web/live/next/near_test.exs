@@ -34,6 +34,12 @@ defmodule BtAttachWeb.Live.Next.NearTest do
              {"count", "cnt:= b count\ncnt + 1"}
            ]
 
+    # A variable, also one of an earlier statement, that has the name of the message.
+    assert offers("b count + count", "count", ["counts"]) == [{"counts", "b counts + count"}]
+    assert offers("b foo; cnt;cnt", "cnt", ["count"]) == [{"count", "b foo; count;count"}]
+    assert offers("(b at: 1) cnt", "cnt", ["count"]) == [{"count", "(b at: 1) count"}]
+    assert offers("cnt + 1", "cnt", ["count"]) == []
+
     assert offers("x cnt: 1", "cnt", ["count"]) == []
     assert offers("cnt:=1", "cnt:", ["count:"]) == []
   end

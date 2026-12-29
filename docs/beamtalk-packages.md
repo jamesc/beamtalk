@@ -852,7 +852,7 @@ You need both `json` and `utils`, and both have a `Parser`. You can settle that 
 
 1. **Copy one of the packages** next to your project, for example `json` to `../json-renamed`. A git fork works too.
 2. **Rename the class in the copy**, in every place that uses it: `Parser` becomes `JsonParser`. Leave the package's name in its `beamtalk.toml` as it is.
-3. **Check the copy on its own:** run `beamtalk check` in it. A use you missed is an ``Unresolved class `Parser` `` warning there. In your project the build doesn't show it, and that code would get the `Parser` of `utils`.
+3. **Check the copy on its own:** run `beamtalk check` in it. A use you missed is an ``No class is called `Parser`.`` warning there. In your project the build doesn't show it, and that code would get the `Parser` of `utils`.
 4. **Put the copy in the package's place** in your project's `beamtalk.toml`:
 
    ```toml

@@ -2454,6 +2454,10 @@ fn a_keyword_message_without_a_receiver_says_so() {
         assert_eq!(source, ["`at:` needs a value after it"]);
     }
     assert_eq!(in_method("d + at: 3"), ["`+` needs a value after it"]);
+    assert_eq!(
+        in_method("x match: [1 -> deposit: 3; _ -> 0]"),
+        ["`deposit:` has no receiver. Did you mean `self deposit: 3`?"]
+    );
     let in_a_map = in_method("#{a: 1, #b => 2}");
     assert!(
         in_a_map.iter().all(|m| !m.contains("receiver")),

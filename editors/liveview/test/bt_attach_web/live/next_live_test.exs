@@ -1304,7 +1304,7 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> form("#structure-form", name: "EventStore", superclass: "Object") |> render_submit()
 
       assert view |> element(".amber.lines[role=status]") |> render() =~
-               "when you save.\nWarning: No class is called `Nowhere`.\nWarning: Unused variable x"
+               "when you save.\nWarning: No class is called <code>Nowhere</code>.\nWarning: Unused variable x"
     end
 
     test "what is not a class name never reaches the workspace", %{conn: conn} do
