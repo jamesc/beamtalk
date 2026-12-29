@@ -57,6 +57,7 @@ import { gotoDefinition, gotoQuery } from "./cm_goto"
 import { wrapUnderIndent } from "./cm_wrap"
 import { inputHistory } from "./input_history"
 import { TEXT, openTab, readTab, writeTab } from "./tab_store"
+import { focusPage } from "./next_page"
 
 // Whether the cursor is in the row that position `edge` is in, as shown: a long
 // line has several. Where one of them ends the next begins, and `assoc` says in
@@ -313,6 +314,11 @@ export const CmEditor = {
     // (which dispatches a doc-replace transaction to set editor contents
     // deterministically — there is no <textarea> value to fill any more).
     this.el.cmView = this.view
+    // Opened by a click, to type in: unless something else is typed in already, such
+    // as the filter that shows this editor again.
+    if (this.el.dataset.focus === "true" && !document.activeElement?.closest("input, textarea, [contenteditable=true]")) {
+      this.view.focus()
+    }
 
     // Print it inserts the result inline (BT-2542): the server pushes the
     // rendered result here after eval; we drop it as a collapsible block widget
@@ -325,6 +331,7 @@ export const CmEditor = {
   destroyed() {
     if (this.view) this.view.destroy()
     if (this.el) delete this.el.cmView
+    if (this.el?.dataset.focus === "true") focusPage()
   },
 
   onUpdate(update) {

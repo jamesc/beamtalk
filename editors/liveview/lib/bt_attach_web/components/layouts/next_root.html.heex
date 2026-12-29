@@ -9,6 +9,8 @@
     <%!-- Before anything is drawn: whether the Workspace panel was left folded, and how
          wide, so that the page does not jump. next_page.js and split_drag.js keep it. --%>
     <script>
+      // Which key goes with a letter there: ⌘ or Ctrl (`Components.key/1`).
+      if (/Mac|iPhone|iPad/.test(navigator.platform)) document.documentElement.dataset.mac = ""
       try {
         if (localStorage.getItem("bt.next.work") === "folded")
           document.documentElement.dataset.work = "folded"
