@@ -27,6 +27,7 @@ use super::storage::{
     save_workspace_cookie, workspace_dir, workspaces_base_dir,
 };
 
+use super::epmd::{EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS, wait_for_epmd_deregistration};
 use super::node_state::{
     PID_DISCOVERY_INITIAL_DELAY_MS, PID_DISCOVERY_MAX_RETRIES, PID_DISCOVERY_RETRY_DELAY_MS,
     is_process_alive,
@@ -226,7 +227,7 @@ fn prepare_workspace_paths(
         .to_str()
         .ok_or_else(|| miette!(beamtalk_process::utf8_path::not_utf8(&pid_file_path)))?;
     let pid_file_path_str = escape_erlang_string(pid_file_path_str);
-    let [permit_free, permit_taken] = [&permit.free, &permit.taken].map(|path| {
+    let paths_of_permit = [&permit.free, &permit.taken, &permit.ended].map(|path| {
         // Beside the PID file, whose path is UTF-8.
         escape_erlang_string(&path.to_string_lossy())
     });
@@ -259,8 +260,7 @@ fn prepare_workspace_paths(
     );
 
     let eval_cmd = build_workspace_eval_cmd(
-        &permit_free,
-        &permit_taken,
+        &paths_of_permit,
         &pid_file_path_str,
         &startup_log_path_str,
         workspace_id,
@@ -642,6 +642,9 @@ fn record_unfinished_node(
 /// How long a node that has taken its permit may take to write its PID.
 const TAKEN_PERMIT_LIMIT: Duration = Duration::from_secs(10);
 
+/// How long to wait for a node without a permit to say that it ends itself.
+const WITHDRAWN_NODE_LIMIT: Duration = Duration::from_secs(10);
+
 /// End what is left of a start whose CLI was killed before the node had written its PID.
 /// `true` when that node can't come up any more. One that had its permit already is found
 /// by [`super::storage::get_node_info`] afterwards. Call it with the workspace's lock held.
@@ -650,6 +653,14 @@ pub(super) fn settle_cut_off_start(paths: &BeamtalkPaths, workspace_id: &str) ->
     match permit::withdraw(&dir).into_diagnostic()? {
         Withdrawn::None => Ok(false),
         Withdrawn::InTime => {
+            // The node holds its name until it gets to look for its permit, and a new one
+            // could not take that. There may be no node, if the CLI ended before the spawn.
+            let deadline = std::time::Instant::now() + WITHDRAWN_NODE_LIMIT;
+            while !permit::has_ended(&dir) && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let node = beamtalk_workspace::workspace_node_name(workspace_id);
+            let _ = wait_for_epmd_deregistration(&node, EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS);
             remove_stale_runtime_files(paths, workspace_id)?;
             Ok(true)
         }
@@ -942,8 +953,7 @@ fn read_startup_log_detail(paths: &BeamtalkPaths, workspace_id: &str) -> String 
 /// format string at a manageable indentation level.
 #[allow(clippy::too_many_arguments)]
 fn build_workspace_eval_cmd(
-    permit_free: &str,
-    permit_taken: &str,
+    [permit, taken, ended]: &[String; 3],
     pid_file_path_str: &str,
     startup_log_path_str: &str,
     workspace_id: &str,
@@ -958,7 +968,7 @@ fn build_workspace_eval_cmd(
 ) -> String {
     format!(
         "try \
-         case beamtalk_boot_report:take_permit(\"{permit_free}\", \"{permit_taken}\", \
+         case beamtalk_boot_report:take_permit(\"{permit}\", \"{taken}\", \"{ended}\", \
          \"{pid_file_path_str}\") of ok -> ok; withdrawn -> halt(0) end, \
          ok = beamtalk_boot_report:begin_boot(), \
          application:set_env(beamtalk_runtime, log_level, {log_level}), \
@@ -1053,6 +1063,10 @@ mod tests {
         record_unfinished_node(paths, &fixture.id, &info, &miette!("no port in time"));
         let detail = super::super::lifecycle::workspace_status(paths, Some(&fixture.id)).unwrap();
         assert_eq!((detail.port, detail.pid), (None, Some(pid)));
+        // It is said at once, also while the time that a start may take isn't over: no
+        // start is under way that could still finish.
+        save_starting_node(paths, &fixture.id, &info).unwrap();
+        assert!(is_starting(paths, &fixture.id));
         let err = super::super::stop_workspace(env, paths, Some(&fixture.id), false, None)
             .expect_err("the node does not answer")
             .to_string();
@@ -1214,8 +1228,7 @@ mod tests {
     #[test]
     fn build_workspace_eval_cmd_includes_all_workspace_parameters() {
         let cmd = build_workspace_eval_cmd(
-            "/ws/node-1.permit",
-            "/ws/node-1.taken",
+            &["permit", "taken", "ended"].map(|ext| format!("/ws/node.{ext}")),
             "/ws/pid",
             "/ws/startup.log",
             "my-workspace",
@@ -1230,7 +1243,9 @@ mod tests {
         );
 
         let permit = cmd
-            .find(r#"take_permit("/ws/node-1.permit", "/ws/node-1.taken", "/ws/pid")"#)
+            .find(
+                r#"take_permit("/ws/node.permit", "/ws/node.taken", "/ws/node.ended", "/ws/pid")"#,
+            )
             .expect("the node takes its permit, which writes its PID");
         assert!(
             permit < cmd.find("ensure_all_started").unwrap(),
@@ -1254,8 +1269,7 @@ mod tests {
     #[test]
     fn build_workspace_eval_cmd_includes_optional_fragments_when_present() {
         let cmd = build_workspace_eval_cmd(
-            "/ws/node-1.permit",
-            "/ws/node-1.taken",
+            &["permit", "taken", "ended"].map(|ext| format!("/ws/node.{ext}")),
             "/ws/pid",
             "/ws/startup.log",
             "ws2",

@@ -13,12 +13,13 @@
 
 a_node_takes_its_permit_once_test() ->
     with_log(fun(Log) ->
-        [Permit, Taken, Pid] = [
+        [Permit, Taken, Ended, Pid] = [
             filename:join(filename:dirname(Log), Name)
-         || Name <- ["node.permit", "node.taken", "pid"]
+         || Name <- ["node.permit", "node.taken", "node.ended", "pid"]
         ],
-        Take = fun() -> beamtalk_boot_report:take_permit(Permit, Taken, Pid) end,
+        Take = fun() -> beamtalk_boot_report:take_permit(Permit, Taken, Ended, Pid) end,
         ?assertEqual(withdrawn, Take()),
+        ?assert(filelib:is_file(Ended)),
         ?assertNot(filelib:is_file(Pid)),
         ok = file:write_file(Permit, ""),
         ?assertEqual(ok, Take()),
