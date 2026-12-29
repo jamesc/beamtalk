@@ -52,11 +52,13 @@ defmodule BtAttachWeb.Live.Next.Find do
         other -> {[], Code.error_text(other)}
       end
 
-    others_index =
-      for row <- others |> Code.other_rows() |> Enum.uniq_by(& &1.to),
-          do: entry(:other, row.name, row.kind, row.to, row.origin == "project")
+    {index ++ other_index(others), error || Code.others_error(others)}
+  end
 
-    {index ++ others_index, error || Code.others_error(others)}
+  @doc "The searchable entries of the type aliases and Erlang modules that could be read."
+  def other_index(others) do
+    for row <- others |> Code.other_rows() |> Enum.uniq_by(& &1.to),
+        do: entry(:other, row.name, row.kind, row.to, Code.place(row.origin))
   end
 
   @doc """
@@ -134,9 +136,7 @@ defmodule BtAttachWeb.Live.Next.Find do
   end
 
   # The project's own, then what it uses, then what every project has.
-  defp distance(%{"source_origin" => "project"}), do: 0
-  defp distance(%{"source_origin" => "stdlib"}), do: 2
-  defp distance(_class), do: 1
+  defp distance(class), do: class |> Code.origin() |> Code.place()
 
   defp entry(kind, label, note, to, far),
     do: %{
@@ -158,11 +158,14 @@ defmodule BtAttachWeb.Live.Next.Find do
     |> Enum.map(&String.downcase/1)
   end
 
-  # `FS` stands for the first letters of two words, as in `FactoryStore`.
-  defp typed_words(query) do
+  # `FS` may stand for the first letters of two words, as in `FactoryStore`, and `JSON`
+  # is one word.
+  defp readings(query) do
+    letters = query |> String.trim() |> String.downcase() |> String.graphemes()
+
     if query =~ ~r/^\s*[[:upper:]]{2,}\s*$/u,
-      do: query |> String.trim() |> String.downcase() |> String.graphemes(),
-      else: words(query)
+      do: [words(query), letters],
+      else: [words(query)]
   end
 
   @doc """
@@ -177,10 +180,10 @@ defmodule BtAttachWeb.Live.Next.Find do
         []
 
       q ->
-        typed = typed_words(query)
+        readings = readings(query)
 
         index
-        |> Enum.map(&{rank(&1, q, typed), &1})
+        |> Enum.map(&{readings |> Enum.map(fn typed -> rank(&1, q, typed) end) |> Enum.min(), &1})
         |> Enum.reject(&match?({nil, _}, &1))
         |> Enum.sort_by(fn {rank, entry} ->
           {rank, entry.far, entry.kind != :class, String.length(entry.label), entry.label}
@@ -190,16 +193,16 @@ defmodule BtAttachWeb.Live.Next.Find do
     end
   end
 
-  # The first letters of a class are known better than those of a method, so there
+  # The first letters of a class or a type are known better than those of a method, so there
   # the beginning of any word counts as much as the beginning of a method's name.
   defp rank(entry, q, typed) do
-    later = if entry.kind == :class, do: 0, else: 1
+    later = if entry.kind == :method, do: 1, else: 0
 
     cond do
       entry.name == q or entry.name == q <> ":" -> 0
       String.starts_with?(entry.name, q) -> 1 + later
       typed != [] and begin?(entry.words, typed) -> 2 + later
-      typed != [] and Enum.all?(typed, &begin?(entry.words, [&1])) -> 3 + later
+      typed != [] and each_begins?(entry.words, typed) -> 3 + later
       String.contains?(entry.name, q) -> 5
       true -> nil
     end
@@ -211,4 +214,15 @@ defmodule BtAttachWeb.Live.Next.Find do
 
   defp begin?([word | words], [first | rest] = typed),
     do: begin?(words, if(String.starts_with?(word, first), do: rest, else: typed))
+
+  # The same in any order, each of them another word.
+  defp each_begins?(_words, []), do: true
+  defp each_begins?(words, typed) when length(typed) > length(words), do: false
+
+  defp each_begins?(words, [first | rest]) do
+    words
+    |> Enum.uniq()
+    |> Enum.filter(&String.starts_with?(&1, first))
+    |> Enum.any?(&each_begins?(List.delete(words, &1), rest))
+  end
 end

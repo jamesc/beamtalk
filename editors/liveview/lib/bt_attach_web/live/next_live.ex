@@ -731,12 +731,12 @@ defmodule BtAttachWeb.NextLive do
   end
 
   @impl true
-  # The session it ran in is gone, and the list says so already.
   def handle_async(:find_index, result, socket) do
     {to, socket} = Find.loaded(socket, result)
     {:noreply, if(to, do: push_patch(socket, to: to), else: socket)}
   end
 
+  # The session it ran in is gone, and the list says so already.
   def handle_async(:run, _result, %{assigns: %{running: nil}} = socket), do: {:noreply, socket}
 
   def handle_async(:run, {:ok, {:statements, [code | rest]}}, socket) do

@@ -4,6 +4,7 @@
 defmodule BtAttachWeb.Live.Next.FindTest do
   use ExUnit.Case, async: true
 
+  alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Find
 
   defp class(name, selectors \\ [], origin \\ "project"),
@@ -26,6 +27,10 @@ defmodule BtAttachWeb.Live.Next.FindTest do
       assert found([class("Account", ["at:put:"])], "a pu") == ["at:put:"]
       assert found(classes, "fact error") == []
       assert found(classes, ":") == []
+
+      # All capitals are the first letters of words, or a word by themselves.
+      json = [class("JavaScriptObjectNames"), class("Ejsonite"), class("ValueFromJSON")]
+      assert found(json, "JSON") == ~w(ValueFromJSON JavaScriptObjectNames Ejsonite)
       assert found(classes, " ") == []
     end
 
@@ -44,6 +49,26 @@ defmodule BtAttachWeb.Live.Next.FindTest do
 
       assert found(classes ++ [class("ListOfOurOwn")], "list") ==
                ~w(ListOfOurOwn ListOfUsed Listed)
+    end
+
+    test "ranks type aliases and Erlang modules by where they are from, too" do
+      others = %{
+        "aliases" =>
+          {:ok,
+           for {name, origin} <- [{"ListedKind", "stdlib"}, {"ListKind", "project"}] do
+             Code.other(%{"source_origin" => origin}, name, "/" <> name, "Type alias")
+           end}
+      }
+
+      index = Find.index([class("Listed", ["listAll"], "stdlib")]) ++ Find.other_index(others)
+      labels = index |> Find.hits("list") |> Enum.map(& &1.label)
+      assert labels == ["ListKind", "Listed", "ListedKind", "listAll"]
+    end
+
+    test "each typed word needs a word of its own" do
+      assert found([class("Store")], "st st") == []
+      assert found([class("Store")], "SS") == []
+      assert found([class("StoreState")], "SS") == ["StoreState"]
     end
 
     test "puts classes before methods, and the exact name before all" do
