@@ -4558,6 +4558,10 @@ defmodule BtAttachWeb.NextLiveTest do
       changed.(view, {:error, {:unreachable, :timeout}})
       assert row(view, "Application") != nil
       refute conn |> open("/next/package/HTTP") |> row("Application")
+
+      # Nor is it known without the project.
+      lose_session(view)
+      assert row(view, "Application") == nil
     end
 
     test "says how many tests there are, and then how the last run ended", %{conn: conn} do
