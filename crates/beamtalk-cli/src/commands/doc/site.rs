@@ -1392,6 +1392,31 @@ mod tests {
     use crate::commands::test_support::utf8;
     use tempfile::TempDir;
 
+    /// The doc tests, the example corpus and the CI gates find the guide's
+    /// pages by `docs/guide-*.md`; the site has a list. A page missing from it
+    /// would be tested but never published.
+    #[test]
+    fn every_guide_page_is_on_the_site_with_a_description() {
+        let docs = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+        let mut found = 0;
+        for entry in docs.read_dir_utf8().unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name();
+            if !name.starts_with("guide-") || entry.path().extension() != Some("md") {
+                continue;
+            }
+            found += 1;
+            let page = crate::commands::doc::PROSE_PAGES
+                .iter()
+                .find(|(src, _, _)| *src == name);
+            let Some((_, output, _)) = page else {
+                panic!("docs/{name} is not in PROSE_PAGES")
+            };
+            assert_ne!(guide_page_desc(output), "", "no description for {output}");
+        }
+        assert!(found > 0, "no docs/guide-*.md found");
+    }
+
     // -----------------------------------------------------------------
     // Prose docs
     // -----------------------------------------------------------------

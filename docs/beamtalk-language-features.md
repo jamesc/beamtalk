@@ -341,7 +341,7 @@ quietly ignored.
   - <a id="dynamic-supervisor"></a>[Dynamic Supervisor](guide-supervision.md#dynamic-supervisor)
   - <a id="nested-supervisors"></a>[Nested Supervisors](guide-supervision.md#nested-supervisors)
   - <a id="lifecycle-api-returns-result-adr-0080"></a>[Lifecycle API returns Result (ADR 0080)](guide-supervision.md#lifecycle-api-returns-result-adr-0080)
-  - <a id="idempotent-startup-convention"></a>[Idempotent-startup convention](guide-supervision.md#idempotent-startup-convention)
+  - <a id="idempotent-startup-convention"></a><a id="supervisor-idempotent-startup-convention-adr-0080"></a>[Idempotent-startup convention](guide-supervision.md#idempotent-startup-convention)
   - <a id="call-site-patterns"></a>[Call-site patterns](guide-supervision.md#call-site-patterns)
   - <a id="beam-mapping-3"></a>[BEAM Mapping](guide-supervision.md#beam-mapping)
   - <a id="actor-named-registration-adr-0079"></a>[Actor Named Registration (ADR 0079)](guide-supervision.md#actor-named-registration-adr-0079)
