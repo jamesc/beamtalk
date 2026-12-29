@@ -155,7 +155,8 @@ defmodule BtAttach.Agent.Kept do
     end
   end
 
-  # The IDE ended in the middle of these, or they are still being answered.
+  # The IDE ended in the middle of these, or they are still being answered. A question without
+  # an id belongs to the turn before it: it reached the agent while that ran.
   defp with_ends(entries) do
     ended = for %{kind: :changed, turn: turn} <- entries, into: MapSet.new(), do: turn
 
@@ -163,8 +164,8 @@ defmodule BtAttach.Agent.Kept do
     |> Enum.chunk_while(
       [],
       fn
-        %{kind: :question} = entry, [] -> {:cont, [entry]}
-        %{kind: :question} = entry, before -> {:cont, Enum.reverse(before), [entry]}
+        %{kind: :question, turn: _} = entry, [] -> {:cont, [entry]}
+        %{kind: :question, turn: _} = entry, before -> {:cont, Enum.reverse(before), [entry]}
         entry, before -> {:cont, [entry | before]}
       end,
       &{:cont, Enum.reverse(&1), []}

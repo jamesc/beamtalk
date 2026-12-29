@@ -767,9 +767,10 @@ defmodule BtAttach.Agent.Conversation do
     do: Quoted.block(for %{tell: tell} <- Enum.reverse(state.entries), do: tell)
 
   # Only now it is certain that the agent has what went along. What was undone since the
-  # question was sent goes with the next one.
+  # question was sent goes with the next one. The question is the one that began the turn, not
+  # one that reached the agent in the middle of it, which has no `:turn`.
   defp told(state) do
-    question = Enum.find(state.entries, &(&1.kind == :question))
+    question = Enum.find(state.entries, &(&1.kind == :question and &1[:turn] != nil))
 
     entries =
       for entry <- state.entries do

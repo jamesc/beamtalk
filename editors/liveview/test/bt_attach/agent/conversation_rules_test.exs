@@ -1331,6 +1331,32 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       assert %{text: "Four"} = last(server)
     end
 
+    # Written into the state until a message can be sent in the middle of a turn (BT-7397).
+    test "a question in the middle of a turn begins no other one", %{server: server} do
+      worker = ask(server)
+      first = turn_of(server)
+      done(server, worker)
+      :ok = Conversation.ask(server, "Two")
+      assert_receive {:told, {:ask, {"Two", [], second}}}
+      # Undone while the agent works, so what runs doesn't have it.
+      :ok = Conversation.undone(server, first, "Undone: it.", "Undone: it.")
+
+      :sys.replace_state(server, fn state ->
+        read = %{kind: :question, text: "And?", pictures: 0, id: state.next, at: later(state)}
+        %{state | entries: [read | state.entries], next: state.next + 1}
+      end)
+
+      done(server, worker)
+      assert [%{kind: :changed, turn: ^second}] = Enum.take(all(server), -1)
+      assert Enum.count(all(server), &(&1.kind == :changed)) == 2
+      assert Conversation.questions(server, [second]) == %{second => "Two"}
+
+      :ok = Conversation.ask(server, "Three")
+      assert_receive {:told, {:ask, {"> Undone: it.\n\nThree", [], _}}}
+    end
+
+    defp later(state), do: hd(state.entries).at + 1
+
     test "nothing is told when nothing was undone", %{server: server} do
       worker = ask(server)
       done(server, worker)

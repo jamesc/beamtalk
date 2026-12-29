@@ -384,6 +384,18 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       refute_received {:odd_questions, _}
     end
 
+    test "a question in the middle of a turn has no undo of its own", %{conn: conn} do
+      [first, text, changed] = @answered
+      second = %{id: 4, kind: :question, text: "And that, too?"}
+      more = %{id: 5, kind: :text, text: "Done."}
+      # Before the second one was read, and after it.
+      Stub.set_turns(turns([change(1, "a"), change(8, "b")]))
+      view = open(conn, %{@idle | entries: [first, text, second, more, changed]})
+      assert view |> element(".said.changed") |> render() =~ "2 changes in Counter"
+      view |> element(".said.changed button", "Undo") |> render_click()
+      assert {:revert_entries, [1, 8]} in Stub.calls()
+    end
+
     test "what stays is said before the click", %{conn: conn} do
       mine = change(3, "b", turn: nil, authorKind: "human")
       Stub.set_turns(turns([change(1, "a"), change(2, "b"), mine]))

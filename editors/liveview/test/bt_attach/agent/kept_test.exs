@@ -82,6 +82,24 @@ defmodule BtAttach.Agent.KeptTest do
     assert Kept.questions(nil, ["t3"]) == %{}
   end
 
+  test "a question that came in the middle of a turn is part of it", %{dir: dir} do
+    head = head()
+    began = %{kind: :question, text: "One", pictures: 0, turn: "t1", began: 10}
+    kept = [began, %{kind: :question, text: "And", pictures: 0}, %{kind: :text, text: "So."}]
+    ended = &%{kind: :changed, turn: "t1", began: 10, ended: &1}
+
+    # The end stands below all of it, whether another turn follows or not.
+    Kept.store(dir, head, kept)
+    assert {:ok, _, entries} = Kept.load(dir, head.id)
+    assert entries == kept ++ [ended.(nil)]
+
+    next = %{kind: :question, text: "Two", pictures: 0, turn: "t2", began: 20}
+    Kept.store(dir, head, kept ++ [next])
+    assert {:ok, _, entries} = Kept.load(dir, head.id)
+    assert Enum.take(entries, 5) == kept ++ [ended.(20), next]
+    assert Kept.questions(dir, ["t1"]) == %{"t1" => %{id: head.id, text: "One"}}
+  end
+
   test "notes that were left are taken once, and go with their conversation", %{dir: dir} do
     head = head()
     Kept.store(dir, head, [])
