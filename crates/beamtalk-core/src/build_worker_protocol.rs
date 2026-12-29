@@ -17,7 +17,7 @@
 //! that first line must never change; the rest may, with a new [`VERSION`].
 //! Pinned to `tests/conformance/build_worker_protocol_conformance.json`.
 
-use crate::ffi_type_specs::{RuntimeLayout, find_runtime_dir_with_layout};
+use crate::ffi_type_specs::{RuntimeLayout, dist_checkout, find_runtime_dir_with_layout};
 use beamtalk_cerl_doc::escape::escape_erlang_string;
 use miette::IntoDiagnostic;
 use std::io::BufRead;
@@ -108,10 +108,16 @@ impl RuntimeMismatch {
 
 fn repair(program: &Path, runtime: &Path, layout: RuntimeLayout) -> String {
     let (RuntimeLayout::Dev, Some(checkout)) = (layout, runtime.parent()) else {
-        return "Install Beamtalk again.".to_string();
+        return match dist_checkout(program) {
+            // The runtime beside the program, not one that the environment names.
+            Some(checkout) if is_under(runtime, &checkout.join("dist")) => {
+                format!("Run `just dist` in {}.", checkout.display())
+            }
+            _ => "Install Beamtalk again.".to_string(),
+        };
     };
-    // `just build` leaves `dist/` alone, and a program there finds the
-    // checkout's runtime before its own.
+    // The program in `dist/` has no runtime beside it, or the environment names
+    // the checkout's. `just build` makes that one and leaves `dist/` alone.
     if is_under(program, &checkout.join("dist")) {
         return format!(
             "Run `just build` and `just dist` in {}.",
@@ -247,6 +253,35 @@ mod tests {
         assert!(
             installed.ends_with("Install Beamtalk again."),
             "{installed}"
+        );
+    }
+
+    /// A program in a checkout's `dist/` uses the runtime beside it (BT-7352),
+    /// which no installer put there.
+    #[test]
+    fn a_dist_copy_with_its_own_runtime_is_built_again_by_just_dist() {
+        let dir = tempfile::tempdir().unwrap();
+        let checkout = crate::paths::canonicalize(dir.path()).unwrap();
+        let runtime = checkout.join("dist/lib/beamtalk");
+        let ebin = runtime.join("lib/beamtalk_runtime/ebin");
+        for dir in [&ebin, &checkout.join("dist/bin"), &checkout.join("runtime")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(ebin.join("beamtalk.beam"), "").unwrap();
+        std::fs::write(checkout.join("runtime/rebar.config"), "").unwrap();
+        let program = checkout.join("dist/bin/beamtalk");
+        assert_eq!(
+            repair(&program, &runtime, RuntimeLayout::Installed),
+            format!("Run `just dist` in {}.", checkout.display())
+        );
+        // Another install, named by BEAMTALK_RUNTIME_DIR.
+        assert_eq!(
+            repair(
+                &program,
+                Path::new("/opt/lib/beamtalk"),
+                RuntimeLayout::Installed
+            ),
+            "Install Beamtalk again."
         );
     }
 }
