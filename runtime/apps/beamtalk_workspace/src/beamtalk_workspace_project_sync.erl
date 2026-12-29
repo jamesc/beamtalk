@@ -30,6 +30,7 @@ Extracted from beamtalk_repl_ops_load (BT-4706).
 
 %% Shared sync logic callable from both protocol handler and primitives.
 -export([sync_project/2]).
+-export_type([progress/0]).
 
 %% Used by the native-source authoring path and the `load-source` op in
 %% beamtalk_repl_ops_load (previously TEST-only exports of the same module).
@@ -50,7 +51,7 @@ Extracted from beamtalk_repl_ops_load (BT-4706).
     filter_mtimes_under_project/3,
     %% White-box coverage for the pure load-result-shape helpers
     %% behind sync_project/2 and handle_term/4's `load-source` clause.
-    build_incremental_summary/6
+    build_incremental_summary/7
 ]).
 
 -endif.
@@ -68,6 +69,8 @@ order, and returns a result map with summary statistics.
 
 `Options` is a map with optional keys:
   - `include_tests` (boolean, default false) — include test/ directory
+  - `test_files` (list of paths) — with `include_tests`, load only these files of test/, and those
+    that are loaded already
   - `force` (boolean, default false) — recompile all files regardless of mtime
   - `session_pid` (pid() | undefined) — REPL session for module tracking
   - `package_name` (binary()) — the project's package name, as supplied by the
@@ -75,9 +78,14 @@ order, and returns a result map with summary statistics.
     absent it falls back to the `root_package` runtime fact if `Path` is the
     launcher's project root (see `resolve_package_name/2`).
 
+  - `progress` (`t:progress/0`) — told about each file before it is compiled and before it is
+    loaded. With its answer `stop` that file and those after it stay as they are, and the next
+    sync loads them.
+
 Returns `{ok, ResultMap}` where ResultMap contains:
   - `classes` — list of loaded class name binaries
   - `errors` — list of structured error maps
+  - `stopped` — how many files were left because of a `stop` (`progress`)
   - `summary` — human-readable summary binary
   - `changed_count` — number of files reloaded
   - `unchanged_count` — number of unchanged files
@@ -101,6 +109,8 @@ sync_project(Path, Options) ->
     Force = maps:get(force, Options, false),
     SessionPid = maps:get(session_pid, Options, undefined),
     AbsPath = beamtalk_repl_paths:project_file(Path),
+    TestFiles = maps:get(test_files, Options, all),
+    Progress = maps:get(progress, Options, fun(_, _, _) -> continue end),
     PackageName = resolve_package_name(AbsPath, maps:get(package_name, Options, undefined)),
     ManifestPath = filename:join(AbsPath, "beamtalk.toml"),
     case filelib:is_file(ManifestPath) of
@@ -127,7 +137,12 @@ sync_project(Path, Options) ->
                             add_warnings(
                                 ToolchainWarnings,
                                 do_sync_project(
-                                    AbsPath, IncludeTests, Force, SessionPid, PackageName
+                                    AbsPath,
+                                    IncludeTests andalso TestFiles,
+                                    Force,
+                                    SessionPid,
+                                    PackageName,
+                                    Progress
                                 )
                             );
                         {error, _} = Unsupported ->
@@ -191,10 +206,15 @@ add_warnings(New, {ok, #{warnings := Warnings} = Result}) ->
 add_warnings(_New, {error, _} = Error) ->
     Error.
 
+%% Which files of test/ a sync loads.
+-type tests() :: false | all | [string()].
+
 -doc "Core sync logic, called after validating beamtalk.toml exists.".
--spec do_sync_project(string(), boolean(), boolean(), pid() | undefined, binary() | undefined) ->
+-spec do_sync_project(
+    string(), tests(), boolean(), pid() | undefined, binary() | undefined, progress()
+) ->
     {ok, map()} | {error, #beamtalk_error{}}.
-do_sync_project(AbsPath, IncludeTests, Force0, SessionPid, PackageName) ->
+do_sync_project(AbsPath, Tests, Force0, SessionPid, PackageName, Progress) ->
     %% ADR 0098 Phase 4: provenance gate, evaluated BEFORE any module is loaded so
     %% a failure leaves the code server in its pre-attach state (no partial loads
     %% to roll back, per ADR §4).
@@ -223,12 +243,13 @@ do_sync_project(AbsPath, IncludeTests, Force0, SessionPid, PackageName) ->
                     ),
                 Result = do_sync_project_clean(
                     AbsPath,
-                    IncludeTests,
+                    Tests,
                     Force0 orelse ProvenanceStale,
                     SessionPid,
                     PackageName,
                     LoadWait,
-                    Loaded
+                    Loaded,
+                    Progress
                 ),
                 add_warnings([<<"Dependency versions: ", N/binary>> || N <- Notes], Result)
             end
@@ -244,16 +265,18 @@ do_sync_project(AbsPath, IncludeTests, Force0, SessionPid, PackageName) ->
 
 -spec do_sync_project_clean(
     string(),
-    boolean(),
+    tests(),
     boolean(),
     pid() | undefined,
     binary() | undefined,
     beamtalk_repl_loader_support:load_wait(),
-    beamtalk_workspace_dependency_sync:loaded()
+    beamtalk_workspace_dependency_sync:loaded(),
+    progress()
 ) -> {ok, map()}.
 do_sync_project_clean(
-    AbsPath, IncludeTests, Force, SessionPid, PackageName, LoadWait, LoadedDependencies
+    AbsPath, Tests, Force, SessionPid, PackageName, LoadWait, LoadedDependencies, Progress
 ) ->
+    IncludeTests = Tests =/= false,
     #{
         reloaded := ReloadedDeps,
         recompile := RecompileAll,
@@ -287,7 +310,12 @@ do_sync_project_clean(
             true -> beamtalk_workspace_project_files:scan_tests(AbsPath);
             false -> #{files => [], left_out => []}
         end,
-    BtFound = SrcFound ++ TestFound,
+    PreviousMtimes =
+        case beamtalk_workspace_meta:get_file_mtimes() of
+            {ok, Mtimes} -> Mtimes;
+            {error, _} -> #{}
+        end,
+    BtFound = SrcFound ++ wanted_tests(TestFound, Tests, PreviousMtimes),
     AllBtFiles = found_paths(BtFound),
     NativeDir = filename:join(AbsPath, "native"),
     %% On the test-load path (include_tests=true), also discover
@@ -305,11 +333,6 @@ do_sync_project_clean(
             " is not valid UTF-8. File and folder names must be valid UTF-8: rename it.">>
      || File <- lists:sort(SrcLeftOut ++ TestLeftOut ++ NativeLeftOut)
     ],
-    PreviousMtimes =
-        case beamtalk_workspace_meta:get_file_mtimes() of
-            {ok, Mtimes} -> Mtimes;
-            {error, _} -> #{}
-        end,
     %% Scope previous-mtime tracking to the project being synced.
     %% The workspace meta table accumulates mtimes for every project ever
     %% loaded into this workspace, so unfiltered classification would treat
@@ -456,7 +479,7 @@ do_sync_project_clean(
     %% Loads in a session answer their warnings, those in this process queue them.
     {
         {
-            {AllClasses, FileErrors, SessionWarnings, Together},
+            {AllClasses, FileErrors, SessionWarnings, Together, Stopped},
             {OtherErrors, OtherStale},
             {SubclassErrors, SubclassWarnings}
         },
@@ -466,7 +489,7 @@ do_sync_project_clean(
             Sources = #{
                 live => LiveSources, live_first => Recompiled ++ PutOff, tracked => TrackedSources
             },
-            Loaded = load_files(SortedChanged, Plan, Sources, SessionPid, LoadWait),
+            Loaded = load_files(SortedChanged, Plan, Sources, SessionPid, LoadWait, Progress),
             Others = reload_other_users(OtherUses, LoadWait),
             {Loaded, Others, recompile_subclasses(LoadWait)}
         end),
@@ -484,9 +507,11 @@ do_sync_project_clean(
         beamtalk_native_text:to_native(maps:get(<<"path">>, E))
      || E <- FileErrors
     ]),
+    %% Neither loaded nor failed: those that a stop left.
+    NotLoaded = sets:union(BtErrorPaths, sets:from_list(Stopped)),
     FileStale = [
         Use
-     || {File, Uses} <- maps:to_list(FileUses), sets:is_element(File, BtErrorPaths), Use <- Uses
+     || {File, Uses} <- maps:to_list(FileUses), sets:is_element(File, NotLoaded), Use <- Uses
     ],
     %% Those of another project's sync stay.
     StillStale =
@@ -497,7 +522,7 @@ do_sync_project_clean(
     SuccessfulBtMtimes = [
         {P, M}
      || {P, M} <- PreLoadMtimes,
-        not sets:is_element(P, BtErrorPaths)
+        not sets:is_element(P, NotLoaded)
     ],
     record_file_mtimes_from_snapshot(SuccessfulBtMtimes),
     BroughtBack = removed_protocols_loaded(
@@ -506,7 +531,7 @@ do_sync_project_clean(
     %% A file that failed is still to be loaded: the next sync tries it again, though
     %% it may not have changed (a dependency did, or the load was forced). So is a
     %% loaded test file, which only a sync with tests compiles.
-    Failed = sets:to_list(sets:union(ErlErrorPaths, BtErrorPaths)),
+    Failed = sets:to_list(sets:union(ErlErrorPaths, NotLoaded)),
     ToLoadWithTests = [
         P
      || RecompileAll,
@@ -537,14 +562,14 @@ do_sync_project_clean(
     %% redefinitions produce a clear diagnostic instead of silent eviction.
     CollisionWarnings = collect_load_warnings(AllClasses),
     TotalFiles = length(AllFiles) + DeletedCount,
-    ChangedCount = length(SortedChanged) + length(ChangedErl),
+    ChangedCount = length(SortedChanged) - length(Stopped) + length(ChangedErl),
     UnchangedCount = length(UnchangedBt) - length(Recompiled) + length(UnchangedErl),
     %% BT-6528: a file that failed to compile was not reloaded. Count distinct
     %% failing paths (one file can carry several diagnostics).
     FailedCount = sets:size(sets:union(ErlErrorPaths, BtErrorPaths)),
     %% Native files can be recompiled although unchanged (test load, header
     %% change), so the reloaded count is taken over what was attempted.
-    AttemptedCount = length(SortedChanged) + length(NativeToCompile),
+    AttemptedCount = length(SortedChanged) - length(Stopped) + length(NativeToCompile),
     DepErrorMsgs = [format_dep_error(Mod, Reason) || {Mod, Reason} <- DepErrors],
     {ok, #{
         classes => ClassNames,
@@ -553,8 +578,15 @@ do_sync_project_clean(
         warnings => LeftOut ++ DepWarnings ++ NativesInUse ++ CollisionWarnings ++ BroughtBack ++
             LoadWarnings,
         dependencies => ReloadedDeps,
+        stopped => length(Stopped),
         summary => build_incremental_summary(
-            AttemptedCount, TotalFiles, UnchangedCount, DeletedCount, FailedCount, ReloadedDeps
+            AttemptedCount,
+            TotalFiles,
+            UnchangedCount,
+            DeletedCount,
+            FailedCount,
+            length(Stopped),
+            ReloadedDeps
         ),
         changed_count => ChangedCount,
         failed_count => FailedCount,
@@ -562,6 +594,14 @@ do_sync_project_clean(
         deleted_count => DeletedCount,
         total_files => TotalFiles
     }}.
+
+%% Those that are loaded already stay, and are loaded again when they changed.
+-spec wanted_tests([Found], tests(), beamtalk_workspace_meta:file_mtimes()) -> [Found] when
+    Found :: beamtalk_workspace_project_files:found_file().
+wanted_tests(Found, Tests, Loaded) when is_list(Tests) ->
+    [F || #{path := Path} = F <- Found, lists:member(Path, Tests) orelse is_map_key(Path, Loaded)];
+wanted_tests(Found, _All, _Loaded) ->
+    Found.
 
 -spec compiled_together([map()]) -> beamtalk_workspace_shape_recheck_worker:compiled().
 compiled_together(Classes) ->
@@ -646,6 +686,10 @@ launcher_project_path() ->
     %% What the workspace held for each file when the sync read the sources.
     tracked := #{string() => beamtalk_repl_loader_support:tracked_sources()}
 }.
+-doc "Told what comes next: `Done` of `Total` files are compiled, or loaded, before it.".
+-type progress() :: fun(
+    (compiling | loading, Done :: non_neg_integer(), Total :: pos_integer()) -> continue | stop
+).
 -type definition() :: binary() | {protocol, binary()}.
 %% The compile options of one load.
 -type project_batch() :: #{
@@ -1176,10 +1220,11 @@ A new class or protocol that can't be loaded leaves the classes that need it as 
     [load_step()],
     sources(),
     pid() | undefined,
-    beamtalk_repl_loader_support:load_wait()
+    beamtalk_repl_loader_support:load_wait(),
+    progress()
 ) ->
-    {[map()], [map()], [binary()], Together :: boolean()}.
-load_files(Sorted, Plan, #{live := LiveSources} = Sources, SessionPid, LoadWait) ->
+    {[map()], [map()], [binary()], Together :: boolean(), Stopped :: [string()]}.
+load_files(Sorted, Plan, #{live := LiveSources} = Sources, SessionPid, LoadWait, Progress) ->
     %% BT-4378: every compile of this batch carries the same `project_batch'
     %% token (merged into the compile options with the indexes), so the
     %% compiler port verifies the project scope once per load, not per file
@@ -1189,7 +1234,9 @@ load_files(Sorted, Plan, #{live := LiveSources} = Sources, SessionPid, LoadWait)
         [Path || #{path := Path} <- Plan], Modules, LiveSources, LoadWait
     ),
     Refers = #{Class => Refs || #{new := New, refers := Refs} <- Plan, Class <- New},
-    {Compiled, Edits0} = compile_first(Plan, Refers, Modules, LiveSources, Batch),
+    {Compiled, Edits0} = compile_first(
+        Plan, Refers, Modules, LiveSources, Batch, tell(compiling, Plan, Progress)
+    ),
     Protocols = loaded_protocols(),
     Load = fun(Path, FileBatch, Edits) ->
         Next = beamtalk_workspace_edit_executor:next_edit(Edits),
@@ -1215,39 +1262,52 @@ load_files(Sorted, Plan, #{live := LiveSources} = Sources, SessionPid, LoadWait)
             end,
         {Result, Edits1}
     end,
-    {Done, Missing, _} = each_file(Plan, Refers, Batch, Load, Edits0),
+    {Done, Missing, _} = each_file(
+        Plan, Refers, Batch, Load, Edits0, tell(loading, Plan, Progress)
+    ),
+    Stopped = [Path || #{path := Path} <- Plan, not is_map_key(Path, Done)],
     %% A superclass is loaded before a new class below it, also when it refers to that.
     TooSoon = [
         {Class, Root}
      || #{path := Path, replaces := true} = Step <- Plan,
-        {[_ | _] = Classes, _, _} <- [maps:get(Path, Done)],
+        {ok, {[_ | _] = Classes, _, _}} <- [maps:find(Path, Done)],
         Root <- missing_for(Step, Refers, Missing),
         #{name := Class} <- Classes
     ],
     StepOf = #{Path => Step || #{path := Path} = Step <- Plan},
     {Classes, Errors, Warnings} = lists:unzip3([
-        name_too_soon(Step, TooSoon, maps:get(Path, Done))
-     || Path <- Sorted, #{Path := Step} <- [StepOf]
+        name_too_soon(Step, TooSoon, What)
+     || Path <- Sorted, #{Path := Step} <- [StepOf], {ok, What} <- [maps:find(Path, Done)]
     ]),
     Together = length(Plan) < 2 orelse batch_known(Batch),
-    {lists:append(Classes), lists:append(Errors), lists:append(Warnings), Together}.
+    {lists:append(Classes), lists:append(Errors), lists:append(Warnings), Together, Stopped}.
 
 %% Whether each file was compiled with what is in the others.
 -spec batch_known(project_batch()) -> boolean().
 batch_known(#{project_batch := Token}) ->
     beamtalk_compiler:batch_known(Token) =:= true.
 
+%% Asks `Progress` with the number of files that are done.
+-spec tell(compiling | loading, [load_step()], progress()) ->
+    fun((non_neg_integer()) -> continue | stop).
+tell(What, Plan, Progress) ->
+    Total = length(Plan),
+    fun(Done) -> Progress(What, Done, Total) end.
+
 %% Go through the files of `Plan` with `Do`, which loads or compiles one with the options of the
 %% batch, and leave out those that need a new class that failed. Answers what became of each file,
-%% and what is missing at the end. `State` goes from one `Do` to the next.
+%% and what is missing at the end. `State` goes from one `Do` to the next. `Ask` is asked before each
+%% file: after a `stop` nothing is done with the others, and the answer doesn't have them.
 -spec each_file(
-    [load_step()], #{binary() => [binary()]}, project_batch(), Do, State
+    [load_step()], #{binary() => [binary()]}, project_batch(), Do, State, Ask
 ) -> {#{string() => {[map()], [map()], [binary()]}}, missing(), State} when
     Do :: fun(
         (string(), project_batch(), State) -> {{{ok, [map()]} | {error, term()}, [binary()]}, State}
-    ).
-each_file(Plan, Refers, Batch0, Do, State0) ->
-    {Done, _, Missing, State} = lists:foldl(
+    ),
+    Ask :: fun((non_neg_integer()) -> continue | stop).
+each_file(Plan, Refers, Batch0, Do, State0, Ask) ->
+    {Done, _, Missing, State} = fold_until_stop(
+        Ask,
         fun(#{path := Path, new := New} = Step, {DoneAcc, Batch, MissingAcc, StateAcc}) ->
             {{Result, Warnings}, State1} =
                 case {Step, missing_for(Step, Refers, MissingAcc)} of
@@ -1285,18 +1345,37 @@ each_file(Plan, Refers, Batch0, Do, State0) ->
     ),
     {Done, Missing, State}.
 
+-spec fold_until_stop(fun((non_neg_integer()) -> continue | stop), fun((A, Acc) -> Acc), Acc, [A]) ->
+    Acc.
+fold_until_stop(Ask, Do, Acc0, Items) ->
+    Step = fun
+        Step(_Done, [], Acc) ->
+            Acc;
+        Step(Done, [Item | Rest], Acc) ->
+            case Ask(Done) of
+                continue -> Step(Done + 1, Rest, Do(Item, Acc));
+                stop -> Acc
+            end
+    end,
+    Step(0, Items, Acc0).
+
 %% Compile all files before the first is loaded, so that nothing but the loads lies between two of
 %% them. Answers the results, and the edits of the workspace that had started before.
 -spec compile_first(
-    [load_step()], #{binary() => [binary()]}, modules(), #{string() => string()}, project_batch()
+    [load_step()],
+    #{binary() => [binary()]},
+    modules(),
+    #{string() => string()},
+    project_batch(),
+    fun((non_neg_integer()) -> continue | stop)
 ) ->
     {
         #{string() => beamtalk_workspace_compile_first:compiled()},
         beamtalk_workspace_edit_executor:edits()
     }.
-compile_first(Plan, _Refers, _Modules, _LiveSources, _Batch) when length(Plan) < 2 ->
+compile_first(Plan, _Refers, _Modules, _LiveSources, _Batch, _Ask) when length(Plan) < 2 ->
     {#{}, none};
-compile_first(Plan, Refers, Modules, LiveSources, Batch) ->
+compile_first(Plan, Refers, Modules, LiveSources, Batch, Ask) ->
     %% In an edit, so that all that started before are over.
     case
         beamtalk_repl_loader_support:run_edit(
@@ -1305,13 +1384,18 @@ compile_first(Plan, Refers, Modules, LiveSources, Batch) ->
     of
         %% Nobody counts the edits, so no result could be used.
         none -> {#{}, none};
-        Edits -> {compile_files_first(Plan, Refers, Modules, LiveSources, Batch), Edits}
+        Edits -> {compile_files_first(Plan, Refers, Modules, LiveSources, Batch, Ask), Edits}
     end.
 
 -spec compile_files_first(
-    [load_step()], #{binary() => [binary()]}, modules(), #{string() => string()}, project_batch()
+    [load_step()],
+    #{binary() => [binary()]},
+    modules(),
+    #{string() => string()},
+    project_batch(),
+    fun((non_neg_integer()) -> continue | stop)
 ) -> #{string() => beamtalk_workspace_compile_first:compiled()}.
-compile_files_first(Plan, Refers, Modules, LiveSources, Batch) ->
+compile_files_first(Plan, Refers, Modules, LiveSources, Batch, AskFirst) ->
     Compile = fun(Path, FileBatch, Pool) ->
         #{Path := Module} = Modules,
         Ask = fun() ->
@@ -1326,7 +1410,7 @@ compile_files_first(Plan, Refers, Modules, LiveSources, Batch) ->
     Pool0 = beamtalk_workspace_compile_first:start(
         length(Plan), erlang:system_info(schedulers_online)
     ),
-    {_, _, Pool} = each_file(Plan, Refers, Batch, Compile, Pool0),
+    {_, _, Pool} = each_file(Plan, Refers, Batch, Compile, Pool0, AskFirst),
     beamtalk_workspace_compile_first:finish(Pool).
 
 -spec ask_for_file(string(), file_module(), #{string() => string()}, map()) ->
@@ -1987,10 +2071,11 @@ when there are any.
     non_neg_integer(),
     non_neg_integer(),
     non_neg_integer(),
+    non_neg_integer(),
     [binary()]
 ) -> binary().
 build_incremental_summary(
-    ChangedCount, TotalFiles, UnchangedCount, DeletedCount, FailedCount, ReloadedDeps
+    ChangedCount, TotalFiles, UnchangedCount, DeletedCount, FailedCount, StoppedCount, ReloadedDeps
 ) ->
     BaseParts = [
         "Reloaded ",
@@ -2005,7 +2090,8 @@ build_incremental_summary(
          || {N, Label} <- [
                 {UnchangedCount, "unchanged"},
                 {DeletedCount, "deleted"},
-                {FailedCount, "failed"}
+                {FailedCount, "failed"},
+                {StoppedCount, "left when stopped"}
             ],
             N > 0
         ],

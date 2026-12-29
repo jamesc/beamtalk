@@ -222,16 +222,16 @@ ops() ->
             [<<"selector">>, <<"class">>],
             workspace,
             read,
-            <<"What is in the project's test files, loaded or not. `kind`: `classes`, `senders` (with `selector`), `tests-of` or `class` (with `class`). While `state` is `reading`, ask again a moment later.">>
+            <<"What is in the project's test files, loaded or not. `kind`: `classes`, `senders` (with `selector`), `tests-of` or `class` (with `class`), or `load`. While `state` is `reading`, ask again a moment later.">>
         ),
         e(
             <<"load-tests">>,
             beamtalk_repl_ops_dev,
             [],
-            [<<"run">>],
+            [<<"run">>, <<"background">>, <<"class">>],
             compiler,
             change,
-            <<"`run`: an id that `cancel-tests` can stop the load by.">>
+            <<"`run`: an id that `cancel-tests` can stop the load by. `class`: load only that test class and what it needs. With `background` true it goes on without the client, and `project-tests` with the kind `load` tells how far it is.">>
         ),
         %% Whoever may start a run may stop it, so `change` like `test`.
         e(

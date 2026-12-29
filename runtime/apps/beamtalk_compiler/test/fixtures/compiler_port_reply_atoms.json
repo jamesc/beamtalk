@@ -93,6 +93,7 @@
   "return_type",
   "same",
   "selector",
+  "shared",
   "selector_not_found",
   "self",
   "self_after",
