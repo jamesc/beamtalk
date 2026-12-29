@@ -8269,6 +8269,7 @@ Node current actorsOf: Counter           // => Result ok: #(...)
 Node connected collect: [:n | n shapeSkew unwrap]
 Program rootSupervisor                   // running application's root supervisor, or nil
 (Package named: "my_app") supervisorClass  // declared [application] supervisor class, or nil
+(Package named: "my_app") repository       // the address of its source in beamtalk.toml, or nil
 ```
 
 ### Class-based reload via `Behaviour >> reload`

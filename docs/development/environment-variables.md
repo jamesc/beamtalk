@@ -2,7 +2,7 @@
 
 Every environment variable the code reads, with what it does. `scripts/ci/check_env_docs.py` (run by `just lint-env-docs`, part of `just lint`) fails when code reads a name that is not a row in a table below, and when a row names a variable nothing reads.
 
-The check scans `*.rs`, `*.erl`, `*.hrl`, `*.ex`, `*.exs` and `*.escript` for `env::var`, `env!`, `option_env!`, `os:getenv`, `System.get_env`, the helper wrappers `require_env`/`env_or*`/`env_flag*`/`read_env*`, and `*ENV*`/`*VAR*` constants. In `*.sh`/`*.bash` it finds `$NAME` / `${NAME}` only when the name starts with `BEAMTALK_`, `BT_`, `E2E_`, `VS_BENCH_` or `VD_BENCH_`. Cargo's own build-script variables (`OUT_DIR`, `CARGO_MANIFEST_DIR`, `CARGO_PKG_VERSION`, `CARGO_CFG_*`) are exempt.
+The check scans `*.rs`, `*.erl`, `*.hrl`, `*.ex`, `*.exs` and `*.escript` for `env::var`, `env!`, `option_env!`, `os:getenv`, `System.get_env`, the helper wrappers `require_env`/`env_or*`/`env_flag*`/`read_env*`, and `*ENV*`/`*VAR*` constants. In `*.sh`/`*.bash` it finds `$NAME` / `${NAME}` only when the name starts with `BEAMTALK_`, `BT_`, `E2E_`, `VS_BENCH_` or `VD_BENCH_`. Cargo's own build-script variables (`OUT_DIR`, `CARGO_MANIFEST_DIR`, `CARGO_PKG_*`, `CARGO_CFG_*`) are exempt.
 
 **What the check cannot see:** un-prefixed shell knobs (for example `SKIP_ERLANG`, `SKIP_NODE`, `SKIP_NET`, `MISE_*` and `SKILLS_INIT_*` in `scripts/setup-cloud.sh` and `scripts/cloud-doctor.sh`, `PREFIX` in `scripts/install.sh`), because a shell variable without a project prefix cannot be told from a script-local one; names built at run time; and wrappers with other names. Read the header comment of each script for those.
 

@@ -472,6 +472,8 @@ fn package_identity_names_stdlib_for_manifest_less_stdlib_mode() {
         version: "0.1.0".to_string(),
         description: None,
         licenses: None,
+        repository: None,
+        documentation: None,
         strict_deps: false,
         min_beamtalk: None,
     };
