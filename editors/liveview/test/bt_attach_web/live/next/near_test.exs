@@ -36,7 +36,16 @@ defmodule BtAttachWeb.Live.Next.NearTest do
 
     # A variable, also one of an earlier statement, that has the name of the message.
     assert offers("b count + count", "count", ["counts"]) == [{"counts", "b counts + count"}]
-    assert offers("b foo; cnt;cnt", "cnt", ["count"]) == [{"count", "b foo; count;count"}]
+    assert offers("b foo;cnt; bar", "cnt", ["count"]) == [{"count", "b foo;count; bar"}]
+    # Another receiver may have the name, and a string is no message.
+    assert offers("a cnt + b cnt", "cnt", ["count"]) == []
+
+    assert offers("é say: \"é putt: 2, a cnt\" putt: 3", "say:putt:", ["say:put:"]) ==
+             [{"say:put:", "é say: \"é putt: 2, a cnt\" put: 3"}]
+
+    assert offers("Acount new: (Acount new)", "Acount", ["Account"]) ==
+             [{"Account", "Account new: (Account new)"}]
+
     assert offers("(b at: 1) cnt", "cnt", ["count"]) == [{"count", "(b at: 1) count"}]
     assert offers("cnt + 1", "cnt", ["count"]) == []
 

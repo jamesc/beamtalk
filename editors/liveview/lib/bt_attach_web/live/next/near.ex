@@ -58,9 +58,22 @@ defmodule BtAttachWeb.Live.Next.Near do
 
     word = Regex.compile!(starts <> name <> ends, "u")
 
-    if Regex.match?(word, code),
-      do: {:cont, Regex.replace(word, code, fn _ -> to end)},
-      else: {:halt, nil}
+    # What stands in a string is no message. The same length keeps the places.
+    bare = Regex.replace(~r/"[^"]*"/, code, &String.duplicate("\"", byte_size(&1)))
+    found = word |> Regex.scan(bare, return: :index) |> Enum.map(&hd/1)
+
+    # Twice the same message: another receiver may well have it. A class is wrong each time.
+    if found == [] or (length(found) > 1 and not (from =~ ~r/\A[[:upper:]]/u)) do
+      {:halt, nil}
+    else
+      {:cont,
+       found
+       |> Enum.reverse()
+       |> Enum.reduce(code, fn {at, size}, code ->
+         binary_part(code, 0, at) <>
+           to <> binary_part(code, at + size, byte_size(code) - at - size)
+       end)}
+    end
   end
 
   @doc """
