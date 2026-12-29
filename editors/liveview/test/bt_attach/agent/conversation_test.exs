@@ -99,7 +99,7 @@ defmodule BtAttach.Agent.ConversationTest do
     # Python adds LC_CTYPE itself.
     assert Map.keys(env) --
              ~w(HOME PATH USER LOGNAME LANG LC_ALL LC_CTYPE TMPDIR TMP TEMP PWD SHLVL _
-               CLAUDE_CODE_DISABLE_AUTO_MEMORY) ==
+               CLAUDE_CODE_DISABLE_AUTO_MEMORY CLAUDE_CODE_AUTO_COMPACT_WINDOW) ==
              []
 
     assert {:ok, %{project: ^cwd}} = BtAttach.Agent.Target.find()
@@ -228,6 +228,15 @@ defmodule BtAttach.Agent.ConversationTest do
 
     assert %{entries: [%{kind: :question}, %{kind: :text}], todo: [_, _, _]} =
              until(&(&1.status == :idle))
+  end
+
+  test "it says how full its memory is, and that it was summed up", %{server: server} do
+    assert answer(server, "memory 150000 1000000").memory == %{used: 150_000, room: 400_000}
+    :ok = Conversation.ask(server, "sums 20000 200000")
+    assert until(& &1.summing).status == :running
+    snapshot = until(&(&1.status == :idle))
+    assert snapshot.memory == %{used: 20_000, room: 200_000}
+    assert %{kind: :note, text: "Claude Code summed" <> _} = Enum.at(snapshot.entries, -2)
   end
 
   @tag idle_ms: 500
