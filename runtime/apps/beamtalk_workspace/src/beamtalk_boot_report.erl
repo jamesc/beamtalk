@@ -29,7 +29,7 @@ so a message logged just before the node ends is not lost.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([take_permit/3, begin_boot/0, started/1, failed/3, failed/4]).
+-export([take_permit/4, begin_boot/0, started/1, failed/3, failed/4]).
 %% For a start inside a node that goes on (`beamtalk_workspace_application`).
 -export([capture/1, explain/4, now_logged/0]).
 -ifdef(TEST).
@@ -45,16 +45,17 @@ so a message logged just before the node ends is not lost.
 
 -doc """
 Take the permit that the CLI gave this node, and make it the PID file. `withdrawn` when
-the start was ended before: the node must then end itself, as nobody would find it.
+the start was ended before: the node must then end itself, as nobody would find it. That
+it does so is what `Ended` says.
 """.
--spec take_permit(file:filename_all(), file:filename_all(), file:filename_all()) ->
-    ok | withdrawn.
-take_permit(Permit, Taken, PidPath) ->
+-spec take_permit(Path, Path, Path, Path) -> ok | withdrawn when Path :: file:filename_all().
+take_permit(Permit, Taken, Ended, PidPath) ->
     case file:rename(Permit, Taken) of
         ok ->
             ok = file:write_file(Taken, os:getpid()),
             ok = file:rename(Taken, PidPath);
         {error, enoent} ->
+            _ = file:write_file(Ended, <<>>),
             withdrawn
     end.
 

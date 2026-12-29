@@ -500,13 +500,16 @@ fn unsaved_edits_of_running(paths: &BeamtalkPaths, workspace_id: &str) -> Result
 }
 
 /// The workspace's node. One that still starts, although its start was killed, is waited
-/// for: before it has its port it can only be killed.
+/// for: before it has its port it can only be killed. A start that gave up on its node has
+/// recorded it in `node.info`, and nobody knows whether such a node comes up.
 fn node_once_started(paths: &BeamtalkPaths, workspace_id: &str) -> Result<Option<NodeInfo>> {
+    let recorded = workspace_dir(paths, workspace_id)?.join("node.info");
     let mut said = false;
     loop {
         let info = get_node_info(paths, workspace_id)?;
         let starts = info.as_ref().is_some_and(|info| {
-            is_starting(paths, workspace_id)
+            !recorded.exists()
+                && is_starting(paths, workspace_id)
                 && recorded_process_alive(info)
                 && !answers_on_port(paths, info, Some(workspace_id))
         });
