@@ -71,12 +71,22 @@ defmodule BtAttachWeb.Live.Next.Components do
   attr :rows, :list, required: true, doc: "the classes a name can link to"
   attr :named, :boolean, default: false, doc: "whether code that is a class's name opens it"
 
+  attr :all, :boolean, default: false, doc: "whether HTML comments are shown, too"
+
   @doc "The documentation of a class or a method."
   def doc(assigns) do
     control = if assigns.try, do: &try_it(%{__changed__: nil, code: &1})
     link = &class_link(assigns.rows, &1)
     named = if assigns.named, do: &named_class(assigns.rows, &1)
-    html = DocFormat.to_html(assigns.text, control: control, class_link: link, code_link: named)
+
+    html =
+      DocFormat.to_html(assigns.text,
+        control: control,
+        class_link: link,
+        code_link: named,
+        comments: assigns.all
+      )
+
     assigns = assign(assigns, :html, html)
 
     ~H"""

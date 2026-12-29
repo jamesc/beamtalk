@@ -55,6 +55,7 @@ Each `changes.jsonl` line is a JSON object with these fields (ADR 0082,
 | `undo_source_file`     | string, or absent                                           | `"class-def"`-only: the class's file before it was redefined, for `revert:` |
 | `undo_module`          | string, or absent                                           | `"class-def"`-only: the class's module before it was redefined, for `revert:` |
 | `without_save`         | `true`, or absent                                           | ADR 0169: the edit was made on a connection without `save` access; autoflush waits while it is pending |
+| `turn`                 | string, or absent                                           | ADR 0169: the question of the IDE's agent that the edit was made for, as `beamtalk_workspace_turns` knew it |
 | `cancelled_at`         | integer, or absent                                          | the `seq` the next entry was to get when this one was undone or dropped (`cancelled`) |
 | `sourceFile`           | string \| null                                              | null for stdlib/dynamic; also null for `"rename-class"`/`"rename-method"` (ambiguous for a multi-file entry — see `sites`) |
 | `span`                 | `{start,end}` \| null                                       | null for `new-class` and `"remove-class"` (no byte range within a whole-file removal); the excised span for `"remove-method"` (a future flush-excise step); null for `"rename-class"`/`"rename-method"` (see `sites`) |
@@ -248,6 +249,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     prev_source => binary() | undefined,
     prev_absent => true | undefined,
     without_save => true,
+    turn => binary(),
     %% A ref from `store_site_body/1`, not a body.
     undo_source_ref => binary() | undefined,
     undo_source_file => binary() | undefined,
@@ -310,13 +312,14 @@ interleave sequence numbers or partial writes.
 append(Input) when is_map(Input) ->
     record({append, with_save_mark(Input)}).
 
-%% Whether the edit was made without `save` access (ADR 0169 Decision 4): read here, in the
-%% process that makes the edit, not in the server.
+%% Whether the edit was made without `save` access, and for which question of a hosted agent
+%% (ADR 0169 Decision 4): read here, in the process that makes the edit, not in the server.
 -spec with_save_mark(append_input()) -> append_input().
 with_save_mark(Input) ->
-    case beamtalk_refactor_support:may_save() of
-        true -> Input;
-        false -> Input#{without_save => true}
+    case beamtalk_refactor_support:save_mark() of
+        may_save -> Input;
+        {no_save, undefined} -> Input#{without_save => true};
+        {no_save, Turn} -> Input#{without_save => true, turn => Turn}
     end.
 
 -doc """
@@ -2021,6 +2024,7 @@ do_append(RawInput, State) ->
         prev_source_ref = PrevSourceRef,
         prev_absent = maps:get(prev_absent, Input, undefined),
         without_save = maps:get(without_save, Input, undefined),
+        turn = maps:get(turn, Input, undefined),
         undo_source_ref = maps:get(undo_source_ref, Input, undefined),
         undo_source_file = maps:get(undo_source_file, Input, undefined),
         undo_module = maps:get(undo_module, Input, undefined),

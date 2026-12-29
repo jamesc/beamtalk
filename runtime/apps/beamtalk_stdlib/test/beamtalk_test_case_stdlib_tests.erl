@@ -896,3 +896,39 @@ a_failing_teardown_is_logged_test_() ->
         end}
      || Selector <- [tearDown, tearDownOnce]
     ]}.
+
+%% `beamtalk test` looks for tests in no `fixtures` folder of the project's `test` folder.
+is_sample_file_test_() ->
+    {ok, Cwd} = file:get_cwd(),
+    Here = unicode:characters_to_binary(Cwd),
+    [
+        ?_assertEqual(Sample, beamtalk_test_case:is_sample_file(File))
+     || {Sample, File} <- [
+            {true, <<"test/fixtures/a.bt">>},
+            {true, <<"test/deep/fixtures/more/a.bt">>},
+            {true, <<"test/fixtures/test/a.bt">>},
+            {true, <<Here/binary, "/test/fixtures/a.bt">>},
+            {false, <<Here/binary, "/test/a.bt">>},
+            {false, <<"test/a.bt">>},
+            {false, <<"src/fixtures/a.bt">>},
+            {false, <<"test/fixtures.bt">>}
+        ]
+    ].
+
+%% A project can itself be a sample of another one.
+is_sample_file_in_project_among_fixtures_test() ->
+    {ok, Before} = file:get_cwd(),
+    Tmp = beamtalk_test_fs:tmp_dir("bt7374"),
+    Root = filename:join([Tmp, "test", "fixtures", "mine"]),
+    ok = filelib:ensure_path(Root),
+    ok = file:set_cwd(Root),
+    try
+        {ok, Cwd} = file:get_cwd(),
+        Here = unicode:characters_to_binary(Cwd),
+        ?assertNot(beamtalk_test_case:is_sample_file(<<Here/binary, "/src/a.bt">>)),
+        ?assertNot(beamtalk_test_case:is_sample_file(<<Here/binary, "/test/a.bt">>)),
+        ?assert(beamtalk_test_case:is_sample_file(<<Here/binary, "/test/fixtures/a.bt">>))
+    after
+        ok = file:set_cwd(Before),
+        beamtalk_test_fs:rm_rf(Tmp)
+    end.

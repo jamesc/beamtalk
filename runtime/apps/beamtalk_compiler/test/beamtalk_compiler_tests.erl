@@ -685,6 +685,24 @@ assert_command_recognized(<<"module_name_for_path">>) ->
         {ok, <<"bt@bt4868pkg@test@sample">>},
         beamtalk_compiler:module_name_for_path(<<"sample.bt">>, <<"bt4868pkg">>, test)
     );
+assert_command_recognized(<<"outline_source">>) ->
+    ?assertMatch(
+        {ok, #{
+            complete := true,
+            classes := [
+                #{
+                    name := <<"Bt7374Test">>,
+                    superclass := <<"TestCase">>,
+                    abstract := false,
+                    references := [<<"Bt7374Target">>],
+                    methods := [#{selector := <<"testIt">>, class_side := false, line := 2}]
+                }
+            ]
+        }},
+        beamtalk_compiler:outline_source(
+            <<"TestCase subclass: Bt7374Test\n  testIt => Bt7374Target new\n">>
+        )
+    );
 assert_command_recognized(<<"scan_source_dependencies">>) ->
     ?assertMatch(
         {ok, #{classes := [#{name := <<"Bt4861Target">>}], native_refs := []}},
@@ -726,6 +744,11 @@ assert_command_recognized(<<"batch_interfaces">>) ->
             #{path => <<"bt7240.bt">>, source => <<"Object subclass: Bt7240\n">>}
         ])
     );
+assert_command_recognized(<<"batch_known">>) ->
+    Batch = integer_to_binary(beamtalk_test_unique:sequence()),
+    ?assertNot(beamtalk_compiler:batch_known(Batch)),
+    ok = beamtalk_compiler:batch_interfaces(Batch, []),
+    ?assert(beamtalk_compiler:batch_known(Batch));
 assert_command_recognized(<<"unaffected_files">>) ->
     Request = #{
         since => 0,

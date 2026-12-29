@@ -55,7 +55,8 @@ The `notify` actor must implement:
 
 * `{'writeLine:', [Data]}` — append newline and write to subprocess stdin
 * `{exitCode, []}` — returns nil while running, integer after exit
-* `{close, []}` — send kill command to helper, close port
+* `{close, []}` — send kill command to helper, close port, end this process
+  (BT-7379); a later send is answered by `'__beamtalk_after_end'/1`
 
 `readLine`, `lines`, `stderrLines`, `readStderrLine` are absent by design
 (DNU enforced structurally — no methods = no runtime guard needed).
@@ -78,7 +79,7 @@ The `notify` actor must implement:
 -export([open/3, open/5, openClean/5]).
 
 %% gen_server callbacks
--export([format_status/1, '__beamtalk_secrets'/0]).
+-export([format_status/1, '__beamtalk_secrets'/0, '__beamtalk_after_end'/1]).
 -export([
     init/1,
     handle_continue/2,
@@ -406,11 +407,13 @@ confirm_start(#{executable := Executable} = Start, #{port := Port, child_id := C
     end.
 
 -doc "Dispatch sync calls.".
--spec handle_call(term(), term(), map()) -> {reply, term(), map()} | {noreply, map()}.
+-spec handle_call(term(), term(), map()) ->
+    {reply, term(), map()} | {noreply, map()} | {stop, normal, nil, map()}.
 handle_call(Msg, From, State) ->
     dispatch_call(beamtalk_subprocess_port:enter_call(Msg), From, State).
 
--spec dispatch_call(term(), term(), map()) -> {reply, term(), map()} | {noreply, map()}.
+-spec dispatch_call(term(), term(), map()) ->
+    {reply, term(), map()} | {noreply, map()} | {stop, normal, nil, map()}.
 dispatch_call({'writeLine:', [Data]}, From, State) ->
     handle_writeLine(Data, From, State);
 dispatch_call({exitCode, []}, _From, State) ->
@@ -510,6 +513,14 @@ a supervisor's reports would print (BT-6768). The state does not keep it.
 '__beamtalk_secrets'() ->
     {[env, cleanEnv, clean_env], ['writeLine:']}.
 
+-doc """
+What a send answers once this server has ended (BT-7379), see
+`beamtalk_actor_send:after_end/3`.
+""".
+-spec '__beamtalk_after_end'(atom()) -> beamtalk_actor_send:after_end().
+'__beamtalk_after_end'(Selector) ->
+    beamtalk_subprocess_port:after_end('ReactiveSubprocess', Selector).
+
 -doc "No-op hot reload.".
 -spec code_change(term(), map(), term()) -> {ok, map()}.
 code_change(_OldVsn, State, _Extra) ->
@@ -539,16 +550,19 @@ handle_writeLine(Data, From, State) ->
             Result
     end.
 
--doc "Kill subprocess and close the exec port.".
--spec handle_close(map()) -> {reply, nil, map()}.
+-doc """
+Kill the subprocess, close the exec port, fail the waiting writers, and stop.
+The port can be closed already, as for `beamtalk_subprocess`.
+""".
+-spec handle_close(map()) -> {stop, normal, nil, map()}.
 handle_close(State) ->
     case maps:get(port_closed, State, false) of
         true ->
-            {reply, nil, State};
+            {stop, normal, nil, State};
         false ->
             #{port := Port, child_id := ChildId} = State,
             beamtalk_subprocess_port:kill_and_close(Port, ChildId),
-            {reply, nil, (fail_pending_writes(State))#{port_closed => true}}
+            {stop, normal, nil, (fail_pending_writes(State))#{port_closed => true}}
     end.
 
 -doc "Fail the `writeLine:` callers still awaiting the port's answer.".

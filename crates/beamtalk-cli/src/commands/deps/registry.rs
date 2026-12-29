@@ -1005,7 +1005,7 @@ fn fast_forward_index(index_dir: &Utf8Path, timeout: std::time::Duration) -> Fas
 /// pull it, or answer with its dates. Asked through git's own discovery, so that
 /// its ownership check (`safe.directory`) still refuses another user's clone:
 /// naming the directory with `--git-dir` would skip it.
-fn is_own_repository(index_dir: &Utf8Path) -> bool {
+pub(crate) fn is_own_repository(index_dir: &Utf8Path) -> bool {
     git_exec::run_local_unchecked(&["rev-parse", "--git-dir"], index_dir.as_std_path())
         .is_ok_and(|out| out.success && out.stdout_trimmed() == ".git")
 }

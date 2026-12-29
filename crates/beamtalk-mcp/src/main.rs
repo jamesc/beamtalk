@@ -118,6 +118,12 @@ struct Args {
     /// killed. Without the option the workspace goes on with the evaluation.
     #[arg(long)]
     interrupt_on_disconnect: bool,
+
+    /// For the IDE that starts this server for its agent: the key under which
+    /// it tells the workspace which question the agent works on. The
+    /// `ChangeLog` then records each edit made here with its question.
+    #[arg(long, value_name = "KEY")]
+    turns: Option<String>,
 }
 
 /// An access class of the REPL protocol (ADR 0169 Decision 3).
@@ -208,6 +214,9 @@ fn remote_passthrough_args(args: &Args) -> Vec<String> {
     if args.interrupt_on_disconnect {
         out.push("--interrupt-on-disconnect".to_string());
     }
+    if let Some(key) = &args.turns {
+        out.extend(["--turns".to_string(), key.clone()]);
+    }
     out
 }
 
@@ -285,6 +294,7 @@ async fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         client::ConnectionTerms {
             access: requested_access(&args.access),
             interrupt_on_disconnect: args.interrupt_on_disconnect,
+            turns: args.turns.clone(),
         },
     )
     .await
@@ -994,6 +1004,7 @@ mod tests {
             access: Vec::new(),
             print_read_only_tools: false,
             interrupt_on_disconnect: false,
+            turns: None,
         };
         let result = resolve_port_and_cookie(&args).await;
         match std::env::var("BEAMTALK_COOKIE") {
@@ -1030,6 +1041,8 @@ mod tests {
             "--access",
             "change",
             "--interrupt-on-disconnect",
+            "--turns",
+            "k1",
         ]);
         assert_eq!(
             remote_passthrough_args(&args),
@@ -1041,7 +1054,9 @@ mod tests {
                 "--allow-outside-project",
                 "--access",
                 "read,change",
-                "--interrupt-on-disconnect"
+                "--interrupt-on-disconnect",
+                "--turns",
+                "k1"
             ]
         );
     }

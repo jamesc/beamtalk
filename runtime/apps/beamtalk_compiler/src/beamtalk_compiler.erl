@@ -66,12 +66,14 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     find_definition_selector_spans/5,
     build_class_module_index_in_source/3,
     module_name_for_path/3,
+    outline_source/1,
     scan_source_dependencies/1,
     project_alias_declarations/1,
     check_min_beamtalk/1,
     dependency_state/1,
     unaffected_files/2,
-    batch_interfaces/2
+    batch_interfaces/2,
+    batch_known/1
 ]).
 
 -export_type([dependency_state/0, batch_file/0, unaffected_request/0]).
@@ -708,6 +710,15 @@ module_name_for_path(Path, PackageName, RootKind) ->
     beamtalk_compiler_server:module_name_for_path(Path, PackageName, RootKind).
 
 -doc """
+The classes and methods in `Source`, and what they send and refer to, without a compile (BT-7374):
+see `beamtalk_compiler_port:outline_source/2`.
+""".
+-spec outline_source(binary()) ->
+    {ok, beamtalk_compiler_port:source_outline()} | {error, atom(), binary()}.
+outline_source(Source) ->
+    beamtalk_compiler_server:outline_source(Source).
+
+-doc """
 Class declarations (with superclass), protocol names and native-module references in `Source',
 from the real parser rather than a regex (BT-4861) — see
 `beamtalk_compiler_port:scan_source_dependencies/2'.
@@ -762,6 +773,14 @@ Read the files that the project load `Batch` is about to compile, so that every 
 -spec batch_interfaces(binary(), [batch_file()]) -> ok | {error, atom(), binary()}.
 batch_interfaces(Batch, Files) ->
     beamtalk_compiler_server:batch_interfaces(Batch, Files).
+
+-doc """
+Whether every compile of the project load `Batch` until now had the files of `batch_interfaces/2`. Not
+when the compiler was started again since.
+""".
+-spec batch_known(binary()) -> boolean() | {error, atom(), binary()}.
+batch_known(Batch) ->
+    beamtalk_compiler_server:batch_known(Batch).
 
 -doc """
 The class whose header and fields `Source' begins with, and where they end

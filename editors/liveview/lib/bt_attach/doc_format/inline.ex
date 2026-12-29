@@ -67,9 +67,15 @@ defmodule BtAttach.DocFormat.Inline do
     [ticks] = Regex.run(~r/^`+/, text)
     rest = after_prefix(text, ticks)
 
-    case String.split(rest, ~r/(?<!`)#{ticks}(?!`)/, parts: 2) do
-      [code, rest] -> scan(rest, ?`, "", [{:code, code} | flush(plain, nodes)])
-      [_] -> scan(rest, ?`, plain <> ticks, nodes)
+    # Not `String.split/3`, which looks for all of them first.
+    case Regex.run(~r/(?<!`)#{ticks}(?!`)/, rest, return: :index) do
+      [{at, size}] ->
+        code = binary_part(rest, 0, at)
+        rest = binary_part(rest, at + size, byte_size(rest) - at - size)
+        scan(rest, ?`, "", [{:code, code} | flush(plain, nodes)])
+
+      nil ->
+        scan(rest, ?`, plain <> ticks, nodes)
     end
   end
 

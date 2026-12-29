@@ -21,6 +21,8 @@ pub struct ClassInfo {
     pub is_sealed: bool,
     /// Whether this is an abstract class (cannot be instantiated).
     pub is_abstract: bool,
+    /// Whether only the class's own package may name it (ADR 0071).
+    pub is_internal: bool,
     /// The class-level doc comment extracted from source.
     pub doc_comment: Option<String>,
     /// Instance methods defined on the class.
@@ -40,6 +42,8 @@ pub struct MethodInfo {
     pub line_number: Option<usize>,
     /// Whether this method is sealed (cannot be overridden).
     pub is_sealed: bool,
+    /// Whether only the method's own package may send it (ADR 0071).
+    pub is_internal: bool,
 }
 
 /// Find all `.bt` source files in a path, recursing into subdirectories.
@@ -98,6 +102,7 @@ pub(super) fn parse_class_info(root: &Utf8Path, path: &Utf8Path) -> Result<Optio
         doc_comment: m.doc_comment,
         line_number: m.line_number,
         is_sealed: m.is_sealed,
+        is_internal: m.is_internal,
     };
 
     Ok(Some(ClassInfo {
@@ -105,6 +110,7 @@ pub(super) fn parse_class_info(root: &Utf8Path, path: &Utf8Path) -> Result<Optio
         superclass: class.superclass,
         is_sealed: class.is_sealed,
         is_abstract: class.is_abstract,
+        is_internal: class.is_internal,
         doc_comment: class.doc_comment,
         methods: class.methods.into_iter().map(to_info).collect(),
         class_methods: class.class_methods.into_iter().map(to_info).collect(),

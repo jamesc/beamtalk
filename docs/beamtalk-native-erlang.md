@@ -422,6 +422,20 @@ format_status(Status) ->
 
 The Inspector and the `inspect` op of the REPL, MCP and workspace redact the same keys in the live state, in every map in it (so also in the data of a `gen_statem`). A state kept in a record has no keys to find, so its fields are shown: keep a secret in a map.
 
+**A send after the end can have an answer.** Once the process of an actor has ended, every sync send to it raises `actor_dead`. A native actor with a message that ends it, such as `Subprocess close`, can say otherwise. Export `'__beamtalk_after_end'/1` from the backing module. It gets the selector and answers `{ok, Value}`, `{error, #beamtalk_error{}}`, or `none` for `actor_dead`:
+
+```erlang
+-export(['__beamtalk_after_end'/1]).
+
+'__beamtalk_after_end'(close) -> {ok, nil};
+'__beamtalk_after_end'(_Selector) -> none.
+
+handle_call({close, []}, _From, State) ->
+    {stop, normal, {ok, nil}, State}.
+```
+
+It runs in the sender, and only when a call has failed. The sender doesn't know why the process is gone, so the answer has to be right after `stop`, `kill` and an earlier crash too. An actor that crashes while it handles the call always raises.
+
 ### Sync and Async Dispatch
 
 The call site determines the dispatch mode — no annotation needed in the `.bt` file:
