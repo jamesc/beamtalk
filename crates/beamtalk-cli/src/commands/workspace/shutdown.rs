@@ -434,7 +434,13 @@ pub fn stop_workspace(
     } else {
         ExitPolicy::GRACEFUL
     };
-    stop_workspace_with(env, paths, name_or_id, force, policy, ended_a_start)
+    // By its ID: without its start, the current directory may stand for another one.
+    let target = if ended_a_start {
+        Some(workspace_id.as_str())
+    } else {
+        name_or_id
+    };
+    stop_workspace_with(env, paths, target, force, policy, ended_a_start)
 }
 
 /// End the starts under way of the workspace, or let one that has begun its node

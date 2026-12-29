@@ -504,9 +504,10 @@ async fn start_workspace(
         &idle_timeout.to_string(),
     ]);
     let launched = launch_workspace(command, std::time::Duration::from_secs(boot_timeout_secs));
+    let before = starters();
     let started = tokio::select! {
         started = launched => started?,
-        never = notify_when_recorded(visible) => match never {},
+        never = notify_when_recorded(visible, &before) => match never {},
     };
     let (port, started_id) = (started.port, started.workspace_id);
 
@@ -534,19 +535,31 @@ async fn start_workspace(
     Ok((port, cookie, Some(ws_id)))
 }
 
-/// Notify `visible` once a start of this project's workspace is recorded. Never returns.
-async fn notify_when_recorded(visible: &tokio::sync::Notify) -> std::convert::Infallible {
-    let dir = std::env::current_dir()
+/// The processes that start this project's workspace now.
+fn starters() -> Vec<u32> {
+    std::env::current_dir()
         .ok()
         .map(|cwd| beamtalk_project::discover_project_root(&cwd))
         .and_then(|root| beamtalk_workspace::generate_workspace_id(&root).ok())
-        .and_then(|id| beamtalk_workspace::workspace_dir(&id).ok());
-    if let Some(dir) = dir {
-        while beamtalk_workspace::starts::under_way(&dir).is_empty() {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        visible.notify_one();
+        .and_then(|id| beamtalk_workspace::workspace_dir(&id).ok())
+        .map(|dir| beamtalk_workspace::starts::under_way(&dir))
+        .into_iter()
+        .flatten()
+        .map(|start| start.pid)
+        .collect()
+}
+
+/// Notify `visible` once a start is recorded that isn't one of `before`. Not looked up
+/// by the PID of our child: a wrapper script on PATH has another one than `beamtalk`.
+/// Never returns.
+async fn notify_when_recorded(
+    visible: &tokio::sync::Notify,
+    before: &[u32],
+) -> std::convert::Infallible {
+    while starters().iter().all(|pid| before.contains(pid)) {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
+    visible.notify_one();
     std::future::pending().await
 }
 
