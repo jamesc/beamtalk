@@ -526,6 +526,7 @@ fn definition_parts(class_def: &ClassDefinition) -> Vec<DefinitionPart> {
                 declaration.slot_kind == SlotKind::Late,
                 format!("late of {name}"),
             ),
+            (declaration.is_internal, format!("internal of {name}")),
             (
                 declaration.type_annotation.is_some(),
                 format!("type of {name}"),
@@ -978,7 +979,7 @@ mod tests {
     fn every_part_left_out_is_named() {
         let source = "abstract sealed typed internal Base(T) subclass: A(T) native: a_mod\n  \
                       shapeVersion: 2\n  uses: P(T) excluding: #(#a) overriding: #(#b)\n  uses: Q\n\n  \
-                      /// The x.\n  field: x :: Integer = 1\n  late field: y :: T\n  \
+                      /// The x.\n  field: x :: Integer = 1\n  internal late field: y :: T\n  \
                       field: gone :: T = 3\n\n  m => 1\n";
         let found = replaced(
             source,
@@ -1002,6 +1003,7 @@ mod tests {
                 "type of x",
                 "comment of x",
                 "late of y",
+                "internal of y",
                 "type of y",
                 "field gone",
             ]

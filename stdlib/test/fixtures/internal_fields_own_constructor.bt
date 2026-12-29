@@ -1,0 +1,13 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Defines the constructor over its public fields itself, and a public method
+/// with the name of an internal field.
+typed Value subclass: InternalFieldsOwnConstructor
+  field: name :: String = "none"
+  internal field: nodes :: List(String) = #()
+
+  class name: name :: String -> InternalFieldsOwnConstructor =>
+    self name: name nodes: #("own")
+
+  nodes -> Integer => self.nodes size

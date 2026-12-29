@@ -38,6 +38,24 @@ pub(super) struct AutoSlotMethods {
     /// Keyword constructor selector (e.g., `"x:y:"` for a Point with slots x, y),
     /// `None` if the class has no slots or the user already defined it.
     pub(super) keyword_constructor: Option<String>,
+    /// Selector of the keyword constructor over the public slots, for a class
+    /// with `internal` ones (ADR 0071,
+    /// [`beamtalk_core::synthetic_selectors::synthesized_public_constructor`]).
+    pub(super) public_constructor: Option<String>,
+}
+
+/// A generated class-side keyword constructor: its selector and the slots it
+/// takes, in declaration order.
+pub(super) struct AutoConstructor<'a> {
+    pub(super) selector: &'a str,
+    pub(super) slots: Vec<&'a StateDeclaration>,
+}
+
+impl AutoConstructor<'_> {
+    /// Whether it names an `internal` slot, which makes it internal too.
+    pub(super) fn is_internal(&self) -> bool {
+        self.slots.iter().any(|slot| slot.is_internal)
+    }
 }
 
 /// Where a sub-subclass's keyword constructor gets its inherited fields.
@@ -60,6 +78,29 @@ impl AutoSlotMethods {
     /// naming authority for value-class synthetics.
     pub(super) fn with_star_selector(field_name: &str) -> String {
         beamtalk_core::synthetic_selectors::with_star_selector(field_name)
+    }
+
+    /// The generated class-side constructors of `class`, whose auto methods
+    /// these are.
+    pub(super) fn constructors<'a>(
+        &'a self,
+        class: &'a ClassDefinition,
+    ) -> Vec<AutoConstructor<'a>> {
+        let all = self
+            .keyword_constructor
+            .as_deref()
+            .map(|selector| AutoConstructor {
+                selector,
+                slots: class.state.iter().collect(),
+            });
+        let public = self
+            .public_constructor
+            .as_deref()
+            .map(|selector| AutoConstructor {
+                selector,
+                slots: class.state.iter().filter(|s| !s.is_internal).collect(),
+            });
+        all.into_iter().chain(public).collect()
     }
 }
 
@@ -107,11 +148,17 @@ pub(super) fn compute_auto_slot_methods(class: &ClassDefinition) -> Option<AutoS
         class.state.iter().map(|s| s.name.name.as_str()),
         |sel| user_class_selectors.contains(sel),
     );
+    let slots: Vec<_> = class.state.iter().map(Into::into).collect();
+    let public_constructor =
+        beamtalk_core::synthetic_selectors::synthesized_public_constructor(&slots, |sel| {
+            user_class_selectors.contains(sel)
+        });
 
     Some(AutoSlotMethods {
         getters,
         setters,
         keyword_constructor,
+        public_constructor,
     })
 }
 
@@ -213,7 +260,7 @@ impl CoreErlangGenerator {
         ]
     }
 
-    /// Generates the all-fields keyword constructor class method.
+    /// Generates a keyword constructor class method.
     ///
     /// ```erlang
     /// 'class_x:y:'/3 = fun (ClassSelf, X, Y) ->
@@ -229,10 +276,16 @@ impl CoreErlangGenerator {
     ///
     /// For a sub-subclass (`inheritance` is `Some`), the inherited fields take
     /// their values from the parent's `new/0`: see [`Self::inheriting_instance_doc`].
+    ///
+    /// `defaults` are the class's own fields that the constructor doesn't take
+    /// (its internal ones, ADR 0071), each with a variable that `prelude` binds
+    /// to the field's default. A subclass fills in its own defaults, so the
+    /// second arm doesn't name them.
     pub(in crate::core_erlang) fn generate_keyword_constructor_fn(
         class_name: &str,
         kw_selector: &str,
         slots: &[String],
+        (prelude, defaults): (Document<'static>, Vec<(String, Document<'static>)>),
         inheritance: Option<&KeywordInheritance>,
     ) -> Document<'static> {
         let arity = slots.len() + 1; // ClassSelf + N slot args
@@ -261,15 +314,20 @@ impl CoreErlangGenerator {
             .cloned()
             .zip(slot_arg_names.iter().map(|name| leaf::var(name.clone())))
             .collect();
-        let own_map = || {
+        let map_of = |fields: &[(String, Document<'static>)]| {
             form::map_literal(
-                own.iter()
+                fields
+                    .iter()
                     .map(|(name, value)| (leaf::atom(name.clone()), value.clone())),
             )
         };
-        let mut sorted_slots = slots.to_vec();
-        sorted_slots.sort();
-        let keys = CoreErlangGenerator::atom_list_doc(&sorted_slots);
+        let keys_of = |fields: &[(String, Document<'static>)]| {
+            let mut names: Vec<String> = fields.iter().map(|(name, _)| name.clone()).collect();
+            names.sort();
+            CoreErlangGenerator::atom_list_doc(&names)
+        };
+        let taken = own.clone();
+        let own: Vec<_> = own.into_iter().chain(defaults).collect();
 
         let own_instance = match inheritance {
             None => Self::tagged_map_doc(class_name, &own),
@@ -287,11 +345,12 @@ impl CoreErlangGenerator {
                 [
                     leaf::atom(class_name.to_string()),
                     leaf::atom(module.clone()),
-                    keys.clone(),
-                    own_map(),
+                    keys_of(&own),
+                    map_of(&own),
                 ],
             ),
         };
+        let own_instance = docvec![prelude, own_instance];
 
         // BT-6750: a subclass inherits this constructor, so `ClassSelf` may
         // name another class. That class builds its own instance, with its own
@@ -311,7 +370,7 @@ impl CoreErlangGenerator {
                     form::call(
                         "beamtalk_class_instantiation",
                         "class_self_new_declared",
-                        [leaf::var("ClassName"), keys, own_map()],
+                        [leaf::var("ClassName"), keys_of(&taken), map_of(&taken)],
                     ),
                     form::Layout::Flat,
                 ),
@@ -571,12 +630,12 @@ impl CoreErlangGenerator {
             ));
         }
 
-        // Keyword constructor (class-side): `slot0: slot0 slot1: slot1 -> <ClassName>`.
+        // Keyword constructors (class-side): `slot0: slot0 slot1: slot1 -> <ClassName>`.
         // The selector's keyword parts are the slot names in declaration order, so
         // the same names serve as the display parameter names.
-        if let Some(kw_sel) = auto.keyword_constructor {
-            let sig_parts: Vec<String> = class
-                .state
+        for constructor in auto.constructors(class) {
+            let sig_parts: Vec<String> = constructor
+                .slots
                 .iter()
                 .map(|s| {
                     let n = s.name.name.as_str();
@@ -590,7 +649,7 @@ impl CoreErlangGenerator {
             // atom limit here even though it already gets hashed for dispatch.
             // The signature/doc *text* keeps the full readable selector — it is a
             // binary literal, not an atom, so it carries no length limit.
-            let safe_kw_sel = super::selector_mangler::safe_atom_name(&kw_sel);
+            let safe_kw_sel = super::selector_mangler::safe_atom_name(constructor.selector);
             entries.class.push((
                 safe_kw_sel,
                 format!("{} -> {class_name}", sig_parts.join(" ")),
@@ -667,19 +726,20 @@ impl CoreErlangGenerator {
             }
         }
 
-        // The class-side keyword constructor (`Point x: 1 y: 2`). It is a
+        // The class-side keyword constructors (`Point x: 1 y: 2`). Each is a
         // compiler-synthesized method like the accessors, so it needs a row too:
         // otherwise a send of it is "defined nowhere" and
         // `SelectorAudit unimplementedSelectors` flags it (BT-6196). It is
-        // attributed to the first slot's declaration line.
+        // attributed to its first slot's declaration line.
         // A selector too long to be a Core Erlang atom (a value class with very
         // many slots) gets no row, as for the type references below.
-        let all_slots: Vec<&StateDeclaration> = class.state.iter().collect();
-        if let (Some(kw_sel), Some(slot)) = (&auto.keyword_constructor, class.state.first())
-            && kw_sel.len() <= MAX_ATOM_BYTES
-        {
-            entries
-                .push(self.build_synthetic_accessor_entry(kw_sel, slot, &all_slots, class, true));
+        for AutoConstructor { selector, slots } in auto.constructors(class) {
+            if let Some(slot) = slots.first()
+                && selector.len() <= MAX_ATOM_BYTES
+            {
+                entries
+                    .push(self.build_synthetic_accessor_entry(selector, slot, &slots, class, true));
+            }
         }
 
         entries

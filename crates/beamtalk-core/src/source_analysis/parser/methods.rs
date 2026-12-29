@@ -479,7 +479,21 @@ impl Parser {
             || self.is_at_standalone_method_definition()
             || is_state_like_declaration_keyword(self.current_kind())
             || is_uses_keyword(self.current_kind())
-            || self.is_at_late_modifier()
+            || self.is_at_slot_modifier_line()
+    }
+
+    /// Whether a declaration with a slot modifier (`internal state: x`) ends
+    /// the method body that is parsed. `internal` and `late` are contextual, so
+    /// in a statement `internal state: x` is a send to a variable: the
+    /// declaration has to start a line, and not be indented deeper than the
+    /// method's own header.
+    fn is_at_slot_modifier_line(&self) -> bool {
+        self.is_at_slot_modifier()
+            && (!self.in_class_body
+                || self
+                    .current_token()
+                    .indentation_after_newline()
+                    .is_some_and(|col| col <= self.current_method_header_indent.unwrap_or(2)))
     }
 
     /// Whether the current token starts a line that is the next member of the
@@ -664,7 +678,7 @@ impl Parser {
             && !self.is_at_standalone_method_definition()
             && !is_state_like_declaration_keyword(self.current_kind())
             && !is_uses_keyword(self.current_kind())
-            && !self.is_at_late_modifier()
+            && !self.is_at_slot_modifier_line()
             && !(self.in_class_body && self.current_token().indentation_after_newline() == Some(0))
             // A lexer error on a line of its own at member indentation (a
             // `/*` line, BT-5229) is between members, not in this body: the

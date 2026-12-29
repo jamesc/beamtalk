@@ -38,6 +38,7 @@ impl ClassMeta {
             state_types: vec![],
             state_has_default: vec![],
             state_kinds: vec![],
+            internal_state: vec![],
             initialize_assigns: vec![],
             has_dynamic_field_writer: false,
             methods: vec![],
@@ -46,6 +47,7 @@ impl ClassMeta {
             superclass_type_args: vec![],
             handle_scope: None,
             auto_kw: None,
+            auto_public_ctor: None,
             indirect_value_methods: (Vec::new(), Vec::new()),
             is_value_subclass: false,
         }

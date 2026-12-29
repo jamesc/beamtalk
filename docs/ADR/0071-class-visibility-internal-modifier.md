@@ -4,6 +4,8 @@
 
 Implemented (2026-03-28)
 
+**Amendment 2026-12-29 (BT-7391):** a field can be `internal` too. See [Amendment: Internal Fields](#amendment-internal-fields-2026-12-29-bt-7391).
+
 ## Context
 
 ADR 0070 Section 9 explicitly calls for a follow-up ADR on class visibility. Today, **all classes in a package are public**. Library authors cannot hide implementation-detail classes — every class becomes part of the public API the moment a user references it, constraining internal refactoring.
@@ -501,6 +503,57 @@ Update all developer-facing surfaces to be visibility-aware. Per the "visibility
 **Epic:** BT-1688
 **Issues:** BT-1689, BT-1690, BT-1691, BT-1692, BT-1693, BT-1694, BT-1695, BT-1696, BT-1697
 **Status:** Implemented
+
+## Amendment: Internal Fields (2026-12-29, BT-7391)
+
+### Problem
+
+A class could be internal, and a method, but not a field. A value class whose fields hold its implementation had no good way out. `Template` below keeps its parsed nodes in a field, and a `Value` gets a getter `nodes`, a copier `withNodes:` and a constructor `name:nodes:` for it (ADR 0042). All three were public, so the type of the field, `Node`, had to be public as well (E0402), with every class that `Node` names.
+
+### Decision
+
+`internal` goes before `field:` and `state:`:
+
+```beamtalk
+typed Value subclass: Template
+  field: name :: String = "none"
+  internal field: nodes :: List(Node) = #()
+```
+
+`late` (ADR 0124) and `internal` may stand in either order; `beamtalk fmt` writes `internal late state:`. There is no `internal classState:`, since ADR 0153 removed `classState:`. `internal state: x => ...` stays what it was, an internal method with the selector `state:`, and in a method body `internal state: x` stays a send to a variable.
+
+**Only the declaring package may name the field.** For everyone else:
+
+| Code outside the package | Answer |
+|---|---|
+| `t nodes`, `t withNodes: x`, `Template name: "x" nodes: #()` | E0403. The generated methods of an internal field are internal methods, and every rule about those applies: completion, `:help`, W0401, incremental builds |
+| `self.nodes`, read or written, in a subclass, or in a live patch `Template >> selector` | E0404 |
+| `Template new: #{#nodes => x}`, `Machine spawnWith: #{#gears => x}` and the other `spawn…With:…` messages | E0404 at the key. A map that isn't a literal is not checked |
+| a subclass that declares a field `nodes` of its own | E0404. Both would be one entry in the object's map, and whoever wrote the subclass can't know that the name is taken |
+
+The other way round, a public field can't become internal in a subclass, in any package: the superclass and its constructor name it already.
+
+A method that the class itself defines wins over a generated one, as before. So `nodes -> Integer => self.nodes size` next to `internal field: nodes` is a public method. As for a hand-written internal method, a public protocol of the package can't be met by the internal getter: write that method too.
+
+**The type of an internal field may be internal** (no E0402), like the types in an internal method's signature. An internal *recursive* alias is still refused there, because class metadata exports the type of each field and such an alias can't be written out (ADR 0164 §4).
+
+**Construction.** The constructor over every field names the internal ones, so only the package can send it. If each internal field declares a default, the class also gets a public constructor over its public fields: `Template name: "x"`, which gives the internal fields their defaults. If one has no default, there is nothing it could be set to. Then `Template name: "x"`, `Template new` and `Template new: #{...}` from another package are errors that name the field, and the package offers a class method instead. The default has to be written: `internal field: root :: Node | Nil` is not enough, `= nil` is. A default that is only implied would make the class constructible from outside by accident. A class method that the class defines with the same selector wins over the generated constructor.
+
+An actor's internal `state:` without a default is not refused at `spawn`, since `initialize` may set it.
+
+**Metadata.** `__beamtalk_meta/0` lists the names under `internal_fields`, when there are any. `field_types` still has the field, and changing `internal` doesn't change the shape of the object: hot reload and `migrate:from:` see no difference.
+
+**Not enforced**, for the reasons in [Visibility Controls Dependency, Not Knowledge](#visibility-controls-dependency-not-knowledge): `perform:`, `fieldAt:`, a receiver whose type the compiler doesn't know, the arguments in a supervision spec (`withArgs:`), and code at the prompt. `printString`, the Inspector and `:help` show an internal field like any other.
+
+### Alternatives
+
+- **Hand-written internal methods.** `internal nodes => self.nodes` hides the getter today, but `withNodes:`, the constructor and the type of the field stay public.
+- **A constructor that takes the public fields even if an internal one has no default**, and leaves that one `nil`. The value then breaks inside the package, far from the code that made it.
+- **Leaving out the generated methods of an internal field.** The package would have to write by hand what it gets for its other fields.
+
+### Compatibility
+
+Beamtalk before 0.12.0 can't parse `internal field:`. A package that uses it needs `min-beamtalk = "0.12.0"`.
 
 ## References
 

@@ -121,6 +121,8 @@ pub(super) struct ClassMeta {
     /// field (field name → kind). Populated for every declared state field,
     /// mirroring `state_has_default`.
     pub(super) state_kinds: Vec<(String, beamtalk_core::ast::SlotKind)>,
+    /// The state fields declared `internal` (ADR 0071), in declaration order.
+    pub(super) internal_state: Vec<String>,
     /// Slots this class's own `initialize` method definitely assigns (ADR
     /// 0124 A2a) — a must-analysis over the method body, computed by
     /// [`beamtalk_core::semantic_analysis::analyze_initialize_assigns`].
@@ -148,6 +150,9 @@ pub(super) struct ClassMeta {
     /// every class: an indirect Value subclass is only known to be one once
     /// every file's metadata is in ([`mark_value_subclasses`]).
     pub(super) auto_kw: Option<String>,
+    /// The same for the constructor over the public fields of a class with
+    /// `internal` ones (ADR 0071).
+    pub(super) auto_public_ctor: Option<String>,
     /// The instance and class-side methods that the class gets if its chain
     /// turns out to reach `Value`. [`mark_value_subclasses`] takes them. Empty
     /// for a direct `Value subclass:`, which has them already.
@@ -261,7 +266,8 @@ fn method_def_to_meta(
 #[allow(clippy::too_many_lines)] // synthesizes getter + updater + constructor metadata inline
 /// Synthesizes auto getters, `with*` setters and the keyword constructor for
 /// a Value subclass, appending to `methods`/`class_methods`. Returns the
-/// synthesized keyword selector, if any — the `auto_ctors` anchor
+/// synthesized keyword selector, if any, and that of the constructor over the
+/// public fields of a class with `internal` ones — the `auto_ctors` anchor
 /// decision, made here against user methods only (after this runs, the
 /// keyword lives in `class_methods`, so a later re-check could not tell
 /// synthesis from a user collision).
@@ -269,7 +275,7 @@ pub(super) fn synthesize_value_auto_methods(
     class: &beamtalk_core::ast::ClassDefinition,
     methods: &mut Vec<MethodMeta>,
     class_methods: &mut Vec<MethodMeta>,
-) -> Option<String> {
+) -> (Option<String>, Option<String>) {
     let user_selectors: std::collections::HashSet<String> =
         methods.iter().map(|m| m.selector.clone()).collect();
     let user_class_selectors: std::collections::HashSet<String> =
@@ -284,7 +290,7 @@ pub(super) fn synthesize_value_auto_methods(
         selector: m.selector,
         arity: m.param_types.len(),
         is_sealed: false,
-        is_internal: false,
+        is_internal: m.is_internal,
         spawns_block: false,
         return_type: m.return_type,
         param_types: m.param_types,
@@ -299,10 +305,15 @@ pub(super) fn synthesize_value_auto_methods(
         is_abstract: false,
     };
     methods.extend(synthesized.instance.into_iter().map(to_meta));
-    let ctor = synthesized.constructor?;
-    let kw_sel = ctor.selector.clone();
-    class_methods.push(to_meta(ctor));
-    Some(kw_sel)
+    let mut add_constructor =
+        |ctor: Option<beamtalk_core::synthetic_selectors::SynthesizedMethod>| {
+            let meta = to_meta(ctor?);
+            let selector = meta.selector.clone();
+            class_methods.push(meta);
+            Some(selector)
+        };
+    let public_constructor = add_constructor(synthesized.public_constructor);
+    (add_constructor(synthesized.constructor), public_constructor)
 }
 
 /// Iterate `methods`, set `spawns_block = true` for every selector listed in
@@ -744,6 +755,13 @@ pub(super) fn extract_class_metadata(
         .map(|s| (s.name.name.to_string(), s.slot_kind))
         .collect();
 
+    let internal_state = class
+        .state
+        .iter()
+        .filter(|s| s.is_internal)
+        .map(|s| s.name.name.to_string())
+        .collect();
+
     // ADR 0124 A2a: this class's own `initialize` definitely-assigned slot
     // summary, sorted (the must-analysis returns a BTreeSet, so this is
     // already deterministic) for stable regeneration.
@@ -771,7 +789,8 @@ pub(super) fn extract_class_metadata(
     // class keeps them aside: whether it is an indirect Value subclass is only
     // known once all files are read.
     let (user_methods, user_class_methods) = (methods.len(), class_methods.len());
-    let auto_kw = synthesize_value_auto_methods(class, &mut methods, &mut class_methods);
+    let (auto_kw, auto_public_ctor) =
+        synthesize_value_auto_methods(class, &mut methods, &mut class_methods);
     let indirect_value_methods = if class.class_kind == beamtalk_core::ast::ClassKind::Value {
         (Vec::new(), Vec::new())
     } else {
@@ -825,6 +844,7 @@ pub(super) fn extract_class_metadata(
         state_types,
         state_has_default,
         state_kinds,
+        internal_state,
         initialize_assigns,
         has_dynamic_field_writer,
         methods,
@@ -833,6 +853,7 @@ pub(super) fn extract_class_metadata(
         superclass_type_args,
         handle_scope: class.handle_scope.as_ref().map(|s| s.name.to_string()),
         auto_kw,
+        auto_public_ctor,
         indirect_value_methods,
         // Decided across files by `mark_value_subclasses`.
         is_value_subclass: false,
