@@ -281,12 +281,12 @@ live_registry_test_() ->
                 ?assertBtError(type_error, beamtalk_interface:help(3.14))
             end},
             {"help: on an abstract class shows the [abstract] modifier", fun() ->
-                %% Number is abstract — exercises the {false, true} modifier branch.
+                %% Number is abstract and not sealed.
                 {beamtalk_string, H} = beamtalk_interface:help('Number'),
                 ?assertNotEqual(nomatch, binary:match(H, <<"[abstract]">>))
             end},
             {"help: on a sealed class shows the [sealed] modifier", fun() ->
-                %% Symbol is sealed — exercises the {true, false} modifier branch.
+                %% Symbol is sealed and not abstract.
                 {beamtalk_string, H} = beamtalk_interface:help('Symbol'),
                 ?assertNotEqual(nomatch, binary:match(H, <<"[sealed]">>))
             end},

@@ -109,3 +109,12 @@ internalHelp includesSubstring: "\n  name -> String\n"
 
 (Beamtalk help: InternalHelp selector: #speed) includesSubstring: "[internal]"
 // => false
+
+// An internal class has the mark under its title (BT-7429)
+// @load tests/repl-protocol/fixtures/internal_class_help.bt
+
+(Beamtalk help: InternalClassHelp) startsWith: "== InternalClassHelp < Value ==\n[internal] [sealed]\nOnly for this package.\n"
+// => true
+
+internalHelp startsWith: "== InternalHelp < Value ==\nInternal members"
+// => true

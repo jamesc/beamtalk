@@ -50,14 +50,18 @@ that is renamed during the walk is followed, and one that is removed ends it. Th
     collect_flattened_class_methods/1,
     metaclass_method_doc/1,
     method_tags/1,
+    class_tags/1,
     append_tags/2,
     tag_line/1
 ]).
 
--export_type([method_tag/0]).
+-export_type([method_tag/0, class_tag/0]).
 
 -doc "A modifier of a method, as every help text writes it.".
 -type method_tag() :: internal | sealed.
+
+-doc "A modifier of a class, as every help text writes it.".
+-type class_tag() :: protocol | internal | sealed | abstract.
 
 %%% ============================================================================
 %%% Public API
@@ -74,13 +78,32 @@ method_tags(MethodInfo) when is_map(MethodInfo) ->
 method_tags(_) ->
     [].
 
+-doc "The modifiers of a class that a help text shows, from its flags. One that is missing is off.".
+-spec class_tags(#{
+    is_protocol => boolean(),
+    is_internal => boolean(),
+    is_sealed => boolean(),
+    is_abstract => boolean()
+}) -> [class_tag()].
+class_tags(Flags) ->
+    [
+        Tag
+     || {Flag, Tag} <- [
+            {is_protocol, protocol},
+            {is_internal, internal},
+            {is_sealed, sealed},
+            {is_abstract, abstract}
+        ],
+        maps:get(Flag, Flags, false)
+    ].
+
 -doc "`Text` with ` [tag]` for each tag after it.".
--spec append_tags(binary(), [method_tag()]) -> binary().
+-spec append_tags(binary(), [method_tag() | class_tag()]) -> binary().
 append_tags(Text, Tags) ->
     iolist_to_binary([Text | [[<<" [">>, atom_to_binary(Tag, utf8), <<"]">>] || Tag <- Tags]]).
 
--doc "The line with the tags under the title of a method's help, or nothing.".
--spec tag_line([method_tag()]) -> binary().
+-doc "The line with the tags under the title of a help text, or nothing.".
+-spec tag_line([method_tag() | class_tag()]) -> binary().
 tag_line([]) ->
     <<>>;
 tag_line(Tags) ->

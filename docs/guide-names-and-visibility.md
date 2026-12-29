@@ -92,7 +92,7 @@ And in the package itself:
 | a public method of a public class has an internal class in its signature | Internal class 'TokenBuffer' appears in public signature of 'Parser >> tokenize:' |
 
 - **`internal` is checked by the compiler only.** A send is an error if the compiler knows the type of the receiver: from an annotation, a class name or inference. With an unknown type, or `perform:`, it works at run time.
-- **It limits use, not knowledge.** Browsing, reflection, `:help` and `Beamtalk help:` show internal classes and methods; help marks a method with `[internal]` if it is declared so itself or made by an internal field. Completion doesn't offer them to other packages.
+- **It limits use, not knowledge.** Browsing, reflection, `:help` and `Beamtalk help:` show internal classes and methods; help marks a class or a method with `[internal]` if it is declared so itself, and the methods made by an internal field. Completion doesn't offer them to other packages.
 - All methods of an internal class are internal. The word in front of a method matters only in a public class.
 - **In a union, one class is enough.** For `ApiClient | Nil`, sending `buildHeaders:` is an error too, and the message names the class: "Method 'buildHeaders:' of 'ApiClient' is internal to package 'http' …". After `isNil ifFalse:` or in a `match:` arm, only what is left counts.
 - The check of signatures holds for a method defined with `>>`, and for a live edit, too. Make the class public, or change the type.
