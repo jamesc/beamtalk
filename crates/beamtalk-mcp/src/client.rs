@@ -177,14 +177,22 @@ tokio::task_local! {
 
 /// Run the tool call `call`: each request it sends says when the call began (BT-7372). A call
 /// can go on after the question it was made for has ended, and the workspace tells it by this
-/// from one of the next question.
+/// from one of the next question. Within a call that waited for the workspace, the time at
+/// which that one began stays.
 pub async fn in_tool_call<F: Future>(call: F) -> F::Output {
-    let began = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|now| u64::try_from(now.as_millis()).ok())
-        .unwrap_or(0);
+    let began = call_began().unwrap_or_else(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|now| u64::try_from(now.as_millis()).ok())
+            .unwrap_or(0)
+    });
     CALL_BEGAN.scope(began, call).await
+}
+
+/// When the tool call began that runs in this task, if one does.
+pub(crate) fn call_began() -> Option<u64> {
+    CALL_BEGAN.try_with(|began| *began).ok()
 }
 
 impl std::fmt::Debug for ReplClient {
@@ -467,7 +475,7 @@ impl ReplClient {
             request["id"] = serde_json::Value::String(format!("mcp-{n}"));
         }
         if self.terms.turns.is_some()
-            && let Ok(began) = CALL_BEGAN.try_with(|began| *began)
+            && let Some(began) = call_began()
         {
             request = RequestBuilder::with_call_began(request, began);
         }
