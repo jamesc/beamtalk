@@ -2,563 +2,221 @@
 
 Part of the [language guide](beamtalk-language-features.md): type parameters, structural protocols, shared behaviour.
 
-**On this page:** [Parametric Types — Generics (ADR 0068)](#parametric-types--generics-adr-0068) · [Structural Protocols (ADR 0068)](#structural-protocols-adr-0068) · [Traits (ADR 0127)](#traits-adr-0127)
+| You want | Use |
+|---|---|
+| a class that works for any type of element | [a type parameter](#generic-classes): `Value subclass: Box(T)` |
+| to accept every object that answers certain messages | [a protocol as a type](#protocols): `thing :: Printable` |
+| to share methods between unrelated classes | [a trait](#traits): `uses: Comparable` |
+| to share state and a place in the hierarchy | a superclass |
+| to choose how an object looks when it is printed | [`printString` and `displayString`](#how-an-object-prints) |
+| to look into an object, field by field | [`anObject inspect`](#inspector) |
 
-## Parametric Types — Generics (ADR 0068)
+## Generic Classes
 
-Beamtalk supports **declaration-site parametric types** (generics) with compile-time substitution. Type parameters use **parenthesis syntax** — `Result(T, E)` — keeping `<` reserved exclusively as a binary message (comparison operator). All generic type information is erased at runtime (zero cost).
-
-### Declaring a Generic Class
-
-Classes declare type parameters in parentheses after the class name. The list must name at least one parameter, and each starts with an uppercase letter: `Object subclass: Foo()` is a parse error (``empty type parameter list; write `Foo` ``), as is `Box(t)`. Protocols follow the same rule (`Protocol define: Greeter()`).
-
-<!-- btskip: re-declares a stdlib class for illustration -->
 ```beamtalk
-sealed Value subclass: Result(T, E)
-  field: okValue :: T = nil
-  field: errReason :: E = nil
+Value subclass: Box(T)
+  field: item :: T
 
-  unwrap -> T =>
-    self.isOk ifTrue: [
-      self.okValue
-    ] ifFalse: [(Erlang beamtalk_result) unwrapError: self.errReason]
+  item -> T => self.item
+  map: block :: Block(T, R) -> Box(R) =>
+    Box new: #{#item => (block value: self.item)}
 
-  map: block :: Block(T, R) -> Result(R, E) =>
-    self.isOk ifTrue: [Result ok: (block value: self.okValue)] ifFalse: [self]
-
-  andThen: block :: Block(T, Result(R, E)) -> Result(R, E) =>
-    self.isOk ifTrue: [block value: self.okValue] ifFalse: [self]
+box :: Box(Integer) := Box item: 3
+(box map: [:n | n asString]) item     // => "3"  // a String
 ```
 
-Type parameters are bare uppercase identifiers (by convention single letters: `T`, `E`, `K`, `V`, `R`). They appear in:
-- Field type annotations: `field: okValue :: T`
-- Method parameter types: `block :: Block(T, R)`
-- Method return types: `-> T`, `-> Result(R, E)`
-- Nested generic types: `Block(T, Result(R, E))`
+- **Type parameters** stand in parentheses after the class name, start with an uppercase letter and are by convention one letter. An empty list (`Foo()`) is an error. Protocols take parameters in the same way.
+- They can stand in the types of fields, parameters and return types, also nested: `Block(T, Result(R, E))`. `R` above belongs to the method only: it is what the block answers.
+- Types have no effect at run time, and a type that doesn't fit is a warning.
 
 ### Using Generic Types
 
-When using a generic class as a type annotation, concrete types replace the parameters:
+In an annotation, put types in place of the parameters: `r :: Result(Integer, Error)`, `state: store :: Dictionary(K, V) = Dictionary new`. The checker puts them into the signatures of the class: `r unwrap` is an `Integer`, `r error` an `Error`, and `r map: [:v | v asString]` a `Result(String, Error)`.
 
-<!-- btskip: reads files that a checkout does not have -->
-```beamtalk
-// Annotating a variable
-result :: Result(String, Error) := File readAll: "config.json"
-result unwrap    // Type checker knows: -> String
+- **Often you need no annotation.** The named constructors take the types from their arguments: `Result ok: 42` is a `Result(Integer, Dynamic)`, `Result error: #file_not_found` a `Result(Dynamic, Symbol)`.
+- A bare `Result` leaves the parameters `Dynamic`, so what `unwrap` answers isn't checked.
+- Type arguments for a class or protocol without parameters (`Integer(String)`) and the wrong number of them (`Result(Integer)`) warn, also after `subclass:` and in `uses:`. `Tuple` and `Block` take any number.
+- `:help Result unwrap` in the REPL shows the signature as declared, with `T`.
 
-// Annotating a method parameter
-processResult: r :: Result(Integer, Error) -> Integer =>
-  r unwrap + 1   // r unwrap is Integer, Integer has '+'
+### Block Types
 
-// Annotating state
-Actor subclass: Cache(K, V)
-  state: store :: Dictionary(K, V) = Dictionary new
-```
+The last type is what the block answers: `Block(R)` takes no argument, `Block(A, R)` one, `Block(A, B, R)` two.
 
-### Type Inference Through Generics
+### Subclasses of Generic Classes
 
-The type checker performs **positional substitution**: when it encounters `Result(String, Error)`, it maps `T -> String`, `E -> Error`, and substitutes through all method signatures:
+Say what the parameters of the superclass are:
 
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
-```beamtalk
-r :: Result(Integer, Error) := computeSomething
-r unwrap          // Return type T -> Integer
-r map: [:v | v asString]   // Block param T -> Integer, return Result(String, Error)
-r error           // Return type E -> Error
-```
+| Header | Elements |
+|---|---|
+| `Collection(E) subclass: Bag(E)` | of type `E` |
+| `Collection(Integer) subclass: IntArray` | of type `Integer` |
+| `Collection subclass: Bag(E)` | `Dynamic`: the same name links nothing. The compiler gives a hint |
 
-When concrete type parameters are unknown, they fall back to `Dynamic`:
+### Which Types Fit
 
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
-```beamtalk
-r := someMethod        // someMethod returns bare Result (no type params)
-r unwrap               // -> Dynamic (T is unknown)
-r unwrap + 1           // No warning — Dynamic bypasses checking
-```
+- A `List(Integer)` fits where a `List(Number)` is expected, and so for all type arguments and for what a block answers.
+- The arguments of a block fit in both directions: a `Block(Object, Boolean)` for a `Block(Integer, Boolean)`, and the other way round. So `[:i :: Integer | …]` is accepted by `to:by:do:`, which declares `Block(Number, Object)`. If you are wrong, nothing warns. A block argument that is a [shape](guide-unions-and-shapes.md#shape-types) fits only if the block takes what it is given.
+- **The handler of `on:do:`** gets the type of the exception class: in `[…] on: TypeError do: [:e | …]`, `e` is a `TypeError`. You may declare a superclass or a subclass of it; an unrelated class (`[:e :: Integer | …]`) warns, since the handler never receives one. The same holds for a handler in a variable of type `Block(P, R)`. If the class isn't known at compile time (a variable, a kind symbol), `e` is `Dynamic`; you may declare it as `Exception` or a class below it. A class of your own with an `on:do:` method is checked against your signature. The handler gets an `Exception` for raw Erlang errors too: see [Erlang FFI](guide-erlang.md#erlang-ffi).
 
-### Constructor Type Inference
+## Protocols
 
-For named constructors (`ok:`, `error:`, `new`), the compiler infers type parameters from the argument types:
+A protocol is a named set of messages. A class conforms if it answers all of them. It doesn't declare that anywhere.
 
 ```beamtalk
-r := Result ok: 42                  // Inferred: Result(Integer, Dynamic)
-r unwrap                            // -> Integer
-
-r2 := Result error: #file_not_found // Inferred: Result(Dynamic, Symbol)
-r2 error                            // -> Symbol
-```
-
-### Generic Inheritance
-
-When a generic class extends another, the type parameter mapping must be explicit:
-
-<!-- btskip: re-declares a stdlib class for illustration -->
-```beamtalk
-// Array passes its E to Collection's E
-Collection(E) subclass: Array(E)
-
-// IntArray fixes E to Integer
-Collection(Integer) subclass: IntArray
-
-// SortedArray passes E through
-Array(E) subclass: SortedArray(E)
-```
-
-A superclass written without type arguments leaves its parameters `Dynamic` in what the subclass inherits. The same name links nothing: `Collection subclass: Bag(E)` inherits `Dynamic` elements, `Collection(E) subclass: Bag(E)` elements of type `E`. The compiler gives a hint for a generic class written the first way.
-
-### Block Type Parameters
-
-`Block(...)` is special-cased — the last type parameter is always the return type:
-
-- `Block(R)` — zero-argument block returning `R`
-- `Block(A, R)` — one-argument block with arg type `A`, returning `R`
-- `Block(A, B, R)` — two-argument block, returning `R`
-
-### Design Constraints
-
-- **Type erasure**: All type information is compile-time only. Zero runtime cost.
-- **Warnings, not errors**: Type mismatches produce warnings, never block compilation.
-- **Covariant type arguments**: a generic's type arguments are compared slot by slot, covariantly: a `List(Integer)` is accepted where a `List(Number)` is expected. A `Block`'s result (its last slot) is covariant too.
-- **Lenient `Block` parameters**: a `Block`'s parameter slots accept both directions. A `Block(Object, Boolean)` is accepted where a `Block(Integer, Boolean)` is expected (the sound, contravariant direction), and so is a `Block(Integer, Boolean)` where a `Block(Object, Boolean)` is expected. The second direction is kept on purpose. Several stdlib slots are declared loose because what they pass really is that wide: `to:by:do:` takes `Block(Number, Object)` because a `Float` step yields `Float`s, and `Tuple do:`, `BindingsView do:` and `Actor onExit:` really pass `Object`. A caller that knows better writes `[:i :: Integer | ...]`, and rejecting that would force a cast. TypeScript makes the same trade-off for method parameters. A parameter slot that holds a shape (`{#name: String}`) is the exception: it is checked contravariantly only (ADR 0147).
-- **`on:do:` handlers follow the exception class**: in `receiver on: X do: handler`, when `X` is statically a class (a class reference such as `TypeError`, or an expression whose type is a known class's metaclass), the handler's parameter type is `X`'s instance type, so an untyped handler parameter is inferred as `X` (`[:e | e message]` gives `e :: TypeError`). Otherwise (a variable of unknown type, a kind symbol) the parameter type is `Exception`, which every caught value is, and an untyped parameter stays `Dynamic`. A handler parameter declared as `X`, a superclass of `X` (`Error`, `Exception`, `Object`) or a subclass of `X` is accepted. One declared with an unrelated class (`on: TypeError do: [:e :: RuntimeError | ...]`, or `[:e :: Integer | ...]`) warns, naming both classes: that handler never receives what it declares. The same check applies to a handler that is not a block literal but is typed `Block(P, R)`. Beamtalk has no exception sets, so `on: A, B do:` is not a static class and its handler parameter type is `Exception`. The rule applies to `Block>>on:do:` only, with a receiver that is a `Block` or a nilable one (`Block(R) | Nil`): when the receiver is statically something other than a `Block` (another class, or a union with another class), such as a user class whose own `on:do:` is an event or subscription API, its handler is typed from that method's declared signature and not checked against an exception class. A receiver of unknown type still gets the inference but not the warning. The handler's argument is always an `Exception`, because the runtime wraps every caught error, including a raw Erlang `error:`, `exit:` or `throw:`, before calling it (see [Erlang FFI](guide-erlang.md#erlang-ffi) below).
-- **Parenthesis syntax**: `Result(T, E)` not `Result<T, E>` — keeps `<` as a pure binary message.
-
-### Dialyzer Spec Generation
-
-`List(E)` and `Block(...)` annotations expand to `[E]` and `fun((A) -> R)` in the generated Dialyzer specs; `Dictionary` and `Set` become `map()`, `Tuple` becomes `tuple()`, and any other generic class (`Result(T, E)`, `Array(E)`) maps to `any()`:
-
-<!-- btskip: method or declaration shown without its enclosing class -->
-```beamtalk
-processResult: r :: Result(Integer, Error) -> Integer => r unwrap + 1
-```
-
-Generates:
-```erlang
--spec 'processResult:'(any()) -> integer().
-```
-
-Unresolved type parameters map to `any()` in Dialyzer specs.
-
-**Named type alias emission.** When a module declares `type` aliases (ADR 0108), codegen emits matching named Erlang `-type` attributes into the compiled module. Method annotations referencing an alias name emit `user_type` references in their `-spec` attributes instead of `any()`:
-
-<!-- btskip: sketch with `...` placeholders instead of method bodies -->
-```beamtalk
-type RestartStrategy = #temporary | #transient | #permanent
-
-Actor subclass: Worker
-  run: s :: RestartStrategy => // ...
-```
-
-Generates:
-
-```erlang
--type restart_strategy() :: 'temporary' | 'transient' | 'permanent'.
--spec run(restart_strategy()) -> any().
-```
-
-The `-type` name is the alias name in `snake_case`, the same convention as module names, except that a name Erlang already defines as a built-in type gets a `bt__` prefix (`Timeout` → `bt__timeout()`), since `erl_lint` refuses to redefine one. (The bare `(restart_strategy())` form omits the parameter name — both it and the named form `(S :: restart_strategy())` are valid Erlang specs; codegen emits the bare form, matching typical `erlc` output.) Only aliases that some spec in the module refers to are emitted.
-
-**Parametric and recursive aliases** (ADR 0164 §6). A parametric alias becomes a parametric `-type`, and a reference passes its arguments. A parameter the Erlang body does not use is written `_V`, because `Dictionary(K, V)` maps to `map()` and loses `V`. A recursive alias becomes a recursive `-type`:
-
-```beamtalk
-type Table(V) = Dictionary(String, V)
-// => "Table"
-type Nested = Integer | String | List(Nested)
-// => "Nested"
-
-Object subclass: Shapes
-  count: t :: Table(Integer) -> Integer => t size
-  flat: n :: Nested -> Nested => n
-```
-
-Generates:
-
-```erlang
--type table(_V) :: map().
--type nested() :: integer() | binary() | [nested()].
--spec 'count:'(table(integer())) -> integer().
--spec 'flat:'(nested()) -> nested().
-```
-
-Cross-package alias references (an annotation referencing an alias exported by a dependency) are not yet resolved in codegen — they still fall through to `any()`.
-
-### REPL Type Display
-
-The REPL displays generic type information when available:
-
-<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
-```beamtalk
-> :help Result unwrap
-== Result >> unwrap ==
-[sealed]
-  unwrap -> T
-...
-```
-
-`:help` shows the signature as declared, with the class's type parameters (`T`) unsubstituted.
-
-## Structural Protocols (ADR 0068)
-
-Protocols define named message sets. A class conforms to a protocol if it responds to all required messages — no `implements:` declaration needed. This is Smalltalk's duck-typing philosophy made explicit.
-
-### Defining a Protocol
-
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
-```beamtalk
-Protocol define: Displayable
-  /// Return a human-readable string representation.
-  asString -> String
-  /// Return a developer-oriented representation (for debugging/REPL).
-  printString -> String
-
-Protocol define: Collection(E)
-  /// The number of elements in this collection.
+Protocol define: Sized
+  /// The number of elements.
   size -> Integer
 
-  /// Iterate over each element.
-  do: block :: Block(E, Object)
+typed Value subclass: Report
+  // any object that answers `size`
+  line: thing :: Sized -> String => "{thing size} elements"
 
-  /// Transform each element, returning a new collection of the same kind.
-  collect: block :: Block(E, Object) -> Self
-
-  /// Return elements matching the predicate.
-  select: block :: Block(E, Boolean) -> Self
+Report new line: #(1, 2, 3)         // => "3 elements"
+Report new line: "four"             // => "4 elements"
+Integer conformsTo: #Sized          // => false
 ```
 
-Protocol bodies use **class-body style** — method signatures without `=>` implementations. Doc comments are supported on each required method.
-
-**Stdlib protocol names are reserved.** A package cannot declare a protocol named `Printable`, `Comparable`, `Enumerable`, `JsonRepresentable` or `JsonMappable`: the build, `check`, `test`, REPL `Workspace load:` / `:sync` and the editor all report "`Printable` is a stdlib protocol; rename your protocol". Use the stdlib protocol itself (`x :: Printable`), or pick another name.
-
-A protocol body may also carry **provided** methods — a signature with `=>` and a body, flattened into every class that names the protocol in a `uses:` line. That is a **trait**, covered in full in [§ Traits](#traits-adr-0127) below. The stdlib's own `Comparable` (`stdlib/src/comparable.bt`) is one: it requires only `<`, and provides `>`, `<=`, `>=`, `between:and:`, `min:`, `max:`.
+- The body lists signatures without `=>`. Doc comments (`///`) are allowed on each. A signature with `=>` and a body makes the protocol a [trait](#traits).
+- A protocol may have type parameters: `Protocol define: Source(E)` with `next -> E`.
+- The names `Printable`, `Comparable`, `Enumerable`, `JsonRepresentable` and `JsonMappable` are taken by the standard library: a protocol of your own with such a name is an error. So is a protocol with the name of a class.
 
 ### Using Protocols as Types
 
-Protocol names are used in type annotations the same way as class names — the compiler resolves the name and determines whether to perform nominal (class) or structural (protocol) checking:
+- **What you can send:** the messages of the protocol, required and provided, and those that every object answers, such as `printString` and `respondsTo:`. Anything else is a does-not-understand hint. Arguments and answers have the declared types: `thing size` is an `Integer`, `xs elements` on an `Enumerable(Integer)` a `List(Integer)`, and `Self` is the protocol.
+- **Where conformance is checked:** wherever a value goes to a place with a protocol type, also `Printable | Nil`: arguments of methods and of typed Erlang calls, return values, slots and their defaults, typed locals, and keys of a shape. The warning names the missing methods.
+- A class that overrides `doesNotUnderstand:args:` conforms to every protocol. A value whose class the checker doesn't know completely (`Dynamic`, or an unknown ancestor) is not reported.
+- **Two protocols at once:** `items :: Collection(Object) & Comparable`, see [Difference and Intersection Types](guide-unions-and-shapes.md#difference-and-intersection-types). There is no `extending:` for protocols.
+- **A type parameter takes no bound:** `Logger(T :: Printable)` is a parse error. Put the protocol on the parameter of the method: `log: item :: Printable`.
 
-<!-- btskip: method or declaration shown without its enclosing class -->
-```beamtalk
-// Structural/protocol type — Printable guarantees asString
-display: thing :: Printable =>
-  Transcript show: thing asString
+### Class Method Requirements
 
-// Generic protocol type
-printAll: items :: Collection(Object) =>
-  items do: [:each | Transcript show: each asString]
-```
-
-A protocol-typed value is still an object. A send to it resolves against the protocol's own selectors (required and provided) first, then against the methods every object answers (`printString`, `respondsTo:`, `class`, …). Either way the declared return type flows through and the arguments are checked against the declared parameter types: with `size -> Integer` required by `Sized`, `s size` on an `s :: Sized` infers `Integer`; `c between: a and: b` on a `Comparable` infers `Boolean` (`Self` is the protocol, and a generic protocol's type parameters come from the receiver's type arguments, so `xs elements` on an `Enumerable(Integer)` is a `List(Integer)`); `thing printString` infers `String`. Any other selector is a does-not-understand (`Printable does not understand 'frobnicate'`).
-
-### Automatic Conformance
-
-Conformance is structural and automatic — no `implements:` declaration needed:
-
-<!-- btskip: syntax sketch, not a complete evaluable program -->
-```beamtalk
-// String has asString -> conforms to Printable
-// Integer has asString -> conforms to Printable
-display: "hello"           // String conforms to Printable
-display: 42                // Integer conforms to Printable
-```
-
-Classes that override `doesNotUnderstand:args:` conform to every protocol (they can respond to any message).
-
-The checker tests conformance wherever a protocol, or a union with one such as `Printable | Nil`, is the declared type of a place a value goes to: a method argument (on either side of the class, including sends to `self` and `super`), an argument of a typed Erlang call, a method's return value (also one declared `-> P1 & P2`), a slot and its default, a typed local, and a value under a key of a map shape. An override's parameter and return types are compared with the parent's in the same way. The warning names the missing methods. It is the same for a protocol of the same file, of another file of the package, of a dependency and of the standard library. A value whose class the checker cannot know completely (a `Dynamic` value, a class with an unknown parent) is not reported.
-
-### Protocol Composition
-
-<!-- btskip: sketch with `...` placeholders instead of method bodies -->
-```beamtalk
-// Require multiple protocols
-sort: items :: Collection(Object) & Comparable => ...
-```
-
-> **Removed (BT-5354):** protocol `extending:` (`Protocol define: Sortable extending: Comparable`) no longer exists — ADR 0068 amended. Using it is a compile error that points to intersection types. Write `Sortable & Comparable` (as in the `Collection(Object) & Comparable` example above) where a value must satisfy both protocols.
-
-### Class Method Requirements (BT-1611)
-
-Protocols can require class-side methods using the `class` prefix, the same syntax as class definitions:
-
-```beamtalk
-Protocol define: Serializable
-  asString -> String
-  class fromString: aString :: String -> Self
-```
-
-A class conforms to `Serializable` only if it has both the instance method `asString` and the class method `fromString:`. This is useful for factory methods, singleton patterns, and other class-level contracts.
-
-**Classes as strategies: `P class` (ADR 0144).** To hold a *class* that implements a protocol's class-side contract — a class passed around as a strategy — type it `P class`. It denotes the class object of any class conforming to `P`:
-
-```text
-C class <: P class      iff      C conformsTo: P
-```
+A signature with `class` in front requires a class-side method. With `P class` as a type you can then pass a *class* around, as a strategy:
 
 ```beamtalk
 Protocol define: Transport
-  class send: socket :: Object data: data :: Object -> Result(Nil, Object)
-  class close: socket :: Object -> Result(Nil, Object)
+  class send: data :: String -> Result(Integer, Symbol)
 
-Value subclass: Socket
-  field: socket :: Object
-  field: transport :: Transport class = TCPTransport   // any conforming class
+Object subclass: Loopback
+  class send: data :: String -> Result(Integer, Symbol) => Result ok: data size
 
-  send: data :: Object -> Result(Nil, Object) =>
-    result := self.transport send: self.socket data: data  // checked, typed
-    result isOk ifTrue: [self countSent: data]               // `isOk` on Result
-    result
+Value subclass: Link
+  field: transport :: Transport class = Loopback      // any class that conforms
+
+  send: data :: String -> Integer => (self.transport send: data) valueOr: 0
+
+Link new send: "abc"                 // => 3
 ```
 
-- Assigning or passing a class that does not conform warns, naming the missing selectors: `Integer class does not conform to Transport class` / `missing: class send:data:, class close:`. Classes the checker cannot see completely (a `doesNotUnderstand:args:` override, a cross-file superclass) conform, as for `:: P`.
-- A send to a `P class` value resolves against `P`'s `class` requirements, using their declared parameter and return types, then against the class-object protocol (`Class` → `Behaviour` → `Object`). Anything else is reported as not understood.
-- `P class` flows into `:: Class`, `:: Behaviour` and `:: Object`; the reverse is a narrowing and warns. `P class | Nil` narrows after `isNil` checks, `P class & Q class` requires both, and `P class` flows into `Q class` when every selector in `Q`'s type (required and provided on the instance side, required on the class side) is also in `P`'s.
-- Like every metatype, `P class` is name-only: `Collection class` is valid, `Collection(E) class` is not. The type is erased at run time; class-side sends through it stay dynamic sends.
+- A class that doesn't conform warns, with the missing selectors: `Integer class does not conform to Transport class`. As above, a class that the checker can't see completely isn't reported.
+- A `P class` value understands the `class` messages of `P` and those that every class answers. `new` on it answers a `P`, unless `P` declares its own `class new`.
+- `P class` fits `Class`, `Behaviour` and `Object`. A `Class` doesn't fit `P class`, but the compiler warns about it only for a local with a type, not for an argument or a return value.
+- `P class | Nil` narrows after an `isNil` check, `P class & Q class` requires both, and `P class` fits `Q class` if `P` has every selector of `Q`.
+- There are no type arguments: `Collection class`, not `Collection(E) class`.
 
-### Type Parameters Take No Bound
-
-A type parameter (`Logger(T)`) accepts any type argument. A protocol bound on the parameter (`Logger(T :: Printable)`) was removed (BT-5347) and is a parse error: *bounded type parameters were removed (BT-5347); annotate the parameter or method argument with the protocol instead*. Put the protocol on the value that needs it:
-
-<!-- btskip: re-declares a stdlib class for illustration -->
-```beamtalk
-Actor subclass: Logger(T)
-  log: item :: Printable =>
-    Transcript show: item asString
-```
-
-Giving type arguments to a class or protocol that has no type parameters (`Integer(String)`) still warns, and so does giving a generic one the wrong number: `Result(Integer)` warns ``` `Result` takes 2 type arguments but was given 1 ```. The bare name (`Result`) does not warn; `Tuple` and `Block` take any number. Annotations, superclass arguments and `uses:` are all checked.
-
-### Runtime Protocol Queries
-
-<!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
-```beamtalk
-> Integer conformsTo: #Printable
-=> true
-
-> Integer conformsTo: #NonExistentProtocol
-=> false
-
-> Integer protocols
-=> #(#Comparable, #Printable)
-
-> Protocol requiredMethods: #Printable
-=> #(#asString, #printString)
-
-> Protocol conformingClasses: #Printable
-=> #(Array, Bag, Binary, Block, Boolean, Character, ...)
-```
-
-`conformsTo:` returns `false` for unknown or non-protocol names — a class cannot conform to something that is not a registered protocol.
-
-### Diagnostic Philosophy
-
-Protocol conformance issues are **warnings, never errors**:
-
-| Situation | Severity |
-|---|---|
-| Protocol conformance unverifiable | Warning |
-| Missing method for protocol | Warning |
-| Namespace collision (class + protocol same name) | Error (structural) |
-
-## Traits (ADR 0127)
-
-A **trait** is a `Protocol define:` body that carries at least one **provided**
-method — a signature with `=>` and a body, alongside the protocol's ordinary
-required signatures (no `=>`). There is no separate `Trait define:` keyword;
-a trait is just a protocol with provisions, and it is used exactly like any
-other protocol.
-
-<!-- btskip: does not run as written: 'Comparable' is a stdlib protocol; rename your protocol -->
-```beamtalk
-// stdlib/src/comparable.bt
-Protocol define: Comparable
-  /// Required — the using class must implement this.
-  < other :: Self -> Boolean
-
-  // Provided — derived from `<`, flattened into every user.
-  > other :: Self -> Boolean => (self < other) not and: [other < self]
-  <= other :: Self -> Boolean => (self < other) or: [(other < self) not]
-  >= other :: Self -> Boolean => (self < other) not
-  between: min :: Self and: max :: Self -> Boolean =>
-    atLeastMin := self >= min
-    atMostMax := self <= max
-    atLeastMin and: [atMostMax]
-  min: other :: Self -> Self => (self < other) ifTrue: [self] ifFalse: [other]
-  max: other :: Self -> Self => (self < other) ifTrue: [other] ifFalse: [self]
-```
-
-A class receives a trait's provisions by naming it in a `uses:` line at the
-top of its body, immediately after the header and before any `state:`/
-`field:` declaration or method:
-
-<!-- btskip: re-declares a stdlib class for illustration -->
-```beamtalk
-sealed typed Value subclass: DateTime native: beamtalk_datetime
-  uses: Comparable
-
-  < other :: DateTime -> Boolean => self delegate
-  // Gained from Comparable: `>`, `<=`, `>=`, `between:and:`, `min:`, `max:`.
-```
-
-`Self` in a trait's signature is substituted with the using class at
-flattening time, so `Comparable>>max: other :: Self -> Self` becomes
-`DateTime>>max: other :: DateTime -> DateTime` on `DateTime` — exactly the
-signature a hand-written method would declare.
-
-### Composing more than one trait, and `excluding:`/`overriding:`
-
-The full grammar of a `uses:` line:
-
-```
-uses: [package@]ProtocolName[(TypeArgs)] [excluding: #(#sel, …)] [overriding: #(#sel, …)]
-```
-
-A bare `uses: ProtocolName` resolves by first-definition-wins: the current file, then the rest of the package, then its dependencies, and last the stdlib's own traits (`Comparable`, `Enumerable`) — so any package can `uses: Enumerable(E)` without declaring a dependency, and a package's own same-named protocol takes precedence. A qualified `uses: pkg@ProtocolName` resolves only against that package's protocols, so two dependencies that each export a same-named protocol can be composed without ambiguity.
-
-One trait per `uses:` line — several traits are several lines:
+### Asking at Run Time
 
 ```beamtalk
-typed Actor subclass: WorkerPool
-  uses: Enumerable(Worker)
-  state: workers :: List(Worker) = #()
-
-  elements -> List(Worker) => self.workers
+Integer conformsTo: #Printable                 // => true
+Integer conformsTo: #NoSuchProtocol            // => false
+Integer protocols                              // => #(#Comparable, #Printable)
+Protocol requiredMethods: #Printable           // => #(#asString, #printString)
+Protocol conformingClasses: #Printable         // => _  // the classes, as a list
 ```
 
-`excluding:` drops one or more of a trait's provisions (Pharo's `-`), keeping
-the class's own or inherited version instead:
+## Traits
 
-<!-- btskip: fragment: the class's required `elements` and the rest of its body are elided -->
-```beamtalk
-typed Object subclass: Ets(K, V) native: beamtalk_ets
-  // This class answers `size` / `isEmpty` / `isNotEmpty` from the table
-  // itself, not from a `values` snapshot — `Enumerable`'s provisions are
-  // dropped before they can conflict.
-  uses: Enumerable(V) excluding: #(#size, #isEmpty, #isNotEmpty)
-```
+A trait is a protocol that also provides methods. A class gets them with `uses:`. Of the standard library's `Comparable` you write `<`, and get `>`, `<=`, `>=`, `between:and:`, `min:` and `max:`:
 
-`overriding:` acknowledges that a trait's provision replaces a method the
-class would otherwise **inherit** from its superclass — required because a
-trait provision never silently overrides an inherited method:
-
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
-```beamtalk
-Record subclass: AuditRecord
-  uses: Describable overriding: #(#printString)
-```
-
-Leaving out `overriding:` there is a **compile error** naming both sides and
-both fixes:
-
-```
-error: Describable provides `printString`, which AuditRecord would otherwise
-       inherit from Record.
-  hint: to use Describable's version, write
-          uses: Describable overriding: #(#printString)
-        to keep Record's version, write
-          uses: Describable excluding: #(#printString)
-```
-
-`printString` and `displayString` inherited from `Object`/`Value` are
-exempt (they're cosmetic defaults every class is expected to replace); every
-other inherited selector — including `equals:` — needs `overriding:`. A trait
-cannot provide `hash`, `isNil` or another selector that the compiler answers
-itself, which [no class may define](guide-messages.md#names-that-a-class-cant-define).
-
-Two traits providing the same selector to one class is a compile error
-unless the class defines that selector itself or one `uses:` line excludes
-it:
-
-<!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
-```beamtalk
-Value subclass: Report
-  uses: Labelled
-  uses: Describable
-  // error: `printString` is provided by both Labelled and Describable in Report.
-  //   Define `printString` in Report, or exclude one:
-  //     uses: Describable excluding: #(#printString)
-```
-
-### Precedence
-
-Flattening applies, highest precedence first: **class body → trait provision
-→ inherited**. A class's own method always wins over a trait's provision,
-and a trait's provision — once acknowledged where needed (`overriding:`
-above) — wins over what the class would otherwise inherit. This is exactly
-what a hand-written method in the class body would mean; after flattening,
-there is nothing trait-shaped left for the type checker, dispatch, `super`,
-or hot reload to know about.
-
-### Requirements
-
-Every required selector of a used trait must resolve on the class — from the
-class body, another used trait's provisions, or the superclass chain —
-or it's a compile error naming the missing selector:
-
-<!-- btskip: does not run as written: Version uses Comparable but does not implement required '<' -->
 ```beamtalk
 Value subclass: Version
   uses: Comparable
-  field: major = 0
-// error: Version uses Comparable but does not implement required `<`
-//   hint: Comparable requires `< other :: Self -> Boolean`
+  field: major :: Integer = 0
+  field: minor :: Integer = 0
+
+  < other :: Version -> Boolean =>
+    self.major =:= other major
+      ifTrue: [self.minor < other minor]
+      ifFalse: [self.major < other major]
+
+old := Version major: 1 minor: 2
+new := Version major: 1 minor: 10
+(old max: new) minor             // => 10
+new between: old and: old        // => false
 ```
 
-`uses:` on a protocol with **no** provisions is a hint, not an error or
-warning — it only checks the protocol's requirements at the class
-definition ("assert conformance here"); conformance itself stays structural
-(ADR 0068).
+To write one, give a method in a `Protocol define:` a body:
 
-### Which mechanism to use
+<!-- btskip: a protocol entered at the prompt can't be named in a `uses:` line, it must be loaded from a file -->
+```beamtalk
+Protocol define: Describable
+  name -> String                                  // required
+  summary -> String => "This is {self name}."     // provided
 
-Beamtalk has two ways to share behaviour, and each answers a different
-question:
+Value subclass: City
+  uses: Describable
+  field: name :: String = "Oslo"
+```
 
-| Mechanism | Answers | Example |
-|---|---|---|
-| **Superclass** (`X subclass: Y`) | "What *is* this?" — shares representation, state, and a place in the class hierarchy | `Integer`/`Float` are `Number`s |
-| **Protocol with provisions** (`uses:`) | "What *capability* does this have?" — derived from a few required methods, usable across unrelated classes and class kinds | `DateTime`, `Duration`, `Uuid`, `String` all `uses: Comparable` despite sharing no common ancestor below `Object` |
+- `uses:` lines come first in the class body, before fields and methods, one trait per line. An actor and a Value can use the same trait.
+- Each required method must come from the class, another trait or a superclass. A missing one is a compile error that names it.
+- `Self` in a signature becomes the class: `max: other :: Self -> Self` is `max: other :: Version -> Version` in `Version`.
+- **Which method wins:** that of the class body, then that of a trait, then the inherited one. Afterwards a provided method is an ordinary method of the class, also for `super`.
+- `uses:` with a protocol that provides nothing only checks its requirements here. The compiler gives a hint.
+- Only instance methods can be provided, not `class` methods. `hash`, `isNil` and the like [can't be defined](guide-messages.md#names-that-a-class-cant-define) by a trait either. A trait is of no use to an `Object subclass:` without instances.
+- A plain name is looked up in the file, then in the package, its dependencies and the standard library. `uses: pkg@Name` means the one of that package. At the REPL prompt, `uses:` finds only protocols that were loaded from a file.
 
-A superclass spends the class's *one* superclass slot and claims a kinship
-("`DateTime` is-a `Magnitude`") that may not be true — `DateTime`, a
-`Duration`, and a `Uuid` share only that they can be ordered, not what they
-*are*. A protocol with provisions gives capabilities their own home and
-works across the class-kind wall (an `Actor` can use a trait a `Value` also
-uses, `Enumerable` above being one). A method added to a class you do not own
-is not a fourth mechanism: cross-file extension methods were removed
-([ADR 0152](ADR/0152-remove-cross-file-extension-methods.md)), so write the
-operation on a class of your own that takes the value (`Shout of: aString`).
+### Conflicts: excluding: and overriding:
 
-### Traits across the class kinds
+`uses: [package@]Name[(Types)] [excluding: #(#sel, …)] [overriding: #(#sel, …)]`
 
-An **Actor** wanting enumeration over what it holds needs its trait's
-provisions to work by **snapshot**, not an internal iterator — a block
-passed through a self-send to an actor loses `^` and captured-local writes
-(BT-3580). `Enumerable(E)` (`stdlib/src/enumerable.bt`) is written this way:
-its one requirement is `elements -> List(E)`, and every provision
-(`size`, `isEmpty`, `isNotEmpty`, `do:`, `inject:into:`, `select:`,
-`collect:`, `reject:`, `detect:`, `detect:ifNone:`, `anySatisfy:`,
-`allSatisfy:`, `noneSatisfy:`, `includes:`, `count:`, `flatMap:`) forwards to the
-matching `List` primitive over that snapshot — no block ever crosses a
-self-send, so every provision runs in the *caller's* process regardless of
-whether the receiver is a `Value` or an `Actor`.
+A trait never replaces an inherited method silently, and two traits can't provide the same method. Both are compile errors that show the possible fixes:
 
-`Collection` does not `uses: Enumerable` itself (its own `select:`/
-`collect:` already answer `Self` via the species pattern, richer than
-`Enumerable`'s plain `List(E)`), but gains `elements -> List(E) => self
-asList` so every `List`, `Set`, `Array`, … **conforms** to `Enumerable`
-structurally, with no `uses:` needed.
+```beamtalk
+Value subclass: Ranked
+  field: rank = 0
+  max: _other => self
 
-**Subclassing `Collection` or using `Enumerable`.** A `Collection` subclass
-must define `size`, `do:`, `printString` and the class-side builder
-`class withAll:`, which takes a `List` of elements and answers an instance of
-the class. `collect:`, `select:`, `reject:` and `parallelCollect:` answer the
-receiver's own class by sending `self species withAll:`, so a class that
-cannot be built from a list of elements must override all of them (as
-`Interval` and `Dictionary` do). There is no default builder: the compiler
-warns about a concrete `Collection` subclass with no `class withAll:`, and if
-one reaches run time anyway, `collect:` raises `subclassResponsibility`
-(BT-6635). `flatMap:` answers a `List` for every receiver, since its results
-need not fit the receiver's class: `(1 to: 2) flatMap: [:i | #(i, i)]` is
-`#(1, 1, 2, 2)` (BT-7388). A class that only wants iteration, with derived results as a plain
-`List`, should `uses: Enumerable` and define `elements` instead.
+Ranked subclass: Level
+  uses: Comparable overriding: #(#max:)       // take the method of Comparable
+  < other :: Level -> Boolean => self.rank < other rank
+
+Ranked subclass: Tier
+  uses: Comparable excluding: #(#max:)        // keep the method of Ranked
+  < other :: Tier -> Boolean => self.rank < other rank
+
+((Level rank: 1) max: (Level rank: 4)) rank     // => 4
+((Tier rank: 1) max: (Tier rank: 4)) rank       // => 1
+```
+
+- If two traits provide the same selector, define it in the class or exclude it from one of them.
+- `printString` and `displayString` inherited from `Object` or `Value` need no `overriding:`.
+
+### Enumerable
+
+`Enumerable(E)` gives iteration to a class that holds elements. It requires `elements`, a list, and provides `size`, `isEmpty`, `isNotEmpty`, `do:`, `inject:into:`, `select:`, `collect:`, `reject:`, `detect:`, `detect:ifNone:`, `anySatisfy:`, `allSatisfy:`, `noneSatisfy:`, `includes:`, `count:` and `flatMap:`.
+
+```beamtalk
+typed Actor subclass: Shelf
+  uses: Enumerable(String)
+  state: books :: List(String) = #()
+
+  add: book :: String -> Nil =>
+    self.books := self.books add: book
+    nil
+
+  elements -> List(String) => self.books
+
+shelf := Shelf spawn
+shelf add: "Emma"                    // => nil
+shelf collect: [:b | b size]         // => #(4)
+```
+
+- It works on a snapshot of the elements, and the blocks run in the caller's process. So `^` and writes to outer variables work, also if the receiver is an actor.
+- `select:`, `collect:` and `reject:` answer a plain `List`.
+- `flatMap:` answers a `List` for every collection: `(1 to: 2) flatMap: [:i | #(i, i)]` is `#(1, 1, 2, 2)`.
+- Every `List`, `Set`, `Array` and so on conforms to `Enumerable`.
+
+**If you want `collect:` to answer your own class,** subclass `Collection` instead. Define `size`, `do:`, `printString` and `class withAll:`, which makes an instance from a list:
 
 ```beamtalk
 Collection subclass: Basket
@@ -571,170 +229,138 @@ Collection subclass: Basket
 ((Basket withAll: #(1, 2, 3)) collect: [:x | x * 2]) class  // => Basket
 ```
 
-Provisions are **instance-side only** in v1 (`class sel … =>` in a protocol
-is rejected). An `Object subclass:` (no instances) that composes a trait is
-not an error, but gets nothing useful from it: the provisions flatten onto a
-class that will never be instantiated. Class-side provisions are a post-v1
-item, tracked in BT-3595.
+A class that can't be built from a list must override `collect:`, `select:`, `reject:` and `parallelCollect:`, as `Interval` and `Dictionary` do. If `class withAll:` is missing, the compiler warns, and `collect:` raises the error "`withAll:` is abstract in Collection class".
 
-### Reflection
+### Trait or Superclass
+
+| | Answers the question | Example |
+|---|---|---|
+| Superclass | What *is* this? It shares state, methods and a place in the hierarchy, and a class has only one | `Integer` and `Float` are `Number`s |
+| Trait | What *can* this do? Methods derived from a few others, for classes of every kind | `DateTime`, `Duration`, `Uuid` and `String` use `Comparable` |
+
+You can't add a method to a class that isn't yours. Write the operation in a class of your own that takes the value: `Shout of: aString`.
+
+### Asking for Traits
 
 ```beamtalk
-DateTime usedProtocols                        // => #(#Comparable)
-DateTime usesProtocol: #Comparable             // => true
-DateTime usesProtocol: #Printable              // => false
-Protocol providedMethods: #Comparable          // => #(#>, #<=, #>=, #between:and:, #min:, #max:)
-Protocol usersOf: #Comparable                  // => #(DateTime, Duration, String, Uuid)
-(DateTime >> #between:and:) origin             // => #Comparable
-(DateTime >> #<) origin                        // => nil  // class's own method
+Version usedProtocols                         // => #(#Comparable)
+Version usesProtocol: #Printable              // => false
+Protocol providedMethods: #Comparable         // => #(#>, #<=, #>=, #between:and:, #min:, #max:)
+Protocol usersOf: #Comparable                 // => _  // the classes, as a list
+(Version >> #between:and:) origin             // => #Comparable
+(Version >> #<) origin                        // => nil  // a method of the class itself
 ```
 
-`usedProtocols` is distinct from `protocols` (ADR 0068's structural
-conformance query, § Runtime Protocol Queries above): a class can
-structurally conform to a protocol it never `uses:`, and `usedProtocols`
-answers only what it actually composes via `uses:`. `allUsedProtocols`
-walks the superclass chain too. `CompiledMethod >> origin` names the
-protocol a method was flattened from, or `nil` for a method the class wrote
-itself.
+`usedProtocols` has only what the class names in `uses:`; `allUsedProtocols` includes the superclasses. `protocols` has everything that the class conforms to.
 
-Editing a loaded protocol file's provisions and reloading it
-(`ProtocolName reload`) atomically recompiles and
-hot-swaps every loaded, source-backed user together — all-or-nothing: if any
-user's recompile fails against the edited protocol, nothing installs and the
-error names the failing user (ADR 0127 §11). `:sync` brings the workspace to what
-is on disk instead: it loads the changed protocol, then every class that uses it.
-A class that no longer compiles keeps its old methods, is reported as an error and
-is tried again at the next sync.
+### Changing a Trait in a Running System
 
-At the REPL, `Describable >> summary => …` adds or replaces a provision in the
-protocol's own source, and `Describable removeSelector: #summary` removes one.
-Both run through the same all-or-nothing re-expansion of every user, are
-recorded in the ChangeLog against the protocol (so `Workspace flush` writes the
-protocol file), and are refused for stdlib protocols. This is a live-image
-edit only: put a provision in a `.bt` file by writing it inside the
-`Protocol define:` body.
+- `Describable reload` compiles every loaded class that uses it again. If one fails, nothing changes, and the error names it.
+- `:sync` loads the protocol and then each class that uses it. A class that no longer compiles keeps its old methods, is reported, and is tried again at the next sync.
+- `Describable >> summary => …` at the REPL adds or replaces a provided method, `Describable removeSelector: #summary` removes one. Both work as `reload` does, for all users or none, and are recorded in the ChangeLog, so `Workspace flush` writes the protocol's file. They need a protocol that was loaded from a file, and are refused for those of the standard library. In a `.bt` file, write the method inside `Protocol define:`.
 
-### Two-Protocol String Model (Debug / Display)
-
-Beamtalk follows a **two-string-protocol** model (ADR 0094), mirroring Rust's `Debug` / `Display` split:
-
-- **`printString` = Debug.** The self-describing, structural representation used by the REPL, logs, and any *other* `printString` that nests this object. It is the **REPL default** — evaluating an expression shows its `printString`. It is *derived* by default, so you rarely override it.
-- **`displayString` = Display.** The human-facing representation. It is the hook the **language** pulls during **string interpolation** — every `{...}` segment renders its value via `displayString`. It **defaults to `printString`**; you *override* it when a value has a natural human form (e.g. `Money` → `$10.50`).
-- **`inspect`** is the **navigable-inspector verb** (ADR 0095): `anObject inspect` opens an `Inspector` cursor (`Inspector on: self`), *not* a string. The cursor drills into fields (`at:`/`fields`/`path`), `refresh`es a snapshot, renders a `printString` text tree, and serialises to the MCP/browser wire form (`asDictionaries`/`asDictionary`). For the **structural Debug string** — formerly the `inspect` result — use `printString`. (Repurposed in ADR 0095 Phase 3, [BT-2504](https://linear.app/beamtalk/issue/BT-2504); the redesign ADR 0094 deferred.)
-
-`String` demonstrates the Debug/Display split directly: `"hi" printString` → `"\"hi\""` (quoted, Debug) while `"hi" displayString` → `hi` (plain, Display).
-
-#### Default `printString` forms by class kind
-
-The `a`/`an` article prefix (the old `a Point` / ungrammatical `a Integer` default) is **removed entirely**. The default `printString` now takes one of four visually distinct forms, one per kind of thing:
-
-| Class kind | Default `printString` | Example |
-|------------|-----------------------|---------|
-| **Value** (immutable data) | `ClassName(field: value, ...)` — class-headed, **labelled** fields, in sorted field order | `Point(x: 3, y: 4)`; no fields → `Point()` |
-| **Actor** (live process) | `Actor(ClassName, pid)` — kind-headed, **positional** | `Actor(Counter, 0.123.0)` |
-| **Supervisor** (supervising process) | `Supervisor(ClassName, pid)` / `DynamicSupervisor(ClassName, pid)` | `Supervisor(WebApp, 0.200.0)` |
-| **Object** (plain reference) | bare `ClassName`, or a class-defined form | `FileHandle`, or e.g. `#Pid<0.123.0>` for raw primitives |
-
-An Actor class may override `printString`, and the REPL, MCP `evaluate` and a release's `bin/<name> rpc` then show the override's text (e.g. `printString => "Ticker#{self.n}"` displays as `Ticker#1`). To display an actor, the REPL sends it `printString` with a short timeout; if the actor is dead, does not answer in time, or its `printString` raises an error or answers something that is neither a String nor a Binary, the display falls back to `Actor(ClassName, pid)`, read from the reference itself.
-
-Value forms carry `field:` **labels** while process forms are **positional**; the process heads (`Actor` / `Supervisor` / `DynamicSupervisor`) are **reserved kind words** no user Value class may shadow, so the two shapes are unambiguous. Raw platform primitives (`Pid`, `Port`, `Reference`, `Tuple`) keep their Erlang-native `#Pid<…>` / `#Port<…>` rendering — they *are* Erlang terms.
-
-Nested `Value` fields expand recursively (so `Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))` shows in full), each rendered via its own `printString` (Debug form — strings stay quoted), bounded by depth (default 5), width, and total-length caps; truncated positions render as `...`. The length cap also bounds the work of printing, except in a `Dictionary`: its keys decide its order, so every key is rendered before the cap is applied, and dictionaries nested as keys can still be slow to print. A nested value whose class overrides `printString` shows the override's text at any depth, so an override can hide a field; one that raises, does not answer in time or prints its own holder shows as `ClassName(...)`, never as its fields. The override runs in a process of its own.
-
-**An override hides a field from printed text only.** The Inspector lists every field of a value, and a crash log writes the raw value, not its `printString`. To hide a field in all of them, name it in `class secretFields` (see [Secret Fields of a Value](guide-classes-and-values.md#secret-fields)).
-
-### Printable Protocol and Display Methods
-
-The `Printable` protocol is the standard contract for objects that can represent themselves as strings. It requires two methods:
-
-- **`asString`** — a human-readable representation (for end-user display)
-- **`printString`** — a developer-oriented (Debug) representation (for debugging, logging, and REPL display)
-
-Most stdlib classes conform automatically because `Object` provides a default `printString` (the bare class name, or the structural `ClassName(field: value, ...)` form for `Value` subclasses) and most subclasses implement `asString`. Custom classes only need to implement these two methods to conform:
+## How an Object Prints
 
 ```beamtalk
-Value subclass: Point
+Value subclass: Money
+  field: cents = 0
+  displayString -> String => "{self.cents} cents"
+
+Money cents: 1050                    // => Money(cents: 1050)
+"I owe {Money cents: 1050}"          // => "I owe 1050 cents"
+"hi" printString size                // => 4  // with the quotes
+"hi" displayString                   // => "hi"
+```
+
+| Message | Meaning |
+|--------|-----------|
+| `printString` | for developers: what the REPL, logs and an enclosing object's `printString` show. The default is good enough for most classes |
+| `displayString` | for people: what `{…}` in a string uses. The default is `printString`; override it for a value with a natural human form |
+| `asString` | conversion to a string; a class defines it if it makes sense |
+| `inspect` | not a string: opens an [Inspector](#inspector) |
+| `show: value`, `showCr: value` | write `value` to the `Transcript`, `showCr:` with a line end, and answer the receiver |
+
+The protocol `Printable` requires `asString` and `printString`. Every object has a `printString`, so a class of yours conforms once it defines `asString`. `Transcript show:` takes any `Printable`.
+
+### Default printString Forms
+
+| Kind | Form | Example |
+|------------|-----------------------|---------|
+| Value | the class with labelled fields, sorted by name | `Point(x: 3, y: 4)`, without fields `Point()` |
+| Actor | `Actor(ClassName, pid)` | `Actor(Counter, 0.123.0)` |
+| Supervisor | `Supervisor(ClassName, pid)`, `DynamicSupervisor(ClassName, pid)` | `Supervisor(WebApp, 0.200.0)` |
+| Object | the class name, or a form of its own | `FileHandle` |
+| `Pid`, `Port`, `Reference` | as in Erlang | `#Pid<0.123.0>` |
+
+A Value class can't be called `Actor`, `Supervisor` or `DynamicSupervisor`.
+
+- **Nested values** print through their own `printString`, in a process of its own, up to a depth of 5 and a limit on width and length. `...` stands for the rest. A `Dictionary` renders all its keys before the limit applies, so dictionaries nested as keys can be slow to print.
+- **An overridden `printString`** is used at any depth, and also for an actor by the REPL, MCP `evaluate` and `bin/<name> rpc`. If it raises, takes too long or answers no string, an actor is shown as `Actor(ClassName, pid)`. A nested value is shown as `ClassName(...)` if its override raises, takes too long or prints its own holder.
+- **An override hides a field from printed text only.** The Inspector and crash logs still show it. Name the field in `class secretFields` instead: see [Secret Fields of a Value](guide-classes-and-values.md#secret-fields).
+
+### Writing to the Transcript
+
+```beamtalk
+Transcript show: "Hello"; cr; show: "World"
+42 showCr: "hello world"             // => 42
+```
+
+In a workspace the output goes to the REPL's transcript. In `beamtalk run`, `beamtalk test` and a release, each call writes one `Logger` notice in the domain `[beamtalk, user, transcript]`; the node's log level doesn't drop it. Programs should prefer `Logger` or `Console`. `Transcript recent` and `Transcript clear` raise `no_workspace` outside a workspace.
+
+## Inspector
+
+`anObject inspect`, or `Inspector on: anObject`, answers an `Inspector`, a cursor that you move through the fields of an object:
+
+```beamtalk
+Value subclass: Pair
   field: x = 0
   field: y = 0
 
-  // Human-readable
-  asString -> String => "({self.x}, {self.y})"
-
-  // Developer-readable (REPL display)
-  printString -> String => "Point({self.x}, {self.y})"
-```
-
-`displayString` is **not** part of `Printable` (deferred per ADR 0094 §5), and `inspect` is not part of any protocol — so the two-protocol changes leave protocol conformance unaffected.
-
-The related display methods on `Object` are:
-
-| Method | Behaviour |
-|--------|-----------|
-| `asString` | Human-readable string conversion (override per class) |
-| `printString` | **Debug** representation — self-describing, structural; the REPL default and what nested rendering uses |
-| `displayString` | **Display** representation — the string-interpolation `{...}` hook; defaults to `printString`, override for a natural human form |
-| `inspect` | Opens an `Inspector` cursor on the receiver (`Inspector on: self`) — a navigable, drillable view (ADR 0095). For the structural Debug string, use `printString`. |
-| `show: value` | Write `value` to `Transcript` (returns `self`) |
-| `showCr: value` | Write `value` to `Transcript` followed by newline (returns `self`) |
-
-`show:` and `showCr:` are convenience methods on `Object` that delegate to the `Transcript` class-side facade (ADR 0129). Inside an interactive workspace the output goes to the REPL's transcript; everywhere else (`beamtalk run`, `beamtalk test`, releases) it is one plain `Logger` notice per call in the `[beamtalk, user, transcript]` domain, so they are always safe to call and return `self`. It is the program's output, not a log message: the node's log level (`Logger logLevel:`, `logger_level` in `sys.config`) does not drop it. Programs should prefer `Logger` or `Console`; `Transcript recent` and `Transcript clear` are workspace-only and raise `no_workspace` elsewhere:
-
-```beamtalk
-// Cascaded output
-Transcript show: "Hello"; cr; show: "World"
-
-// show:/showCr: on any object — nil-safe
-42 show: "value: "
-42 showCr: "hello world"
-```
-
-`Transcript show:` accepts any `Printable` value, so custom classes that conform to `Printable` work directly with `Transcript show:` without manual `asString` conversion.
-
-### Navigable Inspector (ADR 0095)
-
-`printString` renders an object to *one* string. The **Inspector** lets you *navigate into* it — drill through fields, render across surfaces (REPL text tree, MCP/browser wire form), and re-snapshot live actor state. `anObject inspect` is the shorthand for `Inspector on: anObject`; it returns a cursor, **not** a string.
-
-```beamtalk
-i := (Point x: 3 y: 4) inspect      // an Inspector cursor (#value kind)
-i fields                            // the drillable InspectorField records (x, y)
-i at: #x                            // Result(Inspector) — a child cursor on the value 3
-(i at: #x) unwrap subject           // => 3
-i printString                       // an indented text tree (Inspector(Point) + fields)
-```
-
-**One polymorphic class, four `kind`s.** A single `Inspector` carries a `kind` tag rather than a subclass per kind — classification lives in the runtime shim:
-
-| `kind` | Subject | Fields are… |
-|--------|---------|-------------|
-| `#value` | an immutable `Value` (or scalar) | its slots, in ADR 0094 sort order (`#slot`) |
-| `#actor` | a live actor | a lazy, timeout-guarded `sys:get_state` snapshot of its state |
-| `#collection` | `List`/`Array`/`Set`/`Dictionary`/`Bag` | a **window** (page size 50) of `#element` / `#association` fields |
-| `#foreign` | a non-Beamtalk OTP process | best-effort `process_info` + a guarded state snapshot (`#processInfo`) |
-
-A wedged, dead, or non-`sys` actor degrades to a single `#status: #unavailable` field — it never crashes.
-
-**Navigation is immutable.** Every navigation message returns a *new* cursor, so a UI can hold several at once:
-
-| Message | Returns |
-|---------|---------|
-| `fields` | `List(InspectorField)` — the current window of drillable fields |
-| `at: key` | `Result(Inspector)` — a child cursor on that field's value (`#no_such_field` on a miss) |
-| `parent` / `root` | the parent cursor / the top of the drill path (`nil` parent at the root) |
-| `path` | the breadcrumb of drilled keys from the root |
-| `refresh` | a fresh cursor on a newly-captured snapshot (the original is unchanged) |
-| `size` | the cheap full element count (for `#collection`), else the field count |
-| `page: n` | `Result(Inspector, Error)` — a cursor on the `n`-th window (1-based) of a large collection; an error (`#not_a_collection`) on a non-collection |
-| `printString` / `printStringExpanded: depth` | the indented text tree (depth 1 = immediate fields) |
-| `asDictionaries` / `asDictionary` | the typed cross-surface wire form (one dict per field / the cursor envelope) |
-
-Each `InspectorField` is an immutable `Value` record with `name` (the navigation key), `label`, `value`, `kind`, and `drillable` (`isLeaf` is its negation).
-
-**`evaluate:` is values-only.** On a `#value` cursor, `i evaluate: "self x + self y"` compiles and runs the expression with `self` bound to the inspected value, returning a `Result` — failures are `Result error:`, never a raise. The one exception is a `^` (non-local return) from a block captured elsewhere and run by the expression: it is control flow, not a failure, so `evaluate:` re-raises it to its home method (BT-3735). If the home method has already returned (a stale `^`), nothing catches it and the enclosing eval/dispatch boundary reports it as a structured error. On an `#actor` cursor it returns `Result error:` with kind `#actor_eval_unsupported` (actor evaluate-in-context is a deferred §7 follow-up). Live updates are **poll-only**: re-issue `refresh`.
-
-```beamtalk
-i := (Point x: 3 y: 4) inspect
+i := (Pair x: 3 y: 4) inspect
+i printString                             // => "Inspector(Pair)\n  x: 3\n  y: 4"
+(i at: #x) unwrap subject                 // => 3
 (i evaluate: "self x * 10") unwrap        // => 30
-(i evaluate: "self nonesuch") isError     // => true  // a Result error:, not a crash
+(i evaluate: "self nonesuch") isError     // => true
 ```
 
-**Deferred §7 seams** (not in v1): actor evaluate-in-context (live routing), per-class `inspectorFields` custom views, `sealedFromInspection`, and push live updates (poll-only for now).
+| Message | Answers |
+|---------|---------|
+| `kind`, `subject` | what kind of object it is (below), and the object |
+| `fields` | a list of `InspectorField`, each with `name` (the key for `at:`), `label`, `value`, `kind`, `drillable` and its opposite `isLeaf` |
+| `at: key` | a `Result` with the cursor on that field's value, or the error `no_such_field` |
+| `parent`, `root`, `path` | the cursor before (`nil` at the top), the first one, and the keys on the way |
+| `refresh` | a cursor on a new snapshot. An actor's changes appear only this way |
+| `size` | the number of fields, or of all elements of a collection |
+| `page: n` | a `Result` with the cursor on the `n`th page of a collection, from 1, or the error `not_a_collection` or `invalid_page` |
+| `printString`, `printStringExpanded: depth` | the fields as an indented tree; the first shows depth 1 |
+| `asDictionaries`, `asDictionary` | the data for MCP and the browser: one dictionary per field, or one for the cursor |
+| `evaluate: source` | a `Result` with the value of the code, `self` being the object |
+
+Every message answers a new cursor; the old one stays as it was.
+
+| `kind` | Object | Fields |
+|--------|---------|-------------|
+| `#value` | a Value or a simple object | its slots, sorted |
+| `#actor` | a live actor | a snapshot of its state |
+| `#collection` | `List`, `Array`, `Set`, `Dictionary`, `Bag` | its elements, 50 to a page |
+| `#foreign` | another OTP process | process info, and its state if it answers |
+
+- An actor that is dead or doesn't answer shows one field, `#status: #unavailable`. For a dead one use `Inspector on:`, since sending it `inspect` raises an error.
+- `evaluate:` works on a `#value` only; on an `#actor` it is the error `actor_eval_unsupported`. A mistake in the code is an error `Result`, not a raise. The exception is a `^` in a block from elsewhere that the code runs: it returns from the block's own method.
+
+## Dialyzer Spec Generation
+
+The compiler writes your annotations into the compiled module as Erlang specs, for Dialyzer and for Erlang and Elixir code that calls yours:
+
+| Beamtalk | Erlang |
+|---|---|
+| `List(E)` | `[E]` |
+| `Block(A, R)` | `fun((A) -> R)` |
+| `Dictionary`, `Set`, a shape | `map()` |
+| `Tuple` | `tuple()` |
+| another generic class (`Result(T, E)`, `Array(E)`), an unresolved type parameter, an alias of the standard library | `any()` |
+| `type RestartStrategy = #temporary \| #transient` | `-type restart_strategy() :: 'temporary' \| 'transient'.` |
+| `type Table(V) = Dictionary(String, V)` | `-type table(_V) :: map().` |
+| `type Nested = Integer \| String \| List(Nested)` | `-type nested() :: integer() \| binary() \| [nested()].` |
+
+An alias gets its name in snake_case, with `bt__` in front if Erlang has a built-in type of that name (an alias `Map` is `bt__map()`). Only aliases that a spec of the module uses are written.

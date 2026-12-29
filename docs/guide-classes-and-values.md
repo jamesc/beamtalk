@@ -222,7 +222,7 @@ Typical uses: constructors (`class withDefaults => self new: #{...}`; `new`, `x:
 A class method runs in the process that sends it, like a function in an Erlang module. That holds for constructors (`new`, `startLink`) too, for methods installed at run time with `ClassBuilder classMethods:`, and however the method is reached: by name, through a variable, `Counter class make`, `perform:`, `Beamtalk classNamed:`, or from Erlang.
 
 - `self()`, the process dictionary and the mailbox are the caller's. Two callers can run the same method at the same time, and there is no timeout.
-- **What the method creates belongs to the caller and ends with it:** an ETS table, a port, a socket, a link, a monitor, a timer. To keep one, create it in the `initialize` of an Actor, as `SessionStore` in [Creating a Table](guide-collections.md#creating-a-table) does.
+- **What the method creates belongs to the caller and ends with it:** an ETS table, a port, a socket, a link, a monitor, a timer. To keep one, create it in the `initialize` of an Actor, as `SessionStore` in [Creating a Table](guide-collections.md#ets-tables) does.
 - `spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` start the actor from the caller, and don't link it.
 - `runAll`, `run:` and `run:replay:` of a `TestCase` run the tests in another process. The caller waits up to 5 minutes by default, then gets a `timeout` error.
 
@@ -304,7 +304,7 @@ No warning is no proof. The lint stays silent for:
 |----------|---------|---------|
 | `sealed` | can't be subclassed | `sealed Object subclass: Stream` |
 | `abstract` | is there to be subclassed; making an instance raises an error | `abstract Object subclass: Supervisor` |
-| `typed` | all fields and methods need [type annotations](guide-types.md#typed-class-syntax) | `typed Actor subclass: TypedAccount` |
+| `typed` | all fields and methods need [type annotations](guide-types.md#annotations) | `typed Actor subclass: TypedAccount` |
 | `internal` | [only for its own package](guide-names-and-visibility.md#visibility) | `internal Actor subclass: Pool` |
 
 They can be combined: `sealed typed Collection subclass: Array`. Most classes of the standard library are sealed, `Integer`, `String`, `Array`, `Result` and `Stream` among them. Wrap such a value in a class of your own instead of subclassing.
@@ -356,7 +356,7 @@ Report subclass: SalesReport
 SalesReport spawn render      // => "== Sales =="
 ```
 
-- This holds for actors and values, for class methods, and for methods that come from a [trait](guide-generics-protocols-traits.md#traits-adr-0127).
+- This holds for actors and values, for class methods, and for methods that come from a [trait](guide-generics-protocols-traits.md#traits).
 - **`super foo`** starts the lookup above the class that contains the method, and runs what it finds with the same `self`. In a class method it looks at the class methods of the superclasses only.
 - **A selector that no class method answers** goes to the class object itself, for `self` and `super` as for a send from outside: `self name` and `super superclass` in a class method answer what `C name` and `C superclass` do.
 - **A class name always means that class.** In a class method of `Base` that a subclass `C` inherits, `Base foo` runs the `foo` of `Base` with `Base` as `self`, and `Base new` makes a `Base`. Write `self foo` and `self new` to reach `C`.
@@ -391,7 +391,7 @@ Pt >> shiftBy: n :: Integer :: -> Pt => Pt x: self.x + n
 - **In a file that doesn't define the class it is a compile error,** also within the package. So loading a package can't change which method answers a message to an existing class. Instead:
   - If the class is yours, put the method in its file. Otherwise write a method of your own class that takes the value: `Shout of: aString`.
   - To change what a class does, subclass it if it isn't sealed, or wrap it.
-  - For the JSON of a class that isn't yours, use a `using:` converter in the [`JsonMapping`](guide-collections.md#jsonmapping--declarative-json-field-mapping) (`mapField:to:using:`).
+  - For the JSON of a class that isn't yours, use a `using:` converter in the [`JsonMapping`](guide-collections.md#objects-as-json) (`mapField:to:using:`).
 - **In a running workspace** `Foo >> sel => ...`, `Class compile:source:` and `save_method` of the IDE and MCP edit a loaded class: see [Live Patching](guide-live-code.md#live-patching).
 - `Foo >> #sel`, with a symbol, defines nothing: it answers the `CompiledMethod`.
 

@@ -174,7 +174,7 @@ Every build runs through three sequential phases:
 
    **Every build runs every optimisation pass (BT-7052).** `beamtalk build`, `run`, `test`, the project build the REPL starts with, `beamtalk release` and `beamtalk build --escript` all compile with the same `compile` options, and so do the stdlib, dependencies, native `native/*.erl` modules, test files and the REPL's per-expression compiles. In 0.9.0 and the builds after it, until BT-7052, a default `build`, `run`, `test` and REPL project build skipped the SSA optimiser (`no_ssa_opt`) to save build time. On OTP 28 and 29 that option can make correct Core Erlang compute a wrong result, so never use it on Beamtalk's Core Erlang.
 
-   **Development builds and `--optimize` (BT-6099).** A default `build`, `run`, `test` or REPL project build is a development build: in the package and its dependencies it adds the check of constructors that run in the caller (ADR 0167 §4, [the development check](guide-classes-and-values.md#class-side-methods)). `beamtalk release` and `beamtalk build --escript` leave it out, and so do `beamtalk build`, `run` and `test` with `--optimize`, for benchmarks and profiling. That check is the only difference. `--optimize` is part of the build provenance stamp, so turning it on or off rebuilds the package once. Every `beamtalk run` mode, service mode (`beamtalk run .`) included, builds as `beamtalk build` does, so a `build` after a `run .` finds a warm build (BT-6201).
+   **Development builds and `--optimize` (BT-6099).** A default `build`, `run`, `test` or REPL project build is a development build: in the package and its dependencies it adds the check of constructors that run in the caller (ADR 0167 §4, [the development check](guide-classes-and-values.md#resources-made-by-mistake)). `beamtalk release` and `beamtalk build --escript` leave it out, and so do `beamtalk build`, `run` and `test` with `--optimize`, for benchmarks and profiling. That check is the only difference. `--optimize` is part of the build provenance stamp, so turning it on or off rebuilds the package once. Every `beamtalk run` mode, service mode (`beamtalk run .`) included, builds as `beamtalk build` does, so a `build` after a `run .` finds a warm build (BT-6201).
 
 ### Incremental Compilation
 
@@ -1733,7 +1733,7 @@ Dynamic expressions:
   ...
 ```
 
-Each Dynamic expression shows its `file:line:col` location and the reason the type could not be determined. The reason strings match those shown in LSP hover (see [Dynamic Type Visibility](guide-types.md#dynamic-type-visibility-adr-0077)).
+Each Dynamic expression shows its `file:line:col` location and the reason the type could not be determined. The reason strings match those shown in LSP hover (see [Dynamic Type Visibility](guide-types.md#dynamic)).
 
 ### CI Integration
 

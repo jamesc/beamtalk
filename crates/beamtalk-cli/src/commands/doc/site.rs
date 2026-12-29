@@ -1232,7 +1232,7 @@ fn guide_page_desc(output_file: &str) -> &'static str {
             "Strings, characters, UTF-8, binaries and number literals."
         }
         "guide-collections.html" => {
-            "Lists, tuples, intervals, bags, queues, streams, shared tables and JSON."
+            "Lists, tuples, intervals, bags, queues, streams, files, JSON and shared tables."
         }
         "guide-pattern-matching.html" => "match:, destructuring, optional keys and values by path.",
         "guide-types.html" => {
