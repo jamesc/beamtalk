@@ -156,6 +156,17 @@ The one `session_down` error: the request's REPL session process has died.
 session_down(Hint) ->
     make(session_down, 'REPL', <<"REPL session is not running">>, Hint).
 
+-spec method_not_there(atom(), instance | class, atom() | binary()) -> #beamtalk_error{}.
+method_not_there(ClassName, Side, Selector) ->
+    beamtalk_error:method_not_there(
+        ClassName,
+        Side,
+        Selector,
+        iolist_to_binary([
+            <<"Use :help ">>, format_name(ClassName), <<" to see available methods.">>
+        ])
+    ).
+
 -doc """
 The one constructor for a `class_not_found` error, used by every op.
 
@@ -168,17 +179,6 @@ name. The hint depends on where the lookup failed (`Context`):
 - `release`: a release launcher (`bin/<name> rpc|eval`) — name a class compiled
   into the release; no REPL, workspace or `--connect` advice applies
 """.
--spec method_not_there(atom(), instance | class, atom() | binary()) -> #beamtalk_error{}.
-method_not_there(ClassName, Side, Selector) ->
-    beamtalk_error:method_not_there(
-        ClassName,
-        Side,
-        Selector,
-        iolist_to_binary([
-            <<"Use :help ">>, format_name(ClassName), <<" to see available methods.">>
-        ])
-    ).
-
 -spec class_not_found(term(), class_not_found_context()) -> #beamtalk_error{}.
 class_not_found(Name, Context) ->
     NameBin = format_name(Name),
