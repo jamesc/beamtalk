@@ -1,0 +1,59 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// The reservations of all customers. One that isn't collected in time expires.
+typed Actor subclass: Reservations
+  state: all :: Dictionary(Integer, Reservation) = #{}
+  state: last :: Integer = 0
+
+  stock -> Stock => (Stock named: #stock) unwrap
+
+  /// Answers the new reservation's number, or 0 when there is not enough.
+  reserve: item :: String
+      amount: n :: Integer
+      for: customer :: String
+      within: ms :: Integer -> Integer =>
+    (self stock hold: item amount: n)
+      ifTrue: [
+        self.last := self.last + 1
+        r := Reservation id: self.last customer: customer item: item amount: n status: #open
+        self.all := self.all at: r id put: r
+        (self after: ms) expire: r id
+        Logger info: "depot: reservation {r line}"
+        r id
+      ]
+      ifFalse: [0]
+
+  /// The time to collect the goods is over.
+  expire: id :: Integer -> Symbol =>
+    r := self.all at: id ifAbsent: [^#unknown]
+    r status =:= #open ifTrue: [
+      self stock release: r item amount: r amount
+      self mark: r as: #expired
+    ]
+    (self.all at: id) status
+
+  /// The customer doesn't want the goods any more.
+  cancel: id :: Integer -> Symbol =>
+    r := self.all at: id ifAbsent: [^#unknown]
+    r status =:= #collected ifFalse: [
+      self stock release: r item amount: r amount
+      self mark: r as: #cancelled
+    ]
+    (self.all at: id) status
+
+  /// The customer collects the goods.
+  collect: id :: Integer -> Symbol =>
+    r := self.all at: id ifAbsent: [^#unknown]
+    r status =:= #open ifTrue: [
+      self stock take: r item amount: r amount
+      self mark: r as: #collected
+    ]
+    (self.all at: id) status
+
+  list -> List(Reservation) => self.all values sort: [:a :b | a id < b id]
+
+  mark: r :: Reservation as: status :: Symbol -> Nil =>
+    Logger info: "depot: reservation {r id} {status}"
+    self.all := self.all at: r id put: (r withStatus: status)
+    nil

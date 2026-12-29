@@ -243,6 +243,12 @@ html[data-mac] .key-ctrl, html:not([data-mac]) .key-cmd { display: none; }
 .said.note { padding-left: 4px; }
 .said.question { align-self: flex-end; max-width: 88%; padding: 4px 10px; border-radius: 10px; background: var(--askbg); }
 .said.note { color: var(--mute); }
+/* What was changed for a question ends what was said to it. */
+.said.changed { margin-top: -4px; }
+.said.changed p { margin: 0; padding: 0 4px 0 0; line-height: 20px; }
+.said.changed .link + .link, .said.changed .mute + .link { margin-left: 8px; }
+/* Which question a change was made for: as much of it as there is room. */
+.link.asked { display: block; flex: 0 1 auto; min-width: 0; max-width: 32ch; align-content: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .said .doc { padding-top: 0; max-width: none; }
 /* Steps follow each other closely, one line each. */
 .said:is(.step, .steps, .text) + .said:is(.step, .steps, .text) { margin-top: -8px; padding-top: 4px; }
@@ -550,6 +556,8 @@ a.slot:hover { background: var(--side); }
 .change { border-top: 1px solid var(--line); padding: 2px 0 6px; }
 .title + p + .change { margin-top: 8px; }
 .change .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
+/* What can be done with a change stays on one line. */
+.acts { display: flex; align-items: center; gap: 0 16px; }
 .change .name { flex: 1; min-width: 200px; min-height: 28px; flex-wrap: wrap; gap: 0 10px; }
 .block { padding-top: 6px; margin-top: 10px; border-top: 1px solid var(--line); }
 .block .part { padding-top: 2px; }
@@ -607,6 +615,8 @@ a.slot:hover { background: var(--side); }
   .field, .proc { min-height: 40px; }
   .tab, .fold, .file, .def summary, .seg button { min-height: 36px; }
   .list .fold, .to { min-height: 44px; }
+  /* The lines of a change stand close, and what is tapped there reaches a little into the next one. */
+  .change .row > * { margin-block: -6px; }
   .list .head:has(.to) .fold { position: relative; }
   .list .head:has(.to) .fold::after { content: ""; position: absolute; inset: 0 -6px 0 -10px; }
   .file input { width: 20px; height: 20px; }

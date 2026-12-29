@@ -95,6 +95,8 @@ defmodule BtAttach.Workspace do
   and the version report lets it warn/refuse on a runtime/protocol mismatch.
   """
 
+  alias BtAttach.Agent.Turns
+
   require Logger
 
   @default_epmd_port 4369
@@ -2163,14 +2165,17 @@ defmodule BtAttach.Workspace do
 
   Returns `{:ok, reverted, left}`: how many entries were undone, and the targets
   that were left alone as `%{class, selector, reason}` maps (`selector` is `nil`
-  for a whole class).
+  for a whole class). When a later edit is the reason, `edited_by` says whose it is:
+  "human" or "agent".
   """
   def revert_entries(seqs) when is_list(seqs) do
     case dispatch_browse("revert-entries", %{"seqs" => seqs}) do
       {:value, %{"reverted" => reverted, "left" => left}} when is_list(left) ->
         left =
-          for %{"class" => class, "selector" => selector, "reason" => reason} <- left,
-              do: %{class: class, selector: null_to_nil(selector), reason: reason}
+          for %{"class" => class, "selector" => selector, "reason" => reason} = left <- left do
+            target = %{class: class, selector: null_to_nil(selector), reason: reason}
+            if by = left["edited_by"], do: Map.put(target, :edited_by, by), else: target
+          end
 
         {:ok, reverted, left}
 
@@ -2194,11 +2199,21 @@ defmodule BtAttach.Workspace do
   defp agent_turn({:value, %{"turn" => _}}), do: :ok
   defp agent_turn(other), do: edit_error(other)
 
-  @doc "What `revert_entries/1` left alone, and why, as a line of text."
-  def left_text(%{class: class, selector: nil, reason: reason}), do: "#{class}: #{reason}"
+  @doc """
+  What `revert_entries/1` left alone, and why, as a line of text. `you` is what the person
+  is called in it.
+  """
+  def left_text(left, you \\ "you have")
 
-  def left_text(%{class: class, selector: selector, reason: reason}),
-    do: "#{class} » #{selector}: #{reason}"
+  def left_text(%{edited_by: "human"} = left, you), do: left_line(left, "#{you} edited it since")
+
+  def left_text(%{edited_by: "agent"} = left, _you),
+    do: left_line(left, "an agent has edited it since")
+
+  def left_text(left, _you), do: left_line(left, left.reason)
+
+  defp left_line(%{class: class, selector: nil}, why), do: "#{class}: #{why}"
+  defp left_line(%{class: class, selector: selector}, why), do: "#{class} » #{selector}: #{why}"
 
   @doc """
   What `revert/3` takes as the selector of a `changes/0` row, or `nil` for a kind
@@ -2685,10 +2700,21 @@ defmodule BtAttach.Workspace do
   shape.
   """
   def change_history do
+    with {:ok, rows, cut, _turns} <- changes_and_turns(), do: {:ok, rows, cut}
+  end
+
+  @doc """
+  `change_history/0`, and what was changed for each question to an agent
+  (`BtAttach.Agent.Turns.read/4`), from the same reply.
+  """
+  def changes_and_turns do
     case dispatch_browse("changes", %{}) do
       {:value, %{"entries" => entries} = reply} when is_list(entries) ->
-        rows = entries |> Enum.map(&entry_from_wire/1) |> pending_rows()
-        {:ok, rows, Map.get(reply, "pending_truncated") == true}
+        entries = Enum.map(entries, &entry_from_wire/1)
+        open = Map.get(reply, "open_turns", [])
+        defined = Map.get(reply, "defined_classes", %{})
+        turns = Turns.read(entries, undone_with(entries), open, defined)
+        {:ok, pending_rows(entries), Map.get(reply, "pending_truncated") == true, turns}
 
       {:error, _reason} = error ->
         error
@@ -2704,7 +2730,7 @@ defmodule BtAttach.Workspace do
   @entry_keys Map.new(
                 ~w(seq className selector kind side intent flushable authorKind sourceFile
                    orphan priorEpoch flushed active shadowed clean diff oldClass oldSelector files
-                   holdsAutoflush hiddenByTries),
+                   holdsAutoflush hiddenByTries turn loggedAt),
                 &{&1, String.to_atom(&1)}
               )
 
@@ -3004,6 +3030,7 @@ defmodule BtAttach.Workspace do
   # surface (BT-2574). Unit-tested directly (no RPC).
   def pending_rows(entries) when is_list(entries) do
     agent_seqs = agent_seqs(entries)
+    turns = Turns.of_methods(entries)
 
     # Autoflush is on and waits (ADR 0169 Decision 4).
     holds_autoflush = Enum.any?(entries, &(Map.get(&1, :holdsAutoflush, false) == true))
@@ -3016,6 +3043,7 @@ defmodule BtAttach.Workspace do
       |> Map.put(:agent_seqs, Map.get(agent_seqs, entry[:className], []))
       |> Map.put(:holds_autoflush, holds_autoflush)
       |> Map.put(:hidden_with, hidden_with(entry))
+      |> Map.put(:turns, Map.get(turns, Turns.key(entry), []))
     end)
     |> Enum.reverse()
     |> mark_buried()
@@ -3050,21 +3078,28 @@ defmodule BtAttach.Workspace do
   # What agents changed in each class and is not saved. That includes edits with no
   # row of their own, because a later edit replaced them or the method is back to
   # what the file says: undoing the agent's work undoes those too.
+  defp agent_seqs(entries) do
+    with_it = undone_with(entries)
+
+    entries
+    |> Enum.filter(&match?(%{active: true, authorKind: "agent"}, &1))
+    |> Enum.group_by(& &1.className, &with_it[&1.seq])
+    |> Map.new(fn {class, seqs} -> {class, seqs |> List.flatten() |> Enum.uniq()} end)
+  end
+
+  # The numbers that undo each unsaved entry, its own first.
   #
   # Somebody's later tries of the same method go with it when the last one says what the
   # file says. Such a try has no row, and with it left in place the workspace would leave
   # the agent's edit too, for the next save to write. A try that says something else is
   # that person's work and stays.
-  defp agent_seqs(entries) do
+  defp undone_with(entries) do
     as_in_file = for %{clean: true, seq: seq} <- entries, into: MapSet.new(), do: seq
 
-    entries
-    |> Enum.filter(&match?(%{active: true, authorKind: "agent"}, &1))
-    |> Enum.group_by(& &1.className, fn %{seq: seq} = entry ->
+    for %{active: true, seq: seq} = entry <- entries, into: %{} do
       tries = Map.get(entry, :hiddenByTries) || []
-      if List.last(tries) in as_in_file, do: [seq | tries], else: [seq]
-    end)
-    |> Map.new(fn {class, seqs} -> {class, seqs |> List.flatten() |> Enum.uniq()} end)
+      {seq, if(List.last(tries) in as_in_file, do: [seq | tries], else: [seq])}
+    end
   end
 
   # A change entry belongs in the pending view when it is active (current epoch,

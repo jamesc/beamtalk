@@ -32,7 +32,7 @@ for each class, and one that was saved by then is left alone.
 -export([undo_unit/1, message/1]).
 -endif.
 
--export_type([summary/0]).
+-export_type([summary/0, left/0]).
 
 -define(LOG, beamtalk_workspace_changelog).
 -define(REVERT, beamtalk_workspace_revert).
@@ -41,13 +41,18 @@ for each class, and one that was saved by then is left alone.
 -define(UNKNOWN, <<"what it was before that is not known">>).
 
 -type entry() :: beamtalk_workspace_changelog:entry().
--type left() :: #{className := atom(), selector := atom(), reason := binary()}.
+%% `editedBy` says whose later edit is the reason, when one is.
+-type left() :: #{
+    className := atom(), selector := atom(), reason := binary(), editedBy => human | agent
+}.
+%% Why an entry was left alone, and for a later edit whose it was, if that is known.
+-type reason() :: binary() | {edited, binary(), human | agent | undefined}.
 %% How many entries were undone, and what was left alone.
 -type summary() :: #{reverted := non_neg_integer(), left := [left()]}.
 %% The module and the file of a class.
 -type home() :: {binary() | undefined, binary() | undefined}.
 %% The entries undone, and those left alone with the reason.
--type outcome() :: {[entry()], [{entry(), binary()}]}.
+-type outcome() :: {[entry()], [{entry(), reason()}]}.
 
 -doc """
 Undo the `ChangeEntry` values `Entries`. Called via
@@ -111,7 +116,7 @@ undo_edits(ClassNameBin, [Edit | _] = Edits) ->
                         <<">>">>,
                         ?LOG:entry_selector(Edit),
                         <<": ">>,
-                        Reason
+                        reason_text(Reason)
                     ])
                 )}
     end.
@@ -209,11 +214,11 @@ undo_units(Units) ->
 -spec in_rounds(
     fun(
         ([entry()], State) ->
-            {done, State, [{entry(), binary()}]} | {refused, [{entry(), binary()}]}
+            {done, State, [{entry(), reason()}]} | {refused, [{entry(), reason()}]}
     ),
     [[entry()]],
     State
-) -> {State, [{entry(), binary()}]}.
+) -> {State, [{entry(), reason()}]}.
 in_rounds(Step, Items, State) ->
     {NewState, Lefts, AnyDone} = lists:foldl(
         fun(Item, {Acc, AccLefts, AccDone}) ->
@@ -255,8 +260,8 @@ undo_rename(Rename) ->
         {ok, []} ->
             _ = ?REVERT:revert_rename_entry(ClassNameBin, Rename),
             {[Rename], []};
-        {ok, [_ | _]} ->
-            leave([Rename], <<"the class was edited after it">>)
+        {ok, [_ | _] = Later} ->
+            leave([Rename], edited(<<"the class was edited after it">>, Rename, Later))
     end.
 
 %% The first creation, removal or replacement of the class by the set decides: undoing
@@ -271,8 +276,8 @@ undo_class(ClassNameBin, Unit) ->
                 [] ->
                     Before = Unit -- Covered,
                     undo_whole(?LOG:entry_kind(Whole), ClassNameBin, Before, Covered);
-                [_ | _] ->
-                    leave(Unit, <<"the class was edited after it">>)
+                [_ | _] = Later ->
+                    leave(Unit, edited(<<"the class was edited after it">>, Whole, Later))
             end
     end.
 
@@ -364,7 +369,7 @@ undo_parts(ClassNameBin, Edits, Source, Home, Covered) ->
 %% the whole does not compile, the parts go back one by one, as many as can.
 -spec take_back_compiling(
     binary(), [entry()], binary(), [entry()], fun((binary()) -> ok | {error, term()})
-) -> {binary(), [entry()], [{entry(), binary()}]}.
+) -> {binary(), [entry()], [{entry(), reason()}]}.
 take_back_compiling(ClassNameBin, Edits, Source, Covered, Compiles) ->
     {Target, Undone, _Left} = All = take_back(ClassNameBin, Edits, Source, Covered),
     case Undone =:= [] orelse Compiles(Target) of
@@ -396,7 +401,7 @@ take_back_compiling(ClassNameBin, Edits, Source, Covered, Compiles) ->
 %% `Source` without the edits `Edits` of single parts, those taken back, and those that
 %% could not be, with the reason. The class's definition is one part, without a selector.
 -spec take_back(binary(), [entry()], binary(), [entry()]) ->
-    {binary(), [entry()], [{entry(), binary()}]}.
+    {binary(), [entry()], [{entry(), reason()}]}.
 take_back(ClassNameBin, Edits, Source, Covered) ->
     maps:fold(
         fun(_Part, Group, {Acc, AccUndone, AccLeft}) ->
@@ -564,7 +569,7 @@ source_at_removal(ClassNameBin) ->
 
 %% `Source` with one method, or the definition, as it was before the set's first edit of
 %% it.
--spec undo_part(binary(), [entry()], binary(), [entry()]) -> {ok, binary()} | {left, binary()}.
+-spec undo_part(binary(), [entry()], binary(), [entry()]) -> {ok, binary()} | {left, reason()}.
 undo_part(ClassNameBin, [First | _] = Edits, Source, Covered) ->
     Selector = ?LOG:entry_selector(First),
     Side = ?LOG:entry_side(First),
@@ -581,7 +586,7 @@ undo_part(ClassNameBin, [First | _] = Edits, Source, Covered) ->
                 Newest = lists:last(by_seq(Edits ++ Later)),
                 case lists:all(IsTry, Later) andalso lists:member(Newest, Later) of
                     true -> {left, <<"a later try of it runs in its place; undo that first">>};
-                    false -> {left, <<"it was edited after that">>}
+                    false -> {left, edited(<<"it was edited after that">>, First, Later)}
                 end;
             {[], {error, _} = Taken} ->
                 Taken;
@@ -890,19 +895,37 @@ is_edit_of(Entry, Selector, Side) ->
 by_seq(Entries) ->
     lists:sort(fun(A, B) -> ?LOG:entry_seq(A) =< ?LOG:entry_seq(B) end, Entries).
 
--spec leave([entry()], binary()) -> outcome().
+-spec leave([entry()], reason()) -> outcome().
 leave(Entries, Reason) ->
     {[], [{E, Reason} || E <- Entries]}.
 
+%% `Text`, with whose edit the newest of `Later` is. An earlier edit that was undone after
+%% `Entry` counts as a later change too, and who undid it is not recorded.
+-spec edited(binary(), entry(), [entry(), ...]) -> reason().
+edited(Text, Entry, Later) ->
+    Newest = lists:last(by_seq(Later)),
+    case ?LOG:entry_seq(Newest) > ?LOG:entry_seq(Entry) of
+        true -> {edited, Text, ?LOG:entry_author_kind(Newest)};
+        false -> {edited, Text, undefined}
+    end.
+
+-spec reason_text(reason()) -> binary().
+reason_text({edited, Text, _Kind}) -> Text;
+reason_text(Text) -> Text.
+
+-spec edited_by(reason()) -> #{editedBy => human | agent}.
+edited_by({edited, _Text, Kind}) when Kind =/= undefined -> #{editedBy => Kind};
+edited_by(_Reason) -> #{}.
+
 %% One item for each target that was left alone, oldest first.
--spec left([{entry(), binary()}]) -> [left()].
+-spec left([{entry(), reason()}]) -> [left()].
 left(Left) ->
     Sorted = lists:sort(fun({A, _}, {B, _}) -> ?LOG:entry_seq(A) =< ?LOG:entry_seq(B) end, Left),
     lists:uniq([
-        #{
+        (edited_by(Reason))#{
             className => binary_to_atom(?LOG:entry_class(E), utf8),
             selector => selector_symbol(?LOG:entry_selector(E)),
-            reason => Reason
+            reason => reason_text(Reason)
         }
      || {E, Reason} <- Sorted
     ]).

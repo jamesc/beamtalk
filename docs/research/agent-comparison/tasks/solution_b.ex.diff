@@ -1,0 +1,73 @@
+--- a/lib/depot/ops.ex
++++ b/lib/depot/ops.ex
+@@ -13,6 +13,7 @@
+   def answer(["cancel", id]), do: Reservations.cancel(int(id))
+   def answer(["collect", id]), do: Reservations.collect(int(id))
+   def answer(["reservations"]), do: Enum.map_join(Reservations.list(), "\n", &Reservation.line/1)
++  def answer(["repair"]), do: Reservations.repair()
+   def answer(_), do: "unknown command"
+ 
+   defp int(s), do: String.to_integer(s)
+--- a/lib/depot/reservations.ex
++++ b/lib/depot/reservations.ex
+@@ -17,6 +17,8 @@
+   def cancel(id), do: GenServer.call(__MODULE__, {:cancel, id})
+   @doc "The customer collects the goods."
+   def collect(id), do: GenServer.call(__MODULE__, {:collect, id})
++  @doc "Sets what is held to what the open reservations hold."
++  def repair, do: GenServer.call(__MODULE__, :repair)
+   def list, do: GenServer.call(__MODULE__, :list)
+ 
+   @impl true
+@@ -39,12 +41,12 @@
+       nil ->
+         {:reply, :unknown, s}
+ 
+-      %{status: :collected} ->
+-        {:reply, :collected, s}
+-
+-      r ->
++      %{status: :open} = r ->
+         Stock.release(r.item, r.amount)
+         {:reply, :cancelled, mark(s, r, :cancelled)}
++
++      r ->
++        {:reply, r.status, s}
+     end
+   end
+ 
+@@ -62,6 +64,16 @@
+     end
+   end
+ 
++  def handle_call(:repair, _from, s) do
++    held =
++      for {_, %{status: :open} = r} <- s.all, reduce: %{} do
++        acc -> Map.update(acc, r.item, r.amount, &(&1 + r.amount))
++      end
++
++    Stock.held_is(held)
++    {:reply, :ok, s}
++  end
++
+   def handle_call(:list, _from, s),
+     do: {:reply, s.all |> Map.values() |> Enum.sort_by(& &1.id), s}
+ 
+--- a/lib/depot/stock.ex
++++ b/lib/depot/stock.ex
+@@ -13,6 +13,7 @@
+   def on_shelf(item), do: GenServer.call(__MODULE__, {:on_shelf, item})
+   @doc "What can still be promised to a customer."
+   def available(item), do: GenServer.call(__MODULE__, {:available, item})
++  def held_is(held), do: GenServer.call(__MODULE__, {:held_is, held})
+   def items, do: GenServer.call(__MODULE__, :items)
+   @doc "Holds goods for a customer. Answers false when there is not enough."
+   def hold(item, n), do: GenServer.call(__MODULE__, {:hold, item, n})
+@@ -33,6 +34,7 @@
+ 
+   def handle_call({:on_shelf, item}, _from, s), do: {:reply, shelf(s, item), s}
+   def handle_call({:available, item}, _from, s), do: {:reply, free(s, item), s}
++  def handle_call({:held_is, held}, _from, s), do: {:reply, :ok, %{s | held: held}}
+   def handle_call(:items, _from, s), do: {:reply, s.shelf |> Map.keys() |> Enum.sort(), s}
+ 
+   def handle_call({:hold, item, n}, _from, s) do
