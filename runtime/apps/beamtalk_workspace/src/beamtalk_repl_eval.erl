@@ -1719,9 +1719,9 @@ inject_output({script_exit, Code, State}, Output, Warnings) ->
     {script_exit, Code, Output, Warnings, State}.
 
 %% The compiler and the running code can notice the same mistake. The error then tells it,
-%% and the warning that says the same is left out (BT-7377). When none is about just this
-%% class or receiver, those about the same name are: the compiler may know the receiver by
-%% another class. A warning about code that did not fail stays.
+%% and the warning that says the same is left out (BT-7377). When none has just these words, the
+%% only one about this name is: the compiler may know the receiver by another class. With
+%% several, which of them failed is not known, and all stay.
 -spec not_told_by(term(), [beamtalk_repl_protocol:warning()]) -> [beamtalk_repl_protocol:warning()].
 not_told_by({eval_error, _Class, #{error := #beamtalk_error{message = Message} = Error}}, Warnings) ->
     Text = beamtalk_error:render_text(Message),
@@ -1729,7 +1729,8 @@ not_told_by({eval_error, _Class, #{error := #beamtalk_error{message = Message} =
     About = [W || W <- Warnings, is_about(W, Error)],
     Same = [W || #{message := <<Start:Length/binary, _/binary>>} = W <- About, Start =:= Text],
     case Same of
-        [] -> Warnings -- About;
+        [] when length(About) =:= 1 -> Warnings -- About;
+        [] -> Warnings;
         _ -> Warnings -- Same
     end;
 not_told_by(_Reason, Warnings) ->

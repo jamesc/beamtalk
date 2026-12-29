@@ -378,7 +378,10 @@ a_warning_the_error_tells_is_left_out_test_() ->
     NoMethod = beamtalk_error:does_not_understand('Account', depositt),
     A = Selector(<<"Account">>, <<"depositt">>),
     B = Selector(<<"Till">>, <<"depositt">>),
+    C = Selector(<<"Shop">>, <<"depositt">>),
     [
+        %% One of two other lines, and which is not known.
+        ?_assertEqual([B, C], Left(NoMethod, [B, C])),
         ?_assertEqual([Other], Left(NoClass, [Class(<<"Acount">>), Other])),
         ?_assertEqual([Class(<<"Acont">>)], Left(NoClass, [Class(<<"Acont">>)])),
         ?_assertEqual([B, Other], Left(NoMethod, [A, B, Other])),
