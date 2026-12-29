@@ -117,6 +117,7 @@ functions that call OTP APIs from the caller's process context.
     ignored_restart_result/3,
     remember_pool_global_name/1,
     classify_call_failure/2,
+    named_process/3,
     to_otp_shutdown/3,
     to_otp_strategy/1,
     check_stop_timeout/2,
@@ -448,37 +449,62 @@ FFI shim for `class named: name` on supervisor classes (ADR 0135 §1).
 `whereis(Name)` plus a class check, with `Actor named:`'s error kinds:
 `#name_not_registered` for an unknown name, `#wrong_class` for a process that
 is not a Beamtalk supervisor of the receiver class or a subclass (an actor,
-say), and `#type_error` for a non-Symbol name.
+say), and `#type_error` for a non-Symbol name. A supervisor that is still starting is
+found (BT-7380); one that ended during the lookup is `#name_not_registered`.
 """.
 -spec named(beamtalk_object(), term()) -> {ok, tuple()} | {error, #beamtalk_error{}}.
 named(Self, Name) when is_atom(Name) ->
     {ClassName, _Module} = beamtalk_refactor_support:current_name_and_module(Self),
     case erlang:whereis(Name) of
-        undefined ->
-            {error,
-                beamtalk_error:new_fmt(
-                    name_not_registered,
-                    ClassName,
-                    'named:',
-                    "No supervisor is registered under name '~ts'",
-                    [Name]
-                )};
-        Pid ->
-            case sup_dictionary_value(Pid, ?SUP_CLASS_KEY) of
-                {ok, {Actual, ActualModule}} ->
-                    case beamtalk_class_registry:inherits_from(Actual, ClassName) of
-                        true -> {ok, {beamtalk_supervisor, Actual, ActualModule, Pid}};
-                        false -> wrong_class_error(ClassName, Name, Actual)
-                    end;
-                _ ->
-                    wrong_class_error(ClassName, Name, not_a_supervisor)
-            end
+        undefined -> name_not_registered_error(ClassName, Name);
+        Pid -> named_process(ClassName, Name, Pid)
     end;
 named(Self, Name) ->
     {ClassName, _Module} = beamtalk_refactor_support:current_name_and_module(Self),
     {error,
         beamtalk_error:new_fmt(
             type_error, ClassName, 'named:', "named: expects a Symbol, got ~tp", [Name]
+        )}.
+
+-spec named_process(atom(), atom(), pid()) -> {ok, tuple()} | {error, #beamtalk_error{}}.
+named_process(ClassName, Name, Pid) ->
+    case supervisor_class(Pid) of
+        {ok, {Actual, ActualModule}} ->
+            case beamtalk_class_registry:inherits_from(Actual, ClassName) of
+                true -> {ok, {beamtalk_supervisor, Actual, ActualModule, Pid}};
+                false -> wrong_class_error(ClassName, Name, Actual)
+            end;
+        undefined ->
+            wrong_class_error(ClassName, Name, not_a_supervisor);
+        _Ended ->
+            name_not_registered_error(ClassName, Name)
+    end.
+
+%% The class and module of a supervisor. It has its name before its `init/1` records them;
+%% in between, its `'$initial_call'` says which module it runs (BT-7380).
+-spec supervisor_class(pid()) -> {ok, {atom(), module()}} | undefined | supervisor_unavailable().
+supervisor_class(Pid) ->
+    maybe
+        undefined ?= sup_dictionary_value(Pid, ?SUP_CLASS_KEY),
+        {ok, {supervisor, Module, 1}} ?= sup_dictionary_value(Pid, '$initial_call'),
+        {ok, Class} ?= beamtalk_class_registry:class_name_for_module(Module),
+        {ok, {Class, Module}}
+    else
+        {ok, {Class1, Module1}} -> {ok, {Class1, Module1}};
+        {ok, _OtherCall} -> undefined;
+        not_found -> undefined;
+        Other -> Other
+    end.
+
+-spec name_not_registered_error(atom(), atom()) -> {error, #beamtalk_error{}}.
+name_not_registered_error(ClassName, Name) ->
+    {error,
+        beamtalk_error:new_fmt(
+            name_not_registered,
+            ClassName,
+            'named:',
+            "No supervisor is registered under name '~ts'",
+            [Name]
         )}.
 
 -spec wrong_class_error(atom(), atom(), atom()) -> {error, #beamtalk_error{}}.
@@ -696,7 +722,7 @@ instance_pids() ->
 instances() ->
     lists:filtermap(
         fun(Pid) ->
-            case sup_dictionary_value(Pid, ?SUP_CLASS_KEY) of
+            case supervisor_class(Pid) of
                 {ok, {ClassName, Module}} -> {true, {beamtalk_supervisor, ClassName, Module, Pid}};
                 _ -> false
             end
@@ -731,7 +757,7 @@ supervised_children_of(Module, Pids) ->
     lists:flatmap(
         fun(SupPid) ->
             SupClass =
-                case sup_dictionary_value(SupPid, ?SUP_CLASS_KEY) of
+                case supervisor_class(SupPid) of
                     {ok, {Cls, _}} -> Cls;
                     _ -> nil
                 end,
