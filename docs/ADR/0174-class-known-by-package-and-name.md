@@ -21,7 +21,16 @@ A running system has one class per name. `liquid` (templates) and `ofs` each hav
 │   or ask the package author to rename the class.
 ```
 
-The project need not name either class. Its author can only drop a package or wait. (There is a third way, which the message doesn't mention: `[overrides]` with a copy of the package in which the class has another name. It works *(today)*, and the copy is then the user's to keep up to date.)
+The project need not name either class. The message offers two ways out: drop a package, or wait for an author.
+
+There is a third, which it doesn't mention. The user copies one package, gives the class another name in the copy, and points `[overrides]` at it *(today; tried with the real packages)*:
+
+```toml
+[overrides]
+liquid = { path = "../liquid_mine" }   # Scope is LiquidScope in here
+```
+
+That works at once and for any class. Its cost: the copy no longer gets updates by itself, every new version has to be merged by hand, and it counts only in the project being built, so a library can't do it for its users.
 
 A name also isn't safe to choose for the author of a package: no one can know which names other packages use.
 
@@ -43,9 +52,14 @@ So the need is real but small so far. All nine packages are ours, and one group 
 
 ### What a solution has to keep
 
+Two rules of the owner:
+
 1. **Hot loading always works**, in a workspace and in a release: a class is replaced, its running actors keep their state and stay its instances.
 2. **Messages between actors are the basis**: a send must not cost more or go through something new.
-3. **A user can fix a clash alone**, without waiting for a package's author.
+
+And classes stay public by default, as befits a language like Smalltalk. Our own packages will mark their helper classes `internal` (BT-7390, begun in `liquid`); that is separate work.
+
+This ADR adds an aim of its own: **a user can settle a clash alone, without waiting for a package's author.** It has a price, since it rules out everything that relies on authors choosing better names or marking more classes `internal`. Whether it is worth that is question 1 at the end.
 
 ## Decision
 
@@ -228,7 +242,7 @@ Where a user can fix a clash, the full name is the identity and the short one is
 
 **Do nothing; names are the authors' business.** *Operator:* "One name, one class. I can grep for it. You want to touch the tag of every value in every running system for one clash in 703 classes." *Smalltalk developer:* "Pharo has lived with prefixes for decades, with thousands of packages." *Language designer:* "You have already paid for a clear error and for `[overrides]`. A rule everybody understands is worth more than one nobody needs yet." This is the strongest case. It rests on there being few packages.
 
-**Rename in `beamtalk.toml`.** *Newcomer:* "One line, and my project builds. I needn't know what an identity is." *BEAM developer:* "It is a compile step. The runtime, the tools, stored data: nothing changes." *Operator:* "And it can't break a release that doesn't use it." It costs about a third of this ADR and meets rule 3.
+**Rename in `beamtalk.toml`.** *Newcomer:* "One line, and my project builds. I needn't know what an identity is." *BEAM developer:* "It is a compile step. The runtime, the tools, stored data: nothing changes." *Operator:* "And it can't break a release that doesn't use it." It costs about a third of this ADR and lets the user settle a clash alone.
 
 **`internal` first.** *Library author:* "Most classes that clash are nobody else's business. Hide those, and there is nothing to choose, neither for me nor for my users."
 
@@ -258,11 +272,13 @@ Against: every clash still stops a build until somebody writes the line. Only th
 ### `internal` classes only, or first
 The issue's first idea. It doesn't help in the case that started this:
 - `ofs`'s `Scope` is part of its public API (`Factory >> scopeOf:` answers one). With `internal` the package doesn't build: E0402 *(today)*.
-- `liquid`'s `Scope` is in the signature of `AstNode >> render:`. 19 of its 22 classes would have to become `internal`, and a field would lose its element type *(today)*.
-- The author has to do it, so the user waits.
+- `liquid`'s `Scope` is in the signature of `AstNode >> render:`. 19 of its 22 classes would have to become `internal`, and a field would lose its element type *(today; `internal field:`, BT-7391, would give it back)*.
+- The author has to do it, so the user waits, or makes the copy described above.
 - As an intermediate step, it changes identities whenever a class becomes `internal` or public (§1).
 
-`internal` stays useful with this ADR: such a class never makes a name ambiguous.
+`internal` stays useful with this ADR: such a class never makes a name ambiguous. The more helper classes our packages mark, the fewer plain names are ambiguous in step 4. And marking them can go on at any time, since it doesn't touch a class's identity.
+
+An author easily forgets it. `beamtalk publish` could list the public classes, and those that are new since the last release: a list to read, not a warning. That is useful with or without this ADR, and belongs to BT-7390.
 
 ### Full names only where there is a clash
 Nothing changes for a project without one. But adding a dependency then renames classes whose actors are running and whose values are stored, and removing it does the reverse. Breaks rule 1.
@@ -331,13 +347,13 @@ Steps 1 and 2 don't change behaviour and can be merged one by one. Steps 3 and 4
 
 ## Questions for the owner
 
-1. **All of it, the rename line, or nothing for now?** The recommendation is steps 0 and 1, then the rest while all packages are ours: later there will be stored data and native code by others. The rename line is the fallback.
+1. **All of it, the rename line, or nothing for now?** This depends on whether a user should be able to settle a clash alone, and how much that is worth. The recommendation is steps 0 and 1, then the rest while all packages are ours: later there will be stored data and native code by others. The rename line is the fallback.
 2. **What does `class name` answer?** Recommended: the short name, with `fullName` beside it.
 3. **May text for people show the full name only if there are two?** The alternative is always short, and then "Expected Scope, got Scope" can happen.
 4. **Does the project's own class win over a dependency's**, silently, as recommended? Or is a plain name then an error too?
 5. **May the one release break packages with hand-written tags?** That is `yaml` among ours. The alternative is to accept both for one release, with a warning; then a value can carry a tag that isn't its class's name for that time.
 
 ## References
-- Issues: BT-7389 (this), BT-5786, BT-5800, BT-7121, BT-7106, BT-4271, BT-4375
+- Issues: BT-7389 (this), BT-7390 (`internal` in our packages), BT-7391 (`internal field:`), BT-5786, BT-5800, BT-7121, BT-7106, BT-4271, BT-4375
 - ADRs: [0070](0070-package-namespaces-and-dependencies.md) (packages), [0071](0071-class-visibility-internal-modifier.md) (`internal`), [0123](0123-versioned-state-migration.md) (shapes and migration), [0125](0125-otp-releases-and-upgrade-compatibility.md) (releases), [0126](0126-distribution-location-transparent-actors.md) (nodes), [0158](0158-class-row-as-single-store-for-class-facts.md) and [0167](0167-remove-the-per-class-process.md) (what a class is at run time), [0171](0171-registry-pin-is-a-lower-bound.md) (`[overrides]`)
 - [Evidence](0174-class-known-by-package-and-name-evidence.md), [Package management](../beamtalk-packages.md)
