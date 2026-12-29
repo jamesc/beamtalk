@@ -48,6 +48,7 @@
 
 /// Open an address, a folder or a log in the person's own programs.
 pub mod browser;
+pub mod cancel;
 /// Create/start/stop workspaces via the installed `beamtalk` CLI (ADR 0097 Broker §5).
 pub mod cli_ops;
 /// Workspace discovery: enumerate `metadata.json`, check epmd liveness.

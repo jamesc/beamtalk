@@ -13,12 +13,11 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 
-use beamtalk_desktop_broker::cli_ops::{self, BrowserIde, Cli};
+use beamtalk_desktop_broker::cli_ops::{self, BROWSER_IDE_GRACE, BrowserIde, Cli};
 use beamtalk_desktop_broker::discovery::{self, WorkspaceSummary, default_node_name};
 use beamtalk_desktop_broker::error::BrokerError;
 use beamtalk_desktop_broker::{browser, readiness};
@@ -29,9 +28,6 @@ use crate::commands::{detach_internal, emit_progress, locked};
 use crate::dto::{Failure, Help, StopQuestion};
 use crate::ide;
 use crate::state::AppState;
-
-/// How long `beamtalk ide` may take to end: it gives its own front 3 seconds.
-const BROWSER_IDE_GRACE: Duration = Duration::from_secs(5);
 
 /// Stands for the choice of a folder in [`AppState::closing`]; no id has a space.
 const CHOOSING: &str = "a folder";
@@ -278,14 +274,16 @@ pub fn open_in_browser(
     if !ide::ready_for_browser(&app, &state, &workspace_id).map_err(|why| failed(&why))? {
         return Ok(());
     }
-    let ide =
-        with_cli(&state, |cli| cli.open_ide(&workspace_id)).map_err(|e| failed(&reason(&e)))?;
+    let starting = state.starting.begin();
+    let ide = with_cli(&state, |cli| cli.open_ide(&workspace_id, &state.quitting))
+        .map_err(|e| failed(&reason(&e)))?;
     keep(
         locked(&state.browser_ides)
             .entry(workspace_id.clone())
             .or_default(),
         ide,
     );
+    drop(starting);
     remember(&state, |projects| projects.opened(&workspace_id));
     Ok(())
 }
@@ -419,6 +417,8 @@ fn reason(error: &BrokerError) -> String {
 mod tests {
     use super::*;
     use crate::launcher::Launcher;
+    use beamtalk_desktop_broker::cancel::Cancel;
+    use std::time::Duration;
 
     fn workspace(id: &str, folder: &Path, alive: bool) -> WorkspaceSummary {
         WorkspaceSummary {
@@ -513,13 +513,13 @@ mod tests {
             path: &path,
         };
         let mut ides = Vec::new();
-        keep(&mut ides, cli.open_ide("w").unwrap());
+        keep(&mut ides, cli.open_ide("w", &Cancel::default()).unwrap());
         // The second must find that the first one ran.
         while !dir.path().join("ran").exists() {
             std::thread::yield_now();
         }
-        keep(&mut ides, cli.open_ide("w").unwrap());
-        keep(&mut ides, cli.open_ide("w").unwrap());
+        keep(&mut ides, cli.open_ide("w", &Cancel::default()).unwrap());
+        keep(&mut ides, cli.open_ide("w", &Cancel::default()).unwrap());
         assert!(ides[0].is_running(), "the first one was stopped");
         for ide in &mut ides {
             ide.stop(Duration::ZERO);
