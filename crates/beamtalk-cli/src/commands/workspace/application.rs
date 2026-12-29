@@ -23,6 +23,13 @@ use super::client::{WorkspaceClient, keep_running_fragment};
 use super::startup_command::is_node_boot_var;
 use super::storage::workspace_dir;
 
+/// Whether the CLI itself sets the variable `name` for the node: how it boots,
+/// where its files are and which epmd it asks. Another value would part them.
+fn is_for_the_node(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    is_node_boot_var(name.as_ref()) || upper == "BEAMTALK_HOME" || upper.starts_with("ERL_")
+}
+
 /// The options of every command that opens a project in a workspace.
 #[derive(Debug, Clone, Default, PartialEq, Eq, clap::Args)]
 pub struct ApplicationArgs {
@@ -56,7 +63,7 @@ impl ApplicationArgs {
             if !is_name {
                 miette::bail!("`--env {name}`: that is not the name of an environment variable");
             }
-            if is_node_boot_var(name.as_ref()) {
+            if is_for_the_node(name) {
                 miette::bail!("{name} decides how the workspace itself starts, so it stays out");
             }
             if env.var_os(name).is_none() {
@@ -101,6 +108,13 @@ impl Opened<'_> {
     /// If the workspace can't be told about the variables.
     pub(crate) fn lines(&self, args: &ApplicationArgs, is_new: bool) -> Result<Vec<String>> {
         let mut lines = Vec::new();
+        if !is_new && args.no_application && !args.pass_env.is_empty() {
+            lines.push(
+                "The workspace runs already, so `--env` changed nothing. Leave out \
+                 `--no-application` to pass the variable on and start the application."
+                    .to_string(),
+            );
+        }
         let asked = args.no_application || !args.pass_env.is_empty();
         if !is_new && asked {
             let runs = if args.no_application {
@@ -262,7 +276,7 @@ fn notice(
         .unset
         .iter()
         .map(String::as_str)
-        .filter(|name| !is_node_boot_var(name.as_ref()) && env.var_os(name).is_some())
+        .filter(|name| !is_for_the_node(name) && env.var_os(name).is_some())
         .collect();
     let missing: Vec<&str> = application.missing.iter().map(String::as_str).collect();
     if !here.is_empty() {
@@ -376,7 +390,10 @@ mod tests {
 
     #[test]
     fn only_names_of_set_variables_are_passed_on() {
-        let env = none().with("SHOP_KEY", "s3cret").with("ERL_FLAGS", "");
+        let env = none()
+            .with("SHOP_KEY", "s3cret")
+            .with("BEAMTALK_HOME", "elsewhere")
+            .with("ERL_FLAGS", "");
         let check = |name: &str| {
             ApplicationArgs {
                 pass_env: vec![name.to_string()],
@@ -392,6 +409,7 @@ mod tests {
         );
         assert!(!check("SHOP_KEY=s3cret").unwrap_err().contains("s3cret"));
         assert!(check("ERL_FLAGS").is_err());
+        assert!(check("BEAMTALK_HOME").is_err());
         assert!(check("a\"b").is_err());
     }
 }

@@ -77,8 +77,9 @@ alone brings the entry back.
 `null` in a workspace without a package; its `dependencies` are the packages it depends on
 itself, and `null` while its application is not loaded. `Application` has the keys `state`
 (`none`, `starting`, `running`, `stopped`, `failed` or `not_started`), `name`, `reason` (one
-line), `report` (all that the start reported) and `unset` (the words of the report that could
-name an environment variable this node doesn't have).
+line), `report` (all that the start reported), `unset` (the words of the report that could
+name an environment variable this node doesn't have) and `missing` (those that the report
+says are missing).
 
 ## `start-application`
 

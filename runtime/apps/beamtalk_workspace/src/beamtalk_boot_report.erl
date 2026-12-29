@@ -103,16 +103,18 @@ one of them that is the `reason`, and the text for `startup.log`. The messages
 are those logged since `begin_boot/0`, or in `capture/1`.
 """.
 -spec explain(error | exit | throw, term(), list()) ->
-    #{reason := unicode:chardata(), lines := [unicode:chardata()], log := binary()}.
+    #{reason := binary(), lines := [binary()], log := binary()}.
 explain(Class, Reason, Stacktrace) ->
     Logged = logged(),
     {Said, Lines, Detail} =
         case find_exit(Reason) of
             {ok, N} ->
-                Exit = ["It ended itself with status ", integer_to_list(N), " while it started."],
+                Exit = whole([
+                    "It ended itself with status ", integer_to_list(N), " while it started."
+                ]),
                 {hd(Logged ++ [Exit]), Logged, []};
             none ->
-                Error = plain_text(Reason),
+                Error = whole(plain_text(Reason)),
                 {Error, Logged ++ [Error], trace(Class, Reason, Stacktrace)}
         end,
     Log = [
@@ -176,7 +178,7 @@ log(#{meta := Meta} = Event, _Config) ->
             Text = logger_formatter:format(Event, #{
                 template => [msg], single_line => false
             }),
-            keep(unicode:characters_to_binary(Text));
+            keep(whole(Text));
         false ->
             ok
     end.
@@ -206,6 +208,14 @@ drop_oldest(Size) when Size > ?MAX_MESSAGES ->
     ok;
 drop_oldest(_) ->
     ok.
+
+%% A message may hold any bytes, such as those of a file. What isn't text ends it here.
+-spec whole(unicode:chardata()) -> binary().
+whole(Text) ->
+    case unicode:characters_to_binary(Text) of
+        Whole when is_binary(Whole) -> Whole;
+        {_, Good, _} -> <<Good/binary, "…"/utf8>>
+    end.
 
 -spec logged() -> [binary()].
 logged() ->
@@ -263,14 +273,11 @@ plain_text(Reason) ->
     end.
 
 %% What `unwrap` of a Result raises for such an atom says nothing but its name.
--spec known_message(unicode:chardata()) -> {ok, {string(), atom()} | string()} | none.
-known_message(Message) ->
-    case string:trim(unicode:characters_to_binary(Message), leading, "#") of
-        <<"eaddrinuse">> -> find_known(eaddrinuse);
-        <<"econnrefused">> -> find_known(econnrefused);
-        <<"nxdomain">> -> find_known(nxdomain);
-        _ -> none
-    end.
+-spec known_message(binary()) -> {ok, {string(), atom()} | string()} | none.
+known_message(<<"eaddrinuse">>) -> find_known(eaddrinuse);
+known_message(<<"econnrefused">>) -> find_known(econnrefused);
+known_message(<<"nxdomain">>) -> find_known(nxdomain);
+known_message(_) -> none.
 
 -spec find_known(term()) -> {ok, {string(), atom()} | string()} | none.
 find_known({"no such file" ++ _, File}) when is_list(File) ->
