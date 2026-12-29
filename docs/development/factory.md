@@ -10,19 +10,21 @@ name. In a permissions file or a definition of your own, `jamesc/beamtalk-factor
 |---|---|---|---|
 | triage | triager, then the service | Is it one clear task, and still open? Then the issue in Linear is set to In Progress and gets missing labels, or is closed as a duplicate | if it looks like a duplicate, isn't clear, is too large, or a larger issue covers it |
 | plan | planner | The cause or the design, the files, the tests | if only you can decide something |
-| build | the service, coder, then the service | The plan becomes a comment on the issue. The service runs `just check-tools`, `just build` and `just lint` on the untouched code. Then code and tests, a commit. Then the service runs `just ci-changed`, and the coder mends what fails. Then the push, and the pull request if there is none yet | always, before each push |
+| build | the service, coder, then the service | The plan becomes a comment on the issue. The service runs `just check-tools`, `just build` and `just lint` on the untouched code. Then code and tests, a commit. Then the service runs `just ci-changed`, and the coder mends what fails. Then the push, and the pull request if there is none yet | before a push that changes [certain files](#pushes-that-ask-you), or before each if you set it so |
 | verify | reviewer, then the service | Looks for mistakes in the open pull request. Then the service waits until it is green; back to build if it isn't, or if there are mistakes | |
 | ship | foreman, then the service | Says what the pull request changes and what was checked. Then the service waits for the merge | always: you merge it, or say what has to change |
 
 What verify or you want changed becomes another commit on the same pull request. At `ship` it was green a
-moment ago. Merge it, and the task ends by itself within about a minute. Or say what has to change, and the task goes
+moment ago, and the service goes on looking every 15 minutes: if a check fails or `main` brings a conflict, the question
+says so and has a button to send it back (needs a beamtalk-willow with
+[#238](https://github.com/jamesc/beamtalk-willow/pull/238)). Merge it, and the task ends by itself within about a minute. Or say what has to change, and the task goes
 back to build. If you close the pull request without merging it, the task says so and asks how it goes on.
 
 **Green** means that the required checks have passed, no review thread is open, no review asks for changes,
 and there is no conflict with `main`. The service looks at that itself after `verify`, with no agent running,
 and waits for the end of CI also if the reviewer has found something. If
 something is wrong, the coder gets it: the end of the failed logs, the comments with file and line, or the
-commits of `main` to merge. The next push, which you are asked about as always, goes to the same pull
+commits of `main` to merge. The next push goes to the same pull
 request.
 
 - **You resolve the review threads** on GitHub, also those that the coder has dealt with: until then the task
@@ -180,8 +182,22 @@ If you delete the comment, the task doesn't write it again.
    `factory check` has the line with the checks (step 3) and names nothing as missing.
 
 `factory status` shows the questions and which command answers them. The dashboard has buttons for some
-answers. If the issue that triage calls a duplicate isn't one, say in words what is different. Before you agree to a push, look at
-`factory diff <task>`: a pushed branch runs in CI. `beamtalk workspace stop` stops the service.
+answers. If the issue that triage calls a duplicate isn't one, say in words what is different. If you are asked about a push, look at
+`factory diff <task>` first: a pushed branch runs in CI. `beamtalk workspace stop` stops the service.
+
+### Pushes that ask you
+
+The permissions of step 3 have `ask: false`, so most pushes go by themselves. A push that changes a path in the list
+`askFor` waits for your yes, and the question names the files: `factory/`, what steers the agents (`AGENTS.md`,
+`.claude/`), what CI runs (`Justfile`, `scripts/`, `.github/`) and what brings code of others (`Cargo.toml`, `package.json`,
+`beamtalk.toml` and their lock files). The list is yours to change. With `ask: true` you are asked before every push.
+
+Before each push, with or without a question, the service also looks for its own keys in the files, names and messages of
+the commits, and doesn't push if it finds one. It can't recognise anything else that is private, and **this repository is public**.
+
+Both need a beamtalk-willow with [#234](https://github.com/jamesc/beamtalk-willow/pull/234) and
+[#240](https://github.com/jamesc/beamtalk-willow/pull/240). An older one doesn't start with `askFor`, so update the factory first,
+then the file, and restart the service.
 
 ## If a task is held
 
@@ -259,9 +275,7 @@ and the `export` lines of step 5 again. Open tasks go on.
 - **See everything on the pull request.** Plain comments below it don't count, only reviews and threads. A review
   that comes after CI is green can be missed: the one in CI is a required check, so it is waited for.
 - **Change the title or text** of the open pull request, or add a label such as `ci:corpus`. A later push
-  only adds commits, and the question before it shows those.
-- **Notice a conflict after `verify`.** At `ship` nobody looks any more. If there is one by then, answer that it has
-  to be solved: the coder gets `main` after the next look at the pull request.
+  only adds commits.
 - **Change `.github/workflows`.** Such a push is refused unless you allow it in the permissions.
 - **Do more in Linear** than said above. Nothing sets the issue back if you drop the task after triage, and what could not be
   written isn't tried again later, but the comment is if the work comes back to build.

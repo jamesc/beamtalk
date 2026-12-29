@@ -69,13 +69,43 @@ workers:
     # A build with the whole test suite takes longer than the 2 to 10 minutes that Claude Code gives a
     # command by itself.
     commandMinutes: 45
-# Lets the service push to the branch `factory/<task>` and open a pull request. It asks you before each
-# push. Agents aren't given the token, but nothing stops code that the coder runs from reading it, see
+# Lets the service push to the branch `factory/<task>` and open a pull request. It asks you only before a
+# push that changes one of the files below `askFor`. Agents aren't given the token, but nothing stops code that the coder runs from reading it, see
 # docs/development/factory.md. Changes below .github/workflows are refused unless you add `workflows: true`.
 push:
   jamesc/beamtalk:
     token: GH_TOKEN
-    ask: true
+    # `true` asks before every push. The merge is always yours.
+    ask: false
+    # A push that changes one of these asks all the same, and the question names the files: the factory's own
+    # definition, what steers the agents, what CI runs, and what brings code of others. It is no complete
+    # guard, as a script that CI calls can lie anywhere. Needs a beamtalk-willow with #240: an older one
+    # doesn't start with this key.
+    askFor:
+      - factory/
+      - .github/
+      - AGENTS.md
+      - CLAUDE.md
+      - .claude/
+      - Justfile
+      - "**/*.just"
+      - scripts/
+      - "**/Cargo.toml"
+      - "**/Cargo.lock"
+      - .cargo/
+      - "**/build.rs"
+      - rust-toolchain.toml
+      - mise.toml
+      - otp-support.toml
+      - "**/rebar.config"
+      - "**/rebar.lock"
+      - "**/package.json"
+      - "**/package-lock.json"
+      - "**/mix.exs"
+      - "**/mix.lock"
+      - "**/beamtalk.toml"
+      - "**/beamtalk.lock"
+      - "**/Dockerfile"
     # The review in CI writes its comments as this bot. Without this line no agent would get them. People's
     # comments reach the coder if they may write to the repository, and no others do.
     bots: ["github-actions[bot]"]
