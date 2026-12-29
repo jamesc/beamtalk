@@ -1376,6 +1376,18 @@ a_file_that_no_change_reaches_is_not_compiled(Dir) ->
         ?assertEqual([<<"Bt6888Base">>, <<"Bt6888Child">>], Changed()),
         ?assertEqual([Loaded, Reached], Compiled()),
 
+        %% A type alias is in the source only, and the module stays.
+        ok = write_answer(
+            Dir,
+            "bt6888_b",
+            ?CHILD,
+            "type Bt7365Size = Integer\n\nBt6888Base subclass: Bt6888Child",
+            "2"
+        ),
+        ?assertMatch({ok, #{dependencies := []}}, sync(Dir)),
+        ?assertEqual([<<"Bt6888Base">>, <<"Bt6888Child">>, <<"Bt7365Size">>], Changed()),
+        ?assertEqual([Loaded, Reached], Compiled()),
+
         %% Nothing records which files a `native/` module reaches.
         ok = write_native(Dir, 2),
         {ok, _} = sync(Dir),

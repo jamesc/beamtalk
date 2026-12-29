@@ -401,6 +401,7 @@ pub(crate) fn invalidate_beam_hashes<'a>(
 pub(crate) fn save_beam_hash_cache(build_dir: &Utf8Path, hashes: &HashMap<String, String>) {
     let cache = BeamHashCache {
         version: BEAM_HASH_CACHE_VERSION,
+        compiler: crate::commands::build_stamp::current_beamtalk_version().to_string(),
         hashes: hashes.clone(),
     };
 

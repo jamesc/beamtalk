@@ -926,9 +926,12 @@ changed_file(Previous, #code{module = Module, build_dir = BuildDir, file = File}
                 Module, Source, New#code.source
             ),
             ets:insert(?TABLE, New#code{field_kinds = Kinds}),
-            %% A type alias leaves no code.
+            %% A type alias leaves no code, but the project's files can use it.
             source_text(New) =/= source_text(Previous) andalso
-                changed_code(BuildDir, [New, Previous]),
+                begin
+                    ok = changed_code(BuildDir, [New, Previous]),
+                    ets:insert(?TABLE, {project_pending, {project_pending, BuildDir}})
+                end,
             false;
         undefined ->
             case code:is_loaded(Module) of

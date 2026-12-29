@@ -37,7 +37,10 @@ impl Pkg {
     fn write(&self, name: &str, content: Option<&str>) {
         let path = self.root.join("src").join(name);
         match content {
-            Some(content) => write_test_file(&path, content),
+            Some(content) => {
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                write_test_file(&path, content);
+            }
             None => fs::remove_file(&path).unwrap(),
         }
     }
@@ -300,6 +303,25 @@ const EDITS: &[(&str, Edit)] = &[
     ),
     ("remove a class", &[("leaf.bt", None)]),
     (
+        "move a class to another module",
+        &[
+            ("leaf.bt", None),
+            (
+                "trees/leaf.bt",
+                Some("Value subclass: Leaf\n  /// The value.\n  value -> Integer => 7\n"),
+            ),
+        ],
+    ),
+    (
+        "add a field",
+        &[(
+            "base.bt",
+            Some(
+                "Value subclass: Base\n  field: size :: Integer = 0\n  one -> Integer => 1\n  class limit -> Integer => 10\n",
+            ),
+        )],
+    ),
+    (
         "rename a class",
         &[
             ("leaf.bt", None),
@@ -420,6 +442,76 @@ fn per_file_key_rebuilds_a_superset_of_the_files_a_full_rebuild_changes() {
         revert(&pkg, edit);
         build(&pkg);
     }
+}
+
+/// The same for what `:sync` does after a change of a dependency (BT-7365): the files it
+/// leaves alone, by the record of the last build and the names that changed, are none that a
+/// full rebuild changes.
+#[test]
+fn a_file_that_a_sync_leaves_alone_is_none_that_a_full_rebuild_changes() {
+    use beamtalk_project::build_record::{Changed, unaffected};
+
+    let pkg = Pkg::new(FIXTURE);
+    let (_, _, before) = build(&pkg);
+    let env = pkg.env();
+    let files: Vec<_> = compute_file_module_pairs(&env)
+        .unwrap()
+        .into_iter()
+        .map(|(source, module, _)| (source, module))
+        .collect();
+    let mut left_alone = 0;
+    for (label, edit) in EDITS {
+        let mut changed = Changed::default();
+        let was = Pkg::index(&pkg.env(), false);
+        for (file, content) in *edit {
+            let old = FIXTURE.iter().find(|(name, _)| name == file);
+            for source in old.map(|(_, text)| *text).iter().chain(content) {
+                assert!(changed.add_source(source), "{label}");
+            }
+        }
+        apply(&pkg, edit);
+        // As the workspace does: all classes below a changed one, and those that use a
+        // changed protocol.
+        for index in [&was, &Pkg::index(&pkg.env(), false)] {
+            for (file, protocols) in &index.file_protocol_uses {
+                if protocols.iter().any(|p| changed.names.contains(p.as_str())) {
+                    assert!(changed.add_source(&fs::read_to_string(file).unwrap()));
+                }
+            }
+            loop {
+                let below: Vec<_> = index
+                    .class_superclass_index
+                    .iter()
+                    .filter(|(class, above)| {
+                        changed.names.contains(*above) && !changed.names.contains(*class)
+                    })
+                    .map(|(class, _)| class.clone())
+                    .collect();
+                if below.is_empty() {
+                    break;
+                }
+                changed.names.extend(below);
+            }
+        }
+        let version = crate::commands::build_stamp::current_beamtalk_version();
+        let skipped = names(&unaffected(
+            &env.build_dir,
+            version,
+            0,
+            &changed,
+            files.clone(),
+        ));
+        let after = full_outputs(&pkg);
+        for file in &skipped {
+            assert_eq!(before.get(file), after.get(file), "{label}: {file}");
+        }
+        left_alone += skipped.len();
+        revert(&pkg, edit);
+    }
+    assert!(
+        left_alone > EDITS.len() * FIXTURE.len() / 2,
+        "only {left_alone} files were left alone"
+    );
 }
 
 fn rebuilt_by(pkg: &Pkg, edit: Edit) -> BTreeSet<String> {

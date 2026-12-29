@@ -58,7 +58,13 @@ fn answer(request: &Map) -> Result<Term, String> {
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| invalid("files"))?;
 
-    let unaffected = unaffected(&Utf8PathBuf::from(build_dir), since, &changed, files);
+    let unaffected = unaffected(
+        &Utf8PathBuf::from(build_dir),
+        env!("BEAMTALK_VERSION"),
+        since,
+        &changed,
+        files,
+    );
     let texts = |texts: Vec<Term>| Term::from(List::from(texts));
     Ok(Term::from(Map::from([
         (atom("status"), atom("ok")),

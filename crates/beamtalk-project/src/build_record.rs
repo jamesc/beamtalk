@@ -37,6 +37,11 @@ pub struct BeamHashCache {
     /// cache is discarded silently (every file is then treated as changed
     /// until the next successful build repopulates it).
     pub version: u32,
+    /// The version of the compiler that wrote it. Another one can look up other names for the
+    /// same source, so its record tells a workspace nothing ([`unaffected`]). `beamtalk build`
+    /// compiles all files then anyway, by its provenance stamp.
+    #[serde(default)]
+    pub compiler: String,
     /// Source path (as string) → content hash of the source that produced
     /// the `.beam` currently on disk for it.
     pub hashes: HashMap<String, String>,
@@ -204,10 +209,12 @@ impl Changed {
 ///
 /// `changed` must have every name that changed since `since`, in seconds of Unix time. An
 /// older record is of a build that did not see the dependencies as they were then, so it
-/// does not count. A file that the record does not tell about is not in the answer.
+/// does not count, nor does one of another compiler than `compiler`. A file that the record
+/// does not tell about is not in the answer.
 #[must_use]
 pub fn unaffected(
     build_dir: &Utf8Path,
+    compiler: &str,
     since: u64,
     changed: &Changed,
     files: Vec<(Utf8PathBuf, String)>,
@@ -220,7 +227,7 @@ pub fn unaffected(
         .filter(|written| written.as_secs() >= since)
         .and_then(|_| std::fs::read_to_string(&path).ok())
         .and_then(|text| serde_json::from_str::<BeamHashCache>(&text).ok())
-        .filter(|record| record.version == BEAM_HASH_CACHE_VERSION)
+        .filter(|record| record.version == BEAM_HASH_CACHE_VERSION && record.compiler == compiler)
     else {
         return Vec::new();
     };
@@ -312,6 +319,8 @@ mod tests {
         _dir: tempfile::TempDir,
         root: Utf8PathBuf,
         hashes: HashMap<String, String>,
+        /// The one that asks. `1.0` wrote the record.
+        compiler: &'static str,
     }
 
     impl Built {
@@ -339,6 +348,7 @@ mod tests {
                 _dir: dir,
                 root,
                 hashes,
+                compiler: "1.0",
             }
         }
 
@@ -358,13 +368,14 @@ mod tests {
             let build_dir = self.root.join("_build/dev/ebin");
             let record = BeamHashCache {
                 version,
+                compiler: "1.0".to_string(),
                 hashes: self.hashes.clone(),
             };
             let text = serde_json::to_string(&record).expect("json");
             std::fs::write(build_dir.join(BEAM_HASH_CACHE_FILENAME), text).expect("write");
             let files = ["a", "b", "new"]
                 .map(|name| (self.root.join(format!("{name}.bt")), format!("bt@{name}")));
-            unaffected(&build_dir, since, changed, files.into())
+            unaffected(&build_dir, self.compiler, since, changed, files.into())
                 .iter()
                 .map(|path| path.file_stem().unwrap_or_default().to_string())
                 .collect()
@@ -421,7 +432,7 @@ mod tests {
 
     #[test]
     fn a_record_of_another_version_or_an_earlier_time_tells_nothing() {
-        let built = Built::new(Built::looked_up);
+        let mut built = Built::new(Built::looked_up);
         let third = changed("Object subclass: Third\n");
         let in_an_hour = std::time::SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -435,6 +446,8 @@ mod tests {
                 .unaffected(BEAM_HASH_CACHE_VERSION + 1, &third)
                 .is_empty()
         );
+        built.compiler = "1.1";
+        assert!(built.unaffected(BEAM_HASH_CACHE_VERSION, &third).is_empty());
     }
 
     #[test]
