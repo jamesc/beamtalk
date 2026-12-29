@@ -748,10 +748,13 @@ with_project_tests(Load) ->
 load_tests_in_background(Run, Class) ->
     case beamtalk_repl_test_runs:run_id(Run) of
         {ok, RunId} ->
-            Load = beamtalk_workspace_test_load:start(RunId, Class, fun(Progress) ->
-                load_tests(Class, Progress)
-            end),
-            {value, #{<<"load">> => beamtalk_repl_ops_test_files:load_row(Load)}};
+            Work = fun(Progress) -> load_tests(Class, Progress) end,
+            case beamtalk_workspace_test_load:start(RunId, Class, Work) of
+                stopped ->
+                    {error, beamtalk_repl_test_runs:stopped_error()};
+                Load ->
+                    {value, #{<<"load">> => beamtalk_repl_ops_test_files:load_row(Load)}}
+            end;
         none ->
             {error,
                 beamtalk_repl_errors:make(
@@ -783,7 +786,16 @@ load_tests(Class, Progress) ->
             });
         unknown ->
             Message = <<"No test file of the project has the class ", Class/binary>>,
-            {{error, beamtalk_repl_errors:make(class_not_found, 'TestRunner', Message)}, 0}
+            {{error, beamtalk_repl_errors:make(class_not_found, 'TestRunner', Message)}, 0};
+        unreadable ->
+            Message =
+                <<"The project's test files can't be read now, as the compiler doesn't answer">>,
+            Hint = <<"Try again in a few seconds.">>,
+            {
+                {error,
+                    beamtalk_repl_errors:make(compiler_unavailable, 'TestRunner', Message, Hint)},
+                0
+            }
     end.
 
 -spec load_test_files(map()) -> {beamtalk_repl_ops:op_result(), non_neg_integer()}.

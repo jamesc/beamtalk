@@ -50,7 +50,7 @@ long as the request that started it.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
--export([run/2, cancel/1, cancel/2, job_alias/1, run_id/1]).
+-export([run/2, cancel/1, cancel/2, job_alias/1, run_id/1, stopped_error/0]).
 -ifdef(TEST).
 -export([job_alias/2]).
 -endif.
@@ -102,42 +102,16 @@ requester, and the stop the run would have consumed is consumed here.
 """.
 -spec cancel(term(), pid() | undefined) -> beamtalk_repl_ops:op_result().
 cancel(Run, SessionPid) ->
-    maybe
-        {ok, RunId} ?= run_id(Run),
-        %% The workspace's own load of the tests ends between two files, and is not killed (BT-7374).
-        true ?= beamtalk_workspace_test_load:stop(RunId),
-        {value, #{<<"stopped">> => 1}}
-    else
-        _ -> cancel_run(Run, SessionPid)
-    end.
-
--spec cancel_run(term(), pid() | undefined) -> beamtalk_repl_ops:op_result().
-cancel_run(Run, SessionPid) ->
     case run_id(Run) of
         {ok, RunId} ->
             Marked = beamtalk_repl_test_stops:mark(RunId),
-            Running = beamtalk_local_pg:local_members(run_group(RunId)),
-            JobStopped = interrupt_job(SessionPid, RunId),
-            Recorded =
-                case {Marked, Running} of
-                    %% Too many stops held (BT-5830), but the run is here:
-                    %% record its stop all the same, so it answers a Stop.
-                    {{error, full}, [_ | _]} -> beamtalk_repl_test_stops:mark_running(RunId);
-                    _ -> Marked
-                end,
-            lists:foreach(fun(Pid) -> exit(Pid, kill) end, Running),
-            %% The run is accounted for, so the stop it would have consumed is not
-            %% left to block the id (`Marked` was `ok` or the run was registered).
-            _ = JobStopped andalso Recorded =:= ok andalso beamtalk_repl_test_stops:consume(RunId),
-            case Recorded of
-                ok ->
-                    {value, #{<<"stopped">> => length(Running)}};
-                {error, _} ->
-                    %% No stop recorded (no server, or too many held): a
-                    %% registered run is killed all the same, but one not yet
-                    %% registered would still start, so say so rather than
-                    %% answer a stop that may not hold.
-                    {error, stop_not_recorded_error()}
+            %% The workspace's own load of the tests ends between two files, and is not killed (BT-7374).
+            case beamtalk_workspace_test_load:stop(RunId) of
+                true ->
+                    _ = beamtalk_repl_test_stops:consume(RunId),
+                    {value, #{<<"stopped">> => 1}};
+                false ->
+                    cancel_run(RunId, Marked, SessionPid)
             end;
         none ->
             {error, invalid_run_error(<<"'run' is required">>)};
@@ -145,16 +119,48 @@ cancel_run(Run, SessionPid) ->
             Invalid
     end.
 
+%% `Marked` is what recording the stop answered.
+-spec cancel_run(binary(), ok | {error, not_running | full}, pid() | undefined) ->
+    beamtalk_repl_ops:op_result().
+cancel_run(RunId, Marked, SessionPid) ->
+    Running = beamtalk_local_pg:local_members(run_group(RunId)),
+    JobStopped = interrupt_job(SessionPid, RunId),
+    Recorded =
+        case {Marked, Running} of
+            %% Too many stops held (BT-5830), but the run is here:
+            %% record its stop all the same, so it answers a Stop.
+            {{error, full}, [_ | _]} -> beamtalk_repl_test_stops:mark_running(RunId);
+            _ -> Marked
+        end,
+    lists:foreach(fun(Pid) -> exit(Pid, kill) end, Running),
+    %% The run is accounted for, so the stop it would have consumed is not
+    %% left to block the id (`Marked` was `ok` or the run was registered).
+    _ = JobStopped andalso Recorded =:= ok andalso beamtalk_repl_test_stops:consume(RunId),
+    case Recorded of
+        ok ->
+            {value, #{<<"stopped">> => length(Running)}};
+        {error, _} ->
+            %% No stop recorded (no server, or too many held): a
+            %% registered run is killed all the same, but one not yet
+            %% registered would still start, so say so rather than
+            %% answer a stop that may not hold.
+            {error, stop_not_recorded_error()}
+    end.
+
 -doc """
 The id a request job of a test op is also registered under, so `cancel-tests`
 (and `interrupt {target}`) can find it: its `run` param. `undefined` for any
-other op, or a `run` that `run/2` would refuse.
+other op, or a `run` that `run/2` would refuse. Also for a load in the
+background: its request answers at once, and killing it would not tell whether
+the load has started. `cancel/2` stops the load itself.
 """.
 -spec job_alias(beamtalk_repl_protocol:protocol_msg()) -> binary() | undefined.
 job_alias(Msg) ->
     job_alias(beamtalk_repl_protocol:get_op(Msg), beamtalk_repl_protocol:get_params(Msg)).
 
 -spec job_alias(binary(), map()) -> binary() | undefined.
+job_alias(<<"load-tests">>, #{<<"background">> := true}) ->
+    undefined;
 job_alias(Op, Params) when
     Op =:= <<"test">>;
     Op =:= <<"test-all">>;

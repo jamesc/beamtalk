@@ -1481,12 +1481,13 @@ handle_replace_class_definition_response(Other) ->
 -doc """
 What `outline_source/2` answers. `complete` is false when the file has an error, so that something
 may be missing. `shared` is true when it has more than classes, which other files can need without
-naming a class of it. `definition` is the text of the class without its methods. Every line is one of the
+naming a class of it, and `references` are the classes that this names. `definition` is the text of the class without its methods. Every line is one of the
 file.
 """.
 -type source_outline() :: #{
     complete := boolean(),
     shared := boolean(),
+    references := [binary()],
     classes := [
         #{
             name := binary(),
@@ -1527,11 +1528,17 @@ outline_source(_Port, _Source) ->
 -spec handle_outline_source_response(term()) ->
     {ok, source_outline()} | {error, atom(), binary()}.
 handle_outline_source_response(#{
-    status := ok, complete := Complete, shared := Shared, classes := Classes
+    status := ok,
+    complete := Complete,
+    shared := Shared,
+    references := References,
+    classes := Classes
 }) when
-    is_boolean(Complete), is_boolean(Shared), is_list(Classes)
+    is_boolean(Complete), is_boolean(Shared), is_list(References), is_list(Classes)
 ->
-    {ok, #{complete => Complete, shared => Shared, classes => Classes}};
+    {ok, #{
+        complete => Complete, shared => Shared, references => References, classes => Classes
+    }};
 handle_outline_source_response(#{status := error, reason := Reason} = Resp) ->
     Message = maps:get(message, Resp, atom_to_binary(Reason, utf8)),
     {error, Reason, Message};

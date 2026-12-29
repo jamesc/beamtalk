@@ -29,6 +29,7 @@ project_tests_test_() ->
                 {"a request that says too little", fun bad_request/1},
                 {"a load without the one who asked", fun background_load/1},
                 {"a release has no tests to load by class", fun release/1},
+                {"a stop that comes before the load", fun stop_before_start/1},
                 {"a load of one class and what it needs", fun one_class/1},
                 {"a stop leaves whole files", fun stopped_load/1},
                 {"one load at a time, and how it ends", fun one_load/1}
@@ -55,7 +56,9 @@ case_setup() ->
     [write(Dir, Name, Text) || {Name, Text} <- project()],
     Servers = [
         {started, _} = beamtalk_test_boot:ensure_server(Server)
-     || Server <- [beamtalk_workspace_test_index, beamtalk_workspace_test_load]
+     || Server <- [
+            beamtalk_repl_test_stops, beamtalk_workspace_test_index, beamtalk_workspace_test_load
+        ]
     ],
     Workspace#{servers => Servers}.
 
@@ -285,7 +288,11 @@ compiler_away(_Workspace) ->
             #{<<"state">> := State, <<"classes">> := []} = ask(#{<<"kind">> => <<"classes">>}),
             ?assertNotEqual(<<"ready">>, State),
             State =:= <<"failed">>
-        end)
+        end),
+        ?assertMatch(
+            {error, #beamtalk_error{kind = compiler_unavailable}},
+            dev(<<"load-tests">>, #{<<"class">> => <<"Bt7374OneTest">>})
+        )
     after
         beamtalk_test_boot:compiler()
     end.
@@ -348,6 +355,23 @@ background_load(_) ->
         dev(<<"load-tests">>, #{<<"background">> => true})
     ).
 
+stop_before_start(_) ->
+    Start = fun(Run) ->
+        dev(<<"load-tests">>, #{<<"background">> => true, <<"run">> => Run})
+    end,
+    {value, #{<<"stopped">> := 0}} = dev(<<"cancel-tests">>, #{<<"run">> => <<"r1">>}),
+    ?assertMatch({error, #beamtalk_error{kind = interrupted}}, Start(<<"r1">>)),
+    ?assertEqual(null, load()),
+    %% It was for that load only.
+    {value, #{<<"load">> := #{<<"run">> := <<"r2">>}}} = Start(<<"r2">>),
+    ?assertMatch(#{<<"state">> := <<"finished">>}, ended()),
+    %% The request for a load is not killed in its place.
+    Alias = fun(Params) ->
+        beamtalk_repl_test_runs:job_alias(<<"load-tests">>, Params#{<<"run">> => <<"r3">>})
+    end,
+    ?assertEqual(undefined, Alias(#{<<"background">> => true})),
+    ?assertEqual(<<"r3">>, Alias(#{})).
+
 one_class(#{project := Dir}) ->
     {ok, #{errors := []}} = sync(Dir, false),
     ok = write(Dir, "test/helper.bt", "Object subclass: Bt7374Helper\n  class two => 2\n"),
@@ -356,10 +380,18 @@ one_class(#{project := Dir}) ->
         "test/deep/two_test.bt",
         "Bt7374Base subclass: Bt7374TwoTest\n  testTwo => self assert: Bt7374Helper two equals: 2\n"
     ),
-    ok = write(Dir, "test/more.bt", "type Bt7374Kind = #a | #b\n"),
+    %% Nothing names the class of this file, but what it provides needs another one.
+    ok = write(Dir, "test/more.bt", "Protocol define: Bt7374Makes\n  make => Bt7374Part new\n"),
+    ok = write(Dir, "test/part.bt", "Value subclass: Bt7374Part\n  size => 1\n"),
     Load = fun(Class) -> dev(<<"load-tests">>, #{<<"class">> => Class}) end,
     {value, #{<<"errors">> := [], <<"classes">> := Classes}} = Load(<<"Bt7374TwoTest">>),
-    Loaded = [<<"Bt7374Base">>, <<"Bt7374Helper">>, <<"Bt7374TwoTest">>],
+    Loaded = [
+        <<"Bt7374Base">>,
+        <<"Bt7374Helper">>,
+        <<"Bt7374Makes">>,
+        <<"Bt7374Part">>,
+        <<"Bt7374TwoTest">>
+    ],
     ?assertEqual(Loaded, lists:usort(Classes) -- [<<"Bt7374Target">>]),
     %% The ones before stay, and nothing else comes.
     {value, #{<<"errors">> := [], <<"classes">> := [<<"Bt7374OneTest">>]}} =

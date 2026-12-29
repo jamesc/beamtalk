@@ -421,15 +421,34 @@ fn outline_source_has_methods_outside_of_the_class_and_a_superclass_with_its_pac
 
 #[test]
 fn outline_source_says_what_other_files_can_need() {
-    let shared = |source: &str| {
+    let answer = |source: &str| {
         let Term::Map(m) = handle_outline_source(&Map::from([(atom("source"), binary(source))]))
         else {
             panic!("not a map");
         };
-        map_get(&m, "shared").and_then(term_to_bool).unwrap()
+        m
+    };
+    let shared = |source: &str| {
+        map_get(&answer(source), "shared")
+            .and_then(term_to_bool)
+            .unwrap()
     };
     assert!(!shared("Object subclass: Helper\n  go => 1\n"));
     assert!(shared("type Kind = #a | #b\n"));
+    assert_eq!(
+        map_get(
+            &answer(
+                "type Kind = Left | Right\n\n\
+                 Protocol define: Makes\n  made: a :: Part -> Whole\n  make => Helper new\n"
+            ),
+            "references"
+        ),
+        Some(&Term::from(List::from(
+            ["Helper", "Left", "Part", "Right", "Whole"]
+                .map(binary)
+                .to_vec()
+        )))
+    );
 }
 
 #[test]
@@ -438,6 +457,14 @@ fn outline_source_has_the_classes_that_a_field_names() {
     assert_eq!(
         map_get(&classes[0], "references"),
         Some(&Term::from(List::from(vec![binary("Helper")])))
+    );
+    let (_, classes) = outline("Base(Part) subclass: ATest\n  uses: Makes(Whole)\n");
+    assert_eq!(
+        map_get(&classes[0], "references"),
+        Some(&Term::from(List::from(vec![
+            binary("Part"),
+            binary("Whole")
+        ])))
     );
 }
 

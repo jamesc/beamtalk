@@ -175,7 +175,7 @@ pub(crate) fn discover_test_classes_in_hierarchy(
         .wrap_err_with(|| format!("Failed to read '{source_path}'"))?;
 
     let tokens = beamtalk_core::source_analysis::lex_with_eof(&content);
-    let (module, diagnostics) = beamtalk_core::source_analysis::parse(tokens);
+    let (mut module, diagnostics) = beamtalk_core::source_analysis::parse(tokens);
 
     // BT-4304: a file that fails to parse must fail the run with its
     // diagnostics. Parse recovery can drop the class (or its `test*`
@@ -200,6 +200,10 @@ pub(crate) fn discover_test_classes_in_hierarchy(
     }
 
     let load_files = load_directives(&content);
+
+    // Also the tests that the file has outside of its class (`ATest >> testX => …`). What is wrong
+    // with such a method is told by the compile.
+    let _ = beamtalk_core::compilation::fold_same_file_extensions(&mut module);
 
     // The compiler generates one module per .bt file, from its first
     // TestCase subclass; warn when there are several.
@@ -256,16 +260,9 @@ fn test_class_in_module(
     let stem = beamtalk_core::ast::to_module_name(&class_name);
     let module_name = format!("bt@{stem}");
 
-    // Also those that the file has outside of the class (`ATest >> testX => …`).
-    let outside = module
-        .method_definitions
-        .iter()
-        .filter(|own| !own.is_class_method && own.class_name.name == class.name.name)
-        .map(|own| &own.method);
     let test_methods: Vec<String> = class
         .methods
         .iter()
-        .chain(outside)
         .map(|method| method.selector.name())
         .filter(|selector| selector.starts_with("test"))
         .map(|selector| selector.to_string())

@@ -690,6 +690,7 @@ assert_command_recognized(<<"outline_source">>) ->
         {ok, #{
             complete := true,
             shared := false,
+            references := [],
             classes := [
                 #{
                     name := <<"Bt7374Test">>,
