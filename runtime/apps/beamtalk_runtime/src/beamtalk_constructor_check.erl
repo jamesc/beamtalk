@@ -11,9 +11,10 @@ The development check of a constructor (ADR 0167 §4).
 A class-side constructor runs in the caller, so what it ties to its process ends with the
 caller. In a build that is not optimised, codegen (`constructor_check.rs`) puts `snapshot/1` and
 `check/4` around the body of a constructor (`new`, `new:`, `startLink`, `startLink:`), and
-around the generated `new` of a `Value` class whose field defaults run code. When the
-constructor left a link, a monitor or an ETS table with its process, `check/4` logs a warning
-that names the class, the selector and the resource.
+around the generated `new` of a `Value` class, and its generated constructor over the public
+fields (ADR 0071), when a field default that it fills in runs code. When the constructor left a
+link, a monitor or an ETS table with its process, `check/4` logs a warning that names the class,
+the selector and the resource.
 
 `startLink` and `startLink:` are meant to link: the process that they answer may stay linked to
 the caller. When a constructor sends another one, a resource is reported once, by the inner one.

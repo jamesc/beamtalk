@@ -216,43 +216,76 @@ impl Parser {
     }
 
     // ========================================================================
-    // `late` modifier lookahead (ADR 0124 §1)
+    // Slot modifier lookahead: `late` (ADR 0124 §1), `internal` (ADR 0071)
     // ========================================================================
     //
-    // The modifier precedes the declaration keyword (`late state: proc :: Subprocess`),
-    // matching the class-header modifier position (the `abstract|sealed|typed|internal`
-    // loop at `:205-221`). That loop is header-only; there is no member-level
-    // modifier loop, so this reuses its shape, not its code — a plain
-    // two-token lookahead extending the single-token dispatch below. `late`
-    // is unused as a word anywhere in the stdlib's `.bt` sources, so it is a
-    // contextual keyword only in this position; elsewhere (`late := 1`, a
-    // method named `late`) it parses as an ordinary identifier/selector.
+    // The modifiers precede the declaration keyword (`internal late state:
+    // proc :: Subprocess`), in either order, as in the class header. Both words
+    // are contextual: elsewhere (`late := 1`, a method named `internal`) they
+    // are ordinary identifiers.
 
-    /// `true` if the current token is `late` immediately followed by
-    /// `state:` or `field:`.
-    fn is_at_late_state_or_field_keyword(&self) -> bool {
-        matches!(self.current_kind(), TokenKind::Identifier(name) if name == "late")
-            && self.peek_at(1).is_some_and(is_state_or_field_keyword)
+    /// The number of slot modifiers (`late`, `internal`, each at most once) at
+    /// the current token when a declaration keyword `accepts` takes follows
+    /// them, and `0` when the current token starts no such declaration.
+    ///
+    /// `internal state: x => ...` is a method, as it was before a slot could be
+    /// `internal`.
+    fn slot_modifiers_before(&self, accepts: impl Fn(&TokenKind) -> bool) -> usize {
+        let (mut late, mut internal) = (false, false);
+        let mut count = 0;
+        while let Some(TokenKind::Identifier(name)) = self.peek_at(count) {
+            match name.as_str() {
+                "late" if !late => late = true,
+                "internal" if !internal => internal = true,
+                _ => return 0,
+            }
+            count += 1;
+        }
+        if count > 0 && self.peek_at(count).is_some_and(accepts) && !self.is_at_method_definition()
+        {
+            count
+        } else {
+            0
+        }
     }
 
-    /// `true` if the current token is `late` immediately followed by
-    /// `classState:`.
-    pub(super) fn is_at_late_class_state_keyword(&self) -> bool {
-        matches!(self.current_kind(), TokenKind::Identifier(name) if name == "late")
-            && self.peek_at(1).is_some_and(is_class_state_keyword)
+    /// `true` if the current token is a slot modifier of a `state:`/`field:`
+    /// declaration.
+    fn is_at_modified_state_or_field(&self) -> bool {
+        self.slot_modifiers_before(is_state_or_field_keyword) > 0
     }
 
-    /// `true` if the current token is the `late` modifier immediately
-    /// followed by any state-like declaration keyword
-    /// (`state:`/`field:`/`classState:`). Single source for the combined
-    /// check so [`Parser::is_at_member_boundary`],
+    /// `true` if the current token is a slot modifier of a removed
+    /// `classState:` declaration.
+    pub(super) fn is_at_modified_class_state(&self) -> bool {
+        self.slot_modifiers_before(is_class_state_keyword) > 0
+    }
+
+    /// `true` if the current token is a slot modifier of any state-like
+    /// declaration (`state:`/`field:`/`classState:`). Single source for the
+    /// combined check so [`Parser::is_at_member_boundary`],
     /// [`Parser::current_token_could_start_a_declaration`] and
     /// [`Parser::parse_method_body`]'s exit condition can't drift from the
     /// dispatch in [`Parser::parse_class_body`] or from each other — mirrors
     /// [`is_state_like_declaration_keyword`]'s own single-source role for the
     /// unmodified keywords.
-    pub(super) fn is_at_late_modifier(&self) -> bool {
-        self.is_at_late_state_or_field_keyword() || self.is_at_late_class_state_keyword()
+    pub(super) fn is_at_slot_modifier(&self) -> bool {
+        self.slot_modifiers_before(is_state_like_declaration_keyword) > 0
+    }
+
+    /// Consumes the slot modifiers at the current token, if a declaration
+    /// follows them, and returns `(slot_kind, is_internal)`.
+    fn parse_slot_modifiers(&mut self) -> (SlotKind, bool) {
+        let mut modifiers = (SlotKind::Eager, false);
+        for _ in 0..self.slot_modifiers_before(is_state_like_declaration_keyword) {
+            if matches!(self.current_kind(), TokenKind::Identifier(name) if name == "late") {
+                modifiers.0 = SlotKind::Late;
+            } else {
+                modifiers.1 = true;
+            }
+            self.advance();
+        }
+        modifiers
     }
 
     // ========================================================================
@@ -815,7 +848,7 @@ impl Parser {
     /// Whether the current token starts a member of a class or protocol body.
     fn is_at_member(&self) -> bool {
         is_state_like_declaration_keyword(self.current_kind())
-            || self.is_at_late_modifier()
+            || self.is_at_slot_modifier()
             || is_uses_keyword(self.current_kind())
             || self.is_at_method_definition()
     }
@@ -887,13 +920,14 @@ impl Parser {
             let pending = self.parse_pending_declaration_expect();
 
             // Check for state/field declaration: `state: fieldName ...` or
-            // `field: fieldName ...`, optionally preceded by the `late`
-            // modifier (ADR 0124 §1) — `parse_state_declaration` consumes
-            // `late` itself so its own leading-comment/doc-comment collection
-            // (which must run while `late`, not `state:`/`field:`, is still
-            // current) sees it.
+            // `field: fieldName ...`, optionally preceded by the `late` and
+            // `internal` modifiers (ADR 0124 §1, ADR 0071) —
+            // `parse_state_declaration` consumes them itself so its own
+            // leading-comment/doc-comment collection (which must run while the
+            // first modifier, not `state:`/`field:`, is still current) sees
+            // them.
             if is_state_or_field_keyword(self.current_kind())
-                || self.is_at_late_state_or_field_keyword()
+                || self.is_at_modified_state_or_field()
             {
                 if let Some(mut state_decl) = self.parse_state_declaration() {
                     // `apply_to` replaces a comment-less attachment with the
@@ -917,7 +951,7 @@ impl Parser {
             // ADR 0153: `classState:` was removed. Parse the declaration to
             // recover past it, report the error, and drop it.
             else if is_class_state_keyword(self.current_kind())
-                || self.is_at_late_class_state_keyword()
+                || self.is_at_modified_class_state()
             {
                 if let Some(removed) = self.parse_classvar_declaration() {
                     // The declaration is discarded; any `@expect`/doc comment
@@ -1327,7 +1361,7 @@ impl Parser {
             // Keyword method: `at: index =>` or `at: index put: value =>`
             Some(TokenKind::Keyword(_)) => {
                 self.is_keyword_method_params_at(offset)
-                    && !(definition && self.is_uses_line_before_next_method(offset))
+                    && !(definition && self.is_declaration_line_before_next_method(offset))
             }
             _ => false,
         }
@@ -1380,20 +1414,44 @@ impl Parser {
         self.is_fat_arrow_or_return_type(after_param)
     }
 
+    /// Whether a declaration line, and not a method, starts at the keyword at
+    /// `offset`, though the header lookahead reaches a `=>`.
+    ///
     /// BT-3620: `uses: Proto` followed on the next line by a keyword method
     /// (`foo: x =>`) is lexically indistinguishable from the two-part keyword
     /// method header `uses: Proto foo: x =>`. A `uses:`-led header is treated
     /// as a `uses:` line (not a method) when the next keyword part starts on
     /// a new line — a multi-part method literally named `uses:…` keeps all
     /// its selector parts on one line.
-    fn is_uses_line_before_next_method(&self, offset: usize) -> bool {
-        if !self.peek_at(offset).is_some_and(is_uses_keyword) {
-            return false;
-        }
+    ///
+    /// `internal field: x` before a method is alike. A header `internal state: a`
+    /// whose next part is on a line of its own is indented there, so here only a
+    /// line at the column of the declaration, or left of it, is the next member
+    /// (which may also be a binary method, `-> other =>`).
+    fn is_declaration_line_before_next_method(&self, offset: usize) -> bool {
+        let is_slot = match self.peek_at(offset) {
+            Some(kind) if is_state_like_declaration_keyword(kind) => true,
+            Some(kind) if is_uses_keyword(kind) => false,
+            _ => return false,
+        };
+        let column = self
+            .current_token()
+            .indentation_after_newline()
+            .unwrap_or(2);
         let mut o = offset + 1;
         while let Some(kind) = self.peek_at(o) {
             match kind {
                 TokenKind::FatArrow => return false,
+                _ if is_slot => {
+                    let starts_member = self
+                        .peek_token_at(o)
+                        .and_then(crate::source_analysis::Token::indentation_after_newline)
+                        .is_some_and(|col| col <= column);
+                    if starts_member {
+                        return true;
+                    }
+                    o += 1;
+                }
                 TokenKind::Keyword(_) => {
                     return self
                         .peek_token_at(o)
@@ -1435,7 +1493,7 @@ impl Parser {
     /// left over from a malformed `@expect`.
     fn current_token_could_start_a_declaration(&self) -> bool {
         is_state_like_declaration_keyword(self.current_kind())
-            || self.is_at_late_modifier()
+            || self.is_at_slot_modifier()
             || is_handle_scope_keyword(self.current_kind())
             || is_shape_version_keyword(self.current_kind())
             || is_uses_keyword(self.current_kind())
@@ -1593,21 +1651,17 @@ impl Parser {
     /// - `state: fieldName = defaultValue` / `field: fieldName = defaultValue`
     /// - `state: fieldName :: TypeName` / `field: fieldName :: TypeName`
     /// - `state: fieldName :: TypeName = defaultValue` / `field: ...`
+    /// - any of them after `internal` and/or `late`
     pub(super) fn parse_state_declaration(&mut self) -> Option<StateDeclaration> {
         let start = self.current_token().span();
         let doc_comment = self.collect_doc_comment();
         let comments = self.collect_comment_attachment();
 
-        // ADR 0124 §1: `late state: x :: T` / `late field: x :: T` — consumed
-        // here (not by the dispatch loop) so the doc-comment/leading-comment
-        // collection above, which reads the *current* token's leading trivia,
-        // still sees `late`'s trivia rather than `state:`/`field:`'s (empty).
-        let slot_kind = if self.is_at_late_state_or_field_keyword() {
-            self.advance(); // consume `late`
-            SlotKind::Late
-        } else {
-            SlotKind::Eager
-        };
+        // The modifiers are consumed here (not by the dispatch loop) so the
+        // doc-comment/leading-comment collection above, which reads the
+        // *current* token's leading trivia, still sees the first modifier's
+        // trivia rather than `state:`/`field:`'s (empty).
+        let (slot_kind, is_internal) = self.parse_slot_modifiers();
 
         // Determine which keyword was used and consume it
         let declared_keyword = if matches!(self.current_kind(), TokenKind::Keyword(k) if k == "state:")
@@ -1625,7 +1679,7 @@ impl Parser {
             start,
             doc_comment,
             comments,
-            slot_kind,
+            (slot_kind, is_internal),
             declared_keyword,
             &format!("Expected field name after '{keyword_label}'"),
         ))
@@ -1644,7 +1698,7 @@ impl Parser {
         start: Span,
         doc_comment: Option<String>,
         mut comments: CommentAttachment,
-        slot_kind: SlotKind,
+        (slot_kind, is_internal): (SlotKind, bool),
         declared_keyword: DeclaredKeyword,
         missing_name_message: &str,
     ) -> StateDeclaration {
@@ -1693,6 +1747,7 @@ impl Parser {
             default_value,
             declared_keyword,
             slot_kind,
+            is_internal,
             expect: None,
             comments,
             doc_comment,
@@ -1714,14 +1769,9 @@ impl Parser {
         let doc_comment = self.collect_doc_comment();
         let comments = self.collect_comment_attachment();
 
-        // ADR 0124 §1: consumed here, not by the dispatch loop — see the
-        // matching comment in `parse_state_declaration`.
-        let slot_kind = if self.is_at_late_class_state_keyword() {
-            self.advance(); // consume `late`
-            SlotKind::Late
-        } else {
-            SlotKind::Eager
-        };
+        // Consumed here, not by the dispatch loop — see the matching comment in
+        // `parse_state_declaration`.
+        let (slot_kind, is_internal) = self.parse_slot_modifiers();
 
         // Consume `classState:`
         if !is_class_state_keyword(self.current_kind()) {
@@ -1733,7 +1783,7 @@ impl Parser {
             start,
             doc_comment,
             comments,
-            slot_kind,
+            (slot_kind, is_internal),
             DeclaredKeyword::State,
             "Expected variable name after 'classState:'",
         ))

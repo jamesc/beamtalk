@@ -197,6 +197,59 @@ Method 'buildHeaders:' is internal to package 'http' and cannot be called from '
 
 For untyped dynamic sends where the receiver type is unknown, no enforcement — the message send succeeds at runtime, consistent with the "visibility controls dependency, not knowledge" principle.
 
+#### Internal Fields
+
+Mark a field as `internal` when it holds the implementation of a public class. This works for `field:` of a `Value` and for `state:` of an `Actor`:
+
+```beamtalk
+typed Value subclass: Template
+  field: name :: String = "none"
+  internal field: nodes :: List(String) = #()
+
+  class parse: source :: String -> Template =>
+    self name: "parsed" nodes: (source split: " ")
+
+  size -> Integer => self.nodes size
+```
+
+Only the package that declares the field can name it. Another package gets an error for:
+
+- the methods that Beamtalk generates for the field: the getter `nodes`, the copier `withNodes:`, and the constructor `name:nodes:` that takes every field (`E0403`)
+- `self.nodes` in a subclass (`E0404`)
+- the key `#nodes` in `Template new: #{...}`, or in the `spawnWith: #{...}` of an actor, or in a map pattern: `#{#nodes => n} := aTemplate` (`E0404`)
+- a subclass that declares a field with the same name (`E0404`)
+
+A field that is public in a class stays public in its subclasses: declaring it again as `internal` is an error in every package.
+
+```text
+Method 'nodes' is internal to package 'templates' and cannot be called from 'my_app'
+  help: The field 'nodes' is declared 'internal' in 'Template'
+```
+
+Since nobody else can name the field, its type can be an internal class: `internal field: nodes :: List(Node)` is no `E0402`.
+
+**Creating an instance.** If every internal field has a default value, the class also gets a public constructor that takes the public fields only:
+
+```beamtalk
+(Template name: "x") size         // => 0
+(Template parse: "a b c") size    // => 3
+```
+
+If an internal field has no default value, another package can't create an instance with `new`, `new:` or a generated constructor. Give the field a default (`= nil` for a type like `Node | Nil`), or offer a class method like `parse:`:
+
+```text
+'Template' cannot be created from 'my_app' with 'name:': its field 'nodes' is internal to package 'templates' and has no default
+  help: In 'templates', give 'nodes' a default value in 'Template', or write a class method that creates the instance
+```
+
+A method that you write yourself wins over a generated one. With a method `nodes` in `Template`, `aTemplate nodes` is public again and answers what that method answers.
+
+As with methods, the compiler checks what it knows: not `perform:`, `fieldAt:` or a receiver without a type, and nothing at the prompt. `printString`, the Inspector and `:help` show an internal field like any other. So `internal` doesn't protect a secret: use [`secretState`](guide-actors.md#secret-state-and-selectors-bt-4567) or [`secretFields`](guide-classes-and-values.md#secret-fields-of-a-value-bt-6812) for that.
+
+`internal` can be combined with `late`, in either order; `beamtalk fmt` writes `internal late state:`.
+
+Beamtalk before 0.12.0 can't read `internal field:` and `internal state:`. A package that uses them sets `min-beamtalk = "0.12.0"` in its `beamtalk.toml`.
+
 #### Combining Modifiers
 
 `internal` composes with all existing class modifiers in any order:
@@ -267,7 +320,7 @@ The files of the package's `test/` folder are left out of this check: nothing ou
 
 #### Metadata
 
-Visibility is recorded in `__beamtalk_meta/0` as a compile-time constant atom (`public` or `internal`). Tooling (LSP, REPL completions) uses this field to filter internal items from cross-package suggestions while still showing them in `:help` output.
+Visibility is recorded in `__beamtalk_meta/0` as a compile-time constant atom (`public` or `internal`); internal fields are listed under `internal_fields`. Tooling (LSP, REPL completions) uses this field to filter internal items from cross-package suggestions while still showing them in `:help` output.
 
 `__beamtalk_meta/0` also carries toolchain provenance keys (`beamtalk_version` and `otp_release` as binary strings) when the module was compiled by a known toolchain (ADR 0098). Workspace attach and tooling use these to detect stale modules without re-reading the on-disk build stamp.
 

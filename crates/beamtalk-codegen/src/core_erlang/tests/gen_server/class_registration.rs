@@ -47,6 +47,7 @@ fn test_class_registration_generation() {
         state: vec![StateDeclaration {
             default_value: Some(Expression::Literal(Literal::Integer(0), Span::new(0, 1))),
             slot_kind: beamtalk_core::ast::SlotKind::default(),
+            is_internal: false,
             ..StateDeclaration::new(Identifier::new("value", Span::new(0, 5)), Span::new(0, 10))
         }],
         methods: vec![
@@ -360,6 +361,7 @@ fn test_multiple_classes_registration() {
             state: vec![StateDeclaration {
                 default_value: Some(Expression::Literal(Literal::Integer(0), Span::new(0, 1))),
                 slot_kind: beamtalk_core::ast::SlotKind::default(),
+                is_internal: false,
                 ..StateDeclaration::new(
                     Identifier::new(field, Span::new(0, field_len)),
                     Span::new(0, 10),
@@ -508,6 +510,7 @@ fn test_multi_class_early_error_short_circuits() {
             state: vec![StateDeclaration {
                 default_value: Some(Expression::Literal(Literal::Integer(0), Span::new(0, 1))),
                 slot_kind: beamtalk_core::ast::SlotKind::default(),
+                is_internal: false,
                 ..StateDeclaration::new(Identifier::new("x", Span::new(0, 1)), Span::new(0, 5))
             }],
             methods: vec![],
@@ -584,6 +587,7 @@ fn test_three_class_short_circuit_nesting() {
             state: vec![StateDeclaration {
                 default_value: Some(Expression::Literal(Literal::Integer(0), Span::new(0, 1))),
                 slot_kind: beamtalk_core::ast::SlotKind::default(),
+                is_internal: false,
                 ..StateDeclaration::new(Identifier::new("x", Span::new(0, 1)), Span::new(0, 5))
             }],
             methods: vec![],

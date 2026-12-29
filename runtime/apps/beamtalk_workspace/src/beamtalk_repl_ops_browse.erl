@@ -215,19 +215,19 @@ describe_ops() ->
 -spec browse_classes() -> [map()].
 browse_classes() ->
     Names = beamtalk_runtime_api:all_class_names(),
-    %% The set of loaded TestCase subclasses, computed once, so each row
+    %% The set of classes that a run of all tests runs, computed once, so each row
     %% can carry an `is_test` flag. The browser groups these under a synthetic
     %% "Tests" category — pure reflection over the class hierarchy, no user code.
     TestClasses = sets:from_list(safe_test_classes()),
     Rows = lists:filtermap(fun(Name) -> class_row(Name, TestClasses) end, Names),
     lists:sort(fun(A, B) -> maps:get(<<"name">>, A) =< maps:get(<<"name">>, B) end, Rows).
 
-%% The loaded TestCase subclass atoms, or [] if discovery raises (the browser
+%% The classes that a run of all tests runs, or [] if discovery raises (the browser
 %% must still list classes even when the test registry is unavailable).
 -spec safe_test_classes() -> [atom()].
 safe_test_classes() ->
     try
-        beamtalk_test_case:find_test_classes()
+        beamtalk_test_case:find_tests_to_run()
     catch
         _:_ -> []
     end.

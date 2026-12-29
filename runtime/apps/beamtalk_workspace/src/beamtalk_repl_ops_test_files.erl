@@ -17,16 +17,22 @@ Request: `{"op": "project-tests", "kind": Kind, ...}` with one of these kinds:
   (`tests`, empty when `beamtalk test` would run nothing of the class).
 * `senders` with `selector`: the methods of these classes that send it, as the sites of
   `nav-query`.
-* `tests-of` with `class`: the test classes whose methods name that class, loaded or not.
+* `tests-of` with `class`: `tests`, the test classes whose methods name that class, loaded or not,
+  and `names`, the classes that it names itself when it is in a test file.
 * `class` with `class`: one class that is not loaded, with the text of its methods, or `null`.
 
-Every answer has `state`. While it is `reading`, not every file was read, so what is missing in the
+* `load`: `load` has the workspace's load of the tests (`load-tests` with `background`), or the last
+  one, or `null`: its `run` id, `of` (the class it is for, `null` for all tests), its `state` (`starting`, `compiling`, `loading`, `finished`,
+  `stopped` or `failed`), with `done` and `total` the files, `stopping`, and after its end `result`
+  as `load-tests` answers it, or `error`.
+
+Every other answer has `state`. While it is `reading`, not every file was read, so what is missing in the
 answer may still be there: ask again a moment later. `failed` says that the files can't be read now
 because the compiler doesn't answer. `broken` has the files with an error, of which something may
 be missing.
 """.
 
--export([handle/4, handle_term/4]).
+-export([handle/4, handle_term/4, load_row/1]).
 
 -type class() :: beamtalk_workspace_test_index:class().
 %% The classes of the test files by name.
@@ -40,12 +46,19 @@ handle(Op, Params, Msg, SessionPid) ->
     beamtalk_repl_ops:op_result().
 handle_term(<<"project-tests">>, Params, _Msg, _SessionPid) ->
     case {maps:get(<<"kind">>, Params), Params} of
+        {<<"load">>, _} ->
+            {value, #{<<"load">> => load_row(beamtalk_workspace_test_load:known())}};
         {<<"classes">>, _} ->
             answer(fun classes/2);
         {<<"senders">>, #{<<"selector">> := Selector}} when is_binary(Selector) ->
             answer(fun(Classes, _ByName) -> #{<<"sites">> => senders(Selector, Classes)} end);
         {<<"tests-of">>, #{<<"class">> := Name}} when is_binary(Name) ->
-            answer(fun(Classes, ByName) -> #{<<"tests">> => tests_of(Name, Classes, ByName)} end);
+            answer(fun(Classes, ByName) ->
+                #{
+                    <<"tests">> => tests_of(Name, Classes, ByName),
+                    <<"names">> => names(Name, ByName)
+                }
+            end);
         {<<"class">>, #{<<"class">> := Name}} when is_binary(Name) ->
             answer(fun(_Classes, ByName) -> #{<<"class">> => page(Name, ByName)} end);
         _ ->
@@ -53,7 +66,7 @@ handle_term(<<"project-tests">>, Params, _Msg, _SessionPid) ->
                 beamtalk_repl_errors:make(
                     argument_error,
                     'REPL',
-                    <<"project-tests: `kind` must be `classes`, `senders` (with `selector`), `tests-of` or `class` (with `class`)">>
+                    <<"project-tests: `kind` must be `classes`, `senders` (with `selector`), `tests-of` or `class` (with `class`), or `load`">>
                 )}
     end.
 
@@ -79,6 +92,33 @@ classes(Classes, ByName) ->
             [row(Class, ByName) || Class <- Classes, not is_loaded(Class)]
         )
     }.
+
+-spec load_row(none | beamtalk_workspace_test_load:load()) -> map() | null.
+load_row(none) ->
+    null;
+load_row(#{run := Run, state := State, done := Done, total := Total, stopping := Stopping} = Load) ->
+    Row = #{
+        <<"run">> => Run,
+        <<"of">> =>
+            case maps:get('of', Load) of
+                all -> null;
+                Class -> Class
+            end,
+        <<"state">> => atom_to_binary(State, utf8),
+        <<"done">> => Done,
+        <<"total">> => Total,
+        <<"stopping">> => Stopping
+    },
+    case Load of
+        #{result := {value, Result}} ->
+            Row#{<<"result">> => Result};
+        #{result := {error, Error}} ->
+            Row#{<<"error">> => beamtalk_error:format_safe(Error)};
+        #{reason := Reason} ->
+            Row#{<<"error">> => beamtalk_error:format_text("~0tp", [Reason])};
+        #{} ->
+            Row
+    end.
 
 -spec senders(binary(), [class()]) -> [map()].
 senders(Selector, Classes) ->
@@ -114,6 +154,13 @@ tests_of(Name, Classes, ByName) ->
             [_ | _] = Tests <- [tests(Class, ByName)]
         ]
     ).
+
+-spec names(binary(), by_name()) -> [binary()].
+names(Name, ByName) ->
+    case ByName of
+        #{Name := #{references := References}} -> References;
+        #{} -> []
+    end.
 
 -spec page(binary(), by_name()) -> map() | null.
 page(Name, ByName) ->

@@ -1489,6 +1489,7 @@ pub(crate) mod tests {
             state_types: _,
             state_has_default: _,
             state_kinds: _,
+            internal_state: _,
             initialize_assigns: _,
             has_dynamic_field_writer: _,
             methods: _,
@@ -1512,6 +1513,7 @@ pub(crate) mod tests {
             ("auto_ctors", Signature, |c| {
                 c.auto_ctors = Some(AutoConstructors {
                     keyword_constructor: Some("x:".into()),
+                    public_constructor: None,
                 });
             }),
             ("handle_scope", Signature, |c| {
@@ -1545,6 +1547,9 @@ pub(crate) mod tests {
             }),
             ("state_kinds", Signature, |c| {
                 c.state_kinds.insert("extra".into(), SlotKind::Eager);
+            }),
+            ("internal_state", Signature, |c| {
+                c.internal_state.insert("extra".into());
             }),
             // Body-derived summaries stay in the key: other files' diagnostics
             // and codegen read them.

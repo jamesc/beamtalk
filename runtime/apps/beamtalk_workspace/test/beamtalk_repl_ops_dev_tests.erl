@@ -126,7 +126,13 @@ handle_load_tests_returns_dep_errors_test() ->
     },
     meck:new(beamtalk_workspace_project_sync, [passthrough]),
     meck:expect(beamtalk_workspace_project_sync, sync_project, fun(".", _Options) ->
-        {ok, #{classes => [], errors => [FileErr], dep_errors => [DepErr], summary => <<"s">>}}
+        {ok, #{
+            classes => [],
+            errors => [FileErr],
+            dep_errors => [DepErr],
+            stopped => 0,
+            summary => <<"s">>
+        }}
     end),
     try
         ?assertMatch(
@@ -148,6 +154,7 @@ handle_load_tests_returns_load_warnings_test() ->
         {ok, #{
             classes => [<<"FooTest">>],
             errors => [],
+            stopped => 0,
             summary => <<"s">>,
             warnings => [<<"collision">>]
         }}

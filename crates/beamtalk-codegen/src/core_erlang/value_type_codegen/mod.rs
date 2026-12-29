@@ -34,7 +34,7 @@ use super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result};
 use crate::core_erlang::sentinel_tags;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::{Document, INDENT, concat, form, join, leaf, line, nest};
-use beamtalk_core::ast::{ClassDefinition, ClassKind, Module, TypeAnnotation};
+use beamtalk_core::ast::{ClassDefinition, ClassKind, Module, StateDeclaration, TypeAnnotation};
 
 /// Classification of how a value-type method body expression should be handled
 /// for Self-threading.  Produced by [`CoreErlangGenerator::classify_vt_body_expr`]
@@ -373,7 +373,6 @@ impl CoreErlangGenerator {
         }
 
         // Auto-generate getter and with*: setter functions for Value subclass:
-        let class_name_for_kw = self.class_name().clone();
         if let Some(ref auto) = auto_methods {
             for field in &auto.getters {
                 docs.push(Self::generate_slot_getter(field));
@@ -406,7 +405,7 @@ impl CoreErlangGenerator {
         docs.push(self.generate_class_method_functions(class)?);
         docs.push(Document::Str("\n"));
 
-        // Auto-generate keyword constructor for Value subclass:
+        // Auto-generate the keyword constructors for Value subclass:
         // a sub-subclass also has inherited fields to fill in.
         let inheritance = self.value_parent_module(class).map(|module| {
             if has_explicit_class_new {
@@ -420,21 +419,8 @@ impl CoreErlangGenerator {
                 }
             }
         });
-        if let Some(ref auto) = auto_methods
-            && let Some(ref kw_sel) = auto.keyword_constructor
-        {
-            let slots: Vec<String> = class
-                .state
-                .iter()
-                .map(|s| s.name.name.to_string())
-                .collect();
-            docs.push(Self::generate_keyword_constructor_fn(
-                &class_name_for_kw,
-                kw_sel,
-                &slots,
-                inheritance.as_ref(),
-            ));
-            docs.push(Document::Str("\n"));
+        if let Some(auto) = &auto_methods {
+            docs.push(self.generate_keyword_constructors(class, auto, inheritance.as_ref())?);
         }
 
         // Register value type class with the class system for dynamic dispatch
@@ -488,11 +474,10 @@ impl CoreErlangGenerator {
             }
             // BT-4279: the slot-read fast path's question.
             parts.push(leaf::fname("__is_slot".to_string(), 1));
-            if let Some(ref kw_sel) = auto.keyword_constructor {
-                let num_slots = class.state.len();
-                let arity = num_slots + 1; // ClassSelf + N slot args
+            for constructor in auto.constructors(class) {
+                let arity = constructor.slots.len() + 1; // ClassSelf + N slot args
                 // Hash long keyword constructor atoms to stay within Erlang's 255-char atom limit.
-                let safe_fn = safe_class_method_fn_name(kw_sel);
+                let safe_fn = safe_class_method_fn_name(constructor.selector);
                 parts.push(leaf::fname(safe_fn, arity));
             }
         }
@@ -645,31 +630,21 @@ impl CoreErlangGenerator {
         // inherited fields are included in the default instance map.
         // Only applies to ClassKind::Value — Object subclasses don't chain.
         if let Some(super_mod) = self.value_parent_module(class) {
-            // BT-4591: defaults that run code are bound in source order.
-            let states: Vec<&beamtalk_core::ast::StateDeclaration> = class.state.iter().collect();
-            let (prelude, values) = self.thread_default_values(&states)?;
             // `inheriting_instance_doc` uses each value twice, so bind them.
-            let mut bindings: Vec<Document<'static>> = Vec::new();
-            let mut own: Vec<(String, Document<'static>)> = Vec::new();
-            for (i, (field, default_code)) in class.state.iter().zip(values).enumerate() {
-                let mut var = String::from("OwnDefault");
-                let _ = write!(&mut var, "{i}");
-                bindings.push(form::let_prefix(leaf::var(var.clone()), default_code));
-                own.push((field.name.name.to_string(), leaf::var(var)));
-            }
+            let states: Vec<&StateDeclaration> = class.state.iter().collect();
+            let (bindings, own) = self.bound_default_values(&states)?;
             let inherited = self.known_fields_of(class.superclass_name());
             // The superclass's `new/0` checks its own fields, so the call to it
             // stays outside this class's check.
             let body = docvec![
-                prelude,
-                concat(bindings),
+                bindings,
                 Self::inheriting_instance_doc(&class_name, inherited.as_deref(), &own),
             ];
             return Ok(docvec![
                 "'new'/0 = fun () ->\n    ",
                 form::let_header(leaf::var("ParentState"), super_mod.new_call()),
                 "\n    ",
-                self.checked_value_new_body(class, body),
+                self.checked_generated_constructor_body(class, "new", &class.state, body),
                 "\n\n",
             ]);
         }
@@ -702,9 +677,70 @@ impl CoreErlangGenerator {
         ];
         Ok(docvec![
             "'new'/0 = fun () ->\n    ",
-            self.checked_value_new_body(class, body),
+            self.checked_generated_constructor_body(class, "new", &class.state, body),
             "\n\n",
         ])
+    }
+
+    /// The constructors over the fields that `class` gets from the compiler.
+    fn generate_keyword_constructors(
+        &mut self,
+        class: &ClassDefinition,
+        auto: &AutoSlotMethods,
+        inheritance: Option<&KeywordInheritance>,
+    ) -> Result<Document<'static>> {
+        let class_name = self.class_name().clone();
+        let mut docs = Vec::new();
+        for constructor in auto.constructors(class) {
+            let names: Vec<String> = constructor
+                .slots
+                .iter()
+                .map(|s| s.name.name.to_string())
+                .collect();
+            let defaulted: Vec<&StateDeclaration> = class
+                .state
+                .iter()
+                .filter(|s| !names.contains(&s.name.name.to_string()))
+                .collect();
+            let defaults = self.bound_default_values(&defaulted)?;
+            let checked = |body| {
+                self.checked_generated_constructor_body(
+                    class,
+                    constructor.selector,
+                    defaulted.iter().copied(),
+                    body,
+                )
+            };
+            docs.push(Self::generate_keyword_constructor_fn(
+                &class_name,
+                constructor.selector,
+                &names,
+                defaults,
+                checked,
+                inheritance,
+            ));
+            docs.push(Document::Str("\n"));
+        }
+        Ok(concat(docs))
+    }
+
+    /// The default value of each field of `states`, bound to a variable: the
+    /// bindings, and the variable of each field. BT-4591: defaults that run
+    /// code are bound in source order.
+    fn bound_default_values(
+        &mut self,
+        states: &[&StateDeclaration],
+    ) -> Result<(Document<'static>, Vec<(String, Document<'static>)>)> {
+        let (prelude, values) = self.thread_default_values(states)?;
+        let mut bindings = vec![prelude];
+        let mut fields = Vec::new();
+        for (i, (field, default_code)) in states.iter().zip(values).enumerate() {
+            let mut var = String::from("OwnDefault");
+            let _ = write!(&mut var, "{i}");
+            bindings.push(form::let_prefix(leaf::var(var.clone()), default_code));
+            fields.push((field.name.name.to_string(), leaf::var(var)));
+        }
+        Ok((concat(bindings), fields))
     }
 
     /// Generates `new/0` that delegates to a class method `new`.

@@ -21,6 +21,7 @@ defmodule BtAttachWeb.Live.Next.Review do
   alias BtAttachWeb.Live.Next.About
   alias BtAttachWeb.Live.Next.Changes
   alias BtAttachWeb.Live.Next.Code
+  alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.PendingFile
 
   # ── Sorting ─────────────────────────────────────────────────────────────────
@@ -173,6 +174,8 @@ defmodule BtAttachWeb.Live.Next.Review do
 
   attr :cut, :boolean, default: false, doc: "whether there are changes that are not in the list"
   attr :ask, :boolean, default: false, doc: "whether there is an agent to ask about one"
+  attr :asked, :map, default: %{}, doc: "the texts of the questions to the agent"
+  attr :of, :string, default: nil, doc: "the one question whose changes are shown, or nil"
 
   def list(assigns) do
     assigns = assign(assigns, :sorted, sort(assigns.changes, assigns.rows))
@@ -185,6 +188,8 @@ defmodule BtAttachWeb.Live.Next.Review do
       closed={@closed}
       role={@role}
       ask={@ask}
+      asked={@asked}
+      of={@of}
     />
     <%= if @sorted.code != [] and @sorted.tests != [] do %>
       <h2 class="sort tests-part">
@@ -201,6 +206,8 @@ defmodule BtAttachWeb.Live.Next.Review do
         closed={@closed}
         role={@role}
         ask={@ask}
+        asked={@asked}
+        of={@of}
       />
     <% end %>
     """
@@ -238,6 +245,8 @@ defmodule BtAttachWeb.Live.Next.Review do
   attr :closed, :any, required: true
   attr :role, :atom, required: true
   attr :ask, :boolean, required: true
+  attr :asked, :map, required: true, doc: "the texts of the questions to the agent"
+  attr :of, :string, required: true, doc: "the one question whose changes are shown, or nil"
 
   defp group(%{group: %{kind: :one}} = assigns) do
     ~H"""
@@ -248,6 +257,8 @@ defmodule BtAttachWeb.Live.Next.Review do
       closed={@closed}
       role={@role}
       ask={@ask}
+      asked={@asked}
+      of={@of}
     />
     """
   end
@@ -269,6 +280,8 @@ defmodule BtAttachWeb.Live.Next.Review do
           closed={@closed}
           role={@role}
           ask={@ask}
+          asked={@asked}
+          of={@of}
           within
         />
       </div>
@@ -299,6 +312,7 @@ defmodule BtAttachWeb.Live.Next.Review do
           <div :for={change <- @group.changes} class="place">
             <.link patch={change.to} class="link mono">{place(change, @group)}</.link>
             <span :if={length(@by) > 1} class="mute small">{change.by}</span>
+            <.questions change={change} asked={@asked} of={@of} />
             <About.button :if={@ask} change={change} />
             <.undo change={change} role={@role} />
           </div>
@@ -329,6 +343,8 @@ defmodule BtAttachWeb.Live.Next.Review do
   attr :closed, :any, required: true
   attr :role, :atom, required: true
   attr :ask, :boolean, required: true
+  attr :asked, :map, required: true, doc: "the texts of the questions to the agent"
+  attr :of, :string, required: true, doc: "the one question whose changes are shown, or nil"
   attr :below, :integer, default: 0
   attr :within, :boolean, default: false, doc: "under its class, whose name is not said again"
 
@@ -342,21 +358,24 @@ defmodule BtAttachWeb.Live.Next.Review do
           <span class="mute small">{@change.by}</span>
           <.below n={@below} />
         </.fold>
-        <.link :if={@change.to} patch={@change.to} class="link">
-          Open<span class="sr">{@change.name}</span>
-        </.link>
-        <About.button :if={@ask} change={@change} />
-        <.undo change={@change} role={@role} />
-        <button
-          :if={@change.confirm && @role == :owner}
-          type="button"
-          class="link"
-          phx-click="save_confirmed"
-          phx-value-key={@change.key}
-          data-confirm={"#{@change.confirm}: #{Enum.join(@change.applies, ", ")}? This changes files on disk."}
-        >
-          {@change.confirm}
-        </button>
+        <.questions change={@change} asked={@asked} of={@of} />
+        <span class="acts">
+          <.link :if={@change.to} patch={@change.to} class="link">
+            Open<span class="sr">{@change.name}</span>
+          </.link>
+          <About.button :if={@ask} change={@change} />
+          <.undo change={@change} role={@role} />
+          <button
+            :if={@change.confirm && @role == :owner}
+            type="button"
+            class="link"
+            phx-click="save_confirmed"
+            phx-value-key={@change.key}
+            data-confirm={"#{@change.confirm}: #{Enum.join(@change.applies, ", ")}? This changes files on disk."}
+          >
+            {@change.confirm}
+          </button>
+        </span>
       </div>
       <.diff
         :if={@change.key not in @closed and @change.lines != []}
@@ -372,6 +391,31 @@ defmodule BtAttachWeb.Live.Next.Review do
     </div>
     """
   end
+
+  attr :change, :map, required: true
+  attr :asked, :map, required: true, doc: "the texts of the questions to the agent"
+  attr :of, :string, required: true, doc: "the one question whose changes are shown, or nil"
+
+  # The latest one, and how many changed the method before it. When only the changes of one
+  # question are shown, it stands above the list.
+  defp questions(%{of: nil, change: %{turns: [_ | _] = turns}} = assigns) do
+    assigns = assign(assigns, turn: List.last(turns), before: length(turns) - 1)
+
+    ~H"""
+    <.link
+      patch={Paths.changes(@turn)}
+      class="link small asked"
+      title={"What was changed for #{Changes.question(@asked, @turn)}"}
+    >
+      {Changes.question(@asked, @turn)}
+    </.link>
+    <span :if={@before > 0} class="mute small">
+      and {@before} {if @before == 1, do: "question", else: "questions"} before
+    </span>
+    """
+  end
+
+  defp questions(assigns), do: ~H""
 
   attr :n, :integer, required: true
 

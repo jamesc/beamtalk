@@ -188,6 +188,19 @@ fn round_trip_late_state_slot_kind() {
     );
 }
 
+// --- `internal` fields (ADR 0071, BT-7391) ---
+
+#[test]
+fn internal_slots_keep_their_modifiers_in_one_order() {
+    let source = "Actor subclass: Machine\n  internal state: gears = 1  // turned\n  late   internal state: pump :: Pump\n\n  /// Doc.\n  internal late state: engine :: Engine\n\n  internal turn => 1\n";
+    let formatted = unparse_module(&parse_source(source));
+    assert_eq!(
+        formatted,
+        source.replace("late   internal state:", "internal late state:")
+    );
+    assert_idempotent(source);
+}
+
 // --- Blank line round-trip ---
 
 #[test]

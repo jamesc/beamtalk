@@ -86,7 +86,8 @@ Term-returning handler for the editing ops.
 * `revert-entries` (`seqs`, the `seq` of each ChangeLog entry to undo) →
   `{value, #{<<"reverted">> => Count, <<"left">> => [Left]}}`, where each `Left`
   is an entry that was left alone: `class`, `selector` (`null` for a whole class)
-  and `reason`. See `ChangeLog>>revertAll:`.
+  and `reason`, with `edited_by` (`human` | `agent`) when the reason is a later edit.
+  See `ChangeLog>>revertAll:`.
 * `reload-file` (`path`) → `{value, #{<<"classes">> => [Name]}}`.
 * `remove-method` (`class`, `selector`; optional `side` = `instance` (the
   default) | `class`, `author`, `author_kind`) → `{value, #{<<"class">> => _,
@@ -544,17 +545,22 @@ revert_entries(Seqs) ->
         {ok, #{reverted := Reverted, left := Left}} ->
             {value, #{
                 <<"reverted">> => Reverted,
-                <<"left">> => [
-                    #{
-                        <<"class">> => atom_to_binary(Class, utf8),
-                        <<"selector">> => selector_or_null(Selector),
-                        <<"reason">> => Reason
-                    }
-                 || #{className := Class, selector := Selector, reason := Reason} <- Left
-                ]
+                <<"left">> => [left(L) || L <- Left]
             }};
         {error, Error} ->
             {error, beamtalk_repl_errors:ensure_structured_error(Error)}
+    end.
+
+-spec left(beamtalk_workspace_revert_set:left()) -> #{binary() => binary() | null}.
+left(#{className := Class, selector := Selector, reason := Reason} = Left) ->
+    Wire = #{
+        <<"class">> => atom_to_binary(Class, utf8),
+        <<"selector">> => selector_or_null(Selector),
+        <<"reason">> => Reason
+    },
+    case Left of
+        #{editedBy := Kind} -> Wire#{<<"edited_by">> => atom_to_binary(Kind, utf8)};
+        _ -> Wire
     end.
 
 -spec selector_or_null(atom()) -> binary() | null.

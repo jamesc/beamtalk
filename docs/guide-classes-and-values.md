@@ -483,7 +483,7 @@ Common uses:
 
   It also stays silent when the same method, or the same native function, gives such a resource up again (`ets:delete/1`, `port_close`, `cancel_timer`, `Ets delete`). The development check finds some of the rest.
 
-  **The development check.** A build without `--optimize`, and a class compiled in the REPL's workspace, checks each `new`, `new:`, `startLink` and `startLink:` when it runs, and a `Value`'s generated `new` whose field defaults run code. When one leaves a link, a port, a monitor or an ETS table with the calling process, a warning is logged with the class, the selector and what was left; in a workspace it is in `workspace.log`. The process that a `startLink` or `startLink:` answers may be linked. `beamtalk release`, an escript and `--optimize` builds contain no check. What it can't see:
+  **The development check.** A build without `--optimize`, and a class compiled in the REPL's workspace, checks each `new`, `new:`, `startLink` and `startLink:` when it runs, and a `Value`'s generated `new`, or its generated constructor over the public fields, when a field default that it fills in runs code. When one leaves a link, a port, a monitor or an ETS table with the calling process, a warning is logged with the class, the selector and what was left; in a workspace it is in `workspace.log`. The process that a `startLink` or `startLink:` answers may be linked. `beamtalk release`, an escript and `--optimize` builds contain no check. What it can't see:
     - a constructor that nobody ran, or one that raised;
     - a timer;
     - who made a link: one that another process makes to the caller at the same moment is reported as the constructor's;
