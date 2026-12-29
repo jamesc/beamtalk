@@ -204,10 +204,12 @@ TestCase subclass: CallNodeLineTest
   testFieldAtOfAnActorReportsItsLine =>
     actor := CallNodeLineActor spawn
     trace := actor traceOfRead
+    typed := actor traceOfTyped
     actor stop
     frame := self frameFor: #readSlot in: trace
     self assert: frame line equals: 9
     self assert: (frame file endsWith: "call_node_line_actor.bt")
+    self assert: (self frameFor: #readTyped in: typed) line equals: 13
 
   // A pattern that doesn't fit.
   pick: value =>
@@ -215,7 +217,7 @@ TestCase subclass: CallNodeLineTest
       1 -> #one;
       2 -> #two
     ]
-    picked size
+    picked isNil
 
   takeApart: value =>
     {a, b} := value
@@ -224,9 +226,9 @@ TestCase subclass: CallNodeLineTest
   testMatchWithoutAnArmReportsItsLine =>
     trace := [self pick: 3] on: Exception do: [:e | e stackTrace]
     frame := self frameFor: #pick: in: trace
-    self assert: frame line equals: 214
+    self assert: frame line equals: 216
 
   testDestructuringErrorReportsItsLine =>
     trace := [self takeApart: 3] on: Exception do: [:e | e stackTrace]
     frame := self frameFor: #takeApart: in: trace
-    self assert: frame line equals: 221
+    self assert: frame line equals: 223
