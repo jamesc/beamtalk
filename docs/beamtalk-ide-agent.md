@@ -36,6 +36,9 @@ IDE's log then says so when it starts.
   cross takes it back. If you stop the agent, or a turn fails, it is *Not sent*: send it
   with the arrow, change it, or take it back. To say something at once, stop the agent first.
 - **Each step is one line.** Click it to see what came back.
+- **For longer work the agent keeps a to-do list.** It is one line above the box, with what
+  it does now and how many are done. Click it for all of them. The list is the agent's: it
+  decides whether to keep one, and it goes when the turn is over and all is done.
 - **Closing the tab stops nothing.** Open `/next` again and the conversation is there,
   also with an open question. Stopping the IDE ends the agent and forgets the
   conversation. In the desktop app closing the window stops the IDE, so

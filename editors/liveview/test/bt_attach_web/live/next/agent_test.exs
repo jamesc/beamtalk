@@ -39,6 +39,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     mode: :ask,
     questions: [],
     waiting: [],
+    todo: [],
     entries: [],
     choice: @default,
     default: @default,
@@ -433,6 +434,32 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     assert view |> element("#step-2 summary") |> render() =~ "not allowed"
   end
 
+  test "the to-do list is one line, with all of it behind a click", %{conn: conn} do
+    view = open(conn)
+    refute has_element?(view, "#agent-todo")
+
+    todo = [
+      %{id: "1", text: "Read it", doing: "Reading it", state: :done},
+      %{id: "2", text: "Change it", doing: "Changing it", state: :now},
+      %{id: "3", text: "Test it", doing: nil, state: :open}
+    ]
+
+    line = fn -> view |> element("#agent-todo summary") |> render() end
+    publish(view, status: :running, todo: todo)
+    assert line.() =~ "Changing it"
+    assert line.() =~ "1 of 3"
+    assert has_element?(view, "#agent-todo summary .dot.running")
+    assert has_element?(view, "#agent-todo li", "Test it")
+
+    # The turn is over: nothing of it is being done now.
+    publish(view, todo: todo)
+    assert line.() =~ "Change it"
+    refute has_element?(view, "#agent-todo .dot.running")
+
+    publish(view, status: :running, todo: Enum.map(todo, &%{&1 | state: :done}))
+    assert line.() =~ "3 of 3"
+  end
+
   test "the mode, and a new conversation", %{conn: conn} do
     view = open(conn, %{@idle | entries: [%{id: 1, kind: :note, text: "Hello"}]})
     view |> element(".work-bar button", "Agent") |> render_click()
@@ -483,6 +510,9 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     refute_push_event(view, "agent_text", %{})
     render_hook(view, "agent_send", %{"id" => "x"})
     assert_receive {:asked, {:release, nil}}
+
+    Application.put_env(:bt_attach, :played_reply, {:error, :brings_in})
+    assert render_hook(view, "agent_send", %{"id" => "7"}) =~ "Ask for it in words instead."
   end
 
   test "a conversation that is gone does not take the page down", %{conn: conn} do

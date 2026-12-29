@@ -142,8 +142,13 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp handle(socket, "drop", %{"id" => id}),
     do: done(socket, fn -> Conversation.take_back(number(id)) end)
 
-  defp handle(socket, "send", %{"id" => id}),
-    do: done(socket, fn -> Conversation.release(number(id)) end)
+  defp handle(socket, "send", %{"id" => id}) do
+    case call(fn -> Conversation.release(number(id)) end) do
+      {:error, :brings_in} -> trouble(socket, @brings_in)
+      :gone -> gone(socket)
+      _ -> socket
+    end
+  end
 
   defp handle(socket, "stop", _params), do: done(socket, fn -> Conversation.stop() end)
   defp handle(socket, "new", _params), do: done(socket, fn -> Conversation.clear() end)
@@ -451,6 +456,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
     </div>
     <form id="agent-form" class="work-form ask-box" phx-submit="agent_ask">
       <.trouble :if={@error}>{@error}</.trouble>
+      <.todo :if={@agent.todo != []} tasks={@agent.todo} working={@agent.status != :idle} />
       <ul :if={@agent.waiting != []} class="next-up" aria-label="Messages not sent yet">
         <.waiting :for={message <- @agent.waiting} message={message} />
       </ul>
@@ -528,6 +534,47 @@ defmodule BtAttachWeb.Live.Next.Agent do
     </svg>
     """
   end
+
+  attr :tasks, :list, required: true
+  attr :working, :boolean, required: true
+
+  # The agent's to-do list: closed it says what it does now, open it has all of it.
+  defp todo(assigns) do
+    assigns = assign(assigns, done: Enum.count(assigns.tasks, &(&1.state == :done)))
+
+    ~H"""
+    <details id="agent-todo" class="todo" phx-mounted={JS.ignore_attributes(["open"])}>
+      <summary title="The agent’s to-do list">
+        <span class={["dot", if(@done == length(@tasks), do: "ok", else: @working && "running")]}></span>
+        <span class="sr">To-do list: </span>
+        <span class="what">{present(@tasks, @working)}</span>
+        <span class="mute">{@done} of {length(@tasks)}</span>
+      </summary>
+      <ol>
+        <li :for={task <- @tasks} class={task.state == :done && "mute"}>
+          <span class={["dot", dot(task.state, @working)]}></span>
+          <span class="sr">{word_for(task.state)}: </span>
+          <span>{task.text}</span>
+        </li>
+      </ol>
+    </details>
+    """
+  end
+
+  # What it does now, else what comes next, else the last that was done.
+  defp present(tasks, working) do
+    now = Enum.find(tasks, &(&1.state == :now))
+    task = now || Enum.find(tasks, &(&1.state == :open)) || List.last(tasks)
+    (working && now && now.doing) || task.text
+  end
+
+  defp dot(:done, _working), do: "ok"
+  defp dot(:now, true), do: "running"
+  defp dot(_state, _working), do: nil
+
+  defp word_for(:done), do: "Done"
+  defp word_for(:now), do: "Now"
+  defp word_for(:open), do: "To do"
 
   attr :message, :map, required: true
 

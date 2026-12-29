@@ -381,8 +381,9 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       send(server, {:agent_turn, worker, :ok})
       assert %{status: :idle, waiting: [%{id: id, held: true}]} = Conversation.snapshot(server)
       assert %{kind: :error, text: "A waiting message was not sent" <> _} = last(server)
-      :ok = Conversation.release(server, id)
-      assert %{status: :idle, waiting: [%{held: true}]} = Conversation.snapshot(server)
+      before = Conversation.snapshot(server)
+      assert Conversation.release(server, id) == {:error, :brings_in}
+      assert Conversation.snapshot(server) == before
       refute_receive {:told, {:ask, _}}, 50
     end
 
@@ -531,6 +532,49 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     defp refuse(server, worker) do
       send(server, {:agent_refused_model, worker})
       send(server, {:agent_turn, worker, {:error, "No such model"}})
+    end
+  end
+
+  describe "the to-do list" do
+    defp task(server, worker, name, input, result) do
+      id = "use-#{System.unique_integer([:positive])}"
+      use = %{"type" => "tool_use", "id" => id, "name" => name, "input" => input}
+      says(server, worker, %{"type" => "assistant", "message" => %{"content" => [use]}})
+      done = %{"type" => "tool_result", "tool_use_id" => id, "content" => "ok"}
+      message = %{"type" => "user", "message" => %{"content" => [done]}}
+      says(server, worker, Map.put(message, "tool_use_result", result))
+    end
+
+    defp states(server), do: Enum.map(Conversation.snapshot(server).todo, &{&1.id, &1.state})
+
+    test "stays while something is open, and goes with the turn that did the last", context do
+      %{server: server} = context
+      worker = ask(server)
+
+      for id <- ["1", "2"],
+          do: task(server, worker, "TaskCreate", %{"subject" => "S"}, %{"task" => %{"id" => id}})
+
+      task(server, worker, "TaskUpdate", %{"taskId" => "1", "status" => "completed"}, %{})
+      assert states(server) == [{"1", :done}, {"2", :open}]
+      # It is no step of the conversation.
+      assert %{kind: :question} = last(server)
+      send(server, {:agent_turn, worker, :ok})
+      assert states(server) == [{"1", :done}, {"2", :open}]
+
+      :ok = Conversation.ask(server, "Go on")
+      task(server, worker, "TaskUpdate", %{"taskId" => "2", "status" => "completed"}, %{})
+      assert states(server) == [{"1", :done}, {"2", :done}]
+      send(server, {:agent_turn, worker, :ok})
+      assert states(server) == []
+    end
+
+    test "is gone with the conversation", %{server: server} do
+      worker = ask(server)
+      task(server, worker, "TaskCreate", %{"subject" => "S"}, %{"task" => %{"id" => "1"}})
+      assert [_] = states(server)
+      send(server, {:agent_turn, worker, :ok})
+      :ok = Conversation.clear(server)
+      assert states(server) == []
     end
   end
 

@@ -45,11 +45,17 @@ export const AgentBox = {
     this.handleEvent("agent_not_asked", () => this.forget())
     // A waiting message to change. What was being written stays below it.
     this.handleEvent("agent_text", ({ text }) => {
-      const end = text.length
-      this.el.value = this.el.value.trim() === "" ? text : `${text}\n\n${this.el.value}`
+      // What was sent stays in front, where `agent_asked` takes it away.
+      const { value } = this.el
+      const sent = this.sent !== null && value.startsWith(this.sent) ? this.sent : ""
+      const rest = value.slice(sent.length)
+      // The empty line counts as sent: refused, the two texts are still apart.
+      if (sent) this.sent = `${sent}\n\n`
+      const front = sent ? this.sent + text : text
+      this.el.value = rest.trim() === "" ? front : `${front}\n\n${rest}`
       fit()
       this.el.focus()
-      this.el.setSelectionRange(end, end)
+      this.el.setSelectionRange(front.length, front.length)
     })
   },
   // No answer comes any more. What was sent is still in the box, to look at.

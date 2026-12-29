@@ -21,7 +21,7 @@ HERE = os.path.dirname(os.path.realpath(sys.argv[0]))
 FIXED = [
     "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
     "--permission-prompt-tool", "stdio", "--permission-mode", "default",
-    "--tools=Read,Grep,Glob",
+    "--tools=Read,Grep,Glob,TaskCreate,TaskGet,TaskList,TaskUpdate",
 ]  # fmt: skip
 
 
@@ -127,6 +127,15 @@ def step(name, given, run):
     say({"type": "user", "message": {"content": [done]}})
 
 
+def keep_task(name, given, result):
+    """A use of a tool for the to-do list. Nothing says if Claude Code asks about them, so this does."""
+    use = {"type": "tool_use", "id": f"use-{time.time_ns()}", "name": name, "input": given}
+    say({"type": "assistant", "message": {"content": [use]}})
+    assert allowed(name, given, use["id"]) is None
+    done = {"type": "tool_result", "tool_use_id": use["id"], "content": "Done", "is_error": False}
+    say({"type": "user", "message": {"content": [done]}, "tool_use_result": result})
+
+
 def refused(model):
     """The models that the account can't use are in a file beside this one."""
     path = os.path.join(HERE, "refused")
@@ -140,7 +149,7 @@ def answer(question, session, config, model):
         "subtype": "init",
         "session_id": session,
         "permissionMode": "default",
-        "tools": ["Glob", "Grep", "Read", "mcp__beamtalk__evaluate"],
+        "tools": ["Glob", "Grep", "Read", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "mcp__beamtalk__evaluate"],
         "mcp_servers": [{"name": "beamtalk", "status": "connected"}],
     }
     # The person's own servers. Nothing is started for them: `tool mcp__NAME__TOOL {}` uses one.
@@ -158,8 +167,14 @@ def answer(question, session, config, model):
         say(init)
         if own and word == "late":  # late NAME {arguments}: a tool of a server that connects later
             servers_asked(config, own, "pending")
-        if own:
+            began = time.monotonic()
+        if own and word == "connecting":  # connecting N: still so after N answers, to the turn's end
+            for _ in range(int(rest)):
+                servers_asked(config, own, "pending")
+        elif own:
             servers_asked(config, own)
+        if own and word == "late":
+            record("asked_after.json", time.monotonic() - began)
 
     if word == "mcp":
         for call in rest.split(" then "):  # mcp TOOL {arguments} then TOOL {arguments}
@@ -176,6 +191,12 @@ def answer(question, session, config, model):
         use = {"type": "tool_use", "id": f"use-{time.time_ns()}", "name": tool, "input": {}}
         say({"type": "assistant", "message": {"content": [use]}})
         say({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": use["id"], "content": text, "is_error": True}]}})
+    elif word == "todo":  # todo pending in_progress completed: a task in each of these states
+        for n, state in enumerate(rest.split(), 1):
+            keep_task("TaskCreate", {"subject": f"Task {n}", "description": "", "activeForm": f"Doing {n}"}, {"task": {"id": str(n), "subject": f"Task {n}"}})
+            if state != "pending":
+                keep_task("TaskUpdate", {"taskId": str(n), "status": state}, {"success": True, "taskId": str(n)})
+        time.sleep(1)
     elif word == "withdraw":
         ask = {"subtype": "can_use_tool", "tool_name": "mcp__beamtalk__evaluate", "input": {"code": "1"}, "tool_use_id": "t1"}
         say({"type": "control_request", "request_id": "ask-w", "request": ask})

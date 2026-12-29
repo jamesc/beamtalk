@@ -168,6 +168,16 @@ defmodule BtAttach.Agent.ConversationTest do
     assert %{used: ["linear"], servers: [%{state: "connected"}]} = done
   end
 
+  # Four answers make the next wait 3.2 seconds. The worker looks about once a second.
+  @tag servers: ["linear"], look_ms: 200
+  test "with a new question, the wait for such a server starts over", context do
+    :ok = Conversation.set_mode(context.server, :auto)
+    answer(context.server, "connecting 4")
+    answer(context.server, "late mcp__linear__read {}")
+    waited = context.tmp_dir |> Path.join("asked_after.json") |> File.read!() |> Jason.decode!()
+    assert waited < 2.5
+  end
+
   @tag servers: ["linear"]
   test "a key of such a server is neither on the page nor in a log, after a crash, too",
        context do
@@ -202,6 +212,22 @@ defmodule BtAttach.Agent.ConversationTest do
     assert log =~ "nobody_takes_this"
     assert log =~ "https://mcp.example.com"
     refute log =~ @key
+  end
+
+  test "its to-do list is kept without a question and is no step", %{server: server} do
+    :ok = Conversation.ask(server, "todo completed in_progress pending")
+    assert %{questions: []} = snapshot = until(&(length(&1.todo) == 3))
+    assert [%{state: :done}, now, %{state: :open, text: "Task 3"}] = snapshot.todo
+
+    now =
+      if now.state == :now,
+        do: now,
+        else: Enum.at(until(&Enum.any?(&1.todo, fn t -> t.state == :now end)).todo, 1)
+
+    assert %{state: :now, text: "Task 2", doing: "Doing 2"} = now
+
+    assert %{entries: [%{kind: :question}, %{kind: :text}], todo: [_, _, _]} =
+             until(&(&1.status == :idle))
   end
 
   @tag idle_ms: 500
