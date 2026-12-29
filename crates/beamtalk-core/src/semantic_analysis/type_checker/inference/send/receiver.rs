@@ -2347,6 +2347,7 @@ impl TypeChecker {
         } else {
             members
         };
+        self.check_union_internal_access(members, selector, arguments, span, hierarchy);
         let mut missing_members: Vec<&InferredType> = Vec::new();
         let mut return_types: Vec<InferredType> = Vec::new();
         let mut responding_count: usize = 0;

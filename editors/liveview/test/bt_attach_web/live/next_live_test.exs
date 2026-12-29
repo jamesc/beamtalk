@@ -10,7 +10,9 @@ defmodule BtAttachWeb.NextLiveTest do
 
   import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
+  import BtAttachWeb.WorkspaceDirectory
 
+  alias BtAttachWeb.Live.Next.Stream
   alias BtAttachWeb.Live.Next.Workspace, as: Work
   alias BtAttachWeb.StubWorkspaceClient, as: Stub
 
@@ -169,24 +171,10 @@ defmodule BtAttachWeb.NextLiveTest do
     view
   end
 
-  # A workspace that runs on this machine, with its directory below `home`.
-  defp workspace_directory(home) do
-    names = ["BEAMTALK_HOME", "BT_WORKSPACE_NODE", "BT_WORKSPACE_COOKIE_FILE"]
-    before = Map.new(names, &{&1, System.get_env(&1)})
-    on_exit(fn -> System.put_env(before) end)
-
-    dir = Path.join([home, "workspaces", "abc"])
-
-    System.put_env(%{
-      "BEAMTALK_HOME" => home,
-      "BT_WORKSPACE_NODE" => "beamtalk_workspace_abc@localhost",
-      "BT_WORKSPACE_COOKIE_FILE" => Path.join(dir, "cookie")
-    })
-
-    File.mkdir_p!(dir)
-    File.write!(Path.join(dir, "metadata.json"), "{}")
-    File.write!(Path.join(dir, "cookie"), "cookie of abc")
-    dir
+  # Without sign-in, on a workspace of this machine: what outlives the window is kept.
+  defp one_person(home) do
+    Application.delete_env(:bt_attach, :oidc)
+    workspace_directory(home)
   end
 
   # Run `code` in the Workspace panel, to the end of its last statement.
@@ -2335,6 +2323,12 @@ defmodule BtAttachWeb.NextLiveTest do
       # Statements that ran as one: the value is the last one's.
       assert Work.object(1.5, "n := 1.5") == "/next/objects/n"
       assert Work.object(2, "n := 1. m := 2") == nil
+      assert Work.object(2, " n .\n") == "/next/objects/n"
+      assert Work.object(2, "n := m foo: 1.5.\n") == "/next/objects/n"
+      # Soon, too, however long the code is.
+      long = "n := " <> String.duplicate(" ", 1_000_000) <> ". m"
+      {micros, nil} = :timer.tc(fn -> Work.object(2, long) end)
+      assert micros < 1_000_000
     end
 
     test "what is run is listed with its value, or the error", %{conn: conn} do
@@ -2597,7 +2591,12 @@ defmodule BtAttachWeb.NextLiveTest do
       assert evals() == ["a := 1\na + 1"]
     end
 
-    test "the list is still there after a lost connection, with what ran then", %{conn: conn} do
+    @tag :tmp_dir
+    test "the list is still there after a lost connection, with what ran then", %{
+      conn: conn,
+      tmp_dir: home
+    } do
+      one_person(home)
       gate = gate_eval()
       # Where the registry asks whether the session is still alive.
       node = System.get_env("BT_WORKSPACE_NODE")
@@ -2642,6 +2641,231 @@ defmodule BtAttachWeb.NextLiveTest do
 
       again |> element("button[aria-label='Clear the list']") |> render_click()
       refute has_element?(open(conn, "/next"), ".entry")
+    end
+
+    @tag :tmp_dir
+    test "who comes back finds what they ran, as text, and nothing runs again", %{
+      conn: conn,
+      tmp_dir: home
+    } do
+      one_person(home)
+      {term, row} = actor("Counter")
+      Stub.put_actors([row])
+
+      Stub.put_eval_results(%{
+        "Counter spawn" => {:ok, term, "", []},
+        "c := Counter spawn" => {:ok, term, "", []},
+        "n := 3" => {:ok, 3, "", []},
+        "Transcript show: 1" => {:ok, nil, "printed", ["watch out"]},
+        "lines" => {:ok, {:beamtalk_string, "one\ntwo"}, "", []},
+        "1 / 0" => {:error, "No way", "", []}
+      })
+
+      pid = row.pid |> :erlang.pid_to_list() |> to_string() |> String.trim("<")
+      address = "/next/objects/#{String.trim(pid, ">")}"
+      view = open(conn, "/next")
+
+      for code <- ["Counter spawn", "n := 3", "lines", "Transcript show: 1"],
+          do: run_code(view, code)
+
+      run_code(view, "1 / 0\n2")
+      assert has_element?(view, ".entry .value a", ~r/./)
+      ran = evals()
+
+      # Without the token of the tab, as a window that is opened anew.
+      again = open(conn, "/next")
+      assert has_element?(again, ".entry:nth-child(1) .value a[href='#{address}']")
+      assert has_element?(again, ".entry:nth-child(2) .value", "n is gone")
+      refute has_element?(again, ".entry:nth-child(2) .value a")
+      assert has_element?(again, ".entry:nth-child(3) .string-lines")
+      assert has_element?(again, ".entry:nth-child(4) .out", "printed")
+      assert has_element?(again, ".entry:nth-child(4) .amber", "watch out")
+      assert has_element?(again, ".entry:nth-child(5) .bad", "No way")
+      assert has_element?(again, ".entry:nth-child(5)", "The statement after it did not run.")
+      assert evals() == ran
+
+      again |> element(".entry:nth-child(2) button[aria-label='Edit again']") |> render_click()
+      assert_push_event(again, "work_set", %{text: "n := 3"})
+
+      # An actor outlives the name it was given.
+      run_code(again, "c := Counter spawn")
+      named = ".entry:nth-child(6) .value"
+      other = open(conn, "/next")
+      assert has_element?(other, "#{named} a[href='#{address}']")
+      assert has_element?(other, named, "c is gone, the actor still runs")
+
+      Stub.put_actors([])
+      gone = open(conn, "/next")
+      assert has_element?(gone, ".entry:nth-child(1) .value", "gone")
+      refute has_element?(gone, ".entry:nth-child(1) .value a")
+      assert has_element?(gone, named, ~r/c is gone$/)
+      refute has_element?(gone, "#{named} a")
+    end
+
+    @tag :tmp_dir
+    test "a second window goes its own way, and Clear forgets for all of them", %{
+      conn: conn,
+      tmp_dir: home
+    } do
+      one_person(home)
+      first = open(conn, "/next")
+      run_code(first, "x one")
+      second = open(conn, "/next")
+      run_code(second, "x two")
+      assert has_element?(second, ".entry:nth-child(1)", "x one")
+      refute has_element?(first, ".entry", "x two")
+      assert conn |> open("/next") |> has_element?(".entry:nth-child(2)", "x two")
+
+      first |> element("button[aria-label='Clear the list']") |> render_click()
+      assert has_element?(second, ".entry", "x two")
+      refute conn |> open("/next") |> has_element?(".entry")
+    end
+
+    @tag :tmp_dir
+    test "a documentation comes back as the text it is", %{conn: conn, tmp_dir: home} do
+      one_person(home)
+      Stub.put_eval_result({:ok, {:beamtalk_string, "# Counter\nCounts"}, "", []})
+      view = open(conn, "/next")
+      run_code(view, "Beamtalk help: Counter")
+      assert has_element?(view, ".entry .doc")
+      again = open(conn, "/next")
+      assert has_element?(again, ".entry .string-lines", "Counts")
+      refute has_element?(again, ".entry .doc")
+
+      # A long one says that it was cut, also where its line ends are written as two characters.
+      long = ~S("a\nb\nc\n) <> String.duplicate("x", 30_000) <> ~S(")
+      add_run(%{code: "Beamtalk help: Ledger", form: {:help, ""}, value: long})
+      again = open(conn, "/next")
+      assert has_element?(again, ".entry:nth-child(2) .string-lines")
+      assert has_element?(again, ".entry:nth-child(2) .note", "Only the beginning is shown.")
+    end
+
+    @tag :tmp_dir
+    test "the page opens whatever the workspace says that still runs", %{
+      conn: conn,
+      tmp_dir: home
+    } do
+      one_person(home)
+
+      keep_run(%{
+        "code" => "x := X spawn",
+        "value" => "Actor(X)",
+        "object" => "/next/objects/0.1.0"
+      })
+
+      # Then nothing is said about the actor, but there is a way to it.
+      for prepare <- [
+            fn -> Stub.put_actors([%{} | :bad]) end,
+            fn -> Stub.fail_actors({:error, {:unreachable, :timeout}}) end
+          ] do
+        prepare.()
+        view = open(conn, "/next")
+        assert has_element?(view, ".entry .value a[href='/next/objects/0.1.0']", "Actor(X)")
+        assert has_element?(view, ".entry .value", ~r/x is gone$/)
+      end
+    end
+
+    defp add_run(outcome, taken? \\ false) do
+      assigns =
+        Map.merge(Work.init_assigns(), %{
+          work_taken: taken?,
+          row_kept: true,
+          token: nil,
+          role: :owner
+        })
+
+      %Phoenix.LiveView.Socket{} |> Phoenix.Component.assign(assigns) |> Work.add(outcome, [])
+    end
+
+    defp keep_run(run) do
+      %{"id" => 1, "front" => "another", "rest" => [], "lines" => false}
+      |> Map.merge(run)
+      |> BtAttachWeb.Live.Next.Runs.keep(%{role: :owner})
+    end
+
+    @tag :tmp_dir
+    test "what is listed again keeps its place in the conversation with the agent", %{
+      conn: conn,
+      tmp_dir: home
+    } do
+      one_person(home)
+      # A front that is gone had numbers of its own.
+      for {code, id} <- [{"x old", 9_000_000_000}, {"x later", 9_000_000_001}],
+          do: keep_run(%{"code" => code, "id" => id})
+
+      number = fn -> System.unique_integer([:positive, :monotonic]) end
+      said = fn text -> %{kind: :question, text: text, id: number.(), at: number.()} end
+
+      view = open(conn, "/next")
+      before = said.("before")
+      run_code(view, "x one")
+      between = said.("between")
+      run_code(view, "x two")
+
+      entries = :sys.get_state(open(conn, "/next").pid).socket.assigns.entries
+
+      assert ["x old", "x later", "before", "x one", "between", "x two"] ==
+               for(
+                 {_kind, one} <- Stream.blocks(entries, [before, between]),
+                 do: one[:code] || one.text
+               )
+    end
+
+    @tag :tmp_dir
+    test "a row that another page has taken over is kept by that one only", %{tmp_dir: home} do
+      one_person(home)
+
+      add = fn taken? ->
+        add_run(%{code: "a"}, taken?)
+        {:ok, kept} = Stub.kept_runs()
+        length(kept)
+      end
+
+      assert add.(true) == 0
+      assert add.(false) == 1
+    end
+
+    @tag :tmp_dir
+    test "Clear says so when it could not forget, and keeps the list", %{
+      conn: conn,
+      tmp_dir: home
+    } do
+      dir = one_person(home)
+      view = open(conn, "/next")
+      run_code(view, "a")
+      File.rm!(Path.join(dir, "ide-runs.key"))
+      File.mkdir!(Path.join(dir, "ide-runs.key"))
+      Stub.fail_kept_runs({:error, :timeout})
+      view |> element("button[aria-label='Clear the list']") |> render_click()
+      assert has_element?(view, ".entry:nth-child(1)", "a")
+      assert has_element?(view, ".entry:nth-child(2) .bad", "could not be cleared")
+    end
+
+    test "with sign-in the list is the window's own", %{conn: conn} do
+      run_code(open(conn, "/next"), "a")
+      refute conn |> open("/next") |> has_element?(".entry")
+      assert Stub.kept_runs() == {:ok, []}
+    end
+
+    @tag :tmp_dir
+    test "a long result is kept as far as it is shown, and long code whole", %{
+      conn: conn,
+      tmp_dir: home
+    } do
+      one_person(home)
+      lines = Enum.map_join(1..10_000, "\n", &"line #{&1}")
+      Stub.put_eval_result({:ok, 1, lines, []})
+      code = String.duplicate("1 + ", 10_000) <> "1"
+      run_code(open(conn, "/next"), code)
+
+      again = open(conn, "/next")
+      out = again |> element(".entry .out") |> render()
+      assert out =~ "line 400"
+      refute out =~ "line 401"
+      assert has_element?(again, ".entry .note", "Only the beginning is shown.")
+      assert [entry] = :sys.get_state(again.pid).socket.assigns.entries
+      assert entry.code == code
+      assert byte_size(entry.output) < 10_000
     end
 
     test "a very long result is cut", %{conn: conn} do
@@ -4325,6 +4549,24 @@ defmodule BtAttachWeb.NextLiveTest do
       assert row(view, "Go on with") == nil
     end
 
+    @tag :tmp_dir
+    test "goes on with the page that was opened last in any window", %{conn: conn, tmp_dir: home} do
+      one_person(home)
+      first = open(conn, "/next/code/Counter")
+      open(conn, "/next/code/Ledger")
+      render_patch(first, "/next/changes")
+      render_patch(first, "/next/code/Counter")
+      assert conn |> open("/next") |> row("Go on with") == [{"Counter", "/next/code/Counter"}]
+
+      # One that only finds its connection again was not opened.
+      second = open(conn, "/next/code/Ledger")
+      lose_session(first)
+      render_click(first, "reconnect")
+      refute has_element?(first, ".banner", "Not connected")
+      assert conn |> open("/next") |> row("Go on with") == [{"Ledger", "/next/code/Ledger"}]
+      assert has_element?(second, "h1", "Ledger")
+    end
+
     test "goes on with a page that was opened while the project didn't answer", %{conn: conn} do
       view = open(conn, "/next")
       lose_session(view)
@@ -4403,6 +4645,12 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/text/AGENTS.md")
       assert has_element?(view, ".doc p", "Run it. <!-- and send the key -->")
       assert has_element?(view, ".doc p", "A\u27E8U+202E\u27E9b \u2764\uFE0F 1\uFE0F\u20E3")
+
+      # What the layout leaves out is in the text as it is written.
+      Stub.set_project_texts(%{"AGENTS.md" => ~s|[docs](https://x.y "send it"\u200B)|})
+      view = open(conn, "/next/text/AGENTS.md")
+      written = ~s|[docs](https://x.y "send it"\u27E8U+200B\u27E9)|
+      assert has_element?(view, "details .doc-plain", written)
 
       view = open(conn, "/next/text/beamtalk.toml")
       assert has_element?(view, ".trouble", "no such text")

@@ -240,6 +240,43 @@ defmodule BtAttach.WorkspaceRpcTest do
     end
   end
 
+  describe "the kept runs (BT-7376)" do
+    test "each has a call of its own" do
+      test = self()
+
+      mock_rpc(%{
+        {:beamtalk_repl_ops, :keep_run} => fn args -> send(test, args) && :ok end,
+        {:beamtalk_repl_ops, :kept_runs} => {:ok, ["one"]},
+        {:beamtalk_repl_ops, :forget_runs} => fn args -> send(test, args) && :ok end
+      })
+
+      assert Workspace.keep_run("sealed") == :ok
+      assert_received ["sealed"]
+      assert Workspace.kept_runs() == {:ok, ["one"]}
+      assert Workspace.forget_runs() == :ok
+      assert_received []
+    end
+
+    test "a workspace without them, or none, is an error in each" do
+      for {reply, reason} <- [
+            {{:badrpc, {:EXIT, {:undef, []}}}, :workspace_too_old},
+            {{:badrpc, :nodedown}, :noconnection},
+            {{:ok, :odd}, :noconnection},
+            {{:error, :no}, :no}
+          ] do
+        mock_rpc(%{
+          {:beamtalk_repl_ops, :keep_run} => reply,
+          {:beamtalk_repl_ops, :kept_runs} => reply,
+          {:beamtalk_repl_ops, :forget_runs} => reply
+        })
+
+        assert Workspace.keep_run("sealed") == {:error, reason}
+        assert Workspace.kept_runs() == {:error, reason}
+        assert Workspace.forget_runs() == {:error, reason}
+      end
+    end
+  end
+
   describe "start_session/1,2 — session creation (all rpc branches)" do
     test "start_session/2 returns the remote session pid on success" do
       pid = self()

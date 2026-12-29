@@ -730,41 +730,118 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         is_class_side: bool,
     ) {
-        let Some(ref caller_package) = self.current_package else {
+        let found =
+            self.internal_method_access(class_name, selector, span, hierarchy, is_class_side, "");
+        self.diagnostics.extend(found);
+    }
+
+    /// E0403 for a send to a union (BT-7395): one of the values it stands for
+    /// answers with a method that is internal to another package. One finding per
+    /// send, which names the class of the first such member. A member whose class
+    /// isn't known is not checked, as when it is the whole receiver, and `nil` is
+    /// skipped, as for a does-not-understand.
+    ///
+    /// A send that creates an instance through a class object in the union is
+    /// judged by the rules for internal fields (E0404) as well.
+    pub(in super::super) fn check_union_internal_access(
+        &mut self,
+        members: &[InferredType],
+        selector: &str,
+        arguments: &[Expression],
+        span: Span,
+        hierarchy: &ClassHierarchy,
+    ) {
+        if let Some(found) = members
+            .iter()
+            .find_map(|m| self.union_member_internal_access(m, selector, span, hierarchy))
+        {
+            self.diagnostics.push(found);
             return;
+        }
+        let before = self.diagnostics.len();
+        for class_name in members.iter().filter_map(InferredType::as_meta) {
+            self.check_construction_names_internal_field(
+                class_name, selector, arguments, hierarchy,
+            );
+            self.check_construction_leaves_internal_field(class_name, selector, span, hierarchy);
+            if self.diagnostics.len() > before {
+                return;
+            }
+        }
+    }
+
+    fn union_member_internal_access(
+        &self,
+        member: &InferredType,
+        selector: &str,
+        span: Span,
+        hierarchy: &ClassHierarchy,
+    ) -> Option<Diagnostic> {
+        let (class_name, is_class_side) = match member.without_exclusion() {
+            InferredType::Known { class_name, .. }
+                if !hierarchy.is_protocol_class(class_name)
+                    && !WellKnownClass::from_str(class_name)
+                        .is_some_and(WellKnownClass::is_nil_class) =>
+            {
+                (class_name.clone(), false)
+            }
+            InferredType::Singleton { .. } => ("Symbol".into(), false),
+            InferredType::Meta { class_name, .. } => (class_name.clone(), true),
+            InferredType::Intersection { members, .. } => {
+                return members
+                    .iter()
+                    .find_map(|m| self.union_member_internal_access(m, selector, span, hierarchy));
+            }
+            _ => return None,
         };
+        let side = if is_class_side { " class" } else { "" };
+        let of_class = format!(" of '{class_name}{side}'");
+        self.internal_method_access(
+            &class_name,
+            selector,
+            span,
+            hierarchy,
+            is_class_side,
+            &of_class,
+        )
+    }
+
+    /// The E0403 for a send of `selector` to `class_name`, if its method is
+    /// internal to another package. `of_class` follows the method's name.
+    fn internal_method_access(
+        &self,
+        class_name: &EcoString,
+        selector: &str,
+        span: Span,
+        hierarchy: &ClassHierarchy,
+        is_class_side: bool,
+        of_class: &str,
+    ) -> Option<Diagnostic> {
+        let caller_package = self.current_package.as_ref()?;
 
         let method = if is_class_side {
             hierarchy.find_class_method(class_name, selector)
         } else {
             hierarchy.find_method(class_name, selector)
-        };
-
-        let Some(method) = method else {
-            return;
-        };
+        }?;
 
         if !method.is_internal {
-            return;
+            return None;
         }
 
-        // Determine the package of the class that defines the method
+        // Without the package of the class that defines the method, there is
+        // nothing to enforce.
         let method_package = hierarchy
             .get_class(&method.defined_in)
-            .and_then(|c| c.package.as_ref());
-
-        let Some(method_package) = method_package else {
-            // No package info — cannot enforce, skip
-            return;
-        };
+            .and_then(|c| c.package.as_ref())?;
 
         // Same package — access is allowed
         if caller_package == method_package {
-            return;
+            return None;
         }
 
         let message: EcoString = format!(
-            "Method '{selector}' is internal to package '{method_package}' and cannot be called from '{caller_package}'"
+            "Method '{selector}'{of_class} is internal to package '{method_package}' and cannot be called from '{caller_package}'"
         )
         .into();
         let defined_in = &method.defined_in;
@@ -780,11 +857,11 @@ impl TypeChecker {
                 format!("The field '{field}' is declared 'internal' in '{defined_in}'{public}")
             }
         };
-        self.diagnostics.push(
+        Some(
             Diagnostic::error(message, span)
                 .with_hint(hint)
                 .with_category(DiagnosticCategory::Visibility),
-        );
+        )
     }
 
     /// Check that methods in typed classes have proper type annotations.

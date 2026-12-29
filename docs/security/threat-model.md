@@ -333,6 +333,46 @@ name that is closed to the agent (`ClosedFiles`), and of a size and number that 
 server checks (`BtAttach.Agent.Picture`). Until then it is in the front's memory only, not
 in a temporary file. A picture can show a secret, and nothing looks for that.
 
+## What a person ran, kept in the workspace (BT-7376)
+
+`/next` lists what a person ran again when they come back, as long as the workspace runs.
+The front ends with its window, so the runs are kept in the workspace's node, in memory
+only (`beamtalk_workspace_kept_runs`). Code, results and output can hold anything.
+
+**Not with sign-in.** With OIDC, or for a workspace on another machine, nothing is kept.
+Without OIDC, whoever can open the page is its Owner and sees the list, also with
+`BT_IDE_ALLOW_UNAUTHENTICATED=1` on an address that others reach. Encryption would not keep the runs of several people apart:
+Erlang distribution works in both directions, so whoever may evaluate code in the
+workspace can call the front, and take from it whatever key it can use.
+
+**No client comes across them.** There is no operation for `beamtalk-mcp`, the REPL or an
+editor. The front calls three functions over distribution, as for lent objects, and it
+encrypts each run (AES-256-GCM, `Next.Runs`). So the state
+of the process that has them, a trace of its messages and its crash report show how many
+runs there are and how large they are, and not what was run. The key is a random one in `ide-runs.key` beside the cookie,
+for its owner only (`0600`; on Windows with the rights of its directory).
+
+**What this does not stop:**
+
+- *Code that looks for the key,* the agent's too, once it may evaluate. It runs as the
+  person: it can read the key file as it can read the cookie, and it can call the front,
+  where the key and the open pages are. This is consent, not a wall, as for the agent.
+- *Reading at the moment something runs.* What is evaluated is in the node in plain text
+  then, and was before this.
+- *Deleting, repeating or reordering.* Code in the node can do that to the encrypted runs.
+  It can't make or change one without the key. The front takes no more than the limits
+  below and each run once, runs nothing of it, and lays nothing out: a documentation that
+  was answered comes back as plain text.
+- *A secret that was printed or typed.* It is kept like everything else. Declared secret
+  fields are replaced before a result is shown, and so before it is kept.
+- *A workspace that hangs.* The page waits for it, 3 s at most, when a run is kept or
+  cleared, and twice that when the runs are listed.
+
+*Clear the list* deletes the key and the runs. Without the key, a copy somebody made of
+the encrypted runs can't be read later. If only the key can be deleted, that is enough; if
+only the runs, the front's log says so; if neither, the page does. Otherwise the
+last 200 are kept, 2 MB at most, and all are gone when the workspace stops.
+
 ## The project's own texts (BT-7376)
 
 `/next` shows the project's `README.md` and `AGENTS.md`. A project can come from anywhere,
@@ -346,10 +386,12 @@ so its texts are not trusted.
   and mail addresses become links; they open a tab of their own, and a link's text can say
   another address than it has, as on any page. *Try it* puts code in the Workspace's box
   and runs nothing. An agent reads these texts too, so HTML comments and characters that
-  don't show, or that turn the text around, are shown as text.
+  don't show, or that turn the text around, are shown as text. The layout leaves out a
+  few other things, such as the title of a link; *As written* shows the text with all of it.
 - *How long it takes.* A small text can be made that takes minutes or gigabytes to lay out.
   So this is done in a process with a limit on both (`BtAttach.DocFormat`), as it is for
-  a long comment in code. A text that goes over it is shown as it is written.
+  a long comment in code. A text that goes over it is shown as it is written. The limit is
+  for one text: a class with very many hostile comments can still hold up its page.
 
 ## Residual risks (accepted)
 

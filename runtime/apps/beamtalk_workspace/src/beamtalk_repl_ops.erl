@@ -126,6 +126,9 @@ dist-attached clients consume the live terms directly without any JSON step.
     session_bindings/1,
     session_bind/3,
     lend/2,
+    keep_run/1,
+    kept_runs/0,
+    forget_runs/0,
     crashes/0,
     session_alive/1,
     session_count/0,
@@ -367,6 +370,27 @@ Term-only, like `session_bind/3`: the terms are those that the IDE's Inspector h
 -spec lend(pid(), [{binary(), term()}]) -> ok | {error, #beamtalk_error{}}.
 lend(Owner, Lent) when is_pid(Owner), is_list(Lent) ->
     with_formatted_text(beamtalk_workspace_lent_names:lend(Owner, Lent)).
+
+-doc """
+Keep a run of the IDE, which the IDE has encrypted, as the latest one (BT-7376):
+`beamtalk_workspace_kept_runs`.
+
+Not on the wire on purpose, like `kept_runs/0` and `forget_runs/0`: what the person ran
+is for the IDE only, so no other client gets an operation that leads there.
+""".
+-spec keep_run(binary()) -> ok | {error, #beamtalk_error{}}.
+keep_run(Sealed) when is_binary(Sealed) ->
+    with_formatted_text(beamtalk_workspace_kept_runs:keep(Sealed)).
+
+-doc "The encrypted runs that are kept, the oldest first.".
+-spec kept_runs() -> {ok, [binary()]} | {error, #beamtalk_error{}}.
+kept_runs() ->
+    with_formatted_text(beamtalk_workspace_kept_runs:kept()).
+
+-doc "Forget the runs that are kept.".
+-spec forget_runs() -> ok | {error, #beamtalk_error{}}.
+forget_runs() ->
+    with_formatted_text(beamtalk_workspace_kept_runs:forget()).
 
 -doc """
 The actors that crashed last (BT-7386): `beamtalk_workspace_crashes`.

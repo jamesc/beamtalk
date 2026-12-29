@@ -47,7 +47,8 @@ defmodule BtAttachWeb.Live.Next.Home do
     class = if place in [:class, :method, :erlang], do: a.params["class"]
     last = %{path: a.path, title: a.page_title, class: class}
 
-    if last == a.last or a.path == nil or own?(a) or missing?(a) or last(last, a.rows) == nil do
+    # Stored although it is the same as before: another window may have stored one since.
+    if a.path == nil or own?(a) or missing?(a) or last(last, a.rows) == nil do
       socket
     else
       LastPage.store(last)
@@ -56,6 +57,13 @@ defmodule BtAttachWeb.Live.Next.Home do
   end
 
   def keep(socket), do: socket
+
+  @doc """
+  `keep/1` after the connection was lost: only for a page that was opened meanwhile. All
+  windows come back at about the same time, and not in the order in which they were used.
+  """
+  def keep_new(%{assigns: %{last: %{path: path}, path: path}} = socket), do: socket
+  def keep_new(socket), do: keep(socket)
 
   defp own?(%{place: :package, params: %{"name" => name}, project: project}),
     do: own?(project, name)
