@@ -1377,11 +1377,18 @@ fn compile_file_lets_only_a_test_file_leak_an_internal_class() {
          \n\
          Object subclass: ThingHelper\n\
          \x20 thing -> HiddenThing => HiddenThing new\n";
-    let leaks = |folder: &str| {
+    let leaks = |folder: &str, saved: bool| {
         let folder = dir.path().join(folder);
         fs::create_dir_all(&folder).expect("fixture folder");
-        let file = folder.join("thing_helper.bt");
-        fs::write(&file, source).expect("fixture file");
+        // `Workspace newClass:at:` compiles before it writes the file.
+        let file = folder.join(if saved {
+            "thing_helper.bt"
+        } else {
+            "unsaved.bt"
+        });
+        if saved {
+            fs::write(&file, source).expect("fixture file");
+        }
         let is_leak = |msg: &str| msg.contains("Internal class 'HiddenThing' appears");
         let compiled = handle_compile(&load_like_compile_request(source, &file));
         let edited = handle_diagnostics(&editor_diagnostics_request(source, Some(&file)));
@@ -1399,6 +1406,16 @@ fn compile_file_lets_only_a_test_file_leak_an_internal_class() {
                 .any(|(_, msg)| is_leak(msg)),
         )
     };
-    assert_eq!(leaks("test"), (false, false), "(load, editor)");
-    assert_eq!(leaks("src"), (true, true), "(load, editor)");
+    for saved in [false, true] {
+        assert_eq!(
+            leaks("test", saved),
+            (false, false),
+            "(load, editor), saved: {saved}"
+        );
+        assert_eq!(
+            leaks("src", saved),
+            (true, true),
+            "(load, editor), saved: {saved}"
+        );
+    }
 }
