@@ -175,8 +175,10 @@ pub fn check_class_visibility(
     }
 }
 
-/// E0401 on the types a file declares outside a class's own members: protocol
-/// signatures, aliases, and the type arguments of a superclass or a `uses:` line.
+/// E0401 on what a file declares outside a class's own members: protocol and
+/// `declare native:` signatures, aliases, the type arguments of a superclass or a
+/// `uses:` line, and the provided methods of a protocol that no class here uses
+/// (a used one is checked in the class that has its copy).
 fn check_other_declared_types_cross_package(
     module: &Module,
     current_pkg: &str,
@@ -186,7 +188,26 @@ fn check_other_declared_types_cross_package(
     let signatures = module
         .protocols
         .iter()
-        .flat_map(|p| p.method_signatures.iter().chain(&p.class_method_signatures));
+        .flat_map(|p| p.method_signatures.iter().chain(&p.class_method_signatures))
+        .chain(
+            module
+                .native_declarations
+                .iter()
+                .flat_map(|n| &n.method_signatures),
+        );
+    for method in module.unused_protocol_provided_methods() {
+        for ty in method
+            .parameters
+            .iter()
+            .filter_map(|p| p.type_annotation.as_ref())
+            .chain(&method.return_type)
+        {
+            check_type_annotation_cross_package(ty, current_pkg, hierarchy, diagnostics);
+        }
+        for stmt in &method.body {
+            check_expression_cross_package(&stmt.expression, current_pkg, hierarchy, diagnostics);
+        }
+    }
     for ty in signatures
         .flat_map(|sig| {
             sig.parameters
@@ -1472,6 +1493,36 @@ mod tests {
                 && d.message.contains("my_app")),
             "Expected error for cross-package superclass ref, got: {diags:?}"
         );
+    }
+
+    /// Every place a file can name a class in, outside a class's own members.
+    #[test]
+    fn e0401_types_outside_classes() {
+        for source in [
+            "Protocol define: P\n  walk: s :: json@ParserState",
+            "Protocol define: P\n  size -> Integer\n  walk: s :: json@ParserState => nil",
+            "Protocol define: P\n  size -> Integer\n  walk -> json@ParserState => nil",
+            "Protocol define: P\n  size -> Integer\n  walk => json@ParserState new",
+            "declare native: walker\n\nwalk: s :: json@ParserState -> Integer",
+            "type Walk = json@ParserState | Nil",
+        ] {
+            let module = parse_bt(source);
+            let h = build_hierarchy_with_internal_class(&module, "ParserState", "json");
+            let mut diags = Vec::new();
+            check_class_visibility(
+                &module,
+                &h,
+                &AliasRegistry::new(),
+                Some("my_app"),
+                false,
+                &HashMap::new(),
+                &mut diags,
+            );
+            let internal = diags
+                .iter()
+                .filter(|d| d.message.contains("is internal to package"));
+            assert_eq!(internal.count(), 1, "{source}\n{diags:?}");
+        }
     }
 
     /// BT-6365: stdlib classes carry package `stdlib`; an `internal` one is

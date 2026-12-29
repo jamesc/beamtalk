@@ -160,6 +160,66 @@ fn a_qualified_type_is_checked_as_the_build_checks_it() {
     }
 }
 
+/// A protocol's package is known wherever it is declared: in the stdlib, in a
+/// dependency fetched to `_build/deps` or given by a path, or in the project.
+#[test]
+fn a_qualified_protocol_is_checked_as_the_build_checks_it() {
+    let protocol = |name: &str| format!("Protocol define: {name}\n  size -> Integer\n");
+    let files = [
+        ("stdlib/src/sized.bt", "Sized"),
+        ("app/_build/deps/json/src/readable.bt", "Readable"),
+        ("shared/xml/src/tagged.bt", "Tagged"),
+        ("app/src/own.bt", "Own"),
+    ];
+    let known_roots = |service: &mut SimpleLanguageService| {
+        let app = Utf8PathBuf::from("app");
+        service.set_root_packages(vec![
+            (app.clone(), "app".into()),
+            (Utf8PathBuf::from("shared/xml"), "xml".into()),
+        ]);
+        let known = ["app", "json", "xml", "stdlib"].map(String::from).into();
+        service.set_root_qualifier_packages(vec![(app, known)]);
+        service.mark_stdlib_file(Utf8PathBuf::from("stdlib/src/sized.bt"));
+    };
+    let index_files = |service: &mut SimpleLanguageService| {
+        for (file, name) in files {
+            update(service, file, protocol(name));
+        }
+    };
+
+    let mut before = SimpleLanguageService::new();
+    known_roots(&mut before);
+    index_files(&mut before);
+    let mut after = SimpleLanguageService::new();
+    index_files(&mut after);
+    known_roots(&mut after);
+
+    for service in [&mut before, &mut after] {
+        for (package, name) in [
+            ("stdlib", "Comparable"),
+            ("stdlib", "Sized"),
+            ("json", "Readable"),
+            ("xml", "Tagged"),
+            ("app", "Own"),
+        ] {
+            for named in ["app", "json", "xml", "stdlib"] {
+                let ty = format!("{named}@{name}");
+                update(
+                    service,
+                    USER,
+                    format!("Object subclass: User\n  run: x :: {ty} -> Integer => 1\n"),
+                );
+                let expected = if named == package {
+                    vec![]
+                } else {
+                    vec![format!("No class is called {ty}.")]
+                };
+                assert_eq!(messages(service), expected, "{ty}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_qualified_type_can_be_followed_hovered_and_renamed() {
     let mut service = typed_service();
