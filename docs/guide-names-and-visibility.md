@@ -195,6 +195,8 @@ Method 'buildHeaders:' is internal to package 'http' and cannot be called from '
   help: 'buildHeaders:' is declared 'internal' in 'HttpClient'
 ```
 
+A receiver of a union type, such as `HttpClient | Nil`, is refused as well if one of its classes has the method as an internal one. The message then names that class: `Method 'buildHeaders:' of 'HttpClient' is internal …`. Where the type is narrowed, for example in `client isNil ifFalse: [...]` or a `match:` arm, only what is left counts.
+
 For untyped dynamic sends where the receiver type is unknown, no enforcement — the message send succeeds at runtime, consistent with the "visibility controls dependency, not knowledge" principle.
 
 #### Internal Fields
