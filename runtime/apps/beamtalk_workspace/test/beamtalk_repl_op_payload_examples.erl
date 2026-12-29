@@ -378,7 +378,12 @@ examples() ->
                         <<"name">> => <<"stdlib">>,
                         <<"version">> => <<"0.4.0">>,
                         <<"class_count">> => 120,
-                        <<"dependencies">> => []
+                        <<"dependencies">> => [],
+                        <<"description">> => <<"The standard library of Beamtalk">>,
+                        <<"licenses">> => [<<"Apache-2.0">>],
+                        <<"repository">> => <<"https://github.com/jamesc/beamtalk">>,
+                        <<"documentation">> => <<"https://www.beamtalk.dev/apidocs/">>,
+                        <<"fetched_from">> => null
                     }
                 ]
             }}},

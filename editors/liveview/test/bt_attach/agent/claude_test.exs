@@ -103,7 +103,7 @@ defmodule BtAttach.Agent.ClaudeTest do
     given = config(env)
 
     assert given["env"] |> Map.keys() |> Enum.sort() ==
-             ~w(CLAUDE_CODE_DISABLE_AUTO_MEMORY HOME PATH USER)
+             ~w(CLAUDE_CODE_AUTO_COMPACT_WINDOW CLAUDE_CODE_DISABLE_AUTO_MEMORY HOME PATH USER)
 
     assert given["mcpServers"]["beamtalk"]["env"] == %{"BEAMTALK_HOME" => "/bh"}
     refute inspect(given) =~ "secret"

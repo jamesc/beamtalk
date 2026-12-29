@@ -160,7 +160,7 @@ defmodule BtAttachWeb.Live.Next.Panel do
             class="note mute"
             data-end
           >
-            {if @agent.status == :stopping, do: "Stopping…", else: "The agent works…"}
+            {now(@agent)}
           </p>
           <p
             :if={@agent != nil and @agent.status == :idle and @changed > 0 and said?(@last)}
@@ -197,6 +197,10 @@ defmodule BtAttachWeb.Live.Next.Panel do
     </section>
     """
   end
+
+  defp now(%{status: :stopping}), do: "Stopping…"
+  defp now(%{summing: true}), do: "Summing the conversation up, to make room…"
+  defp now(_agent), do: "The agent works…"
 
   attr :ask, :boolean, required: true
 

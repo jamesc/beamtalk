@@ -53,9 +53,9 @@ pub struct WorkspaceSummary {
     pub node_name: String,
     /// Whether epmd currently has a registration for `node_name`'s short name.
     pub alive: bool,
-    /// The version of Beamtalk its last run was, which is the current one while
-    /// it is [`Self::alive`]. `None` for a workspace that never ran, or whose
-    /// Beamtalk is too old to write it down, even if an earlier run did.
+    /// The version of Beamtalk it runs, to be read only while it is
+    /// [`Self::alive`]: a stopped one may name an earlier run than its last.
+    /// `None` if its Beamtalk is too old to write it down.
     pub version: Option<String>,
     /// When it was last used, in seconds since 1970.
     pub last_active: Option<u64>,

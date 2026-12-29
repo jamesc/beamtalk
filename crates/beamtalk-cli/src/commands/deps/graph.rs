@@ -96,7 +96,7 @@ pub fn resolve_dependency_graph(
     }
 
     // Read lockfile for git dep SHA pinning
-    let lockfile = Lockfile::read(project_root)?.unwrap_or_default();
+    let mut lockfile = Lockfile::read(project_root)?.unwrap_or_default();
 
     // Phase 1: Discover the full dependency graph
     let Discovered {
@@ -106,14 +106,13 @@ pub fn resolve_dependency_graph(
     } = discover_dependency_graph(env, project_root, &root_manifest, &lockfile, &lockfile)?;
     // Update lockfile with any newly resolved git/registry deps
     if !new_lock_entries.is_empty() {
-        let mut lockfile = lockfile;
         for entry in new_lock_entries {
             lockfile.insert(entry);
         }
         lockfile.write(project_root)?;
     }
 
-    let resolved = compile_graph(project_root, &root_manifest, &graph, options);
+    let resolved = compile_graph(project_root, &root_manifest, &graph, &lockfile, options);
     // After what the compiler prints, since a workspace keeps only the end of
     // it; also when it failed, as the lockfile has the versions now.
     for line in notes.lines() {
@@ -127,6 +126,7 @@ fn compile_graph(
     project_root: &Utf8Path,
     root_manifest: &ParsedManifest,
     graph: &BTreeMap<String, DepNode>,
+    lockfile: &Lockfile,
     options: &beamtalk_core::CompilerOptions,
 ) -> Result<Vec<ResolvedDependency>> {
     if graph.is_empty() {
@@ -164,6 +164,7 @@ fn compile_graph(
             } else {
                 compute_via_chain(dep_name, &direct_dep_names, graph)
             },
+            fetched_from: fetched_from(project_root, lockfile, dep_name, &node.root),
         };
         let mut compiled = super::path::with_dependency_closure(
             &mut resolved,
@@ -192,6 +193,23 @@ fn compile_graph(
     }
 
     Ok(resolved)
+}
+
+/// The page of the repository that `lockfile` names for the dependency
+/// `name`. `None` for one that is built from somewhere else, whose entry is an
+/// old one, and for a repository without a page.
+fn fetched_from(
+    project_root: &Utf8Path,
+    lockfile: &Lockfile,
+    name: &str,
+    root: &Utf8Path,
+) -> Option<String> {
+    let checkout =
+        beamtalk_core::build_layout::BuildLayout::new(project_root).dep_checkout_dir(name);
+    if root != checkout {
+        return None;
+    }
+    manifest::web_address_of_remote(&lockfile.get(name)?.url)
 }
 
 /// What [`discover_dependency_graph`] found.
@@ -1518,6 +1536,28 @@ mod tests {
     use crate::commands::util::to_forward_slash;
     use std::fs;
     use tempfile::TempDir;
+
+    #[test]
+    fn a_fetched_dependency_has_the_page_of_its_locked_repository() {
+        let mut lockfile = Lockfile::new();
+        lockfile.insert(LockEntry {
+            name: "http".to_string(),
+            url: "https://token@example.test/me/http.git".to_string(),
+            reference: GitReference::Tag("v0.1.0".to_string()),
+            resolved_sha: "0".repeat(40),
+            registry_version: None,
+        });
+        let page = |name: &str, root: &str| {
+            fetched_from("/app".into(), &lockfile, name, &Utf8PathBuf::from(root))
+        };
+        assert_eq!(
+            page("http", "/app/_build/deps/http").as_deref(),
+            Some("https://example.test/me/http")
+        );
+        assert_eq!(page("other", "/app/_build/deps/other"), None);
+        // Overridden with a directory: the lock file still has the old entry.
+        assert_eq!(page("http", "/work/http"), None);
+    }
 
     #[test]
     fn test_topological_sort_linear_chain() {

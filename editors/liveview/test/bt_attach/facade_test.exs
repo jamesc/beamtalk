@@ -82,6 +82,8 @@ defmodule BtAttach.FacadeTest do
       do:
         record({:browse_native_module_source, module}) && {:value, %{"backing_module" => module}}
 
+    def packages, do: record({:packages}) && {:ok, [%{"name" => "http"}]}
+
     # BT-2903 (ADR 0108 Phase 8): the "Type Aliases" browse op.
     def browse_type_aliases,
       do: record({:browse_type_aliases}) && {:value, [%{"name" => "RestartStrategy"}]}
@@ -229,7 +231,7 @@ defmodule BtAttach.FacadeTest do
                      senders implementors required_methods conforming_classes type_users
                      callers_of_native_module keyword_selector symbols
                      git_status git_diff git_log
-                     autoflush project)a do
+                     autoflush project packages)a do
         assert Facade.capability(read) == :read, "#{read} should be :read"
       end
 
@@ -383,6 +385,11 @@ defmodule BtAttach.FacadeTest do
                {:value, %{"class" => "Counter"}}
 
       assert {:browse_protocols, "Counter", "instance"} in RecordingClient.calls()
+    end
+
+    test "packages routes with no params, also for an Observer's read" do
+      assert Facade.dispatch(:packages, %{}) == {:ok, [%{"name" => "http"}]}
+      assert {:packages} in RecordingClient.calls()
     end
 
     # BT-2648: the native-modules enumeration + module-keyed native source view.

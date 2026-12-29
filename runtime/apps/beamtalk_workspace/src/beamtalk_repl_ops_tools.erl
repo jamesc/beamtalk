@@ -238,12 +238,25 @@ packages() ->
     lists:filtermap(
         fun({beamtalk_string, Name}) ->
             try beamtalk_package:named(Name) of
-                #{version := Version, classes := Classes, dependencies := Dependencies} ->
+                #{
+                    version := Version,
+                    classes := Classes,
+                    dependencies := Dependencies,
+                    description := Description,
+                    licenses := Licenses,
+                    repository := Repository,
+                    documentation := Documentation
+                } ->
                     {true, #{
                         <<"name">> => Name,
                         <<"version">> => text(Version),
                         <<"class_count">> => length(Classes),
-                        <<"dependencies">> => [text(D) || D <- Dependencies]
+                        <<"dependencies">> => [text(D) || D <- Dependencies],
+                        <<"description">> => text_or_null(Description),
+                        <<"licenses">> => [text(L) || L <- Licenses],
+                        <<"repository">> => text_or_null(Repository),
+                        <<"documentation">> => text_or_null(Documentation),
+                        <<"fetched_from">> => fetched_from(Name)
                     }}
             catch
                 error:#{error := #beamtalk_error{kind = package_not_found}} -> false
@@ -251,6 +264,17 @@ packages() ->
         end,
         beamtalk_package:all()
     ).
+
+-spec fetched_from(binary()) -> binary() | null.
+fetched_from(Name) ->
+    case beamtalk_package:fetched_from(Name) of
+        undefined -> null;
+        Page -> Page
+    end.
+
+-spec text_or_null(beamtalk_string:t() | nil) -> binary() | null.
+text_or_null(nil) -> null;
+text_or_null(Text) -> text(Text).
 
 -spec text(beamtalk_string:t() | binary()) -> binary().
 text(Text) ->

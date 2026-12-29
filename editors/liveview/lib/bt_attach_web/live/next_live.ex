@@ -38,6 +38,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Find
   alias BtAttachWeb.Live.Next.Native
   alias BtAttachWeb.Live.Next.Objects
+  alias BtAttachWeb.Live.Next.Packages
   alias BtAttachWeb.Live.Next.Panel
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.Review
@@ -61,6 +62,7 @@ defmodule BtAttachWeb.NextLive do
     erlang: :code,
     module: :code,
     alias: :code,
+    package: :code,
     uses: :code,
     tests: :code,
     objects: :objects,
@@ -198,6 +200,7 @@ defmodule BtAttachWeb.NextLive do
      |> Find.close()
      |> Structure.close()
      |> clear_unread()
+     |> Code.forget_package()
      |> read()
      |> Code.leave_note()
      |> Tests.keep()
@@ -215,6 +218,7 @@ defmodule BtAttachWeb.NextLive do
         method: nil,
         erlang: nil,
         alias: nil,
+        package: nil,
         uses: nil,
         object: nil,
         processes: nil
@@ -227,6 +231,7 @@ defmodule BtAttachWeb.NextLive do
     socket = if place == :object, do: socket, else: Objects.leave(socket)
     socket = if place in [:erlang, :module], do: socket, else: assign(socket, :erlang, nil)
     socket = if place == :alias, do: socket, else: assign(socket, :alias, nil)
+    socket = if place == :package, do: socket, else: assign(socket, :package, nil)
     socket = if @view_of[place] == :objects, do: Objects.load(socket), else: socket
 
     socket |> read(place, params) |> Code.leave_editor() |> Structure.leave()
@@ -271,6 +276,9 @@ defmodule BtAttachWeb.NextLive do
 
   defp read(socket, :alias, %{"name" => name}),
     do: socket |> Aliases.show(name) |> title(name)
+
+  defp read(socket, :package, %{"name" => name}),
+    do: socket |> Packages.show(name) |> title(name)
 
   defp read(socket, :uses, %{"selector" => selector}),
     do: socket |> Code.show_uses(selector) |> title(selector)
@@ -1012,6 +1020,7 @@ defmodule BtAttachWeb.NextLive do
   defp shown_row(%{closed: true} = assigns),
     do: if(not shut?(assigns), do: shown_row(%{assigns | closed: false}))
 
+  defp shown_row(%{package: %{name: name}}), do: Paths.package(name)
   defp shown_row(%{alias: %{name: name}}), do: Paths.alias(name)
   defp shown_row(%{erlang: %{class: nil, module: module}}), do: Paths.module(module)
 

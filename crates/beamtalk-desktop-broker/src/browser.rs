@@ -24,6 +24,23 @@ fn browser_command(os: &str, env: &Env) -> Option<(&'static str, &'static [&'sta
     }
 }
 
+/// Whether there is a screen to open anything on.
+#[must_use]
+pub fn has_screen(env: &Env) -> bool {
+    browser_command(std::env::consts::OS, env).is_some()
+}
+
+/// Start the installed `program`, which goes on by itself.
+///
+/// # Errors
+///
+/// If it can't be started. The error names it.
+pub fn start_program(program: &Path, args: &[&str]) -> io::Result<()> {
+    let mut command = Command::new(program);
+    command.args(args);
+    start(command, &program.to_string_lossy())
+}
+
 /// Open `address` in the browser; does nothing where there is no screen.
 ///
 /// The operating system picks the program by what `address` is, so the caller

@@ -66,6 +66,8 @@ pub mod oidc_guard;
 pub mod port;
 /// When projects were last open, and which ones the list leaves out.
 pub mod projects;
+/// What a release publishes, fetched and checked.
+pub mod published;
 /// Two-stage readiness probe (HTTP up, then `/readiness`).
 pub mod readiness;
 /// Orphan reaping: PID-file sweep hardened against PID reuse.
@@ -76,6 +78,8 @@ pub mod search_path;
 pub mod sname;
 /// Spawn a per-workspace front with the required env/posture.
 pub mod spawn;
+#[cfg(all(test, unix))]
+mod test_program;
 /// Windows Job Object wrapper tying a spawned front's process tree to this
 /// handle's lifetime — see the module doc comment for why
 /// `Child::kill()` alone is not enough on Windows. Shared with

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use beamtalk_desktop_broker::ide_release::launcher_version;
 use beamtalk_desktop_broker::ide_source::{self, Archive, Choice, Ide};
-use beamtalk_desktop_broker::{cli_ops, discovery};
+use beamtalk_desktop_broker::{cli_ops, discovery, published};
 use beamtalk_process::erl::Env;
 use tauri::AppHandle;
 use tauri_plugin_dialog::MessageDialogKind;
@@ -38,15 +38,7 @@ pub fn launcher_for(app: &AppHandle, state: &AppState, id: &str) -> Result<PathB
     };
     let archive = match choice(state, bundled, &version) {
         Choice::Here(ide) => return Ok(ide.launcher()),
-        // Only the newest nightly has its IDE published.
-        Choice::Published(archive)
-            if archive.is_nightly()
-                && !locked(&state.declined).contains(&version)
-                && projects::installed_version(state).as_ref() != Some(&version) =>
-        {
-            return Ok(own);
-        }
-        Choice::Published(archive) if !locked(&state.declined).contains(&version) => archive,
+        Choice::Published(archive) if is_offered(state, &archive, &version) => archive,
         Choice::Published(_) | Choice::None => return Ok(own),
     };
     let name = discovery::workspace_name(id);
@@ -100,7 +92,7 @@ pub fn ready_for_browser(app: &AppHandle, state: &AppState, id: &str) -> Result<
         return Ok(true);
     }
     // What isn't published `beamtalk ide` says itself, and what to do then.
-    match Archive::published_for(&version, &ide_source::platform(), tree.as_deref()) {
+    match Archive::published_for(&version, &published::platform(), tree.as_deref()) {
         Ok(archive) => {
             let title = "Download the IDE?";
             Ok(offer(app, id, title, "Cancel", &archive, &version)?.is_some())
@@ -118,7 +110,7 @@ pub fn seen(state: &AppState, runs: &str) -> VersionView {
         Launcher::Bundled(_) if state.known_search_path().is_none() => true,
         Launcher::Bundled(bundled) => match choice(state, bundled, runs) {
             Choice::Here(_) => true,
-            Choice::Published(_) => !locked(&state.declined).contains(runs),
+            Choice::Published(archive) => is_offered(state, &archive, runs),
             Choice::None => false,
         },
     };
@@ -126,10 +118,18 @@ pub fn seen(state: &AppState, runs: &str) -> VersionView {
     VersionView::new(runs, if fits { Some(runs) } else { own.as_deref() })
 }
 
+/// Whether `archive` is offered for a workspace that runs `version`: not after a
+/// no. Of the nightlies only the newest has its IDE published, so there it must
+/// be the installed one.
+fn is_offered(state: &AppState, archive: &Archive, version: &str) -> bool {
+    !locked(&state.declined).contains(version)
+        && (!archive.is_nightly() || projects::installed_version(state).as_deref() == Some(version))
+}
+
 fn choice(state: &AppState, bundled: &Path, version: &str) -> Choice {
     beamtalk_workspace::beamtalk_root_dir().map_or(Choice::None, |root| {
         let tree = source_tree(state);
-        let platform = ide_source::platform();
+        let platform = published::platform();
         ide_source::choose(&root, tree.as_deref(), bundled, version, &platform)
     })
 }
@@ -171,7 +171,7 @@ fn offer(
             &Env::from_process(),
             &root,
             version,
-            ide_source::fetch,
+            published::fetch,
             || tracing::info!("waiting for another download of an IDE"),
         )
         .map(Some)
@@ -180,4 +180,26 @@ fn offer(
             let why: Vec<_> = e.chain().map(ToString::to_string).collect();
             format!("{}.", why.join(": "))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use beamtalk_desktop_broker::ide_source::choose;
+
+    #[test]
+    fn a_nightly_that_is_not_installed_and_one_declined_are_not_offered() {
+        // Without a `beamtalk`, no nightly is the installed one.
+        let state = AppState::new(Launcher::Bundled(PathBuf::new()));
+        let nowhere = Path::new("/nonexistent");
+        let of = |version: &str| match choose(nowhere, None, nowhere, version, "linux-x86_64") {
+            Choice::Published(archive) => archive,
+            _ => panic!("{version} has no published IDE"),
+        };
+        let nightly = "0.12.0-nightly+abc1234";
+        assert!(is_offered(&state, &of("0.12.0"), "0.12.0"));
+        assert!(!is_offered(&state, &of(nightly), nightly));
+        locked(&state.declined).insert("0.12.0".to_string());
+        assert!(!is_offered(&state, &of("0.12.0"), "0.12.0"));
+    }
 }
