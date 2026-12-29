@@ -1070,6 +1070,13 @@ impl CoreErlangGenerator {
         let class_term = self.fresh_temp_var("Class");
         let err0 = self.fresh_temp_var("Err");
         let err1 = self.fresh_temp_var("Err");
+        // BT-7386: the line goes on the call itself, since erlc doesn't take it
+        // from an annotation on the `let` around it.
+        let raise = self.annotate_current_send_call(form::call(
+            "beamtalk_error",
+            "raise",
+            [leaf::var(err1.clone())],
+        ));
         docvec![
             "let ",
             leaf::var(class_term.clone()),
@@ -1079,12 +1086,10 @@ impl CoreErlangGenerator {
             start(leaf::var(class_term))
                 .message(leaf::var(msg_var.to_string()))
                 .build(
-                    vec![ErrorBinding::plain(err0), ErrorBinding::plain(err1.clone()),],
+                    vec![ErrorBinding::plain(err0), ErrorBinding::plain(err1)],
                     Document::Str(" "),
                 ),
-            "call 'beamtalk_error':'raise'(",
-            leaf::var(err1),
-            ")",
+            raise,
         ]
     }
 
