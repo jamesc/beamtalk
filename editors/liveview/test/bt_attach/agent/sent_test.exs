@@ -16,8 +16,8 @@ defmodule BtAttach.Agent.SentTest do
   end
 
   test "of a long one, or one of several lines, the rest is there to open" do
-    assert %{what: "body: One", sent: "body: One\nTwo\nid: 1"} =
-             step(%{"body" => "One\nTwo", "id" => 1})
+    assert %{what: "body: One", sent: "body: One\n  id: 2\nid: 1"} =
+             step(%{"body" => "One\nid: 2", "id" => 1})
 
     long = String.duplicate("a", 5_000)
     assert %{what: line, sent: "body: " <> ^long} = step(%{"body" => long})

@@ -422,7 +422,10 @@ defmodule BtAttach.Agent.Claude do
     # The full name stays, so that it can't be taken for a tool of the workspace.
     case Servers.tool(tool) do
       {server, short} ->
-        lines = for {name, text} <- Sent.fields(input), do: "#{name}: #{text}"
+        # A text's further lines are set in, so that none looks like another value.
+        lines =
+          for {name, text} <- Sent.fields(input),
+              do: "#{name}: #{Regex.replace(~r/\R/u, text, "\\0  ")}"
 
         %{
           tool: tool,
