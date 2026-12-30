@@ -801,19 +801,25 @@ holder_text(#{pid := Pid, class := Class, name := Name, function := Function}) -
         lists:join(<<" ">>, Labels ++ [pid_to_list(Pid)]), <<" in ">>, Function
     ]).
 
-%% The processes still running `ModuleName`'s old code.
+%% The processes still running `ModuleName`'s old code. Each process answers for itself, once it is
+%% scheduled. So all are asked before the first answer is awaited: one after the other, a busy
+%% machine takes a turn of its scheduler for each process (BT-7470).
 -spec old_code_holders(atom()) -> [pid()].
 old_code_holders(ModuleName) ->
+    Asked = [{P, ask_for_old_code(P, ModuleName)} || P <- processes(), P =/= self()],
     [
         P
-     || P <- processes(),
-        P =/= self(),
-        try erlang:check_process_code(P, ModuleName) of
-            Holds -> Holds
-        catch
-            _:_ -> false
+     || {P, Ref} <- Asked,
+        receive
+            {check_process_code, Ref, Holds} -> Holds =:= true
         end
     ].
+
+-spec ask_for_old_code(pid(), atom()) -> reference().
+ask_for_old_code(Pid, ModuleName) ->
+    Ref = make_ref(),
+    async = erlang:check_process_code(Pid, ModuleName, [{async, Ref}]),
+    Ref.
 
 -doc """
 The error for a load that kept finding old code of `ModuleName` (BT-5724): it
