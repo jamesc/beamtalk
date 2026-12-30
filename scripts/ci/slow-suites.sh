@@ -21,7 +21,10 @@ matches() {
   [[ "$answer" == true ]]
 }
 
-if printf '%s\n' "$paths" | "$root/scripts/ci/corpus-gate.sh"; then
+# The gate exits with 1 for "no". With any other error it has not said so.
+corpus=0
+printf '%s\n' "$paths" | "$root/scripts/ci/corpus-gate.sh" || corpus=$?
+if [[ $corpus != 1 ]]; then
   echo "just test-corpus"
 fi
 if matches rust; then

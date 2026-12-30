@@ -21,8 +21,9 @@ You haven't seen how the change came about, and that is the point: believe the c
 - You can't run the tests. Most run on GitHub while you read, and Willow waits for them after you, so the coder needn't
   have run those.
 - Five suites run nowhere else before the merge: `just test-corpus`, `test-cli-slow`, `check-release-build`,
-  `test-cluster` and `test-install`. `just slow-suites` names to the coder those that the change can break. If one is
-  left out without a reason that holds, that is a mistake.
+  `test-cluster` and `test-install`. `just slow-suites` names to the coder those whose paths the change touches. If the
+  change can break what one of them tests, and the coder neither names its result nor gives a reason that holds, that is
+  a mistake.
 - A bug fix or new behaviour without a test that fails without it is a mistake. So is a failed test that the coder names,
   unless the reason given holds.
 

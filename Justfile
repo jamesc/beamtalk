@@ -285,7 +285,7 @@ slow-suites:
     #!/usr/bin/env bash
     set -euo pipefail
     base="$(git merge-base HEAD origin/main)"
-    suites="$( { git diff --name-only "$base"; git ls-files --others --exclude-standard; } | scripts/ci/slow-suites.sh)"
+    suites="$( { git diff --name-only --no-renames "$base"; git ls-files --others --exclude-standard; } | scripts/ci/slow-suites.sh)"
     echo "${suites:-none}"
 
 # Run local CI checks, skipping the slow suites when the diff (vs origin/main,
