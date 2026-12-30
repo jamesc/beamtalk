@@ -199,9 +199,10 @@ defmodule BtAttach.Agent.Servers do
   @spec names(t()) :: [String.t()]
   def names(servers), do: Enum.sort(Map.keys(servers.addresses))
 
-  @doc "Whether Claude Code would get the same from both."
+  @doc "Whether Claude Code would get the same from both. It is told what was left out, too."
   @spec same?(t(), t()) :: boolean()
-  def same?(one, other), do: one.definitions.() == other.definitions.()
+  def same?(one, other),
+    do: one.definitions.() == other.definitions.() and one.refused == other.refused
 
   @doc "The server that a tool belongs to, and the tool's own name: `mcp__<server>__<tool>`."
   @spec tool(term()) :: {String.t(), String.t()} | nil

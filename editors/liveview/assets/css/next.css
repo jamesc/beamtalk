@@ -202,7 +202,6 @@ html[data-mac] .key-ctrl, html:not([data-mac]) .key-cmd { display: none; }
 .entry .failed p { margin: 0; }
 .work .doc pre.doc-code { background: var(--bg); }
 .folding.short { max-height: 300px; overflow: hidden; mask-image: linear-gradient(#000 75%, transparent); }
-.said .folding.short { max-height: 200px; }
 .entry .more { padding: 2px 8px; }
 /* Most runs are over before this would show. */
 .entry .now { animation: later .4s step-end; }
@@ -236,9 +235,8 @@ html[data-mac] .key-ctrl, html:not([data-mac]) .key-cmd { display: none; }
 .talk { gap: 8px; }
 .talk > :is(.mute, .note) { padding: 0 4px; }
 .talk .entry .given, .talk .entry .note { line-height: 20px; }
-/* What the agent says and does hangs on a line of its colour. */
-.said:not(.question, .note), .ask.may { margin-left: 5px; }
-.said:not(.question, .note, .steps .said) { padding-left: 6px; border-left: 2px solid color-mix(in srgb, var(--ask) 35%, transparent); }
+/* What the agent says is plain text over the whole width. What the person asked is in a
+   bubble on the right, and what they ran in a grey line. */
 .said.steps .said { margin-left: 15px; }
 .quoted { margin-bottom: 4px; padding-left: 7px; border-left: 2px solid var(--ask); color: var(--mute); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 126px; overflow-y: auto; }
 .named-class { color: var(--amberink); }
@@ -247,13 +245,12 @@ html[data-mac] .key-ctrl, html:not([data-mac]) .key-cmd { display: none; }
 .instead { align-self: flex-start; margin: 0 8px; color: var(--ask); }
 .instead.right { align-self: flex-end; margin: -6px 4px 0; color: var(--amberink); }
 .said { min-width: 0; overflow-wrap: anywhere; }
-.said:is(.text, .note, .error) { padding-right: 4px; }
-.said.note { padding-left: 4px; }
+.said:is(.text, .note, .error, .changed) { padding-inline: 4px; }
 .said.question { align-self: flex-end; max-width: 88%; padding: 4px 10px; border-radius: 10px; background: var(--askbg); }
 .said.note { color: var(--mute); }
 /* What was changed for a question ends what was said to it. */
 .said.changed { margin-top: -4px; }
-.said.changed p { margin: 0; padding: 0 4px 0 0; line-height: 20px; }
+.said.changed p { margin: 0; line-height: 20px; }
 .said.changed .link + .link, .said.changed .mute + .link { margin-left: 8px; }
 /* Which question a change was made for: as much of it as there is room. */
 .link.asked { display: block; flex: 0 1 auto; min-width: 0; max-width: 32ch; align-content: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -279,6 +276,12 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .may { animation: settle .5s step-end; }
 @keyframes settle { from { pointer-events: none; } }
 .may .line { gap: 6px 8px; }
+/* A value stays right of its name, so that no line of it looks like another field. */
+.may .sent { display: flex; align-items: baseline; gap: 8px; margin: 0; }
+.may .sent > :first-child { flex: 0 1 auto; max-width: 45%; }
+.may .sent > :last-child { flex: 1; min-width: 0; }
+/* The text of an issue: where it begins and ends has to show, as it can look like a field. */
+.may .written { margin: 2px 0 6px; padding: 1px 0 1px 8px; border-left: 2px solid var(--edge); }
 .may form.line { flex-wrap: nowrap; }
 .may .btn { min-height: 26px; white-space: normal; }
 .may .field { min-height: 26px; }
