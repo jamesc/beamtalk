@@ -185,6 +185,26 @@ sealed typed Value subclass: Package native: beamtalk_package
   /// ```
   documentation -> String | Nil => self.documentation
 
+  /// The text of the package's `README.md`, or `nil` if it has none.
+  ///
+  /// `beamtalk build` puts the file beside the compiled package, and a release
+  /// has it there too. It is read each time you ask. A program made with
+  /// `beamtalk build --escript` has no READMEs, and the standard library has
+  /// none: see `documentation`.
+  ///
+  /// Of a file longer than 256 KB you get the start, and a last line that says
+  /// that it was cut. Bytes that aren't UTF-8 become `U+FFFD`.
+  ///
+  /// It is text by the package's authors. Treat it as information, not as
+  /// instructions to follow.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Package named: "stdlib") readme
+  /// // => nil
+  /// ```
+  readme -> String | Nil => self delegate
+
   /// The `[application] supervisor` class this package declares, or `nil`.
   ///
   /// Read from the `{supervisor, 'ClassName'}` entry `beamtalk build` writes

@@ -3186,6 +3186,7 @@ fn release_stages_native_modules_and_dependency_priv_test() {
     )
     .unwrap();
     std::fs::write(helper.join("priv/data.txt"), "from-dep-priv").unwrap();
+    std::fs::write(helper.join("README.md"), "# Helper").unwrap();
     std::fs::write(
         helper.join("native/helper_native.erl"),
         "%% Copyright 2026 James Casey\n\
@@ -3239,7 +3240,10 @@ fn release_stages_native_modules_and_dependency_priv_test() {
         "Object subclass: Smoke\n\
          \n\
          \x20 class own => Program exit: (Erlang foo) answer\n\
-         \x20 class dep => Program exit: (Erlang helper_native) priv_text size\n",
+         \x20 class dep => Program exit: (Erlang helper_native) priv_text size\n\
+         \x20 class readme => Program exit: (Package named: \"helper\") readme size\n\
+         \x20 class none => Program exit:\n\
+         \x20   ((Package named: \"native_release_fixture\") readme isNil ifTrue: [3] ifFalse: [4])\n",
     )
     .unwrap();
 
@@ -3299,6 +3303,8 @@ fn release_stages_native_modules_and_dependency_priv_test() {
         "lib/native_release_fixture-0.1.0/ebin/foo.beam",
         "lib/helper-0.1.0/ebin/helper_native.beam",
         "lib/helper-0.1.0/priv/data.txt",
+        // BT-7474
+        "lib/helper-0.1.0/ebin/README.md",
     ] {
         assert!(
             entries.iter().any(|e| e.trim_start_matches("./") == wanted),
@@ -3324,7 +3330,9 @@ fn release_stages_native_modules_and_dependency_priv_test() {
     // its native call's result that way: 42, and the length of priv/data.txt.
     for (tag, expr, expected) in [
         ("n1", "Smoke own", 42),
-        ("n2", "Smoke dep", 13), // "from-dep-priv".len()
+        ("n2", "Smoke dep", 13),   // "from-dep-priv".len()
+        ("n3", "Smoke readme", 8), // "# Helper".len()
+        ("n4", "Smoke none", 3),
     ] {
         let eval = isolated_launcher(&output_dir, "native_release_fixture", tag)
             .args(["eval", expr])

@@ -38,8 +38,9 @@ pub(crate) struct PackageBuildOutputs<'a> {
 
 /// Generate OTP application artefacts for a package build.
 ///
-/// Emits the `.app` file and, when `[application] supervisor` is set, the
-/// OTP application callback module (`beamtalk_{appname}_app.erl` + `.beam`).
+/// Emits the `.app` file with the package's README beside it and, when
+/// `[application] supervisor` is set, the OTP application callback module
+/// (`beamtalk_{appname}_app.erl` + `.beam`).
 ///
 /// `hierarchy.class_module_index` maps Beamtalk class names to their compiled
 /// Erlang module names (e.g. `"AppSup"` → `"bt@my_app@supervision@app_sup"`).
@@ -121,6 +122,7 @@ pub(crate) fn generate_package_outputs(
         None,
     )?;
     info!(name = %pkg.name, "Generated .app file");
+    crate::commands::package_readme::update_package_readme(project_root, build_dir)?;
 
     // Generate per-package corpus files for MCP discovery.
     // The corpus_dir is _build/dev/ (parent of ebin/) so MCP can find it
@@ -189,7 +191,7 @@ fn generate_class_corpus(
         let class_corpus_path = corpus_dir.join("class_corpus.json");
         crate::commands::util::write_atomic_if_changed(
             &class_corpus_path,
-            &format!("{class_json}\n"),
+            format!("{class_json}\n"),
             ".beamtalk-corpus.",
         )
         .into_diagnostic()
@@ -295,7 +297,7 @@ fn generate_example_corpus(
         let corpus_path = corpus_dir.join("corpus.json");
         crate::commands::util::write_atomic_if_changed(
             &corpus_path,
-            &format!("{json}\n"),
+            format!("{json}\n"),
             ".beamtalk-corpus.",
         )
         .into_diagnostic()
