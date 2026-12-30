@@ -104,7 +104,7 @@ Workspace unbind: #answer                 // => nil
 | `classes`, `testClasses` | `List(Behaviour)` | loaded classes that have a source file; those that inherit from `TestCase` |
 | `dependencies` | `Dictionary(String, Package)` | the direct dependencies |
 | **Testing** | | |
-| `test`, `test: AClass` | `TestResult` | run all loaded test classes, or one: `(Workspace test: CounterTest) failed` |
+| `test`, `test: AClass` | `TestResult` | run all loaded test classes except the samples in `test/fixtures/`, or one: `(Workspace test: CounterTest) failed` |
 | `recheckImage` | `Dictionary` | [check all classes again](guide-live-code.md#re-checking-callers) |
 | **Saving** | | [Saving Live Edits](guide-live-code.md#saving-live-edits) |
 | `changes` | `ChangeLog` | the edits that aren't in the files yet |

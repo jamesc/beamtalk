@@ -221,7 +221,9 @@ matches.
 - **Other keys are ignored** at every level. So `"a" => #{}` matches any map under
   `"a"`, not only an empty one, as `#{}` does for a whole arm today. (Since
   BT-7403 "any map" is any `Dictionary`: `#{}` matches no `Value`, and no map
-  pattern matches an `Array`, a `Set` or a `Bag`, whose keys are the runtime's own.)
+  pattern matches an `Array`, a `Set` or a `Bag`, whose keys are the runtime's own.
+  Since BT-7449 that holds for every value that the runtime builds: a map pattern
+  reads only fields that a class declares.)
 - **Tagged maps.** A nested map pattern also matches a `Value` that has those
   fields, as one inside a tuple does today. It looks at the stored keys only, so
   a field that a hot reload added later is not filled in, although it is for the
