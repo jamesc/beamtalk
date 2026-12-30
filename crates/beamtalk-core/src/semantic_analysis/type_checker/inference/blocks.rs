@@ -1442,6 +1442,8 @@ impl TypeChecker {
         // Per block-argument position: the block param type lists
         // contributed by each participating union member.
         let mut per_position: Vec<Vec<Vec<InferredType>>> = vec![Vec::new(); arguments.len()];
+        // How many members may be the receiver: all but nil.
+        let mut receivers = 0;
 
         for member in members {
             // What is left of a class answers as the class (ADR 0102 §5).
@@ -1455,13 +1457,17 @@ impl TypeChecker {
                 // A singleton member (`#foo`) resolves through `Symbol`,
                 // mirroring `infer_union_message_send`'s member resolution.
                 InferredType::Singleton { .. } => ("Symbol", &[]),
-                _ => continue, // Dynamic / other non-Known member: no method to resolve.
+                _ => {
+                    receivers += 1;
+                    continue; // Dynamic / other non-Known member: no method to resolve.
+                }
             };
             // Nil is expected to be guarded by isNil/notNil checks;
             // it never contributes a block-param resolution here either.
             if WellKnownClass::from_str(resolve_name).is_some_and(WellKnownClass::is_nil_class) {
                 continue;
             }
+            receivers += 1;
             if !hierarchy.has_class(resolve_name) {
                 continue;
             }
@@ -1531,7 +1537,13 @@ impl TypeChecker {
         // `infer_args_with_dynamic_block_params` behaviour for that argument.
         for (i, arg) in arguments.iter().enumerate() {
             if let Expression::Block(block) = arg {
-                match Self::merge_union_block_param_types(&per_position[i], &self.cx(hierarchy)) {
+                // A member without a contribution doesn't say what it passes.
+                let silent = per_position[i].len() < receivers;
+                match Self::merge_union_block_param_types(
+                    &per_position[i],
+                    silent,
+                    &self.cx(hierarchy),
+                ) {
                     Some(param_types) => {
                         arg_types[i] = self.infer_block_with_typed_params(
                             block,
@@ -1565,9 +1577,11 @@ impl TypeChecker {
     /// concrete type, but not the same one, give their union (BT-7418): the
     /// element of a `List(A) | List(B)` is an `A | B`. Falls back to
     /// `Dynamic(UnannotatedParam)` when no member contributed a concrete type,
-    /// or concrete types disagree next to an unknown one or an `Object`.
+    /// or concrete types disagree next to an unknown one, an `Object`, or a
+    /// member that contributed nothing (`silent`).
     pub(in crate::semantic_analysis::type_checker) fn merge_union_block_param_types(
         contributions: &[Vec<InferredType>],
+        silent: bool,
         cx: &TypeCx<'_>,
     ) -> Option<Vec<InferredType>> {
         let arity = contributions.first()?.len();
@@ -1578,7 +1592,7 @@ impl TypeChecker {
             (0..arity)
                 .map(|slot| {
                     let mut concrete: Vec<InferredType> = Vec::new();
-                    let mut unknown = false;
+                    let mut unknown = silent;
                     for ty in contributions.iter().map(|c| &c[slot]) {
                         unknown |= cx.is_open(ty);
                         if !matches!(ty, InferredType::Dynamic(_)) && !concrete.contains(ty) {

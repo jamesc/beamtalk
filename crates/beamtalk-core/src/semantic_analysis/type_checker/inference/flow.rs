@@ -93,7 +93,8 @@ impl TypeChecker {
     ///
     /// The annotation is the declared type of the local and wins over any
     /// inferred position type, exactly as in `x :: T := expr`. It is trusted,
-    /// not tested at runtime. For a tuple position whose type is known, an
+    /// not tested at runtime. For a tuple position, or an element of a
+    /// collection ([`Self::sequence_positions`]), whose type is known, an
     /// incompatible annotation draws the same assignment-mismatch warning as
     /// `x :: T := expr`.
     pub(in crate::semantic_analysis::type_checker) fn bind_annotated_destructure_vars(
@@ -108,6 +109,10 @@ impl TypeChecker {
                 &Self::non_nil_type(value_ty, &self.structural_cx()),
                 elements.len(),
             ),
+            Pattern::Array { elements, .. } | Pattern::List { elements, .. } => self
+                .sequence_positions(pattern, value_ty, hierarchy)
+                .and_then(|(element, _)| element)
+                .map(|element| vec![element; elements.len()]),
             _ => None,
         };
         let mut annotated: Vec<(
@@ -460,7 +465,9 @@ impl TypeChecker {
         ),
     ) {
         match pattern {
-            Pattern::Tuple { elements, .. } => {
+            Pattern::Tuple { elements, .. }
+            | Pattern::Array { elements, .. }
+            | Pattern::List { elements, .. } => {
                 for (i, e) in elements.iter().enumerate() {
                     if let Pattern::Type { binding, class, .. } = e {
                         visit(binding, class, Some(i));
@@ -468,15 +475,8 @@ impl TypeChecker {
                         Self::collect_type_patterns(e, &mut |b, c, _| visit(b, c, None));
                     }
                 }
-            }
-            Pattern::Array { elements, .. } => {
-                for e in elements {
-                    Self::collect_type_patterns(e, &mut |b, c, _| visit(b, c, None));
-                }
-            }
-            Pattern::List { elements, tail, .. } => {
-                for e in elements.iter().chain(tail.as_deref()) {
-                    Self::collect_type_patterns(e, &mut |b, c, _| visit(b, c, None));
+                if let Pattern::List { tail: Some(t), .. } = pattern {
+                    Self::collect_type_patterns(t, &mut |b, c, _| visit(b, c, None));
                 }
             }
             Pattern::Map { pairs, .. } => {

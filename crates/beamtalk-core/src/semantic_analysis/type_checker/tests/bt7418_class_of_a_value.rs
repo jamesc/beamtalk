@@ -90,6 +90,57 @@ fn the_element_of_a_union_of_lists_is_one_of_their_elements() {
 }
 
 #[test]
+fn a_member_that_does_not_say_what_it_passes_leaves_the_element_unknown() {
+    // `Bag` may pass a `Bag`; nobody knows what `Elsewhere` passes.
+    for other in ["Bag", "Elsewhere", "Dynamic"] {
+        let source = format!(
+            "Object subclass: Bag\n  do: block => block value: self\n  bagOnly => 1\n\n\
+             typed Object subclass: Use\n  \
+             a: l :: List(Template) | List(Plain) | {other} -> Object => l do: [:x | x bagOnly]\n"
+        );
+        assert_eq!(in_class(&source), [""; 0], "{other}");
+    }
+}
+
+#[test]
+fn a_declared_type_in_a_destructured_collection_is_checked() {
+    let mismatches = |body: &str| {
+        diags_parse_ok_with_expect(&format!("{CLASSES}typed Object subclass: Use\n  {body}\n"))
+            .iter()
+            .filter(|d| d.message.contains("ype mismatch"))
+            .count()
+    };
+    for (body, expected) in [
+        (
+            "a: l :: List(String) -> Object =>\n    #(a :: Integer, b) := l\n    a",
+            1,
+        ),
+        (
+            "a: l :: Array(String) -> Object =>\n    #[_, b :: Integer] := l\n    b",
+            1,
+        ),
+        (
+            "a: l :: List(String) -> Object =>\n    #(a :: String, b) := l\n    a",
+            0,
+        ),
+        (
+            "a: l :: List(Object) -> Object =>\n    #(a :: Integer, b) := l\n    a",
+            0,
+        ),
+        (
+            "a: l :: List -> Object =>\n    #(a :: Integer, b) := l\n    a",
+            0,
+        ),
+        (
+            "a: l :: List(String | Integer) -> Object =>\n    #(a :: Integer, b) := l\n    a",
+            0,
+        ),
+    ] {
+        assert_eq!(mismatches(body), expected, "{body}");
+    }
+}
+
+#[test]
 fn a_destructured_collection_gives_its_elements() {
     assert_table(&[
         (
