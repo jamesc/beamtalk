@@ -113,3 +113,51 @@ fn a_slot_without_a_default_is_missing_where_the_runtime_says_so() {
     assert_eq!(missing("One(Integer)", "new"), 1);
     assert_eq!(missing("One(Integer | Nil)", "new"), 0);
 }
+
+/// The parameter of each subclass has the name of another parameter of
+/// `Pair(A, B)` or `Slot2(A, B)`: the type that the subclass gives must not be
+/// read in the parameters of the superclass.
+#[test]
+fn a_parameter_with_the_name_of_another_one_above_is_not_mixed_up() {
+    let construct = |header: &str, send: &str| {
+        mismatches(&format!(
+            "typed Actor subclass: Slot2(A, B)\n  state: left :: A | Nil = nil\n  \
+             state: right :: B | Nil = nil\n\ntyped {header}\n\n\
+             Object subclass: Use\n  class go => {send}\n"
+        ))
+    };
+    let one = "Pair(Integer, A) subclass: Tagged(A)";
+    let nested = "Pair(Integer, List(A)) subclass: Tagged(A)";
+    let swapped = "Pair(B, A) subclass: Tagged(A, B)";
+    for (header, map) in [
+        (one, "#{#left => 1, #right => \"x\"}"),
+        (nested, "#{#left => 1, #right => #(\"x\")}"),
+        (swapped, "#{#left => 1, #right => \"x\"}"),
+    ] {
+        assert_eq!(
+            construct(header, &format!("Tagged new: {map}")),
+            [""; 0],
+            "{header}"
+        );
+        let actor = header.replace("Pair", "Slot2");
+        assert_eq!(
+            construct(&actor, &format!("Tagged spawnWith: {map}")),
+            [""; 0],
+            "{actor}"
+        );
+    }
+    let wrong = "Tagged new: #{#left => \"x\", #right => \"x\"}";
+    assert_eq!(construct(one, wrong).len(), 1);
+
+    let write = |value: &str, ty: &str| {
+        mismatches(&format!(
+            "typed Actor subclass: Slot2(A, B)\n  state: left :: A | Nil = nil\n  \
+             state: right :: B | Nil = nil\n\n\
+             typed Slot2(Integer, A) subclass: Tagged(A)\n  \
+             go: x :: {ty} -> Object => {value}\n"
+        ))
+    };
+    assert_eq!(write("self.right := x", "A"), [""; 0]);
+    assert_eq!(write("self.left := x", "Integer"), [""; 0]);
+    assert_eq!(write("self.left := x", "String").len(), 1);
+}

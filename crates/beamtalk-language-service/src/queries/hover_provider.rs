@@ -1071,8 +1071,8 @@ fn literal_hover_info(lit: &Literal, span: Span) -> HoverInfo {
 /// Hover for the field name of a state-field access (`self.count`): the
 /// declared state type from the class hierarchy, when there is one.
 fn field_hover_info(field: &Identifier, env: &HoverEnv<'_>) -> HoverInfo {
-    // `inherited_field_type` returns a bare `EcoString` from
-    // `ClassHierarchy`, not a resolved `InferredType`, so it
+    // `ClassHierarchy::inherited_field_type` returns a
+    // `DeclaredType`, not a resolved `InferredType`, so it
     // never carries a `TypeProvenance::Aliased` tag the way
     // `type_map`'s `InferredType`s do for a local/parameter
     // value. Re-resolve through
