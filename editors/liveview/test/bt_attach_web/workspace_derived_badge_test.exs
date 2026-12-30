@@ -55,7 +55,7 @@ defmodule BtAttachWeb.WorkspaceDerivedBadgeTest do
   describe "System Browser derived-method badge (BT-2714)" do
     test "a synthetic selector shows a `derived` badge, a hand-written one does not",
          %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       # BT-2591: the class tree loads off the mount, so await the async fold before
       # navigating into a class.
       render_async(view, 5_000)
@@ -82,7 +82,7 @@ defmodule BtAttachWeb.WorkspaceDerivedBadgeTest do
   describe "System Browser method-row hover (BT-2735)" do
     test "a synthetic row's hover shows signature + first doc line; others fall back to the selector",
          %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_async(view, 5_000)
 
       html =
@@ -111,7 +111,7 @@ defmodule BtAttachWeb.WorkspaceDerivedBadgeTest do
 
   describe "compiler-derived method is read-only (BT-2714)" do
     setup %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_async(view, 5_000)
 
       view
@@ -166,7 +166,7 @@ defmodule BtAttachWeb.WorkspaceDerivedBadgeTest do
     # (workspace_browser_test.exs) is the slower, higher-fidelity signal for
     # the same regression.
     test "the hook mounts with no chord bound before any tab is open", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_async(view, 5_000)
 
       frag = Floki.parse_fragment!(render(view))
@@ -184,7 +184,7 @@ defmodule BtAttachWeb.WorkspaceDerivedBadgeTest do
     end
 
     test "the hook binds mod+s to submit once a method tab is open", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_async(view, 5_000)
 
       view

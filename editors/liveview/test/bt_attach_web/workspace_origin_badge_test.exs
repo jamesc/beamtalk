@@ -55,7 +55,7 @@ defmodule BtAttachWeb.WorkspaceOriginBadgeTest do
 
   describe "class-tree source-origin badges (BT-2641)" do
     test "a dependency class with a known package shows a DEP · <pkg> badge", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       # BT-2591: the class tree loads off the mount (`start_async(:mount_load, …)`),
       # so await the async fold before parsing the populated tree.
       render_async(view, 5_000)
@@ -82,7 +82,7 @@ defmodule BtAttachWeb.WorkspaceOriginBadgeTest do
     end
 
     test "a dependency class with no package falls back to a plain DEP badge", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_async(view, 5_000)
 
       # BT-2661: default is now Project — switch to Deps to render the dep rows.
@@ -103,7 +103,7 @@ defmodule BtAttachWeb.WorkspaceOriginBadgeTest do
     end
 
     test "a project class shows no source-origin badge", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       html = render_async(view, 5_000)
 
       # The row IS present in the tree (the async load has folded the classes in),

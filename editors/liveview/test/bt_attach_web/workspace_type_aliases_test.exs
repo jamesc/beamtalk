@@ -64,7 +64,7 @@ defmodule BtAttachWeb.WorkspaceTypeAliasesTest do
 
   describe "Type Aliases browser (ADR 0108 Phase 8, BT-2903)" do
     test "the panel defaults to Classes mode; alias rows are not in the tree", %{conn: conn} do
-      {:ok, _view, html} = live(owner_conn(conn), "/classic")
+      {:ok, _view, html} = live(owner_conn(conn), "/old-screens")
 
       assert html =~ ~s(aria-label="Browser mode")
       assert html =~ ~s(phx-value-mode="aliases")
@@ -74,7 +74,7 @@ defmodule BtAttachWeb.WorkspaceTypeAliasesTest do
     test "switching to Type Aliases mode lists aliases with expansion + package badges", %{
       conn: conn
     } do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       html = render_click(view, "browser_mode", %{"mode" => "aliases"})
 
@@ -99,7 +99,7 @@ defmodule BtAttachWeb.WorkspaceTypeAliasesTest do
     test "a parametric alias shows its parameters and a recursive one is marked (ADR 0164)", %{
       conn: conn
     } do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       html = render_click(view, "browser_mode", %{"mode" => "aliases"})
 
@@ -114,7 +114,7 @@ defmodule BtAttachWeb.WorkspaceTypeAliasesTest do
     test "switching to Type Aliases hides the Beamtalk method browser; Classes restores it", %{
       conn: conn
     } do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       html = render_click(view, "browser_select_class", %{"class" => "Counter"})
       assert html =~ ~s(class="tree sb-classdef")
@@ -131,7 +131,7 @@ defmodule BtAttachWeb.WorkspaceTypeAliasesTest do
     end
 
     test "an observer can browse type aliases (the op is :read)", %{conn: conn} do
-      {:ok, view, _html} = live(observer_conn(conn), "/classic")
+      {:ok, view, _html} = live(observer_conn(conn), "/old-screens")
 
       html = render_click(view, "browser_mode", %{"mode" => "aliases"})
 
@@ -142,7 +142,7 @@ defmodule BtAttachWeb.WorkspaceTypeAliasesTest do
 
   describe "alias source view (BT-3314)" do
     test "clicking a project-origin alias row shows its real source content", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_click(view, "browser_mode", %{"mode" => "aliases"})
 
       html =
@@ -160,7 +160,7 @@ defmodule BtAttachWeb.WorkspaceTypeAliasesTest do
     test "clicking a dependency-origin alias row degrades to the empty state, not an error", %{
       conn: conn
     } do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_click(view, "browser_mode", %{"mode" => "aliases"})
 
       html =
@@ -172,7 +172,7 @@ defmodule BtAttachWeb.WorkspaceTypeAliasesTest do
     end
 
     test "clicking a stdlib-origin alias row also degrades to the empty state", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_click(view, "browser_mode", %{"mode" => "aliases"})
 
       html =
@@ -185,7 +185,7 @@ defmodule BtAttachWeb.WorkspaceTypeAliasesTest do
     end
 
     test "clicking the same alias row again collapses the source view", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_click(view, "browser_mode", %{"mode" => "aliases"})
 
       html =
@@ -206,7 +206,7 @@ defmodule BtAttachWeb.WorkspaceTypeAliasesTest do
     end
 
     test "an observer can view alias source (the op is :read)", %{conn: conn} do
-      {:ok, view, _html} = live(observer_conn(conn), "/classic")
+      {:ok, view, _html} = live(observer_conn(conn), "/old-screens")
       render_click(view, "browser_mode", %{"mode" => "aliases"})
 
       html =

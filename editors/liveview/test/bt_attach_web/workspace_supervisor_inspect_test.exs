@@ -70,7 +70,7 @@ defmodule BtAttachWeb.WorkspaceSupervisorInspectTest do
   # straight after `live/2` races that load, so the seeded binding's Inspect
   # button may not exist yet (BT-5099).
   defp mount_settled(conn) do
-    {:ok, view, _html} = live(owner_conn(conn), "/classic")
+    {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
     render_async(view, 5_000)
     view
   end

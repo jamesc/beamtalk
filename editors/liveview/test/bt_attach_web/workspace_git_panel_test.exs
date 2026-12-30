@@ -75,7 +75,7 @@ defmodule BtAttachWeb.WorkspaceGitPanelTest do
         {:ok, %{branch: "feature", upstream: nil, ahead: 0, behind: 0, files: []}}
       )
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       # Open the Git tab — kicks off the async load. The handler returns
       # immediately (the socket is not blocked); the rendered HTML may still show
@@ -93,7 +93,7 @@ defmodule BtAttachWeb.WorkspaceGitPanelTest do
       # alive rather than crashing handle_async on an unmatched shape.
       StubWorkspaceClient.set_git_status(:bogus)
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_click(view, "dock_tab", %{"tab" => "git"})
 
       # The async result resolves and the panel leaves its "Loading…" state with an
@@ -115,7 +115,7 @@ defmodule BtAttachWeb.WorkspaceGitPanelTest do
          }}
       )
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_click(view, "dock_tab", %{"tab" => "git"})
 
       assert eventually(fn -> render(view) =~ "Showing the first 1 changed files" end)
@@ -126,7 +126,7 @@ defmodule BtAttachWeb.WorkspaceGitPanelTest do
         {:ok, %{branch: "feature", upstream: nil, ahead: 0, behind: 0, files: []}}
       )
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_click(view, "dock_tab", %{"tab" => "git"})
 
       assert eventually(fn -> render(view) =~ "feature" end)
@@ -148,7 +148,7 @@ defmodule BtAttachWeb.WorkspaceGitPanelTest do
          }}
       )
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_click(view, "dock_tab", %{"tab" => "git"})
       assert eventually(fn -> render(view) =~ "src/a.bt" end)
 
@@ -182,7 +182,7 @@ defmodule BtAttachWeb.WorkspaceGitPanelTest do
 
       StubWorkspaceClient.set_git_log({:error, :git_timeout})
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_click(view, "dock_tab", %{"tab" => "git"})
 
       assert eventually(fn -> render(view) =~ "git_timeout" end)
@@ -194,7 +194,7 @@ defmodule BtAttachWeb.WorkspaceGitPanelTest do
     test "with autoflush off, a class save does not shell out to git", %{conn: conn} do
       StubWorkspaceClient.set_autoflush(false)
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       # Open the Git tab and let its initial load settle, then clear the recorded
       # calls so the assertion sees only what the save triggers.
@@ -213,7 +213,7 @@ defmodule BtAttachWeb.WorkspaceGitPanelTest do
     test "with autoflush on, a class save refreshes the git panel", %{conn: conn} do
       StubWorkspaceClient.set_autoflush(true)
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_click(view, "dock_tab", %{"tab" => "git"})
       assert eventually(fn -> render(view) =~ "main" end)

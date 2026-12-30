@@ -72,7 +72,7 @@ defmodule BtAttachWeb.WorkspaceGotoDefinitionTest do
 
   describe "go-to-definition (BT-2666)" do
     test "clicking a class name opens its class definition tab", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       # BT-3315: await the mount-time start_async(:mount_load, …) — otherwise this
       # races the class-tree/browser-classes load under scheduler load or --cover.
@@ -90,7 +90,7 @@ defmodule BtAttachWeb.WorkspaceGotoDefinitionTest do
     test "clicking a selector with one implementor opens that method tab", %{conn: conn} do
       StubWorkspaceClient.set_implementors("increment", [site("Counter", "increment")])
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       html =
         render_hook(view, "goto_definition", %{
@@ -109,7 +109,7 @@ defmodule BtAttachWeb.WorkspaceGotoDefinitionTest do
       # A partial selector must NOT be what resolves.
       StubWorkspaceClient.set_implementors("fetch:", [site("Wrong", "fetch:")])
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       # Clicking `fetch:` sends the line through the token plus the rest of the
       # buffer as `suffix`, so the backend recovers `fetch:options:`.
@@ -128,7 +128,7 @@ defmodule BtAttachWeb.WorkspaceGotoDefinitionTest do
     test "clicking a later keyword part resolves the same full selector", %{conn: conn} do
       StubWorkspaceClient.set_implementors("at:put:", [site("Dictionary", "at:put:")])
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       html =
         render_hook(view, "goto_definition", %{
@@ -143,7 +143,7 @@ defmodule BtAttachWeb.WorkspaceGotoDefinitionTest do
     test "a keyword part whose send does not resolve is a no-definition flash", %{conn: conn} do
       # The stub resolves any `word:` text; with no implementors seeded the
       # full selector has none, so this is the graceful no-op (never a crash).
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       html =
         render_hook(view, "goto_definition", %{
@@ -158,7 +158,7 @@ defmodule BtAttachWeb.WorkspaceGotoDefinitionTest do
     test "a unary token is resolved as-is, ignoring keywords earlier on the line", %{conn: conn} do
       StubWorkspaceClient.set_implementors("at", [site("OrderedCollection", "at")])
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       html =
         render_hook(view, "goto_definition", %{
@@ -175,7 +175,7 @@ defmodule BtAttachWeb.WorkspaceGotoDefinitionTest do
         site("Ledger", "value")
       ])
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       # The popover renders within an open editor tab (where modifier-click
       # happens), so open a method tab first — the realistic mod-click context.
@@ -196,7 +196,7 @@ defmodule BtAttachWeb.WorkspaceGotoDefinitionTest do
     end
 
     test "an unresolved symbol is a graceful no-op flash", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       # No implementors seeded and not a known class → the no-op flash, no popover.
       html =
@@ -210,7 +210,7 @@ defmodule BtAttachWeb.WorkspaceGotoDefinitionTest do
       # Seed a selector with the SAME name as a class — the class wins (LSP order).
       StubWorkspaceClient.set_implementors("Counter", [site("Other", "Counter")])
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_async(view, 2_000)
 
@@ -222,7 +222,7 @@ defmodule BtAttachWeb.WorkspaceGotoDefinitionTest do
     end
 
     test "an empty token is ignored", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       html = render_hook(view, "goto_definition", %{"token" => "", "code" => ""})
 

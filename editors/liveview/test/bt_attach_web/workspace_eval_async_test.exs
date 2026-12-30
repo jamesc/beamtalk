@@ -90,7 +90,7 @@ defmodule BtAttachWeb.WorkspaceEvalAsyncTest do
   end
 
   defp mount_cockpit(conn) do
-    {:ok, view, _html} = live(conn, "/classic")
+    {:ok, view, _html} = live(conn, "/old-screens")
     render_async(view, 5_000)
     view
   end

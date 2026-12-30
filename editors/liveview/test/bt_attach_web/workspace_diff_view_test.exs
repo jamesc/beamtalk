@@ -67,7 +67,7 @@ defmodule BtAttachWeb.WorkspaceDiffViewTest do
       # Seed a net-vs-disk diff for the change the save below records.
       StubWorkspaceClient.set_change_diff("Counter", "increment", @diff)
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       # BT-3315: await the mount-time start_async(:mount_load, …) — otherwise this
       # races the class-tree/browser-classes load under scheduler load or --cover.
@@ -127,7 +127,7 @@ defmodule BtAttachWeb.WorkspaceDiffViewTest do
 
       StubWorkspaceClient.set_git_diff({:ok, %{worktree: @diff, staged: ""}})
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_click(view, "dock_tab", %{"tab" => "git"})
       assert eventually(fn -> render(view) =~ "src/counter.bt" end)
@@ -156,7 +156,7 @@ defmodule BtAttachWeb.WorkspaceDiffViewTest do
 
       StubWorkspaceClient.set_git_diff({:ok, %{worktree: "", staged: ""}})
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_click(view, "dock_tab", %{"tab" => "git"})
       assert eventually(fn -> render(view) =~ "bin.dat" end)

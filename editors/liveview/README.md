@@ -17,24 +17,20 @@ This is the productionised successor to the BT-2394 spike
   workspace's own formatter so display matches the Phase-1 browser; Transcript
   is subscribed through the `beamtalk_repl_subscriptions` facade (no direct
   `{subscribe, self()}` cast at gen_servers).
-- `lib/bt_attach_web/live/workspace_live.ex` — the old screens, at `/classic` (bug fixes
-  only, until they are deleted). Each mount gets its own workspace-supervised session;
-  eval state persists across evals within the session.
-  Its template is `workspace_live.html.heex`; the session lifecycle is in
-  `session_lifecycle.ex`, and the Tweaks and System Browser function components
-  are in `shell_components.ex` and `browser_components.ex`.
 - `lib/bt_attach_web/live/next_live.ex` — the IDE's screens at `/next` (ADR 0169).
-  `/` leads there (`home_controller.ex`), and `/next` is the address that stays.
+  `/` leads there (`home_controller.ex`), and `/next` is the address that stays. Each tab
+  has a session of its own in the workspace, which keeps the names given in it.
   Its parts are under `lib/bt_attach_web/live/next/` and its stylesheet is
-  `assets/css/next.css`; it shares the connection and session code
-  (`workspace_session.ex`), the sign-in and the facade.
+  `assets/css/next.css`; the connection and the session are in `workspace_session.ex`.
+  `workspace_live.ex` and what it alone uses are the screens before it. Nothing leads to
+  them, and they are about to be deleted (BT-7459).
 - `lib/bt_attach/agent.ex` and `lib/bt_attach/agent/` — the coding agent (ADR 0169
   Decision 2): the switch, the Beamtalk runtime in the front's own node, the compiled code
   for it (`priv/agent/`, made by `just liveview-agent-files`, with the version of the
   `agents` package that `mix.exs` pins), and the two programs it needs from the
   Beamtalk installed on the machine. Its panel is `live/next/agent.ex`. Off by default;
   [the guide](../../docs/beamtalk-ide-agent.md) says how to switch it on.
-- `test/bt_attach_web/workspace_live_test.exs` — `:workspace`-tagged end-to-end
+- `test/bt_attach_web/next_workspace_test.exs` — `:workspace`-tagged end-to-end
   tests against a real workspace (eval round-trip, session persistence, live
   Transcript push).
 
@@ -138,11 +134,9 @@ without a running workspace. To run them, start a workspace and export the node
 ## Browser e2e (Playwright)
 
 `Phoenix.LiveViewTest` renders the LiveView server-side and **never loads
-`app.js`**, so the cockpit's client-side JS hooks — `CmEditor` (BT-2538/BT-2539),
-`KeyboardShortcuts` (BT-2485) and `TweaksPanel` (BT-2487) —
-are invisible to it. The browser e2e suite
-(`test/bt_attach_web/workspace_browser_test.exs`, and `next_browser_test.exs`
-for `/next`) closes that gap:
+`app.js`**, so the hooks in `assets/js/hooks/`, such as the code editor's `CmEditor`
+(BT-2538/BT-2539), are invisible to it. The browser e2e suite
+(`test/bt_attach_web/next_browser_test.exs`) closes that gap:
 [PhoenixTest](https://hexdocs.pm/phoenix_test) driving a **real Chromium** via
 [Playwright](https://hexdocs.pm/phoenix_test_playwright) against the connected
 IDE.

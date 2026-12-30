@@ -90,7 +90,7 @@ defmodule BtAttachWeb.WorkspaceOriginFilterTest do
 
   describe "origin filter narrows the class tree (BT-2657)" do
     test "Project shows only project-origin classes", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_async(view, 5_000)
 
       html = choose_source(view, "project")
@@ -98,7 +98,7 @@ defmodule BtAttachWeb.WorkspaceOriginFilterTest do
     end
 
     test "Deps shows only dependency-origin classes", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_async(view, 5_000)
 
       html = choose_source(view, "deps")
@@ -106,7 +106,7 @@ defmodule BtAttachWeb.WorkspaceOriginFilterTest do
     end
 
     test "Stdlib shows only stdlib-origin classes", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_async(view, 5_000)
 
       html = choose_source(view, "stdlib")
@@ -114,7 +114,7 @@ defmodule BtAttachWeb.WorkspaceOriginFilterTest do
     end
 
     test "All shows every class regardless of origin", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_async(view, 5_000)
 
       html = choose_source(view, "all")
@@ -122,7 +122,7 @@ defmodule BtAttachWeb.WorkspaceOriginFilterTest do
     end
 
     test "the same narrowing holds in the Category view", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_async(view, 5_000)
 
       # Switch to the Category view, then filter to Deps.
@@ -138,7 +138,7 @@ defmodule BtAttachWeb.WorkspaceOriginFilterTest do
 
   describe "initial origin-filter default (BT-2661)" do
     test "opens Project-scoped once the class tree loads", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       # BT-2591: the tree loads off the mount; await the async fold, which is also
       # when the BT-2661 default is applied (`apply_browser_classes` →
       # `apply_default_browser_source`).
@@ -164,7 +164,7 @@ defmodule BtAttachWeb.WorkspaceOriginFilterTest do
         %{"name" => "Integer", "source_origin" => "stdlib", "package" => "beamtalk"}
       ])
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       html = render_async(view, 5_000)
 
       select =
@@ -177,7 +177,7 @@ defmodule BtAttachWeb.WorkspaceOriginFilterTest do
     end
 
     test "a deliberate pick wins over the default on a later refresh", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
       render_async(view, 5_000)
 
       # The user switches to Stdlib...

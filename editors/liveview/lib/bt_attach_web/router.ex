@@ -79,10 +79,16 @@ defmodule BtAttachWeb.Router do
     # without a role is sent to `/` to be refused (`Auth.on_mount/4`).
     get "/", HomeController, :show
 
-    # The old screens, which get bug fixes only until they are deleted.
-    live_session :classic,
-      on_mount: [{BtAttachWeb.Auth, :require_authenticated}] do
-      live "/classic", WorkspaceLive
+    # The address of the screens before ADR 0169, for a bookmark or a page left open.
+    get "/classic", HomeController, :show
+
+    # Those screens have no address any more. Their tests still open them, until both are
+    # deleted (BT-7459).
+    if Application.compile_env(:bt_attach, :old_screens_for_tests, false) do
+      live_session :old_screens,
+        on_mount: [{BtAttachWeb.Auth, :require_authenticated}] do
+        live "/old-screens", WorkspaceLive
+      end
     end
 
     # The screens of ADR 0169: same gate, their own page shell and stylesheet.

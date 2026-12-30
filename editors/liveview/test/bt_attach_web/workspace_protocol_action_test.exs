@@ -63,7 +63,7 @@ defmodule BtAttachWeb.WorkspaceProtocolActionTest do
 
   describe "protocol action row (BT-2639)" do
     test "a protocol definition tab renders the protocol action buttons", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       html = render_click(view, "browser_open_definition", %{"class" => "Printable"})
 
@@ -74,7 +74,7 @@ defmodule BtAttachWeb.WorkspaceProtocolActionTest do
     end
 
     test "an ordinary class definition tab shows no protocol action row", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       html = render_click(view, "browser_open_definition", %{"class" => "Counter"})
 
@@ -83,7 +83,7 @@ defmodule BtAttachWeb.WorkspaceProtocolActionTest do
     end
 
     test "Required methods opens a popover listing the protocol's contract", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_click(view, "browser_open_definition", %{"class" => "Printable"})
       html = render_click(view, "required_methods", %{})
@@ -97,7 +97,7 @@ defmodule BtAttachWeb.WorkspaceProtocolActionTest do
     end
 
     test "Conforming classes opens a popover listing conforming classes", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_click(view, "browser_open_definition", %{"class" => "Printable"})
       html = render_click(view, "conforming_classes", %{})
@@ -109,7 +109,7 @@ defmodule BtAttachWeb.WorkspaceProtocolActionTest do
     end
 
     test "clicking a conforming class opens its definition pane", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_click(view, "browser_open_definition", %{"class" => "Printable"})
       render_click(view, "conforming_classes", %{})
@@ -121,7 +121,7 @@ defmodule BtAttachWeb.WorkspaceProtocolActionTest do
     end
 
     test "clicking a required method opens its Implementors", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_click(view, "browser_open_definition", %{"class" => "Printable"})
       render_click(view, "required_methods", %{})
@@ -135,7 +135,7 @@ defmodule BtAttachWeb.WorkspaceProtocolActionTest do
     end
 
     test "an observer also gets the protocol action row (read capability)", %{conn: conn} do
-      {:ok, view, _html} = live(observer_conn(conn), "/classic")
+      {:ok, view, _html} = live(observer_conn(conn), "/old-screens")
 
       html = render_click(view, "browser_open_definition", %{"class" => "Printable"})
 

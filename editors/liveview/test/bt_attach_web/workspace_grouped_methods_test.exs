@@ -54,7 +54,7 @@ defmodule BtAttachWeb.WorkspaceGroupedMethodsTest do
   describe "no dividers (BT-2601 unaffected case)" do
     test "a divider-free class shows no group-mode toggle and renders the protocol view",
          %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       html = render_click(view, "browser_select_class", %{"class" => "Counter"})
 
@@ -85,7 +85,7 @@ defmodule BtAttachWeb.WorkspaceGroupedMethodsTest do
     end
 
     test "the group-mode toggle appears once the class has dividers", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       html = render_click(view, "browser_select_class", %{"class" => "Counter"})
 
@@ -94,7 +94,7 @@ defmodule BtAttachWeb.WorkspaceGroupedMethodsTest do
     end
 
     test "switching to section mode groups methods under their divider name", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_click(view, "browser_select_class", %{"class" => "Counter"})
       html = render_click(view, "browser_group_mode", %{"mode" => "section"})
@@ -107,7 +107,7 @@ defmodule BtAttachWeb.WorkspaceGroupedMethodsTest do
     end
 
     test "an owner sees a rename affordance on a named section", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_click(view, "browser_select_class", %{"class" => "Counter"})
       html = render_click(view, "browser_group_mode", %{"mode" => "section"})
@@ -116,7 +116,7 @@ defmodule BtAttachWeb.WorkspaceGroupedMethodsTest do
     end
 
     test "renaming a section dispatches save-section with old_name/new_name", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_click(view, "browser_select_class", %{"class" => "Counter"})
       render_click(view, "browser_group_mode", %{"mode" => "section"})
@@ -143,7 +143,7 @@ defmodule BtAttachWeb.WorkspaceGroupedMethodsTest do
       # class-change reset path as `browser_select_class`, which
       # unconditionally reset `browser_group_mode` back to "protocol" —
       # kicking the viewer out of the Sections view they were just using.
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_click(view, "browser_select_class", %{"class" => "Counter"})
       render_click(view, "browser_group_mode", %{"mode" => "section"})
@@ -162,7 +162,7 @@ defmodule BtAttachWeb.WorkspaceGroupedMethodsTest do
     end
 
     test "adding a new section dispatches save-section with before_selector", %{conn: conn} do
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_click(view, "browser_select_class", %{"class" => "Counter"})
       html = render_click(view, "browser_edit_section", %{"name" => ""})
@@ -186,7 +186,7 @@ defmodule BtAttachWeb.WorkspaceGroupedMethodsTest do
       # new divider directly above it would write two dividers back-to-back
       # and silently orphan `Arithmetic`'s own. `value` is in the unnamed
       # leading group, so it stays a valid insertion point.
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_click(view, "browser_select_class", %{"class" => "Counter"})
       html = render_click(view, "browser_edit_section", %{"name" => ""})
@@ -198,7 +198,7 @@ defmodule BtAttachWeb.WorkspaceGroupedMethodsTest do
     test "a failed save surfaces an inline error and keeps the form open", %{conn: conn} do
       BtAttachWeb.StubWorkspaceClient.set_section_save({:error, :unreachable})
 
-      {:ok, view, _html} = live(owner_conn(conn), "/classic")
+      {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
 
       render_click(view, "browser_select_class", %{"class" => "Counter"})
       render_click(view, "browser_group_mode", %{"mode" => "section"})

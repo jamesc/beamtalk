@@ -56,7 +56,7 @@ defmodule BtAttachWeb.WorkspaceChangelogPushTest do
 
   test "an entry written after the refresh for ClassLoaded appears once it is written",
        %{conn: conn} do
-    {:ok, view, _html} = live(owner_conn(conn), "/classic")
+    {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
     render_async(view)
     render_hook(view, "dock_tab", %{"tab" => "changes"})
 
@@ -82,7 +82,7 @@ defmodule BtAttachWeb.WorkspaceChangelogPushTest do
   end
 
   test "announcements that wait together are answered by one read", %{conn: conn} do
-    {:ok, view, _html} = live(owner_conn(conn), "/classic")
+    {:ok, view, _html} = live(owner_conn(conn), "/old-screens")
     render_async(view)
     StubWorkspaceClient.clear_calls()
 
