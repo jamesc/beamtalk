@@ -18,13 +18,13 @@ terminal to keep open. Design: [ADR
 ## Installing the app
 
 **Current status:** the CI release lane
-(`.github/workflows/desktop-release.yml`) builds Linux/macOS/Windows
+(`.github/workflows/desktop-release.yml`) builds Linux/macOS
 installers, and `release.yml`'s `desktop-app` job attaches them, with `.sha256`
 files, to each GitHub (pre-)release. Every leg has been run end to end via
 `workflow_dispatch`. Still unverified (see
 [`desktop/README.md`](../../desktop/README.md)'s "What was and wasn't
 verified"): macOS signing and notarization with real Apple secrets, and the
-installed app on Linux and Windows; Windows installers are never code-signed.
+installed app on Linux.
 There are four ways to get the app:
 
 1. **On macOS, `beamtalk ide --app`** in a project's folder: it installs the app
@@ -42,7 +42,7 @@ There are four ways to get the app:
    # from the repo root
    cargo install tauri-cli --version "=2.11.5" --locked
    just dist-liveview                # builds editors/liveview into dist-liveview/ at the repo root
-   just dist-desktop-platform appimage,deb   # Linux — see Justfile for the macOS/Windows bundle-target names
+   just dist-desktop-platform appimage,deb   # Linux — see Justfile for the macOS bundle-target names
    ```
 
    The bundle lands in `desktop/src-tauri/target/release/bundle/`.

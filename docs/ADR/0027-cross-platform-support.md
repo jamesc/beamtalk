@@ -1,7 +1,28 @@
 # ADR 0027: Cross-Platform Support
 
 ## Status
-Implemented (2026-02-17)
+Implemented (2026-02-17); amended 2026-12-30: Windows is no longer supported
+
+## Amendment 1: Windows is no longer supported (2026-12-30, BT-7532)
+
+0.11.2 is the last release for Windows. From 0.12.0 Beamtalk is built, tested and published for Linux
+and macOS; on Windows it runs in WSL. This replaces what the text below decides for Windows, "No WSL
+requirement" included, and takes the way of Option B for Windows only. TCP-first workspace management
+and everything decided for macOS stay.
+
+**Why.**
+- No user of the Windows build is known. No GitHub issue about Windows was opened by anyone outside the
+  project, and the project's owner no longer uses it.
+- In the last 30 nightlies the Windows jobs took 3,112 of 7,840 runner minutes and failed in 16 of
+  124 runs. In five nightlies Windows was the only one failing of the jobs that publishing waits for,
+  so nobody got packages.
+- About 430 places in 115 Rust and Erlang files handle Windows separately.
+
+**What it costs.** Developers on Windows have to install WSL first. Coming back later means testing
+everything on Windows again that was written since.
+
+**In two steps:** first no job builds, tests or publishes for Windows (BT-7532); then, also for 0.12.0,
+the code that only Windows uses goes.
 
 **Pointer update (2026-11-21, BT-5089):** file paths below were refreshed; the decision text is unchanged. The `/proc` start-time tracking cited as `crates/beamtalk-cli/src/commands/workspace/mod.rs:262,293,586` now lives in `crates/beamtalk-workspace/src/pid_liveness.rs` (`proc_start_time`), used from `crates/beamtalk-cli/src/commands/workspace/lifecycle.rs`.
 
