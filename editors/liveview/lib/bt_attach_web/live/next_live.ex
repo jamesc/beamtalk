@@ -31,6 +31,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.About
   alias BtAttachWeb.Live.Next.Agent
   alias BtAttachWeb.Live.Next.Aliases
+  alias BtAttachWeb.Live.Next.Branch
   alias BtAttachWeb.Live.Next.Changes
   alias BtAttachWeb.Live.Next.ClassList
   alias BtAttachWeb.Live.Next.Code
@@ -118,6 +119,7 @@ defmodule BtAttachWeb.NextLive do
       |> assign(Crashes.init_assigns())
       |> assign(Changes.init_assigns())
       |> assign(Files.init_assigns())
+      |> assign(Branch.init_assigns())
       |> assign(Find.init_assigns())
       |> assign(Structure.init_assigns())
       |> assign(Tests.init_assigns())
@@ -708,6 +710,13 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("commit", %{"message" => message}, socket) when is_binary(message),
     do: {:noreply, Changes.commit(socket, message)}
 
+  def handle_event("new_branch", _params, socket), do: {:noreply, Branch.ask(socket)}
+  def handle_event("keep_branch", _params, socket), do: {:noreply, Branch.cancel(socket)}
+  def handle_event("look_at_branch", _params, socket), do: {:noreply, Branch.look(socket)}
+
+  def handle_event("make_branch", %{"name" => name}, socket) when is_binary(name),
+    do: {:noreply, Branch.make(socket, name)}
+
   # Tests
 
   def handle_event("run_tests", _params, socket), do: Tests.start(socket, :all)
@@ -834,6 +843,7 @@ defmodule BtAttachWeb.NextLive do
   def handle_async(:look, {:exit, _reason}, socket), do: {:noreply, look_again(socket, 0)}
 
   def handle_async(:count_git, result, socket), do: {:noreply, Home.counted(socket, result)}
+  def handle_async(:look_at_branch, result, socket), do: {:noreply, Branch.looked(socket, result)}
 
   def handle_async(:find_index, result, socket) do
     {to, socket} = Find.loaded(socket, result)

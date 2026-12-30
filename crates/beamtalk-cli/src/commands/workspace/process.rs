@@ -22,17 +22,17 @@ use beamtalk_cli::repl_startup::BeamPaths;
 
 use super::storage::read_proc_start_time;
 use super::storage::{
-    NodeInfo, STARTING_FILE, generate_cookie, get_workspace_metadata, read_port_file,
-    remove_file_if_exists, remove_stale_runtime_files, save_node_info, save_starting_node,
-    save_workspace_cookie, workspace_dir, workspaces_base_dir,
+    NodeInfo, STARTING_FILE, generate_cookie, get_node_info, get_workspace_metadata,
+    read_port_file, remove_file_if_exists, remove_stale_runtime_files, save_node_info,
+    save_starting_node, save_workspace_cookie, workspace_dir, workspaces_base_dir,
 };
 
 use super::epmd::{EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS, wait_for_epmd_deregistration};
 use super::node_state::{
     PID_DISCOVERY_INITIAL_DELAY_MS, PID_DISCOVERY_MAX_RETRIES, PID_DISCOVERY_RETRY_DELAY_MS,
-    is_process_alive,
+    is_node_running, is_process_alive, recorded_process_alive,
 };
-use super::permit::{self, Permit, Withdrawn};
+use super::permit::{self, Permit};
 use super::startup_command::build_detached_node_command;
 use super::startup_report;
 use beamtalk_workspace::application::APPLICATION_FILE;
@@ -227,7 +227,7 @@ fn prepare_workspace_paths(
         .to_str()
         .ok_or_else(|| miette!(beamtalk_process::utf8_path::not_utf8(&pid_file_path)))?;
     let pid_file_path_str = escape_erlang_string(pid_file_path_str);
-    let paths_of_permit = [&permit.free, &permit.taken, &permit.ended].map(|path| {
+    let paths_of_permit = [&permit.free, &permit.taken].map(|path| {
         // Beside the PID file, whose path is UTF-8.
         escape_erlang_string(&path.to_string_lossy())
     });
@@ -389,6 +389,10 @@ pub fn start_detached_node(
     let cookie_home = crate::commands::cookie_env::CookieHome::new(&cookie)
         .into_diagnostic()
         .wrap_err("Failed to create the private cookie directory")?;
+    permit
+        .note_cookie_home(cookie_home.path())
+        .into_diagnostic()
+        .wrap_err("Failed to write the node's permit")?;
 
     // Start detached BEAM node
     let mut cmd = build_detached_node_command(
@@ -426,7 +430,12 @@ pub fn start_detached_node(
     // which can miss newly-forked -detached processes on loaded CI runners (the double-fork in
     // Erlang's daemon mode means the final process PID is not predictable from the outside).
     let mut slow = SlowStart::new();
-    let pid = discover_pid(paths, workspace_id, &mut slow)?;
+    let pid = discover_pid(paths, workspace_id, &mut slow).inspect_err(|_| {
+        // It may still boot, and then holds the name that the next node needs.
+        if let Err(e) = settle_cut_off_start(paths, workspace_id) {
+            errln!("warning: {e}");
+        }
+    })?;
     drop(permit);
     // Recorded on every platform `proc_start_time` supports (Linux, macOS,
     // Windows); `None` elsewhere. Kill paths use it as the PID-identity check.
@@ -639,42 +648,78 @@ fn record_unfinished_node(
     }
 }
 
-/// How long a node that has taken its permit may take to write its PID.
-const TAKEN_PERMIT_LIMIT: Duration = Duration::from_secs(10);
-
-/// How long to wait for a node without a permit to say that it ends itself.
-const WITHDRAWN_NODE_LIMIT: Duration = Duration::from_secs(10);
-
-/// End what is left of a start whose CLI was killed before the node had written its PID.
-/// `true` when that node can't come up any more. One that had its permit already is found
-/// by [`super::storage::get_node_info`] afterwards. Call it with the workspace's lock held.
+/// End the node of a start whose CLI was killed before the node had written its PID, or gave
+/// up on it. `true` if there was such a start. A node with its PID on record is left as it
+/// is: [`get_node_info`] finds it. Call it with the workspace's lock held.
+///
+/// # Errors
+///
+/// The node is still there, so that no other one can have its name.
 pub(super) fn settle_cut_off_start(paths: &BeamtalkPaths, workspace_id: &str) -> Result<bool> {
-    let dir = workspace_dir(paths, workspace_id)?;
-    match permit::withdraw(&dir).into_diagnostic()? {
-        Withdrawn::None => Ok(false),
-        Withdrawn::InTime => {
-            // The node holds its name until it gets to look for its permit, and a new one
-            // could not take that. There may be no node, if the CLI ended before the spawn.
-            let deadline = std::time::Instant::now() + WITHDRAWN_NODE_LIMIT;
-            while !permit::has_ended(&dir) && std::time::Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            let node = beamtalk_workspace::workspace_node_name(workspace_id);
-            let _ = wait_for_epmd_deregistration(&node, EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS);
-            remove_stale_runtime_files(paths, workspace_id)?;
-            Ok(true)
-        }
-        Withdrawn::TooLate => {
-            let deadline = std::time::Instant::now() + TAKEN_PERMIT_LIMIT;
-            while read_pid_file(paths, workspace_id)?.is_none()
-                && std::time::Instant::now() < deadline
-            {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            permit::forget_taken(&dir);
-            Ok(false)
-        }
+    let cut_off = permit::revoke(&workspace_dir(paths, workspace_id)?).map_err(|e| {
+        miette!(
+            "An earlier start of workspace '{workspace_id}' was cut off, and its node could not \
+             be ended: {e}.\nEnd that process, then try again."
+        )
+    })?;
+    if cut_off {
+        // The process is gone, so its name is free as soon as epmd has seen that. If it is
+        // still taken, another node has it, which is for the next start to say.
+        let node = beamtalk_workspace::workspace_node_name(workspace_id);
+        let _ = wait_for_epmd_deregistration(&node, EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS);
+        remove_stale_runtime_files(paths, workspace_id)?;
     }
+    Ok(cut_off)
+}
+
+/// The workspace's node. One that still starts, although its start was killed, is waited
+/// for until `is_up`, or until it has failed or taken longer than a start may. A start that
+/// gave up on its node has recorded it in `node.info`, and nobody knows whether such a node
+/// comes up. Call it with the workspace's lock held: no start is under way then.
+pub(super) fn node_once_started(
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+    is_up: fn(&BeamtalkPaths, &NodeInfo, Option<&str>) -> bool,
+    what_then: &str,
+) -> Result<Option<NodeInfo>> {
+    let recorded = workspace_dir(paths, workspace_id)?.join("node.info");
+    let mut said = false;
+    loop {
+        let info = get_node_info(paths, workspace_id)?;
+        let starts = info.as_ref().is_some_and(|info| {
+            !recorded.exists()
+                && is_starting(paths, workspace_id)
+                && recorded_process_alive(info)
+                && !is_up(paths, info, Some(workspace_id))
+        });
+        if !starts {
+            return Ok(info);
+        }
+        if !said {
+            errln!("Workspace '{workspace_id}' is starting. {what_then}");
+            said = true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// [`node_once_started`] for a command that wants to use the node, or to start one if there
+/// is none (BT-7478).
+pub(super) fn node_to_use(paths: &BeamtalkPaths, workspace_id: &str) -> Result<Option<NodeInfo>> {
+    let info = node_once_started(
+        paths,
+        workspace_id,
+        is_node_running,
+        "Waiting until it has started...",
+    )?;
+    // One that said that its start failed is on its way out.
+    if let Some(node) = &info
+        && start_failed(paths, workspace_id)
+        && super::shutdown::wait_for_process_exit(node, FAILED_START_EXIT_WAIT)
+    {
+        return get_node_info(paths, workspace_id);
+    }
+    Ok(info)
 }
 
 /// The PID the node wrote to its PID file, waiting for it to appear.
@@ -953,7 +998,7 @@ fn read_startup_log_detail(paths: &BeamtalkPaths, workspace_id: &str) -> String 
 /// format string at a manageable indentation level.
 #[allow(clippy::too_many_arguments)]
 fn build_workspace_eval_cmd(
-    [permit, taken, ended]: &[String; 3],
+    [permit, taken]: &[String; 2],
     pid_file_path_str: &str,
     startup_log_path_str: &str,
     workspace_id: &str,
@@ -968,7 +1013,7 @@ fn build_workspace_eval_cmd(
 ) -> String {
     format!(
         "try \
-         case beamtalk_boot_report:take_permit(\"{permit}\", \"{taken}\", \"{ended}\", \
+         case beamtalk_boot_report:take_permit(\"{permit}\", \"{taken}\", \
          \"{pid_file_path_str}\") of ok -> ok; withdrawn -> halt(0) end, \
          ok = beamtalk_boot_report:begin_boot(), \
          application:set_env(beamtalk_runtime, log_level, {log_level}), \
@@ -1228,7 +1273,7 @@ mod tests {
     #[test]
     fn build_workspace_eval_cmd_includes_all_workspace_parameters() {
         let cmd = build_workspace_eval_cmd(
-            &["permit", "taken", "ended"].map(|ext| format!("/ws/node.{ext}")),
+            &["permit", "taken"].map(|ext| format!("/ws/node.{ext}")),
             "/ws/pid",
             "/ws/startup.log",
             "my-workspace",
@@ -1243,9 +1288,7 @@ mod tests {
         );
 
         let permit = cmd
-            .find(
-                r#"take_permit("/ws/node.permit", "/ws/node.taken", "/ws/node.ended", "/ws/pid")"#,
-            )
+            .find(r#"take_permit("/ws/node.permit", "/ws/node.taken", "/ws/pid")"#)
             .expect("the node takes its permit, which writes its PID");
         assert!(
             permit < cmd.find("ensure_all_started").unwrap(),
@@ -1269,7 +1312,7 @@ mod tests {
     #[test]
     fn build_workspace_eval_cmd_includes_optional_fragments_when_present() {
         let cmd = build_workspace_eval_cmd(
-            &["permit", "taken", "ended"].map(|ext| format!("/ws/node.{ext}")),
+            &["permit", "taken"].map(|ext| format!("/ws/node.{ext}")),
             "/ws/pid",
             "/ws/startup.log",
             "ws2",

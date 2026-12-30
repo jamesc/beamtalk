@@ -76,6 +76,15 @@ defmodule BtAttach.Agent.PermissionTest do
     for tool <- ~w(Task TaskStop TaskOutput), do: assert({:deny, _} = decide(tool, :auto))
   end
 
+  test "looking up tools asks nothing, and is there only with a server of the person" do
+    request = %{"tool_name" => "ToolSearch", "tool_input" => %{"query" => "issues"}}
+
+    for mode <- [:ask, :auto, :wary] do
+      assert Permission.decide(request, mode, MapSet.new(), @reading, ["linear"]) == :allow
+      assert {:deny, _} = Permission.decide(request, mode, MapSet.new(), @reading, [])
+    end
+  end
+
   test "allowing a kind allows that kind" do
     assert decide("mcp__beamtalk__save_method", :ask, ["save_method"]) == :allow
     assert decide("mcp__beamtalk__rename_class", :ask, ["save_method"]) == {:ask, "rename_class"}
