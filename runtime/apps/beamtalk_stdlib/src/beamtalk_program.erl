@@ -135,7 +135,16 @@ amended by BT-3634). What it does depends on who owns the node
   `#beamtalk_error{kind = program_exit, details = #{status => Code}}` so code
   that calls it is testable with `should: [...] raise: #program_exit`.
 
-No context lets `{beamtalk_script_exit, _}` escape as an uncaught throw from an
+**While the `[application]` starts** (`beamtalk_supervisor:root_starting/0`) no harness
+is on the call chain either, and it ends the start (BT-7406), from a supervisor's
+settings, from the root's `initialize` and from an actor's:
+
+* Where the program owns the node (release `foreground`), it stops the node with `Code`.
+* In a workspace it throws, which makes the start fail. `beamtalk_boot_report` finds the
+  throw in the reason: the start of `beamtalk run .` then ends the node with `Code`, and a
+  workspace that goes on without its application notes it.
+
+Elsewhere no context lets `{beamtalk_script_exit, _}` escape as an uncaught throw from an
 actor or a test.
 
 **`on:do:` caveat.** Because the entry-chain exit is a `throw`, a block that
@@ -145,9 +154,8 @@ cleanup, so the exit still propagates.
 """.
 -spec exit(integer()) -> no_return().
 exit(Code) when is_integer(Code), Code >= 0, Code =< 255 ->
-    Policy = beamtalk_capability:exit_policy(),
-    case {Policy, in_actor()} of
-        {none, _} ->
+    case exit_way(beamtalk_capability:exit_policy()) of
+        no_program ->
             Err0 = beamtalk_error:new(program_exit, 'Program', 'exit:'),
             Err1 = beamtalk_error:with_message(
                 Err0,
@@ -165,9 +173,9 @@ exit(Code) when is_integer(Code), Code >= 0, Code =< 255 ->
                     >>
                 )
             );
-        {node, true} ->
+        stop_node ->
             beamtalk_script_harness:stop_node(Code);
-        {shared, true} ->
+        no_session ->
             Err0 = beamtalk_error:new(program_exit_outside_entry, 'Program', 'exit:'),
             Err1 = beamtalk_error:with_details(Err0, #{status => Code}),
             beamtalk_error:raise(
@@ -180,9 +188,10 @@ exit(Code) when is_integer(Code), Code >= 0, Code =< 255 ->
                     >>
                 )
             );
-        {_, false} ->
+        unwind ->
             %% On an entry call chain: unwind to the nearest harness (a script
-            %% harness, the REPL evaluator, or `rpc`). `throw` (not `error`) keeps
+            %% harness, the REPL evaluator, or `rpc`), or out of the start of the
+            %% application. `throw` (not `error`) keeps
             %% it distinct from a user-level `#beamtalk_error{}`, so an ordinary
             %% `on:do:` handler does not swallow it.
             throw({beamtalk_script_exit, Code})
@@ -200,6 +209,28 @@ exit(Code) ->
 %%% ============================================================================
 %%% Internal helpers
 %%% ============================================================================
+
+%% What `Program exit:` does in the calling process: see `exit/1`.
+-spec exit_way(beamtalk_capability:exit_policy()) ->
+    no_program | stop_node | no_session | unwind.
+exit_way(none) ->
+    no_program;
+exit_way(node) ->
+    case in_actor() orelse beamtalk_supervisor:root_starting() of
+        true -> stop_node;
+        false -> unwind
+    end;
+exit_way(shared) ->
+    case in_actor() of
+        false ->
+            unwind;
+        true ->
+            %% Only `initialize` holds up the start, and a throw from there ends it.
+            case beamtalk_actor:initializing() andalso beamtalk_supervisor:root_starting() of
+                true -> unwind;
+                false -> no_session
+            end
+    end.
 
 -spec program_package_error(atom(), binary(), binary()) -> no_return().
 program_package_error(Kind, Message, Hint) ->

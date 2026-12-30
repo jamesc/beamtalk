@@ -1634,8 +1634,9 @@ fn converse_over_open_stdin(
     assert!(status.success(), "beamtalk run exited with {status}");
 }
 
-/// A service whose root supervisor (`SmokeSup`) runs `$BOOT_MODE` while it starts.
-fn startup_failure_fixture_project() -> tempfile::TempDir {
+/// A service whose root supervisor (`SmokeSup`) runs `$BOOT_MODE` while it starts. Its
+/// `initialize` adds a line to `initialized.txt`.
+pub(crate) fn startup_failure_fixture_project() -> tempfile::TempDir {
     let project = application_fixture_project();
     write_run_fixture(
         project.path(),
@@ -1652,8 +1653,26 @@ fn startup_failure_fixture_project() -> tempfile::TempDir {
     mode =:= "crash" ifTrue: [self error: "BOOT_SETTING is broken"]
     mode =:= "halt" ifTrue: [Erlang erlang halt: 3]
     mode =:= "wait" ifTrue: [[File exists: "go"] whileFalse: [Timer sleep: 50]]
+    mode =:= "child exit" ifTrue: [^#(BootQuitter)]
+    mode =:= "nested exit" ifTrue: [^#(NestedSup)]
     #()
+
+  initialize =>
+    mode := (System getEnv: "BOOT_MODE") ifNil: ["start"]
+    mode =:= "initialize exit" ifTrue: [Program exit: 7]
+    mode =:= "initialize crash" ifTrue: [self error: "BOOT_WIRING is broken"]
+    (File appendAll: "initialized.txt" contents: "children: {self count}\n") unwrap
 "#,
+    );
+    write_run_fixture(
+        project.path(),
+        "NestedSup",
+        "Supervisor subclass: NestedSup\n\n  childSpecs => #(BootQuitter)\n",
+    );
+    write_run_fixture(
+        project.path(),
+        "BootQuitter",
+        "Actor subclass: BootQuitter\n\n  initialize => Program exit: 6\n",
     );
     write_run_fixture(
         project.path(),
@@ -1711,10 +1730,31 @@ fn run_service_mode_reports_why_the_start_ended_bt_6761() {
         .stderr(contains("ended during startup"))
         .stderr(contains("startup.log"));
 
+    // BT-7406: from an actor's `initialize`, and from the root's.
+    for (mode, status) in [
+        ("child exit", 6),
+        ("nested exit", 6),
+        ("initialize exit", 7),
+    ] {
+        run(mode).code(status).stderr(contains(format!(
+            "exited with status {status} during startup"
+        )));
+    }
+    run("initialize crash")
+        .code(1)
+        .stderr(contains("crashed during startup"))
+        .stderr(contains("BOOT_WIRING is broken"));
+    let initialized = project.path().join("initialized.txt");
+    assert!(!initialized.exists(), "a start that failed ran on");
+
     run("start")
         .success()
         .stderr(contains("Started"))
         .stderr(contains("startup").not());
+    assert_eq!(
+        std::fs::read_to_string(&initialized).expect("the root's `initialize` ran"),
+        "children: 0\n"
+    );
     cli_common::beamtalk_run()
         .current_dir(project.path())
         .args(["Poke", "leave", "--connect"])

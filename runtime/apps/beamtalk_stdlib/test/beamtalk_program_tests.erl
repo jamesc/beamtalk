@@ -16,6 +16,9 @@ release/run e2e tests. These tests pin the other three outcomes: the entry-chain
 value/type validation that runs before the policy gate.
 """.
 
+%% Called by `beamtalk_supervisor:start_root/2` in `while_root_starts/1`.
+-export([start_link/0]).
+
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
@@ -76,6 +79,62 @@ shared_exit_from_actor_raises_program_exit_outside_entry_test_() ->
             end
         end
     ]).
+
+%% BT-7406: while the application's root supervisor starts in a shared workspace, an actor's
+%% `initialize` throws, which makes the start fail with the status. A message or a
+%% `continueWith:` step of an actor holds up no start, so it still raises, as does an
+%% `initialize` at any other time.
+shared_exit_from_actor_while_the_root_starts_test_() ->
+    Exit = fun() -> beamtalk_program:exit(4) end,
+    with_caps(?SHARED, [
+        ?_assertThrow(
+            {beamtalk_script_exit, 4}, while_root_starts(fun() -> in_actor(initialize, Exit) end)
+        ),
+        ?_test(
+            ?assertBtError(
+                program_exit_outside_entry,
+                while_root_starts(fun() -> in_actor(message, Exit) end)
+            )
+        ),
+        ?_test(?assertBtError(program_exit_outside_entry, in_actor(initialize, Exit)))
+    ]).
+
+%% In a supervisor's settings, which no actor runs, it throws at any time.
+shared_exit_from_the_root_while_it_starts_test_() ->
+    with_caps(?SHARED, [
+        ?_assertThrow(
+            {beamtalk_script_exit, 4}, while_root_starts(fun() -> beamtalk_program:exit(4) end)
+        )
+    ]).
+
+%% Run `Fun` where a root supervisor runs its settings: this module stands in for the root's,
+%% whose `start_link/0` is `Fun`.
+while_root_starts(Fun) ->
+    put(?MODULE, Fun),
+    try
+        beamtalk_supervisor:start_root('ProgramTestsRoot', ?MODULE)
+    after
+        erase(?MODULE)
+    end.
+
+start_link() ->
+    (get(?MODULE))().
+
+%% Run `Fun` as an actor's `initialize`, for which a starter waits, or as a message.
+in_actor(initialize, Fun) ->
+    _ = beamtalk_actor:take_init_ack(#{?BT_INIT_ACK_KEY => {self(), make_ref()}}, initializing),
+    try
+        in_actor(message, Fun)
+    after
+        beamtalk_actor:ack_initialized(initialize, failed)
+    end;
+in_actor(message, Fun) ->
+    Old = beamtalk_actor_state:install(#{}),
+    try
+        Fun()
+    after
+        beamtalk_actor_state:uninstall(Old)
+    end.
 
 %% With no workspace (`beamtalk test`, a bare runtime) it raises a structured,
 %% assertable `program_exit` error carrying the status, never a raw throw.

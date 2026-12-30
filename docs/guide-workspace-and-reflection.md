@@ -442,12 +442,19 @@ Program rootSupervisor     // => nil
 |---------|-------------------|-------------------|
 | `beamtalk run` script, escript, release `foreground` or `eval` | ends with status `N` | ends with status `N` |
 | an actor in one of these | ends the node in order | ends at once |
-| `beamtalk run .` while the service starts | ends with status `N` | raises `unsupported` |
+| a service while it starts, with `beamtalk run .` | ends with status `N` | raises `unsupported` |
+| a service while it starts, in a release | ends with status `N` | ends with status `N` |
 | `beamtalk run .` when the service runs, and a workspace | ends only the session; in an actor raises `program_exit_outside_entry` | raises `unsupported` |
 | `beamtalk test` | raises `program_exit` with `status` | raises `unsupported` |
 | REPL on a release's console | ends this session; the node goes on | allowed |
 
-**While a service starts,** `Program exit: N` counts in the `childSpecs` of the root supervisor and of the supervisors below it. In the `initialize` of an actor it raises `program_exit_outside_entry`, and the start fails with status 1. `beamtalk run .` prints the errors that were logged with `Logger error:` and ends with `N`; for status 0 it prints one line, since the service isn't running. An error that stops the start is reported in the same way, as a crash with status 1. A release started with `foreground` is different: from `childSpecs` it ends with status 1, from the `initialize` of an actor with `N`.
+**While a service starts,** `Program exit: N` ends the program with `N`, with `beamtalk run .` and in a release. You can send it from:
+
+- the `childSpecs` and other settings of the root supervisor and of the supervisors below it
+- the `initialize` of the root supervisor
+- the `initialize` of an actor that they start
+
+`beamtalk run .` prints the errors that were logged with `Logger error:`; for status 0 it prints one line, since the service isn't running. An error that stops the start is reported in the same way, as a crash with status 1. In a workspace that is open already, only the start fails and the workspace goes on. A message to an actor, or a step that its `initialize` queued with `continueWith:`, holds up no start: there `Program exit: N` raises `program_exit_outside_entry`, except in a release.
 
 ## Node
 

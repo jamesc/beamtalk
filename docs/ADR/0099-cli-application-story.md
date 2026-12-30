@@ -438,6 +438,21 @@ While the service starts there is no session to end, though, so a
 `Program exit: N` that escapes the start stops the node, and the CLI exits `N`.
 The policy of the running service is unchanged.
 
+**Amendment (2026-12-30, BT-7406):** `Program exit: N` ends the start with `N` from
+four places: the settings of the supervisors that start (`childSpecs`), the root
+supervisor's `initialize`, an actor's `initialize`, and all of these in a release as
+under `beamtalk run .`. No harness is on the call chain of a start, so
+`beamtalk_supervisor:root_starting/0` says that the calling process belongs to one:
+
+| The node | What `Program exit: N` does during the start |
+|---|---|
+| a release (`node`) | stops the node in order with `N` |
+| `beamtalk run .` (`shared`) | throws, so the start fails; the boot report finds the status and ends the node with it |
+| a workspace that goes on without its application | throws; only the start fails |
+
+A message to an actor and a `continueWith:` step hold up no start, so in a `shared`
+workspace they still raise `program_exit_outside_entry`.
+
 ### Amendment to the `Console` surface (BT-6935): terminal detection
 
 `Console isInteractive` was deferred above until there was a robust check. OTP 28
