@@ -551,6 +551,21 @@ assert_command_recognized(<<"format_source">>) ->
         {error, refused, <<"cannot keep a comment", _/binary>>},
         beamtalk_compiler:format_source(<<"\"a{1 // why\n}\"">>, undefined, undefined)
     );
+assert_command_recognized(<<"lint_source">>) ->
+    Was = <<"Value subclass: Bt7491\n\n  one => 1\n">>,
+    Now = <<"Value subclass: Bt7491\n\n  one =>\n    (1)\n">>,
+    Method = #{class_name => <<"Bt7491">>, selector => <<"one">>},
+    ?assertMatch(
+        {ok, #{
+            lints := [#{message := <<"unnecessary parentheses">>, line := 2, in_method := true}],
+            before := 0
+        }},
+        beamtalk_compiler:lint_source(Now, Method#{was => Was})
+    ),
+    ?assertEqual(
+        {ok, #{lints => [], before => 1}},
+        beamtalk_compiler:lint_source(Now, Method#{was => Now})
+    );
 assert_command_recognized(<<"compile_method">>) ->
     ClassSource = <<"Object subclass: Bt3095MethodTarget\n  greet => 42">>,
     MethodSource = <<"greet => 43">>,

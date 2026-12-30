@@ -31,9 +31,9 @@ use beamtalk_core::compilation::diagnostics_policy::{
     DiagnosticsTable, FinalizeOptions, PreChecks, finalize_diagnostics,
 };
 use beamtalk_core::semantic_analysis;
-use beamtalk_core::source_analysis::Diagnostic;
 #[cfg(test)]
 use beamtalk_core::source_analysis::DiagnosticCategory;
+use beamtalk_core::source_analysis::{Diagnostic, Severity};
 
 pub use beamtalk_core::compilation::project_diagnostics::{
     ProjectDiagnosticContext, compute_project_diagnostics,
@@ -214,6 +214,100 @@ pub fn compute_diagnostics_with_known_vars_classes_and_aliases(
     )
 }
 
+/// The analysis of `module` against `package` and `project`, with its diagnostics after the
+/// parser's, not finalized yet.
+fn analyse_with_package(
+    module: &beamtalk_core::ast::Module,
+    parse_diagnostics: Vec<Diagnostic>,
+    known_vars: &[&str],
+    package: &beamtalk_core::semantic_analysis::PackageContext,
+    project: &beamtalk_core::semantic_analysis::ProjectAnalysisContext,
+    options: &beamtalk_core::CompilerOptions,
+    source: Option<&str>,
+) -> (Vec<Diagnostic>, semantic_analysis::AnalysedModule) {
+    let mut ctx = beamtalk_core::semantic_analysis::AnalysisContext::default()
+        .with_options(options)
+        .with_known_vars(known_vars)
+        .with_package(package)
+        .with_native_type_registry(project.native_type_registry.clone())
+        .with_known_erlang_modules(project.known_erlang_modules.clone());
+    ctx.knowledge_scope = project.knowledge_scope;
+    if let Some(package) = project.package_name.as_deref() {
+        ctx = ctx.with_current_package(package);
+    }
+    if let Some(known_packages) = &project.known_packages {
+        ctx = ctx.with_known_packages(known_packages.clone());
+    }
+    let mut analysis_result = beamtalk_core::semantic_analysis::analyse_full(module, ctx);
+    // Diagnostics are consumed by the finalizer below;
+    // take them out so the rest of `analysis_result` can be returned for
+    // codegen without cloning it.
+    let analysis_diagnostics = std::mem::take(&mut analysis_result.diagnostics);
+    let mut diagnostics = parse_diagnostics;
+    diagnostics.extend(analysis_diagnostics);
+    if let Some(source) = source {
+        semantic_analysis::check_testcase_assertion_comments(
+            module,
+            source,
+            &analysis_result.class_hierarchy,
+            &mut diagnostics,
+        );
+    }
+    (diagnostics, analysis_result)
+}
+
+/// What `beamtalk lint` reports about `module` and [`compute_diagnostics_and_analysis`] does
+/// not (BT-7491): the findings of `lints`, the lint passes, and the lint findings of the
+/// analysis. The module's `@expect` directives and the `[diagnostics]` table apply to them.
+///
+/// `lints` is handed in because the passes are in a crate of their own. The near-miss section
+/// dividers are left out: every compile reports those already.
+#[must_use]
+#[allow(clippy::too_many_arguments)] // the project context the analysis is threaded through
+pub fn compute_lint_findings(
+    module: &beamtalk_core::ast::Module,
+    source: &str,
+    parse_diagnostics: Vec<Diagnostic>,
+    package: &beamtalk_core::semantic_analysis::PackageContext,
+    diagnostics_overrides: &DiagnosticsTable,
+    project: &beamtalk_core::semantic_analysis::ProjectAnalysisContext,
+    options: &beamtalk_core::CompilerOptions,
+    lints: impl FnOnce(&semantic_analysis::AnalysedModule) -> Vec<Diagnostic>,
+) -> Vec<Diagnostic> {
+    let (diagnostics, analysis) = analyse_with_package(
+        module,
+        parse_diagnostics,
+        &[],
+        package,
+        project,
+        options,
+        Some(source),
+    );
+    let finalize = |diagnostics, linted| {
+        finalize_repl_diagnostics(
+            module,
+            diagnostics,
+            analysis.unresolved_ffi_checked,
+            project.native_type_registry.is_some(),
+            diagnostics_overrides,
+            PreChecks::default(),
+            linted,
+        )
+    };
+    let mut all = lints(&analysis);
+    all.extend(diagnostics.iter().cloned());
+    let compiled = finalize(diagnostics, false);
+    finalize(all, true)
+        .into_iter()
+        .filter(|d| {
+            d.severity == Severity::Lint
+                || !compiled
+                    .iter()
+                    .any(|c| c.span == d.span && c.message == d.message)
+        })
+        .collect()
+}
+
 /// [`compute_diagnostics_with_known_vars_classes_and_aliases`], additionally
 /// returning the full [`AnalysedModule`](semantic_analysis::AnalysedModule) —
 /// class hierarchy, semantic facts, inferred method return types, and the
@@ -253,35 +347,16 @@ pub fn compute_diagnostics_and_analysis(
     pre_checks: PreChecks<'_>,
     source: Option<&str>,
 ) -> (Vec<Diagnostic>, semantic_analysis::AnalysedModule) {
-    let mut ctx = beamtalk_core::semantic_analysis::AnalysisContext::default()
-        .with_options(options)
-        .with_known_vars(known_vars)
-        .with_package(package)
-        .with_native_type_registry(project.native_type_registry.clone())
-        .with_known_erlang_modules(project.known_erlang_modules.clone());
-    ctx.knowledge_scope = project.knowledge_scope;
-    if let Some(package) = project.package_name.as_deref() {
-        ctx = ctx.with_current_package(package);
-    }
-    if let Some(known_packages) = &project.known_packages {
-        ctx = ctx.with_known_packages(known_packages.clone());
-    }
-    let mut analysis_result = beamtalk_core::semantic_analysis::analyse_full(module, ctx);
-    // Diagnostics are consumed by the finalizer below;
-    // take them out so the rest of `analysis_result` can be returned for
-    // codegen without cloning it.
-    let analysis_diagnostics = std::mem::take(&mut analysis_result.diagnostics);
+    let (diagnostics, analysis_result) = analyse_with_package(
+        module,
+        parse_diagnostics,
+        known_vars,
+        package,
+        project,
+        options,
+        source,
+    );
     let unresolved_ffi_checked = analysis_result.unresolved_ffi_checked;
-    let mut diagnostics = parse_diagnostics;
-    diagnostics.extend(analysis_diagnostics);
-    if let Some(source) = source {
-        semantic_analysis::check_testcase_assertion_comments(
-            module,
-            source,
-            &analysis_result.class_hierarchy,
-            &mut diagnostics,
-        );
-    }
     let diagnostics = finalize_repl_diagnostics(
         module,
         diagnostics,

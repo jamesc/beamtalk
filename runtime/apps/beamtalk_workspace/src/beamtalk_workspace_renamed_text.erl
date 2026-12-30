@@ -32,6 +32,7 @@ a conflict as everywhere else in a flush.
     apply_entries/3,
     last_rename/4,
     moves/2,
+    pending_files/0,
     pending_text/1,
     renames_after/2,
     renames_before/2,
@@ -134,6 +135,35 @@ pending_text(File) ->
     maybe
         {ok, Disk} ?= ?LOG:current_source(File),
         apply_entries(File, Disk, renames_in(File, Pending) ++ Edits)
+    end.
+
+-doc """
+Every file that has something a flush can write, new files too: its text as `pending_text/1`
+gives it, `deleted` for the file of a removed class, or why it can't be worked out.
+""".
+-spec pending_files() -> [{binary(), {ok, binary()} | deleted | {error, binary()}}].
+pending_files() ->
+    Pending = newest(?LOG:flushable_pending()),
+    Deleted = [?LOG:entry_source_file(E) || E <- Pending, ?LOG:entry_kind(E) =:= 'remove-class'],
+    Files = lists:usort([File || E <- Pending, File <- files(E), is_binary(File)]),
+    [{File, pending_file(File, lists:member(File, Deleted))} || File <- Files].
+
+-spec files(entry()) -> [binary() | undefined].
+files(Entry) ->
+    case kind(Entry) of
+        none -> [?LOG:entry_source_file(Entry)];
+        _ -> [?LOG:entry_old_path(Entry) | [F || #{source_file := F} <- sites(Entry)]]
+    end.
+
+-spec pending_file(binary(), boolean()) -> {ok, binary()} | deleted | {error, binary()}.
+pending_file(_File, true) ->
+    deleted;
+pending_file(File, false) ->
+    case pending_text(File) of
+        {ok, _} = Ok -> Ok;
+        {conflict, _} -> {error, <<"The file was changed outside the workspace.">>};
+        {error, #beamtalk_error{message = Message}} -> {error, Message};
+        {error, Reason} -> {error, unicode:characters_to_binary(file:format_error(Reason))}
     end.
 
 -doc """

@@ -110,7 +110,7 @@ impl BeamtalkMcp {
 
     /// Enable actor trace event capture (ADR 0069).
     #[tool(
-        description = "Record every actor send for get_traces, and statistics per actor. Turns on enable_stats too. To find what is slow, use profile instead.",
+        description = "Record every actor send for get_traces. Turns on enable_stats too. To find what is slow, use profile instead.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn enable_tracing(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -168,7 +168,7 @@ impl BeamtalkMcp {
 
     /// Profile one expression and report its slow and hot methods (BT-6061).
     #[tool(
-        description = "Run code once and report what was slow: the total time, and calls and time per method. Counts only actor sends. For tests, use test with profile.",
+        description = "Run code once and report the total time, and calls and time per method. Counts only actor sends. For tests, use test with profile.",
         annotations(read_only_hint = false, destructive_hint = false),
         output_schema = rmcp::handler::server::common::schema_for_output::<ProfileRun>()
     )]

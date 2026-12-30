@@ -32,7 +32,7 @@
     "docs": ["class", "erlang_module", "selector"],
     "get_traces": ["actor", "class", "limit", "min_duration_ns", "outcome", "selector"],
     "inspect": ["actor"],
-    "lint": ["path", "warnings_as_errors"],
+    "lint": ["path", "unsaved", "warnings_as_errors"],
     "list_actors": [],
     "list_changes": [],
     "list_classes": ["filter"],

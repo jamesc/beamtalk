@@ -18,11 +18,51 @@ async fn lint_tool_reports_clean_file() {
         .lint(Parameters(LintParams {
             path: Some(file.to_str().unwrap().to_string()),
             warnings_as_errors: None,
+            unsaved: None,
         }))
         .await
         .unwrap();
     assert_ne!(result.is_error, Some(true));
     assert!(result.structured_content.is_some());
+}
+
+/// BT-7491: `unsaved` checks what the workspace has not written, and says when it can't.
+#[tokio::test]
+async fn lint_tool_checks_unsaved_edits_when_asked() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let file = temp.path().join("edited.bt");
+    std::fs::write(&file, "Object subclass: Edited\n  foo => 1\n").unwrap();
+    let path = file.to_str().unwrap().to_string();
+    let lint = |unsaved, reply: serde_json::Value| {
+        let path = Some(path.clone());
+        async move {
+            let only = respond_only_to(serde_json::json!({"op": "unsaved-files"}), reply);
+            let (_fake, mcp) = fake_mcp(only).await;
+            let params = LintParams {
+                path,
+                warnings_as_errors: None,
+                unsaved,
+            };
+            let result = mcp.offline.lint(Parameters(params)).await.unwrap();
+            (call_text(&result), result.is_error == Some(true))
+        }
+    };
+    let edited = serde_json::json!({"value": {"files": [
+        {"path": path, "source": "Object subclass: Edited\n  foo => (1)\n"}
+    ]}});
+    let (text, _) = lint(None, edited.clone()).await;
+    assert!(!text.contains("unnecessary parentheses"), "{text}");
+    let (text, _) = lint(Some(true), edited).await;
+    assert!(text.contains("unnecessary parentheses"), "{text}");
+
+    let conflict = serde_json::json!({"value": {"files": [
+        {"path": path, "error": "The file was changed outside the workspace."}
+    ]}});
+    let (text, is_error) = lint(Some(true), conflict).await;
+    assert!(
+        is_error && text.contains("changed outside the workspace"),
+        "{text}"
+    );
 }
 
 /// BT-4336: MCP `lint` mirrors CLI `beamtalk lint --warnings-as-errors`.
@@ -53,6 +93,7 @@ async fn lint_tool_warnings_as_errors_fails_on_repl_only_dnu() {
         .lint(Parameters(LintParams {
             path: Some(path.clone()),
             warnings_as_errors: None,
+            unsaved: None,
         }))
         .await
         .unwrap();
@@ -65,6 +106,7 @@ async fn lint_tool_warnings_as_errors_fails_on_repl_only_dnu() {
         .lint(Parameters(LintParams {
             path: Some(path),
             warnings_as_errors: Some(true),
+            unsaved: None,
         }))
         .await
         .unwrap();
@@ -83,6 +125,7 @@ async fn lint_tool_reports_errors_for_nonexistent_path() {
         .lint(Parameters(LintParams {
             path: Some("/nonexistent/path/nope".to_string()),
             warnings_as_errors: None,
+            unsaved: None,
         }))
         .await
         .unwrap();

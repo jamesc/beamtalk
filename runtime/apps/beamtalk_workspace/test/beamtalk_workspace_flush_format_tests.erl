@@ -26,7 +26,8 @@ format_test_() ->
         fun every_kind_at_once/1,
         fun unformatted_files/1,
         fun refused_texts/1,
-        fun answers/1
+        fun answers/1,
+        fun lint_findings/1
     ]).
 
 %%====================================================================
@@ -558,6 +559,81 @@ answers(Ctx) ->
         end}
     ].
 
+%%====================================================================
+%% What `beamtalk lint` finds in an edit (BT-7491)
+%%====================================================================
+
+lint_findings(Ctx) ->
+    Parens = fun(Where) ->
+        <<"Lint, line ", Where/binary, ": unnecessary parentheses\nHint: ">>
+    end,
+    Save = fun(Class, Source) ->
+        {value, Reply} = op(<<"save-method">>, #{
+            <<"class">> => bin(Class), <<"selector">> => <<"one">>, <<"source">> => Source
+        }),
+        maps:get(<<"lints">>, Reply, [])
+    end,
+    [
+        {"only what the edit brought is named", fun() ->
+            {Class, _} = file(Ctx, "Lint", ["\n  one => 1\n\n  two => (2)\n"]),
+            [Finding] = Save(Class, <<"one =>\n  (1)">>),
+            ?assertMatch({0, _}, binary:match(Finding, Parens(<<"1 of the method">>))),
+            ?assertEqual(
+                [<<"Lint: the method has 1 finding from before this edit.">>],
+                Save(Class, <<"/// One.\none => (1)">>)
+            ),
+            ?assertEqual([], Save(Class, <<"one => 1">>)),
+            flush()
+        end},
+        {"a new class", fun() ->
+            #{unique := U} = Ctx,
+            Class = "FormatLintNew" ++ U,
+            {value, #{<<"lints">> := [Finding]}} = op(<<"save-class">>, #{
+                <<"source">> => bin(["Value subclass: ", Class, "\n\n  one => (1)\n"]),
+                <<"path">> => bin(path(Ctx, Class))
+            }),
+            ?assertMatch({0, _}, binary:match(Finding, Parens(<<"3 of the class">>))),
+            flush()
+        end},
+        {"the files as they would be written", fun() ->
+            {Class, Path} = file(Ctx, "Unsaved", ["\n  one => 1\n"]),
+            Text = fun() ->
+                {value, #{<<"files">> := Files}} = op(<<"unsaved-files">>, #{}),
+                [maps:remove(<<"path">>, F) || #{<<"path">> := P} = F <- Files, P =:= bin(Path)]
+            end,
+            ?assertEqual([], Text()),
+            save(Class, "one", "one => 2"),
+            Before = read(Path),
+            [#{<<"source">> := Pending}] = Text(),
+            ?assertEqual(Before, read(Path)),
+            flush(),
+            ?assertEqual(Pending, read(Path)),
+            save(Class, "one", "one => 3"),
+            ok = file:write_file(Path, [Before, "// By hand.\n"]),
+            ?assertMatch([#{<<"error">> := _}], Text())
+        end},
+        %% Last: a try stays in the list of changes.
+        {"an agent that evaluates or tries a method gets them, a person doesn't", fun() ->
+            {Class, _} = file(Ctx, "LintEval", ["\n  one => 1\n"]),
+            Try = fun(Kind, Source) ->
+                {ok, _, _, Notes} = op(<<"try-method">>, #{
+                    <<"class">> => bin(Class),
+                    <<"selector">> => <<"one">>,
+                    <<"source">> => Source,
+                    <<"author">> => <<"a">>,
+                    <<"author_kind">> => Kind
+                }),
+                Notes
+            end,
+            ?assert(says(Try(<<"agent">>, <<"one => (2)">>), <<"unnecessary parentheses">>)),
+            ?assertEqual([], Try(<<"human">>, <<"one => (3)">>)),
+            {ok, _, _, Warnings, _} = beamtalk_repl_eval:do_eval(
+                Class ++ " >> one => (4)", beamtalk_repl_state:new()
+            ),
+            ?assertEqual([], Warnings)
+        end}
+    ].
+
 says(Warnings, Text) ->
     lists:any(fun(W) -> binary:match(bin(message(W)), Text) =/= nomatch end, Warnings).
 
@@ -629,7 +705,8 @@ definition(Class, Fields) ->
     ok.
 
 op(Op, Params) ->
-    beamtalk_repl_ops_edit:handle_term(Op, Params, undefined, self()).
+    {ok, #{handler := Handler}} = beamtalk_repl_op_table:lookup(Op),
+    Handler:handle_term(Op, Params, undefined, self()).
 
 flush() ->
     {ok, #{conflicts := []}} = beamtalk_workspace_flush:flush_including_destructive(),

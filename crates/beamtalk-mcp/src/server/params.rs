@@ -171,6 +171,9 @@ pub struct LintParams {
     /// Mirror CLI `beamtalk lint --warnings-as-errors` (BT-4336).
     #[schemars(description = "Fail on warnings too (default false)")]
     pub warnings_as_errors: Option<bool>,
+    /// Check the workspace's unsaved edits too (BT-7491).
+    #[schemars(description = "Check the edits not flushed yet too (default false)")]
+    pub unsaved: Option<bool>,
 }
 
 /// Parameters for the `search_examples` MCP tool.
