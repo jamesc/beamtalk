@@ -255,11 +255,7 @@ limits(#{env := Env}, Ms) ->
 remote_to_push(Branch, Settings) ->
     case remote_of(Branch, Settings) of
         nil ->
-            {error,
-                beamtalk_error:with_hint(
-                    refused(<<"there is no remote to push to">>),
-                    <<"Add one in a terminal: git remote add origin ADDRESS">>
-                )};
+            {error, no_remote(remotes(Settings))};
         Remote ->
             Mirror = <<"remote.", Remote/binary, ".mirror">>,
             Url = <<"remote.", Remote/binary, ".url">>,
@@ -282,6 +278,19 @@ remote_to_push(Branch, Settings) ->
                         )}
             end
     end.
+
+%% `branch.*.pushRemote` is the setting that wins over the others.
+-spec no_remote([binary()]) -> #beamtalk_error{}.
+no_remote([]) ->
+    beamtalk_error:with_hint(
+        refused(<<"there is no remote to push to">>),
+        <<"Add one in a terminal: git remote add origin ADDRESS">>
+    );
+no_remote([_ | _]) ->
+    beamtalk_error:with_hint(
+        refused(<<"it isn't clear which remote to push to">>),
+        <<"Name one in a terminal: git config branch.BRANCH.pushRemote REMOTE">>
+    ).
 
 -spec no_address(binary()) -> #beamtalk_error{}.
 no_address(Remote) ->
@@ -623,7 +632,7 @@ setting(Record) ->
 %% the name of a remote that has an address counts, and none that begins with `-`.
 -spec remote_of(binary() | nil, [{binary(), binary()}]) -> binary() | nil.
 remote_of(Branch, Settings) ->
-    Remotes = lists:usort([Name || {Key, _} <- Settings, Name <- remote_with_url(Key)]),
+    Remotes = remotes(Settings),
     Named = [
         lists:last(Values)
      || Key <- remote_keys(Branch),
@@ -637,6 +646,10 @@ remote_of(Branch, Settings) ->
         {[], [Only]} -> Only;
         {[], _} -> known_remote(<<"origin">>, Remotes)
     end.
+
+-spec remotes([{binary(), binary()}]) -> [binary()].
+remotes(Settings) ->
+    lists:usort([Name || {Key, _} <- Settings, Name <- remote_with_url(Key)]).
 
 -spec remote_keys(binary() | nil) -> [binary()].
 remote_keys(nil) ->

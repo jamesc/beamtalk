@@ -2964,9 +2964,9 @@ defmodule BtAttach.Workspace do
     end
   end
 
-  # The workspace gives a push 60 s for the remote's answer and 15 min for the rest, and
-  # its answer to a push that took longer has to arrive as well.
-  @rpc_push_timeout :timer.minutes(17)
+  # The workspace gives a push 15 min and the calls before it 2 min in all, and its answer
+  # to one that took longer has to arrive as well.
+  @rpc_push_timeout :timer.minutes(18)
 
   @doc """
   Push `branch`, which has to be the one that is checked out, to its remote. Returns
