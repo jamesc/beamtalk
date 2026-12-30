@@ -93,12 +93,14 @@ fn the_element_of_a_union_of_lists_is_one_of_their_elements() {
 fn a_member_that_does_not_say_what_it_passes_leaves_the_element_unknown() {
     // `Bag` may pass a `Bag`; nobody knows what `Elsewhere` passes.
     for other in ["Bag", "Elsewhere", "Dynamic"] {
-        let source = format!(
-            "Object subclass: Bag\n  do: block => block value: self\n  bagOnly => 1\n\n\
-             typed Object subclass: Use\n  \
-             a: l :: List(Template) | List(Plain) | {other} -> Object => l do: [:x | x bagOnly]\n"
-        );
-        assert_eq!(in_class(&source), [""; 0], "{other}");
+        for known in ["List(Template) | List(Plain)", "List(Template)"] {
+            let source = format!(
+                "Object subclass: Bag\n  do: block => block value: self\n  bagOnly => 1\n\n\
+                 typed Object subclass: Use\n  \
+                 a: l :: {known} | {other} -> Object => l do: [:x | x bagOnly]\n"
+            );
+            assert_eq!(in_class(&source), [""; 0], "{known} | {other}");
+        }
     }
 }
 

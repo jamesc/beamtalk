@@ -127,7 +127,9 @@ impl CoreErlangGenerator {
             } else {
                 // `frame`'s `Drop` (pop scope, clear `in_class_method`, restore
                 // the selector) runs on the `?` error path as on success.
-                frame.class_method_body_doc(method, needs_nlr)?
+                frame
+                    .class_method_body_doc(method, needs_nlr)
+                    .inspect_err(|error| frame.note_refusal(error, method.span))?
             };
 
             // BT-4301: every caller passes the real class object as
@@ -392,6 +394,7 @@ impl CoreErlangGenerator {
                              \x20 classMethods: #{{ #{sym} => [:self{} | ...] }}",
                     Self::class_method_block_param_example(selector.arity())
                 ),
+                span: block.span,
             });
         }
         // Computed fun or non-conforming key: lower as an ordinary value. A

@@ -32,6 +32,7 @@ detecting the operating system and architecture, and querying process info.
 | `processCount`      | How many processes the node runs          |
 | `memory`            | Bytes the node uses                       |
 | `findExecutable:`   | Path of a program in `PATH` (nil if none) |
+| `originalPath`      | `PATH` from before a release was started  |
 """.
 
 %% `halt/0,1` shadow the auto-imported `erlang:halt/0,1` BIFs; we always call the
@@ -43,6 +44,7 @@ detecting the operating system and architecture, and querying process info.
 -export([osPlatform/0, osFamily/0, architecture/0, hostname/0]).
 -export([erlangVersion/0, pid/0, uniqueId/0, uptime/0, maxOpenFiles/0]).
 -export([processorCount/0, processCount/0, memory/0, findExecutable/1]).
+-export([originalPath/0]).
 -export([halt/0, halt/1]).
 %% Shared with beamtalk_program (`Program exit:` has the same range check).
 -export([raise_exit_status_range/3]).
@@ -185,10 +187,19 @@ path_dirs(_OsType, Path) ->
 -spec getEnv(beamtalk_string:t() | binary()) -> beamtalk_string:t() | 'nil'.
 getEnv(Arg) ->
     Name = beamtalk_text:unwrap_or_raise(Arg, 'System', 'getEnv:', <<"Argument must be a String">>),
-    case os:getenv(env_to_os(Name)) of
-        false -> nil;
-        Value -> beamtalk_primitive:string_from_binary(env_from_os(Value))
-    end.
+    env_value(os:getenv(env_to_os(Name))).
+
+-doc """
+The `PATH` a release was started with, before Erlang put its own directories in
+front; elsewhere the node's own `PATH`. Returns nil if there was none.
+""".
+-spec originalPath() -> beamtalk_string:t() | 'nil'.
+originalPath() ->
+    env_value(beamtalk_original_path:get()).
+
+-spec env_value(string() | false) -> beamtalk_string:t() | 'nil'.
+env_value(false) -> nil;
+env_value(Value) -> beamtalk_primitive:string_from_binary(env_from_os(Value)).
 
 -doc "Read an environment variable with a default fallback.".
 -spec getEnv(beamtalk_string:t() | binary(), Default :: beamtalk_string:t() | binary()) ->

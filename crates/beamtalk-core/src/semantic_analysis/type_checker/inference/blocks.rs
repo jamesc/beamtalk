@@ -1577,8 +1577,9 @@ impl TypeChecker {
     /// concrete type, but not the same one, give their union (BT-7418): the
     /// element of a `List(A) | List(B)` is an `A | B`. Falls back to
     /// `Dynamic(UnannotatedParam)` when no member contributed a concrete type,
-    /// or concrete types disagree next to an unknown one, an `Object`, or a
-    /// member that contributed nothing (`silent`).
+    /// or concrete types disagree next to an unknown one or an `Object`, and
+    /// always next to a member that contributed nothing (`silent`): what it
+    /// passes to the block may be anything.
     pub(in crate::semantic_analysis::type_checker) fn merge_union_block_param_types(
         contributions: &[Vec<InferredType>],
         silent: bool,
@@ -1600,7 +1601,7 @@ impl TypeChecker {
                         }
                     }
                     match concrete.as_slice() {
-                        [ty] => ty.clone(),
+                        [ty] if !silent => ty.clone(),
                         [_, _, ..] if !unknown => InferredType::union_of(&concrete),
                         _ => InferredType::Dynamic(DynamicReason::UnannotatedParam),
                     }

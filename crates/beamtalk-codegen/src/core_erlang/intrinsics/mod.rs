@@ -96,6 +96,7 @@ pub(in crate::core_erlang) fn validate_block_arity_exact(
             expected: expected.to_string(),
             actual,
             hint: hint.to_string(),
+            span: expr.span(),
         });
     }
     Ok(())
@@ -120,6 +121,7 @@ fn validate_block_arity_range(
             expected: format!("{min} or {max}"),
             actual,
             hint: hint.to_string(),
+            span: expr.span(),
         });
     }
     Ok(())
@@ -142,6 +144,7 @@ pub(in crate::core_erlang) fn validate_on_do_handler(
                    \x20 [...] on: Exception do: [:e | e message]\n\
                    \x20 [...] on: Exception do: [\"error occurred\"]"
                 .to_string(),
+            span: expr.span(),
         }),
         // Arity 1 or non-literal block — pass the exception
         _ => Ok(true),
@@ -156,6 +159,7 @@ fn validate_if_not_nil_block(expr: &Expression, selector: &str) -> Result<bool> 
         Some(n) if n > 1 => Err(CodeGenError::BlockArityMismatch {
             selector: selector.to_string(),
             arity: n,
+            span: expr.span(),
         }),
         // Arity 1 or non-literal block — pass the receiver (Smalltalk convention)
         _ => Ok(true),
@@ -263,7 +267,10 @@ mod tests {
         ));
         let result = validate_if_not_nil_block(&block, "ifNotNil:");
         assert!(result.is_err());
-        if let Err(CodeGenError::BlockArityMismatch { selector, arity }) = result {
+        if let Err(CodeGenError::BlockArityMismatch {
+            selector, arity, ..
+        }) = result
+        {
             assert_eq!(selector, "ifNotNil:");
             assert_eq!(arity, 2);
         } else {
@@ -318,12 +325,14 @@ mod tests {
             expected,
             actual,
             hint,
+            span,
         }) = result
         {
             assert_eq!(selector, "timesRepeat:");
             assert_eq!(expected, "0");
             assert_eq!(actual, 1);
             assert!(hint.contains("to:do:"));
+            assert_eq!(span, make_block(1).span());
         } else {
             panic!("Expected BlockArityError");
         }

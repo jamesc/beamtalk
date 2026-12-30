@@ -165,6 +165,7 @@ pub mod primitive_bindings;
 mod primitives;
 mod protocol_codegen;
 mod reach;
+mod refusal;
 pub mod repl_nlr;
 mod routing;
 #[cfg(test)]
@@ -172,6 +173,7 @@ mod runtime_export_contract_tests;
 pub mod selector_mangler;
 pub mod sentinel_tags;
 mod sequencing;
+mod source_text;
 mod spec_codegen;
 mod statement_kinds;
 mod superclass_module;
@@ -199,7 +201,7 @@ pub use beamtalk_cerl_doc::escape::{escape_atom_chars, escape_erlang_string};
 pub use driver::{
     generate, generate_analysed_module, generate_analysed_module_surfacing_verifier,
     generate_analysed_module_with_warnings, generate_module, generate_module_surfacing_verifier,
-    generate_module_with_warnings,
+    generate_module_with_warnings, refusal_of_analysed_module,
 };
 pub use error::CodeGenError;
 pub use error::Result;
@@ -362,6 +364,9 @@ impl CoreErlangGenerator {
         let outer_span = self.current_send_span.replace(expr.span());
         let result = self.lower_expression_inner(expr);
         self.current_send_span = outer_span;
+        if let Err(error) = &result {
+            self.note_refusal(error, expr.span());
+        }
         result
     }
 

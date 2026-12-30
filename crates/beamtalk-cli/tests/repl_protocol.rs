@@ -3029,14 +3029,23 @@ fn e2e_same_protocol_name_in_two_dependencies() {
         .expect("sync a use of the protocol that is gone");
     let errors = format!("{:?}", response.errors);
     assert!(errors.contains("e2e_first@E2eGreets"), "{errors}");
-    // The class from the prompt goes on with the old methods until it is defined again.
+    // As a file does not load, the protocol stays, and the class from the prompt is up to date
+    // (BT-7464).
     let stale = "PromptUser still has the methods of the old E2eGreets; fix it and load it again";
+    assert!(!errors.contains(stale), "{errors}");
+    // The mended project's sync removes it. The class goes on with the old methods until it is
+    // defined again.
+    write_app("e2e_second@E2eGreets", 4);
+    let response = client
+        .send_op(&RequestBuilder::load_project(&app.to_string_lossy(), false))
+        .expect("sync the mended project");
+    let errors = format!("{:?}", response.errors);
     assert!(errors.contains(stale), "{errors}");
+    assert!(!errors.contains("app_first"), "{errors}");
     client
         .eval("Value subclass: PromptUser\n  uses: e2e_second@E2eGreets\n\n  greeterName -> String => \"p\"")
         .expect("define the class again");
-    write_app("e2e_second@E2eGreets", 4);
-    sync(&mut client, &app).expect("sync the mended project");
+    sync(&mut client, &app).expect("sync with the class defined again");
     for class in [
         "AppFirst",
         "AppPlain",

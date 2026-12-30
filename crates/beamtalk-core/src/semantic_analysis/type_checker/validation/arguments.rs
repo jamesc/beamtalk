@@ -496,7 +496,7 @@ impl TypeChecker {
     }
 
     /// Check the value given for `field` in `class_name new: #{...}` against
-    /// the field's declared type (BT-7306), by the rules and with the severity
+    /// the field's type in `class_name` (BT-7306), by the rules and with the severity
     /// of an argument of the keyword constructor.
     pub(super) fn check_new_field_value(
         &mut self,
@@ -520,14 +520,10 @@ impl TypeChecker {
             env: Some(env),
             elementwise: false,
         };
-        // An inherited field's type is written in the parameters of its class.
-        let declared_in = hierarchy
-            .ancestors(class_name)
-            .find(|info| info.state.contains(field))
-            .map_or(class_name, |info| &info.name);
-        let class_subst =
-            self.declaring_class_substitution(class_name, &[], declared_in, hierarchy);
-        self.check_arg_against_param_type(site, &value_ty, declared, &class_subst, hierarchy);
+        // `declared` is written in the parameters of `class_name`, also for an
+        // inherited field (`ClassHierarchy::inherited_field_type`), and nothing
+        // says here what those are.
+        self.check_arg_against_param_type(site, &value_ty, declared, &HashMap::new(), hierarchy);
         // For an argument, the conformance pass judges the protocols a parameter
         // declares; it walks sends and does not see a value inside a map.
         if let Some(registry) = self.protocol_registry.clone() {

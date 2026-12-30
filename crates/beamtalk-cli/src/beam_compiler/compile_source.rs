@@ -316,45 +316,64 @@ fn codegen_options(
         )
 }
 
-/// What code generation refuses in a file that analysis has passed, such as a
-/// field that a `TestCase` assigns in a block (BT-7410). Generates the module as
-/// [`compile_source_with_bindings`] does and drops the code, so `beamtalk check`
-/// reports what `beamtalk build` and `beamtalk test` stop at.
-pub(crate) fn codegen_refusal(
+/// What `beamtalk check` finds in one file: what analysis finds and, if that lets
+/// the file pass, what code generation refuses, such as a field that a `TestCase`
+/// assigns in a block (BT-7410). `beamtalk build` and `beamtalk test` stop at the
+/// same mistakes.
+///
+/// Prints nothing, so files can be checked at the same time; the caller hands the
+/// findings to [`report_findings`].
+///
+/// # Errors
+///
+/// The file cannot be read.
+pub(crate) fn check_source(
     source_path: &Utf8Path,
     module_name: &str,
-    source: &str,
-    mut analysed: beamtalk_core::semantic_analysis::AnalysedModule,
     options: &beamtalk_core::CompilerOptions,
+    bindings: &beamtalk_codegen::core_erlang::primitive_bindings::PrimitiveBindingTable,
     ctx: &CompileContext<'_>,
-) -> Option<beamtalk_core::source_analysis::Diagnostic> {
-    beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(&mut analysed);
-    let embedded = beamtalk_project::package::embedded_source_path(source_path.as_std_path());
-    let codegen_options = codegen_options(
-        module_name,
-        options,
-        &beamtalk_codegen::core_erlang::primitive_bindings::PrimitiveBindingTable::new(),
-        &ctx.hierarchy,
-        Some((source, Some(embedded.as_str()))),
-        beamtalk_project::package::find_package_root(source_path.as_std_path()),
-        ctx.native_type_registry.clone(),
-    );
-    let error = beamtalk_codegen::core_erlang::generate_analysed_module_surfacing_verifier(
-        analysed,
-        codegen_options,
-    )
-    .err()?;
-    let refusal = beamtalk_core::source_analysis::Diagnostic::error(
-        error.to_string(),
-        error.span().unwrap_or_default(),
-    );
-    crate::diagnostic::print_diagnostics_text(
-        std::slice::from_ref(&refusal),
-        source_path.as_str(),
+    cached_ast: Option<crate::commands::build::CachedAst>,
+) -> Result<CheckedSource> {
+    let AnalysedSource {
         source,
-        options,
-    );
-    Some(refusal)
+        mut diagnostics,
+        mut analysed,
+    } = analyse_source(source_path, options, ctx, cached_ast)?;
+    if !diagnostics_are_errors(&diagnostics, options, &ctx.diagnostics_overrides) {
+        beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(&mut analysed);
+        let embedded = beamtalk_project::package::embedded_source_path(source_path.as_std_path());
+        let codegen_options = codegen_options(
+            module_name,
+            options,
+            bindings,
+            &ctx.hierarchy,
+            Some((&source, Some(embedded.as_str()))),
+            beamtalk_project::package::find_package_root(source_path.as_std_path()),
+            ctx.native_type_registry.clone(),
+        );
+        let refusal =
+            beamtalk_codegen::core_erlang::refusal_of_analysed_module(analysed, codegen_options);
+        diagnostics.extend(refusal.map(|mut refusal| {
+            // As analysis stamps it: no package for a protocol of this one.
+            if let Some(origin) = refusal.provision.as_mut()
+                && origin.package.as_deref() == options.current_package.as_deref()
+            {
+                origin.package = None;
+            }
+            refusal
+        }));
+    }
+    Ok(CheckedSource {
+        source,
+        diagnostics,
+    })
+}
+
+/// What [`check_source`] found in a file.
+pub(crate) struct CheckedSource {
+    pub(crate) source: String,
+    pub(crate) diagnostics: Vec<beamtalk_core::source_analysis::Diagnostic>,
 }
 
 /// Generates Core Erlang with fully prepared `codegen_options` and writes it,
@@ -469,27 +488,58 @@ pub(crate) fn diagnostics_are_errors(
     })
 }
 
+/// A source file with what analysis found in it.
+pub(crate) struct AnalysedSource {
+    pub(crate) source: String,
+    pub(crate) diagnostics: Vec<beamtalk_core::source_analysis::Diagnostic>,
+    pub(crate) analysed: beamtalk_core::semantic_analysis::AnalysedModule,
+}
+
+/// Prints the `diagnostics` of the file at `source_path`. One that lies in a
+/// protocol's file goes to `ctx`'s [`ProvisionSink`].
+pub(crate) fn report_findings(
+    source_path: &Utf8Path,
+    source: &str,
+    diagnostics: &[beamtalk_core::source_analysis::Diagnostic],
+    options: &beamtalk_core::CompilerOptions,
+    ctx: &CompileContext<'_>,
+) {
+    if diagnostics.is_empty() {
+        return;
+    }
+    debug!(
+        diagnostic_count = diagnostics.len(),
+        "Found diagnostics during analysis"
+    );
+    crate::diagnostic::print_diagnostics_text(diagnostics, source_path.as_str(), source, options);
+    ctx.provision_sink.report(
+        source_path.as_str(),
+        diagnostics,
+        ctx.hierarchy.package.protocol_sources(),
+        options,
+    );
+}
+
 /// Run lexing, parsing, `@primitive` validation, and the unified
-/// semantic-analysis diagnostic pipeline for one source file, printing any
-/// diagnostics.
+/// semantic-analysis diagnostic pipeline for one source file. Prints nothing:
+/// the caller hands the diagnostics to [`report_findings`].
 ///
 /// This is the analysis front-half of [`compile_source_with_bindings`],
 /// extracted so `beamtalk check` runs byte-identical checker diagnostics
-/// without emitting bytecode: `build` feeds the returned `Module` +
-/// `AnalysedModule` into Core Erlang codegen, while `check` stops here.
-/// `cached_ast` reuses Pass 1's pre-parsed source + `Module` when available,
-/// exactly as the build path does.
-pub(crate) fn analyse_source_with_bindings(
+/// without emitting bytecode. Both go on to code generation with the returned
+/// `AnalysedModule`: `build` for the code, `check` ([`check_source`]) only for
+/// what it refuses. `cached_ast` reuses Pass 1's pre-parsed source + `Module`
+/// when available, exactly as the build path does.
+///
+/// # Errors
+///
+/// The file cannot be read.
+pub(crate) fn analyse_source(
     source_path: &Utf8Path,
     options: &beamtalk_core::CompilerOptions,
     ctx: &CompileContext<'_>,
     cached_ast: Option<crate::commands::build::CachedAst>,
-) -> Result<(
-    String,
-    beamtalk_core::ast::Module,
-    Vec<beamtalk_core::source_analysis::Diagnostic>,
-    beamtalk_core::semantic_analysis::AnalysedModule,
-)> {
+) -> Result<AnalysedSource> {
     // Reuse pre-parsed source + AST from Pass 1 when available,
     // otherwise read and parse from disk (single-file mode, REPL, etc.).
     let (source, module, mut diagnostics) = if let Some(cached) = cached_ast {
@@ -583,28 +633,13 @@ pub(crate) fn analyse_source_with_bindings(
         &mut diagnostics,
     );
 
-    if !diagnostics.is_empty() {
-        debug!(
-            diagnostic_count = diagnostics.len(),
-            "Found diagnostics during analysis"
-        );
-        crate::diagnostic::print_diagnostics_text(
-            &diagnostics,
-            source_path.as_str(),
-            &source,
-            options,
-        );
-        ctx.provision_sink.report(
-            source_path.as_str(),
-            &diagnostics,
-            ctx.hierarchy.package.protocol_sources(),
-            options,
-        );
-    }
-
     trace!("Parsed successfully: {}", source_path);
 
-    Ok((source, module, diagnostics, analysis_result))
+    Ok(AnalysedSource {
+        source,
+        diagnostics,
+        analysed: analysis_result,
+    })
 }
 
 /// Compiles a Beamtalk source file to Core Erlang with primitive bindings.
@@ -631,13 +666,16 @@ pub(crate) fn compile_source_with_bindings(
 
     // Analysis (lex/parse, `@primitive` validation, semantic analysis +
     // post-analysis passes, `@expect` suppression, diagnostic printing) is
-    // shared with `beamtalk check` — see [`analyse_source_with_bindings`].
-    let (source, _module, diagnostics, mut analysis_result) =
-        analyse_source_with_bindings(source_path, options, ctx, cached_ast)?;
+    // shared with `beamtalk check` — see [`analyse_source`].
+    let AnalysedSource {
+        source,
+        diagnostics,
+        analysed: mut analysis_result,
+    } = analyse_source(source_path, options, ctx, cached_ast)?;
+    report_findings(source_path, &source, &diagnostics, options, ctx);
 
     // Fail on the same diagnostics `beamtalk check` fails on — see
-    // [`diagnostics_are_errors`]. Diagnostics were already printed by
-    // [`analyse_source_with_bindings`].
+    // [`diagnostics_are_errors`]. Diagnostics were already printed.
     if diagnostics_are_errors(&diagnostics, options, &ctx.diagnostics_overrides) {
         error!("Compilation failed for '{}'", source_path);
         miette::bail!("Failed to compile '{source_path}'");

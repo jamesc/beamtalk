@@ -16,7 +16,7 @@
 //! Inputs the real build pipeline would refuse are skipped too (and counted
 //! as skipped): any parse, same-file-fold or analysis error. The fold
 //! (`fold_same_file_extensions`) runs first, as in
-//! `analyse_source_with_bindings`, so e.g. a method defined in a class body
+//! `analyse_source`, so e.g. a method defined in a class body
 //! and again by a same-file extension is reported as a duplicate instead of
 //! reaching codegen (BT-4811: `erlc` ICEs on two definitions of one function).
 //!
@@ -104,7 +104,7 @@ fn main() {
             let tokens = lex_with_eof(&source);
             let (mut module, mut diagnostics) = parse(tokens);
             // Same pre-analysis step `beamtalk build` runs
-            // (`analyse_source_with_bindings`): one compilation unit per class.
+            // (`analyse_source`): one compilation unit per class.
             diagnostics.extend(fold_same_file_extensions(&mut module));
             let mut analysis = analyse(&module);
             diagnostics.extend(analysis.diagnostics.iter().cloned());

@@ -9023,6 +9023,7 @@
       "processCount",
       "memory",
       "findExecutable:",
+      "originalPath",
       "halt",
       "halt:"
     ],
@@ -9127,6 +9128,12 @@
         "selector": "findExecutable:",
         "signature": "findExecutable: name",
         "doc": "Return the absolute path of a program, or `nil` if there is none (class\nmethod).\n\n`name` is looked up in the directories of the environment variable `PATH`,\nin order. A program is a regular file with an execute permission; on\nWindows, one with an extension of `PATHEXT`, which `name` may leave out\n(`\"git\"` finds `git.exe`). Windows itself looks in the current directory\nfirst; this method doesn't, on any system, unless `PATH` names it.\n\nA name with a directory in it (`\"./build\"`, `\"bin/tool\"`) is a path from\nthe current directory: `PATH` is not used. The empty name answers `nil`.\n\n## Examples\n```beamtalk\n(System findExecutable: \"erl\") isNil    // => false\nSystem findExecutable: \"no-such-program\"    // => nil\nSystem findExecutable: \"./no-such-program\"  // => nil\n```",
+        "class_side": true
+      },
+      {
+        "selector": "originalPath",
+        "signature": "originalPath",
+        "doc": "Return the `PATH` that a release was started with (class method).\n\nErlang puts its own directories in front of `PATH`, so a program that a\nrelease starts finds the release's `erl`, `erlc` and `escript` first. Those\nhave only the libraries that the application needs. Give a program this\n`PATH` to let it find the installed ones: `Subprocess open: \"rebar3\" args:\n#(\"compile\") env: #{\"PATH\" => System originalPath} dir: \".\"`.\n\n`System setEnv:value:` doesn't change it in a release. Elsewhere, as in\n`beamtalk run`, it is the same as `System getEnv: \"PATH\"`. It is `nil` if\n`PATH` was not set. A `nil` in `env:` removes the variable, so the line\nabove is right then too; `cleanEnv:` refuses it.\n\n## Examples\n```beamtalk\nSystem originalPath =:= (System getEnv: \"PATH\")    // => true\n```",
         "class_side": true
       },
       {

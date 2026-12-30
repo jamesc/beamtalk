@@ -22,7 +22,7 @@ Split out of `beamtalk_workspace_project_sync` (BT-5048). Sits above `beamtalk_w
     check_native_erl_file/3,
     ensure_table/0,
     regenerate_native_class_header/2,
-    regenerate_native_class_header/3,
+    regenerate_native_class_header/4,
     build_source_class_module_index/2,
     find_project_root/1,
     maybe_recompile_native_deps/2,
@@ -280,19 +280,22 @@ header. The header is written to `_build/dev/native/include/beamtalk_classes.hrl
 """.
 -spec regenerate_native_class_header(string(), binary() | undefined) -> boolean().
 regenerate_native_class_header(ProjectRoot, PackageName) ->
-    regenerate_native_class_header(ProjectRoot, PackageName, source_files(ProjectRoot)).
+    regenerate_native_class_header(ProjectRoot, PackageName, source_files(ProjectRoot), []).
 
--doc "`regenerate_native_class_header/2` when `Files`, the `.bt` files in `src/`, are known.".
+-doc """
+`regenerate_native_class_header/2` when `Files`, the `.bt` files in `src/`, are known. The classes
+`Gone` are still loaded, and are left out as they will not be (BT-7464).
+""".
 -spec regenerate_native_class_header(
-    string(), binary() | undefined, [beamtalk_workspace_project_files:found_file()]
+    string(), binary() | undefined, [beamtalk_workspace_project_files:found_file()], [binary()]
 ) -> boolean().
-regenerate_native_class_header(ProjectRoot, PackageName, Files) ->
+regenerate_native_class_header(ProjectRoot, PackageName, Files, Gone) ->
     %% Union the source-AST-derived index (complete on a cold load)
     %% with the live registry (canonical module atoms on the warm path). The
     %% registry wins on conflict via the second arg to maps:merge/2.
     SourceIndex = build_source_class_module_index(ProjectRoot, PackageName, Files),
     RegistryIndex = beamtalk_repl_compiler:build_class_module_index(),
-    Index = maps:merge(SourceIndex, RegistryIndex),
+    Index = maps:merge(SourceIndex, maps:without(Gone, RegistryIndex)),
     IncludeDir = native_generated_include_dir(ProjectRoot),
     HrlPath = filename:join(IncludeDir, "beamtalk_classes.hrl"),
     Content = iolist_to_binary(render_class_header(Index)),

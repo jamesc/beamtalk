@@ -5,7 +5,7 @@
 //! file (BT-6044): no file deep-copies the package's classes.
 
 use super::*;
-use crate::beam_compiler::analyse_source_with_bindings;
+use crate::beam_compiler::{AnalysedSource, analyse_source};
 use std::sync::Arc;
 
 /// Analyses every file of a three-file package the way Pass 2 does and checks,
@@ -52,9 +52,11 @@ fn every_file_of_a_build_analyses_against_the_one_shared_package_context() {
     let package = Arc::clone(&ctx.hierarchy.package);
     assert_eq!(package.classes().len(), 3);
     for (name, _) in &files {
-        let (_source, _module, diagnostics, analysed) =
-            analyse_source_with_bindings(&src_path.join(name), &default_options(), &ctx, None)
-                .unwrap();
+        let AnalysedSource {
+            diagnostics,
+            analysed,
+            ..
+        } = analyse_source(&src_path.join(name), &default_options(), &ctx, None).unwrap();
         assert!(diagnostics.is_empty(), "{name}: {diagnostics:?}");
 
         // One context for the whole build, however many files ran.
