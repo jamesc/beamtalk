@@ -81,6 +81,7 @@ defmodule BtAttachWeb.Live.Dock do
   alias BtAttach.Workspace
   alias BtAttachWeb.Live.Dock.GitChanges
   alias BtAttachWeb.Live.Dock.Processes
+  alias BtAttachWeb.Live.Evaluation
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.Inspector
   alias BtAttachWeb.Live.RequestContext
@@ -817,10 +818,7 @@ defmodule BtAttachWeb.Live.Dock do
     ctx = RequestContext.build(socket)
 
     task = fn ->
-      result = dispatch_job(job, pid, code, ctx)
-
-      if eval_timed_out?(result), do: Facade.dispatch(:interrupt, %{session_pid: pid}, ctx)
-      {job, result}
+      {job, dispatch_job(job, pid, code, ctx)}
     end
 
     socket =
@@ -837,11 +835,7 @@ defmodule BtAttachWeb.Live.Dock do
   # What a queued job runs: its own facade op (`dispatch_async/7`), else an eval.
   defp dispatch_job(%{op: {op, params}}, _pid, _code, ctx), do: Facade.dispatch(op, params, ctx)
 
-  defp dispatch_job(_job, pid, code, ctx),
-    do: Facade.dispatch(:eval, %{session_pid: pid, code: code}, ctx)
-
-  defp eval_timed_out?({:error, {:unreachable, :timeout}, _output, _warnings}), do: true
-  defp eval_timed_out?(_result), do: false
+  defp dispatch_job(_job, pid, code, ctx), do: Evaluation.run(pid, code, ctx)
 
   defp fold_eval(socket, %{kind: :fold, fold: fold}, result), do: fold.(socket, result)
 

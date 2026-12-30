@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7410: the write would be lost, so this doesn't compile, on purpose.
+TestCase subclass: Bt7410FieldBlock
+  field: n = 0
+
+  testSum =>
+    #(1, 2) select: [:x |
+      self.n := self.n + x
+      true
+    ]

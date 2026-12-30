@@ -20,6 +20,7 @@ use beamtalk_core::semantic_analysis::block_facts::{
     producer_packed_blocks, threaded_block_writes, threaded_construct_blocks,
     threaded_today_block_writes,
 };
+use beamtalk_core::source_analysis::Span;
 
 /// Which construct a [`ThreadedLocals`] set belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -935,6 +936,7 @@ impl CoreErlangGenerator {
     /// `Ok(())` result is actually possible, e.g. this function's own unit tests.
     pub(in crate::core_erlang) fn validate_stored_closure(
         analysis: &block_analysis::BlockMutationAnalysis,
+        span: Span,
         location: impl FnOnce() -> String,
     ) -> Result<()> {
         // ERROR: Field assignments that can't thread state back are not allowed.
@@ -947,6 +949,7 @@ impl CoreErlangGenerator {
             return Err(CodeGenError::field_assignment_in_unsupported_block(
                 field,
                 location(),
+                span,
             ));
         }
 

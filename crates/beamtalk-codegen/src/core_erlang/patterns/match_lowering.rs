@@ -165,6 +165,7 @@ impl CoreErlangGenerator {
                     return Err(CodeGenError::ValueSelfFieldAssignmentInMatchArm {
                         field,
                         location: self.location_label(span),
+                        span,
                     });
                 }
             }

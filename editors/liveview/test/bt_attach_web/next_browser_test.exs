@@ -109,6 +109,71 @@ defmodule BtAttachWeb.NextBrowserTest do
     )
   end
 
+  test "the box colours, explains and checks what is written", %{conn: conn} do
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> evaluate(set_text("Integer"))
+    |> hover("Integer")
+    |> assert_has(".cm-hover-doc", text: "Integer")
+    # A later part of a message that goes over two lines means the whole message.
+    |> evaluate(set_text("5 between: 1\n  and: 10"))
+    |> assert_has("#work-cm .tok-number", text: "10")
+    |> hover("and:")
+    |> assert_has(".cm-hover-doc", text: "between:and:")
+    |> evaluate(set_text("x := :="))
+    |> assert_has("#work-cm .cm-lintRange-error")
+    |> evaluate(set_text("x := 42"))
+    |> refute_has("#work-cm .cm-lintRange-error")
+  end
+
+  # Move the mouse over the first `text` in the box.
+  defp hover(conn, text) do
+    evaluate(conn, """
+    (() => {
+      const view = document.querySelector("#work-cm").cmView
+      const at = view.coordsAtPos(view.state.doc.toString().indexOf(#{Jason.encode!(text)}) + 1)
+      const place = { clientX: at.left + 1, clientY: (at.top + at.bottom) / 2, bubbles: true }
+      const under = document.elementFromPoint(place.clientX, place.clientY)
+      under.dispatchEvent(new MouseEvent("mousemove", place))
+    })()
+    """)
+  end
+
+  test "a method is checked as a method, and accepted with the keyboard", %{conn: conn} do
+    write = fn source ->
+      """
+      (() => {
+        const view = document.querySelector("form.edit .cm-wrap").cmView
+        const changes = { from: 0, to: view.state.doc.length, insert: #{Jason.encode!(source)} }
+        view.dispatch({ changes })
+      })()
+      """
+    end
+
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> evaluate(set_text("Value subclass: AcceptProbe\n  answer => 41"))
+    |> press("#work-cm .cm-content", "Control+Enter")
+    |> assert_has(".entry .value", text: "AcceptProbe")
+    |> visit("/next/code/AcceptProbe/instance/answer")
+    |> assert_has(".phx-connected #open-method button", text: "Edit")
+    |> click("#open-method button", "Edit")
+    |> assert_has("form.edit .cm-content", text: "answer => 41")
+    |> evaluate(write.("answer => x :="))
+    |> assert_has("form.edit .cm-lintRange-error")
+    # As a text of its own, `=>` would be the mistake.
+    |> evaluate(write.("answer => 6 * 7"))
+    |> refute_has("form.edit .cm-lintRange-error")
+    |> press("form.edit .cm-content", "ControlOrMeta+s")
+    |> refute_has("form.edit")
+    |> assert_has("#open-method .bt-code", text: "answer => 6 * 7")
+    |> evaluate(set_text("AcceptProbe new answer"))
+    |> press("#work-cm .cm-content", "Control+Enter")
+    |> assert_has(".entry:last-child .value", text: "42")
+  end
+
   test "a filter that hides the open editor does not lose what was typed", %{conn: conn} do
     conn
     |> visit(@method)
