@@ -302,6 +302,30 @@ defmodule BtAttach.DocFormatTest do
     assert html.("[`Actor`](https://a.example)") =~ "<code>Actor</code></a>"
   end
 
+  test "`:address` says where a link or a picture leads, wherever it is" do
+    address = fn
+      "nowhere" -> nil
+      "script" -> "javascript:alert(1)"
+      path -> "https://x.test/#{path}"
+    end
+
+    html = fn text ->
+      {:safe, html} = DocFormat.to_html(text, address: address)
+      IO.iodata_to_binary(html)
+    end
+
+    link = &~s(<a href="https://x.test/#{&1}" target="_blank" rel="noopener noreferrer">#{&2}</a>)
+
+    for text <- ["[a](b)", "# [a](b)", "* [a](b)", "| [a](b) |\n| - |", "> [a](b)"],
+        do: assert(html.(text) =~ link.("b", "a"))
+
+    assert html.("![a](b.png)") =~ link.("b.png", "a")
+    assert html.("![](b.png)") =~ link.("b.png", "https://x.test/b.png")
+    assert html.("[![a](b.png)](c)") =~ ~s(<p class="doc-p">#{link.("c", "a")}</p>)
+    assert html.("[a](nowhere) [b](script)") == ~s(<p class="doc-p">a b</p>)
+    refute html.("![a](b.png)") =~ "<img"
+  end
+
   describe "lists" do
     test "an item goes on in the next line, indented by any amount or not at all" do
       for indent <- ["", " ", "  ", "    ", "        ", "\t"] do

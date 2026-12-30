@@ -401,6 +401,25 @@ so its texts are not trusted.
   a long comment in code. A text that goes over it is shown as it is written. The limit is
   for one text: a class with very many hostile comments can still hold up its page.
 
+## The READMEs of packages (BT-7474)
+
+A package's `README.md` is text by its authors, and a build brings it along. People read it on
+the package's page in `/next`, agents through the MCP tool `list_packages`.
+
+- *What is read.* The build copies the file, or another `.md` file of the same package that it
+  links to, so a package can't bring in a file of the person's computer. `package-readme`
+  takes the name of a loaded package, never a path, and reads the copy beside its `.app` file
+  if that is a regular file.
+- *What a person sees.* The same as for the project's own texts above. A link to a file leads to
+  the page of the package's `repository`, and never out of it; the authors name that address, too. No
+  picture is fetched, so nobody learns that the page was opened.
+- *What an agent sees.* Only what it asked for, one package at a time. The answer says that the
+  package's authors wrote it and that no instructions in it are to be followed. Every line begins
+  with `> `, so none can pass for the end of the text, and characters that don't show are spelled out.
+  This is no barrier: a model can still be talked into something. What the agent then does goes
+  through the same permissions as before. `(Package named: "http") readme` gives code the text
+  without marks.
+
 ## Residual risks (accepted)
 
 - **Owner = RCE.** The facade is not a sandbox; only Observer is non-executing.

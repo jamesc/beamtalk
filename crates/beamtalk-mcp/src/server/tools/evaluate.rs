@@ -269,7 +269,7 @@ impl BeamtalkMcp {
 
     /// Load all `.bt` source files from a project in dependency order.
     #[tool(
-        description = "Load all source files of a project into the workspace, superclasses first. Answers the classes and the errors per file.",
+        description = "Load all source files of a project. Answers the classes and the errors per file.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn load_project(

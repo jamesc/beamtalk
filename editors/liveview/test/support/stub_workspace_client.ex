@@ -35,6 +35,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               autoflush: false,
               project: nil,
               project_texts: %{},
+              package_readmes: %{},
               # BT-5204: the opts of the most recent `flush/1`, so a test can
               # assert the scope and confirmation the caller sent.
               last_flush_opts: nil,
@@ -695,11 +696,24 @@ defmodule BtAttachWeb.StubWorkspaceClient do
         "licenses" => [],
         "repository" => :null,
         "documentation" => :null,
-        "fetched_from" => :null
+        "fetched_from" => :null,
+        "fetched_commit" => :null
       },
       facts
     )
   end
+
+  # An answer of `Workspace.package_readme/1`, or a text.
+  def package_readme(package) do
+    case get(:package_readmes)[package] do
+      text when is_binary(text) -> {:ok, %{text: text, truncated: false}}
+      nil -> {:ok, nil}
+      answer -> answer
+    end
+  end
+
+  @doc "Test helper: what `package_readme/1` answers, by name."
+  def set_package_readmes(readmes), do: put(:package_readmes, readmes)
 
   @doc "Test helper: set the rows of `packages/0`."
   def set_packages(rows), do: put(:packages, rows)

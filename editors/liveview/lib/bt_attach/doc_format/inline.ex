@@ -12,7 +12,9 @@ defmodule BtAttach.DocFormat.Inline do
 
   A link is made only for an `http:`, `https:` or `mailto:` address, and opens in a
   new tab, since the page it is on holds a session. Of any other link the text is
-  shown: a path in a repository leads nowhere from the IDE.
+  shown: a path in a repository leads nowhere from the IDE. A caller that knows better
+  can give another address for each (`address`). A picture is a link to it, too, and is
+  never loaded.
   """
 
   @escapable ~c"!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
@@ -21,14 +23,15 @@ defmodule BtAttach.DocFormat.Inline do
   @doc """
   The text as HTML, all of it escaped but for the tags of its spans.
 
-  `class_link` and `code_link` are as the options of `BtAttach.DocFormat.to_html/2`.
+  `class_link`, `code_link` and `address` are as the options of
+  `BtAttach.DocFormat.to_html/2`.
   """
-  @spec html(binary(), link, link) :: iodata()
+  @spec html(binary(), link, link, (binary() -> binary() | nil) | nil) :: iodata()
         when link: (binary() -> Phoenix.HTML.Safe.t() | nil) | nil
-  def html(text, class_link \\ nil, code_link \\ nil) do
+  def html(text, class_link \\ nil, code_link \\ nil, address \\ nil) do
     text
     |> scan(nil, "", [])
-    |> Enum.map(&linked(&1, class_link, code_link))
+    |> Enum.map(&linked(&1, class_link, code_link, address))
     |> pair([])
     |> Enum.map(&node_html/1)
   end
@@ -41,7 +44,8 @@ defmodule BtAttach.DocFormat.Inline do
 
   # Cut the text into nodes: `{:text, text}`, `{:html, iodata}` for a finished span,
   # and `{:run, character, count, opens?, closes?}` for a run that may be emphasis.
-  # `{:class, name}` is the class an `@see` line names, and `{:code, code}` a span of code.
+  # `{:class, name}` is the class an `@see` line names, `{:code, code}` a span of code, and
+  # `{:link, label, url}` a link as it is written.
   # `before` is the character
   # before `text`, `plain` the text not yet in a node.
   defp scan("", _before, plain, nodes), do: Enum.reverse(flush(plain, nodes))
@@ -83,7 +87,7 @@ defmodule BtAttach.DocFormat.Inline do
     case Regex.run(@link, text) do
       [all, label | url] ->
         scan(after_prefix(text, all), ?), "", [
-          {:html, link(unlinked(label), url |> List.last() |> unescape())} | flush(plain, nodes)
+          {:link, label, url |> List.last() |> unescape()} | flush(plain, nodes)
         ])
 
       nil ->
@@ -122,21 +126,28 @@ defmodule BtAttach.DocFormat.Inline do
   defp scan_char(<<byte, rest::binary>>, _before, plain, nodes),
     do: scan(rest, ??, <<plain::binary, byte>>, nodes)
 
-  defp linked({:class, name}, class_link, _code_link) do
+  defp linked({:link, label, url}, _class_link, _code_link, address) do
+    url = if address, do: address.(url) || "", else: url
+    # A picture without a description would be a link that nobody sees.
+    label = if String.trim(label) == "", do: escape(url), else: unlinked(label)
+    {:html, link(label, url)}
+  end
+
+  defp linked({:class, name}, class_link, _code_link, _address) do
     case class_link && class_link.(name) do
       nil -> {:text, name}
       link -> {:html, Phoenix.HTML.Safe.to_iodata(link)}
     end
   end
 
-  defp linked({:code, code}, _class_link, code_link) do
+  defp linked({:code, code}, _class_link, code_link, _address) do
     case code_link && code_link.(code) do
       nil -> {:html, code(code)}
       link -> {:html, Phoenix.HTML.Safe.to_iodata(link)}
     end
   end
 
-  defp linked(node, _class_link, _code_link), do: node
+  defp linked(node, _class_link, _code_link, _address), do: node
 
   defp flush("", nodes), do: nodes
   defp flush(plain, nodes), do: [{:text, plain} | nodes]

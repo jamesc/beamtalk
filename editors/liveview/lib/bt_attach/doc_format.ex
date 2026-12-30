@@ -70,6 +70,9 @@ defmodule BtAttach.DocFormat do
   function answers for its text, or as code when that is `nil`. `beamtalk doc` has no such
   links, so this is for other texts than doc-comments.
 
+  With `:address`, a link or a picture leads to what the function answers for the address it
+  has in the text, and is only text when that is `nil`.
+
   With `comments: true`, an HTML comment is shown as text, too. A few other things are left
   out all the same, such as the title of a link, a cell without a heading and what is
   behind the language of a fence. `plain/1` leaves out nothing.
@@ -82,6 +85,7 @@ defmodule BtAttach.DocFormat do
           control: (binary() -> Phoenix.HTML.Safe.t()) | nil,
           class_link: (binary() -> Phoenix.HTML.Safe.t() | nil) | nil,
           code_link: (binary() -> Phoenix.HTML.Safe.t() | nil) | nil,
+          address: (binary() -> binary() | nil) | nil,
           comments: boolean()
         ) :: safe()
   def to_html(doc, opts \\ [])
@@ -433,9 +437,9 @@ defmodule BtAttach.DocFormat do
     end
   end
 
-  defp block({:heading, level, text}, _opts) do
+  defp block({:heading, level, text}, opts) do
     tag = "h#{min(level + 2, 6)}"
-    ["<", tag, " class=\"doc-h\">", Inline.html(text), "</", tag, ">"]
+    ["<", tag, " class=\"doc-h\">", Inline.html(text, nil, nil, opts[:address]), "</", tag, ">"]
   end
 
   defp block({:list, nil, items}, opts),
@@ -460,14 +464,14 @@ defmodule BtAttach.DocFormat do
     do: ["<blockquote class=\"doc-quote\">", render(blocks, opts), "</blockquote>"]
 
   defp block({:paragraph, text}, opts),
-    do: ["<p class=\"doc-p\">", Inline.html(text, opts[:class_link], opts[:code_link]), "</p>"]
+    do: ["<p class=\"doc-p\">", inline(text, opts), "</p>"]
 
   defp block(:rule, _opts), do: "<hr class=\"doc-rule\">"
 
   defp item([{:paragraph, text} | blocks], opts),
     do: [
       "<li>",
-      Inline.html(text, opts[:class_link], opts[:code_link]),
+      inline(text, opts),
       render(blocks, opts),
       "</li>"
     ]
@@ -478,11 +482,14 @@ defmodule BtAttach.DocFormat do
     cells =
       Enum.zip_with(cells, aligns, fn cell, align ->
         class = if align, do: " class=\"doc-#{align}\"", else: ""
-        ["<", tag, class, ">", Inline.html(cell, nil, opts[:code_link]), "</", tag, ">"]
+        ["<", tag, class, ">", inline(cell, Map.delete(opts, :class_link)), "</", tag, ">"]
       end)
 
     ["<tr>", cells, "</tr>"]
   end
+
+  defp inline(text, opts),
+    do: Inline.html(text, opts[:class_link], opts[:code_link], opts[:address])
 
   # ── Lines ────────────────────────────────────────────────────────────────────
 

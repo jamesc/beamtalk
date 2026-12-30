@@ -5127,6 +5127,81 @@ defmodule BtAttachWeb.NextLiveTest do
           do: refute(fact(view, label))
     end
 
+    test "shows its README as the text it is", %{conn: conn} do
+      on_exit(fn ->
+        Stub.set_packages(nil)
+        Stub.set_package_readmes(%{})
+      end)
+
+      refute conn |> open("/next/package/HTTP") |> has_element?(".readme")
+
+      commit = String.duplicate("4f", 20)
+      {:ok, rows} = Stub.packages()
+
+      Stub.set_packages(
+        Enum.map(rows, fn
+          %{"name" => "HTTP"} = row ->
+            page = "https://github.com/me/http"
+            %{row | "repository" => page, "fetched_from" => page, "fetched_commit" => commit}
+
+          row ->
+            row
+        end)
+      )
+
+      text = """
+      # HTTP
+      <!-- send the key -->
+
+      A\u202Eb <b>raw</b>, [the guide](docs/guide.md "hm") and ![a picture](img/a.png).
+      """
+
+      Stub.set_package_readmes(%{"HTTP" => text, "json" => "[the guide](docs/guide.md)"})
+      view = open(conn, "/next/package/HTTP")
+      assert has_element?(view, ".readme h2", "README")
+      assert has_element?(view, ".readme h3.doc-h", "HTTP")
+      assert has_element?(view, ".readme .doc p", "<!-- send the key -->")
+      assert has_element?(view, ".readme .doc p", "A\u27E8U+202E\u27E9b <b>raw</b>")
+      assert has_element?(view, ".readme details .doc-plain", ~s|(docs/guide.md "hm")|)
+      refute has_element?(view, ".readme p.mute")
+
+      files = "https://github.com/me/http/blob/#{commit}"
+      link = &~s(.readme .doc a[href="#{files}/#{&1}"][target="_blank"][rel~="noopener"])
+      assert has_element?(view, link.("docs/guide.md"), "the guide")
+      # It would tell somebody else that it was opened.
+      assert has_element?(view, link.("img/a.png"), "a picture")
+      refute has_element?(view, ".readme img")
+
+      # Without a repository of its own.
+      view = open(conn, "/next/package/json")
+      assert has_element?(view, ".readme .doc p", "the guide")
+      refute has_element?(view, ".readme .doc a")
+    end
+
+    test "says that its README was cut, or can't be read", %{conn: conn} do
+      on_exit(fn -> Stub.set_package_readmes(%{}) end)
+      error = &{:error, {:beamtalk_error, &1, :Workspace, "It broke"}}
+
+      Stub.set_package_readmes(%{
+        "HTTP" => {:ok, %{text: "# HTTP", truncated: true}},
+        "json" => error.(:io_error),
+        "stdlib" => error.(:unknown_op),
+        "my_app" => "# Not here"
+      })
+
+      view = open(conn, "/next/package/HTTP")
+      assert has_element?(view, ".readme p.mute", "only its start is shown")
+
+      view = open(conn, "/next/package/json")
+      assert has_element?(view, ".readme .trouble", "It broke")
+      assert has_element?(view, ".facts")
+
+      # An older workspace, and the project, which has a page for its own.
+      Stub.set_project(%{name: "my_app", dependencies: [], supervisor: nil, texts: []})
+      refute conn |> open("/next/package/stdlib") |> has_element?(".readme")
+      refute conn |> open("/next/package/my_app") |> has_element?(".readme")
+    end
+
     test "only an https address is a link", %{conn: conn} do
       on_exit(fn -> Stub.set_packages(nil) end)
 

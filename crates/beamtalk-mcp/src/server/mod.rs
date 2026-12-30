@@ -38,6 +38,7 @@ use beamtalk_repl_protocol::handshake::{other_build_note, versions_of_note};
 use crate::client::ReplClient;
 
 mod lint;
+mod others_text;
 mod outputs;
 mod params;
 mod starting;

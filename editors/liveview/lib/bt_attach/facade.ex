@@ -70,6 +70,8 @@ defmodule BtAttach.Facade do
     project_text: :read,
     # What the loaded packages say about themselves, for the page of one in `/next`.
     packages: :read,
+    # The `README.md` of one of them.
+    package_readme: :read,
     # BT-2598: reload a `.bt` file from disk into the live image after a
     # content-mutating git op (revert) so image == disk (BT-2585). It re-installs
     # code via hot redefinition, so it is `:change` — Owner-only, like `save`.
@@ -283,6 +285,7 @@ defmodule BtAttach.Facade do
     project: ["info"],
     project_text: ["project-text"],
     packages: ["packages"],
+    package_readme: ["package-readme"],
     reload: ["reload-file"],
     inspect: ["inspect", "process-info", "children"],
     bindings: :local,
@@ -765,6 +768,9 @@ defmodule BtAttach.Facade do
 
   defp invoke(:start_application, _params, _ctx), do: client().start_application()
   defp invoke(:packages, _params, _ctx), do: client().packages()
+
+  defp invoke(:package_readme, %{package: package}, _ctx),
+    do: client().package_readme(package)
 
   # `side` is the editor tab's side (BT-5421); a payload without one is the
   # instance side. The ChangeLog author is the signed-in user in `ctx`, never a

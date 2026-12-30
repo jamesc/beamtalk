@@ -92,6 +92,7 @@ defmodule BtAttachWeb.Live.Next.Components do
   attr :named, :boolean, default: false, doc: "whether code that is a class's name opens it"
 
   attr :all, :boolean, default: false, doc: "whether HTML comments are shown, too"
+  attr :address, :any, default: nil, doc: "as of `DocFormat.to_html/2`"
 
   @doc "The documentation of a class or a method."
   def doc(assigns) do
@@ -104,6 +105,7 @@ defmodule BtAttachWeb.Live.Next.Components do
         control: control,
         class_link: link,
         code_link: named,
+        address: assigns.address,
         comments: assigns.all
       )
 

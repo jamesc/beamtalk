@@ -411,7 +411,8 @@ examples() ->
                         <<"licenses">> => [<<"Apache-2.0">>],
                         <<"repository">> => <<"https://github.com/jamesc/beamtalk">>,
                         <<"documentation">> => <<"https://www.beamtalk.dev/apidocs/">>,
-                        <<"fetched_from">> => null
+                        <<"fetched_from">> => null,
+                        <<"fetched_commit">> => null
                     }
                 ]
             }}},
@@ -495,6 +496,12 @@ examples() ->
                     <<"unset">> => [<<"BANK_DB">>],
                     <<"missing">> => [<<"BANK_DB">>]
                 }
+            }}},
+        {<<"package-readme">>, <<"package-readme">>,
+            {value, #{
+                <<"package">> => <<"http">>,
+                <<"text">> => <<"# HTTP\n">>,
+                <<"truncated">> => false
             }}},
         {<<"project-text">>, <<"project-text">>,
             {value, #{

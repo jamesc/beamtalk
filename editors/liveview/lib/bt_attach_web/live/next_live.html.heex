@@ -556,6 +556,8 @@
           package={@package}
           listed={ClassList.count(@places, @package.name, @project)}
           own={Home.own?(@project, @package.name)}
+          try={work?(@attached, @role)}
+          rows={@rows}
         >
           <%= if Home.own?(@project, @package.name) do %>
             <%= if unloaded?(@loading, @synced, @project, @rows) do %>

@@ -2483,7 +2483,8 @@ defmodule BtAttach.Workspace do
   The loaded packages, through the `packages` operation (BT-7367): binary-keyed maps with
   `name`, `version`, `class_count`, `dependencies`, and what each says about itself in
   `description`, `licenses`, `repository` and `documentation`. `fetched_from` is the page
-  of the repository that a dependency came from. An older workspace has only the first four.
+  of the repository that a dependency came from, and `fetched_commit` the commit. An older
+  workspace has only the first four.
   """
   @spec packages() :: {:ok, [map()]} | {:error, term()}
   def packages do
@@ -2491,6 +2492,28 @@ defmodule BtAttach.Workspace do
       {:value, %{"packages" => rows}} when is_list(rows) -> {:ok, rows}
       {:error, _} = error -> error
       other -> {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  @doc """
+  The start of the `README.md` of a loaded package, through the `package-readme` operation,
+  or `nil` if it has none. The package's authors wrote it.
+  """
+  @spec package_readme(String.t()) ::
+          {:ok, %{text: String.t(), truncated: boolean()} | nil} | {:error, term()}
+  def package_readme(package) do
+    case dispatch_browse("package-readme", %{"package" => package}) do
+      {:value, %{"text" => text} = reply} when is_binary(text) ->
+        {:ok, %{text: text, truncated: reply["truncated"] == true}}
+
+      {:value, %{"text" => none}} when none in [nil, :null] ->
+        {:ok, nil}
+
+      {:error, _} = error ->
+        error
+
+      other ->
+        {:error, {:unexpected_reply, other}}
     end
   end
 

@@ -33,8 +33,10 @@ defmodule BtAttachWeb.Live.Next.Texts do
     assign(socket, text: text, page: nil, method: nil, uses: nil)
   end
 
+  @doc "A text by others with every character that doesn't show spelled out."
   # The mark a file can begin with, and a line's end in a file from Windows, say nothing.
-  defp visible(text) do
+  @spec visible(String.t()) :: String.t()
+  def visible(text) do
     text =
       text
       |> String.replace_invalid()
@@ -58,18 +60,30 @@ defmodule BtAttachWeb.Live.Next.Texts do
         <h1>{@text.name}</h1>
       </div>
       <.trouble :if={@text.error}><.words text={@text.error} /></.trouble>
-      <.doc text={@text.text} try={@try} rows={@rows} named all />
-      <details
-        :if={@text.text != ""}
-        id="text-written"
-        class="written"
-        phx-mounted={JS.ignore_attributes(["open"])}
-      >
-        <summary>As written</summary>
-        {DocFormat.plain(@text.text)}
-      </details>
-      <p :if={@text.truncated} class="mute">The file goes on, but only its start is shown.</p>
+      <.body text={@text} try={@try} rows={@rows} />
     </section>
+    """
+  end
+
+  attr :text, :map, required: true, doc: "`text`, as of `visible/1`, and `truncated`"
+  attr :try, :boolean, required: true, doc: "as of `Components.doc/1`"
+  attr :rows, :list, required: true, doc: "as of `Components.doc/1`"
+  attr :address, :any, default: nil, doc: "as of `Components.doc/1`"
+
+  @doc "A text by others: laid out, and as it is written."
+  def body(assigns) do
+    ~H"""
+    <.doc text={@text.text} try={@try} rows={@rows} address={@address} named all />
+    <details
+      :if={@text.text != ""}
+      id="text-written"
+      class="written"
+      phx-mounted={JS.ignore_attributes(["open"])}
+    >
+      <summary>As written</summary>
+      {DocFormat.plain(@text.text)}
+    </details>
+    <p :if={@text.truncated} class="mute">The file goes on, but only its start is shown.</p>
     """
   end
 end
