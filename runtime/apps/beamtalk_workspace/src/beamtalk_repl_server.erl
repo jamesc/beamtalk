@@ -28,7 +28,7 @@ Op handlers are delegated to domain-specific modules:
 - beamtalk_repl_ops_edit: save-method, save-class, revert-method, revert-entries, reload-file
 - beamtalk_repl_ops_tools: help, packages, package-classes, package-readme, precheck-method, recheck-image, try-method, reload-class, load-path
 - beamtalk_repl_ops_state: flush, changes, agent-turn, info
-- beamtalk_repl_ops_git: git-status, git-diff, git-log, git-stage, git-unstage, git-commit, git-revert-file
+- beamtalk_repl_ops_git: git-status, git-diff, git-log, git-stage, git-unstage, git-commit, git-revert-file, git-branch, git-new-branch
 - beamtalk_repl_ops_process: children, process-info
 - beamtalk_repl_ops_actors: actors, inspect, kill, interrupt
 - beamtalk_repl_ops_session: sessions, close, health, shutdown

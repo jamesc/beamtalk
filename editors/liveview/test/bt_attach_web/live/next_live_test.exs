@@ -3451,6 +3451,18 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, ".diff")
     end
 
+    test "an Observer sees the branch, and cannot make one", %{observer: conn} do
+      git_file("src/counter.bt", :unmodified, :modified)
+      git_branch("main", "origin", "main")
+      view = open(conn, "/next/changes")
+      assert has_element?(view, "#branch .mono", "main")
+      refute has_element?(view, "#new-branch")
+      render_hook(view, "new_branch")
+      render_hook(view, "make_branch", %{"name" => "x"})
+      assert has_element?(view, "#branch .mono", "main")
+      refute has_element?(view, ".good")
+    end
+
     # Nothing of it is left to undo, so the workspace isn't asked, which would refuse it.
     test "an Observer writes nothing into the owner's conversation", %{observer: conn} do
       saved = %{
@@ -3770,7 +3782,7 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> form("#commit-form", message: " ") |> render_submit()
       assert has_element?(view, ".trouble", "Say what changed")
       view |> form("#commit-form", message: "Count by two") |> render_submit()
-      assert {:git_commit, "Count by two"} in Stub.calls()
+      assert {:git_commit, "Count by two", "main"} in Stub.calls()
       assert has_element?(view, ".good", "Committed 1 file")
     end
 
@@ -3908,9 +3920,145 @@ defmodule BtAttachWeb.NextLiveTest do
       assert {:git_stage, "src/counter.bt"} in Stub.calls()
     end
 
-    defp git_file(path, index, worktree) do
+    @new_branch "#new-branch"
+
+    defp git_branch(name, remote, main),
+      do: Stub.set_git_branch({:ok, %{name: name, remote: remote, main: main}})
+
+    test "a new branch is made at the branch's name, and shown at once", %{conn: conn} do
+      git_file("src/counter.bt", :unmodified, :modified)
+      git_branch("trunk", "origin", "trunk")
+      view = open(conn, "/next/changes")
+      assert has_element?(view, "#branch .mono", "trunk")
+      refute has_element?(view, "#branch-form")
+
+      view |> element(@new_branch) |> render_click()
+      assert has_element?(view, "#branch-form label", "New branch")
+      assert has_element?(view, "#branch-form #branch-in")
+      view |> element("#branch-form button", "Cancel") |> render_click()
+      refute has_element?(view, "#branch-form")
+
+      view |> element(@new_branch) |> render_click()
+      git_branch("fix/withdraw", "origin", "trunk")
+      view |> form("#branch-form", name: " fix/withdraw ") |> render_submit()
+      assert {:git_new_branch, "fix/withdraw"} in Stub.calls()
+      assert has_element?(view, "#branch .mono", "fix/withdraw")
+      assert has_element?(view, ".good", "Made the branch fix/withdraw.")
+      refute has_element?(view, "#branch-form")
+      assert has_element?(view, ".file", "src/counter.bt")
+    end
+
+    test "a name that the workspace refuses stays to be put right", %{conn: conn} do
+      view = open(conn, "/next/changes")
+      view |> element(@new_branch) |> render_click()
+
+      Stub.set_git_new_branch(
+        {:error,
+         {:beamtalk_error, :invalid_argument, :Git, :git_new_branch,
+          "a branch's name can't begin with '-'", :undefined, %{}}}
+      )
+
+      # Somebody has switched the branch in a terminal: its files come with it.
+      git_branch("other", "origin", "main")
+      git_file("src/other.bt", :modified, :unmodified)
+      view |> form("#branch-form", name: "-f") |> render_submit()
+      assert has_element?(view, "#branch .trouble", "can't begin with '-'")
+      assert has_element?(view, ~s(#branch-in[value="-f"]))
+      assert has_element?(view, "#branch .mono", "other")
+      assert has_element?(view, ".file", "src/other.bt")
+    end
+
+    test "a hook that failed after the switch is told", %{conn: conn} do
+      view = open(conn, "/next/changes")
+      view |> element(@new_branch) |> render_click()
+      Stub.set_git_new_branch({:ok, %{name: "fix", hook: "no such tool"}})
+      view |> form("#branch-form", name: "fix") |> render_submit()
+      assert has_element?(view, ".good", "Made the branch fix.")
+      assert has_element?(view, ".trouble", "no such tool")
+    end
+
+    test "before a commit to the remote's default branch there is a hint", %{conn: conn} do
+      hint = fn ->
+        has_element?(open(conn, "/next/changes"), "#branch .main-hint", "the main branch")
+      end
+
+      git_file("src/counter.bt", :unmodified, :modified)
+      git_branch("trunk", "origin", "trunk")
+      assert hint.()
+      assert has_element?(open(conn, "/next/changes"), "#commit-form")
+
+      # It goes by the remote, not by the name.
+      git_branch("main", "origin", "trunk")
+      refute hint.()
+      git_branch("main", nil, nil)
+      refute hint.()
+      git_branch(nil, "origin", nil)
+      refute hint.()
+      assert has_element?(open(conn, "/next/changes"), "#branch", "No branch is checked out.")
+
+      # With nothing to commit there is nothing to hint at.
+      Stub.set_git_status({:ok, %{branch: "trunk", files: []}})
+      git_branch("trunk", "origin", "trunk")
+      refute hint.()
+      assert has_element?(open(conn, "/next/changes"), "#branch .mono", "trunk")
+    end
+
+    test "a branch checked out in a terminal shows when one comes back", %{conn: conn} do
+      git_file("src/counter.bt", :unmodified, :modified)
+      git_branch("main", "origin", "main")
+      view = open(conn, "/next/changes")
+      reads = fn -> Enum.count(Stub.calls(), &(&1 == {:git_status})) end
+      before = reads.()
+
+      view |> element("#branch") |> render_hook("look_at_branch")
+      render_async(view)
+      assert reads.() == before
+
+      git_branch("fix", "origin", "main")
+      view |> element("#branch") |> render_hook("look_at_branch")
+      render_async(view)
+      assert has_element?(view, "#branch .mono", "fix")
+      assert reads.() == before + 1
+    end
+
+    test "nothing is committed to a branch that the page does not show", %{conn: conn} do
+      git_file("src/counter.bt", :modified, :unmodified)
+      git_branch("fix", "origin", "main")
+      view = open(conn, "/next/changes")
+      git_branch("main", "origin", "main")
+
+      Stub.set_git_commit(
+        {:error,
+         {:beamtalk_error, :stale_branch, :Git, :git_commit, "the branch is main now", :undefined,
+          %{}}}
+      )
+
+      view |> form("#commit-form", message: "Count by two") |> render_submit()
+      assert {:git_commit, "Count by two", "fix"} in Stub.calls()
+      assert has_element?(view, ".trouble", "Not committed: the branch is main now")
+      assert has_element?(view, "#branch .mono", "main")
+      assert has_element?(view, ~s(#commit-in[value="Count by two"]))
+      refute has_element?(view, ".good", "Committed")
+    end
+
+    test "a file ticked by the commit itself goes to the branch shown before", %{conn: conn} do
+      git_file("src/counter.bt", :unmodified, :modified)
+      git_branch("fix", "origin", "main")
+      view = open(conn, "/next/changes")
+      Stub.set_git_staged(git_files("src/counter.bt", :modified, :unmodified))
+      git_branch("main", "origin", "main")
+
+      view |> form("#commit-form", message: "Count by two") |> render_submit()
+      assert {:git_stage, "src/counter.bt"} in Stub.calls()
+      assert {:git_commit, "Count by two", "fix"} in Stub.calls()
+    end
+
+    defp git_file(path, index, worktree),
+      do: Stub.set_git_status(git_files(path, index, worktree))
+
+    defp git_files(path, index, worktree) do
       file = %{path: path, index: index, worktree: worktree}
-      Stub.set_git_status({:ok, %{branch: "main", truncated: false, files: [file]}})
+      {:ok, %{branch: "main", truncated: false, files: [file]}}
     end
 
     test "a file shows what changed in it, in the commit and since", %{conn: conn} do
@@ -5151,7 +5299,8 @@ defmodule BtAttachWeb.NextLiveTest do
 
       text = """
       # HTTP
-      <!-- send the key -->
+      <!-- Maintainers: update
+      the table -->
 
       A\u202Eb <b>raw</b>, [the guide](docs/guide.md "hm") and ![a picture](img/a.png).
       """
@@ -5160,7 +5309,8 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/package/HTTP")
       assert has_element?(view, ".readme h2", "README")
       assert has_element?(view, ".readme h3.doc-h", "HTTP")
-      assert has_element?(view, ".readme .doc p", "<!-- send the key -->")
+      refute has_element?(view, ".readme .doc", "Maintainers")
+      assert has_element?(view, ".readme details .doc-plain", "<!-- Maintainers: update")
       assert has_element?(view, ".readme .doc p", "A\u27E8U+202E\u27E9b <b>raw</b>")
       assert has_element?(view, ".readme details .doc-plain", ~s|(docs/guide.md "hm")|)
       refute has_element?(view, ".readme p.mute")

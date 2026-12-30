@@ -25,8 +25,8 @@ defmodule BtAttach.DocFormat do
 
   Every piece of author text is HTML-escaped, so a doc-comment can never inject
   HTML — the only tags emitted are the ones this module and `Inline` produce. HTML
-  in a comment is shown as text, but for lines that are an HTML comment, which are
-  not shown. The result is a `Phoenix.HTML`-safe tuple, ready to render directly in
+  in a comment is shown as text, but an HTML comment is not shown, except in code. The
+  result is a `Phoenix.HTML`-safe tuple, ready to render directly in
   a HEEx template.
 
   A caller can put a control of its own on each Beamtalk example (the `:control`
@@ -77,7 +77,7 @@ defmodule BtAttach.DocFormat do
   names no language. With `bare_code: :text`, for other texts, one without a language is
   not. A block that isn't Beamtalk has the class `other`, and the page doesn't colour it.
 
-  With `comments: true`, an HTML comment is shown as text, too. A few other things are left
+  With `comments: true`, an HTML comment is shown as text. A few other things are left
   out all the same, such as the title of a link, a cell without a heading and what is
   behind the language of a fence. `plain/1` leaves out nothing.
 
@@ -570,13 +570,18 @@ defmodule BtAttach.DocFormat do
     end
   end
 
-  # The lines after an HTML comment that has its lines to itself (`<!-- btskip: … -->`,
-  # a note to the doc-example runner), or `nil` when the lines don't start with one.
+  # The lines after an HTML comment that starts a line (`<!-- btskip: … -->`, a note to the
+  # doc-example runner), with what is behind its end, or `nil` when the lines don't start
+  # with one. `Inline` leaves out the others.
   defp after_comment([line | _] = lines) do
     if line =~ ~r/^\s*<!--/ do
       case Enum.drop_while(lines, &(not String.contains?(&1, "-->"))) do
-        [last | rest] -> if last =~ ~r/^((?!-->).)*-->\s*$/, do: rest
-        [] -> nil
+        [last | rest] ->
+          [_comment, after_it] = String.split(last, "-->", parts: 2)
+          if blank?(after_it), do: rest, else: [String.trim_leading(after_it) | rest]
+
+        [] ->
+          nil
       end
     end
   end

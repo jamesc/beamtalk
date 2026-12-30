@@ -145,6 +145,7 @@ defmodule BtAttachWeb.Live.Next.Packages do
           try={@try}
           rows={@rows}
           address={@package.address}
+          comments={false}
         />
       </section>
     </section>

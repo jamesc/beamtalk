@@ -1114,6 +1114,21 @@
         }
       }
     },
+    "git-branch": {
+      "op": "git-branch",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "branch": "fix/withdraw",
+          "remote": "origin",
+          "main": "main"
+        }
+      }
+    },
     "git-commit": {
       "op": "git-commit",
       "response": {
@@ -1178,6 +1193,20 @@
             }
           ],
           "limit": 20
+        }
+      }
+    },
+    "git-new-branch": {
+      "op": "git-new-branch",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "branch": "fix/withdraw",
+          "hook": null
         }
       }
     },

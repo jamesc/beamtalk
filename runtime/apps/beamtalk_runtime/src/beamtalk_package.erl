@@ -598,8 +598,10 @@ fetched_from(PkgName) ->
     fetched(fetched_from, PkgName).
 
 -doc """
-The commit of that repository that the package was built from. `undefined` as for
-`fetched_from/1`, and for a package built by a Beamtalk that did not write it yet.
+The commit of that repository that the package was last compiled from. If a dependency
+moves to a commit that changes no source, the old one stays, though its README is the
+new one. `undefined` as for `fetched_from/1`, and for a package built by a Beamtalk that
+did not write it yet.
 """.
 -spec fetched_commit(binary()) -> binary() | undefined.
 fetched_commit(PkgName) ->

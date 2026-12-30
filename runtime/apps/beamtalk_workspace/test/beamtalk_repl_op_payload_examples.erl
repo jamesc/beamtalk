@@ -558,6 +558,14 @@ examples() ->
             }}},
         {<<"git-stage">>, <<"git-stage">>, {value, #{<<"path">> => <<"src/counter.bt">>}}},
         {<<"git-commit">>, <<"git-commit">>, {value, #{<<"committed">> => true}}},
+        {<<"git-branch">>, <<"git-branch">>,
+            {value, #{
+                <<"branch">> => <<"fix/withdraw">>,
+                <<"remote">> => <<"origin">>,
+                <<"main">> => <<"main">>
+            }}},
+        {<<"git-new-branch">>, <<"git-new-branch">>,
+            {value, #{<<"branch">> => <<"fix/withdraw">>, <<"hook">> => null}}},
         %% BT-5205: process navigation (`beamtalk_repl_ops_process`). The term holds a
         %% live `handle`; `encode/2` sends its stable id, and a foreign child's is `null`.
         {<<"children">>, <<"children">>,

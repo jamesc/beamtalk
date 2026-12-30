@@ -62,6 +62,7 @@ pub const READ_ONLY_OPS: &[&str] = &[
     "project-tests",
     "changes",
     "info",
+    "git-branch",
     "git-status",
     "git-diff",
     "git-log",

@@ -5,7 +5,7 @@ defmodule BtAttach.DocFormat.Inline do
   @moduledoc """
   The inline spans of a doc-comment (see `BtAttach.DocFormat`): `` `code` ``,
   `**bold**`, `*italic*` / `_italic_`, `~~struck~~`, `[text](url)`, `<url>` and
-  `\\*` escapes. A newline in the text is a line break.
+  `\\*` escapes. A newline in the text is a line break. An HTML comment is left out.
 
   The rules for what opens and closes emphasis are CommonMark's, so `a * b`,
   `snake_case_name` and `2*3*4` stay as they are.
@@ -92,6 +92,13 @@ defmodule BtAttach.DocFormat.Inline do
 
       nil ->
         scan_char(text, before, plain, nodes)
+    end
+  end
+
+  defp scan(<<"<!--", rest::binary>> = text, before, plain, nodes) do
+    case :binary.split(rest, "-->") do
+      [_comment, rest] -> scan(rest, before, plain, nodes)
+      [_no_end] -> scan_char(text, before, plain, nodes)
     end
   end
 

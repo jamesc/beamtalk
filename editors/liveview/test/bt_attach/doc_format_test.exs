@@ -35,6 +35,27 @@ defmodule BtAttach.DocFormatTest do
     refute html("- item\n    <!-- note -->\n- more") =~ "note"
   end
 
+  test "a comment is not shown wherever it starts and ends, except in code" do
+    p = &~s(<p class="doc-p">#{&1}</p>)
+
+    for {doc, shown} <- [
+          {"a<!-- b --> c <!--d-->", p.("a c ")},
+          {"<!-- a --> b", p.("b")},
+          {"<!-- a --> <!-- b -->", ""},
+          {"<!-- a\n\n- b\n--> c\n\nd", p.("c") <> p.("d")},
+          {"a <!-- b\nc --> d", p.("a  d")},
+          {"`<!-- a -->`", p.("<code>&lt;!-- a --&gt;</code>")},
+          {"```text\n<!-- a -->\n```",
+           ~s(<pre class="doc-code other"><code>&lt;!-- a --&gt;</code></pre>)},
+          {"## A <!-- b -->", ~s(<h4 class="doc-h">A </h4>)},
+          {"- a <!-- b -->\n- <!-- c -->\n- d",
+           ~s(<ul class="doc-list"><li>a </li><li></li><li>d</li></ul>)},
+          # Without an end it is none.
+          {"a <!-- b", p.("a &lt;!-- b")}
+        ],
+        do: assert({doc, html(doc)} == {doc, shown})
+  end
+
   test "with `comments`, a comment is shown as the text it is" do
     doc = "Before.\n<!-- do this -->\nAfter `<!--`.\n\n```\n<!-- code -->\n```"
     shown = doc |> DocFormat.to_html(comments: true) |> Phoenix.HTML.safe_to_string()

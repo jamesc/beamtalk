@@ -10,6 +10,9 @@ defmodule BtAttachWeb.Live.Next.Texts do
   shows what a reader would otherwise not see of them: HTML comments, and characters that
   don't show or turn the text around. For whatever else its layout leaves out, the text can
   be seen as it is written.
+
+  The page of a package shows its README with `body/1`, too, but without HTML comments:
+  they are notes for those who write it. They are in the text as it is written.
   """
 
   use BtAttachWeb, :html
@@ -94,10 +97,12 @@ defmodule BtAttachWeb.Live.Next.Texts do
   attr :rows, :list, required: true, doc: "as of `Components.doc/1`"
   attr :address, :any, default: nil, doc: "as of `Components.doc/1`"
 
+  attr :comments, :boolean, default: true, doc: "whether HTML comments are shown in it, too"
+
   @doc "A text by others: laid out, and as it is written."
   def body(assigns) do
     ~H"""
-    <.doc text={@text.text} try={@try} rows={@rows} address={@address} named all />
+    <.doc text={@text.text} try={@try} rows={@rows} address={@address} named all={@comments} />
     <details
       :if={@text.text != ""}
       id="text-written"

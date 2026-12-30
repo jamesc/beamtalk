@@ -1054,9 +1054,7 @@
 
           <div :if={match?(%{files: [_ | _]}, @git)} class="block">
             <h2 class="part">On disk, not committed</h2>
-            <p class="mute">
-              <span :if={@git.branch}>Branch <span class="mono">{@git.branch}</span>. </span>Tick what goes into the next commit.
-            </p>
+            <p class="mute">Tick what goes into the next commit.</p>
             <div :for={file <- @git.files}>
               <div class="line">
                 <label class="file">
@@ -1115,18 +1113,22 @@
               </div>
             </div>
             <p :if={@git.cut} class="mute">There are more files; the list is cut.</p>
+            <Branch.line branch={@branch} naming={@naming} waiting role={@role} />
             <form :if={@role == :owner} phx-submit="commit" class="line" id="commit-form">
-              <label class="sr" for="commit-in">What changed</label>
+              <label class="sr" for="commit-in">Commit message</label>
               <input
                 id="commit-in"
                 name="message"
                 class="field"
                 value={@commit_message}
-                placeholder="What changed"
+                placeholder="Commit message"
                 autocomplete="off"
               />
               <button type="submit" class="btn" phx-disable-with="Committing…">Commit</button>
             </form>
+          </div>
+          <div :if={match?(%{files: []}, @git)} class="block">
+            <Branch.line branch={@branch} naming={@naming} waiting={false} role={@role} />
           </div>
           <.trouble :if={@commit_error}><.words text={@commit_error} /></.trouble>
           <p :if={@committed} role="status" class="good lines">{@committed}</p>
