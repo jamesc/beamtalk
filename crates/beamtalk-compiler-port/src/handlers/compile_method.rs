@@ -714,6 +714,7 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     let mut warning_msgs = save_warnings(&warnings, &class_name, patched_method_span);
     warning_msgs.extend(near_miss_divider_warnings(&recorded_method_source));
     warning_msgs.extend(unsaved_comments);
+    let is_kept_as_typed = kept_as_typed.is_some();
     warning_msgs.extend(kept_as_typed);
 
     // Lower the analysed (prepared) tree at the driver boundary; codegen
@@ -739,6 +740,7 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
             &selector,
             is_class_method,
             &recorded_method_source,
+            is_kept_as_typed,
             &merged_class_source,
             &patched_return_type,
             &patched_param_types,

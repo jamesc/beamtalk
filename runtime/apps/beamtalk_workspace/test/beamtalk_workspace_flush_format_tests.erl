@@ -25,7 +25,8 @@ format_test_() ->
         fun renames/1,
         fun every_kind_at_once/1,
         fun unformatted_files/1,
-        fun refused_texts/1
+        fun refused_texts/1,
+        fun answers/1
     ]).
 
 %%====================================================================
@@ -495,6 +496,49 @@ refused_texts(Ctx) ->
                 ]),
                 read(Path)
             )
+        end}
+    ].
+
+%%====================================================================
+%% What a surface answers
+%%====================================================================
+
+%% The recorded text, when it is not the one that was sent: the next edit starts from it.
+answers(Ctx) ->
+    Save = fun(Class, Source) ->
+        {value, Reply} = op(<<"save-method">>, #{
+            <<"class">> => bin(Class), <<"selector">> => <<"one">>, <<"source">> => Source
+        }),
+        #{<<"version">> := Version} = Reply,
+        ?assertEqual(
+            Version, beamtalk_repl_ops_browse:method_version(bin(Class), instance, <<"one">>)
+        ),
+        maps:get(<<"source">>, Reply, as_sent)
+    end,
+    [
+        {"a method", fun() ->
+            {Class, _} = file(Ctx, "Answer", ["\n  one => 1\n"]),
+            ?assertEqual(<<"one => 2">>, Save(Class, <<"one=>  2">>)),
+            ?assertEqual(as_sent, Save(Class, <<"one => 3">>)),
+            ?assertEqual(as_sent, Save(Class, <<"4">>)),
+            %% The comment that the class has stays, so the text is another.
+            ?assertEqual(as_sent, Save(Class, <<"/// One.\none => 5">>)),
+            ?assertEqual(<<"/// One.\none => 6">>, Save(Class, <<"one => 6">>))
+        end},
+        {"a class", fun() ->
+            #{unique := U} = Ctx,
+            Class = "FormatAnswerNew" ++ U,
+            {value, Reply} = op(<<"save-class">>, #{
+                <<"source">> => bin((badly_typed())(Class)), <<"path">> => bin(path(Ctx, Class))
+            }),
+            ?assertEqual(laid_out(Class), maps:get(<<"source">>, Reply))
+        end},
+        {"a person who evaluates a method gets no note", fun() ->
+            {Class, _} = file(Ctx, "AnswerEval", ["\n  one => 1\n"]),
+            {ok, _, _, Warnings, _} = beamtalk_repl_eval:do_eval(
+                Class ++ " >> one=>  2", beamtalk_repl_state:new()
+            ),
+            ?assertEqual([], Warnings)
         end}
     ].
 

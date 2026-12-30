@@ -26,6 +26,8 @@ module: the text replaces the whole class (`beamtalk_repl_loader:load_class_modu
 -include("beamtalk_repl_loader.hrl").
 
 -type redefined() :: #{
+    %% The new definition as it was recorded.
+    definition := binary(),
     %% How many methods the class kept, both sides.
     methods := non_neg_integer(),
     %% The parts of the old definition the new one leaves out, for a reader.
@@ -122,6 +124,7 @@ redefine(ClassName, Typed) ->
             ok = Refusal(),
             ok = beamtalk_repl_loader_methods:maybe_autoflush(durable),
             {ok, #{
+                definition => Definition,
                 methods => Methods,
                 missing => Missing,
                 warnings => Warnings ++ ?ENTRIES:class_def_warnings(Entry)

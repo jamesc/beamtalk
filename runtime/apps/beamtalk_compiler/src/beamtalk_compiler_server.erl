@@ -2033,6 +2033,7 @@ handle_compile_method_response(
         selector => Selector,
         is_class_method => decode_bool(IsClassMethod),
         method_source => MethodSource,
+        kept_as_typed => decode_bool(maps:get(kept_as_typed, Response, false)),
         merged_class_source => MergedClassSource,
         return_type => ReturnType,
         param_types => ParamTypes,

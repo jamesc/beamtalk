@@ -27,7 +27,10 @@ Two rules:
     is_same_definition/2,
     is_same_method/2,
     typed/2,
-    note_refused/3
+    note_refused/3,
+    log_kept_as_typed/2,
+    recorded/2,
+    recorded_note/3
 ]).
 
 -define(CHANGELOG, beamtalk_workspace_changelog).
@@ -56,6 +59,55 @@ note_refused(What, Why, File) ->
     beamtalk_refactor_support:note_warnings([
         <<What/binary, " is not laid out as `beamtalk fmt` does: ", Why/binary>>
     ]).
+
+-doc "Log a method whose body is recorded as it was typed; the compiler's warning tells the person.".
+-spec log_kept_as_typed(binary(), binary()) -> ok.
+log_kept_as_typed(Class, Selector) ->
+    ?LOG_WARNING("A method is recorded as it was typed, not laid out", #{
+        class => Class, selector => Selector
+    }),
+    ok.
+
+-doc """
+The part of an answer to an edit that says how `Sent` was recorded: `source`, the recorded
+text, when it isn't the text that was sent. A client goes on with that one.
+""".
+-spec recorded(binary(), binary() | undefined) -> #{binary() => binary()}.
+recorded(Sent, Recorded) ->
+    case is_as_sent(Sent, Recorded) of
+        true -> #{};
+        false -> #{<<"source">> => Recorded}
+    end.
+
+-doc """
+The same for code whose answer is a value (`evaluate`, `try-method`): a note for an agent,
+whose next edit starts from the text it knows. A person gets none.
+""".
+-spec recorded_note(binary(), binary() | undefined, beamtalk_refactor_support:author()) ->
+    [binary()].
+recorded_note(_Sent, _Recorded, {_, human}) ->
+    [];
+recorded_note(Sent, Recorded, {_, agent}) ->
+    case is_as_sent(Sent, Recorded) of
+        true ->
+            [];
+        false ->
+            [<<"The recorded text is laid out differently:\n", (string:trim(Recorded))/binary>>]
+    end.
+
+%% `Sent` may have more around the text (`Counter >> `), or be the body of a unary method only.
+-spec is_as_sent(binary(), binary() | undefined) -> boolean().
+is_as_sent(_Sent, undefined) ->
+    true;
+is_as_sent(Sent, Recorded) ->
+    Text = string:trim(Recorded),
+    binary:match(Sent, Text) =/= nomatch orelse
+        case binary:split(Text, <<" => ">>) of
+            [Header, Body] ->
+                Body =:= string:trim(Sent) andalso binary:match(Header, <<"\n">>) =:= nomatch;
+            _ ->
+                false
+        end.
 
 -doc """
 The text to write to `File`, which has `Was` now and gets `New` from `Entries`.

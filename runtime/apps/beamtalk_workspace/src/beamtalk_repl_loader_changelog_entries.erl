@@ -1431,10 +1431,7 @@ is_protocol(NameBin) ->
 %% `undefined` when it is nowhere.
 -spec current_class_source(binary()) -> binary() | undefined.
 current_class_source(ClassNameBin) ->
-    case beamtalk_workspace_class_source:find(ClassNameBin) of
-        Source when is_list(Source) -> unicode:characters_to_binary(Source);
-        undefined -> undefined
-    end.
+    beamtalk_workspace_class_source:text(ClassNameBin).
 
 -doc """
 Emit a `"remove-class"` ChangeLog entry for a just-completed

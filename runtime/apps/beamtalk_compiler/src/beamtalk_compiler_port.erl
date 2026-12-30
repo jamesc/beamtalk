@@ -2005,6 +2005,7 @@ reply_atoms() ->
         invalid_selector,
         invalid_span,
         is_class_method,
+        kept_as_typed,
         key,
         kind,
         known,

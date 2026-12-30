@@ -63,11 +63,21 @@ eval_with_self(Self, Source) ->
     instance | class
 ) -> {ok, binary()} | {error, term()}.
 compile_method(ClassNameBin, Selector, Source, Intent, Author, AuthorKind, Side) ->
-    structured_error(
-        beamtalk_repl_eval:compile_method(
-            ClassNameBin, Selector, Source, Intent, Author, AuthorKind, Side
-        )
-    ).
+    Result = beamtalk_repl_eval:compile_method(
+        ClassNameBin, Selector, Source, Intent, Author, AuthorKind, Side
+    ),
+    case Result of
+        {ok, _} ->
+            Recorded = beamtalk_repl_ops_browse:method_source(
+                ClassNameBin, Side, beamtalk_repl_protocol:to_binary(Selector)
+            ),
+            beamtalk_refactor_support:note_warnings(
+                beamtalk_workspace_layout:recorded_note(Source, Recorded, {Author, AuthorKind})
+            );
+        {error, _} ->
+            ok
+    end,
+    structured_error(Result).
 
 -spec precheck_method(binary(), atom() | binary(), binary(), instance | class) ->
     {ok, term()} | {error, term()}.
