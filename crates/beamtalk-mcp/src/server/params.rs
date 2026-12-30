@@ -140,7 +140,7 @@ pub struct TestParams {
     #[schemars(description = "A .bt file")]
     pub file: Option<String>,
     /// Report what the run cost (BT-6061).
-    #[schemars(description = "Also report the slowest methods")]
+    #[schemars(description = "Also show slow methods")]
     #[serde(default)]
     pub profile: bool,
     /// The base seed of the run's properties (ADR 0163).
