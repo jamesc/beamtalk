@@ -14,13 +14,41 @@ use rmcp::{
 
 use crate::server::lint::{compute_diagnostic_summary, run_lint_structured};
 use crate::server::params::{DiagnosticSummaryParams, LintParams};
-use crate::server::{InternalErr, OfflineTools, ToolTimer};
+use crate::server::{InternalErr, OfflineTools, ToolTimer, error_result};
+use beamtalk_package::unsaved_sources::UnsavedSources;
+
+impl OfflineTools {
+    /// The files of the workspace as `flush` would write them. `Err` says why there is no
+    /// answer: a check that leaves an edit out without a word would look like a clean one.
+    async fn unsaved_sources(&self) -> Result<UnsavedSources, String> {
+        let Some(client) = &self.client else {
+            return Err("There is no workspace, so its unsaved edits are not known.".to_string());
+        };
+        let response = client.unsaved_files().await?;
+        if let Some(message) = response.error_message() {
+            return Err(format!("The unsaved edits could not be read: {message}"));
+        }
+        let mut unsaved = UnsavedSources::default();
+        let files = response.value.as_ref().and_then(|v| v["files"].as_array());
+        for file in files.into_iter().flatten() {
+            let path = file["path"].as_str().unwrap_or_default();
+            if let Some(why) = file["error"].as_str() {
+                return Err(format!(
+                    "The edits in '{path}' can't be put into the file: {why} 'flush' says more. Without 'unsaved', 'lint' checks the files as they are."
+                ));
+            }
+            let text = file["source"].as_str().map(str::to_string);
+            unsaved.insert(std::path::Path::new(path), text);
+        }
+        Ok(unsaved)
+    }
+}
 
 #[tool_router(router = diagnostics_tool_router, vis = "pub(crate)")]
 impl OfflineTools {
     /// Run lint checks on a `.bt` source file or directory.
     #[tool(
-        description = "Check .bt files for style, redundancy and type problems. Reads files, not the workspace.",
+        description = "Check .bt files, and .erl in native/, for style, redundancy and type problems. Edits answer with their findings, except in protocols and native/.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn lint(
@@ -36,7 +64,15 @@ impl OfflineTools {
         let warnings_as_errors = params.warnings_as_errors.unwrap_or(false);
         tracing::debug!(tool = "lint", path = %path, warnings_as_errors, "tool invoked");
         // Run blocking I/O and CPU-bound parsing off the Tokio worker thread.
-        let result = tokio::task::spawn_blocking(move || run_lint_structured(&path))
+        let unsaved = if params.unsaved == Some(true) {
+            match self.unsaved_sources().await {
+                Ok(unsaved) => unsaved,
+                Err(message) => return Ok(error_result(message)),
+            }
+        } else {
+            UnsavedSources::default()
+        };
+        let result = tokio::task::spawn_blocking(move || run_lint_structured(&path, &unsaved))
             .await
             .internal_err()?;
         let has_errors = result.fails(warnings_as_errors);

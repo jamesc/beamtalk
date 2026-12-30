@@ -72,7 +72,8 @@ Term-returning handler for the editing ops.
   method as it was recorded, when that isn't the text that was sent (it is laid out as
   `beamtalk fmt` does it, and keeps a comment: BT-7486), and `<<"warnings">>` (a list of Strings) for the
   compiler's warnings (BT-6757) and when the ChangeLog entry could not be
-  recorded, so `flush` will not write it. The
+  recorded, so `flush` will not write it, and `<<"lints">>` (a list of Strings) for what
+  `beamtalk lint` finds in the method and did not find before the edit (BT-7491). The
   patch is durable: installed in memory and logged
   as a keepable ChangeLog entry. Without `author` the author is the one the
   calling process is stamped with (`repl` / `human` when nothing stamps it).
@@ -87,11 +88,12 @@ Term-returning handler for the editing ops.
   `base_version`, or in a body only, it is kept (BT-7103).
 * `save-class` (`source`, `path`; optional `author`, `author_kind` as for
   `save-method`) → `{value, #{<<"path">> => _}}`, plus `<<"source">>` as for
-  `save-method`, and `<<"warnings">>` when the
+  `save-method`, `<<"lints">>` for the findings of `beamtalk lint` in the class, and
+  `<<"warnings">>` when the
   compiler has warnings, or the ChangeLog entry could not be recorded.
 * `save-class-comment` (`class`, `comment`; optional `author`, `author_kind` and
   `base_version` as for `save-method`) → `{value, #{<<"class">> => _,
-  <<"version">> => _, <<"replaced">> => _}}`, plus `<<"warnings">>`. `comment` is the
+  <<"version">> => _, <<"replaced">> => _}}`, plus `<<"lints">>` and `<<"warnings">>`. `comment` is the
   whole new comment as plain text, without the `///`. Its header, fields and methods
   stay. `base_version` is the `comment_version` of `browse-class-definition`,
   `"none"` for a class without a comment. A class without a file and a protocol are
@@ -623,6 +625,7 @@ save_method(Class, Selector, Source, Side, Params) ->
                     %% Edited from the whole text of the method.
                     _ -> {whole, Source}
                 end,
+            Was = beamtalk_workspace_lint:text(Class),
             {Result, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
                 save_from_version(BaseVersion, Class, Selector, Side, fun() ->
                     beamtalk_repl_eval:compile_method(
@@ -641,11 +644,15 @@ save_method(Class, Selector, Source, Side, Params) ->
                             _ -> undefined
                         end,
                     Recorded = beamtalk_workspace_layout:recorded(Source, Now),
+                    Lints = beamtalk_workspace_lint:findings(ClassName, Was, {Side, Selector}),
                     {value,
                         beamtalk_repl_ops:with_warnings(
-                            (maps:merge(Known, Recorded))#{
-                                <<"class">> => ClassName, <<"selector">> => Selector
-                            },
+                            with_lints(
+                                (maps:merge(Known, Recorded))#{
+                                    <<"class">> => ClassName, <<"selector">> => Selector
+                                },
+                                Lints
+                            ),
                             Warnings
                         )};
                 {error, Reason} ->
@@ -759,6 +766,7 @@ save_class_comment(ClassRef, Comment, BaseVersion, Author) ->
         {ok, Name} ?= beamtalk_runtime_api:find_class(ClassRef),
         false ?= beamtalk_runtime_api:is_protocol(Name),
         Class = atom_to_binary(Name),
+        Was = beamtalk_workspace_lint:text(Class),
         {Result, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
             comment_from_version(BaseVersion, Class, fun() ->
                 beamtalk_repl_loader_redefine:comment(Class, Comment, Author)
@@ -766,13 +774,11 @@ save_class_comment(ClassRef, Comment, BaseVersion, Author) ->
         end),
         {ok, Replaced, Version, #{warnings := Compiler}} ?= Result,
         Texts = [beamtalk_repl_protocol:warning_text(W) || W <- Compiler],
-        {value,
-            beamtalk_repl_ops:with_warnings(
-                maps:filter(fun(_Key, V) -> is_binary(V) end, #{
-                    <<"class">> => Class, <<"version">> => Version, <<"replaced">> => Replaced
-                }),
-                Texts ++ Warnings
-            )}
+        Value = maps:filter(fun(_Key, V) -> is_binary(V) end, #{
+            <<"class">> => Class, <<"version">> => Version, <<"replaced">> => Replaced
+        }),
+        Lints = beamtalk_workspace_lint:findings(Class, Was, class),
+        {value, beamtalk_repl_ops:with_warnings(with_lints(Value, Lints), Texts ++ Warnings)}
     else
         true ->
             {error,
@@ -836,10 +842,16 @@ save_class(Source, Path, Author) ->
             Recorded = beamtalk_workspace_layout:recorded(
                 Source, beamtalk_workspace_class_source:text(Name)
             ),
-            {value, beamtalk_repl_ops:with_warnings(Recorded#{<<"path">> => Path}, Warnings)};
+            Lints = beamtalk_workspace_lint:findings(Name, undefined, class),
+            Value = with_lints(Recorded#{<<"path">> => Path}, Lints),
+            {value, beamtalk_repl_ops:with_warnings(Value, Warnings)};
         {{error, Reason}, _Warnings} ->
             {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
     end.
+
+-spec with_lints(map(), [binary()]) -> map().
+with_lints(Value, []) -> Value;
+with_lints(Value, Lints) -> Value#{<<"lints">> => Lints}.
 
 %% The audit author: explicit `author` / `author_kind` params, else whatever
 %% the calling process is stamped with. Every op that records a ChangeLog entry

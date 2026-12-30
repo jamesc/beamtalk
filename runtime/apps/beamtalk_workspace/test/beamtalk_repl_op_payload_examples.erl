@@ -384,7 +384,13 @@ examples() ->
                 <<"class">> => <<"Counter">>,
                 <<"selector">> => <<"increment">>,
                 <<"source">> => <<"increment => self.value + 1">>,
-                <<"version">> => <<"0f1e2d3c4b5a6978">>
+                <<"version">> => <<"0f1e2d3c4b5a6978">>,
+                <<"lints">> => [
+                    <<
+                        "Lint, line 2 of the method: unnecessary parentheses\n"
+                        "Hint: Remove the parentheses"
+                    >>
+                ]
             }}},
         {<<"save-class">>, <<"save-class">>,
             {value, #{
@@ -448,6 +454,20 @@ examples() ->
                 <<"conflicts">> => []
             }}},
         {<<"agent-turn">>, <<"agent-turn">>, {value, #{<<"turn">> => <<"5f2c">>}}},
+        {<<"unsaved-files">>, <<"unsaved-files">>,
+            {value, #{
+                <<"files">> => [
+                    #{
+                        <<"path">> => <<"/p/src/counter.bt">>,
+                        <<"source">> => <<"Value subclass: Counter\n">>
+                    },
+                    #{<<"path">> => <<"/p/src/gone.bt">>, <<"source">> => null},
+                    #{
+                        <<"path">> => <<"/p/src/other.bt">>,
+                        <<"error">> => <<"The file was changed outside the workspace.">>
+                    }
+                ]
+            }}},
         {<<"changes">>, <<"changes">>,
             {value, #{
                 <<"entries">> => [

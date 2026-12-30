@@ -18,6 +18,7 @@ the MCP `flush` tool and any wire client share, where each used to reach
 |----|------------|
 | `flush` | `beamtalk_workspace_flush` (`flush/0`, `flush/2`, `flush_including_destructive/0`) |
 | `changes` | `beamtalk_workspace_changelog_views:change_entries/1` |
+| `unsaved-files` | `beamtalk_workspace_unsaved_files:files/0` |
 | `agent-turn` | `beamtalk_workspace_turns` (`open/3`, `close/1`) |
 | `info` | `beamtalk_version:get/0`, `beamtalk_workspace_meta`, `beamtalk_workspace_application:status/0` |
 | `start-application` | `beamtalk_workspace_application:start/0` |
@@ -146,6 +147,13 @@ handle_term(<<"changes">>, _Params, _Msg, _SessionPid) ->
         <<"open_turns">> => beamtalk_workspace_turns:open_turns(),
         <<"defined_classes">> => beamtalk_workspace_turns:defined()
     }};
+handle_term(<<"unsaved-files">>, _Params, _Msg, _SessionPid) ->
+    {value, #{
+        <<"files">> => [
+            maps:merge(#{<<"path">> => File}, unsaved_text(Text))
+         || {File, Text} <- beamtalk_workspace_unsaved_files:files()
+        ]
+    }};
 handle_term(<<"agent-turn">>, Params, _Msg, _SessionPid) ->
     handle_agent_turn(Params);
 handle_term(<<"info">>, _Params, _Msg, _SessionPid) ->
@@ -196,6 +204,11 @@ handle_agent_turn(Params) ->
                     <<"Only an IDE that is attached over distribution can send a process.">>
                 )}
     end.
+
+-spec unsaved_text({ok, binary()} | deleted | {error, binary()}) -> #{binary() => binary() | null}.
+unsaved_text({ok, Text}) -> #{<<"source">> => Text};
+unsaved_text(deleted) -> #{<<"source">> => null};
+unsaved_text({error, Why}) -> #{<<"error">> => Why}.
 
 %% The edits that a save writes although a later try hides them, each with its diff, which a
 %% shadowed entry does not have otherwise: somebody has to save or undo it and should see it.

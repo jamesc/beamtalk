@@ -302,6 +302,7 @@ async fn confined_tools_refuse_paths_outside_the_project_root() {
         .lint(Parameters(LintParams {
             path: Some(p.clone()),
             warnings_as_errors: None,
+            unsaved: None,
         }))
         .await
         .unwrap();

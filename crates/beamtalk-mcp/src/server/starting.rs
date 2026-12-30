@@ -61,7 +61,10 @@ impl StartingMcp {
     ) -> Self {
         let server = Self {
             connect: Arc::new(connect),
-            offline: OfflineTools { path_policy },
+            offline: OfflineTools {
+                path_policy,
+                client: None,
+            },
             patience: PATIENCE,
             slot: Arc::new(Mutex::new(Slot::Idle)),
             told: Arc::default(),
@@ -138,6 +141,12 @@ impl StartingMcp {
     }
 }
 
+/// Whether a call of an offline tool wants what only the workspace has: `lint` with `unsaved`.
+fn asks_the_workspace(request: &CallToolRequestParams) -> bool {
+    let arguments = request.arguments.as_ref();
+    arguments.and_then(|a| a.get("unsaved")) == Some(&serde_json::Value::Bool(true))
+}
+
 /// Why the project's application doesn't run, and what one can do; `None` if it
 /// does, or is about to.
 fn application_note(application: &Application) -> Option<String> {
@@ -186,7 +195,7 @@ impl StartingMcp {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
         let offline = OfflineTools::tool_router();
-        if offline.has_route(&request.name) {
+        if offline.has_route(&request.name) && !asks_the_workspace(&request) {
             let tool = request.name.to_string();
             let call = ToolCallContext::new(&self.offline, request, context);
             let mut response = offline.call(call).await?;
@@ -324,6 +333,12 @@ mod tests {
                 let result = answer.await.expect("answers without a workspace").unwrap();
                 (result.is_error == Some(true), call_text(&result))
             };
+            // With `unsaved`, `lint` needs one: it says so, and leaves no edit out unsaid.
+            if state == "failed" {
+                let unsaved = serde_json::json!({"path": file, "unsaved": true});
+                let (is_error, text) = call("lint", unsaved).await;
+                assert!(is_error && text.contains("no workspace"), "{text}");
+            }
             for tool in ["lint", "diagnostic_summary"] {
                 let (is_error, text) = call(tool, serde_json::json!({"path": file})).await;
                 assert!(!is_error, "{state}: {tool}: {text}");

@@ -61,7 +61,8 @@ convention. They are siblings: neither depends on the other.
 `beamtalk-cli`/`beamtalk-lsp`/`beamtalk-mcp`/`beamtalk-compiler-port`/
 `beamtalk-package` all depend on `beamtalk-language-service` directly for
 `LanguageService`/`SimpleLanguageService` and the `queries` API;
-`beamtalk-lint` depends on `beamtalk-core` alone.
+`beamtalk-lint` depends on `beamtalk-core` alone; `beamtalk-package` and
+`beamtalk-compiler-port` (what an edit in the workspace answers, BT-7491) run its passes.
 `beamtalk-lsp`, `beamtalk-mcp` and `beamtalk-lint` have no dependency on
 `beamtalk-codegen` at all, direct or transitive — they never generate code,
 only analyze it (`beamtalk-mcp` lost its old `beamtalk-cli` edge in BT-4689,
