@@ -39,6 +39,9 @@ sync_removal_test_() ->
             fun a_file_that_still_names_the_class_is_told/1,
             fun a_failed_load_removes_nothing/1,
             fun a_method_that_runs_ends_with_the_old_class/1,
+            fun an_actor_of_an_old_method_stays/1,
+            fun a_superclass_that_two_files_need_no_more_goes/1,
+            fun an_actor_left_in_an_old_module_keeps_what_it_needs/1,
             fun a_running_actor_keeps_its_class/1,
             fun a_value_in_an_actor_keeps_its_class/1,
             fun a_file_that_moved_keeps_its_actors/1,
@@ -562,7 +565,110 @@ a_method_that_runs_ends_with_the_old_class(#{project := Project, class := Class}
         end
     end}.
 
-%% Called by the method of the case above.
+%% The method ends while the sync waits for it, and has made an actor of the class by then.
+an_actor_of_an_old_method_stays(#{project := Project, class := Class} = Ctx) ->
+    {"an actor that a method makes during the sync", fun() ->
+        Old = "Old" ++ Class,
+        User = "User" ++ Class,
+        Gate = list_to_atom("gate" ++ Class),
+        write(Ctx, Old, asking(Old, "1")),
+        write(
+            Ctx,
+            User,
+            text(User, [
+                "\n    (Erlang beamtalk_workspace_sync_removal_tests) gate: #",
+                atom_to_list(Gate),
+                "\n    ",
+                Old,
+                " spawn"
+            ])
+        ),
+        sync(Project),
+        {ok, UserModule} = beamtalk_class_metadata:lookup_module(list_to_atom(User)),
+        true = register(Gate, self()),
+        Test = self(),
+        {Asker, Monitor} = spawn_monitor(fun() -> Test ! {self(), answer(User)} end),
+        InMethod =
+            receive
+                {at_gate, Pid} -> Pid
+            end,
+        meck:new(beamtalk_repl_loader_support, [passthrough]),
+        meck:expect(beamtalk_repl_loader_support, await_old_code_unused, fun(Modules) ->
+            erlang:check_old_code(UserModule) andalso (InMethod ! open),
+            meck:passthrough([Modules])
+        end),
+        try
+            ok = file:delete(path(Ctx, Old)),
+            write(Ctx, User, text(User, "2")),
+            [Stays] = sync_warnings(Project),
+            ?assertNotEqual(nomatch, string:find(Stays, Old ++ " is no longer part")),
+            #beamtalk_object{pid = Actor} =
+                receive
+                    {Asker, Made} -> Made;
+                    {'DOWN', Monitor, process, Asker, Reason} -> error(Reason)
+                end,
+            ?assertEqual(1, ask(Actor)),
+            ok = beamtalk_test_proc:stop(Actor),
+            ?assertEqual([], sync_warnings(Project)),
+            ?assertNot(exists(Old))
+        after
+            InMethod ! open,
+            meck:unload(beamtalk_repl_loader_support),
+            unregister(Gate)
+        end
+    end}.
+
+%% So a file that still names it is told.
+a_superclass_that_two_files_need_no_more_goes(#{project := Project, class := Class} = Ctx) ->
+    {"a superclass of a class that two files need", fun() ->
+        [Base, Middle, One, Two] = [P ++ Class || P <- ["Base", "Middle", "One", "Two"]],
+        Below = fun(Name, Super, Body) ->
+            write(Ctx, Name, [Super, " subclass: ", Name, "\n\n  one => ", Body, "\n"])
+        end,
+        Below(Base, "Object", "1"),
+        Below(Middle, Base, "1"),
+        Below(One, Middle, "1"),
+        Below(Two, Middle, "1"),
+        sync(Project),
+        ok = file:delete(path(Ctx, Base)),
+        Below(Middle, "Object", "2"),
+        Below(One, Middle, [Base, " name"]),
+        Below(Two, Middle, "2"),
+        [Warning] = sync_warnings(Project),
+        ?assertNotEqual(nomatch, string:find(Warning, Base)),
+        ?assertNot(exists(Base))
+    end}.
+
+%% The class of the actor is a dependency's now, and the actor can't change to that one's module.
+an_actor_left_in_an_old_module_keeps_what_it_needs(#{project := Project, class := Class} = Ctx) ->
+    in_dependency(Ctx, "takes the class of an actor", fun() ->
+        User = "User" ++ Class,
+        write(Ctx, User, asking(User, [Class, " new one"])),
+        sync(Project),
+        Actor = spawn_actor(User),
+        Sender = start_sender(Actor),
+        Stay = fun(Name) ->
+            Warnings = sync_warnings(Project),
+            ?assertMatch(
+                [_], [W || W <- Warnings, string:find(W, Name ++ " is no longer part") =/= nomatch]
+            ),
+            ?assert(exists(Name))
+        end,
+        try
+            [ok = file:delete(path(Ctx, Name)) || Name <- [User, Class]],
+            write_dependency(Ctx, User, asking(User, "2")),
+            Stay(Class),
+            %% Also in a later sync, when the actor's own file is done with.
+            Stay(Class),
+            ?assertEqual([1], lists:usort(stop_sender(Sender)))
+        after
+            ok = beamtalk_test_proc:stop(Actor)
+        end,
+        ?assertEqual([], sync_warnings(Project)),
+        ?assertNot(exists(Class))
+    end).
+
+%% Called by the methods of the cases above.
 gate(Gate) ->
     Gate ! {at_gate, self()},
     receive

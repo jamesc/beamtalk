@@ -81,6 +81,8 @@ new(#{
     needs := Needs
 }) ->
     Modules = [M || {_, M} <- modules_of(Files)],
+    %% More than one file can need the same class.
+    StillNeeded = lists:usort(Needs) -- Defined,
     ModToClass = beamtalk_workspace_module_removal:module_to_class_name_map(),
     Classes = [Class || M <- Modules, #{M := Class} <- [ModToClass]] ++ OfDependencies,
     #{
@@ -91,7 +93,7 @@ new(#{
         hidden => [
             Class
          || Class <- lists:usort(Classes) -- Defined,
-            not lists:any(fun(N) -> lists:member(N, with_subclasses(Class)) end, Needs -- Defined)
+            not lists:any(fun(N) -> lists:member(N, with_subclasses(Class)) end, StillNeeded)
         ],
         modules => Modules ++ DependencyModules
     }.
@@ -122,7 +124,12 @@ Remove what is gone and nothing uses. Every file of the sync is loaded.
 remove(#{files := [], natives := [], dependencies := #{rows := []}}, _LoadWait) ->
     #{files => [], dependencies => [], warnings => []};
 remove(#{native_modules := Natives} = Gone, LoadWait) ->
-    remove_unless(Gone, fun() -> old_code_users(Natives, LoadWait) end).
+    remove_unless(Gone, fun() ->
+        case old_code_users(Natives, LoadWait) of
+            [] -> left_behind_users();
+            Users -> Users
+        end
+    end).
 
 -doc """
 Take care of what is gone when a sync has not loaded every file, for `Reason`: nothing is removed.
@@ -157,6 +164,12 @@ remove_unless(
         {File, M}
      || File <- Natives, M <- [native_module(File)], not lists:member(M, NativesHere)
     ],
+    %% First, as it waits: a method that ends meanwhile can have made an actor of a class that goes.
+    Reasons =
+        case {Going, NativeRows, Dependencies} of
+            {[], [], #{rows := []}} -> [];
+            _ -> Why()
+        end,
     Users = beamtalk_workspace_module_removal:users(
         [M || {_, M, _} <- Rows] ++ [M || {_, M} <- NativeRows]
     ),
@@ -170,10 +183,9 @@ remove_unless(
              || {File, M} <- NativeRows, #{M := User} <- [Users]
             ],
     Blocked =
-        case {InUse, Going, NativeRows, Dependencies} of
-            {[_ | _], _, _, _} -> [old_code_text(User) || User <- maps:values(Users)];
-            {[], [], [], #{rows := []}} -> [];
-            _ -> Why()
+        case InUse of
+            [_ | _] -> [old_code_text(User) || User <- maps:values(Users)];
+            [] -> Reasons
         end,
     {Refused, Stay} =
         case Blocked of
@@ -247,6 +259,23 @@ old_code_users(Natives, LoadWait) ->
         ok -> [];
         {in_use, Holders} -> [old_code_text(Text) || {_, Text} <- lists:sublist(Holders, 1)]
     end.
+
+%% A module whose class is in another one now, and that an actor from before runs. That is no old code
+%% for the VM.
+-spec left_behind_users() -> [binary()].
+left_behind_users() ->
+    LeftBehind = [
+        M
+     || {M, _} <- code:all_loaded(),
+        beamtalk_module_name:is_user_class_module(M),
+        {Class, _} <- proplists:get_value(
+            beamtalk_class, erlang:get_module_info(M, attributes), []
+        ),
+        {ok, Current} <- [beamtalk_class_metadata:lookup_module(Class)],
+        Current =/= M
+    ],
+    Users = maps:values(beamtalk_workspace_module_removal:users(LeftBehind)),
+    [old_code_text(User) || User <- lists:sublist(Users, 1)].
 
 -spec is_run_here(module()) -> boolean().
 is_run_here(Module) ->
