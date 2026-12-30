@@ -81,7 +81,8 @@ tools that need no more than `read`, for the same program (`surface-specific`).
 off by default, [guide](../beamtalk-ide-agent.md); `surface-specific`: elsewhere the
 agent is the program in front of the user and connects through `beamtalk-mcp`
 itself). It adds no operation: the agent works through `beamtalk-mcp --access
-read,change`, and asking, answering and stopping it stay inside the front.
+read,change`, and asking, answering and stopping it stay inside the front. Its settings
+page (BT-7483) reads and writes `ide.toml`, never the workspace.
 
 The **Workspace of `/next`** (BT-7357, BT-7358) has `:help`, `:test`, `:sync`,
 `:bindings` and `:clear`, with the names and arguments of the CLI's. As the CLI does, it

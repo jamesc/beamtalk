@@ -25,7 +25,7 @@
       <.tab to={Paths.tests()} on={@view == :testing}>Tests<Tests.tally state={assigns} /></.tab>
     </nav>
     <button
-      :if={@view != :changes}
+      :if={@view not in [:changes, :setup]}
       type="button"
       class="btn phone"
       phx-click="toggle_list"
@@ -45,6 +45,20 @@
       data-shortcuts={Jason.encode!(%{"mod+k" => "find"})}
     >
       <span>Go to anything</span><.key letter="K" />
+    </button>
+    <button
+      type="button"
+      class="icon"
+      id="settings-open"
+      phx-click="settings"
+      phx-hook="KeyboardShortcuts"
+      data-scope="window"
+      data-shortcuts={Jason.encode!(%{"mod+," => "settings"})}
+      title="Settings (⌘, or Ctrl+,)"
+      aria-label="Settings"
+      aria-current={@view == :setup && "page"}
+    >
+      <.gear />
     </button>
   </header>
 
@@ -79,7 +93,12 @@
     <button type="button" class="btn" phx-click="back_seen">Close</button>
   </p>
 
-  <div class={["body", @view, @list_open && "list-open", shut?(assigns) && "shut"]}>
+  <div class={[
+    "body",
+    @view,
+    @list_open && "list-open",
+    shut?(assigns) && "shut"
+  ]}>
     <nav :if={@view == :code} class="list" aria-label="Classes">
       <.filter
         id="class-filter"
@@ -215,7 +234,7 @@
 
     <%!-- Without a list in front of it, the panel would be put in anew when one comes, and
     that takes its lists back to their start. --%>
-    <nav :if={@view == :changes} hidden></nav>
+    <nav :if={@view in [:changes, :setup]} hidden></nav>
 
     <main class="page" id="page" tabindex="-1">
       <div :if={work?(@attached, @role)} class="shutter">
@@ -957,6 +976,12 @@
         </section>
 
         <%!-- ── Changes ──────────────────────────────────────────────── --%>
+        <Settings.page
+          :if={@settings}
+          settings={@settings}
+          agent={@agent}
+          beamtalk={@project[:beamtalk]}
+        />
         <section :if={@view == :changes and @attached}>
           <div class="title">
             <h1>Changes</h1>

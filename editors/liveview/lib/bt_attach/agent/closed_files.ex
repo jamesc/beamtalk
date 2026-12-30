@@ -25,6 +25,10 @@ defmodule BtAttach.Agent.ClosedFiles do
     .netrc .npmrc .pypirc .git-credentials
   )
 
+  @doc "The patterns that are always closed."
+  @spec fixed() :: [String.t()]
+  def fixed, do: @patterns
+
   @doc "The rules for Claude Code, or a sentence for a setting that can't be meant."
   @spec rules(term()) :: {:ok, [String.t()]} | {:error, String.t()}
   def rules(more \\ Application.get_env(:bt_attach, :agent_deny_read)) do

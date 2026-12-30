@@ -29,6 +29,7 @@ import { AgentBox } from "./agent_box"
 import { AskAbout } from "./ask_about"
 import { AgentWaits } from "./agent_waits"
 import { BranchLook } from "./branch_look"
+import { Look } from "./look"
 
 export const Hooks = {
   CmEditor,
@@ -41,4 +42,5 @@ export const Hooks = {
   AskAbout,
   AgentWaits,
   BranchLook,
+  Look,
 }

@@ -48,6 +48,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.ProjectApplication
   alias BtAttachWeb.Live.Next.Review
+  alias BtAttachWeb.Live.Next.Settings
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.Next.Structure
   alias BtAttachWeb.Live.Next.TestFiles
@@ -77,7 +78,9 @@ defmodule BtAttachWeb.NextLive do
     processes: :objects,
     transcript: :objects,
     changes: :changes,
-    # Not `:tests`, as the view is a class of the page's body, and `tests` is one already.
+    # Not `:settings` and `:tests`: the view is a class of the page's body, and those are
+    # classes already.
+    settings: :setup,
     tests: :testing,
     test_class: :testing
   }
@@ -127,6 +130,7 @@ defmodule BtAttachWeb.NextLive do
       |> assign(Tests.init_assigns())
       |> assign(TestFiles.init_assigns())
       |> assign(Agent.init_assigns())
+      |> assign(Settings.init_assigns())
       |> assign(Home.init_assigns())
       |> assign(ProjectApplication.init_assigns())
 
@@ -248,6 +252,8 @@ defmodule BtAttachWeb.NextLive do
      |> Structure.close()
      |> Crashes.look()
      |> clear_unread()
+     # Also without the project: what is set here isn't the project's.
+     |> settings(place)
      |> Code.forget_package()
      |> read()
      |> Home.keep()
@@ -273,6 +279,9 @@ defmodule BtAttachWeb.NextLive do
         object: nil,
         processes: nil
       )
+
+  defp settings(socket, :settings), do: socket |> Settings.show() |> title("Settings")
+  defp settings(socket, _place), do: Settings.leave(socket)
 
   # Read what the current place shows. Called again whenever the image changed.
   defp read(%{assigns: %{attached: false}} = socket), do: socket
@@ -359,6 +368,7 @@ defmodule BtAttachWeb.NextLive do
   defp read(socket, :processes, _params),
     do: socket |> Objects.load_processes() |> title("Processes")
 
+  defp read(socket, :settings, _params), do: socket
   defp read(socket, :transcript, _params), do: title(socket, "Transcript")
 
   defp read(socket, :changes, _params),
@@ -571,6 +581,12 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("agent_" <> event, params, socket),
     do: {:noreply, Agent.event(socket, event, params)}
+
+  def handle_event("settings", _params, socket),
+    do: {:noreply, push_patch(socket, to: Paths.settings())}
+
+  def handle_event("settings_" <> event, params, socket),
+    do: {:noreply, Settings.event(socket, event, params)}
 
   def handle_event("work_clear", _params, socket),
     do: {:noreply, Work.clear(socket)}

@@ -2418,20 +2418,24 @@ defmodule BtAttach.Workspace do
   @doc """
   The workspace's project: its name, the packages it depends on itself, without those
   that came with them, the class that starts its application, and which of `README.md`
-  and `AGENTS.md` it has. `nil` without one, or when the workspace does not say.
+  and `AGENTS.md` it has, and the version of Beamtalk that runs it. `nil` without one, or when the workspace does not say.
   """
   @spec project() ::
           %{
             name: String.t(),
             dependencies: [String.t()] | nil,
             supervisor: String.t() | nil,
-            texts: [String.t()]
+            texts: [String.t()],
+            beamtalk: String.t() | nil
           }
           | nil
   def project do
     case info() do
-      {:ok, %{project: project}} -> project
-      _other -> nil
+      {:ok, %{project: %{} = project, version: version}} ->
+        Map.put(project, :beamtalk, version[:runtime_version])
+
+      _other ->
+        nil
     end
   end
 
