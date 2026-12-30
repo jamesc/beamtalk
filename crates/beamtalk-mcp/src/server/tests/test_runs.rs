@@ -1,0 +1,350 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! `test`, `test_result` and `interrupt` with a run that takes longer than an answer (BT-7497).
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use rmcp::model::CallToolRequestParams;
+
+use super::*;
+
+/// The results of a run in which `passed` tests passed and then `failed` failed.
+fn results(passed: u64, failed: u64) -> serde_json::Value {
+    let test = |name: String, status: &str| serde_json::json!({"class": "CounterTest", "name": name, "status": status});
+    let tests: Vec<_> = (0..passed)
+        .map(|i| test(format!("testPass{i}"), "pass"))
+        .chain((0..failed).map(|i| test(format!("testFail{i}"), "fail")))
+        .collect();
+    serde_json::json!({
+        "duration": 120.4, "total": passed + failed, "passed": passed, "failed": failed,
+        "skipped": 0, "tests": tests
+    })
+}
+
+/// A workspace with one run, number 7, and what it was asked.
+struct Workspace {
+    /// It serves as long as this lives.
+    _node: FakeRepl,
+    mcp: BeamtalkMcp,
+    run: Arc<Mutex<serde_json::Value>>,
+    asked: Arc<Mutex<Vec<serde_json::Value>>>,
+}
+
+impl Workspace {
+    /// The run is in `state` whenever the workspace is asked. One who waits for a run in the
+    /// state `silent` gets no answer.
+    async fn with(state: &'static str, results: serde_json::Value) -> Self {
+        let run = Arc::new(Mutex::new(kept_run(
+            7,
+            &"theirs".into(),
+            state,
+            812,
+            &results,
+        )));
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let (row, log) = (Arc::clone(&run), Arc::clone(&asked));
+        let (node, mcp) = fake_mcp_with_jobs(Box::new(move |req| {
+            log.lock().unwrap().push(req.clone());
+            let mut row = row.lock().unwrap();
+            match req["op"].as_str().unwrap() {
+                "start-tests" => {
+                    let already = row["already"] == true;
+                    if !already {
+                        row["run"] = req["run"].clone();
+                    }
+                    serde_json::json!({"value": {"test_run": *row, "already": already}})
+                }
+                "test-runs" if req.get("number").is_none() => {
+                    let mut listed = row.clone();
+                    listed.as_object_mut().unwrap().remove("tests");
+                    serde_json::json!({"value": {"test_runs": [listed]}})
+                }
+                "test-runs" if row["silent"] == true && req["wait"] != 0 => {
+                    serde_json::json!({"id": "nobody"})
+                }
+                "test-runs" => serde_json::json!({"value": {"test_run": *row}}),
+                "cancel-tests" => serde_json::json!({"value": {"stopped": 1}}),
+                "interrupt" => serde_json::json!({}),
+                op => panic!("unexpected op {op}"),
+            }
+        }))
+        .await;
+        Self {
+            _node: node,
+            mcp,
+            run,
+            asked,
+        }
+    }
+
+    fn set(&self, field: &str, value: impl Into<serde_json::Value>) {
+        self.run.lock().unwrap()[field] = value.into();
+    }
+
+    /// The names under which runs were stopped.
+    fn cancelled(&self) -> Vec<serde_json::Value> {
+        let asked = self.asked.lock().unwrap();
+        asked
+            .iter()
+            .filter(|req| req["op"] == "cancel-tests")
+            .map(|req| req["run"].clone())
+            .collect()
+    }
+
+    /// The name that `test` gave its run.
+    fn started(&self) -> serde_json::Value {
+        let asked = self.asked.lock().unwrap();
+        let start = asked.iter().find(|req| req["op"] == "start-tests");
+        start.expect("start-tests")["run"].clone()
+    }
+
+    async fn test(&self, keep_running: bool) -> CallToolResult {
+        let params = TestParams {
+            keep_running,
+            ..TestParams::default()
+        };
+        self.mcp.test(Parameters(params)).await.unwrap()
+    }
+
+    async fn result(&self, run: Option<u64>, class: Option<&str>) -> CallToolResult {
+        let tests_of = class.map(str::to_string);
+        let params = TestResultParams { run, tests_of };
+        self.mcp.test_result(Parameters(params)).await.unwrap()
+    }
+
+    async fn interrupt(&self, run: Option<u64>) -> CallToolResult {
+        let params = InterruptParams { run };
+        self.mcp.interrupt(Parameters(params)).await.unwrap()
+    }
+}
+
+fn names(result: &CallToolResult) -> Vec<&str> {
+    let tests = &result.structured_content.as_ref().unwrap()["tests"];
+    let tests = tests.as_array().unwrap();
+    tests.iter().map(|t| t["name"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn a_long_run_tells_how_far_it_is_and_is_asked_again() {
+    let workspace = Workspace::with("running", results(410, 2)).await;
+    let early = workspace.test(false).await;
+    assert_eq!(early.is_error, Some(false), "it is not over");
+    let text = call_text(&early);
+    assert!(
+        text.starts_with(
+            "Run 7 goes on: 412 of 812 tests ended, 2 failed, 120 s.\n\
+             Call 'test_result' with run 7 to wait for more, 'interrupt' with run 7 to stop it.\n\
+             Counted, not listed: 410 tests that passed."
+        ),
+        "{text}"
+    );
+    assert_eq!(names(&early), ["testFail0", "testFail1"]);
+    let run = early.structured_content.as_ref().unwrap();
+    assert_eq!(run["state"], "running");
+    assert_eq!((&run["run"], &run["planned"]), (&7.into(), &812.into()));
+
+    *workspace.run.lock().unwrap() =
+        kept_run(7, &workspace.started(), "finished", 3, &results(2, 1));
+    let end = workspace.result(Some(7), None).await;
+    assert_eq!(end.is_error, Some(true));
+    assert!(call_text(&end).starts_with("TEST FAILURES:\n"));
+    assert_eq!(names(&end), ["testPass0", "testPass1", "testFail0"]);
+    assert!(workspace.cancelled().is_empty());
+}
+
+#[tokio::test]
+async fn a_big_run_lists_what_did_not_pass() {
+    let workspace = Workspace::with("finished", results(300, 150)).await;
+    let all = workspace.test(false).await;
+    assert_eq!(names(&all).len(), 100);
+    assert_eq!(names(&all)[0], "testFail0");
+    let text = call_text(&all);
+    assert!(
+        text.starts_with(
+            "Counted, not listed: 300 tests that passed. Only the first 100 of 150 other \
+             tests are listed. Call 'test_result' with 'run' and 'tests_of' for all tests of a class."
+        ),
+        "{text}"
+    );
+    assert_eq!(all.structured_content.as_ref().unwrap()["failed"], 150);
+    let class = workspace.result(Some(7), Some("CounterTest")).await;
+    assert_eq!(names(&class).len(), 450);
+    let other = workspace.result(Some(7), Some("OtherTest")).await;
+    assert_eq!(other.is_error, Some(true));
+    assert_eq!(
+        call_text(&other),
+        "ERROR: Of OtherTest, no test has ended in run 7."
+    );
+    let no_run = workspace.result(None, Some("CounterTest")).await;
+    assert_eq!(no_run.is_error, Some(true));
+}
+
+#[tokio::test]
+async fn tests_that_run_already_are_not_started_again() {
+    let workspace = Workspace::with("running", results(1, 0)).await;
+    workspace.set("already", true);
+    let text = call_text(&workspace.test(false).await);
+    assert!(
+        text.starts_with("These tests were running already, as run 7. No other run was started.\n"),
+        "{text}"
+    );
+    // It isn't this server's: only the number stops it.
+    assert_eq!(
+        call_text(&workspace.interrupt(None).await),
+        "Interrupt sent"
+    );
+    assert!(workspace.cancelled().is_empty());
+    workspace.interrupt(Some(7)).await;
+    assert_eq!(workspace.cancelled(), ["theirs"]);
+}
+
+#[tokio::test]
+async fn a_run_ends_with_the_connection_unless_the_agent_says_otherwise() {
+    for keep_running in [false, true] {
+        let workspace = Workspace::with("running", results(1, 0)).await;
+        workspace.test(keep_running).await;
+        let start = workspace.asked.lock().unwrap()[0].clone();
+        assert_eq!(start["stop_with_connection"], !keep_running);
+        // `interrupt` without a number stops what would end with the connection.
+        workspace.interrupt(None).await;
+        assert_eq!(workspace.cancelled().len(), usize::from(!keep_running));
+    }
+}
+
+#[tokio::test]
+async fn interrupt_says_when_a_run_is_over() {
+    let workspace = Workspace::with("finished", results(1, 0)).await;
+    let text = call_text(&workspace.interrupt(Some(7)).await);
+    assert_eq!(
+        text,
+        "Run 7 is over: 1 of 812 tests ended, 0 failed, 120 s."
+    );
+    assert!(workspace.cancelled().is_empty());
+}
+
+#[tokio::test]
+async fn a_stopped_and_a_failed_run_say_so() {
+    let workspace = Workspace::with("stopped", results(1, 1)).await;
+    let stopped = workspace.result(Some(7), None).await;
+    assert_eq!(stopped.is_error, Some(false));
+    let text = call_text(&stopped);
+    assert!(
+        text.starts_with("Run 7 was stopped: 2 of 812 tests ended, 1 failed, 120 s.\n"),
+        "{text}"
+    );
+    workspace.set("state", "failed");
+    workspace.set("error", "Test file not found: a.bt");
+    let failed = workspace.result(Some(7), None).await;
+    assert_eq!(failed.is_error, Some(true));
+    assert!(call_text(&failed).contains("Test file not found: a.bt"));
+}
+
+#[tokio::test]
+async fn the_last_runs_are_listed() {
+    let workspace = Workspace::with("running", results(1, 1)).await;
+    assert_eq!(
+        call_text(&workspace.result(None, None).await),
+        "Run 7: CounterTest. Running, 2 of 812 tests ended, 1 failed, 120 s"
+    );
+    workspace.set("of", serde_json::Value::Null);
+    assert!(
+        call_text(&workspace.result(None, None).await).starts_with("Run 7: all tests. Running")
+    );
+    let (_fake, mcp) = fake_mcp(respond_value(serde_json::json!({"test_runs": []}))).await;
+    let none = mcp.test_result(Parameters(TestResultParams::default()));
+    assert_eq!(
+        call_text(&none.await.unwrap()),
+        "The workspace has run no tests yet."
+    );
+}
+
+/// A client that is stopped cancels its call. That stops the run, whether `test` waits for it
+/// or `test_result` does.
+#[tokio::test]
+async fn a_cancelled_call_stops_the_run_it_started() {
+    use rmcp::model::{ClientRequest, Request};
+    use rmcp::service::PeerRequestOptions;
+
+    for keep_running in [false, true] {
+        let workspace = Workspace::with("running", results(1, 0)).await;
+        let (client, server) = serve(workspace.mcp.clone()).await;
+        let mut calls = vec![("test", serde_json::json!({"keep_running": keep_running}))];
+        if !keep_running {
+            workspace.test(false).await;
+            calls.push(("test_result", serde_json::json!({"run": 7})));
+        }
+        workspace.set("silent", true);
+        for (tool, arguments) in calls {
+            let before = workspace.cancelled().len();
+            let asked = workspace.asked.lock().unwrap().len();
+            let call = CallToolRequestParams::new(tool)
+                .with_arguments(arguments.as_object().unwrap().clone());
+            let call = client
+                .send_cancellable_request(
+                    ClientRequest::CallToolRequest(Request::new(call)),
+                    PeerRequestOptions::no_options(),
+                )
+                .await
+                .unwrap();
+            until(|| {
+                let seen = workspace.asked.lock().unwrap();
+                seen[asked..]
+                    .iter()
+                    .any(|req| req["op"] == "test-runs" && req["wait"] != 0)
+            })
+            .await;
+            call.cancel(None).await.unwrap();
+            if keep_running {
+                // The next call is answered after a stop would have been sent.
+                workspace.set("silent", false);
+                workspace.result(Some(7), None).await;
+                assert!(workspace.cancelled().is_empty());
+            } else {
+                until(|| workspace.cancelled().len() > before).await;
+                assert_eq!(workspace.cancelled()[before..], [workspace.last_started()]);
+            }
+        }
+        server.abort();
+    }
+}
+
+impl Workspace {
+    fn last_started(&self) -> serde_json::Value {
+        self.run.lock().unwrap()["run"].clone()
+    }
+}
+
+async fn until(done: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("in time");
+}
+
+/// A workspace of an older version runs the tests in one request.
+#[tokio::test]
+async fn a_workspace_that_keeps_no_runs_still_runs_tests() {
+    let (_fake, mcp) = fake_mcp(Box::new(|req| match req["op"].as_str() {
+        Some("test") => {
+            assert_eq!(req["class"], "CounterTest");
+            serde_json::json!({"results": results(1, 0)})
+        }
+        op => serde_json::json!({
+            "status": ["done", "error"], "error": format!("Unknown op {op:?}"),
+            "error_kind": "unknown_op"
+        }),
+    }))
+    .await;
+    let class = Some("CounterTest".to_string());
+    let params = TestParams {
+        class,
+        ..TestParams::default()
+    };
+    let run = mcp.test(Parameters(params)).await.unwrap();
+    assert_eq!(names(&run), ["testPass0"]);
+}

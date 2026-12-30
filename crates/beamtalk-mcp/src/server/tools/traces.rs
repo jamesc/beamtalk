@@ -44,7 +44,7 @@ impl BeamtalkMcp {
 
     /// Snapshot the live supervision tree (ADR 0092).
     #[tool(
-        description = "Snapshot of the supervision tree: a flat list of processes, each with its parentPid.",
+        description = "List the processes of the supervision tree, each with its parentPid.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn supervision_tree(
@@ -82,7 +82,7 @@ impl BeamtalkMcp {
 
     /// List connected cluster nodes with shape-skew counts (ADR 0126 §8/§10).
     #[tool(
-        description = "List the connected BEAM nodes, each with the number of classes whose version differs from this node's.",
+        description = "List the connected BEAM nodes, each with how many classes differ from this node's.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn nodes(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -110,7 +110,7 @@ impl BeamtalkMcp {
 
     /// Enable actor trace event capture (ADR 0069).
     #[tool(
-        description = "Record every actor send for get_traces, and statistics per actor. Turns on enable_stats too. To find what is slow, use profile instead.",
+        description = "Record every actor send for get_traces, and statistics per actor. Turns on enable_stats too.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn enable_tracing(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -152,7 +152,7 @@ impl BeamtalkMcp {
 
     /// Stop recording the per-class aggregates (BT-5984).
     #[tool(
-        description = "Stop counting and timing actor sends. Tracing goes on until disable_tracing.",
+        description = "Stop counting and timing actor sends.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn disable_stats(&self) -> Result<CallToolResult, rmcp::ErrorData> {

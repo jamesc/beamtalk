@@ -771,6 +771,54 @@ the next load takes up the rest.
 shape `load-project` returns), so a partial load still reports which test files
 failed.
 
+#### `start-tests` — Start a Test Run That the Workspace Keeps (BT-7497)
+
+Starts what `test` (or `test-all`, without `class` and `file`) runs, and answers at once. The
+workspace runs the tests in a process of its own and keeps what they find; `test-runs` reads it.
+
+```json
+{"op": "start-tests", "run": "q3Vt8kR2", "class": "CounterTest", "id": "msg-055"}
+```
+
+`run` is required: a name of the client's own, as for `test`, with which
+`cancel-tests` stops the run, as it does for `test`. `class`, `file`, `profile` and the property
+options are those of `test`. With `"stop_with_connection": true` the run also ends when the
+connection that sent the request does.
+
+```json
+{"id": "msg-055", "session": "…", "status": ["done"],
+ "value": {"already": false,
+           "test_run": {"number": 3, "run": "q3Vt8kR2", "of": ["CounterTest"],
+                        "state": "running", "planned": 5, "total": 0, "passed": 0, "failed": 0,
+                        "skipped": 0, "duration": 0.0, "tests": []}}}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `number` | The run's number, for `test-runs` |
+| `of` | Its classes, or `null` for all tests. With `propertyReplay`, the one test: `CounterTest>>testAdd` |
+| `state` | `running`, `finished`, `stopped` or `failed`. A `failed` one broke and has an `error` |
+| `planned` | How many tests it was started for |
+| `total`, `passed`, `failed`, `skipped`, `tests`, `duration`, `profile` | As in the results of `test`, of the tests that have ended |
+
+While a run of the same classes goes on, no other is started: `already` is `true` and `test_run` is
+the one that goes on, with its own `run`. A class that doesn't exist is an error; what else can be
+wrong with the request ends the run as `failed`.
+
+#### `test-runs` — Read the Kept Test Runs (BT-7497)
+
+With `number`, answers this run as `test_run`. With `wait`, a number of milliseconds, the answer
+comes when the run is over, or when that time has passed. A client that stops waiting doesn't stop
+the run.
+
+```json
+{"op": "test-runs", "number": 3, "wait": 120000, "id": "msg-056"}
+```
+
+Without `number`, answers the last runs as `test_runs`, the newest first, without their `tests`. The
+workspace keeps the last 10 runs, and all that go on, until it is stopped. Another number is a
+`not_found` error.
+
 #### `cancel-tests` — Stop a Test Run (BT-5728)
 
 `test`, `test-all`, `load-tests` and `load-project` take an optional `run`, a client-chosen id
@@ -1103,6 +1151,8 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `package-classes` | `package` | — | `always` | `read` | `beamtalk_repl_ops_tools` |
 | `test` | — | `class`, `file`, `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `test-all` | — | `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
+| `start-tests` | `run` | `class`, `file`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay`, `stop_with_connection` | `workspace` | `change` | `beamtalk_repl_ops_test_runs` |
+| `test-runs` | — | `number`, `wait` | `workspace` | `read` | `beamtalk_repl_ops_test_runs` |
 | `list-tests` | — | — | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `project-tests` | `kind` | `selector`, `class` | `workspace` | `read` | `beamtalk_repl_ops_test_files` |
 | `load-tests` | — | `run`, `background`, `class` | `compiler` | `change` | `beamtalk_repl_ops_dev` |
@@ -1330,7 +1380,7 @@ contract; the table gives the shape per operation family.
 | Workspace state | `flush`, `changes`, `agent-turn`, `info`, `project-text`, `start-application`, `packages` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated, pending_truncated, dirty, open_turns, defined_classes}` (`open_turns` lists the questions that an IDE's agent works on now; `defined_classes` has, by question, the classes that evaluated code defined for it, which are no entries; at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`; `pending_truncated` is `true` when a pending one may be missing; `dirty` lists every changed selector by class; an entry's `holdsAutoflush` is `true` when autoflush is on and waits because of it, see below; `hiddenByTries` lists the `seq`s of later tries of the same method that hide an entry although a flush still writes it, and is empty for any other: such an entry is `shadowed` but has its `diff`, and is undone together with those tries through `revert-entries`) · `#{version, node, workspace_id, settings, project, application}`, wire-shaped (binary keys, `null` for absent); `project` is `#{name, dependencies, supervisor, texts}`, or `null` without a package; `dependencies` lists the packages that the project itself depends on, and is `null` while its application is not loaded; `supervisor` is the class its `[application]` names, or `null`; `texts` are those of `README.md` and `AGENTS.md` that it has, which `project-text` answers as `#{name, text, truncated}` (at most 256 KiB, no other file, also not through a link, but one of the two may be a link to the other); `application` is `#{state, name, reason, report, unset, missing}` (BT-7373): `state` is `none`, `starting`, `running`, `stopped` (it ran and has ended), `failed` or `not_started` (somebody asked for that); `reason` is one line, `report` all of it; `missing` names the environment variables the report says are missing, `unset` every word of it that could be one the workspace doesn't have · for `start-application`, which starts the project's application if it doesn't run, the same `application` afterwards |
 | Git | `git-status`, `git-diff`, `git-log`, `git-stage`, `git-unstage`, `git-commit`, `git-revert-file`, `git-branch`, `git-new-branch` | `{value, Map}`, wire-shaped: a status, a diff pair, a commit list, a branch, or the path / `committed` echoed back |
 | Process navigation | `children`, `process-info`, `process-tree`, `process-tree-system`, `nodes` | `{children, #{children, truncated}}` (rows keep a live `handle` over distribution; `encode/2` sends its stable id) · `{value, #{pid, alive, ...}}` · `{value, #{nodes => [Row], truncated}}` (process trees) · `{value, [Row]}` (`nodes`) |
-| Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `statements`, `input-finished`, `command`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `project-tests`, `load-tests`, `cancel-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |
+| Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `statements`, `input-finished`, `command`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `project-tests`, `load-tests`, `cancel-tests`, `start-tests`, `test-runs` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |
 | Browse and navigation | `browse-*`, `nav-query`, `nav-symbols`, `reload-findings`, `export-traces` | `{value, JsonValue}` |
 
 The complete tag table is in `beamtalk_repl_ops`'s module doc and `op_result()`

@@ -143,6 +143,8 @@ pub struct BeamtalkMcp {
     offline: OfflineTools,
     /// The version of the workspace that a call has told of, if it is another one.
     told_version: Arc<std::sync::Mutex<Option<String>>>,
+    /// The test runs that end with this server.
+    own_runs: tools::test_runs::OwnRuns,
 }
 
 /// The tools that work without a workspace: `lint`, `diagnostic_summary`,
@@ -302,6 +304,7 @@ impl BeamtalkMcp {
             client,
             offline: OfflineTools { path_policy },
             told_version: Arc::default(),
+            own_runs: tools::test_runs::OwnRuns::default(),
         }
     }
 
@@ -367,7 +370,8 @@ impl BeamtalkMcp {
             + Self::docs_tool_router()
             + Self::editing_tool_router()
             + Self::traces_tool_router()
-            + Self::flush_tool_router();
+            + Self::flush_tool_router()
+            + Self::test_runs_tool_router();
         for (_, route) in OfflineTools::tool_router().map {
             let call = route.call;
             router.add_route(ToolRoute::new_dyn(
@@ -410,6 +414,9 @@ fn add_note(result: &mut CallToolResult, note: String) {
 fn slim_schema(schema: &mut serde_json::Map<String, serde_json::Value>, descriptions: bool) {
     schema.remove("$schema");
     schema.remove("format");
+    if schema.get("minimum").and_then(serde_json::Value::as_u64) == Some(0) {
+        schema.remove("minimum");
+    }
     if schema
         .get("default")
         .is_some_and(serde_json::Value::is_null)
@@ -572,8 +579,21 @@ impl ServerHandler for BeamtalkMcp {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
         let tool = request.name.to_string();
+        let cancelled = context.ct.clone();
         let call = ToolCallContext::new(self, request, context);
-        let mut response = crate::client::in_tool_call(Self::tool_router().call(call)).await?;
+        let router = Self::tool_router();
+        let call = crate::client::in_tool_call(router.call(call));
+        let mut response = if matches!(tool.as_str(), "test" | "test_result") {
+            // One that waits for a test run ends here when it is cancelled (BT-7497).
+            tokio::select! {
+                response = call => response?,
+                () = cancelled.cancelled() => {
+                    return Ok(CallToolResponse::Complete(error_result("Cancelled")));
+                }
+            }
+        } else {
+            call.await?
+        };
         if let CallToolResponse::Complete(result) = &mut response {
             self.note_other_build(&tool, result);
         }

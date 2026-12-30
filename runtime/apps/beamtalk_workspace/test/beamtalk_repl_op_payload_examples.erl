@@ -34,6 +34,28 @@ payload; paste it into the fixture.
 
 -define(MSG(Op), {protocol_msg, Op, <<"msg-1">>, <<"sess-1">>, #{}}).
 
+test_run() ->
+    #{
+        <<"number">> => 3,
+        <<"run">> => <<"q3Vt8kR2">>,
+        <<"of">> => [<<"CounterTest">>],
+        <<"state">> => <<"running">>,
+        <<"planned">> => 5,
+        <<"total">> => 1,
+        <<"passed">> => 0,
+        <<"failed">> => 1,
+        <<"skipped">> => 0,
+        <<"duration">> => 1.5,
+        <<"tests">> => [
+            #{
+                <<"name">> => <<"testIncrement">>,
+                <<"class">> => <<"CounterTest">>,
+                <<"status">> => <<"fail">>,
+                <<"error">> => <<"Expected 2, got 1">>
+            }
+        ]
+    }.
+
 -doc "Every example payload, in fixture order.".
 -spec examples() -> [example()].
 examples() ->
@@ -326,6 +348,11 @@ examples() ->
                 <<"editable">> => false,
                 <<"content">> => <<"type Count = Integer\n">>
             }}},
+        {<<"start-tests">>, <<"start-tests">>,
+            {value, #{<<"already">> => false, <<"test_run">> => test_run()}}},
+        {<<"test-runs">>, <<"test-runs">>, {value, #{<<"test_run">> => test_run()}}},
+        {<<"test-runs/list">>, <<"test-runs">>,
+            {value, #{<<"test_runs">> => [maps:remove(<<"tests">>, test_run())]}}},
         {<<"list-tests">>, <<"list-tests">>,
             {value, #{
                 <<"classes">> => [

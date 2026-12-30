@@ -62,6 +62,9 @@ pub enum HandshakeMode {
     /// Same, but a binary frame precedes each text frame — the client must
     /// skip non-text frames rather than treat them as the handshake.
     OkWithBinaryNoise,
+    /// Same, and the server grants the client's `request_jobs`: it sends its replies in any
+    /// order, and may leave a request without one.
+    OkWithRequestJobs,
     /// Close the socket before sending anything.
     CloseImmediately,
     /// Drop the socket (FIN, no close frame) before sending anything.
@@ -347,6 +350,11 @@ async fn serve_connection(
         HandshakeMode::UnexpectedAuthResponse => {
             let _ = ws.send(text(&json!({"type": "who_are_you"}))).await;
             return false;
+        }
+        HandshakeMode::OkWithRequestJobs => {
+            let _ = ws
+                .send(text(&json!({"type": "auth_ok", "request_jobs": true})))
+                .await;
         }
         _ => {
             let _ = ws.send(text(&json!({"type": "auth_ok"}))).await;

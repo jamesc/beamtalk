@@ -486,6 +486,7 @@ defmodule BtAttach.Agent.Claude do
 
   def subject(tool) when tool in ~w(remove_class rename_class reload_class unload), do: ["class"]
   def subject("test"), do: ["class", "file"]
+  def subject(tool) when tool in ~w(test_result interrupt), do: ["run"]
   def subject("show_codegen"), do: ["class", "selector", "code"]
   def subject(tool) when tool in ~w(evaluate profile complete), do: ["code"]
 
@@ -510,10 +511,16 @@ defmodule BtAttach.Agent.Claude do
 
   defp what(tool, input) do
     named =
-      for name <- subject(tool), is_binary(input[name]) and input[name] != "", do: input[name]
+      for name <- subject(tool),
+          value = input[name],
+          (is_binary(value) and value != "") or is_integer(value),
+          do: to_string(value)
 
     line =
       case {subject(tool), named} do
+        {["run"], [number]} ->
+          "run #{number}"
+
         {["class", "selector"], [class, selector]} ->
           "#{class}#{if class_side?(tool, input), do: " class"} » #{selector}"
 

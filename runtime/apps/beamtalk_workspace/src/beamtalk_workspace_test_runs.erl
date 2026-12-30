@@ -1,0 +1,273 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_workspace_test_runs).
+-behaviour(gen_server).
+
+%%% **DDD Context:** Workspace Context
+
+-moduledoc """
+The test runs that belong to the workspace, and not to the one who asked for them (BT-7497). A run
+goes on when nobody waits for it, tells how far it is, and its result stays: that of the last
+`?MAX_RUNS` can be asked for, by any client, by the run's number.
+
+What runs the tests is not known here. `start/1` gets `work`, which a process of its own runs, and
+which tells what is done through the listener it is given (`beamtalk_test_case:listener()`). It runs
+under a client's `run` id (`beamtalk_repl_test_runs`), so `cancel-tests` stops it as it does any
+other run.
+
+A run can have an owner, the process that serves a client's connection: it is stopped when that
+one goes. Classes that run already are not started a second time.
+""".
+
+-include_lib("kernel/include/logger.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
+
+-export([start_link/0, start/1, wait/2, known/0]).
+-export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
+
+-export_type([run/0, plan/0, work/0]).
+
+-define(MAX_RUNS, 10).
+%% Nobody waits longer for one answer.
+-define(MAX_WAIT_MS, 3_600_000).
+
+%% The tests that are to run, by class.
+-type plan() :: #{Class :: binary() => [Selector :: binary()]}.
+-type work() :: fun((beamtalk_test_case:listener()) -> beamtalk_repl_ops:op_result()).
+
+-type run() :: #{
+    number := pos_integer(),
+    %% The id that the client gave it.
+    run := binary(),
+    'of' := all | [binary()],
+    planned := non_neg_integer(),
+    state := running | finished | stopped | failed,
+    %% Milliseconds so far, or that it took.
+    elapsed := non_neg_integer(),
+    %% What is known of it: all of the result, or the tests that ended until now.
+    result := beamtalk_test_runner:test_result(),
+    error => #beamtalk_error{}
+}.
+
+-record(run, {
+    number :: pos_integer(),
+    run :: binary(),
+    'of' :: all | [binary()],
+    plan :: plan(),
+    began :: integer(),
+    state = running :: running | finished | stopped | failed,
+    worker :: undefined | {pid(), reference()},
+    owner :: undefined | reference(),
+    waiting = [] :: [{gen_server:from(), reference()}],
+    %% The tests that ended, by class, the newest first. Not used after the end.
+    ended = #{} :: #{binary() => [map()]},
+    elapsed = 0 :: non_neg_integer(),
+    result :: undefined | beamtalk_test_runner:test_result(),
+    error :: undefined | #beamtalk_error{}
+}).
+
+%% The runs, the newest first.
+-record(state, {next = 1 :: pos_integer(), runs = [] :: [#run{}]}).
+
+-spec start_link() -> {ok, pid()} | {error, term()}.
+start_link() ->
+    gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
+
+-doc """
+Start a run, and answer it at once. `already` with the one that is under way when it has the same
+classes. `owner` is the process it ends with.
+""".
+-spec start(#{
+    run := binary(), 'of' := all | [binary()], plan := plan(), work := work(), owner => pid()
+}) -> {started | already, run()}.
+start(#{work := Work, run := Run} = Asked) ->
+    Server = whereis(?MODULE),
+    %% The caller's marks go with it (`beamtalk_repl_test_runs`).
+    Marked = beamtalk_refactor_support:keep_save_mark(fun() ->
+        Worker = self(),
+        Listener = fun(News) -> Server ! {news, Worker, News} end,
+        Server ! {answer, Worker, beamtalk_repl_test_runs:run(Run, fun() -> Work(Listener) end)},
+        ok
+    end),
+    gen_server:call(?MODULE, {start, Asked#{work := Marked}}).
+
+-doc "The run with this number when it is over, or as it is after `Ms` milliseconds.".
+-spec wait(pos_integer(), non_neg_integer()) -> none | run().
+wait(Number, Ms) ->
+    gen_server:call(?MODULE, {wait, Number, min(Ms, ?MAX_WAIT_MS)}, infinity).
+
+-doc "The last runs, the newest first.".
+-spec known() -> [run()].
+known() ->
+    gen_server:call(?MODULE, known).
+
+%%====================================================================
+%% gen_server callbacks
+%%====================================================================
+
+init([]) ->
+    beamtalk_logging_config:set_domain(runtime),
+    {ok, #state{}}.
+
+handle_call({start, #{plan := Plan} = Asked}, _From, #state{runs = Runs, next = Next} = State) ->
+    case [Run || #run{state = running, plan = P} = Run <- Runs, same_classes(P, Plan)] of
+        [Run | _] ->
+            {reply, {already, told(Run)}, State};
+        [] ->
+            #{run := Id, 'of' := Of, work := Work} = Asked,
+            Run = #run{
+                number = Next,
+                run = Id,
+                'of' = Of,
+                plan = Plan,
+                began = now_ms(),
+                worker = spawn_monitor(Work),
+                owner =
+                    case Asked of
+                        #{owner := Owner} -> monitor(process, Owner);
+                        #{} -> undefined
+                    end
+            },
+            {reply, {started, told(Run)}, State#state{next = Next + 1, runs = kept([Run | Runs])}}
+    end;
+handle_call({wait, Number, Ms}, From, #state{runs = Runs} = State) ->
+    case lists:keyfind(Number, #run.number, Runs) of
+        false ->
+            {reply, none, State};
+        #run{state = running, waiting = Waiting} = Run when Ms > 0 ->
+            Timer = erlang:start_timer(Ms, self(), {waited, Number}),
+            {noreply, put_run(Run#run{waiting = [{From, Timer} | Waiting]}, State)};
+        Run ->
+            {reply, told(Run), State}
+    end;
+handle_call(known, _From, #state{runs = Runs} = State) ->
+    {reply, [told(Run) || Run <- Runs], State};
+handle_call(_Request, _From, State) ->
+    {reply, {error, unknown_request}, State}.
+
+handle_cast(_Msg, State) ->
+    {noreply, State}.
+
+handle_info({news, Worker, News}, #state{runs = Runs} = State) ->
+    case [Run || #run{worker = {Pid, _}} = Run <- Runs, Pid =:= Worker] of
+        [Run] -> {noreply, put_run(heard(News, Run), State)};
+        [] -> {noreply, State}
+    end;
+handle_info({answer, Worker, Answer}, #state{runs = Runs} = State) ->
+    case [Run || #run{state = running, worker = {Pid, _}} = Run <- Runs, Pid =:= Worker] of
+        [Run] -> {noreply, put_run(over({answer, Answer}, Run), State)};
+        [] -> {noreply, State}
+    end;
+handle_info({timeout, Timer, {waited, Number}}, #state{runs = Runs} = State) ->
+    case lists:keyfind(Number, #run.number, Runs) of
+        #run{waiting = Waiting} = Run ->
+            {Now, Later} = lists:partition(fun({_From, T}) -> T =:= Timer end, Waiting),
+            _ = [gen_server:reply(From, told(Run)) || {From, _} <- Now],
+            {noreply, put_run(Run#run{waiting = Later}, State)};
+        false ->
+            {noreply, State}
+    end;
+handle_info({'DOWN', Ref, process, Pid, Reason}, #state{runs = Runs} = State) ->
+    case [Run || #run{state = running} = Run <- Runs, concerns(Ref, Run)] of
+        [#run{owner = Ref, worker = {Worker, _}}] ->
+            %% What it runs ends with it (`beamtalk_repl_test_runs`, "Not orphaned").
+            exit(Worker, kill),
+            {noreply, State};
+        [#run{worker = {Pid, Ref}} = Run] ->
+            {noreply, put_run(over(Reason, Run), State)};
+        [] ->
+            {noreply, State}
+    end;
+handle_info(_Info, State) ->
+    {noreply, State}.
+
+%%====================================================================
+%% Internals
+%%====================================================================
+
+-spec concerns(reference(), #run{}) -> boolean().
+concerns(Ref, #run{owner = Owner, worker = {_, Worker}}) -> Ref =:= Owner orelse Ref =:= Worker.
+
+%% All that run, and the last ones.
+-spec kept([#run{}]) -> [#run{}].
+kept(Runs) ->
+    {First, Rest} = lists:split(min(?MAX_RUNS, length(Runs)), Runs),
+    First ++ [Run || #run{state = running} = Run <- Rest].
+
+-spec put_run(#run{}, #state{}) -> #state{}.
+put_run(#run{number = Number} = Run, #state{runs = Runs} = State) ->
+    State#state{runs = lists:keyreplace(Number, #run.number, Runs, Run)}.
+
+-spec same_classes(plan(), plan()) -> boolean().
+same_classes(One, Other) -> lists:sort(maps:keys(One)) =:= lists:sort(maps:keys(Other)).
+
+-spec heard(beamtalk_test_case:news(), #run{}) -> #run{}.
+heard({test, Test}, #run{ended = Ended} = Run) ->
+    Class = class_of(Test),
+    Run#run{ended = Ended#{Class => [Test | maps:get(Class, Ended, [])]}};
+heard({class, Class, Tests}, #run{ended = Ended} = Run) ->
+    Run#run{ended = Ended#{atom_to_binary(Class) => lists:reverse(Tests)}}.
+
+-spec class_of(map()) -> binary().
+class_of(#{class := Class}) -> atom_to_binary(Class).
+
+%% The worker has ended because of `Reason`.
+-spec over(term(), #run{}) -> #run{}.
+over(Reason, #run{owner = Owner, waiting = Waiting, run = Id} = Run) ->
+    _ = Owner =/= undefined andalso demonitor(Owner, [flush]),
+    Partly = Run#run{elapsed = elapsed(Run), result = so_far(Run)},
+    Over =
+        case Reason of
+            {answer, {test_results, Result}} ->
+                Partly#run{state = finished, result = Result};
+            {answer, {error, #beamtalk_error{kind = interrupted}}} ->
+                Partly#run{state = stopped};
+            {answer, {error, #beamtalk_error{} = Error}} ->
+                Partly#run{state = failed, error = Error};
+            killed ->
+                Partly#run{state = stopped};
+            _ ->
+                Text = beamtalk_error:format_text("Test run failed: ~tp", [Reason]),
+                ?LOG_ERROR("test run ~ts: ~ts", [Id, Text]),
+                Error = beamtalk_repl_errors:make(runtime_error, 'TestRunner', Text),
+                Partly#run{state = failed, error = Error}
+        end,
+    _ = [
+        begin
+            _ = erlang:cancel_timer(Timer),
+            gen_server:reply(From, told(Over))
+        end
+     || {From, Timer} <- Waiting
+    ],
+    Over#run{worker = undefined, owner = undefined, waiting = [], ended = #{}}.
+
+-spec told(#run{}) -> run().
+told(#run{number = Number, run = Id, 'of' = Of, plan = Plan, state = State} = Run) ->
+    Told = #{
+        number => Number,
+        run => Id,
+        'of' => Of,
+        planned => lists:sum([length(Tests) || Tests <- maps:values(Plan)]),
+        state => State,
+        elapsed => elapsed(Run),
+        result => so_far(Run)
+    },
+    case Run#run.error of
+        undefined -> Told;
+        Error -> Told#{error => Error}
+    end.
+
+-spec elapsed(#run{}) -> non_neg_integer().
+elapsed(#run{worker = undefined, elapsed = Elapsed}) -> Elapsed;
+elapsed(#run{began = Began}) -> now_ms() - Began.
+
+-spec so_far(#run{}) -> beamtalk_test_runner:test_result().
+so_far(#run{result = undefined, ended = Ended} = Run) ->
+    Tests = lists:append([lists:reverse(T) || {_Class, T} <- lists:sort(maps:to_list(Ended))]),
+    beamtalk_test_runner:result_of(Tests, elapsed(Run) / 1000);
+so_far(#run{result = Result}) ->
+    Result.
+
+-spec now_ms() -> integer().
+now_ms() -> erlang:monotonic_time(millisecond).

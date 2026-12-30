@@ -107,12 +107,31 @@ pub struct ShowCodegenParams {
     #[schemars(description = "")]
     pub class: Option<String>,
     /// Optional method selector when using `class`. If omitted, shows the full class.
-    #[schemars(description = "Only with class; the answer still holds the whole class")]
+    #[schemars(description = "Only with class")]
     pub selector: Option<String>,
 }
 
+/// Parameters for the `interrupt` MCP tool.
+#[derive(Debug, Default, serde::Deserialize, schemars::JsonSchema)]
+pub struct InterruptParams {
+    /// The number of the test run to stop (BT-7497).
+    #[schemars(description = "Number of a test run")]
+    pub run: Option<u64>,
+}
+
+/// Parameters for the `test_result` MCP tool.
+#[derive(Debug, Default, serde::Deserialize, schemars::JsonSchema)]
+pub struct TestResultParams {
+    /// The number of the run.
+    #[schemars(description = "")]
+    pub run: Option<u64>,
+    /// List only the tests of this class, those that passed too.
+    #[schemars(description = "Class: list only its tests")]
+    pub tests_of: Option<String>,
+}
+
 /// Parameters for the `test` MCP tool.
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Default, serde::Deserialize, schemars::JsonSchema)]
 pub struct TestParams {
     /// Optional class name to run tests for. Mutually exclusive with `file`.
     #[schemars(description = "TestCase class; not with file")]
@@ -138,6 +157,10 @@ pub struct TestParams {
     )]
     #[serde(rename = "propertyReplay", alias = "property_replay")]
     pub property_replay: Option<String>,
+    /// The run doesn't end when the call is cancelled or the connection is gone (BT-7497).
+    #[schemars(description = "Go on when you are stopped")]
+    #[serde(default)]
+    pub keep_running: bool,
 }
 
 /// Parameters for the `unload` MCP tool.
@@ -155,10 +178,10 @@ pub struct LoadProjectParams {
     #[schemars(description = "Directory with beamtalk.toml, e.g. \".\"")]
     pub path: String,
     /// If true, also load files from the `test/` directory.
-    #[schemars(description = "Also load test/ (default false)")]
+    #[schemars(description = "Also load test/")]
     pub include_tests: Option<bool>,
     /// If true, bypass incremental detection and force recompilation of all files.
-    #[schemars(description = "Recompile unchanged files too (default false)")]
+    #[schemars(description = "Recompile unchanged files too")]
     pub force: Option<bool>,
 }
 
@@ -169,7 +192,7 @@ pub struct LintParams {
     #[schemars(description = "Default: current directory")]
     pub path: Option<String>,
     /// Mirror CLI `beamtalk lint --warnings-as-errors` (BT-4336).
-    #[schemars(description = "Fail on warnings too (default false)")]
+    #[schemars(description = "Fail on warnings too")]
     pub warnings_as_errors: Option<bool>,
 }
 
@@ -231,7 +254,7 @@ pub struct GetTracesParams {
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct ProfileParams {
     /// The Beamtalk expression to profile.
-    #[schemars(description = "Can read session variables but not assign them; brackets must pair")]
+    #[schemars(description = "Can read session variables but not assign them")]
     pub code: String,
     /// How many methods to report.
     #[schemars(description = "Methods to report (default 10)")]

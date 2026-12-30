@@ -600,6 +600,15 @@ live_development_child_specs() ->
             shutdown => 5000,
             type => worker,
             modules => [beamtalk_workspace_test_load]
+        },
+        %% The test runs that go on when nobody waits, and the last results (BT-7497).
+        #{
+            id => beamtalk_workspace_test_runs,
+            start => {beamtalk_workspace_test_runs, start_link, []},
+            restart => permanent,
+            shutdown => 5000,
+            type => worker,
+            modules => [beamtalk_workspace_test_runs]
         }
     ].
 

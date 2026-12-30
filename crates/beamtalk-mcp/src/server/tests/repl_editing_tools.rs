@@ -1262,6 +1262,7 @@ fn tool_router_registers_every_tool_exactly_once() {
         "interrupt",
         "show_codegen",
         "test",
+        "test_result",
         "lint",
         "diagnostic_summary",
         "search_examples",

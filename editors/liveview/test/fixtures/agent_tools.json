@@ -7,7 +7,7 @@
     "evaluate": ["code", "timeout_secs", "trace"],
     "export_traces": ["actor", "class", "limit", "min_duration_ns", "outcome", "path", "selector"],
     "flush": ["class", "confirm_destructive", "file", "kind", "selector"],
-    "interrupt": [],
+    "interrupt": ["run"],
     "load_file": ["path"],
     "load_project": ["force", "include_tests", "path"],
     "profile": ["code", "top"],
@@ -19,7 +19,15 @@
     "save_class": ["path", "source"],
     "save_method": ["base_version", "body", "class", "selector", "side"],
     "supervision_tree": ["scope"],
-    "test": ["class", "file", "profile", "propertyCases", "propertyReplay", "propertySeed"],
+    "test": [
+      "class",
+      "file",
+      "keep_running",
+      "profile",
+      "propertyCases",
+      "propertyReplay",
+      "propertySeed"
+    ],
     "try_method": ["body", "class", "selector", "side"],
     "unload": ["class"]
   },
@@ -44,6 +52,7 @@
     "recheck_image": [],
     "search_classes": ["limit", "query"],
     "search_examples": ["limit", "query"],
-    "show_codegen": ["class", "code", "selector"]
+    "show_codegen": ["class", "code", "selector"],
+    "test_result": ["run", "tests_of"]
   }
 }
