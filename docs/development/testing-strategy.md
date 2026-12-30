@@ -1491,7 +1491,8 @@ light and dark, and reports by rules what looks broken, with pictures in `target
 The nightly's `look-check` job (`look-check.yml`) runs `just test-look-rules` and then every page.
 What it finds stands in one GitHub issue, "How the IDE looks: findings", which the first run
 without a finding closes. It doesn't run on pull requests, isn't in the `needs` of
-`publish-nightly`, and is red only when a page can't be opened. A new page of the IDE gets a line
+`publish-nightly`, and what it finds doesn't make it red: only a page that can't be opened, a failed
+build or a failed test of the rules does. A new page of the IDE gets a line
 in `editors/liveview/look/pages.js`; what is right in spite of a rule gets an exception there, with
 its reason. See [`scripts/look/README.md`](../../scripts/look/README.md).
 

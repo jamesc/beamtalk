@@ -139,6 +139,7 @@ module.exports = {
         page("transcript", "/next/transcript"),
         page("changes", "/next/changes"),
         page("tests", "/next/tests"),
+        about("tests-of-a-class", "/next/tests/TaskTest", "TaskTest"),
         page("talk", TALK, { scroll: "#work-log" }),
         page("talk-folded", TALK, {
           scroll: "#work-log",
