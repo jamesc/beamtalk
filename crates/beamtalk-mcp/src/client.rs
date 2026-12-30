@@ -1160,6 +1160,12 @@ impl ReplClient {
         self.send(&RequestBuilder::cancel_tests(run)).await
     }
 
+    /// Say that this connection doesn't want the test run any more that it asked for under the name
+    /// `run`. That stops it, unless another one wants it.
+    pub async fn leave_tests(&self, run: &str) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::leave_tests(run)).await
+    }
+
     /// Send a `changes` operation: the workspace's `ChangeLog` entries.
     pub async fn changes(&self) -> Result<ReplResponse, String> {
         self.send(&RequestBuilder::changes()).await

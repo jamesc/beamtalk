@@ -30,8 +30,8 @@ const LIST_ALL_UP_TO: usize = 200;
 /// The most tests that an answer lists of a run with more than [`LIST_ALL_UP_TO`].
 const LIST_AT_MOST: usize = 100;
 
-/// The runs that this server started and that end with it: their number, and the name under
-/// which they are stopped.
+/// The runs that this server asked for and that end with it, unless another client wants them too:
+/// their number, and the name under which it asked.
 #[derive(Clone, Default)]
 pub(crate) struct OwnRuns(Arc<Mutex<BTreeMap<u64, String>>>);
 
@@ -41,7 +41,7 @@ impl OwnRuns {
     }
 }
 
-/// Stops a run when the tool call that waits for it is cancelled: that drops the call.
+/// Leaves a run when the tool call that waits for it is cancelled: that drops the call.
 struct StopWhenCancelled {
     client: Arc<ReplClient>,
     /// `None` when nothing is to be stopped.
@@ -53,7 +53,7 @@ impl Drop for StopWhenCancelled {
         if let Some(run) = self.run.take() {
             let client = Arc::clone(&self.client);
             tokio::spawn(async move {
-                if let Err(e) = client.cancel_tests(&run).await {
+                if let Err(e) = client.leave_tests(&run).await {
                     tracing::warn!("couldn't stop the test run of a cancelled call: {e}");
                 }
             });
@@ -115,7 +115,7 @@ fn told<T: serde::de::DeserializeOwned>(
 impl BeamtalkMcp {
     /// Run `BUnit` tests.
     #[tool(
-        description = "Run BUnit tests of a class, of a file, or all. This runs the project's code. \
+        description = "Run BUnit tests of a class, a file, or all. This runs the project's code. \
                        A long run goes on: then call test_result.",
         annotations(read_only_hint = false, destructive_hint = false),
         output_schema = rmcp::handler::server::common::schema_for_output::<TestRun>()
@@ -180,10 +180,8 @@ impl BeamtalkMcp {
             Err(e) => return Ok(error_result(e)),
         };
         let already = started.run != run;
-        if already {
-            // Another call's run: it isn't this one's to stop.
-            stop.run = None;
-        } else if !params.keep_running {
+        // One that was running already ends with this server as well if nobody else wants it.
+        if !params.keep_running {
             self.own_runs.with(|own| own.insert(started.number, run));
         }
         let mut result = self.wait_for_run(started.number, None, timer).await?;
@@ -210,7 +208,7 @@ impl BeamtalkMcp {
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start("test_result");
         if let Some(number) = params.run {
-            // Cancelled, it stops the run if this server started it, as a cancelled `test` does.
+            // Cancelled, it leaves the run if this server asked for it, as a cancelled `test` does.
             let mut stop = StopWhenCancelled {
                 client: Arc::clone(&self.client),
                 run: self.own_runs.with(|own| own.get(&number).cloned()),
@@ -305,9 +303,11 @@ impl BeamtalkMcp {
                 .iter()
                 .any(|test| test.class.as_deref() == Some(class))
         {
-            return Ok(error_result(format!(
-                "ERROR: Of {class}, no test has ended in run {number}."
-            )));
+            let mut message = format!("ERROR: Of {class}, no test has ended in run {number}.");
+            if run.state == TestRunState::Failed {
+                message = format!("{message}\n{why}");
+            }
+            return Ok(error_result(message));
         }
         let left_out = shorten(&mut results.tests, run.state, class);
         let mut result = test_answer(&results, run.state == TestRunState::Finished, &mut timer)?;
@@ -341,7 +341,7 @@ impl BeamtalkMcp {
         timer.ok_text(format!("Run {number} stopped: {}.", run.progress()))
     }
 
-    /// Stop the runs that this server started and that may still go on. Whether one did.
+    /// Leave the runs that this server asked for and that may still go on. Whether that stopped one.
     ///
     /// # Errors
     ///
@@ -350,42 +350,25 @@ impl BeamtalkMcp {
         let mut stopped = false;
         let mut problems = Vec::new();
         for (number, run) in self.own_runs.with(|own| own.clone()) {
-            match self.stop_own_test_run(number, &run).await {
-                Ok(ran) => {
+            let problem = match self.client.leave_tests(&run).await {
+                Ok(response) if response.is_error() => response
+                    .error_message()
+                    .unwrap_or("Failed to stop the test run")
+                    .to_string(),
+                Ok(response) => {
                     self.own_runs.with(|own| own.remove(&number));
-                    stopped = stopped || ran;
+                    stopped = stopped || told(&response, "stopped").is_ok_and(|n: u64| n > 0);
+                    continue;
                 }
-                Err(e) => problems.push(format!("Run {number} couldn't be stopped: {e}")),
-            }
+                Err(e) => e,
+            };
+            problems.push(format!("Run {number} couldn't be stopped: {problem}"));
         }
         if problems.is_empty() {
             Ok(stopped)
         } else {
             Err(problems.join("\n"))
         }
-    }
-
-    /// Stop one run. Whether it still went on.
-    async fn stop_own_test_run(&self, number: u64, run: &str) -> Result<bool, String> {
-        let read = self.client.kept_test_run(number).await;
-        let response = read?;
-        // A workspace that was started again doesn't know it.
-        if response.is_error() {
-            return Ok(false);
-        }
-        let kept: KeptRun = told(&response, "test_run")?;
-        if kept.state != TestRunState::Running {
-            return Ok(false);
-        }
-        let stop = self.client.cancel_tests(run).await;
-        let response = stop?;
-        if response.is_error() {
-            return Err(response
-                .error_message()
-                .unwrap_or("Failed to stop the test run")
-                .to_string());
-        }
-        Ok(true)
     }
 
     /// Run the tests of `request` on a workspace that keeps no runs.

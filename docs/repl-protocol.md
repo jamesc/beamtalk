@@ -802,8 +802,8 @@ connection that sent the request does.
 | `total`, `passed`, `failed`, `skipped`, `tests`, `duration`, `profile` | As in the results of `test`, of the tests that have ended |
 
 While a run of the same classes goes on, no other is started: `already` is `true` and `test_run` is
-the one that goes on, with its own `run`. If the second request has no `stop_with_connection`, that
-run goes on after its connection ends. A request for the same classes with another `profile` or
+the one that goes on, with its own `run`. With `stop_with_connection` it now ends when the last of
+these connections has ended; without, it goes on whoever ends. A request for the same classes with another `profile` or
 property option is refused with the error `tests_running`, which names the run. A class that doesn't exist is an error; what else can be
 wrong with the request ends the run as `failed`.
 
@@ -850,6 +850,10 @@ the moment the stop lands has already sent its result, and is still counted.
 ```json
 {"id": "msg-054", "value": {"stopped": 1}, "status": ["done"]}
 ```
+
+With `"leave": true` the client only says that it doesn't want the run any more that it asked for
+with `start-tests` and this `run`. The run stops, and `stopped` is 1, if nobody else wants it: no
+other connection that asked for it, and no request without `stop_with_connection`.
 
 A node that cannot record the stop (BT-5826: its stop-recording process is
 not running; BT-5830: it already holds 10 000 live stops, each kept for a
@@ -1158,7 +1162,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `list-tests` | — | — | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `project-tests` | `kind` | `selector`, `class` | `workspace` | `read` | `beamtalk_repl_ops_test_files` |
 | `load-tests` | — | `run`, `background`, `class` | `compiler` | `change` | `beamtalk_repl_ops_dev` |
-| `cancel-tests` | `run` | — | `always` | `change` | `beamtalk_repl_ops_dev` |
+| `cancel-tests` | `run` | `leave` | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `load-source` | `source` | — | `compiler` | `change` | `beamtalk_repl_ops_load` |
 | `load-project` | — | `path`, `include_tests`, `force`, `package_name`, `run` | `compiler` | `change` | `beamtalk_repl_ops_load` |
 | `load-path` | `path` | — | `compiler` | `change` | `beamtalk_repl_ops_tools` |

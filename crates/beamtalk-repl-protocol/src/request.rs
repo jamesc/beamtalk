@@ -812,6 +812,15 @@ impl RequestBuilder {
         req
     }
 
+    /// Build a `cancel-tests` request that stops the run of a [`start_tests`](Self::start_tests)
+    /// only if nobody else wants it.
+    #[must_use]
+    pub fn leave_tests(run: &str) -> serde_json::Value {
+        let mut req = Self::cancel_tests(run);
+        req["leave"] = serde_json::Value::Bool(true);
+        req
+    }
+
     /// Mark a `test` / `test-all` request as profiled (BT-6061): the reply's
     /// results carry a `profile` report of the slowest methods of the run.
     #[must_use]
@@ -1998,6 +2007,7 @@ mod tests {
             RequestBuilder::test_run(3, 1000),
             RequestBuilder::test_runs(),
             RequestBuilder::cancel_tests("r1"),
+            RequestBuilder::leave_tests("r1"),
             RequestBuilder::profiled(RequestBuilder::test_all()),
             RequestBuilder::test_replay(),
             RequestBuilder::profiled(RequestBuilder::test_class("C")),

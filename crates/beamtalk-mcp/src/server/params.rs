@@ -152,7 +152,7 @@ pub struct TestParams {
     #[serde(rename = "propertyCases", alias = "property_cases")]
     pub property_cases: Option<u64>,
     /// A replay token from a failing property.
-    #[schemars(description = "Token of a failed property: runs only that case; no class or file")]
+    #[schemars(description = "Token of a failed property: runs only it; no class or file")]
     #[serde(rename = "propertyReplay", alias = "property_replay")]
     pub property_replay: Option<String>,
     /// The run doesn't end when the call is cancelled or the connection is gone (BT-7497).

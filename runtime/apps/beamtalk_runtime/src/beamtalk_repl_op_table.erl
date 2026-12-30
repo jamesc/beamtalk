@@ -264,10 +264,10 @@ ops() ->
             <<"cancel-tests">>,
             beamtalk_repl_ops_dev,
             [<<"run">>],
-            [],
+            [<<"leave">>],
             always,
             change,
-            <<"Stop the `test`, `test-all`, `load-tests` or `load-project` request started with this `run` id.">>
+            <<"Stop the `test`, `test-all`, `load-tests`, `load-project` or `start-tests` request started with this `run` id. With `leave` true, a run of `start-tests` goes on if another connection wants it.">>
         ),
         %% --- Loading and workspace mutation ---
         e(<<"load-source">>, beamtalk_repl_ops_load, [<<"source">>], [], compiler, change),

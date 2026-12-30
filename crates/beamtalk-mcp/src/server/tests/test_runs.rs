@@ -69,6 +69,9 @@ impl Workspace {
                     "status": ["done", "error"], "error": "not recorded",
                     "error_kind": "stop_not_recorded"
                 }),
+                "cancel-tests" if req["leave"] == true && row["wanted"] == true => {
+                    serde_json::json!({"value": {"stopped": 0}})
+                }
                 "cancel-tests" => serde_json::json!({"value": {"stopped": 1}}),
                 "interrupt" => serde_json::json!({}),
                 op => panic!("unexpected op {op}"),
@@ -87,7 +90,7 @@ impl Workspace {
         self.run.lock().unwrap()[field] = value.into();
     }
 
-    /// The names under which runs were stopped.
+    /// The names under which runs were stopped, or left.
     fn cancelled(&self) -> Vec<serde_json::Value> {
         let asked = self.asked.lock().unwrap();
         asked
@@ -194,14 +197,20 @@ async fn tests_that_run_already_are_not_started_again() {
         text.starts_with("These tests were running already, as run 7. No other run was started.\n"),
         "{text}"
     );
-    // It isn't this server's: only the number stops it.
+    // Another client wants it too: this one only leaves it, under its own name.
+    workspace.set("wanted", true);
     assert_eq!(
         call_text(&workspace.interrupt(None).await),
         "Interrupt sent"
     );
-    assert!(workspace.cancelled().is_empty());
+    assert_eq!(workspace.cancelled(), [workspace.started()]);
+    // Its number stops it for all.
     workspace.interrupt(Some(7)).await;
-    assert_eq!(workspace.cancelled(), ["theirs"]);
+    assert_eq!(workspace.cancelled()[1..], ["theirs"]);
+    let asked = workspace.asked.lock().unwrap();
+    let leaves = asked.iter().filter(|req| req["op"] == "cancel-tests");
+    let leaves: Vec<_> = leaves.map(|req| req["leave"] == true).collect();
+    assert_eq!(leaves, [true, false]);
 }
 
 #[tokio::test]
@@ -268,6 +277,8 @@ async fn a_stopped_and_a_failed_run_say_so() {
         "{text}"
     );
     assert_eq!(names(&failed), ["testFail0"]);
+    let class = workspace.result(Some(7), Some("OtherTest")).await;
+    assert!(call_text(&class).contains("Test run failed: broken"));
 
     // One that didn't begin has only its error.
     let none = Workspace::with("failed", results(0, 0)).await;

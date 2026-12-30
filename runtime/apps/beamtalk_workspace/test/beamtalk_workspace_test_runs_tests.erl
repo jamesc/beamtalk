@@ -19,6 +19,8 @@ runs_test_() ->
         {"the same classes don't run twice at once", fun same_classes/0},
         {"the same classes with other options are refused", fun other_options/0},
         {"a run that is asked for without an owner loses its own", fun joined/0},
+        {"a run ends when the last who wants it leaves", fun leaving/0},
+        {"one who left before its request came doesn't hold the run", fun left_first/0},
         {"a run ends with the server", fun server_gone/0},
         {"cancel-tests stops a run, and what it found stays", fun cancelled/0},
         {"a run ends with its owner", fun owner/0},
@@ -142,6 +144,71 @@ joined() ->
     ?assertMatch(#{state := running}, beamtalk_workspace_test_runs:wait(Number, 0)),
     finish(Worker, {test_results, beamtalk_test_runner:result_of([], 0.0)}),
     ?assertMatch(#{state := finished}, beamtalk_workspace_test_runs:wait(Number, 4000)).
+
+leaving() ->
+    [One, Two] = [
+        spawn(fun() ->
+            receive
+                stop -> ok
+            end
+        end)
+     || _ <- [1, 2]
+    ],
+    {{started, #{number := Number}}, Worker} = start(<<"r1">>, plan(<<"ATest">>), #{owner => One}),
+    {already, _} = join(<<"r2">>, #{owner => Two}),
+    {already, _} = join(<<"r3">>, #{owner => Two}),
+    ?assertEqual({left, false}, beamtalk_workspace_test_runs:leave(<<"r1">>, One)),
+    ?assertEqual({left, false}, beamtalk_workspace_test_runs:leave(<<"r1">>, One)),
+    ?assertMatch(#{state := running}, beamtalk_workspace_test_runs:wait(Number, 0)),
+    %% By either of its names, or as its connection goes.
+    ?assertEqual({left, true}, beamtalk_workspace_test_runs:leave(<<"r3">>, Two)),
+    ?assertMatch(#{state := stopped}, beamtalk_workspace_test_runs:wait(Number, 0)),
+    ok = beamtalk_test_wait:dead(Worker, 4000),
+    ?assertEqual({left, false}, beamtalk_workspace_test_runs:leave(<<"r2">>, Two)),
+    ?assertEqual(unknown, beamtalk_workspace_test_runs:leave(<<"r4">>, Two)),
+    {{started, #{number := Next}}, _} = start(<<"r5">>, plan(<<"ATest">>), #{owner => One}),
+    {already, _} = join(<<"r6">>, #{owner => Two}),
+    One ! stop,
+    ok = beamtalk_test_wait:dead(One, 4000),
+    ?assertMatch(#{state := running}, beamtalk_workspace_test_runs:wait(Next, 0)),
+    Two ! stop,
+    ?assertMatch(#{state := stopped}, beamtalk_workspace_test_runs:wait(Next, 4000)),
+    %% Who wants it to go on keeps it from every leaving.
+    {{started, #{number := Last}}, Staying} = start(<<"r7">>, plan(<<"ATest">>), #{owner => self()}),
+    {already, _} = join(<<"r8">>, #{}),
+    ?assertEqual({value, #{<<"stopped">> => 0}}, leave(<<"r7">>)),
+    ?assertMatch(#{state := running}, beamtalk_workspace_test_runs:wait(Last, 0)),
+    finish(Staying, {test_results, beamtalk_test_runner:result_of([], 0.0)}).
+
+left_first() ->
+    {{started, #{number := Number}}, _} = start(<<"r1">>, plan(<<"ATest">>), #{owner => self()}),
+    Late = spawn(fun() ->
+        receive
+            stop -> ok
+        end
+    end),
+    ?assertEqual({value, #{<<"stopped">> => 0}}, leave(<<"r2">>)),
+    {already, _} = join(<<"r2">>, #{owner => Late}),
+    ?assertEqual({value, #{<<"stopped">> => 1}}, leave(<<"r1">>)),
+    ?assertMatch(#{state := stopped}, beamtalk_workspace_test_runs:wait(Number, 0)),
+    Late ! stop.
+
+leave(Run) ->
+    Params = #{<<"run">> => Run, <<"leave">> => true},
+    beamtalk_repl_ops_dev:handle_term(<<"cancel-tests">>, Params, msg(), self()).
+
+join(Run, More) ->
+    beamtalk_workspace_test_runs:start(
+        maps:merge(
+            #{
+                run => Run,
+                'of' => all,
+                plan => plan(<<"ATest">>),
+                work => fun(_) -> error(started_twice) end
+            },
+            More
+        )
+    ).
 
 server_gone() ->
     {{started, _}, Worker} = start(<<"r1">>, plan(<<"ATest">>)),
