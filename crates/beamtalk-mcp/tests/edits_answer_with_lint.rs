@@ -100,12 +100,18 @@ async fn every_tool_that_takes_code_says_what_lint_finds_in_it() {
             json!({"class": "Sample", "comment": comment, "base_version": version}),
         )
         .await;
+    // The flush breaks the long line, so it isn't one.
+    assert!(!answer.contains("LongLine"), "{answer}");
     assert!(
-        answer.contains("Lint (LongLine), line 1 of the class: "),
+        answer.contains("Lint: the class has 5 findings from before this edit."),
         "{answer}"
     );
 
-    // `lint` sees the same without a flush, but only when it is asked to.
+    lint_sees_unsaved_edits(&project).await;
+}
+
+/// `lint` finds in the unsaved edits what it finds in the files once they are written.
+async fn lint_sees_unsaved_edits(project: &Project) {
     assert!(!project.file("sample.bt").exists());
     let (none, is_error) = project.answer("lint", json!({"path": "src"})).await;
     assert!(

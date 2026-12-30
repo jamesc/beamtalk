@@ -138,8 +138,8 @@ pending_text(File) ->
     end.
 
 -doc """
-Every file that has something a flush can write, new files too: its text as `pending_text/1`
-gives it, `deleted` for the file of a removed class, or why it can't be worked out.
+Every file that has something a flush can write, new files too: the text it would
+get, `deleted` for the file of a removed class, or why it can't be worked out.
 """.
 -spec pending_files() -> [{binary(), {ok, binary()} | deleted | {error, binary()}}].
 pending_files() ->
@@ -160,7 +160,7 @@ pending_file(_File, true) ->
     deleted;
 pending_file(File, false) ->
     case pending_text(File) of
-        {ok, _} = Ok -> Ok;
+        {ok, Text} -> {ok, beamtalk_workspace_layout:planned_text(File, Text)};
         {conflict, _} -> {error, <<"The file was changed outside the workspace.">>};
         {error, #beamtalk_error{message = Message}} -> {error, Message};
         {error, Reason} -> {error, unicode:characters_to_binary(file:format_error(Reason))}

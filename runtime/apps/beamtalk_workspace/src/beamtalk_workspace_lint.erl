@@ -69,7 +69,8 @@ asked(Class, Now, Was, Edited) ->
         source_path => File,
         stdlib_mode => Path =/= undefined andalso beamtalk_repl_loader_support:is_stdlib_path(Path)
     },
-    case beamtalk_compiler:lint_source(Now, maps:merge(Options, method(Edited))) of
+    Text = planned(File, Now),
+    case beamtalk_compiler:lint_source(Text, maps:merge(Options, method(Edited))) of
         {ok, #{lints := Lints, before := Before}} ->
             {Shown, More} = lists:split(min(?MOST, length(Lints)), Lints),
             [worded(Lint) || Lint <- Shown] ++ more(length(More)) ++ before(Before, Edited);
@@ -79,6 +80,11 @@ asked(Class, Now, Was, Edited) ->
             }),
             []
     end.
+
+%% A class comment is recorded as typed, and only the flush breaks its lines.
+-spec planned(binary() | undefined, binary()) -> binary().
+planned(undefined, Text) -> Text;
+planned(File, Text) -> beamtalk_workspace_layout:planned_text(File, Text).
 
 -spec method(edited()) -> map().
 method(class) ->
