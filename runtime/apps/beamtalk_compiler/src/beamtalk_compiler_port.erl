@@ -38,6 +38,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     class_definition_source/3,
     resolve_method_insertion/3,
     parse_errors/2,
+    format_source/4,
     categorize_methods/3,
     leading_class_definition/2,
     replace_class_definition/4,
@@ -964,6 +965,40 @@ handle_parse_errors_response(#{status := ok, errors := Errors}) when is_list(Err
     {ok, Errors};
 handle_parse_errors_response(Other) ->
     unexpected_port_response("Unexpected parse-errors response", Other).
+
+-doc """
+`Source' as `beamtalk fmt' lays it out, at the `[format] line-length' of the project of
+`SourceFile' (BT-7486).
+
+`Was' is the text that the file has now, or `undefined' for a new one. When that isn't
+formatted, `Source' comes back as it is, so an edit of such a file changes nothing else in
+it. A text that the formatter refuses gives `refused', one with syntax errors
+`parse_errors', with the reason as the message: the caller keeps the text it has.
+""".
+-spec format_source(port(), binary(), binary() | undefined, binary() | undefined) ->
+    {ok, binary()} | {error, atom(), binary()}.
+format_source(Port, Source, SourceFile, Was) when
+    is_binary(Source),
+    (is_binary(SourceFile) orelse SourceFile =:= undefined),
+    (is_binary(Was) orelse Was =:= undefined)
+->
+    Optional = #{K => V || K := V <- #{source_path => SourceFile, was => Was}, is_binary(V)},
+    port_roundtrip(
+        Port,
+        Optional#{command => format_source, source => Source},
+        format_source,
+        ?PORT_TIMEOUT_MS,
+        fun handle_format_source_response/1,
+        port
+    );
+format_source(_Port, _Source, _SourceFile, _Was) ->
+    {error, bad_argument, <<"format_source: source must be a binary">>}.
+
+-spec handle_format_source_response(term()) -> {ok, binary()} | {error, atom(), binary()}.
+handle_format_source_response(#{status := error, reason := _} = Resp) ->
+    reason_error(Resp);
+handle_format_source_response(Other) ->
+    handle_reindent_response(Other).
 
 -doc """
 Resolve the exact byte span(s) of every self/super-directed send of
@@ -2001,6 +2036,7 @@ reply_atoms() ->
         packages,
         param_types,
         params,
+        parse_errors,
         references,
         pre_loaded_alias_collision,
         prev_source,

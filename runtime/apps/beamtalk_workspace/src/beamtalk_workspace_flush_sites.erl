@@ -250,7 +250,8 @@ prepare_splice(File, Entries) ->
     case file:read_file(AbsPath) of
         {ok, Disk} ->
             case apply_edits(File, Disk, Entries) of
-                {ok, NewBody} ->
+                {ok, Edited} ->
+                    NewBody = beamtalk_workspace_layout:file_text(File, Disk, Edited, Entries),
                     case beamtalk_workspace_flush_support:stage(File, Disk, NewBody, Entries) of
                         {ok, Tmp} ->
                             {ok, #prepared{
@@ -329,8 +330,11 @@ apply_splices(Body, Entries) ->
 %% Where an entry goes. New methods share one offset, the end of the class body, and
 %% the later ones are inserted first, so the file has them in the order of
 %% their latest edits. An extension can start at that offset too; it is replaced before anything
-%% is inserted in front of it, hence `insert < replace`.
--type placed() :: {non_neg_integer(), insert | replace, Seq :: non_neg_integer(), term()}.
+%% is inserted in front of it, hence `insert < {replace, _}`.
+%% `replace` comes with the end of the text that goes.
+-type placed() :: {
+    non_neg_integer(), insert | {replace, non_neg_integer()}, Seq :: non_neg_integer(), term()
+}.
 
 -spec place_entries(binary(), [term()], [placed()]) ->
     {ok, [placed()]} | {conflict, map()} | {error, #beamtalk_error{}}.
@@ -339,14 +343,52 @@ place_entries(_Body, [], Placed) ->
 place_entries(Body, [Entry | Rest], Placed) ->
     Seq = beamtalk_workspace_changelog:entry_seq(Entry),
     case beamtalk_workspace_changelog:entry_span(Entry) of
-        #{start := Start} ->
-            place_entries(Body, Rest, [{Start, replace, Seq, Entry} | Placed]);
+        #{} = Span ->
+            #{start := Start, 'end' := End} = place_of_edit(Body, Entry, Span),
+            place_entries(Body, Rest, [{Start, {replace, End}, Seq, Entry} | Placed]);
         undefined ->
             case place_of_new_method(Body, Entry) of
                 {ok, Offset} -> place_entries(Body, Rest, [{Offset, insert, Seq, Entry} | Placed]);
                 in_file -> place_entries(Body, Rest, Placed);
                 Other -> Other
             end
+    end.
+
+%% Where the text is that `Entry` replaces. A flush of another edit of the file can have moved
+%% it since `Entry` was made (BT-7486): then it is found by name, and only when it is byte
+%% for byte what the entry replaces. Otherwise the recorded place stands, where
+%% `splice_with_prev/5` finds the conflict.
+-spec place_of_edit(binary(), term(), beamtalk_workspace_changelog:span()) ->
+    beamtalk_workspace_changelog:span().
+place_of_edit(Body, Entry, Span) ->
+    maybe
+        {ok, Prev} ?= beamtalk_workspace_changelog:read_prev_source_body(Entry),
+        {conflict, _} ?= beamtalk_workspace_span:check_span(Body, Span, Prev),
+        {ok, Moved, Prev} ?= find_by_name(Body, Entry),
+        Moved
+    else
+        _ -> Span
+    end.
+
+-spec find_by_name(binary(), term()) ->
+    {ok, beamtalk_workspace_changelog:span(), binary()} | {error, atom(), binary()} | {error, term()}.
+find_by_name(Body, Entry) ->
+    Class = beamtalk_workspace_changelog:entry_class(Entry),
+    case beamtalk_workspace_changelog:entry_kind(Entry) of
+        'class-def' ->
+            maybe
+                {ok, New} ?= beamtalk_workspace_changelog:read_source_body(Entry),
+                {ok, #{span := Span, prev_source := Found}} ?=
+                    beamtalk_compiler:replace_class_definition(Body, Class, New),
+                {ok, Span, Found}
+            end;
+        _ ->
+            beamtalk_compiler:resolve_method_span(
+                Body,
+                Class,
+                beamtalk_workspace_changelog:entry_selector(Entry),
+                beamtalk_workspace_changelog:entry_side(Entry)
+            )
     end.
 
 %% Where a method goes that the file did not have when it was added. Someone may have put one
@@ -433,8 +475,7 @@ splice_one(Body, {Offset, insert, _Seq, Entry}) ->
                     beamtalk_workspace_changelog:entry_source_file(Entry), Reason
                 )}
     end;
-splice_one(Body, {Start, replace, _Seq, Entry}) ->
-    #{'end' := End} = beamtalk_workspace_changelog:entry_span(Entry),
+splice_one(Body, {Start, {replace, End}, _Seq, Entry}) ->
     case beamtalk_workspace_changelog:read_prev_source_body(Entry) of
         {ok, PrevBody} ->
             splice_with_prev(Body, Entry, Start, End, PrevBody);

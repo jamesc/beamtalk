@@ -1183,6 +1183,7 @@ prepare_new_class(File, Entries, New, Edits) ->
                     stage_new_class(
                         File,
                         Entries,
+                        Body,
                         beamtalk_workspace_flush_sites:apply_splices(Body, Edits)
                     );
                 {error, Reason} ->
@@ -1203,14 +1204,16 @@ prepare_new_class(File, Entries, New, Edits) ->
                 )}
     end.
 
-stage_new_class(File, Entries, {ok, Body}) ->
+%% `Recorded` is the class as it was made, already laid out unless the formatter refused it.
+stage_new_class(File, Entries, Recorded, {ok, Edited}) ->
+    Body = beamtalk_workspace_layout:file_text(File, Recorded, Edited, Entries),
     case beamtalk_workspace_flush_support:stage(File, none, Body, Entries) of
         {ok, Tmp} ->
             {ok, #prepared{file = File, tmp = Tmp, entries = Entries, pre_existing = false}};
         NotStaged ->
             NotStaged
     end;
-stage_new_class(_File, _Entries, NotSpliced) ->
+stage_new_class(_File, _Entries, _Recorded, NotSpliced) ->
     NotSpliced.
 
 %%% ----------------------------------------------------------------------------

@@ -126,6 +126,24 @@ pub fn unparse_method(method: &MethodDefinition) -> String {
     ))
 }
 
+/// [`unparse_method`] of a method that `source` holds alone, but with the body as `source`
+/// has it when the layout has no place for one of its comments: a save never loses text
+/// (BT-7486).
+#[must_use]
+pub fn unparse_method_of(method: &MethodDefinition, source: &str) -> String {
+    let laid_out = unparse_method(method);
+    if body_as_typed(method, &laid_out, source).is_none() {
+        return laid_out;
+    }
+    lay_out_method(
+        "",
+        method,
+        class_prefix(method),
+        EmitLeadingComments::No,
+        source.trim_end(),
+    )
+}
+
 /// [`unparse_method`] with the `//` comments above the header, which are not
 /// part of the method: the input of an install, which can tell the ones that
 /// already stand in the class from new ones (BT-7059).
@@ -320,12 +338,43 @@ fn lay_out_method(
     let indent = base_indent.chars().count();
     let rendered = with_base_indent(indent, || {
         render_indented(
-            &unparse_method_definition_inner(method, prefix, emit_leading),
+            &unparse_method_definition_inner(method, prefix.clone(), emit_leading),
             indent,
         )
     });
 
     let reindented = shift_method_indent(base_indent, &rendered);
+    // A body that the layout would take a comment from stays as it is (BT-7486).
+    let reindented = body_as_typed(method, &rendered, source)
+        .and_then(|body| {
+            let header = with_base_indent(indent, || {
+                let mut header = method.clone();
+                header.body.clear();
+                header.end_comments.clear();
+                header.comments.trailing = None;
+                render_indented(
+                    &unparse_method_definition_inner(&header, prefix, emit_leading),
+                    indent,
+                )
+            });
+            let typed = format!(
+                "{}{}",
+                shift_method_indent(base_indent, &header),
+                shift_body(base_indent, body)
+            );
+            // The same method, or it is not used.
+            let own = parse_clean_method(&typed)
+                .or_else(|| parse_standalone_method(&typed).map(|own| own.method));
+            let same = own.is_some_and(|mut own| {
+                own.is_class_method = method.is_class_method;
+                let mut method = method.clone();
+                method.comments.leading.clear();
+                own.comments.leading.clear();
+                unparse_method(&own) == unparse_method(&method)
+            });
+            same.then_some(typed)
+        })
+        .unwrap_or(reindented);
     // `to_pretty_string_width` never emits a trailing newline; restore the
     // source's so callers (the install hook's trailing-newline match) see the
     // same shape the old reshape produced.
@@ -335,6 +384,62 @@ fn lay_out_method(
         out
     } else {
         reindented
+    }
+}
+
+/// The body of `method`, the text after the `=>` of `source`, when it has a comment that
+/// `rendered`, the method as it was laid out, does not hold: one inside an interpolation,
+/// for instance, has no place there (BT-7486).
+///
+/// A `///` line below the last statement is no part of a method and ends the body. In a
+/// file it would document the next one.
+fn body_as_typed<'a>(
+    method: &MethodDefinition,
+    rendered: &str,
+    source: &'a str,
+) -> Option<&'a str> {
+    // The usual case, without lexing.
+    if !source.contains("//") {
+        return None;
+    }
+    let arrow = lex_with_eof(source)
+        .iter()
+        .find(|t| matches!(t.kind(), TokenKind::FatArrow))?
+        .span()
+        .end() as usize;
+    let last = method.body.last()?.expression.span().end() as usize;
+    if unwritten_comments(source.get(arrow..last)?, rendered).is_empty() {
+        return None;
+    }
+    let below = source.get(last..)?;
+    let end = below
+        .split_inclusive('\n')
+        .scan(0, |at, line| {
+            let start = *at;
+            *at += line.len();
+            Some((start, line.trim_start()))
+        })
+        .find(|(_, line)| line.starts_with("///") && !line.starts_with("////"))
+        .map_or(source.len(), |(start, _)| last + start);
+    Some(source[arrow..end].trim_end())
+}
+
+/// `body`, the text after a `=>`, with the lines below the first one indented in a method
+/// that stands at `base_indent`.
+fn shift_body(base_indent: &str, body: &str) -> String {
+    let indent = format!("{base_indent}  ");
+    match body.split_once('\n') {
+        // Shifted with the first line, because a literal can begin there and end below. It
+        // stands after the header, so its own place is not to count.
+        Some((first, rest)) => {
+            let first = first.trim();
+            let deepest = rest.lines().map(leading_ws_len).max().unwrap_or(0);
+            let shifted = shift_method_indent(&indent, &format!("{:deepest$}{first}\n{rest}", ""));
+            let lines_below = shifted.split_once('\n').map_or("", |(_, below)| below);
+            let gap = if first.is_empty() { "" } else { " " };
+            format!("{gap}{first}\n{lines_below}")
+        }
+        None => format!(" {}", body.trim()),
     }
 }
 

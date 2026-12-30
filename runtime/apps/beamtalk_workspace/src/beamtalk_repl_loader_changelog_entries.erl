@@ -701,7 +701,8 @@ resolve_class_def_entry(#{source := Current} = Base, ClassNameBin, LiveSource, D
             span_error_entry(Base, <<>>, Reason)
     end.
 
-%% Whether the image has had the definition that the file has now.
+%% Whether the image has had the definition that the file has now. The class's own text can
+%% be laid out while its file is not: saving a method does that.
 -spec is_known_definition(binary(), binary(), binary(), binary()) -> boolean().
 is_known_definition(DiskDefinition, ClassNameBin, LiveSource, Current) ->
     Live =
@@ -718,7 +719,7 @@ is_known_definition(DiskDefinition, ClassNameBin, LiveSource, Current) ->
         {ok, Definition} <- [beamtalk_workspace_changelog:read_prev_source_body(E)]
     ],
     lists:any(
-        fun(Known) -> string:trim(Known, trailing) =:= string:trim(DiskDefinition, trailing) end,
+        fun(Known) -> beamtalk_workspace_layout:is_same_definition(Known, DiskDefinition) end,
         Live ++ Pending
     ).
 

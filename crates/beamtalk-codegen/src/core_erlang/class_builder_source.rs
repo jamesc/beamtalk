@@ -84,7 +84,7 @@ fn block_method_source(
     method.pipeline_sends = pipeline_sends.within(block.span);
     // Likewise the comments inside the block's collection literals (BT-4708).
     method.literal_comments = literal_comments.within(block.span);
-    Some(as_written_method_source(&method, peeled, scope))
+    Some(as_written_method_source(&method, peeled, scope, ""))
 }
 
 /// Builds a `selector => "source"` map-literal expression from the literal
