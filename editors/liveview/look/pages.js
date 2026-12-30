@@ -139,7 +139,9 @@ module.exports = {
         page("transcript", "/next/transcript"),
         page("changes", "/next/changes"),
         page("tests", "/next/tests"),
-        about("tests-of-a-class", "/next/tests/TaskTest", "TaskTest"),
+        about("tests-of-a-class", "/next/tests/TaskTest", "TaskTest", {
+          open: (tab) => tab.locator(".page a", { hasText: "Open the code" }).waitFor(),
+        }),
         page("talk", TALK, { scroll: "#work-log" }),
         page("talk-folded", TALK, {
           scroll: "#work-log",
@@ -154,7 +156,7 @@ module.exports = {
             // The page colours the code first, also what is folded: WebKit then paints
             // those colours on the next text that shows, and unfolding doesn't mend it.
             await tab.waitForTimeout(700)
-            // The steps and the first answer unfolded, as a person reads them.
+            // The steps and whatever else is folded unfolded, as a person reads them.
             for (const more of await tab.locator("#work-log .more button, #work-log .more").all())
               if (await more.isVisible()) await more.click()
             await tab.evaluate(() => {
