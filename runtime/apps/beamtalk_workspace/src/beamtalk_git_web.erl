@@ -126,33 +126,48 @@ without_sign_in(Text0, Addresses) ->
     ),
     re:replace(Text, <<"(://)[^/\\s]*@">>, <<"\\1">>, [global, {return, binary}]).
 
-%% What must not be shown of an address: its `name:password`, the password alone, and
-%% what stands after a `?`. The name alone is no secret, unless it is all there is.
+%% What must not be shown of an address: the sign-in before the `@`, its parts, and what
+%% stands after a `?`; each as it is written and as it reads decoded. A part counts from
+%% four characters on: a shorter one stands in ordinary words, and stars there would tell it.
 -spec secrets(binary()) -> [binary()].
 secrets(Address) ->
     case binary:split(Address, <<"://">>) of
         [_Scheme, Rest] ->
-            Query =
-                case binary:split(Rest, <<"?">>) of
-                    [_, After] -> [After];
-                    [_] -> []
-                end,
-            SignIn =
+            Query = tl(binary:split(Rest, <<"?">>)),
+            {Whole, Parts} =
                 case re:run(Rest, <<"^(.*)@">>, [dotall, {capture, all_but_first, binary}]) of
-                    {match, [All]} ->
-                        case binary:split(All, <<":">>) of
-                            [_Name, Password] -> [All, Password];
-                            %% The name in `ssh://git@host`.
-                            [<<"git">>] -> [];
-                            [_] -> [All]
-                        end;
-                    nomatch ->
-                        []
+                    {match, [SignIn]} -> sign_in(SignIn);
+                    nomatch -> {[], []}
                 end,
-            [Secret || Secret <- Query ++ SignIn, Secret =/= <<>>];
+            Long = [Part || Part <- both(Query ++ Parts), byte_size(Part) >= 4],
+            [Secret || Secret <- both(Whole) ++ Long, Secret =/= <<>>];
         [_] ->
             []
     end.
+
+-spec sign_in(binary()) -> {[binary()], [binary()]}.
+sign_in(SignIn) ->
+    case binary:split(SignIn, <<":">>) of
+        %% The name in `ssh://git@host`.
+        [<<"git">>] ->
+            {[], []};
+        [Name] ->
+            {[], [Name]};
+        %% Some servers take the token as the name, with a password that says nothing.
+        [Name, Password] when
+            Password =:= <<>>;
+            Password =:= <<"x">>;
+            Password =:= <<"x-oauth-basic">>;
+            byte_size(Name) >= 20
+        ->
+            {[SignIn], [Name, Password]};
+        [_Name, Password] ->
+            {[SignIn], [Password]}
+    end.
+
+-spec both([binary()]) -> [binary()].
+both(Texts) ->
+    Texts ++ [decoded(Text) || Text <- Texts].
 
 %% What the browser needs of a remote's address, in each of the forms git takes:
 %% `https://host/path`, `ssh://git@host/path` and `git@host:path`. `nil` for a path on
@@ -190,7 +205,8 @@ decoded(Path) ->
         Text when is_binary(Text) -> Text;
         _ -> <<>>
     catch
-        throw:{error, _, _} -> <<>>
+        %% It throws at a wrong `%`, and crashes on bytes that are no text.
+        _:_ -> <<>>
     end.
 
 %% `uri_string:parse/1` takes only bytes that an address can have, and crashes on others.

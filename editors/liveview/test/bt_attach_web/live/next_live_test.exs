@@ -4048,10 +4048,12 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> element("#branch") |> render_hook("look_at_branch")
       render_async(view)
       refute has_element?(view, "#push-asks")
-      render_hook(view, "push_main")
+      # Clicks that were on their way: no question about `main` was asked, `fix` is gone.
+      render_hook(view, "push_main", %{branch: "main"})
+      render_hook(view, "push_main", %{branch: "fix"})
+      render_hook(view, "push_branch", %{branch: "fix"})
       render_async(view)
-      assert {:git_push, "main", false} in Stub.calls()
-      refute {:git_push, "main", true} in Stub.calls()
+      assert [{:git_push, "fix", false}] = for({:git_push, _, _} = c <- Stub.calls(), do: c)
     end
 
     test "a refused push says why and can be tried again", %{conn: conn} do
@@ -4084,7 +4086,7 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "#push")
       assert has_element?(view, "#push-elsewhere .mono", command)
 
-      render_hook(view, "push_branch")
+      render_hook(view, "push_branch", %{branch: "fix"})
       render_async(view)
       assert has_element?(view, "#branch .trouble", "can be reached by others")
       refute Enum.any?(Stub.calls(), &(elem(&1, 0) == :git_push))

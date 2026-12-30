@@ -9,6 +9,9 @@
 
 -include_lib("eunit/include/eunit.hrl").
 
+%% The paths are parts of web addresses; no file is touched.
+-beamtalk_path_sensitive(false).
+
 -define(GITHUB, <<"https://github.com/ada/bank/compare/main...fix/withdraw?expand=1">>).
 
 page(Address) ->
@@ -151,6 +154,28 @@ without_sign_in_test() ->
         beamtalk_git_web:without_sign_in(<<"git ssh://git@host/x">>, [<<"ssh://git@host/x">>])
     ).
 
+%% A token as the name, a password as it reads decoded, and one that is too short to find.
+hidden_sign_in_test() ->
+    Hides = fun(Text, Address) -> beamtalk_git_web:without_sign_in(Text, [Address]) end,
+    [
+        ?assertEqual(<<"user *** fails">>, Hides(<<"user ghp_T0ken fails">>, Address))
+     || Address <- [
+            <<"https://ghp_T0ken@h/a">>,
+            <<"https://ghp_T0ken:@h/a">>,
+            <<"https://ghp_T0ken:x@h/a">>,
+            <<"https://ghp_T0ken:x-oauth-basic@h/a">>
+        ]
+    ],
+    Long = binary:copy(<<"t0ken">>, 4),
+    ?assertEqual(<<"***">>, Hides(Long, <<"https://", Long/binary, ":other@h/a">>)),
+    ?assertEqual(
+        <<"*** ***">>, Hides(<<"S/EC@RET S%2FEC%40RET">>, <<"https://u:S%2FEC%40RET@h/a">>)
+    ),
+    ?assertEqual(
+        <<"fatal: Authentication failed, https://h/a">>,
+        Hides(<<"fatal: Authentication failed, https://u:a@h/a">>, <<"https://u:a@h/a">>)
+    ).
+
 %% Whatever an address holds, there is a link or none, and no crash after a push.
 any_address_test() ->
     Parts = [
@@ -184,6 +209,7 @@ any_address_test() ->
             ]),
             Page = beamtalk_git_web:new_pull_request(Address, <<"fix">>, <<"main">>),
             Link = beamtalk_git_web:printed_link(Address, <<"remote: ", Address/binary>>),
+            ?assert(is_binary(beamtalk_git_web:without_sign_in(Address, [Address]))),
             [?assertMatch(<<"http", _/binary>>, L) || L <- [Page, Link], L =/= nil]
         end
      || _ <- lists:seq(1, 5000)

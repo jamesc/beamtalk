@@ -633,6 +633,7 @@ git_push_test_() ->
         {"the line for a terminal pushes only the branch", fun push_command_is_plain/1},
         {"a partial clone fetches nothing on the way", fun push_partial_clone/1},
         {"an address that is rewritten twice is refused", fun push_rewritten_address/1},
+        {"a remote without an address is refused", fun push_no_address/1},
         {"no message shows the sign-in", fun push_hides_the_sign_in/1},
         {"a missing sign-in is an error, not a question", fun push_wants_sign_in/1},
         {"a remote that doesn't answer is given up", fun push_no_answer/1},
@@ -898,6 +899,12 @@ push_hides_the_sign_in(#{top := Top}) ->
         {error, Error} = push(<<"fix">>),
         ?assertEqual(nomatch, binary:match(message(Error), <<"s3c">>))
     end).
+
+push_no_address(#{top := Top}) ->
+    with_branch(Top, "fix"),
+    git(Top, ["config", "remote.origin.url", ""]),
+    {error, Error} = push(<<"fix">>),
+    ?assertEqual(<<"origin has no address to push to">>, message(Error)).
 
 push_odd_name(#{top := Top}) ->
     Name = "+a;touch${IFS}x'b",

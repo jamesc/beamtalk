@@ -286,8 +286,10 @@ address_to_push(Remote, Project) ->
         {ok, Push} ?= addresses(git_push, [<<"--push">>, <<"--all">>], Remote, Project),
         {ok, Fetch} ?= addresses(git_push, [], Remote, Project),
         case Push of
-            Fetch ->
-                {ok, hd(Push), Remote};
+            [] ->
+                {error, refused(<<(shown(Remote))/binary, " has no address to push to">>)};
+            [Address | _] when Push =:= Fetch ->
+                {ok, Address, Remote};
             [Address] ->
                 same_place(Address, Remote, Project);
             _ ->
@@ -490,7 +492,7 @@ failed(What, Output0, #{branch := Branch, remote := Remote, hidden := Hidden}) -
     %% `--porcelain` ends its lines with "Done", also when the remote refused the branch.
     Told = re:replace(Output0, <<"(^!\\t.*\\R)Done\\R">>, <<"\\1">>, [multiline, {return, binary}]),
     Output = beamtalk_git_web:without_sign_in(Told, Hidden),
-    case wants_sign_in(Output) of
+    case wants_sign_in(Told) of
         true ->
             in_terminal(
                 sign_in_needed,

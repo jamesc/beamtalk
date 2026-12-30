@@ -711,8 +711,13 @@ defmodule BtAttachWeb.NextLive do
     do: {:noreply, Changes.commit(socket, message)}
 
   def handle_event("new_branch", _params, socket), do: {:noreply, Branch.ask(socket)}
-  def handle_event("push_branch", _params, socket), do: {:noreply, Branch.push(socket)}
-  def handle_event("push_main", _params, socket), do: {:noreply, Branch.push(socket, true)}
+
+  def handle_event("push_branch", params, socket),
+    do: {:noreply, Branch.push(socket, params["branch"])}
+
+  def handle_event("push_main", params, socket),
+    do: {:noreply, Branch.push(socket, params["branch"], true)}
+
   def handle_event("keep_push", _params, socket), do: {:noreply, Branch.keep(socket)}
   def handle_event("keep_branch", _params, socket), do: {:noreply, Branch.cancel(socket)}
   def handle_event("look_at_branch", _params, socket), do: {:noreply, Branch.look(socket)}

@@ -120,23 +120,26 @@ defmodule BtAttachWeb.Live.Next.Branch do
   def make(socket, _name), do: socket
 
   @doc """
-  Push the branch that the page shows. `main_too` is what the person answered, and counts
-  only for the branch that the question was about.
+  Push `name`, the branch that stood at the button. Nothing happens if the page has another
+  one by now. `main_too` answers the question, so it needs one about the same branch.
   """
-  def push(socket, main_too \\ false)
+  def push(socket, name, main_too \\ false)
 
-  def push(%{assigns: %{branch: %{name: name}, push: %{state: state}}} = socket, main_too)
-      when is_binary(name) and state != :busy do
-    ctx = RequestContext.build(socket)
-    asked = match?(%{state: :asks, branch: ^name}, socket.assigns.push)
-    params = %{branch: name, main_too: main_too and asked}
+  def push(%{assigns: %{branch: %{name: name}, push: push}} = socket, name, main_too)
+      when is_binary(name) and push.state != :busy do
+    if main_too and {push.state, push.branch} != {:asks, name} do
+      socket
+    else
+      ctx = RequestContext.build(socket)
+      params = %{branch: name, main_too: main_too}
 
-    socket
-    |> push_is(state: :busy, branch: name, page: nil, error: nil)
-    |> start_async(:push_branch, fn -> Facade.dispatch(:git_push, params, ctx) end)
+      socket
+      |> push_is(state: :busy, branch: name, page: nil, error: nil)
+      |> start_async(:push_branch, fn -> Facade.dispatch(:git_push, params, ctx) end)
+    end
   end
 
-  def push(socket, _main_too), do: socket
+  def push(socket, _name, _main_too), do: socket
 
   @doc "Don't push to the main branch after all."
   def keep(%{assigns: %{push: %{state: :asks}}} = socket), do: push_is(socket, state: nil)
@@ -207,6 +210,7 @@ defmodule BtAttachWeb.Live.Next.Branch do
           type="button"
           class="link"
           phx-click="push_branch"
+          phx-value-branch={@branch.name}
           disabled={@busy}
         >
           {if @busy, do: "Pushing…", else: "Push"}
@@ -238,7 +242,7 @@ defmodule BtAttachWeb.Live.Next.Branch do
           <span class="mono">{@branch.remote}</span>
           doesn't say which branch is its main one. It may be <span class="mono">{@branch.name}</span>.
         </span>
-        <button type="button" class="btn" phx-click="push_main">Push to it</button>
+        <button type="button" class="btn" phx-click="push_main" phx-value-branch={@branch.name}>Push to it</button>
         <button type="button" class="link" phx-click="keep_push">Cancel</button>
       </div>
       <p :if={@role == :owner and not @push.here and @branch.unpushed > 0} id="push-elsewhere">
