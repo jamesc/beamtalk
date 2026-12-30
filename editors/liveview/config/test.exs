@@ -1,6 +1,6 @@
 import Config
 
-# The browser e2e suite (Playwright, see test/bt_attach_web/workspace_browser_test.exs)
+# The browser e2e suite (Playwright, see test/bt_attach_web/next_browser_test.exs)
 # drives a REAL Chromium over HTTP, so the endpoint must actually be listening —
 # but only then. A bare `mix test` keeps its no-server speed; the port is bound
 # only when the browser suite is selected (PHX_PLAYWRIGHT=1). The two suites never
