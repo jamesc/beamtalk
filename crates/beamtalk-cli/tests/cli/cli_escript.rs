@@ -169,6 +169,7 @@ fn escript_bundles_path_dependencies_and_native_modules_bt_6911() {
                 "lib/native/greeting_native.erl",
                 "-module(greeting_native).\n-export([answer/0]).\nanswer() -> 42.\n",
             ),
+            ("lib/README.md", "# Greeting\n"),
             (
                 "app/beamtalk.toml",
                 &manifest(
@@ -183,7 +184,8 @@ fn escript_bundles_path_dependencies_and_native_modules_bt_6911() {
                  Console printLine: Greeting native printString\n    \
                  Console printLine: (Erlang cli_native) answer printString\n    \
                  Console printLine: args first\n    \
-                 Console printLine: (Package named: \"greeting\") version\n",
+                 Console printLine: (Package named: \"greeting\") version\n    \
+                 Console printLine: (Package named: \"greeting\") readme printString\n",
             ),
             (
                 "app/native/cli_native.erl",
@@ -194,7 +196,9 @@ fn escript_bundles_path_dependencies_and_native_modules_bt_6911() {
     let app = root.path().join("app");
 
     build_command(&app).assert().success();
-    let printed = "hi from a dependency\n42\n7\nalice\n0.1.0\n";
+    // It is not in the archive (BT-7474).
+    assert!(app.join("_build/deps/greeting/ebin/README.md").is_file());
+    let printed = "hi from a dependency\n42\n7\nalice\n0.1.0\nnil\n";
     assert_prints(&run_escript(&app, &["alice"]), printed);
     assert_prints(&run_unpacked_escript(&app, &["alice"]), printed);
 }

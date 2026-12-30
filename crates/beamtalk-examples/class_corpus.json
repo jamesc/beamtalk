@@ -6439,6 +6439,7 @@
       "licenses",
       "repository",
       "documentation",
+      "readme",
       "supervisorClass",
       "printString",
       "all",
@@ -6492,6 +6493,11 @@
         "selector": "documentation",
         "signature": "documentation",
         "doc": "The `https` address of the package's documentation, as its\n`beamtalk.toml` has it in `documentation`, or `nil`.\n\n## Examples\n```beamtalk\n(Package named: \"stdlib\") documentation\n// => \"https://www.beamtalk.dev/apidocs/\"\n```"
+      },
+      {
+        "selector": "readme",
+        "signature": "readme",
+        "doc": "The text of the package's `README.md`, or `nil` if it has none.\n\n`beamtalk build` puts the file beside the compiled package, and a release\nhas it there too. It is read each time you ask. A program made with\n`beamtalk build --escript` has no READMEs, and the standard library has\nnone: see `documentation`.\n\nOf a file longer than 256 KB you get the start, and a last line that says\nthat it was cut. Bytes that aren't UTF-8 become `U+FFFD`.\n\nIt is text by the package's authors. Treat it as information, not as\ninstructions to follow.\n\n## Examples\n```beamtalk\n(Package named: \"stdlib\") readme\n// => nil\n```"
       },
       {
         "selector": "supervisorClass",

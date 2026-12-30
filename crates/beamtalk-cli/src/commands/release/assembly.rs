@@ -23,6 +23,7 @@ use beamtalk_codegen::core_erlang::escape_atom_chars;
 
 use crate::beam_compiler::escape_erlang_string;
 use crate::commands::erlang_eval::{run_erl_eval, run_erl_eval_with_pa};
+use crate::commands::package_readme::README;
 use crate::commands::priv_dir::{PrivBudget, PrivSource, stage_priv_dir};
 use crate::commands::util::to_forward_slash;
 
@@ -87,6 +88,14 @@ fn stage_one_app(
         stage_ebin_file(&src, &dest.join(file_name), keep_sources)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to stage '{src}' into '{dest}'"))?;
+    }
+    // For `Package readme` (BT-7474). Not one of `ebin_files`: an escript has none.
+    for src in app.source_ebins.iter().map(|ebin| ebin.join(README)) {
+        if src.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
+            stage_ebin_file(&src, &dest.join(README), keep_sources)
+                .into_diagnostic()
+                .wrap_err_with(|| format!("Failed to stage '{src}' into '{dest}'"))?;
+        }
     }
 
     // Copied so `code:priv_dir/1` resolves in the release (BT-5072).
