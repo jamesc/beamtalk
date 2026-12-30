@@ -1356,9 +1356,10 @@ mod tests {
             ),
             "Eval should dispatch via the run harness: {cmd}"
         );
+        // It writes the error and halts with 1.
         assert!(
-            cmd.contains("halt(1)"),
-            "Eval should halt(1) on class-not-found: {cmd}"
+            cmd.contains("_ -> beamtalk_script_harness:no_entry_class(<<\"MyClass\">>)"),
+            "Eval should leave a class-not-found to the run harness: {cmd}"
         );
         assert!(cmd.ends_with("end."), "Eval should end with 'end.': {cmd}");
     }

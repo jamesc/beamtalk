@@ -221,10 +221,8 @@ impl<'a> PackageNames<'a> {
         if class.is_some() {
             return Declared::Somewhere;
         }
-        if let Some(alias) = self.aliases.get(name) {
-            let here = module.type_aliases.iter().any(|a| a.name.name == name);
-            let current = self.current_package.filter(|_| here);
-            return by(alias.package.as_deref().or(current), "type alias");
+        if self.aliases.get(name).is_some() {
+            return by(self.alias_package(name, module), "type alias");
         }
         if self.hierarchy.is_declared(name)
             || !(self.unknown != Unknown::NotReported || is_resolver_known_type_name(name))
@@ -232,6 +230,14 @@ impl<'a> PackageNames<'a> {
             return Declared::Somewhere;
         }
         Declared::Nowhere
+    }
+
+    /// The package of the type alias `name`. One of `module` carries none: it is
+    /// the current package's.
+    fn alias_package(&self, name: &str, module: &Module) -> Option<&'a str> {
+        let here = module.type_aliases.iter().any(|a| a.name.name == name);
+        let current = self.current_package.filter(|_| here);
+        self.aliases.get(name)?.package.as_deref().or(current)
     }
 
     fn is_unknown_package(&self, pkg: &Identifier) -> bool {
@@ -303,7 +309,7 @@ impl<'a> PackageNames<'a> {
             }
             Declared::Nowhere => {
                 severity = self.unknown;
-                near = self.near_names(pkg, name, is_type);
+                near = self.near_names(pkg, name, is_type, module);
                 let what = if is_type {
                     "class, protocol or type alias"
                 } else {
@@ -334,7 +340,13 @@ impl<'a> PackageNames<'a> {
     }
 
     /// The names of `pkg` that `name` may be a slip of, written with the package.
-    fn near_names(&self, pkg: &Identifier, name: &Identifier, is_type: bool) -> Vec<EcoString> {
+    fn near_names(
+        &self,
+        pkg: &Identifier,
+        name: &Identifier,
+        is_type: bool,
+        module: &Module,
+    ) -> Vec<EcoString> {
         let here = |package: Option<&str>| package == Some(pkg.name.as_str());
         let classes = self.hierarchy.class_names().filter(|class| {
             here(
@@ -347,9 +359,10 @@ impl<'a> PackageNames<'a> {
             let package = self.protocols.get(protocol).map(|p| p.package.as_deref());
             here(package.and_then(|package| package.or(self.current_package)))
         });
-        let aliases = self.aliases.alias_names().filter(|alias| {
-            is_type && here(self.aliases.get(alias).and_then(|a| a.package.as_deref()))
-        });
+        let aliases = self
+            .aliases
+            .alias_names()
+            .filter(|alias| is_type && here(self.alias_package(alias, module)));
         near_names(&name.name, classes.chain(protocols).chain(aliases))
             .iter()
             .map(|near| eco_format!("{}@{near}", pkg.name))
@@ -951,6 +964,15 @@ mod tests {
             assert!(message.contains("Nope`"), "{src}: {message}");
             assert_eq!(findings(src, KnowledgeScope::Incomplete), [], "{src}");
         }
+        // An alias of the file itself is near too.
+        let src = "type Level = #low | #high\n\nObject subclass: Foo\n  bar: x :: app@Levl => x";
+        assert_eq!(
+            findings(src, KnowledgeScope::ProjectComplete),
+            [(
+                Severity::Error,
+                "No class is called `app@Levl`. Did you mean `app@Level`?".to_string()
+            )]
+        );
     }
 
     /// A class whose package isn't known, or one the compiler hasn't seen in a

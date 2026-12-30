@@ -1050,7 +1050,7 @@ fn a_package_qualified_type_builds_runs_and_is_checked() {
         .current_dir(&app)
         .args(["run", "qualifier_dep@App", "go"])
         .assert()
-        .failure()
+        .code(1)
         .stderr(contains(
             "No class is called `qualifier_dep@App`.\n\
              Hint: The loaded class App is not from package 'qualifier_dep'",
