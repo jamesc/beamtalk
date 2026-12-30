@@ -47,9 +47,8 @@ The devcontainer (`.devcontainer/Dockerfile`) installs the same pinned
 toolchain automatically; `scripts/setup-cloud.sh` installs a working (older)
 toolchain for cloud sessions.
 
-Assets are built by a real **esbuild + tailwind** pipeline (no vendored
-`*.min.js`). The standalone binaries are downloaded on first use by
-`mix assets.setup`, which also runs `npm ci` to fetch the JS bundle's npm
+Assets are built by **esbuild** (no vendored `*.min.js`). Its standalone binary is
+downloaded on first use by `mix assets.setup`, which also runs `npm ci` to fetch the JS bundle's npm
 dependency (CodeMirror 6, which powers the code editor — BT-2538). **Node is a
 build-time requirement** (provisioned via the repo-root `.tool-versions` / mise);
 esbuild bundles CodeMirror straight into `app.js`, so the **shipped release
@@ -72,7 +71,7 @@ grammar, not WASM.)
 just web-setup                  # mix deps.get (routes via the hex bridge in cloud sessions)
 
 cd editors/liveview
-mix assets.setup                # download the esbuild + tailwind binaries (once)
+mix assets.setup                # download the esbuild binary (once)
 mix assets.build                # bundle JS + CSS into priv/static/assets/
 ```
 

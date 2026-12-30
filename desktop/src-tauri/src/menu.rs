@@ -6,23 +6,21 @@
 //! "Close Window" item is replaced with [`close_window_item`], a plain menu
 //! item bound to ⇧⌘W instead of ⌘W.
 //!
-//! Why: the LiveView cockpit binds `mod+w` (Cmd/Ctrl+W) to
-//! `tab_close_active` — close the focused editor tab — via the window-scoped
-//! `KeyboardShortcuts` hook (`editors/liveview/lib/bt_attach_web/live/workspace_live.ex`,
-//! `editors/liveview/assets/js/hooks/keyboard_shortcuts.js`). On macOS,
+//! Why: a project of 0.11 opens with the IDE of 0.11 (`ide.rs`), and its screens
+//! bind `mod+w` (Cmd/Ctrl+W) to closing the focused editor tab. On macOS,
 //! Tauri's default menu claims ⌘W in the OS menu bar for
 //! `PredefinedMenuItem::close_window`, a *native* menu item — the OS handles
-//! it before `WKWebView` ever sees a keydown, so the cockpit's own binding
+//! it before `WKWebView` ever sees a keydown, so the page's own binding
 //! never fires and ⌘W closes the whole window instead of just the tab.
 //! [`PredefinedMenuItem`] has no accelerator-override API (only its label is
 //! customizable), so the only way to free ⌘W is to not use it at all: build
 //! a plain [`MenuItemBuilder`] item instead, bound to ⇧⌘W, and handle its
 //! click in `main.rs`'s `on_menu_event` by closing the focused window
 //! ourselves. With the native binding gone, ⌘W reaches the page and the
-//! cockpit's existing `mod+w` handler takes it from there — no new JS
+//! page's `mod+w` handler takes it from there — no new JS
 //! plumbing needed (see the issue's Context for this reasoning).
 //!
-//! Only the old screens need that, so in every other window ⌘W closes the window
+//! Only those old screens need that, so in every other window ⌘W closes the window
 //! like in any other app, and ⌘P (*Print it* there) shows the list of projects
 //! ([`Keys`]): the accelerators follow the window that has the focus and the page
 //! it shows.

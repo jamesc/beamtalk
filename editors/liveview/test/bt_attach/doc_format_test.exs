@@ -3,7 +3,7 @@
 
 defmodule BtAttach.DocFormatTest do
   @moduledoc """
-  Unit tests for the System Browser doc-comment renderer (BT-2558). Runs in the
+  Unit tests for the doc-comment renderer (BT-2558). Runs in the
   bare `mix test` lane — pure functions, no workspace node.
   """
   use ExUnit.Case, async: true

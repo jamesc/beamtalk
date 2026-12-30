@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 //
-// Token + editor-context helpers shared by the cockpit's hover (cm_hover.js) and
+// Token + editor-context helpers shared by the editors' hover (cm_hover.js) and
 // go-to-definition (cm_goto.js) extensions (BT-4455). Both identify the token
 // under the pointer the same way and send the backend the same editor context
 // (`code` / `before` / `suffix`), which the backend's single keyword-send

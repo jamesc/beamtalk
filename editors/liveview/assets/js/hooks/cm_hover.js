@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 //
-// Backend-driven hover for the cockpit's CodeMirror editors (BT-2555). Hover
+// Backend-driven hover for the CodeMirror editors (BT-2555). Hover
 // docs come from the LIVE IMAGE, not a static parse: a CodeMirror `hoverTooltip`
 // source round-trips the editor line up to the hovered token to the LiveView
 // (`hover` event), which dispatches the term-returning `hover` op on the
@@ -12,8 +12,7 @@
 // hover (`hover_provider.rs`, on-disk ASTs) cannot see. The op runs no user
 // code (pure reflection), so it is safe for the Observer role (`:read`).
 //
-// Shared by `cm_editor.js` (Workspace + method editors) and `repl_input.js`
-// (REPL composer), mirroring the cm_autocomplete.js structure: each passes a
+// Structured as cm_autocomplete.js is: `cm_editor.js` passes a
 // `requestHover({code, before, suffix}) => Promise<string>` callback resolving
 // to the rendered docs HTML (an empty string means "nothing to show", so no
 // tooltip opens).
@@ -56,8 +55,7 @@ export function backendHover(requestHover) {
         // (BT-4344): the `:help` layout preformatted, a method's doc-comment
         // as formatted docs (`## Options` → heading + bullets). DocFormat
         // HTML-escapes every piece of author text and emits only its own tags,
-        // so live doc text cannot inject markup — the same contract the System
-        // Browser doc block relies on when it renders this HTML.
+        // so live doc text cannot inject markup.
         dom.innerHTML = docs
         return { dom }
       },
@@ -77,10 +75,10 @@ export function backendHover(requestHover) {
 // correct fix when it matters is a shared per-hook cancel signal, not a local
 // try/catch — left uncancelled deliberately.
 //
-// `tabId` (BT-4463) is the method-editor tab the buffer belongs to. The server
+// `tabId` (BT-4463) says that the text is the method that is edited. The server
 // resolves it to the edited class and side, so a hovered `self` / `super`
 // receiver resolves against that class; the client never sends a class name.
-// The Workspace + REPL editors have no tab id and send none.
+// The boxes that take code have none and send none.
 export function hoverQuery(pushEvent, tabId = null) {
   return (payload) =>
     new Promise((resolve) => {

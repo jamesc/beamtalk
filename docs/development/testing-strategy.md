@@ -559,7 +559,7 @@ beamtalk test --property-seed random --property-cases 10000 --property-timeout-c
 
 `BEAMTALK_PROPERTY_SEED` and `BEAMTALK_PROPERTY_CASES` are the same options as variables. The REPL
 protocol's `test` op and MCP's `test` tool take `propertySeed`, `propertyCases` and `propertyReplay`.
-The LiveView Tests pane has no control and runs the defaults. A property is one test under the 0.5 s
+The LiveView Tests page has no control and runs the defaults. A property is one test under the 0.5 s
 budget and the 30 s timeout, so at 100 cases a case has about 5 ms; lower `propertyCases` or make the
 cases cheaper before raising a timeout. The engine stops by case count, never by time.
 
@@ -1458,7 +1458,7 @@ just test-parity
 - A bug fix corrected a divergence between surfaces — add a regression case
 - A surface gets a new tool/command that maps to an existing REPL op
 
-### 10. LiveView IDE (Cockpit) Tests
+### 10. LiveView IDE Tests
 
 The Phoenix LiveView IDE under `editors/liveview` is tested in four layers,
 gated by tags in `test/test_helper.exs`:
@@ -1466,9 +1466,9 @@ gated by tags in `test/test_helper.exs`:
 | Layer | Tag | Needs | Example |
 |-------|-----|-------|---------|
 | Pure / unit | *(none — bare `mix test`)* | nothing | `test/bt_attach/doc_format_test.exs` |
-| LiveView integration | *(none)* | the `StubWorkspaceClient` stub | `test/bt_attach_web/workspace_doc_block_test.exs` |
-| Workspace integration | `:workspace` | a live workspace node + `BT_WORKSPACE_COOKIE_FILE` | `test/bt_attach_web/workspace_live_test.exs`; CI runs every file `scripts/ci/liveview-workspace-test-files.sh` lists |
-| Browser e2e | `:playwright` | a workspace node **and** Playwright/Chromium (`PHX_PLAYWRIGHT=1`) | `test/bt_attach_web/workspace_browser_test.exs` |
+| LiveView integration | *(none)* | the `StubWorkspaceClient` stub | `test/bt_attach_web/live/next/editor_test.exs` |
+| Workspace integration | `:workspace` | a live workspace node + `BT_WORKSPACE_COOKIE_FILE` | `test/bt_attach/workspace_test.exs`; CI runs every file `scripts/ci/liveview-workspace-test-files.sh` lists |
+| Browser e2e | `:playwright` | a workspace node **and** Playwright/Chromium (`PHX_PLAYWRIGHT=1`) | `test/bt_attach_web/next_browser_test.exs` |
 
 The bare `mix test` lane (the `liveview` CI job) runs the first two layers
 against the stub, so the full LiveView render path is covered without a node;
@@ -1485,17 +1485,16 @@ BT_WORKSPACE_COOKIE_FILE=~/.beamtalk/workspaces/NAME/cookie mix test --only
 workspace $(../../scripts/ci/liveview-workspace-test-files.sh)` from
 `editors/liveview`.
 
-**Known coverage note — doc-comment rendering (BT-2558):** the System Browser
-doc block is covered at two seams — `beamtalk_repl_ops_browse_tests` asserts
-`browse-method-source` carries `doc`/`signature` (from a `beamtalk_object_class`
-fixture that populates `__doc__` directly), and `workspace_doc_block_test.exs`
-asserts the LiveView renders that payload as escaped HTML (against a stub). The
-compiler seam — that a `///` comment in `.bt` source actually flows through to
-`__doc__` / `get_doc` at runtime — is exercised by the `help:` tests
+**Known coverage note — doc-comment rendering (BT-2558):** a method's
+documentation on the IDE's pages is covered at two seams —
+`beamtalk_repl_ops_browse_tests` asserts `browse-method-source` carries
+`doc`/`signature` (from a `beamtalk_object_class` fixture that populates
+`__doc__` directly), and the LiveView tests of the class's page and
+`doc_format_test.exs` assert that the payload is shown as escaped HTML (against
+a stub). The compiler seam — that a `///` comment in `.bt` source actually flows
+through to `__doc__` / `get_doc` at runtime — is exercised by the `help:` tests
 (`beamtalk_repl_docs` / `beamtalk_facade_test.bt`), **not** through the
-browser. There is intentionally no browser e2e walking source → codegen →
-render (an earlier attempt was fragile against the mount-time class tree); if
-doc-comment rendering regresses, check those three suites in that order.
+browser; if doc-comment rendering regresses, check those suites in that order.
 
 
 ---

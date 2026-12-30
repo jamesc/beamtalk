@@ -7,7 +7,6 @@
 // Workspace panel is folded, and closes the page.
 
 import { copied, paint } from "./code_paint"
-import { claimedByWindowKeydown } from "./keyboard_shortcuts"
 
 const LEAVING = ["click", "submit", "keydown"]
 
@@ -38,7 +37,7 @@ export const NextPage = {
       }
     })
     // On the root element, which no patch touches. A new page reads the storage before
-    // it is drawn (next_root.html.heex), and tells the server (app.js).
+    // it is drawn (root.html.heex), and tells the server (app.js).
     this.handleEvent("work_open", ({ open }) => {
       const work = open ? "open" : "folded"
       document.documentElement.dataset.work = work
@@ -65,7 +64,7 @@ export const NextPage = {
       if (event.key !== "Escape" || event.defaultPrevented || event.repeat) return
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
       if (event.target.closest("input, textarea, select, [contenteditable=true], .cm-editor")) return
-      if (!claimedByWindowKeydown("escape")) this.pushEvent("page_close", {})
+      if (!escapeTaken()) this.pushEvent("page_close", {})
     })
     // What had the focus is gone. On a touch screen the keyboard would come up.
     this.handleEvent("page_closed", () => {
@@ -113,6 +112,16 @@ export const NextPage = {
 export function focusPage() {
   if (document.activeElement && document.activeElement !== document.body) return
   scroller()?.focus({ preventScroll: true })
+}
+
+// Whether something open closes on Escape itself: it is there only while it is open. LiveView
+// doesn't mark such a key press as used, and its own listener has run already, so the server
+// can't tell either.
+function escapeTaken() {
+  return [...document.querySelectorAll("[phx-window-keydown][phx-key]")].some(
+    (el) =>
+      !el.matches("details:not([open])") && el.getAttribute("phx-key").toLowerCase() === "escape",
+  )
 }
 
 function scroller() {

@@ -82,12 +82,9 @@ defmodule BtAttachWeb.Router do
     # The address of the screens before ADR 0169, for a bookmark or a page left open.
     get "/classic", HomeController, :show
 
-    # The screens of ADR 0169: same gate, their own page shell and stylesheet.
-    # One route per place, so every place has an address of its own.
-    live_session :next,
-      on_mount: [{BtAttachWeb.Auth, :require_authenticated}],
-      root_layout: {BtAttachWeb.Layouts, :next_root},
-      layout: false do
+    # The screens of ADR 0169: one route per place, so every place has an address of
+    # its own.
+    live_session :next, on_mount: [{BtAttachWeb.Auth, :require_authenticated}] do
       live "/next", NextLive, :home
       live "/next/code/:class", NextLive, :class
       live "/next/code/:class/:side/:selector", NextLive, :method

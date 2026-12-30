@@ -3,8 +3,7 @@
 
 defmodule BtAttachWeb.Live.ClassNames do
   @moduledoc """
-  What a class may be called, and the file a new one goes in. Used by both
-  screens, `/classic` and `/next`.
+  What a class may be called, and the file a new one goes in.
   """
 
   @doc "Whether `name` is a class name and nothing else, so it can stand in source."

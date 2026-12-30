@@ -140,7 +140,7 @@ defmodule BtAttach.Workspace do
   def rpc_eval_timeout, do: @rpc_eval_timeout
 
   @doc """
-  Interrupt the evaluation running in `session_pid` (the Workspace dock's Stop
+  Interrupt the evaluation running in `session_pid` (the Workspace panel's Stop
   control). Idempotent: with no eval running the runtime replies `:ok`. The
   call goes to the session gen_server, which stays responsive while its eval
   worker runs, so it works mid-eval.
@@ -520,10 +520,10 @@ defmodule BtAttach.Workspace do
   defp optional_string(nil), do: nil
   defp optional_string(value), do: to_string(value)
 
-  # ── browse-surface: the System Browser data source (ADR 0096, BT-2488) ──────
+  # ── browse-surface: reading the code (ADR 0096, BT-2488) ──────
 
   @doc """
-  List every class in scope as `ClassRow`s for the System Browser class tree
+  List every class in scope as `ClassRow`s
   (ADR 0096 op 1, `browse-classes`). Each row carries `name`, `superclass`,
   `category`, first-line `comment`, `sealed`/`abstract`/`internal`,
   `source_file`, and `origin` (`both` | `static` | `runtime` — the image/disk
@@ -549,7 +549,7 @@ defmodule BtAttach.Workspace do
     do: dispatch_browse("browse-protocols", %{"class" => class, "side" => side})
 
   @doc """
-  Return one method's image-accurate source for the System Browser method-source
+  Return one method's image-accurate source for the method-source
   pane (ADR 0096 op 3, `browse-method-source`). The result carries `source`
   (`null` for a sourceless runtime method), `source_status`, `origin`, and
   `disk_differs` (`true` when the live/patched body differs from the static/disk
@@ -568,7 +568,7 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
-  Return `class`'s definition for the System Browser class-definition pane
+  Return `class`'s definition for the page of the class
   (ADR 0096 op 4, `browse-class-definition`): the class header `definition`
   (`null` for a file-less ClassBuilder class), `state` slots (name + default,
   field reflection — no user code), full `comment`, `origin`, and
@@ -580,7 +580,7 @@ defmodule BtAttach.Workspace do
 
   @doc """
   Return `class`'s methods grouped by `// === Name ===` section-divider
-  category for the System Browser's grouped method view (BT-3238,
+  category for its grouped methods (BT-3238,
   `browse-categories`) — the same shared, canonical divider recognizer
   (`source_analysis::method_category::categorize_methods`) the LSP's
   `documentSymbol` outline already uses (BT-2601), read fresh from the
@@ -599,7 +599,7 @@ defmodule BtAttach.Workspace do
     do: dispatch_browse("browse-categories", %{"class" => class})
 
   @doc """
-  Return the backing Erlang source of a `native:` class for the System Browser's
+  Return the backing Erlang source of a `native:` class for the IDE's
   read-only native pane (BT-2578, `browse-native-source`). The result carries
   `backing_module`, `source_file` (`null` when the `.erl` is not shipped),
   `source_origin`, `editable` (`project` ⇒ `true`), `content` (`null` =
@@ -653,7 +653,7 @@ defmodule BtAttach.Workspace do
   def browse_native_modules, do: dispatch_browse("browse-native-modules", %{})
 
   @doc """
-  List every loaded package's declared `type` aliases for the System Browser's
+  List every loaded package's declared `type` aliases for the IDE's
   "Type Aliases" section (ADR 0108 Phase 8, BT-2903, `browse-type-aliases`).
   Each row carries `name`, `expansion` (the alias's right-hand side, rendered
   to Beamtalk display form), `doc` (`null` when undocumented), `source_file`,
@@ -699,9 +699,9 @@ defmodule BtAttach.Workspace do
   def browse_alias_source(name, package) when is_binary(name) and is_binary(package),
     do: dispatch_browse("browse-alias-source", %{"name" => name, "package" => package})
 
-  # ── navigation-surface: senders/implementors + omni-search index ────────────
+  # ── navigation-surface: senders/implementors + symbol index ─────────────────
   #
-  # BT-2495 (Cockpit Phase 3): two navigation aids ride the SAME term-returning
+  # BT-2495: two navigation aids ride the SAME term-returning
   # read ops the LSP/MCP navigation channel already exposes (ADR 0096 thin facade,
   # no new runtime work) — `nav-query` (senders/implementors call sites, backed by
   # the maintained `beamtalk_xref` index, BT-2201/BT-2239) and `nav-symbols` (the
@@ -794,14 +794,14 @@ defmodule BtAttach.Workspace do
       })
 
   @doc """
-  Return the workspace symbol outline (`nav-symbols`, BT-2495) — the omni-search
+  Return the workspace symbol outline (`nav-symbols`, BT-2495) — the
   index over every loaded class **and** its locally-defined selectors. The result
   carries `"classes"` (one row per class: `name`, `source_file`, `line`, and a
-  `methods` list of `%{"selector", "class_side", "line"}`), the single read the
-  top-bar omni search filters to match classes + selectors.
+  `methods` list of `%{"selector", "class_side", "line"}`), the single read that
+  "Go to anything" filters to match classes + selectors.
 
   `scope` is `"all"` (every loaded class, including REPL-only / source-less — the
-  omni-search default so a freshly-defined class is findable) or `"user"`
+  default so a freshly-defined class is findable) or `"user"`
   (source-backed classes only). Returns the live `{:value, %{"classes" => rows}}`
   term verbatim, or `{:error, reason}`.
   """
@@ -816,7 +816,7 @@ defmodule BtAttach.Workspace do
   to the caret — in `session_pid`'s live context (BT-2544). This is the
   CodeMirror editors' autocomplete data source.
 
-  Reuses the REPL `complete` op (BT-783), so the cockpit shares the CLI REPL's
+  Reuses the REPL `complete` op (BT-783), so the IDE shares the CLI REPL's
   receiver-aware ranking rather than forking it: a bare prefix completes class
   names / keywords; a recognised receiver (`Integer `, a bound actor variable)
   completes its selectors. Binding-aware completion works because `session_pid`
@@ -873,7 +873,7 @@ defmodule BtAttach.Workspace do
   (`fetch:options:`). Both default to `""`.
 
   `context` may also carry `:class` and `:side` (`"instance"` | `"class"`) —
-  the class a method editor edits (BT-4463). A `self` / `super` receiver then
+  the class whose method is edited (BT-4463). A `self` / `super` receiver then
   resolves against that class (`super` against its superclass); without them
   `self` / `super` do not resolve.
 
@@ -919,13 +919,9 @@ defmodule BtAttach.Workspace do
   type aliases, as an eval would (BT-6877), so a bound name is not flagged.
   `mode` selects the parse grammar (BT-2569): `"expression"` (default — a
   top-level script, the Workspace + REPL editors) or `"method"` (a bare method
-  body — the System Browser method editor, where the `=>` body separator is not
+  body — a method that is edited, where the `=>` body separator is not
   a valid top-level token; method mode is parse-only, so semantic checks run on
-  Compile). A non-empty `source_path` (BT-4583) names the file the buffer edits:
-  the compiler checks it under that file's project scope — its `beamtalk.toml`
-  `[diagnostics]` table, cross-file type aliases and FFI registry, the scope
-  `load-project` compiles the same file with — and without session names. `""`
-  sends no path.
+  Compile).
 
   Each diagnostic is normalised to a binary-keyed map
   `%{"from" => byte_offset, "to" => byte_offset, "severity" => bin, "message" => bin}`
@@ -933,12 +929,11 @@ defmodule BtAttach.Workspace do
   CodeMirror `Diagnostic`. Returns `{:ok, [map()]}` (possibly empty), or
   `{:error, reason}` on a dispatch failure — JSON never crosses the Attach path.
   """
-  @spec diagnostics(pid(), String.t(), String.t(), String.t()) ::
+  @spec diagnostics(pid(), String.t(), String.t()) ::
           {:ok, [map()]} | {:error, term()}
-  def diagnostics(session_pid, code, mode \\ "expression", source_path \\ "")
-      when is_pid(session_pid) and is_binary(code) and is_binary(mode) and
-             is_binary(source_path) do
-    case dispatch_diagnostics(session_pid, code, mode, source_path) do
+  def diagnostics(session_pid, code, mode \\ "expression")
+      when is_pid(session_pid) and is_binary(code) and is_binary(mode) do
+    case dispatch_diagnostics(session_pid, code, mode) do
       {:diagnostics, list} when is_list(list) ->
         {:ok, Enum.map(list, &normalize_diagnostic/1)}
 
@@ -1043,39 +1038,6 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
-  Discover loaded `TestCase` subclasses + their test selectors via the
-  `list-tests` op (BT-2557) — the cockpit test-runner pane's catalogue.
-
-  Pure reflection over the live class registry (`beamtalk_test_runner:discover_tests/0`):
-  runs **no** test code and mutates nothing, consistent with the facade's
-  `:read` capability (the Observer may list tests). The op ignores the session
-  (workspace-global discovery), so `self()` is passed only for `request/3`'s
-  arity, mirroring the browse ops.
-
-  Returns `{:ok, [%{"class" => binary, "selectors" => [binary]}]}` (sorted by
-  class), or `{:error, reason}` on a dispatch failure.
-  """
-  @spec list_tests() :: {:ok, [map()]} | {:error, term()}
-  def list_tests do
-    case dispatch_simple("list-tests", %{}) do
-      {:value, %{"classes" => classes}} when is_list(classes) ->
-        {:ok, classes}
-
-      {:value, other} ->
-        {:error, {:unexpected_reply, other}}
-
-      {:error, reason} ->
-        {:error, reason}
-
-      {:badrpc, reason} ->
-        {:error, {:unreachable, reason}}
-
-      other ->
-        {:error, {:unexpected_reply, other}}
-    end
-  end
-
-  @doc """
   What is in the project's test files, whether they are loaded or not: the `project-tests` op
   (BT-7374) with `params` as the op takes them. The answer has `"state"`: while it is `"reading"`,
   what is missing may still be there.
@@ -1086,8 +1048,7 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
-  Run tests via the `test` / `test-all` ops (BT-2557) — the cockpit test-runner
-  pane's execution path.
+  Run tests via the `test` / `test-all` ops (BT-2557).
 
   `class` is `nil` to run every loaded `TestCase` subclass (`test-all`), or a
   binary class name to run a single class (`test`). Tests compile + **evaluate**
@@ -1282,8 +1243,8 @@ defmodule BtAttach.Workspace do
   # they do not read session bindings — mirroring
   # `dispatch_browse/2`. Unlike `dispatch_browse/2`, which normalises everything
   # to `{:value, _} | {:error, _}`, this returns the op-result term VERBATIM (no
-  # JSON edge): **callers own the op-specific term-shape match** (`list_tests/0`
-  # matches `{:value, _}`, `run_tests/2` matches `{:test_results, _}`). A new
+  # JSON edge): **callers own the op-specific term-shape match** (`run_tests/2`
+  # matches `{:test_results, _}`). A new
   # caller must match its op's own result tag, not assume browse-style normalising.
   # A whole test run is bounded by the suite, not a lookup (BT-5129), and a load by the
   # project (BT-7358); a run id stops either. An application starts in its own time
@@ -1369,7 +1330,7 @@ defmodule BtAttach.Workspace do
     request_op("hover", params, session_pid, @rpc_interactive_timeout)
   end
 
-  # BT-4463: the edited method's class and side, only when a method editor sent
+  # BT-4463: the edited method's class and side, only when its editor sent
   # both.
   defp hover_scope(%{class: class, side: side}) when is_binary(class) and is_binary(side),
     do: {class, side}
@@ -1379,16 +1340,9 @@ defmodule BtAttach.Workspace do
   # Build the `diagnostics` request as a flat map (`code` + `mode` top-level),
   # and send it with one `request/3` call, which dispatches through the term-returning op
   # layer so the `{diagnostics, _}` term arrives live (no JSON edge). `mode`
-  # (BT-2569) selects the parse grammar; a non-empty `source_path` (BT-4583)
-  # selects the file's project scope.
-  defp dispatch_diagnostics(session_pid, code, mode, source_path) do
-    params =
-      case source_path do
-        "" -> %{"code" => code, "mode" => mode}
-        path -> %{"code" => code, "mode" => mode, "source_path" => path}
-      end
-
-    request_op("diagnostics", params, session_pid, @rpc_timeout)
+  # (BT-2569) selects the parse grammar.
+  defp dispatch_diagnostics(session_pid, code, mode) do
+    request_op("diagnostics", %{"code" => code, "mode" => mode}, session_pid, @rpc_timeout)
   end
 
   @doc """
@@ -1585,9 +1539,8 @@ defmodule BtAttach.Workspace do
   the data itself. A hot redefinition (an in-memory `>>` patch, an MCP
   `save_method`, or the disk→image reload after a git revert) is itself a
   `ClassLoaded`, so any source change reaches the subscriber. On that signal the
-  cockpit refreshes its open editor/browser windows and the browser class list,
-  rather than each action manually re-pulling — this also covers multi-session
-  and external-edit freshness. The stream also carries `:ChangeLogChanged`: read
+  page reads what it shows again, which also covers other sessions and edits from
+  outside. The stream also carries `:ChangeLogChanged`: read
   the ChangeLog again (BT-6951). The bus prunes the subscription on dist
   disconnect; the LiveView re-subscribes on its next (re)mount.
   """
@@ -1646,7 +1599,7 @@ defmodule BtAttach.Workspace do
 
   @doc """
   Subscribe the given `subscriber` (the LiveView process) to *per-object* state
-  changes on the inspected actor `term` — the live-Inspector push of Cockpit
+  changes on the inspected actor `term` — the live push of
   Phase 3 (ADR 0095 §5, BT-2489).
 
   Unlike the system-wide Transcript/bindings streams, this watches a single
@@ -2000,7 +1953,7 @@ defmodule BtAttach.Workspace do
   Save (durably patch) a single method on a class in the attached workspace,
   through the write-surface (ADR 0082, Wave 3).
 
-  This is the method editor's "Save" action. It dispatches the `save-method`
+  This is what "Accept" does: it dispatches the `save-method`
   operation, the one implementation of "save this method" that MCP's
   `save_method` tool and wire clients share. The class, selector and body travel
   as structured params, so nothing is escaped into, or re-parsed as, Beamtalk
@@ -2068,7 +2021,7 @@ defmodule BtAttach.Workspace do
 
   @doc """
   Create a brand-new class from a source String at a target path (ADR 0082
-  Phase 5 `Workspace newClass:at:`, BT-2293). This is the System Browser's
+  Phase 5 `Workspace newClass:at:`, BT-2293). This is the IDE's
   "New Class" action — the in-memory class install + a durable
   `kind: "new-class"` ChangeLog entry; the `.bt` file itself is written later on
   `flush/0`.
@@ -2236,7 +2189,7 @@ defmodule BtAttach.Workspace do
 
   @doc """
   Reload a `.bt` file from disk into the live image (BT-2598) — the disk→image
-  reload the cockpit runs after a content-mutating git op (a `git revert` /
+  reload after a content-mutating git op (a `git revert` /
   `git restore -- <path>`), so the live image matches the reverted working tree
   (image == disk, git-first / disk-as-source-of-truth, BT-2585).
 
@@ -2432,12 +2385,8 @@ defmodule BtAttach.Workspace do
   per-method save writes through to disk immediately (`true`) or only patches the
   live image until an explicit `flush/0` (`false`, the default).
 
-  Read through `info/0` (one `info` operation). Used by the cockpit (BT-2590) to
-  skip the post-save git refresh when autoflush
-  is off: an in-memory-only save leaves the on-disk working tree untouched, so the
-  git shell-out would return an identical result. A setting that could not be read is
-  `{:error, reason}`, never `false`: the cockpit takes that as off (the safe,
-  no-extra-shell-out choice), `/next` says that it does not know.
+  Read through `info/0` (one `info` operation). A setting that could not be
+  read is `{:error, reason}`, never `false`: the page says that it does not know.
   """
   @spec autoflush() :: boolean() | {:error, term()}
   def autoflush do
@@ -2546,7 +2495,7 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
-  Snapshot the live supervision tree (ADR 0092) for the dock's Processes pane
+  Snapshot the live supervision tree (ADR 0092) for the Processes page
   (BT-5825).
 
   This is the `default` scope: the workspace tree with runtime plumbing
@@ -2730,8 +2679,8 @@ defmodule BtAttach.Workspace do
   BT-2779): every `beamtalk_recheck:finding()` currently recorded for any
   caller class, via the `reload-findings` operation — already
   flattened and deterministically sorted by the findings store itself
-  (`{owner, selector, message}`). The workspace/cockpit UI's initial-load /
-  manual-refresh counterpart to the `reload_check` push stream
+  (`{owner, selector, message}`). The page's first-load counterpart to the
+  `reload_check` push stream
   (`subscribe_reload_check/1`), the same relationship `change_history/0` has
   to `subscribe_classes/1`.
 
@@ -2848,7 +2797,7 @@ defmodule BtAttach.Workspace do
   @doc """
   Working-tree git status for the workspace project root (ADR 0082, BT-2586).
 
-  The cockpit's post-flush, human-facing VCS surface. Dispatches the `git-status`
+  Dispatches the `git-status`
   operation (BT-5205; a shell-out to system `git` parsed into typed maps), so it
   runs where the `.bt` working tree lives. Returns
   `{:ok, status_map}` where `status_map` has `:branch`, `:upstream`, `:ahead`,
@@ -3102,37 +3051,6 @@ defmodule BtAttach.Workspace do
 
   defp pending_entry?(_), do: false
 
-  @doc """
-  Render a `FlushResult` summary map (ADR 0082 `Workspace flush`) to a one-line
-  status string for the page. Pure (no RPC), so it is unit-tested directly.
-
-  Over distribution the workspace returns an atom-keyed map; keys are read
-  defensively (atom or string) so an unexpected shape degrades to `inspect/1`
-  rather than crashing the pane. Conflicts and skipped (non-flushable) counts are
-  appended when present, since they are the recoverable conditions the user acts
-  on.
-  """
-  def format_flush_summary(summary) when is_map(summary) do
-    flushed = summary_field(summary, :flushed, 0)
-    files = summary |> summary_field(:files, []) |> List.wrap()
-    conflicts = summary |> summary_field(:conflicts, []) |> List.wrap()
-    skipped = summary |> summary_field(:skipped, []) |> List.wrap()
-    # BT-5776: a reload the flush ran (a moved class) whose protocol recheck
-    # kept the class on the old provisions.
-    warnings = summary |> summary_field(:warnings, []) |> List.wrap()
-
-    base = "Flushed #{flushed} change(s) across #{length(files)} file(s)"
-
-    parts =
-      [base]
-      |> maybe_append(conflicts != [], "#{length(conflicts)} conflict(s)")
-      |> maybe_append(skipped != [], "#{length(skipped)} skipped")
-
-    Enum.join(parts ++ Enum.map(warnings, &"Warning: #{&1}"), " · ")
-  end
-
-  def format_flush_summary(other), do: inspect(other)
-
   # Conflicts of a file that was written all the same.
   @written_conflicts ~w(old_file_kept flush_marker_failed)
 
@@ -3140,8 +3058,8 @@ defmodule BtAttach.Workspace do
   The conflicts of a `FlushResult` summary as an error message, or `nil` when it
   has none (BT-5206). A flush that returns conflicts did not write those files, or
   did not finish with them (their `detail` then says what is left to do), so a
-  caller shows this in place of its success message. Keys are read as
-  `format_flush_summary/1` reads them (atom or string).
+  caller shows this in place of its success message. Keys are atoms, or
+  strings.
   """
   @spec format_flush_conflicts(term()) :: String.t() | nil
   def format_flush_conflicts(summary) when is_map(summary) do

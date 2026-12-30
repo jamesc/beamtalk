@@ -43,12 +43,11 @@ defmodule BtAttachWeb.Live.EditorHelp do
 
   @doc """
   What is wrong in `code`. Its `"mode"` says whether it is a method (BT-2569); the facade takes
-  no other than it knows. `source_path` is the file it is from, for that project's rules
-  (BT-4583): never from the browser, which could name any file.
+  no other than it knows.
   """
-  def diagnostics(socket, params, source_path \\ nil) do
+  def diagnostics(socket, params) do
     with {asked, ctx} <- question(socket, params),
-         asked = Map.merge(asked, %{mode: Map.get(params, "mode"), source_path: source_path}),
+         asked = Map.put(asked, :mode, Map.get(params, "mode")),
          {:ok, list} when is_list(list) <- Facade.dispatch(:diagnostics, asked, ctx) do
       %{"diagnostics" => list}
     else

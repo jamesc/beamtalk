@@ -1,11 +1,10 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 //
-// CmEditor — a CodeMirror 6 code editor LiveView hook (BT-2538). Replaces the
-// transparent-textarea-over-<pre> overlay (the old CodeEditor + SelectionTracker
-// hooks): CodeMirror owns the text, selection, history, scrolling and syntax
-// highlighting in one real editor, which fixes the caret/highlight drift of the
-// overlay. Highlighting comes from the shared regex highlighter (bt_highlight.js).
+// CmEditor — a CodeMirror 6 code editor LiveView hook (BT-2538), for a method that
+// is edited and for the boxes that take code. CodeMirror owns the text, selection,
+// history, scrolling and syntax highlighting. Highlighting comes from the shared
+// regex highlighter (bt_highlight.js).
 //
 // LiveView form integration — CodeMirror is NOT a form control, so the posted
 // value must still come from a real field. Expected DOM (rendered by the
@@ -13,29 +12,23 @@
 // div that CodeMirror mounts into:
 //
 //   <div id="…" phx-hook="CmEditor"
-//        data-select-event="select_workspace"   (optional: report selection)
 //        data-placeholder="…">                  (optional)
-//     <textarea name="expr" phx-update="ignore" hidden>…server value…</textarea>
+//     <textarea name="source" phx-update="ignore" hidden>…server value…</textarea>
 //     <div class="cm-host" id="…-cm" phx-update="ignore"></div>
 //   </div>
 //
-// The hidden <textarea> keeps its `name` (expr / source) and is marked
+// The hidden <textarea> keeps its `name` and is marked
 // `phx-update="ignore"`, so it is the hook's to own: CodeMirror is the source of
 // truth, and on every edit we mirror the doc into that textarea and dispatch
 // `input` (driving phx-change where the form wants it). Marking it ignore is
 // essential — otherwise an unrelated server re-render makes morphdom reset the
 // textarea to the last server value, silently reverting the editor and sending a
-// stale value on submit. The existing `eval` / `save_method` / `edit_source`
-// handlers and the LiveView tests driving `render_submit(%{expr: …})` are
-// unaffected (they read the form param / DOM value the hook keeps current).
-// `phx-update="ignore"` on the CodeMirror host likewise keeps morphdom off its
-// DOM. Server→editor pushes aren't needed: the server only ever echoes the
-// submitted value (which the editor already holds), and surfaces that load
-// distinct content (the method-editor tabs) by re-keying the element to remount.
+// stale value on submit. `phx-update="ignore"` on the CodeMirror host likewise keeps
+// morphdom off its DOM. Other content is loaded by re-keying the element, which
+// mounts it again; only the Workspace panel's text is set by the server.
 //
-// Keyboard chords (⌘D/⌘P/⌘I/⌘S) are intentionally NOT bound here: they live on
-// the surrounding <form>'s KeyboardShortcuts hook and a keydown inside the editor
-// bubbles up to it, so the same chords work whether or not focus is in the editor.
+// ⌘S is NOT bound here: it is on the surrounding <form>'s KeyboardShortcuts hook, and
+// a keydown inside the editor bubbles up to it.
 
 import { closeCompletion } from "@codemirror/autocomplete"
 import { EditorSelection, EditorState, Prec } from "@codemirror/state"
@@ -49,7 +42,6 @@ import {
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands"
 import { indentUnit } from "@codemirror/language"
 import { beamtalkHighlighting } from "./bt_highlight"
-import { inlineResultsField, addInlineResult } from "./inline_results"
 import { backendCompletion, completionQuery, takeCompletion } from "./cm_autocomplete"
 import { backendHover, hoverQuery } from "./cm_hover"
 import { backendLint, lintQuery, refreshLint } from "./cm_lint"
@@ -82,28 +74,11 @@ export const CmEditor = {
       return
     }
 
-    this.selectEvent = this.el.dataset.selectEvent || null
-    // Tab-id stamp (BT-2549): the method editor re-keys this element per active
-    // tab, so `data-tab-id` captures the tab THIS editor instance edits. We send
-    // it with every selection push; the server ignores any push whose stamp ≠ the
-    // active tab, so a `select_source` the departing editor dispatched just before
-    // `destroyed()` can't re-populate `:edit_selection` with stale coordinates
-    // after a tab switch. Absent (Workspace editor) → null, which that handler
-    // doesn't read.
+    // Which editor asks (BT-4463): the server resolves "next" to the class and side of the
+    // method that is edited. The boxes that take code have none.
     this.tabId = this.el.dataset.tabId || null
-    this.lastSelection = null
-    this.hadSelection = false
-    // Opt-in to inline eval results (BT-2542). Only the Workspace editor sets
-    // data-inline-results; the REPL input (BT-2543) shows results in its own
-    // scrollback, and it diverges further (Enter submits, ↑/↓ recall history), so
-    // it ships as a sibling hook (repl_input.js) rather than a flag here.
-    this.inlineResults = this.el.dataset.inlineResults === "true"
-    // Opt-in to backend-driven autocomplete (BT-2544). The Workspace editor sets
-    // data-autocomplete; the method-editor tabs can adopt it by adding the same
-    // attribute (the completion source is editor-agnostic — it round-trips the
-    // current line to the live image). Never enabled for a read-only editor.
+    // Completion from the running system (BT-2544).
     const autocomplete = this.el.dataset.autocomplete === "true"
-    const readOnly = this.field.readOnly || this.el.dataset.readonly === "true"
     const placeholderText = this.el.dataset.placeholder || ""
 
     const extensions = [
@@ -111,28 +86,17 @@ export const CmEditor = {
       drawSelection(),
       indentUnit.of("  "),
       EditorState.tabSize.of(2),
-      // ⌘D/⌘P/⌘I are NOT bound here: they're the Workspace's Do-it/Print-it/
-      // Inspect-it chords, handled by the form's KeyboardShortcuts hook when the
-      // keydown bubbles out of the editor. defaultKeymap has no Mod-d/p/i binding
-      // (selectNextOccurrence lives in @codemirror/search, which we don't bundle),
-      // so these chords pass straight through. Tab indents; Enter stays a newline.
+      // Tab indents; Enter stays a newline, unless the box runs what is written.
       keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
       beamtalkHighlighting(),
-      EditorView.editable.of(!readOnly),
-      EditorState.readOnly.of(readOnly),
+      highlightActiveLine(),
       EditorView.updateListener.of((u) => this.onUpdate(u)),
     ]
-    // Active-line highlighting tracks the editing cursor, so it only makes sense
-    // where there is one. A read-only pane (docs viewer, native viewer,
-    // class-definition source) mounts with its cursor defaulted to line 1, which
-    // would otherwise paint that line with a permanent, meaningless highlight.
-    if (!readOnly) extensions.push(highlightActiveLine())
     if (this.el.dataset.wrap === "true") extensions.push(wrapUnderIndent())
     if (placeholderText) extensions.push(placeholderExt(placeholderText))
     if (this.el.dataset.label) {
       extensions.push(EditorView.contentAttributes.of({ "aria-label": this.el.dataset.label }))
     }
-    if (this.inlineResults) extensions.push(inlineResultsField)
     // Where the text is a message to an object, what is asked about it is asked with
     // the object's name in front of its first line (data-receiver). What is asked
     // is about one line: `before` has the lines above it, and a completion, which
@@ -256,50 +220,27 @@ export const CmEditor = {
       this.view.focus()
     })
     // Backend-driven autocomplete (BT-2544): candidates come from the live image
-    // via the `complete` LiveView event. Read-only editors never complete.
-    if (autocomplete && !readOnly) {
-      extensions.push(backendCompletion(completionQuery(ask)))
-    }
+    // via the `complete` LiveView event.
+    if (autocomplete) extensions.push(backendCompletion(completionQuery(ask)))
     // Live-image hover (BT-2555): signature + doc-comment tooltips sourced from
-    // the live session via the `hover` event. Always enabled — even on a
-    // read-only editor — because hover runs no user code (`:read` capability),
-    // so an Observer hovers too, and the method-editor tabs get it for free.
+    // the live session via the `hover` event, which runs no user code (`:read`).
     extensions.push(backendHover(hoverQuery(ask, this.tabId)))
     // Live parse-only diagnostics (BT-2556): error/warning squiggles sourced
-    // from the live compiler via the `diagnostics` event. Only for editable
-    // editors — a read-only buffer has nothing to fix, so squiggles would just
-    // be noise. The source debounces (idle delay) so typing never floods the
-    // workspace; the op runs no user code (`:read`, parse-only).
-    // data-lint-mode (BT-2569) selects the parse grammar the backend analyses the
-    // buffer under. The method-editor *method* tabs set "method" (the buffer is a
-    // bare method body — `=>` is not a valid top-level token, so the default
-    // script grammar false-positives); the Workspace editor + the :def tab leave
-    // it unset → "expression" on the server. Re-read per mount, so a tab switch
-    // (which re-keys this element) picks up the new tab's mode.
-    // BT-2670: a native (.erl) buffer uses lint-mode "erlang" — the backend's
-    // parse-only diagnostics analyse Beamtalk, not Erlang, so live-linting an
-    // Erlang buffer would just emit false squiggles. Skip the backend lint there;
-    // the authoritative diagnostics come from the `Compile & Reload` (save) round
-    // trip, which runs the real `erlc` and surfaces structured errors inline.
-    // A message without its receiver does not parse on its own either.
-    if (!readOnly && !receiver && this.el.dataset.lintMode !== "erlang") {
+    // from the live compiler via the `diagnostics` event. The source debounces (idle
+    // delay) so typing never floods the workspace; the op runs no user code (`:read`,
+    // parse-only). data-lint-mode (BT-2569) selects the grammar: a method that is
+    // edited sets "method" (`=>` is not a valid top-level token); without it the
+    // server takes "expression". A message without its receiver does not parse on its
+    // own.
+    if (!receiver) {
       const lintMode = this.el.dataset.lintMode || null
       extensions.push(backendLint(lintQuery(this.pushEvent.bind(this), lintMode, this.tabId)))
       this.handleEvent("lint_refresh", () => this.view && refreshLint(this.view))
     }
     // Ctrl/Cmd-click go-to-definition (BT-2666): modifier-click a class name or a
-    // selector send to open its definition / implementor(s). Skipped for native
-    // (.erl) buffers — the server resolves against the Beamtalk live image, so a
-    // class/selector lookup there would just no-op — and for read-only panes
-    // (docs / native viewers), keeping those panes unaffected per the AC. The
-    // resolution is server-side (the `goto_definition` event), so it works the
-    // same in the Workspace editor and the method-editor tabs.
-    if (!readOnly && this.el.dataset.lintMode !== "erlang") {
-      extensions.push(gotoDefinition(gotoQuery(ask)))
-    }
-    // Backend autocomplete is likewise Beamtalk-aware, so it is skipped above for
-    // native buffers via the `autocomplete && !readOnly` gate only when the host
-    // sets it; native editors do not request completion.
+    // selector send to open its definition / implementor(s). The server resolves it
+    // (the `goto_definition` event).
+    extensions.push(gotoDefinition(gotoQuery(ask)))
 
     this.view = new EditorView({
       state: EditorState.create({
@@ -320,12 +261,6 @@ export const CmEditor = {
       this.view.focus()
     }
 
-    // Print it inserts the result inline (BT-2542): the server pushes the
-    // rendered result here after eval; we drop it as a collapsible block widget
-    // after the evaluated region. Only registered for the Workspace editor.
-    if (this.inlineResults) {
-      this.handleEvent("ws_insert_result", (payload) => this.insertInlineResult(payload))
-    }
   },
 
   destroyed() {
@@ -337,9 +272,6 @@ export const CmEditor = {
   onUpdate(update) {
     if (update.docChanged) this.syncField(update)
     if (this.enteredAt) this.enteredAt = this.enteredAt.map(update.changes)
-    if (this.selectEvent && (update.selectionSet || update.docChanged)) {
-      this.reportSelection(update)
-    }
   },
 
   setText(text, at = text.length) {
@@ -359,54 +291,5 @@ export const CmEditor = {
       if (!this.recalling) this.past.leave()
     }
     this.field.dispatchEvent(new Event("input", { bubbles: true }))
-  },
-
-  // Anchor a `→ result` block widget after the evaluated region: the end of the
-  // selection if one is active (we evaluated the selection), else the end of the
-  // buffer (we evaluated the whole buffer). Anchoring at the END of that line's
-  // doc position lets the block widget render on the line(s) below it. No doc
-  // edit happens, so the eval path (which reads the mirrored textarea text) never
-  // sees the result and "evaluate buffer" stays pure code.
-  insertInlineResult(payload) {
-    if (!this.view || !payload || typeof payload.text !== "string") return
-    // push_event is page-wide; honour the server's element-id target so only the
-    // intended editor inserts even if a second editor also registered the handler.
-    if (payload.target && payload.target !== this.el.id) return
-    const state = this.view.state
-    const main = state.selection.main
-    // Prefer the server-echoed anchor (the evaluated selection's end at submit
-    // time) so a cursor move during the eval round-trip can't misplace the
-    // result; fall back to the live selection/buffer end. Clamp in case the doc
-    // shrank while waiting.
-    const fallback = main.empty ? state.doc.length : main.to
-    const raw = payload.anchor != null ? payload.anchor : fallback
-    const anchor = Math.min(Math.max(raw, 0), state.doc.length)
-    const pos = state.doc.lineAt(anchor).to
-    // Scroll to the widget position (not the cursor): this is a pure-effect
-    // transaction with no selection move, so `scrollIntoView: true` would target
-    // the unchanged cursor and leave a result below the fold unrevealed.
-    this.view.dispatch({
-      effects: [addInlineResult.of({ pos, text: payload.text }), EditorView.scrollIntoView(pos)],
-    })
-  },
-
-  reportSelection(update) {
-    const range = update.state.selection.main
-    // Skip cursor-only moves (range.empty): they'd push text:"" to the server on
-    // every keystroke — a no-op re-render (only the "evaluates buffer/selection"
-    // label). Still send ONE empty report when collapsing a prior non-empty
-    // selection, so `ws_selection` is cleared and eval falls back to the buffer.
-    if (range.empty && !this.hadSelection) return
-    this.hadSelection = !range.empty
-    const text = update.state.sliceDoc(range.from, range.to)
-    const key = range.from + ":" + range.to + ":" + text
-    if (key === this.lastSelection) return
-    this.lastSelection = key
-    this.pushEvent(this.selectEvent, {
-      text,
-      start: range.from,
-      end: range.to,
-      tab_id: this.tabId,
-    })
   },
 }

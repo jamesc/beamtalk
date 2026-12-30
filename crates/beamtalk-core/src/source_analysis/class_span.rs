@@ -56,8 +56,8 @@
 //! this resolver's span starts at the class's own declaration line and never
 //! backs up across `///` lines. The `:def` tab's skeleton never carries the
 //! doc comment either (it is a separate, independently-fetched surface —
-//! `browse_class_definition/1`'s `comment` field, rendered as "Class
-//! comment" per `workspace_live.ex`'s `doc_summary_label/1`).
+//! `browse_class_definition/1`'s `comment` field, the class's
+//! comment on its page in the IDE).
 //!
 //! - **start**: the beginning of the class's own declaration line (including
 //!   indentation and any leading modifier keywords, which are part of

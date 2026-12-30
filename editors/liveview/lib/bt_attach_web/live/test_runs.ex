@@ -4,12 +4,11 @@
 defmodule BtAttachWeb.Live.TestRuns do
   @moduledoc """
   Runs the project's tests in the workspace, and stops them (BT-2557). A run can take
-  minutes, so it is a task of the page (`:test_op`), as is finding the tests (`:test_discover`);
-  the page passes their answers to `handle_async/3`, and `handle_info/2` what a stop that failed
-  says. Only the last run counts: an earlier one is stopped before the next is sent.
+  minutes, so it is a task of the page (`:test_op`); the page passes its answer to
+  `handle_async/3`, and `handle_info/2` what a stop that failed says. Only the last run counts: an earlier one is stopped before the next is sent.
   """
 
-  import Phoenix.Component, only: [assign: 2, assign: 3]
+  import Phoenix.Component, only: [assign: 2]
   import Phoenix.LiveView, only: [start_async: 3, cancel_async: 3]
 
   require Logger
@@ -28,52 +27,6 @@ defmodule BtAttachWeb.Live.TestRuns do
   def handle_info({:test_runs_unstopped, runs}, socket) when is_list(runs),
     do: {:noreply, note_unstopped(socket, runs)}
 
-  # BT-2599: the off-socket test-catalogue discovery (`discover_test_classes/1` →
-  # `list_tests`, `:read`) completed. We fold the raw dispatch outcome onto the
-  # socket through the pure `apply_test_classes/3` helper — the same path the
-  # load-tests re-discovery uses — so the async and sync callers agree. The
-  # `keep_error?` flag (set by the partial-load re-discovery) rides a transient
-  # assign so a *successful* re-discovery doesn't clear a partial-load banner.
-  def handle_async(:test_discover, {:ok, result}, socket) do
-    keep_error? = socket.assigns[:tests_discover_keep_error] || false
-
-    {:noreply,
-     socket
-     |> apply_test_classes(result, keep_error?)
-     |> assign(:tests_discover_keep_error, false)}
-  end
-
-  # A newer discovery (rapid double-refresh / open-then-refresh) `cancel_async`-ed
-  # this one — a no-op, mirroring the `:git_load` / `:test_op` cancellation. The
-  # replacement task already reset `test_classes` to the nil sentinel, so the
-  # pane stays in its "discovering" state until that newer result lands.
-  def handle_async(:test_discover, {:exit, :cancelled}, socket), do: {:noreply, socket}
-
-  # The discovery task crashed/exited. Degrade to a `tests_error` rather than
-  # taking down the socket (matching the `:git_load` / `:test_op` crash handlers).
-  # Leave `test_classes` at the nil sentinel so the pane shows only the error —
-  # not the misleading "No TestCase subclasses" empty-state — and retries on the
-  # next open/refresh.
-  #
-  # BT-3358: an uncancelled tab-open discovery can crash after a `:test_op`
-  # result already set `tests_error` — same clobber risk `apply_test_classes/3`
-  # guards against, so this must not overwrite a `:run_load`-owned error either.
-  def handle_async(:test_discover, {:exit, reason}, socket) do
-    Logger.error("test discovery crashed: #{inspect(reason)}", domain: [:beamtalk, :liveview])
-
-    socket = assign(socket, test_classes: nil, tests_discover_keep_error: false)
-
-    if socket.assigns[:tests_error_owner] == :run_load do
-      {:noreply, socket}
-    else
-      {:noreply,
-       assign(socket,
-         tests_error: "Couldn't discover tests — the discovery failed unexpectedly.",
-         tests_error_owner: :discover
-       )}
-    end
-  end
-
   # BT-2597: the off-socket test run/load (`start/2`)
   # completed. The task tags its dispatch result `{:run, _}` or `{:load, _}` so
   # the right result-application path runs; either way the op is no longer in
@@ -89,8 +42,7 @@ defmodule BtAttachWeb.Live.TestRuns do
        tests_running: false,
        test_op_run: nil,
        test_results: nil,
-       tests_error: @unstopped_error,
-       tests_error_owner: :run_load
+       tests_error: @unstopped_error
      )}
   end
 
@@ -106,117 +58,28 @@ defmodule BtAttachWeb.Live.TestRuns do
   # `start_async(:test_op, …)` (in `start/2`) that has
   # already set `tests_running: true` — so the replacement task owns the running
   # state. A future standalone `cancel_async(:test_op, …)` (e.g. a Cancel button)
-  # would need to reset `tests_running` itself. Mirrors the `:git_load` no-op.
+  # would need to reset `tests_running` itself.
   def handle_async(:test_op, {:exit, :cancelled}, socket), do: {:noreply, socket}
 
   def handle_async(:test_op, {:exit, reason}, socket) do
     Logger.error("test run/load crashed: #{inspect(reason)}", domain: [:beamtalk, :liveview])
 
     # Clear any prior run's results so a stale pass/fail table can't sit beside
-    # the crash banner (a torn read) — matching the `:git_load` crash handler and
-    # the `apply_test_result/2` dispatch-error path.
+    # the crash banner (a torn read), as in `apply_test_result/2`.
     {:noreply,
      assign(socket,
        tests_running: false,
        test_op_run: nil,
        test_results: nil,
-       tests_error: "The test run failed unexpectedly.",
-       tests_error_owner: :run_load
+       tests_error: "The test run failed unexpectedly."
      )}
-  end
-
-  # ── Test-runner pane data source (BT-2557) ──────────────────────────────────
-
-  # Discover the live image's TestCase subclasses + selectors (`list_tests`,
-  # `:read`). Although `:read` reflection is usually fast, it is still a blocking
-  # workspace RPC: against a slow/unresponsive node the ~5s timeout would stall
-  # the LiveView process (first Tests-tab open / every manual Refresh). So it
-  # runs off-socket in a `:test_discover` `start_async` task, mirroring the test
-  # run/load `:test_op` (BT-2597) and the git panel's `:git_load` (BT-2590). A
-  # rapid double-refresh / open-then-refresh `cancel_async`-es the prior probe so
-  # only the latest result wins; the result lands in
-  # `handle_async(:test_discover, …)`. The `test_classes` nil sentinel is
-  # preserved meanwhile so the pane shows its "discovering" state rather than the
-  # misleading "No TestCase subclasses" empty-state.
-  # `keep_error?` is set by the load-tests re-discovery path: a partial load has
-  # already populated `tests_error` with its compile-error summary, and a
-  # *successful* discovery must NOT clear it (it would swallow the partial-load
-  # banner). The flag rides a transient assign that `handle_async/3` consumes.
-  # Public: `BtAttachWeb.Live.Dock`'s `ensure_test_classes/1` (BT-3295, the
-  # `dock_tab`/`:test` meta-command lazy-load) calls it directly.
-  def discover_test_classes(socket, keep_error? \\ false) do
-    ctx = RequestContext.build(socket)
-
-    socket
-    |> assign(:tests_discover_keep_error, keep_error?)
-    |> cancel_async(:test_discover, :cancelled)
-    |> start_async(:test_discover, fn ->
-      # Off the LiveView process — capture only `ctx`, never `socket`.
-      Facade.dispatch(:list_tests, %{}, ctx)
-    end)
-  end
-
-  # Apply a completed `list_tests` dispatch to the socket. Pure (no dispatch);
-  # shared by `handle_async(:test_discover, …)` so the async path and the
-  # load-tests re-discovery agree (mirrors `apply_test_result/2` and
-  # `apply_git_status/2`). A dispatch failure / RBAC denial renders a
-  # `tests_error` rather than crashing the pane, mirroring `apply_changes/2`.
-  #
-  # On success we normally clear `tests_error` (a stale failure heals), but when
-  # `keep_error?` is true (a partial load is showing its compile-error summary)
-  # we leave `tests_error` intact so the banner survives the re-discovery.
-  #
-  # BT-3358: `run_tests`/`load_tests` never cancel an already-in-flight
-  # tab-open `:test_discover` task (there is no reason to — discovery isn't
-  # itself owner-gated and a `run_tests` doesn't need fresher classes), so
-  # that stale discovery's `handle_async` can land *after* a `:test_op`
-  # result already set `tests_error`. `tests_error_owner` names whoever wrote
-  # the CURRENT `tests_error`: only touch it here when it isn't `:run_load` —
-  # a discovery result (success or failure, below) must never overwrite a
-  # fresher run/load error, whichever order the two async tasks finish in.
-  defp apply_test_classes(socket, {:ok, classes}, keep_error?) when is_list(classes) do
-    socket = assign(socket, :test_classes, classes)
-
-    cond do
-      socket.assigns[:tests_error_owner] == :run_load -> socket
-      keep_error? -> socket
-      true -> assign(socket, tests_error: nil, tests_error_owner: nil)
-    end
-  end
-
-  defp apply_test_classes(socket, {:error, reason}, _keep_error?) do
-    # Leave the catalogue as the nil sentinel (not []) so the pane shows only
-    # the error — not the misleading "No TestCase subclasses" empty-state —
-    # and so re-opening the tab retries discovery (a transient failure heals).
-    if socket.assigns[:tests_error_owner] == :run_load do
-      assign(socket, :test_classes, nil)
-    else
-      assign(socket,
-        test_classes: nil,
-        tests_error: FacadeError.render(reason),
-        tests_error_owner: :discover
-      )
-    end
-  end
-
-  defp apply_test_classes(socket, _other, _keep_error?) do
-    if socket.assigns[:tests_error_owner] == :run_load do
-      assign(socket, :test_classes, nil)
-    else
-      assign(socket,
-        test_classes: nil,
-        tests_error: FacadeError.render(:unexpected_test_result),
-        tests_error_owner: :discover
-      )
-    end
   end
 
   # Run all tests (`class` = nil) or a single class (`run_tests`, `:change`).
   #
   # BT-2597: the run compiles + evaluates user code on the workspace node, which
   # can take seconds for a large suite — so it runs off-socket in a `:test_op`
-  # `start_async` task (mirroring the git panel's `:git_load`, BT-2590) rather
-  # than blocking the LiveView process. A rapid second action `cancel_async`-es
+  # `start_async` task rather than blocking the LiveView process. A rapid second action `cancel_async`-es
   # the in-flight op so only the latest result wins. The result lands in
   # `handle_async(:test_op, …)`; `tests_running` disables the controls meanwhile.
   @doc "Run the tests of `class`, or all with nil. An earlier run is stopped first."
@@ -250,8 +113,6 @@ defmodule BtAttachWeb.Live.TestRuns do
     |> assign(
       tests_running: true,
       tests_error: nil,
-      tests_error_owner: nil,
-      tests_warning: nil,
       test_op_run: run
     )
     |> cancel_async(:test_op, :cancelled)
@@ -341,8 +202,7 @@ defmodule BtAttachWeb.Live.TestRuns do
       tests_running: false,
       test_op_run: nil,
       test_results: nil,
-      tests_error: "Test run stopped.",
-      tests_error_owner: :run_load
+      tests_error: "Test run stopped."
     )
   end
 
@@ -459,25 +319,22 @@ defmodule BtAttachWeb.Live.TestRuns do
   def new_run_id, do: 18 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
 
   # Apply a completed `run_tests` dispatch to the socket. Pure (no dispatch);
-  # shared by `handle_async/3` so the async path and any future sync caller agree
-  # (mirrors `apply_git_status/2`). An error (incl. a non-Owner RBAC denial)
+  # shared by `handle_async/3` so the async path and any future sync caller agree An error (incl. a non-Owner RBAC denial)
   # surfaces as `tests_error` and clears any stale results.
   defp apply_test_result(socket, {:ok, result}) when is_map(result),
-    do: assign(socket, test_results: result, tests_error: nil, tests_error_owner: nil)
+    do: assign(socket, test_results: result, tests_error: nil)
 
   defp apply_test_result(socket, {:error, reason}),
     do:
       assign(socket,
         test_results: nil,
-        tests_error: FacadeError.render(reason),
-        tests_error_owner: :run_load
+        tests_error: FacadeError.render(reason)
       )
 
   defp apply_test_result(socket, _other),
     do:
       assign(socket,
         test_results: nil,
-        tests_error: FacadeError.render(:unexpected_test_result),
-        tests_error_owner: :run_load
+        tests_error: FacadeError.render(:unexpected_test_result)
       )
 end

@@ -25,11 +25,11 @@ erl_crash.dump
 # Ignore package tarball (built via "mix hex.build").
 bt_attach-*.tar
 
-# Assets compiled by esbuild/tailwind (run "mix assets.build"). The source
+# Assets compiled by esbuild (run "mix assets.build"). The source
 # lives in assets/; only the build output under priv/static/assets/ is ignored.
 /priv/static/assets/
 
-# esbuild/tailwind run as standalone binaries, but the JS bundle now has a real
+# esbuild runs as a standalone binary, but the JS bundle now has a real
 # npm dep (CodeMirror, BT-2538) that esbuild bundles into app.js — so
 # node_modules is build-only and ignored, while package-lock.json is COMMITTED
 # for reproducible `npm ci`.

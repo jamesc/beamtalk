@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 //
-// Backend-driven autocomplete for the cockpit's CodeMirror editors (BT-2544).
+// Backend-driven autocomplete for the CodeMirror editors (BT-2544).
 // Completion candidates come from the LIVE IMAGE, not a client-side guess: a
 // CodeMirror `CompletionSource` round-trips the current line up to the caret to
 // the LiveView (`complete` event), which dispatches the term-returning `complete`
@@ -9,10 +9,8 @@
 // the CLI REPL uses, BT-783). The op runs no user code (pure reflection/index),
 // so it is safe for the Observer role (`:read` capability).
 //
-// Shared by `cm_editor.js` (Workspace editor; the method editor can opt in too)
-// and `repl_input.js` (REPL composer): each passes a `requestCompletions`
-// callback that resolves to a `string[]` of server-ranked candidates. We keep
-// the server's order via a descending `boost` so CodeMirror does not re-sort
+// `cm_editor.js` passes a `requestCompletions` callback that resolves to the
+// server-ranked candidates. We keep the server's order via a descending `boost` so CodeMirror does not re-sort
 // alphabetically and lose the ranking.
 
 import {

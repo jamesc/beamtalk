@@ -39,12 +39,11 @@ defmodule BtAttach.Facade do
   # Each class is checked against the runtime's op table (`@wire_ops` below).
   @ops %{
     eval: :change,
-    # BT-5081: stop the eval running in the caller's own session (the dock's
-    # Stop control). Same capability as `eval` — whoever may start code may
-    # stop it, and an Observer has nothing running to stop.
+    # BT-5081: stop the eval running in the caller's own session (Stop).
+    # Same capability as `eval` — whoever may start code may stop it, and an Observer has nothing running to stop.
     interrupt: :change,
     save: :change,
-    # ADR 0082 Phase 5 (BT-2293): the System Browser save/flush affordances.
+    # ADR 0082 Phase 5 (BT-2293): new classes and undoing.
     # `new_class` creates a brand-new class from source at a target path
     # (`Workspace newClass:at:`); `revert` undoes one pending in-memory method
     # patch (`Workspace changes revert:`). Both install/run code (compile +
@@ -62,8 +61,7 @@ defmodule BtAttach.Facade do
     rename_method: :change,
     flush: :save,
     # BT-2590: read the workspace `autoflush` setting (ADR 0082 Phase 4) so the
-    # cockpit can skip a redundant post-save git refresh when autoflush is off
-    # (an in-memory-only save leaves the working tree untouched). Pure settings
+    # page can say whether a save goes to its file at once. Pure settings
     # read — runs no user code — so it is `:read`, safe for the Observer role.
     autoflush: :read,
     # The project's name, for `/next`.
@@ -91,7 +89,7 @@ defmodule BtAttach.Facade do
     # declared secret is left out there, so it is an Observer read, like `actors`.
     crashes: :read,
     subscribe_crashes: :read,
-    # BT-5825 (ADR 0092): the dock's Processes pane. `processes` is the
+    # BT-5825 (ADR 0092): the Processes page. `processes` is the
     # default-scope supervision-tree snapshot (runtime plumbing filtered), a
     # read of process structure that runs no user code, scoped like `actors`.
     # `processes_system` is the whole-node view (runtime internals, other
@@ -100,11 +98,11 @@ defmodule BtAttach.Facade do
     processes: :read,
     processes_system: :change,
     complete: :read,
-    # BT-2555: live-image hover docs for the cockpit editors. Like `complete`,
+    # BT-2555: live-image hover docs for the editors. Like `complete`,
     # it triggers no user code (pure reflection over the live class registry +
     # stored doc-comments), so it is `:read` — the Observer role may hover.
     hover: :read,
-    # BT-2556: parse-only live diagnostics for the cockpit editors. The buffer is
+    # BT-2556: parse-only live diagnostics for the editors. The buffer is
     # parsed + semantically checked for DIAGNOSIS ONLY (no codegen, no install, no
     # eval, no ChangeLog) — pure analysis, no user code — so it is `:read` and the
     # Observer role may see diagnostics.
@@ -118,8 +116,8 @@ defmodule BtAttach.Facade do
     command: :read,
     erlang_help: :read,
     changes: :read,
-    # ADR 0096 (BT-2488): the System Browser browse facade — four read-only
-    # ops backing the four-pane navigator. They trigger no user code (pure
+    # ADR 0096 (BT-2488): reading the code — four read-only
+    # ops. They trigger no user code (pure
     # reflection + xref + stored source text, ADR 0091 Decision 4), so they are
     # safe for the Observer role: an observer can browse classes, protocols,
     # method source, and class definitions without any code-execution power.
@@ -137,7 +135,7 @@ defmodule BtAttach.Facade do
     # no user code), so both are `:read`, safe for the Observer role.
     browse_native_modules: :read,
     browse_native_module_source: :read,
-    # BT-2903 (ADR 0108 Phase 8): the "Type Aliases" System Browser category.
+    # BT-2903 (ADR 0108 Phase 8): the type aliases.
     # Aliases erase at compile time (no BEAM module, no live process), so this
     # is pure `.app`-env metadata enumeration (BT-2903, `app_file.rs`) — no
     # user code, `:read`, safe for the Observer role, same guarantee as
@@ -157,8 +155,8 @@ defmodule BtAttach.Facade do
     # so it is `:read`, safe for the Observer role, scoped like the other
     # browse ops.
     browse_categories: :read,
-    # BT-2495 (Cockpit Phase 3): the navigation aids — Senders/Implementors
-    # popovers (`senders`/`implementors`) and the top-bar omni search (`symbols`).
+    # BT-2495: the navigation aids — senders and implementors, and the index of
+    # "Go to anything" (`symbols`).
     # Each is a thin `:read` facade over the navigation channel the LSP/MCP
     # already use (ADR 0096): `nav-query` (senders/implementors call sites, backed
     # by the `beamtalk_xref` index) and `nav-symbols` (the class+method outline).
@@ -180,7 +178,7 @@ defmodule BtAttach.Facade do
     # index). Pure xref, no user code, safe for the Observer role.
     callers_of_native_module: :read,
     # BT-4455: go-to-definition's keyword-selector resolver — the same
-    # recognizer cockpit hover uses, exposed as a `nav-query` kind. Pure
+    # recognizer hover uses, exposed as a `nav-query` kind. Pure
     # text scan, no user code, so `:read` (Observer may navigate).
     keyword_selector: :read,
     symbols: :read,
@@ -202,7 +200,7 @@ defmodule BtAttach.Facade do
     # `:read` too.
     reload_findings: :read,
     subscribe_reload_check: :read,
-    # ADR 0095 §5 / BT-2489 (Cockpit Phase 3): the live-Inspector tracking ops.
+    # ADR 0095 §5 / BT-2489: following an object while its page is open.
     # `subscribe_object`/`unsubscribe_object` arm a per-actor state-change push;
     # `pid_stats` reads live process metrics. All read-only — they trigger no
     # user code (a state-change *signal* plus `process_info` reflection), so they
@@ -213,29 +211,26 @@ defmodule BtAttach.Facade do
     # What stopping the object would do: its name, its supervisor, and whether that
     # starts it again.
     supervision: :read,
-    # BT-2557: the cockpit test-runner pane. `list_tests` discovers loaded
-    # TestCase subclasses + their selectors — pure reflection over the class
-    # registry, runs no test code — so it is `:read` (the Observer may list).
-    # `run_tests` compiles + EVALUATES the tests (mutating the image, just like
-    # `eval`), so it is `:change` — Owner-only, the same gate the eval form uses.
-    list_tests: :read,
-    # BT-7374: what is in the test files, loaded or not. Reads files, runs nothing.
+    # BT-7374: what is in the test files, loaded or not. Reads files, runs nothing, so
+    # an Observer may see it.
     project_tests: :read,
+    # BT-2557: compiles + EVALUATES the tests (mutating the image, just like
+    # `eval`), so it is `:change` — Owner-only, the same gate `eval` has.
     run_tests: :change,
     # BT-5728: the pane's Stop. Whoever may start a run may stop it, so
     # `:change` like `run_tests`.
     cancel_tests: :change,
     # BT-2557: load the project's test/ files into the live image (compiles +
     # loads user test code, mutating the image), so it is `:change` — Owner-only,
-    # the same gate `run_tests`/`eval` use. Populates the test-runner catalogue
-    # and the System Browser "Tests" group from an empty (src-only) image.
+    # the same gate `run_tests`/`eval` use. Puts the tests in an image that has
+    # only `src/`.
     load_tests: :change,
     # BT-7358: `:sync` in the Workspace. It compiles and loads the project's code.
     load_project: :change,
     # BT-7373: how the project's application is, and "Try again" when it doesn't run.
     application: :read,
     start_application: :change,
-    # ADR 0082 Amendment 1 (BT-2586): the cockpit git panel — the post-flush,
+    # ADR 0082 Amendment 1 (BT-2586): the git ops — the post-flush,
     # human-facing VCS surface (disk↔HEAD), distinct from the ChangeLog dirty
     # indicator (memory↔disk). Read ops (`git_status`/`git_diff`/`git_log`) are
     # pure inspection of the on-disk working tree — they run no user code — so
@@ -335,7 +330,6 @@ defmodule BtAttach.Facade do
     reload_findings: ["reload-findings"],
     pid_stats: ["pid-stats"],
     supervision: ["process-info"],
-    list_tests: ["list-tests"],
     project_tests: ["project-tests"],
     run_tests: ["test", "test-all"],
     cancel_tests: ["cancel-tests"],
@@ -450,12 +444,12 @@ defmodule BtAttach.Facade do
   defp invoke(:processes_system, _params, _ctx), do: client().system_supervision_tree()
 
   # ADR 0105 Phase 1 (BT-2779): current live snapshot of reload-induced
-  # findings — the workspace/cockpit UI's initial-load / manual-refresh
+  # findings — the page's first-load
   # counterpart to the `reload_check` push stream (`subscribe_reload_check`
   # below), same relationship `changes` has to `subscribe_classes`.
   defp invoke(:reload_findings, _params, _ctx), do: client().reload_findings()
 
-  # ADR 0096 (BT-2488): the four System Browser browse ops. Each returns a
+  # ADR 0096 (BT-2488): the four browse ops. Each returns a
   # `{:value, json_value}` live term (the wire-shaped browse rows) verbatim —
   # JSON only at the WebSocket edge. `side` defaults to `"instance"` (the
   # browser's default toggle); the selector / class params are required by the
@@ -508,11 +502,11 @@ defmodule BtAttach.Facade do
   end
 
   # BT-2648: enumerate a loaded package's hand-written native Erlang modules
-  # (no params) — the System Browser's native-modules section data source.
+  # (no params) — the source of the list of native modules.
   defp invoke(:browse_native_modules, _params, _ctx), do: client().browse_native_modules()
 
   # BT-2903 (ADR 0108 Phase 8): enumerate every loaded package's declared
-  # `type` aliases (no params) — the System Browser's "Type Aliases" section
+  # `type` aliases (no params) — the source of the list of them
   # data source.
   defp invoke(:browse_type_aliases, _params, _ctx), do: client().browse_type_aliases()
 
@@ -533,7 +527,7 @@ defmodule BtAttach.Facade do
       else: {:error, :invalid_params}
   end
 
-  # BT-2495: the Senders/Implementors popovers and the omni-search index. Each
+  # BT-2495: senders and implementors, and the symbol index. Each
   # routes to the matching navigation read on the workspace client (`nav-query` /
   # `nav-symbols`) and returns the live `{:value, _}` term verbatim. The selector
   # param is required by `senders`/`implementors`; `symbols` takes an optional
@@ -618,7 +612,7 @@ defmodule BtAttach.Facade do
   defp invoke(:hover, %{session_pid: pid, code: code} = params, _ctx) do
     context = %{before: Map.get(params, :before, ""), suffix: Map.get(params, :suffix, "")}
 
-    # BT-4463: a method editor also names the class (and side) it edits, so
+    # BT-4463: the editor of a method also names its class (and side), so
     # `self` / `super` receivers resolve. Both or neither.
     context =
       case params do
@@ -644,8 +638,7 @@ defmodule BtAttach.Facade do
   # role sees diagnostics too. A non-binary `code` is `:invalid_params` with no
   # dist call, matching `:complete`/`:hover`.
   # `mode` (BT-2569) selects the parse grammar: `"expression"` (default — a
-  # top-level script) or `"method"` (a bare method body, the System Browser
-  # method editor). Absent → `"expression"`, so the Workspace/REPL editors are
+  # top-level script) or `"method"` (a bare method body). Absent → `"expression"`, so the Workspace/REPL editors are
   # unaffected. A non-binary `code` is `:invalid_params` with no dist call.
   defp invoke(:diagnostics, %{session_pid: pid, code: code} = params, _ctx) do
     if is_pid(pid) and is_binary(code) do
@@ -656,17 +649,7 @@ defmodule BtAttach.Facade do
       # `Workspace.diagnostics/2`'s `is_binary(mode)` guard (BT-2569).
       mode = if Map.get(params, :mode) == "method", do: "method", else: "expression"
 
-      # `source_path` (BT-4583): the file a file-backed editor buffer edits,
-      # resolved server-side by the caller. Only a non-empty binary is
-      # forwarded; anything else (absent, nil, a non-binary) is a scratch
-      # buffer and takes the path-less call, so today's behaviour is kept.
-      case Map.get(params, :source_path) do
-        path when is_binary(path) and path != "" ->
-          client().diagnostics(pid, code, mode, path)
-
-        _ ->
-          client().diagnostics(pid, code, mode)
-      end
+      client().diagnostics(pid, code, mode)
     else
       {:error, :invalid_params}
     end
@@ -693,14 +676,11 @@ defmodule BtAttach.Facade do
 
   defp invoke(:erlang_help, _params, _ctx), do: {:error, :invalid_params}
 
-  # BT-2557: the cockpit test-runner pane. `list_tests` discovers test classes
-  # (no args, pure reflection). `run_tests` runs all tests (`class` is nil) or a
+  # BT-2557: `run_tests` runs all tests (`class` is nil) or a
   # single class (`class` is a binary). A non-binary, non-nil class is a bad
   # shape → `:invalid_params` with no dist call, matching the browse ops.
   # BT-5728: an optional binary `run` id lets `cancel_tests` stop the run or
   # load; anything else is `:invalid_params`.
-  defp invoke(:list_tests, _params, _ctx), do: client().list_tests()
-
   defp invoke(:project_tests, %{kind: kind} = params, _ctx) do
     case {kind, params} do
       {:classes, _} ->
@@ -732,8 +712,8 @@ defmodule BtAttach.Facade do
       else: {:error, :invalid_params}
   end
 
-  # BT-2557: load the project's test/ files into the live image so the runner
-  # catalogue + System Browser "Tests" group are populated.
+  # BT-2557: load the project's test/ files into the live image so that they
+  # can be run.
   # BT-7374: with `background`, the workspace goes on with it when the page is gone.
   defp invoke(:load_tests, %{background: true} = params, _ctx) do
     run = Map.get(params, :run)
@@ -879,7 +859,7 @@ defmodule BtAttach.Facade do
   # BT-2598: the class-lifecycle push stream. Registers the LiveView pid on the
   # `classes` stream so a `ClassLoaded`/`ClassRemoved` (including any hot
   # redefinition — an in-memory patch or the disk→image reload after a git
-  # revert) pushes a refresh trigger to the cockpit. Read capability (a
+  # revert) pushes a refresh trigger to the page. Read capability (a
   # subscription registration runs no user code), like the other subscribe ops.
   defp invoke(:subscribe_classes, %{pid: pid}, _ctx), do: client().subscribe_classes(pid)
 
@@ -914,7 +894,7 @@ defmodule BtAttach.Facade do
   defp invoke(:pid_stats, %{term: term}, _ctx), do: client().pid_stats(term)
   defp invoke(:supervision, %{term: term}, _ctx), do: client().supervision(term)
 
-  # ADR 0082 Amendment 1 (BT-2586): the cockpit git panel. Read ops take no
+  # ADR 0082 Amendment 1 (BT-2586): the git ops. Read ops take no
   # session/receiver context — they inspect the on-disk working tree directly.
   # `git_status`/`git_log` need no params; `git_diff` requires a binary `path`.
   defp invoke(:git_status, _params, _ctx), do: client().git_status()

@@ -30,12 +30,6 @@ defmodule BtAttachWeb.Live.Warnings do
   @spec below(String.t(), [warning()] | nil) :: String.t()
   def below(text, warnings), do: Enum.join([text | List.wrap(block(warnings))], "\n")
 
-  @doc "The status line `text`, followed by its warnings, each a single line."
-  @spec append(String.t(), [String.t()] | nil) :: String.t()
-  def append(text, warnings) when warnings in [nil, []], do: text
-
-  def append(text, warnings), do: text <> " — " <> Enum.join(warnings, "; ")
-
   defp parts(%{message: message, hint: hint}) when is_binary(hint) and hint != "",
     do: {message, hint}
 

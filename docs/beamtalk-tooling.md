@@ -1530,7 +1530,7 @@ What you typed for a method in `/next` and did not accept is still there after t
 - **Per-tab session isolation** — each browser tab gets its own workspace-supervised session via a per-tab `sessionStorage` token; bindings and loaded classes persist across evals
 - **Session resume** — reconnecting tabs (LiveView reconnect, page reload) resume their existing session within a grace window instead of starting fresh
 - **Logout and session revocation** — when an auth gate (OIDC / dev-auth) is active the top bar shows a "Log out" button. Logging out revokes the session server-side, so a copied cookie stops working immediately (revocations are ETS-tracked and swept after the session TTL)
-- **Eval queue cap** — at most 25 evaluations may be queued per tab; a 26th is refused with a visible error
+- **One evaluation at a time** — while one runs in a tab, another is not started there; *Stop* ends the running one
 - **Hot-reload coherence** — a method saved in one tab is immediately visible to evals in all tabs (inherent to the shared workspace node in the Attach topology)
 
 **Packaging:** The IDE ships on its own release lane (separate from the `beamtalk` toolchain bundle). `beamtalk ide` gets it for you; the other paths:
@@ -1610,7 +1610,7 @@ beamtalk test --property-replay "Class>>testSelector#1=p1.AAoA"                 
 | `--property-replay TOKEN` | | Runs exactly the one case a failure's replay token names, once, and no other test. A failing property prints its token on its `replay:` line |
 | `--property-timeout-cap S` | | The most a property test's deadline may be extended to, in seconds. Default 30, the ordinary test timeout |
 
-A flag beats its variable. The same options are the `test` operation's `propertySeed`, `propertyCases` and `propertyReplay` parameters (the REPL protocol and MCP's `test` tool), and `TestCase class run:replay:` replays a token from Beamtalk: `CounterTest run: #testRoundTrip replay: "CounterTest>>testRoundTrip#1=p1.AAoA"`. `--format json` carries the base seed as `property_seed` and each failing property's `property` object, with its `token` and `baseSeed` ([CLI machine-readable output](cli-json-output.md)); the `test` operation's entries and MCP's `test` tool carry the same object. The LiveView Tests pane has no control for them and runs the defaults.
+A flag beats its variable. The same options are the `test` operation's `propertySeed`, `propertyCases` and `propertyReplay` parameters (the REPL protocol and MCP's `test` tool), and `TestCase class run:replay:` replays a token from Beamtalk: `CounterTest run: #testRoundTrip replay: "CounterTest>>testRoundTrip#1=p1.AAoA"`. `--format json` carries the base seed as `property_seed` and each failing property's `property` object, with its `token` and `baseSeed` ([CLI machine-readable output](cli-json-output.md)); the `test` operation's entries and MCP's `test` tool carry the same object. The LiveView Tests page has no control for them and runs the defaults.
 
 `--profile` answers "why are my tests slow?": it prints the wall time and the top 10 actor methods by total time (calls, total and mean microseconds, errors), the same table `Tracing profile:` prints at the REPL. With `--format json` the report is the document's `profile` ([CLI machine-readable output](cli-json-output.md)). Native `EUnit` modules are not profiled.
 

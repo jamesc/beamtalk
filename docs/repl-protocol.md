@@ -731,7 +731,7 @@ missing.
 #### `load-tests` — Load the Project's Test Files (BT-2557)
 
 Load the project's `test/` `.bt` files into the live image so subsequent
-`list-tests` / `test-all` calls (the LiveView IDE Tests pane) see them. Plain
+`list-tests` / `test-all` calls (the LiveView IDE's Tests page) see them. Plain
 `load-project` defaults to `include_tests=false`, so a freshly-opened project
 loads only `src/` and the test catalogue starts empty. This op delegates to the
 same incremental sync as `load-project`, scoped to the project's `test/`
@@ -783,7 +783,7 @@ job and `cancel-tests` is an alias of `interrupt` for the run id, so the
 message is the job rule's `Interrupted`, BT-5934). If `cancel-tests`
 reaches the node before the run has registered, the run does not start and
 answers the same error. Without `run`, a test op cannot be stopped this way.
-`cancel-tests` is `change`, like the ops it stops; LiveView's Tests pane Stop
+`cancel-tests` is `change`, like the ops it stops; LiveView's Tests page Stop
 sends it, and so does Stop in the Workspace of `/next` for `:test` and `:sync`. Run ids are node-wide, not per session or connection, so any `change`
 client that knows an id can stop that run: a client should use an id that
 cannot be guessed (LiveView sends 144 random bits).

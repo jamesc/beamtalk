@@ -7,11 +7,6 @@ defmodule BtAttachWeb.Live.FacadeError do
   Every reason (a facade short-circuit such as an RBAC denial, a structured
   `#beamtalk_error{}` from the workspace, an unreachable workspace) goes through
   the one local renderer, `BtAttach.ErrorMessage` (BT-5728).
-
-  Extracted as a shared leaf module (BT-3291) so `BtAttachWeb.WorkspaceLive`
-  and its extracted panes (e.g. `BtAttachWeb.Live.Inspector`) render the same
-  facade-error copy rather than each keeping its own (AGENTS.md's
-  no-duplicate-implementations rule).
   """
 
   alias BtAttach.ErrorMessage
@@ -24,9 +19,7 @@ defmodule BtAttachWeb.Live.FacadeError do
   result, whichever of its two error shapes it took: a 4-tuple
   (`{:error, reason, output, warnings}`) from the eval contract itself, or
   a 2-tuple (`{:error, reason}`) from a facade short-circuit (RBAC denial /
-  off-vocabulary op) that never reaches eval. Collapses the same
-  two-clause dispatch that was duplicated at 9 call sites across the Live
-  panes (BT-3318) into one shared helper.
+  off-vocabulary op) that never reaches eval.
   """
   @spec render_eval_error({:error, term(), term(), term()} | {:error, term()}) :: String.t()
   def render_eval_error({:error, reason, _output, _warnings}), do: render(reason)

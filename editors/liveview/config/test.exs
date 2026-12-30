@@ -1,6 +1,6 @@
 import Config
 
-# The browser e2e suite (Playwright, see test/bt_attach_web/workspace_browser_test.exs)
+# The browser e2e suite (Playwright, see test/bt_attach_web/next_browser_test.exs)
 # drives a REAL Chromium over HTTP, so the endpoint must actually be listening —
 # but only then. A bare `mix test` keeps its no-server speed; the port is bound
 # only when the browser suite is selected (PHX_PLAYWRIGHT=1). The two suites never
@@ -13,8 +13,7 @@ config :bt_attach, BtAttachWeb.Endpoint,
   server: browser_e2e?
 
 # PhoenixTest + its Playwright driver: run the same test API against a real
-# browser so the connected-only JS hooks (CodeEditor, KeyboardShortcuts,
-# SelectionTracker, TweaksPanel) actually execute — they are invisible to
+# browser so the connected-only JS hooks actually execute — they are invisible to
 # LiveViewTest's server-side floki render. The Node Playwright CLI lives under
 # assets/node_modules (installed by the e2e CI job via `npm --prefix assets install`).
 config :phoenix_test,
@@ -25,7 +24,7 @@ config :phoenix_test,
     headless: System.get_env("PLAYWRIGHT_HEADLESS", "true") != "false",
     # Per-action/navigation timeout. The 2s default (phoenix_test_playwright
     # 0.14.0 Config schema `timeout: to_timeout(second: 2)`) is too tight for
-    # the first `visit("/")`: the cockpit's interesting UI is behind the
+    # the first `visit("/")`: the IDE's interesting UI is behind the
     # connected render, and on a loaded CI runner connect+first-paint can
     # exceed 2s, surfacing as `Timeout 2000ms exceeded` (BT-2571). The driver
     # reads this via `Config.global(:timeout)` and threads it through every

@@ -6,14 +6,13 @@ name: LiveView IDE e2e (workspace + browser)
 # End-to-end gate for the LiveView IDE against a *real* running Beamtalk
 # workspace node, covering two tag-gated suites that a bare `mix test` skips:
 #
-#   * `:workspace` — the Attach-topology eval / inspect / bindings / method-editor
-#     / session-isolation tests (workspace_live_test.exs), and every other
+#   * `:workspace` — the Attach-topology eval / inspect / bindings / session-isolation
+#     tests (next_workspace_test.exs), and every other
 #     non-browser `:workspace` file, such as the error-message conformance test
 #     (BT-5838). Needs a live workspace
 #     + its cookie; runs through the Phoenix LiveView stack, no browser.
 #   * `:playwright` — PhoenixTest + Playwright driving a real Chromium against the
-#     connected IDE. The connected-only JS hooks (CodeEditor, KeyboardShortcuts,
-#     SelectionTracker, TweaksPanel) only run in a browser, so this is the only
+#     connected IDE. The connected-only JS hooks only run in a browser, so this is the only
 #     lane that exercises them.
 #
 # Heavier than liveview.yml (it builds Beamtalk from source and boots a workspace
@@ -27,7 +26,7 @@ name: LiveView IDE e2e (workspace + browser)
 # second Rust build in liveview.yml or deferring coverage to a nightly leg.
 #
 # BT-3231: also scoped to `runtime/apps/beamtalk_workspace/**` — the
-# `:workspace` suite's `workspace_live_test.exs` exercises ChangeLog/revert/
+# `:workspace` suite exercises ChangeLog/revert/
 # flush behavior owned entirely by that app, over real RPCs to a live
 # workspace node. A runtime-only PR touching it (e.g. fca7c19f/BT-3208's
 # `do_revert/3` error-message rewording) can silently change what this suite
@@ -143,7 +142,7 @@ jobs:
 
       # The `:workspace`-only suite (no browser): runs the LiveView e2e tests
       # against the live workspace booted above. Scoped by file path because
-      # the browser file (workspace_browser_test.exs) is tagged BOTH
+      # the browser file (next_browser_test.exs) is tagged BOTH
       # `:workspace` and `:playwright`, and ExUnit's `--only`/`--include` wins
       # over `--exclude` — so a tag filter can't subtract it out. It needs the
       # Playwright driver and is covered by the browser step below. BT-5838:

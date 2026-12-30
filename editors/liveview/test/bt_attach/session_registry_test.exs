@@ -103,22 +103,6 @@ defmodule BtAttach.SessionRegistryTest do
     refute pid1 == pid2
   end
 
-  test "stash_windows persists a desk that window_stash reads once on resume", %{reg: reg} do
-    pid = fake_session()
-    SessionRegistry.register(reg, "tab-stash", "phoenix-stash", pid, "a")
-
-    # Nothing stashed yet.
-    assert SessionRegistry.window_stash(reg, "tab-stash") == nil
-
-    stash = %{windows: [%{label: "x", x: 120, y: 96}], mode: "float"}
-    assert :ok = SessionRegistry.stash_windows(reg, "tab-stash", stash)
-
-    # Read once on resume...
-    assert SessionRegistry.window_stash(reg, "tab-stash") == stash
-    # ...then cleared, so a later re-render can't replay a stale desk.
-    assert SessionRegistry.window_stash(reg, "tab-stash") == nil
-  end
-
   test "stash_work keeps what the owner lists, for every later resume (BT-7041)", %{reg: reg} do
     SessionRegistry.register(reg, "tab-work", "phoenix-work", fake_session(), "a")
     assert SessionRegistry.work_stash(reg, "tab-work") == nil
@@ -134,52 +118,6 @@ defmodule BtAttach.SessionRegistryTest do
     assert :ok = SessionRegistry.stash_work(reg, "unknown", [3])
     assert SessionRegistry.work_stash(reg, "unknown") == nil
     assert SessionRegistry.work_stash(reg, nil) == nil
-  end
-
-  test "stash_doc persists the doc-block state that doc_stash reads once on resume (BT-2570)",
-       %{reg: reg} do
-    pid = fake_session()
-    SessionRegistry.register(reg, "tab-doc", "phoenix-doc", pid, "a")
-
-    # Nothing stashed yet — a first connect has no prior expand state.
-    assert SessionRegistry.doc_stash(reg, "tab-doc") == nil
-
-    # terminate/2 stashes the expanded flag before the grace window opens.
-    assert :ok = SessionRegistry.stash_doc(reg, "tab-doc", true)
-
-    # The resuming mount reads it once and re-applies it...
-    assert SessionRegistry.doc_stash(reg, "tab-doc") == true
-    # ...then it's cleared, so a later re-render can't replay a stale value.
-    assert SessionRegistry.doc_stash(reg, "tab-doc") == nil
-  end
-
-  test "stash_doc round-trips a collapsed state too (BT-2570)", %{reg: reg} do
-    pid = fake_session()
-    SessionRegistry.register(reg, "tab-doc2", "phoenix-doc2", pid, "a")
-
-    # A user who collapsed an expanded block should keep it collapsed on resume:
-    # `false` is a real preference, distinct from "nothing stashed" (`nil`).
-    assert :ok = SessionRegistry.stash_doc(reg, "tab-doc2", false)
-    assert SessionRegistry.doc_stash(reg, "tab-doc2") == false
-    assert SessionRegistry.doc_stash(reg, "tab-doc2") == nil
-  end
-
-  test "a doc stash for an unknown/non-binary token is a harmless no-op (BT-2570)", %{reg: reg} do
-    assert :ok = SessionRegistry.stash_doc(reg, "never", true)
-    assert SessionRegistry.doc_stash(reg, "never") == nil
-
-    assert :ok = SessionRegistry.stash_doc(reg, 123, true)
-    assert SessionRegistry.doc_stash(reg, nil) == nil
-  end
-
-  test "a stash for an unknown/non-binary token is a harmless no-op", %{reg: reg} do
-    # Unknown token: nothing to attach the stash to, and nothing to read back.
-    assert :ok = SessionRegistry.stash_windows(reg, "never", %{windows: []})
-    assert SessionRegistry.window_stash(reg, "never") == nil
-
-    # Non-binary tokens never participate (resume disabled), matching checkout/3.
-    assert :ok = SessionRegistry.stash_windows(reg, 123, %{windows: []})
-    assert SessionRegistry.window_stash(reg, nil) == nil
   end
 
   test "a stale release from a superseded LiveView can't reap a resumed session", %{reg: reg} do

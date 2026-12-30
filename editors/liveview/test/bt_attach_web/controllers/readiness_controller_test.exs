@@ -8,7 +8,7 @@ defmodule BtAttachWeb.ReadinessControllerTest do
 
   Drives the endpoint against small fake workspace clients (the same
   `Application.put_env(:bt_attach, :workspace_client, ...)` injection point
-  `workspace_live_test.exs` uses via `BtAttachWeb.StubWorkspaceClient`) rather
+  the page's tests use via `BtAttachWeb.StubWorkspaceClient`) rather
   than a real workspace, so each of the four outcomes — reachable, and the
   three failure-taxonomy reasons — is deterministic and doesn't need real
   distribution/epmd/a live workspace.

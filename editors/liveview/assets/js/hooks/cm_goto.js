@@ -1,13 +1,13 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 //
-// Ctrl/Cmd-click "go to definition" for the cockpit's CodeMirror editors
+// Ctrl/Cmd-click "go to definition" for the CodeMirror editors
 // (BT-2666). Holding the platform modifier (Cmd on macOS, Ctrl elsewhere) and
 // clicking a symbol jumps to its definition — an LSP-style affordance reusing
 // the live nav machinery rather than a static parse:
 //
-//   * a class name  → opens that class's definition tab
-//   * a selector send → opens the implementor(s) (the BT-2495 popover when many)
+//   * a class name  → opens that class
+//   * a selector send → opens the method, or its implementors when there are many
 //
 // Resolution happens on the SERVER (the `goto_definition` LiveView event): the
 // extension only detects the modifier-click, identifies the clicked token, and

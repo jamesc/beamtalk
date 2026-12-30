@@ -106,7 +106,8 @@ folder instead. A project that you stopped in the list isn't started again: the 
 shows the list, with that project first, and Enter opens it.
 
 Over an open project you get the list with a click on the project's name at the top
-left, or with **⌘P** or *File → Projects…*; elsewhere **Ctrl+P**. In the old screens, which print a value with that key, it is ⇧⌘P or
+left, or with **⌘P** or *File → Projects…*; elsewhere **Ctrl+P**. In a project of 0.11,
+whose IDE prints a value with that key, it is ⇧⌘P or
 Ctrl+Shift+P. The same key, Escape or a click into the project puts it away. Over a
 project that fills the whole screen on macOS, the list opens as a window of its own.
 
@@ -208,14 +209,13 @@ attached workspace gets its own OS window, so if one workspace crashes or is
 stopped, only its window goes dark — the others are unaffected (ADR 0097's
 crash-isolation property).
 
-The window opens at `/next`, the page `beamtalk ide` opens in a browser; its
-*Old screen* link, below the list of classes, leads to the old screens. Its title is the
+The window opens at `/next`, the page `beamtalk ide` opens in a browser. Its title is the
 project's name; if another project has the same one, the folder stands behind it. In the window:
 
 - **Back and forward**: ⌘[ and ⌘] on macOS, Alt+← and Alt+→ elsewhere. In an
   editor these keys do what they do there.
-- **⌘W closes the window** on macOS, also that of the list. In the old screens it
-  closes the tab, and ⇧⌘W the window.
+- **⌘W closes the window** on macOS, also that of the list. In a project of
+  0.11 it closes the tab, and ⇧⌘W the window.
 - **Links that lead out of the IDE** open in your browser.
 - **Size and place** of each window are kept for the next time, unless the app is
   killed.
@@ -263,8 +263,8 @@ the previous run — see `desktop/README.md` and
 `crates/beamtalk-desktop-broker/src/reap.rs` for the mechanism.
 
 **Methods you typed and did not accept** are not lost with the window: they are there
-again when you attach the next time, under *Changes*. This holds for `/next`, not for
-the old screens.
+again when you attach the next time, under *Changes*. This holds since 0.12, not for
+a project of 0.11.
 
 A workspace that goes away while attached (stopped from the CLI, or the BEAM
 node crashes) shows as visibly disconnected — a marked window, and "connection

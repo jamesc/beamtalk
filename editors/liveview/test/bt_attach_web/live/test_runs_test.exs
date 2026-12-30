@@ -8,8 +8,6 @@ defmodule BtAttachWeb.Live.TestRunsTest do
   """
   use ExUnit.Case, async: false
 
-  alias BtAttach.Facade
-  alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.TestRuns
   alias BtAttachWeb.StubWorkspaceClient
 
@@ -35,12 +33,9 @@ defmodule BtAttachWeb.Live.TestRunsTest do
           role: :owner,
           session_id: "sess-1",
           session_pid: self(),
-          test_classes: nil,
           test_results: nil,
           tests_error: nil,
-          tests_error_owner: nil,
-          tests_running: false,
-          tests_discover_keep_error: false
+          tests_running: false
         },
         overrides
       )
@@ -49,93 +44,6 @@ defmodule BtAttachWeb.Live.TestRunsTest do
       assigns: assigns,
       private: %{live_temp: %{}, lifecycle: %Phoenix.LiveView.Lifecycle{}}
     }
-  end
-
-  describe "handle_async(:test_discover, …) — test discovery failure handling (BT-2599)" do
-    test "a successful discovery clears any stale error and stores the catalogue" do
-      classes = [%{"class" => "FooTest", "selectors" => ["testOne"]}]
-      socket = base_socket(%{tests_error: "stale error"})
-
-      {:noreply, socket} = TestRuns.handle_async(:test_discover, {:ok, {:ok, classes}}, socket)
-
-      assert socket.assigns.test_classes == classes
-      assert socket.assigns.tests_error == nil
-    end
-
-    test "a dispatch error degrades to tests_error and keeps the nil sentinel (not [])" do
-      socket = base_socket(%{test_classes: [%{"class" => "Stale"}]})
-
-      {:noreply, socket} =
-        TestRuns.handle_async(:test_discover, {:ok, {:error, :workspace_unreachable}}, socket)
-
-      assert socket.assigns.test_classes == nil
-      assert socket.assigns.tests_error != nil
-    end
-
-    test "an unexpected reply shape degrades rather than crashing" do
-      socket = base_socket()
-
-      {:noreply, socket} = TestRuns.handle_async(:test_discover, {:ok, :bogus}, socket)
-
-      assert socket.assigns.test_classes == nil
-      assert socket.assigns.tests_error =~ "unexpected_test_result"
-    end
-
-    test "a successful re-discovery honours keep_error?: true (partial-load banner survives)" do
-      socket =
-        base_socket(%{
-          tests_error: "2 test file(s) failed to load: boom",
-          tests_discover_keep_error: true
-        })
-
-      {:noreply, socket} =
-        TestRuns.handle_async(:test_discover, {:ok, {:ok, []}}, socket)
-
-      assert socket.assigns.tests_error == "2 test file(s) failed to load: boom"
-      # The transient flag is always cleared after the fold, win or lose.
-      assert socket.assigns.tests_discover_keep_error == false
-    end
-
-    test "a cancelled discovery (rapid double-refresh) is a no-op" do
-      socket = base_socket(%{test_classes: nil})
-
-      assert {:noreply, ^socket} =
-               TestRuns.handle_async(:test_discover, {:exit, :cancelled}, socket)
-    end
-
-    test "the simulated list_tests crash actually raises through the same dispatch discover_test_classes/1 makes, and the resulting {:exit, …} degrades gracefully" do
-      # `StubWorkspaceClient.set_list_tests_raise/1` is the crash path
-      # `discover_test_classes/1`'s off-socket `fn -> Facade.dispatch(:list_tests,
-      # …) end` would hit inside its `:test_discover` `start_async` task. A
-      # disconnected socket's `start_async` never actually invokes that
-      # function (`Phoenix.LiveView.Async.run_async_task/5` no-ops when
-      # `connected?/1` is false), so exercising the raise itself — rather
-      # than only asserting the downstream `{:exit, …}` fold on a
-      # hand-constructed reason — means calling the SAME dispatch
-      # `discover_test_classes/1` builds directly. This is the direct-unit-test
-      # half of the coverage; `BtAttachWeb.WorkspaceTestsPaneTest`'s
-      # full-LiveView "a discovery crash degrades to tests_error" test
-      # exercises the real off-socket Task/handle_async round trip end-to-end.
-      StubWorkspaceClient.set_list_tests_raise(true)
-      socket = base_socket()
-      ctx = RequestContext.build(socket)
-
-      assert_raise RuntimeError, "simulated list_tests crash", fn ->
-        Facade.dispatch(:list_tests, %{}, ctx)
-      end
-
-      # The crash caught by `Phoenix.LiveView.Async`'s task wrapper reaches
-      # `handle_async(:test_discover, {:exit, reason}, socket)` as some
-      # `reason` term (the exact shape isn't this module's concern — see
-      # `Phoenix.LiveView.Async.to_exit/3` — only that ANY reason degrades
-      # to a `tests_error` rather than propagating).
-      {:noreply, socket} =
-        TestRuns.handle_async(:test_discover, {:exit, %RuntimeError{message: "boom"}}, socket)
-
-      assert socket.assigns.test_classes == nil
-      assert socket.assigns.tests_error =~ "discovery failed unexpectedly"
-      assert socket.assigns.tests_discover_keep_error == false
-    end
   end
 
   describe "handle_async(:test_op, …) — class-scoped vs full test runs (BT-2597)" do

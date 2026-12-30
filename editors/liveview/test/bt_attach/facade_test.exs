@@ -64,7 +64,7 @@ defmodule BtAttach.FacadeTest do
     def unsubscribe_object_changes(term, pid), do: record({:unsub_obj, term, pid}) && :ok
     def pid_stats(term), do: record({:pid_stats, term}) && {:ok, %{"alive" => true}}
 
-    # ADR 0095 (BT-2488): the four System Browser browse ops.
+    # ADR 0095 (BT-2488): the four browse ops.
     def browse_classes, do: record({:browse_classes}) && {:value, [%{"name" => "Counter"}]}
 
     def browse_protocols(class, side),
@@ -96,7 +96,7 @@ defmodule BtAttach.FacadeTest do
       do: record({:browse_alias_source, name, package}) && {:value, %{"name" => name}}
 
     # BT-2495: the navigation aids — senders/implementors (nav-query) + the
-    # omni-search symbol index (nav-symbols).
+    # symbol index (nav-symbols).
     def senders_of(selector),
       do: record({:senders_of, selector}) && {:value, %{"sites" => []}}
 
@@ -142,18 +142,9 @@ defmodule BtAttach.FacadeTest do
         record({:diagnostics, pid, code, mode}) &&
           {:ok, [%{"from" => 0, "to" => 3, "severity" => "error", "message" => "boom"}]}
 
-    # BT-4583: a file-backed buffer also names its source file.
-    def diagnostics(pid, code, mode, source_path),
-      do:
-        record({:diagnostics, pid, code, mode, source_path}) &&
-          {:ok, [%{"from" => 0, "to" => 3, "severity" => "error", "message" => "boom"}]}
-
     # BT-2557: test-runner pane — discovery + run.
     def project_tests(params),
       do: record({:project_tests, params}) && {:value, %{"state" => "ready", "broken" => []}}
-
-    def list_tests,
-      do: record({:list_tests}) && {:ok, [%{"class" => "FooTest", "selectors" => ["testOne"]}]}
 
     def run_tests(class, run),
       do:
@@ -185,7 +176,7 @@ defmodule BtAttach.FacadeTest do
     # BT-5728: the test-runner Stop.
     def cancel_tests(run), do: record({:cancel_tests, run}) && {:ok, 1}
 
-    # BT-2586: the cockpit git panel — read ops (status/diff/log) + mutating ops
+    # BT-2586: the git ops — read ops (status/diff/log) + mutating ops
     # (stage/unstage/commit/revert).
     def git_status,
       do: record({:git_status}) && {:ok, %{branch: "main", files: []}}
@@ -240,7 +231,7 @@ defmodule BtAttach.FacadeTest do
                      browse_class_definition browse_native_source
                      browse_native_modules browse_native_module_source browse_type_aliases
                      browse_alias_source
-                     list_tests project_tests
+                     project_tests
                      senders implementors conforming_classes type_users
                      callers_of_native_module keyword_selector symbols
                      git_status git_diff git_log
@@ -370,7 +361,7 @@ defmodule BtAttach.FacadeTest do
     end
   end
 
-  describe "browse ops (System Browser data source, ADR 0095 / BT-2488)" do
+  describe "browse ops (ADR 0095 / BT-2488)" do
     test "the four browse ops route to the client and return the live term verbatim" do
       assert Facade.dispatch(:browse_classes, %{}) == {:value, [%{"name" => "Counter"}]}
 
@@ -484,7 +475,7 @@ defmodule BtAttach.FacadeTest do
     end
   end
 
-  describe "navigation aids (Senders/Implementors + omni search, BT-2495)" do
+  describe "navigation aids (Senders/Implementors + symbols, BT-2495)" do
     test "senders/implementors/symbols route to the client and return the live term" do
       assert Facade.dispatch(:senders, %{selector: "increment"}) == {:value, %{"sites" => []}}
 
@@ -606,7 +597,7 @@ defmodule BtAttach.FacadeTest do
     end
   end
 
-  describe "git panel ops (cockpit VCS surface, ADR 0082 / BT-2586)" do
+  describe "git ops (ADR 0082 / BT-2586)" do
     test "read ops route to the client and return its term verbatim" do
       assert Facade.dispatch(:git_status, %{}) == {:ok, %{branch: "main", files: []}}
 
@@ -834,7 +825,7 @@ defmodule BtAttach.FacadeTest do
       assert {:diagnostics, self(), "1 +", "expression"} in RecordingClient.calls()
     end
 
-    test "diagnostics forwards the parse mode for the method editor (BT-2569)" do
+    test "diagnostics forwards the parse mode for a method that is edited (BT-2569)" do
       assert Facade.dispatch(:diagnostics, %{
                session_pid: self(),
                code: "decrement => self.value",
@@ -861,32 +852,6 @@ defmodule BtAttach.FacadeTest do
       refute {:diagnostics, self(), "x", 42} in calls
     end
 
-    test "a non-empty source_path rides the call for a file-backed buffer (BT-4583)" do
-      assert Facade.dispatch(:diagnostics, %{
-               session_pid: self(),
-               code: "x",
-               source_path: "/p/src/a.bt"
-             }) ==
-               {:ok, [%{"from" => 0, "to" => 3, "severity" => "error", "message" => "boom"}]}
-
-      assert {:diagnostics, self(), "x", "expression", "/p/src/a.bt"} in RecordingClient.calls()
-    end
-
-    test "a nil, empty or non-binary source_path takes the path-less call (BT-4583)" do
-      for path <- [nil, "", 42] do
-        assert {:ok, _} =
-                 Facade.dispatch(:diagnostics, %{
-                   session_pid: self(),
-                   code: "x",
-                   source_path: path
-                 })
-      end
-
-      calls = RecordingClient.calls()
-      assert Enum.count(calls, &(&1 == {:diagnostics, self(), "x", "expression"})) == 3
-      refute Enum.any?(calls, &match?({:diagnostics, _, _, _, _}, &1))
-    end
-
     test "a bad shape is invalid params, with no dist call" do
       # Non-binary code or no session pid → no diagnostics round-trip.
       assert Facade.dispatch(:diagnostics, %{session_pid: self(), code: 42}) ==
@@ -907,13 +872,6 @@ defmodule BtAttach.FacadeTest do
   end
 
   describe "test-runner pane (BT-2557)" do
-    test "list_tests routes to the client (discovery, no args)" do
-      assert Facade.dispatch(:list_tests, %{}) ==
-               {:ok, [%{"class" => "FooTest", "selectors" => ["testOne"]}]}
-
-      assert {:list_tests} in RecordingClient.calls()
-    end
-
     test "project_tests sends each kind with what it needs" do
       for {params, sent} <- [
             {%{kind: :classes}, %{"kind" => "classes"}},
@@ -932,10 +890,9 @@ defmodule BtAttach.FacadeTest do
                {:error, :invalid_params}
     end
 
-    test "the observer role may list tests (read capability)" do
-      observer = %{role: :observer}
-
-      assert {:ok, [_ | _]} = Facade.dispatch(:list_tests, %{}, observer)
+    test "the observer role may see the tests (read capability)" do
+      assert {:value, %{"state" => "ready"}} =
+               Facade.dispatch(:project_tests, %{kind: :classes}, %{role: :observer})
     end
 
     test "run_tests with a class runs that class" do

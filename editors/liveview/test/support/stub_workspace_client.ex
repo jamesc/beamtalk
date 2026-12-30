@@ -29,12 +29,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               fail_lists: false,
               shadowed_alias: false,
               more_aliases: [],
-              # BT-2655: an in-image class-definition skeleton override per class,
-              # recorded so a test can make the image's `browse_class_definition`
-              # body diverge from the hardcoded on-disk skeleton (modelling a `>>`
-              # header recompile / external edit). `reload_file/1` drops the override
-              # for the reverted class so the served body falls back to disk.
-              compiled_definitions: %{},
               # BT-2590: the simulated `autoflush` flag (default off) and seeded
               # git panel results, so a test can exercise the post-save refresh
               # gate and the async git load without a real workspace node.
@@ -51,8 +45,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               changes_truncated: false,
               # BT-5206: warnings the next `save_method/4` replies with (nil = none).
               save_warnings: nil,
-              # What a saved method reads as afterwards (nil = as it was sent).
-              saved_source: nil,
               # BT-5206: the summary the next `flush/1` answers (nil = the canned
               # clean one), so a test can drive the conflicts path.
               flush_summary: nil,
@@ -62,7 +54,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # path (`start_async(:test_op, …)` → `handle_async`) can be
               # exercised without a real workspace node. `nil` = use the canned
               # default; a test can override to drive error/partial-load paths.
-              test_classes: nil,
               run_tests_result: nil,
               load_tests_result: nil,
               # What is in the test files (`put_test_files/2`), and the load of them that
@@ -76,12 +67,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # BT-2598: seeded `reload_file` result (nil = derive class from path)
               # so a test can drive the revert reload error path.
               reload_file_result: nil,
-              # BT-2598: `{class, selector}` pairs forced to report `disk_differs`
-              # WITHOUT a ChangeLog entry — models an image that differs from disk
-              # because disk changed under it (an external edit), distinct from an
-              # unflushed in-memory edit (which `changes` carries and the revert
-              # guard blocks on). A `reload_file` for the class clears them.
-              forced_disk_differs: MapSet.new(),
               # BT-2634: seeded workspace bindings (`{name, term}` pairs) so a
               # LiveView test can establish a supervisor binding and drive the full
               # Inspect → children-render → drill-through path against the stub. `[]`
@@ -90,10 +75,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # What `keep_run/1` was given (BT-7376), and what the three calls fail with.
               kept_runs: [],
               kept_runs_error: nil,
-              # BT-2636: seeded net-vs-disk diff strings per `{class, selector}`,
-              # surfaced by `change_history` so the Changes-pane disclosure caret +
-              # structured diff render can be driven without a real workspace.
-              change_diffs: %{},
               # BT-3195: fully custom ChangeLog rows appended to `change_history`'s
               # derived-from-`changes` list, in insertion order. `save_method/4`
               # keys its `changes` map by `{class, selector}`, so it can't express two
@@ -101,22 +82,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # rows (the default; every other stub test is unaffected).
               extra_changes: [],
               revert_unanswered: false,
-              # BT-2619: a one-shot barrier for the async mount-load reads. When a
-              # test arms the gate (`arm_mount_gate/0`), the FIRST `browse_classes`
-              # call (the mount-load task's first read) blocks until the test calls
-              # `release_mount_gate/0` — letting the test deterministically deliver a
-              # live push BEFORE the async mount fold runs, the BT-2619 race. The gate
-              # disarms itself on first use, so the subsequent push-refresh reads (and
-              # the now-released mount reads) never block.
-              mount_gate: nil,
-              mount_gate_consumed: false,
-              # BT-3358: a one-shot barrier for `list_tests` (the `:test_discover`
-              # task's read), armed via `arm_discover_gate/0` and released via
-              # `release_discover_gate/0` — mirrors `mount_gate` above, scoped to
-              # the Tests-pane discovery vs. `:test_op` (`run_tests`/`load_tests`)
-              # race instead of the mount-load race.
-              discover_gate: nil,
-              discover_gate_consumed: false,
               # BT-2661: optional full override for `browse_classes` so a test can
               # drive the origin-filter default against a custom set (e.g. a
               # stdlib-only workspace for the empty-project → "all" fallback). `nil`
@@ -128,8 +93,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               implementors: %{},
               # ADR 0105 Phase 1 (BT-2779): seeded reload-induced findings
               # (already in `BtAttach.Workspace.reload_findings/0`'s
-              # normalized shape) so a test can drive the workspace/cockpit
-              # UI panel without a real workspace node. `[]` = no findings
+              # normalized shape) so a test can show them without a real workspace node. `[]` = no findings
               # (the default, matching a fresh session).
               reload_findings: [],
               # BT-3238: seeded `browse_categories/1` responses per class (`%{}` =
@@ -535,8 +499,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
     # BT-2566: remember the compiled body so a later `browse_method_source/3`
     # returns the image body (as production does) rather than the on-disk stub.
-    saved = get(:saved_source) || source
-    update(:compiled_sources, &Map.put(&1, {class, selector}, saved))
+    update(:compiled_sources, &Map.put(&1, {class, selector}, source))
 
     case get(:save_warnings) do
       [_ | _] = warnings -> {:ok, class, warnings}
@@ -550,22 +513,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   ChangeLog entry could not be recorded.
   """
   def put_save_warnings(warnings) when is_list(warnings), do: put(:save_warnings, warnings)
-
-  @doc "Test helper: a method saved later reads as `source`, as the workspace formats it."
-  def put_saved_source(source), do: put(:saved_source, source)
-
-  @doc """
-  Test helper (BT-3321): drop every recorded `:changes` entry WITHOUT the
-  bookkeeping `flush/0` does (no summary, doesn't touch `compiled_sources`).
-  Lets a test manufacture a mount-load task's `changes` read resolving to a
-  staler snapshot than a save that already landed — mirroring
-  `clear_defined_classes/0`'s role in the equivalent `browser_classes` race
-  test. Since the mount gate only delays the task's *first* read, its
-  `changes` read genuinely runs after the save either way; this doesn't
-  simulate the read happening earlier, just gives it different (stale) data
-  to see, which exercises the same loaded-flag fold branch.
-  """
-  def clear_changes, do: put(:changes, %{})
 
   def flush(opts \\ []) do
     put(:last_flush_opts, opts)
@@ -595,7 +542,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   def change_history do
     record({:change_history})
-    diffs = get(:change_diffs) || %{}
 
     derived =
       get(:changes)
@@ -608,9 +554,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
           flushable: true,
           flushed: false,
           author_kind: "liveview",
-          # BT-2636: seeded net-vs-disk diff so a test can drive the Changes-pane
-          # disclosure caret + structured `unified_diff` render. nil by default.
-          diff: Map.get(diffs, {class, selector})
+          diff: nil
         }
       end)
       |> Enum.reverse()
@@ -640,11 +584,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper: make `change_history/0` report the workspace cut the list (BT-5791)."
   def set_changes_truncated(truncated) when is_boolean(truncated),
     do: put(:changes_truncated, truncated)
-
-  @doc "Test helper: seed the net-vs-disk diff string for a `{class, selector}`."
-  def set_change_diff(class, selector, diff) when is_binary(diff) do
-    update(:change_diffs, fn diffs -> Map.put(diffs || %{}, {class, selector}, diff) end)
-  end
 
   @doc """
   Test helper (BT-3195): append one fully custom ChangeLog row to
@@ -849,16 +788,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       sources |> Enum.reject(fn {{c, _sel}, _src} -> c == class end) |> Map.new()
     end)
 
-    # BT-2655: drop any in-image class-definition override for the reverted class so
-    # `browse_class_definition` serves the on-disk skeleton again (image == disk).
-    update(:compiled_definitions, fn defs -> Map.delete(defs, class) end)
-
     update(:changes, fn changes ->
       changes |> Enum.reject(fn {{c, _sel}, _file} -> c == class end) |> Map.new()
-    end)
-
-    update(:forced_disk_differs, fn forced ->
-      forced |> Enum.reject(fn {c, _sel} -> c == class end) |> MapSet.new()
     end)
 
     get(:reload_file_result) || {:ok, [class], []}
@@ -866,16 +797,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   @doc "Test helper: seed the simulated `reload_file` result."
   def set_reload_file(result), do: put(:reload_file_result, result)
-
-  @doc """
-  Test helper: force `browse_method_source` to report `disk_differs: true` for
-  `{class, selector}` WITHOUT a ChangeLog entry (BT-2598) — an image that differs
-  from disk because disk changed under it. A `reload_file/1` for the class clears
-  it. Unlike `seed_change/2`, this does NOT trip the revert pending-edit guard.
-  """
-  def seed_disk_differs(class, selector) do
-    update(:forced_disk_differs, &MapSet.put(&1, {class, selector}))
-  end
 
   @doc """
   Test helper: seed a pending ChangeLog entry for `{class, selector}` (BT-2598) —
@@ -990,17 +911,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # Canned catalogue + run/load results so the Tests pane's `start_async`
   # (`:test_op`) path can be driven without a real workspace node. Each can be
   # overridden via the `set_*` helpers to exercise error / partial-load paths.
-
-  def list_tests do
-    record({:list_tests})
-    await_discover_gate()
-
-    # BT-2599: simulate a discovery crash so the `:test_discover` async task hits
-    # its `{:exit, …}` clause (degrade-to-error rather than crash the socket).
-    if get(:list_tests_raise), do: raise("simulated list_tests crash")
-
-    get(:test_classes) || {:ok, default_test_classes()}
-  end
 
   def run_tests(class, run) do
     record({:run_tests, class})
@@ -1181,12 +1091,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper (BT-5728): the run id the last `run_tests`/`load_tests` carried."
   def last_test_run_id, do: get(:test_run_id)
 
-  @doc "Test helper: seed the simulated `list_tests` result."
-  def set_test_classes(result), do: put(:test_classes, result)
-
-  @doc "Test helper: make `list_tests` raise (drives the `:test_discover` `{:exit, …}` path)."
-  def set_list_tests_raise(flag), do: put(:list_tests_raise, flag)
-
   @doc "Test helper: seed the simulated `run_tests` result."
   def set_run_tests(result), do: put(:run_tests_result, result)
 
@@ -1195,10 +1099,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   @doc "Test helper: hold every later load until its process, told to `pid`, gets `:go_on`."
   def hold_load_tests(pid), do: put(:load_tests_hold, pid)
-
-  defp default_test_classes do
-    [%{"class" => "StubDemoTest", "selectors" => ["testOne", "testTwo"]}]
-  end
 
   defp default_run_result do
     %{
@@ -1221,101 +1121,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # ── Browse ops ───────────────────────────────────────────────────────────
 
   @doc """
-  Test helper (BT-2619): arm the one-shot mount-load barrier. The next
-  `browse_classes` call (the async mount-load task's first read) will block until
-  `release_mount_gate/0` is called, so a test can deliver a live push BEFORE the
-  async mount fold runs and assert the fold does not clobber it.
-  """
-  def arm_mount_gate do
-    # `start_link` (not `start`) so the gate is linked to the test process and dies
-    # with it — no orphaned Agent accumulating across the suite.
-    {:ok, gate} = Agent.start_link(fn -> false end)
-    put(:mount_gate, gate)
-    put(:mount_gate_consumed, false)
-    :ok
-  end
-
-  @doc "Test helper (BT-2619): release the armed mount-load barrier (see `arm_mount_gate/0`)."
-  def release_mount_gate do
-    case get(:mount_gate) do
-      nil -> :ok
-      gate -> if Process.alive?(gate), do: Agent.update(gate, fn _ -> true end), else: :ok
-    end
-  end
-
-  # Block on the armed gate (if any). Only the FIRST read to reach the gate waits;
-  # `:mount_gate_consumed` marks it spent so later reads (the push refresh, the
-  # released mount reads) pass straight through. The gate ref itself is kept until
-  # the test releases it, so `release_mount_gate/0` can find it.
-  defp await_mount_gate do
-    case get(:mount_gate) do
-      nil ->
-        :ok
-
-      gate ->
-        consumed = get(:mount_gate_consumed)
-
-        if consumed do
-          :ok
-        else
-          put(:mount_gate_consumed, true)
-          wait_for_release(gate)
-        end
-    end
-  end
-
-  defp wait_for_release(gate) do
-    if Process.alive?(gate) and Agent.get(gate, & &1) == false do
-      Process.sleep(5)
-      wait_for_release(gate)
-    else
-      :ok
-    end
-  end
-
-  @doc """
-  Test helper (BT-3358): arm a one-shot barrier on `list_tests`. The next
-  `list_tests` call (a `:test_discover` task's read — e.g. a Tests-tab-open
-  discovery) blocks until `release_discover_gate/0`, so a test can fire
-  `run_tests`/`load_tests` and let their `:test_op` complete (setting
-  `tests_error`) BEFORE the still-in-flight tab-open discovery's own fold
-  runs — deterministically reproducing the race `apply_test_classes/3`'s
-  `tests_error_owner` guard protects against. Mirrors `arm_mount_gate/0`.
-  """
-  def arm_discover_gate do
-    {:ok, gate} = Agent.start_link(fn -> false end)
-    put(:discover_gate, gate)
-    put(:discover_gate_consumed, false)
-    :ok
-  end
-
-  @doc "Test helper (BT-3358): release the armed discovery barrier (see `arm_discover_gate/0`)."
-  def release_discover_gate do
-    case get(:discover_gate) do
-      nil -> :ok
-      gate -> if Process.alive?(gate), do: Agent.update(gate, fn _ -> true end), else: :ok
-    end
-  end
-
-  # Mirrors `await_mount_gate/0`: only the FIRST `list_tests` call blocks.
-  defp await_discover_gate do
-    case get(:discover_gate) do
-      nil ->
-        :ok
-
-      gate ->
-        consumed = get(:discover_gate_consumed)
-
-        if consumed do
-          :ok
-        else
-          put(:discover_gate_consumed, true)
-          wait_for_release(gate)
-        end
-    end
-  end
-
-  @doc """
   Test helper (BT-2661): override the full `browse_classes` result so a test can
   drive the origin-filter default against a custom class set — e.g. a bare /
   stdlib-only workspace (no project-origin classes) for the empty-project → "all"
@@ -1326,8 +1131,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     do: put(:browse_classes_override, rows)
 
   def browse_classes do
-    await_mount_gate()
-
     case get(:browse_classes_override) do
       nil -> {:value, default_browse_classes()}
       rows -> {:value, rows}
@@ -1345,7 +1148,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
         "source_origin" => "project",
         "package" => "exdura"
       },
-      # BT-2578: a native: class in the tree so the System Browser's "Erlang
+      # BT-2578: a native: class in the tree so the "Erlang
       # backend" badge + native pane can be reached by real navigation.
       %{
         "name" => "Subprocess",
@@ -1409,7 +1212,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
             (class == "Counter" or class == "Ledger" or
                MapSet.member?(get(:defined_classes), class)) ->
           # BT-2714: `value` carries the xref `synthetic` tag (a compiler-derived
-          # accessor) so the System Browser's `derived` badge can be reached by
+          # accessor) so the `derived` badge can be reached by
           # navigation; `increment` is a hand-written `indexed` method for contrast.
           [
             # BT-2735: synthetic rows carry the resolved `signature`/`doc` the
@@ -1489,12 +1292,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
     # A saved-but-unflushed method has an image body that diverges from disk, so a
     # re-browse reports `disk_differs: true` (BT-2565). The backend's `disk_differs`
-    # is a load-time snapshot, not a live diff. A test can also force divergence
-    # *without* a ChangeLog entry (BT-2598: an image that differs from disk because
-    # disk changed under it, e.g. an external edit) via `seed_disk_differs/2`.
-    disk_differs =
-      Map.has_key?(get(:changes), {class, selector}) or
-        MapSet.member?(get(:forced_disk_differs), {class, selector})
+    # is a load-time snapshot, not a live diff.
+    disk_differs = Map.has_key?(get(:changes), {class, selector})
 
     {:value,
      %{
@@ -1527,18 +1326,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "BT-2605: force `browse_class_definition/1` to fail (transient-outage simulation)."
   def fail_class_definition(flag) when is_boolean(flag), do: put(:fail_class_definition, flag)
 
-  @doc """
-  Test helper (BT-2655): seed an in-image class-definition skeleton override for
-  `class` so `browse_class_definition/1` serves it over the hardcoded on-disk
-  skeleton (modelling a header recompile / external edit). `reload_file/1` drops
-  it, so a revert's reload makes the served body fall back to the on-disk skeleton.
-  """
-  def seed_class_definition(class, definition) when is_binary(definition) do
-    update(:compiled_definitions, &Map.put(&1, class, definition))
-  end
-
   defp browse_class_definition_ok(class) do
-    definition = Map.get(get(:compiled_definitions), class, "Object subclass: #{class}")
+    definition = "Object subclass: #{class}"
 
     {:value,
      %{
@@ -1552,7 +1341,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
        ],
        "comment" => "The #{class} class.\n\n## Overview\nA stubbed class comment.",
        # BT-2578: `Subprocess` / `Headless` stand in for native: classes (ADR
-       # 0056) so the System Browser's "Erlang backend" badge + native pane can be
+       # 0056) so the "Erlang backend" badge + native pane can be
        # exercised (`Subprocess` has shipped source, `Headless` does not); every
        # other stubbed class is ordinary (native: false).
        "native" => class in ["Subprocess", "Headless"],
@@ -1773,7 +1562,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # BT-2668: the real `browse_native_module_source` op returns the ABSOLUTE on-disk
   # path (e.g. `/home/.../_build/.../*.erl`), so the stub mirrors that — the
   # LiveView relativises it to `deps/beamtalk_http/native/beamtalk_http_client.erl`
-  # for display (never the `/home/...` host path) via `clean_native_path/1`.
+  # for display (never the `/home/...` host path) via `Next.Native.clean_path/1`.
   def browse_native_module_source("beamtalk_http_client") do
     {:value,
      %{
@@ -2054,9 +1843,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # BT-2556/BT-3297: live parse-only diagnostics for the CodeMirror editors'
   # lint source. The stub reports no diagnostics for any buffer (the "clean
   # parse" default); a test driving the squiggle path itself lives in the
-  # `:playwright` browser suite (`workspace_browser_test.exs`), which exercises
+  # `:playwright` browser suite (`next_browser_test.exs`), which exercises
   # the real compiler — this stub only needs to answer the shape so
-  # `BtAttachWeb.Live.SystemBrowser`'s `diagnostics` event has something to
+  # the page's `diagnostics` event has something to
   # dispatch to without a real workspace node.
   def diagnostics(_pid, _code, _mode), do: {:ok, []}
 
@@ -2106,13 +1895,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   @doc "Test helper: what every later `input_finished/2` answers."
   def put_input_finished(reply), do: put(:input_finished, reply)
-
-  # BT-4583: with a `source_path` the stub answers one info diagnostic naming
-  # the path, so a LiveView test can see which file the request was scoped to.
-  def diagnostics(_pid, _code, _mode, source_path),
-    do:
-      {:ok,
-       [%{"from" => 0, "to" => 0, "severity" => "info", "message" => "scope: " <> source_path}]}
 
   # ── Structural refactors (BT-5728) ───────────────────────────────────────
   #
@@ -2170,7 +1952,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def render_term(value), do: BtAttach.Workspace.render_term(value)
   def render_error(reason), do: BtAttach.Workspace.render_error(reason)
   def format_value(json), do: BtAttach.Workspace.format_value(json)
-  def format_flush_summary(summary), do: BtAttach.Workspace.format_flush_summary(summary)
   def inspectable?(term), do: BtAttach.Workspace.inspectable?(term)
   def node_name, do: :stub_node@localhost
 

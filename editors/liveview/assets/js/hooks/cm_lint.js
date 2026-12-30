@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 //
-// Backend-driven live diagnostics for the cockpit's CodeMirror editors
+// Backend-driven live diagnostics for the CodeMirror editors
 // (BT-2556). Squiggles come from the LIVE COMPILER, not a client-side guess: a
 // `@codemirror/lint` source round-trips the full editor buffer to the LiveView
 // (`diagnostics` event), which dispatches the term-returning `diagnostics` op on
@@ -10,9 +10,8 @@
 // eval, no ChangeLog), so it is safe to fire as the buffer changes and is a
 // `:read` op (the Observer sees diagnostics too).
 //
-// Shared by `cm_editor.js` (Workspace + method editors) and `repl_input.js`
-// (REPL composer), mirroring the cm_autocomplete.js / cm_hover.js structure:
-// each passes a `requestDiagnostics(code) => Promise<Diagnostic[]>` callback
+// Structured as cm_autocomplete.js and cm_hover.js are: `cm_editor.js` passes a
+// `requestDiagnostics(code) => Promise<Diagnostic[]>` callback
 // resolving to backend diagnostics (`{from, to, severity, message}` with `from`/
 // `to` as BYTE offsets into the buffer — the backend speaks UTF-8 byte spans).
 //
@@ -143,16 +142,14 @@ function clamp(n, lo, hi) {
 // Promise stays pending — benign (no diagnostics ever appear; CM drops the
 // pending lint when the editor is destroyed) and the same accepted gap as
 // `completionQuery` / `hoverQuery`.
-// `mode` (BT-2569) selects the backend parse grammar — "method" for the System
-// Browser method-editor tabs (a bare method body, where the `=>` body separator
-// is not a valid top-level token), or null/absent for the Workspace + REPL
-// editors (the server defaults to "expression"). When set, it rides the same
+// `mode` (BT-2569) selects the backend parse grammar — "method" for a method
+// that is edited (a bare method body, where the `=>` body separator is not a valid
+// top-level token), or null/absent for the boxes that take code (the server defaults to "expression"). When set, it rides the same
 // `diagnostics` event alongside `code`.
 //
-// `tabId` (BT-4583) is the method-editor tab the buffer belongs to. The server
-// resolves a class-definition tab to its class's source file and checks the
-// buffer under that file's project scope; the client never sends a path. The
-// Workspace + REPL editors have no tab id and send none.
+// `tabId` (BT-4583) says that the text is the method that is edited. The boxes that
+// take code have none: only their text can be a command of the Workspace panel, which
+// the server does not check.
 export function lintQuery(pushEvent, mode = null, tabId = null) {
   return (code) =>
     new Promise((resolve) => {

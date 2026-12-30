@@ -15,8 +15,7 @@ config :bt_attach, BtAttachWeb.Endpoint,
   debug_errors: true,
   secret_key_base: "nLYR/lw24c8EaxYO+P0q+nxY6MsLAAYYwOx2ug1JLcV+0gRICDKPO8IvrI0yDlQ/",
   watchers: [
-    esbuild: {Esbuild, :install_and_run, [:bt_attach, ~w(--sourcemap=inline --watch)]},
-    tailwind: {Tailwind, :install_and_run, [:bt_attach, ~w(--watch)]}
+    esbuild: {Esbuild, :install_and_run, [:bt_attach, ~w(--sourcemap=inline --watch)]}
   ]
 
 # ## SSL Support

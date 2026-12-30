@@ -96,7 +96,7 @@ fn main() {
     assert!(
         matches!(close_item, tauri::menu::MenuItemKind::MenuItem(_)),
         "expected a plain MenuItem, not a native PredefinedMenuItem, so its key can be \
-         changed for the cockpit's own `mod+w` binding"
+         changed for the old screens' own `mod+w` binding"
     );
 
     // `build` has set the usual keys. The others parse too.

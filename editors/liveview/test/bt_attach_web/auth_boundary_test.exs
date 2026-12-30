@@ -10,7 +10,7 @@ defmodule BtAttachWeb.AuthBoundaryTest do
   boundary holds at each layer. The workspace dist call is stood in for by an
   injectable recording client (`:bt_attach, :workspace_client`), so this runs in
   CI without a live workspace while still proving *whether a dist call happens*.
-  The full path against a real node is the tag-gated `WorkspaceLiveTest`.
+  The full path against a real node is the tag-gated `NextWorkspaceTest`.
   """
   use BtAttachWeb.ConnCase, async: false
 
