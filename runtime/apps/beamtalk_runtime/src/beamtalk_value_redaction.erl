@@ -64,11 +64,6 @@ A term in which nothing is hidden is answered as it is, not copied.
 
 -define(IS_COMPOUND(Term), (is_tuple(Term) orelse is_map(Term) orelse is_list(Term))).
 
-%% Set by `logger` itself; never holds a user's term.
--define(LOGGER_META_KEYS, [
-    pid, gl, time, mfa, file, line, domain, report_cb, error_logger, logger_formatter
-]).
-
 %% What to hide in the instances of one class.
 -type policy() ::
     %% The class or a part of its chain cannot be read.
@@ -364,7 +359,7 @@ redact_event(#{msg := Msg, meta := Meta} = Event) ->
         _:_ ->
             Event#{
                 msg := {string, "[redacted]: the log message could not be searched for secrets"},
-                meta := maps:with(?LOGGER_META_KEYS -- [report_cb], Meta)
+                meta := maps:with(logger_keys() -- [report_cb], Meta)
             }
     end.
 
@@ -379,11 +374,17 @@ redact_message({report, Report}) ->
 redact_message({Format, Args}) when is_list(Args) ->
     {Format, [redact(Arg) || Arg <- Args]}.
 
+%% These hold no user's term.
+-spec logger_keys() -> [atom()].
+logger_keys() ->
+    [domain | beamtalk_log_format:logger_keys()].
+
 -spec redact_metadata(map()) -> map().
 redact_metadata(Meta) ->
+    LoggerKeys = logger_keys(),
     maps:map(
         fun(Key, Value) ->
-            case lists:member(Key, ?LOGGER_META_KEYS) andalso is_loggers_own(Key, Value) of
+            case lists:member(Key, LoggerKeys) andalso is_loggers_own(Key, Value) of
                 true -> Value;
                 false -> redact(Value)
             end

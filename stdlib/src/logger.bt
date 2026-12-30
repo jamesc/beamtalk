@@ -20,6 +20,9 @@ type LogFormat = #text | #json
 /// to stderr, from `#warning` up unless it sets `logLevel:`. `addFile:path:` adds
 /// log files of your own.
 ///
+/// A key of the metadata that the log uses itself, such as `#level`, `#time` or
+/// `#pid`, is logged with the prefix `meta_`.
+///
 /// ## Examples
 /// ```beamtalk
 /// Logger info: "service started"
