@@ -91,6 +91,21 @@ defmodule BtAttach.ErrorMessageTest do
       assert ErrorMessage.render({:connect_failed, :ws@host, :ignored}) =~ "not distributed"
     end
 
+    test "every reason that the front gives itself has a sentence" do
+      for reason <- [
+            :invalid_params,
+            :unauthorized,
+            :noconnection,
+            :gone,
+            :epmd_absent,
+            :bad_cookie,
+            :cookie_unreadable,
+            :workspace_too_old
+          ] do
+        refute ErrorMessage.render(reason) =~ "Unexpected error", "#{reason}"
+      end
+    end
+
     test "a wrapped cause the sentence leaves out is logged" do
       log =
         capture_log(fn ->
