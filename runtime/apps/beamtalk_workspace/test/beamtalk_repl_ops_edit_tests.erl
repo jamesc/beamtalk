@@ -508,6 +508,7 @@ save_ops() ->
             <<"rename-method">>,
             <<"save-class">>,
             <<"save-class-comment">>,
+            <<"save-file">>,
             <<"save-method">>,
             <<"try-method">>
         ],
@@ -551,7 +552,9 @@ save_op_params(<<"save-class-comment">>, Name) ->
     {ok, _, _} = beamtalk_repl_loader:handle_load(
         Path, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
     ),
-    #{<<"class">> => Name, <<"comment">> => <<"A comment.">>}.
+    #{<<"class">> => Name, <<"comment">> => <<"A comment.">>};
+save_op_params(<<"save-file">>, Name) ->
+    #{<<"path">> => <<Name/binary, ".md">>, <<"text">> => <<"A guide.">>}.
 
 %% A per-op class name, so each op's entry is found on its own.
 save_op_class(Prefix, Op) ->
@@ -689,6 +692,8 @@ missing_params() ->
             {<<"save-method">>, <<"source">>, #{<<"class">> => <<"C">>, <<"selector">> => <<"v">>}},
             {<<"save-class">>, <<"path">>, #{<<"source">> => <<"Object subclass: Foo">>}},
             {<<"save-class-comment">>, <<"comment">>, #{<<"class">> => <<"C">>}},
+            {<<"read-file">>, <<"path">>, #{}},
+            {<<"save-file">>, <<"path">>, #{<<"text">> => <<"A guide.">>}},
             {<<"revert-method">>, <<"selector">>, #{<<"class">> => <<"C">>}},
             {<<"reload-file">>, <<"path">>, #{}}
         ]

@@ -36,6 +36,7 @@ a member of the domain but is never persisted, never named by `flushKinds:`.
     | 'remove-class'
     | 'rename-class'
     | 'rename-method'
+    | file
     | unknown.
 -type tier() :: tier1 | tier2.
 -type descriptor() :: #{
@@ -56,6 +57,8 @@ table() ->
         d('remove-class', <<"remove-class">>, tier2, none),
         d('rename-class', <<"rename-class">>, tier2, class),
         d('rename-method', <<"rename-method">>, tier2, method),
+        %% A file of the project that isn't code (ADR 0169 Amendment 6).
+        d(file, <<"file">>, tier1, none),
         d(unknown, <<"unknown">>, tier1, none)
     ].
 

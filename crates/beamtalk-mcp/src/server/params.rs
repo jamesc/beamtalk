@@ -23,7 +23,7 @@ pub struct EvaluateParams {
     #[schemars(description = "Answer each statement's value")]
     pub trace: Option<bool>,
     /// Per-call limit on how long to wait for the evaluation, in seconds.
-    #[schemars(description = "Default 30, then it is interrupted")]
+    #[schemars(description = "Default 30")]
     pub timeout_secs: Option<u64>,
 }
 
@@ -107,7 +107,7 @@ pub struct ShowCodegenParams {
     #[schemars(description = "")]
     pub class: Option<String>,
     /// Optional method selector when using `class`. If omitted, shows the full class.
-    #[schemars(description = "Only with class; the answer still holds the whole class")]
+    #[schemars(description = "With class; the answer is the whole class")]
     pub selector: Option<String>,
 }
 
@@ -118,14 +118,14 @@ pub struct TestParams {
     #[schemars(description = "TestCase class; not with file")]
     pub class: Option<String>,
     /// Optional path to a `.bt` test file. Mutually exclusive with `class`.
-    #[schemars(description = "A .bt file; runs its TestCase classes")]
+    #[schemars(description = "A .bt file")]
     pub file: Option<String>,
     /// Report what the run cost (BT-6061).
-    #[schemars(description = "Also report the time and the slowest methods")]
+    #[schemars(description = "Also report what was slow")]
     #[serde(default)]
     pub profile: bool,
     /// The base seed of the run's properties (ADR 0163).
-    #[schemars(description = "Base seed of property tests (default 0)")]
+    #[schemars(description = "Seed of the property tests")]
     #[serde(rename = "propertySeed", alias = "property_seed")]
     pub property_seed: Option<u64>,
     /// A case count that overrides every property's own.
@@ -133,9 +133,7 @@ pub struct TestParams {
     #[serde(rename = "propertyCases", alias = "property_cases")]
     pub property_cases: Option<u64>,
     /// A replay token from a failing property.
-    #[schemars(
-        description = "Token of a failed property: runs only that case, so give no class or file"
-    )]
+    #[schemars(description = "Token of a failed property; without class or file")]
     #[serde(rename = "propertyReplay", alias = "property_replay")]
     pub property_replay: Option<String>,
 }
@@ -155,10 +153,10 @@ pub struct LoadProjectParams {
     #[schemars(description = "Directory with beamtalk.toml, e.g. \".\"")]
     pub path: String,
     /// If true, also load files from the `test/` directory.
-    #[schemars(description = "Also load test/ (default false)")]
+    #[schemars(description = "Also load test/")]
     pub include_tests: Option<bool>,
     /// If true, bypass incremental detection and force recompilation of all files.
-    #[schemars(description = "Recompile unchanged files too (default false)")]
+    #[schemars(description = "Recompile unchanged files too")]
     pub force: Option<bool>,
 }
 
@@ -169,7 +167,7 @@ pub struct LintParams {
     #[schemars(description = "Default: current directory")]
     pub path: Option<String>,
     /// Mirror CLI `beamtalk lint --warnings-as-errors` (BT-4336).
-    #[schemars(description = "Fail on warnings too (default false)")]
+    #[schemars(description = "Fail on warnings too")]
     pub warnings_as_errors: Option<bool>,
 }
 
@@ -352,7 +350,7 @@ pub struct SaveMethodParams {
     /// The version of the method that the edit started from.
     #[serde(default)]
     #[schemars(
-        description = "Version from read_method or the last save (\"none\" for a new method). If the method has changed since, nothing is saved."
+        description = "From read_method or the last save (\"none\" for a new method). Refused if the method has changed since"
     )]
     pub base_version: Option<String>,
 }
@@ -395,6 +393,39 @@ pub struct ChangeClassCommentParams {
     pub base_version: String,
 }
 
+/// Parameters for the `read_file` MCP tool.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct ReadFileParams {
+    /// Path of the file, relative to the project root.
+    #[schemars(description = "")]
+    pub path: String,
+    /// The line to start at, counted from 1.
+    #[serde(default)]
+    #[schemars(description = "")]
+    pub from_line: Option<usize>,
+}
+
+/// Parameters for the `change_file` MCP tool.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct ChangeFileParams {
+    /// Path of the file, relative to the project root.
+    #[schemars(description = "")]
+    pub path: String,
+    /// The passage that `new_text` replaces.
+    #[serde(default)]
+    #[schemars(
+        description = "A passage that is there once. Without it new_text is the whole file"
+    )]
+    pub old_text: Option<String>,
+    /// The text of the passage, or of the whole file.
+    #[schemars(description = "")]
+    pub new_text: String,
+    /// The version that `read_file` answered.
+    #[serde(default)]
+    #[schemars(description = "From read_file; not for a new file")]
+    pub base_version: Option<String>,
+}
+
 /// Parameters for the `try_method` MCP tool (ADR 0082 Phase 3).
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct TryMethodParams {
@@ -423,9 +454,7 @@ pub struct SaveClassParams {
     pub source: String,
     /// Target path for the new class file, relative to the project root
     /// (e.g. `"src/greeter.bt"`).
-    #[schemars(
-        description = "New file in the project, named after the class, e.g. \"src/greeter.bt\""
-    )]
+    #[schemars(description = "New file named after the class, e.g. \"src/greeter.bt\"")]
     pub path: String,
 }
 
@@ -443,7 +472,7 @@ pub struct RemoveMethodParams {
     pub selector: String,
     /// Optional fallback expression evaluated instead of raising when the
     /// selector is not defined locally (a `selector_not_found` reply, BT-5802).
-    #[schemars(description = "Beamtalk code to run when the class itself has no such method")]
+    #[schemars(description = "Beamtalk code to run if the class itself has none")]
     pub if_absent: Option<String>,
 }
 
@@ -504,8 +533,6 @@ pub struct FlushParams {
     /// Must be `true` to also apply pending `remove-class`
     /// (destructive, file-deleting) entries; omitted or `false` flushes only
     /// Tier 1 (patches, new-class, remove-method) exactly as before.
-    #[schemars(
-        description = "true also applies class removals (deletes the .bt file) and renames (moves and rewrites files); otherwise they are skipped"
-    )]
+    #[schemars(description = "Also apply class removals (deletes the .bt file) and renames")]
     pub confirm_destructive: Option<bool>,
 }

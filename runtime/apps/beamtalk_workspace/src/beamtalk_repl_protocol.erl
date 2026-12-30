@@ -367,8 +367,13 @@ encode_test_results(
             _ ->
                 ResultMap0
         end,
+    Unsaved = #{<<"unsaved_files">> => Files || #{unsaved_files := Files} <- [Result]},
     Base = base_response(Msg),
-    iolist_to_binary(json:encode(Base#{<<"status">> => Status, <<"results">> => ResultMap})).
+    iolist_to_binary(
+        json:encode(Base#{
+            <<"status">> => Status, <<"results">> => maps:merge(ResultMap, Unsaved)
+        })
+    ).
 
 -spec encode_test_entry(map()) -> map().
 encode_test_entry(#{name := Name, status := pass} = Entry) ->

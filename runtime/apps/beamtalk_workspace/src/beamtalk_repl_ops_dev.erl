@@ -101,18 +101,20 @@ handle_term(<<"test">>, Params, _Msg, _SessionPid) ->
     %% BT-5728: with a `run` id the run is stoppable through `cancel-tests`.
     beamtalk_repl_test_runs:run(run_param(Params), fun() ->
         property_options(Params, fun() ->
-            profiled(Params, fun() -> handle_test(Params) end)
+            tested_with_unsaved_files(profiled(Params, fun() -> handle_test(Params) end))
         end)
     end);
 handle_term(<<"test-all">>, Params, _Msg, _SessionPid) ->
     beamtalk_repl_test_runs:run(run_param(Params), fun() ->
         property_options(Params, fun() ->
-            profiled(Params, fun() ->
-                case maps:get(replay, beamtalk_test_case:property_options()) of
-                    undefined -> run_test_op(undefined);
-                    Token -> run_replay_op(Token)
-                end
-            end)
+            tested_with_unsaved_files(
+                profiled(Params, fun() ->
+                    case maps:get(replay, beamtalk_test_case:property_options()) of
+                        undefined -> run_test_op(undefined);
+                        Token -> run_replay_op(Token)
+                    end
+                end)
+            )
         end)
     end);
 handle_term(<<"cancel-tests">>, Params, _Msg, SessionPid) ->
@@ -662,6 +664,17 @@ property_overrides([{Option, Key, {ok, Value}, Valid, Expected} | Rest], Acc) ->
                     ])
                 )}
     end.
+
+%% BT-7490: the tests read a file from the disk, so the run names the files whose change
+%% isn't saved yet.
+-spec tested_with_unsaved_files(beamtalk_repl_ops:op_result()) -> beamtalk_repl_ops:op_result().
+tested_with_unsaved_files({test_results, Result}) ->
+    case beamtalk_workspace_text_files:waiting() of
+        [] -> {test_results, Result};
+        Files -> {test_results, Result#{unsaved_files => Files}}
+    end;
+tested_with_unsaved_files(Other) ->
+    Other.
 
 %% BT-6061: with `profile: true` the run is profiled and a `test_results` reply
 %% carries the report (`beamtalk_test_runner:attach_profile/2`), the same table

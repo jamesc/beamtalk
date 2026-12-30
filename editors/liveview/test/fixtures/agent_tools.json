@@ -1,6 +1,7 @@
 {
   "more": {
     "change_class_comment": ["base_version", "class", "comment"],
+    "change_file": ["base_version", "new_text", "old_text", "path"],
     "disable_stats": [],
     "disable_tracing": [],
     "enable_stats": [],
@@ -12,6 +13,7 @@
     "load_file": ["path"],
     "load_project": ["force", "include_tests", "path"],
     "profile": ["code", "top"],
+    "read_file": ["from_line", "path"],
     "reload_class": ["class"],
     "remove_class": ["class"],
     "remove_method": ["class", "if_absent", "selector"],

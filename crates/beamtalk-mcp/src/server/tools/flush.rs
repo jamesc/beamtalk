@@ -28,7 +28,7 @@ impl BeamtalkMcp {
     /// `file`, and `kind` filters are mutually exclusive; at most one may be
     /// supplied. A `selector` scopes to one method, alone or with a `class`.
     #[tool(
-        description = "Write the pending edits to the .bt files: all, or those of one class, file, kind or method. An edit whose file was changed on disk meanwhile is reported, not written. DESTRUCTIVE with confirm_destructive: deletes and moves files.",
+        description = "Write the pending edits to the files: all, or those of one class, file, kind or method. An edit of a file that changed on disk is reported, not written. DESTRUCTIVE with confirm_destructive: deletes and moves files.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn flush(
@@ -239,7 +239,7 @@ impl BeamtalkMcp {
     /// class the workspace has a recorded source for, not just the
     /// xref-filtered dependents of one changed selector.
     #[tool(
-        description = "Check all loaded classes for calls that no longer fit. A save checks the classes that depend on it anyway. Runs no code.",
+        description = "Check all loaded classes for calls that no longer fit. Each save does so for its dependents. Runs no code.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn recheck_image(&self) -> Result<CallToolResult, rmcp::ErrorData> {

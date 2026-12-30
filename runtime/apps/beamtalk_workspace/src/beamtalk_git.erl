@@ -87,6 +87,8 @@ never crashed.
 
 %% Read ops (Observer-visible)
 -export([git_status/0, git_diff/1, git_log/1]).
+%% For the files that the workspace itself opens.
+-export([git_ignored/1]).
 %% Mutating ops (Owner-gated)
 -export([git_stage/1, git_unstage/1, git_commit/1, git_revert_file/1, git_revert_file/2]).
 
@@ -276,6 +278,36 @@ project_relative(Prefix, Path) ->
 -spec project_pathspec(binary()) -> [binary()].
 project_pathspec(<<>>) -> [];
 project_pathspec(_Prefix) -> [<<"--">>, <<".">>].
+
+-doc """
+Whether Git ignores the file `Path` of the project, which need not exist. One that is
+tracked isn't ignored, whatever the rules say, and neither is any without a repository.
+""".
+-spec git_ignored(binary()) -> {ok, boolean()} | {error, #beamtalk_error{}}.
+git_ignored(Path) ->
+    Ask = fun(Project) ->
+        case
+            run_git_at(
+                git_ignored,
+                [<<"check-ignore">>, <<"-q">>, <<"--">>, <<"./", Path/binary>>],
+                Project
+            )
+        of
+            {ok, _, 0} ->
+                {ok, true};
+            {ok, _, 1} ->
+                {ok, false};
+            {ok, Out, Code} ->
+                {error,
+                    exit_error(git_ignored, Code, with_stderr(<<"git check-ignore failed">>, Out))};
+            {error, _} = Err ->
+                Err
+        end
+    end,
+    case with_project(git_ignored, Ask) of
+        {error, #beamtalk_error{kind = file_not_found}} -> {ok, false};
+        Result -> Result
+    end.
 
 -doc """
 Unified diff for a single path: working-tree-vs-HEAD and staged-vs-HEAD.
@@ -881,6 +913,8 @@ run_git_in(Selector, Args, Dir, #{deadline := Deadline} = Limits) ->
 
 -spec git_args([binary()]) -> [binary()].
 git_args([<<"commit">> | _] = Args) -> [?LITERAL_PATHSPECS | Args];
+%% It takes no pathspecs and refuses the option. `./` in front keeps a `:` from having a meaning.
+git_args([<<"check-ignore">> | _] = Args) -> ?NO_HOOKS ++ Args;
 git_args(Args) -> [?LITERAL_PATHSPECS | ?NO_HOOKS ++ Args].
 
 -spec spawn_git(atom(), [binary()], binary(), limits()) ->

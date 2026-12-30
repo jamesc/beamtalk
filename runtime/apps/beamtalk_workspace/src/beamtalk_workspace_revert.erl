@@ -78,6 +78,8 @@ only"; post-flush undo is git's job, or a fresh corrective operation from the
 archived `prev_source_ref`).
 """.
 -spec changeLogRevert(term()) -> term().
+changeLogRevert(#{?BT_CLASS_TAG_KEY := 'ChangeEntry', kind := file, sourceFile := File}) ->
+    revert_file(File);
 changeLogRevert(Entry) ->
     case extract_revert_target(Entry) of
         {ok, ClassNameBin, SelectorAtom, Side} ->
@@ -212,6 +214,24 @@ existing_selector_atom(SelectorBin) ->
 %% FFI surface, so the keys are atoms (`className`, `selector`, `side`). We
 %% also accept the raw `#beamtalk_object{}` defensively so tests / future
 %% Beamtalk-side callers can synthesise the input from a different shape.
+%% Take all unsaved changes of a file back, so that it is what it is on disk again.
+-spec revert_file(binary()) -> nil.
+revert_file(File) ->
+    Pending = beamtalk_workspace_text_files:pending(File),
+    case
+        beamtalk_workspace_revert_set:revert_entries([
+            beamtalk_workspace_changelog:entry_seq(E)
+         || E <- Pending
+        ])
+    of
+        {ok, #{left := []}} ->
+            nil;
+        {ok, #{left := [#{reason := Reason} | _]}} ->
+            beamtalk_error:raise(revert_state_error(<<"revert: ", Reason/binary>>));
+        {error, Error} ->
+            beamtalk_error:raise(Error)
+    end.
+
 -spec extract_revert_target(term()) ->
     {ok, binary(), atom(), instance | class | undefined} | {error, #beamtalk_error{}}.
 extract_revert_target(#{?BT_CLASS_TAG_KEY := 'ChangeEntry'} = M) ->

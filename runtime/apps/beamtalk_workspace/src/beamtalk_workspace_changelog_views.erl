@@ -135,7 +135,8 @@ class with the placeholder selector `#'new-class'`, mirroring the ADR REPL examp
 """.
 -spec dirtyMethods() -> #{atom() => map()}.
 dirtyMethods() ->
-    Active = beamtalk_workspace_changelog:active_entries(),
+    %% A changed file belongs to no class.
+    Active = [E || #entry{kind = K} = E <- beamtalk_workspace_changelog:active_entries(), K =/= file],
     Grouped = lists:foldl(
         fun(E, Acc) ->
             ClassSym = binary_to_atom(E#entry.class, utf8),
@@ -186,7 +187,7 @@ entry_to_value(#entry{} = E, Survivors) ->
     #{
         ?BT_CLASS_TAG_KEY => 'ChangeEntry',
         seq => E#entry.seq,
-        className => binary_to_atom(E#entry.class, utf8),
+        className => class_symbol(E),
         selector => selector_symbol(E#entry.selector),
         kind => E#entry.kind,
         side => side_symbol(beamtalk_workspace_changelog:entry_side(E)),
@@ -251,6 +252,15 @@ diff(Entry) ->
 %% error, non-method entry) degrades to `{false, undefined}` — the entry stays
 %% visible as pending without a diff, never crashing the listing.
 -spec method_delta(#entry{}) -> {boolean(), binary() | undefined}.
+method_delta(#entry{kind = file, source_file = File} = E) when is_binary(File) ->
+    %% Byte for byte, as a flush compares: a space can count in such a file.
+    OnDisk = file:read_file(beamtalk_native_text:to_native(File)),
+    case {OnDisk, beamtalk_workspace_changelog:read_source_body(E)} of
+        {{ok, Same}, {ok, Same}} -> {true, undefined};
+        {{error, enoent}, {ok, New}} -> {false, beamtalk_workspace_diff:changed_lines(<<>>, New)};
+        {{ok, Disk}, {ok, New}} -> {false, beamtalk_workspace_diff:changed_lines(Disk, New)};
+        _ -> {false, undefined}
+    end;
 method_delta(#entry{kind = 'new-class'} = E) ->
     %% A new class has no on-disk counterpart until flush — always pending,
     %% rendered as an all-added diff of the full class source.
@@ -416,6 +426,11 @@ ws_width(_Line, N) -> N.
 
 -spec is_blank_line(binary()) -> boolean().
 is_blank_line(Line) -> ws_width(Line) =:= byte_size(Line).
+
+%% nil for a file, which belongs to no class.
+-spec class_symbol(#entry{}) -> atom().
+class_symbol(#entry{kind = file}) -> nil;
+class_symbol(#entry{class = Class}) -> binary_to_atom(Class, utf8).
 
 -spec selector_symbol(binary() | undefined) -> atom() | nil.
 selector_symbol(undefined) -> nil;

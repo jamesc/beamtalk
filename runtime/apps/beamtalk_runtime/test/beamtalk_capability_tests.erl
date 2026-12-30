@@ -86,6 +86,8 @@ workspace_ops() ->
         <<"save-section">>,
         <<"revert-method">>,
         <<"revert-entries">>,
+        <<"read-file">>,
+        <<"save-file">>,
         <<"flush">>,
         %% BT-5205: the git writes change the index, working tree or history.
         <<"git-stage">>,

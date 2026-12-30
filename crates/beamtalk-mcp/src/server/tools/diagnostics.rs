@@ -20,7 +20,7 @@ use crate::server::{InternalErr, OfflineTools, ToolTimer};
 impl OfflineTools {
     /// Run lint checks on a `.bt` source file or directory.
     #[tool(
-        description = "Check .bt files for style, redundancy and type problems. Reads files, not the workspace.",
+        description = "Check .bt files for style, redundancy and type problems.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn lint(
@@ -55,7 +55,7 @@ impl OfflineTools {
 
     /// Return aggregated diagnostic counts for a Beamtalk package without per-diagnostic detail.
     #[tool(
-        description = "Count the diagnostics of .bt files by category and severity, and how much is typed. Reads files, not the workspace.",
+        description = "Count the diagnostics of .bt files by category and severity, and how much is typed.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn diagnostic_summary(

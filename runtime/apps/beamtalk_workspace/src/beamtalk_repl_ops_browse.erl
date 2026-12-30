@@ -476,7 +476,7 @@ browse_method_source(ClassName, ClassSide, Selector) ->
                 case provision_source(ClassName, ClassSide, Selector) of
                     {ok, Provision} ->
                         %% The xref index has no row for it (BT-6993).
-                        {indexed, protocol, {Provision, null, null, version_of_source(Provision)}};
+                        {indexed, protocol, {Provision, null, null, beamtalk_workspace_diff:text_version(Provision)}};
                     unreadable ->
                         {indexed, protocol, {null, null, null, null}};
                     none ->
@@ -641,7 +641,7 @@ method_version(ClassNameBin, Side, SelectorBin) ->
                 {true, {ok, Selector}} ->
                     case provision_source(ClassName, Side =:= class, Selector) of
                         {ok, Provision} ->
-                            version_of_source(Provision);
+                            beamtalk_workspace_diff:text_version(Provision);
                         unreadable ->
                             unreadable;
                         none ->
@@ -694,7 +694,7 @@ with_version(Comment) -> {Comment, version_of_comment(Comment)}.
 
 -spec version_of_comment(binary() | null) -> binary().
 version_of_comment(null) -> ?NO_METHOD_VERSION;
-version_of_comment(Comment) -> version_of_source(Comment).
+version_of_comment(Comment) -> beamtalk_workspace_diff:text_version(Comment).
 
 %% The class-side read walks the superclasses, so an inherited method can come
 %% back; a save makes a new method here, not a new version of that one.
@@ -704,15 +704,10 @@ version_of(ClassName, #{'__defining_class__' := ClassName} = MethodObj) ->
         null ->
             ?NO_METHOD_VERSION;
         Source ->
-            version_of_source(Source)
+            beamtalk_workspace_diff:text_version(Source)
     end;
 version_of(_ClassName, _MethodObj) ->
     ?NO_METHOD_VERSION.
-
--spec version_of_source(binary()) -> binary().
-version_of_source(Source) ->
-    <<Prefix:8/binary, _/binary>> = crypto:hash(sha256, Source),
-    binary:encode_hex(Prefix, lowercase).
 
 %% The text of a method that a protocol provides. Its class object has no methods:
 %% they live in the protocol's source, which is what `save-method` patches. A lookup

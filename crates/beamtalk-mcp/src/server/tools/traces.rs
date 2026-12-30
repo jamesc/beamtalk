@@ -82,7 +82,7 @@ impl BeamtalkMcp {
 
     /// List connected cluster nodes with shape-skew counts (ADR 0126 §8/§10).
     #[tool(
-        description = "List the connected BEAM nodes, each with the number of classes whose version differs from this node's.",
+        description = "List the connected BEAM nodes, each with how many classes differ from this node's.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn nodes(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -110,7 +110,7 @@ impl BeamtalkMcp {
 
     /// Enable actor trace event capture (ADR 0069).
     #[tool(
-        description = "Record every actor send for get_traces, and statistics per actor. Turns on enable_stats too. To find what is slow, use profile instead.",
+        description = "Record every actor send for get_traces, and statistics per actor. Turns on enable_stats too. To find what is slow, use profile.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn enable_tracing(&self) -> Result<CallToolResult, rmcp::ErrorData> {

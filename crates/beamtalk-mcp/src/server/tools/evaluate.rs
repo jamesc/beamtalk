@@ -137,7 +137,7 @@ impl BeamtalkMcp {
 impl BeamtalkMcp {
     /// Evaluate a beamtalk expression in the live REPL.
     #[tool(
-        description = "Run Beamtalk code in the live workspace and answer its value and output. It can do whatever code can: spawn actors, change state, write files. Variables stay for the next call.",
+        description = "Run Beamtalk code in the live workspace and answer its value and output. It can spawn actors, change state and write files. Variables stay for the next call.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn evaluate(
@@ -269,7 +269,7 @@ impl BeamtalkMcp {
 
     /// Load all `.bt` source files from a project in dependency order.
     #[tool(
-        description = "Load all source files of a project into the workspace, superclasses first. Answers the classes and the errors per file.",
+        description = "Load a project's source files into the workspace. Answers the classes and the errors per file.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn load_project(

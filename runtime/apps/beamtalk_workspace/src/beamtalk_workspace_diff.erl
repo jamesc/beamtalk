@@ -22,12 +22,15 @@ only the lines at the start and at the end that are the same count as kept, and
 what is between them is all removed, then all added.
 """.
 
--export([unified/2, ops/2]).
+-export([unified/2, changed_lines/2, ops/2, text_version/1]).
 
 -export_type([op/0]).
 
 %% The most entries of the table, one for each pair of an old and a new line.
 -define(MAX_CELLS, 250000).
+%% What `changed_lines/2` shows.
+-define(CONTEXT_LINES, 3).
+-define(MAX_DIFF_LINES, 2000).
 
 %% One aligned line: kept (in both), deleted (only on disk), inserted (only in
 %% the in-memory body).
@@ -42,6 +45,77 @@ newline on either side is treated as a line terminator, not an extra blank line.
 -spec unified(binary(), binary()) -> binary().
 unified(Old, New) ->
     render(ops(Old, New)).
+
+-doc """
+`unified/2` with only the changed lines and three around them, for the text of a whole
+file. `@@ line 12 @@` stands where lines are left out, with the number that the next line has
+in the new text. What is longer than `?MAX_DIFF_LINES` lines ends with the number of the rest.
+""".
+-spec changed_lines(binary(), binary()) -> binary().
+changed_lines(Old, New) ->
+    Lines = near_changes(ops(Old, New)),
+    Shown =
+        case length(Lines) - ?MAX_DIFF_LINES of
+            More when More > 0 ->
+                Rest = [<<"@@ ">>, integer_to_binary(More), <<" more lines @@\n">>],
+                [lists:sublist(Lines, ?MAX_DIFF_LINES), Rest];
+            _ ->
+                Lines
+        end,
+    iolist_to_binary([Shown, last_line_break(Old, New)]).
+
+%% `ops/2` says nothing of the line break at the end, and it can be all that changed.
+-spec last_line_break(binary(), binary()) -> binary().
+last_line_break(Old, New) when Old =:= <<>>; New =:= <<>> ->
+    <<>>;
+last_line_break(Old, New) ->
+    case {binary:last(Old), binary:last(New)} of
+        {$\n, $\n} -> <<>>;
+        {$\n, _} -> <<"@@ the line break at the end is gone @@\n">>;
+        {_, $\n} -> <<"@@ the line break at the end is new @@\n">>;
+        _ -> <<>>
+    end.
+
+-spec near_changes([op()]) -> [iolist()].
+near_changes(Ops) ->
+    Numbered = numbered(Ops, 1),
+    Forward = near(Numbered, 0),
+    Near = lists:reverse(near(lists:reverse(Numbered), 0)),
+    Kept = [
+        {Number, Op}
+     || {{Number, Op}, A, B} <- lists:zip3(Numbered, Forward, Near), A orelse B
+    ],
+    with_gaps(Kept, 1).
+
+%% Each line with its number in the new text; a removed one has that of the next line.
+-spec numbered([op()], pos_integer()) -> [{pos_integer(), op()}].
+numbered([], _Number) -> [];
+numbered([{del, _} = Op | Rest], Number) -> [{Number, Op} | numbered(Rest, Number)];
+numbered([Op | Rest], Number) -> [{Number, Op} | numbered(Rest, Number + 1)].
+
+%% Whether each line is a changed one, or one of the three after it.
+-spec near([{pos_integer(), op()}], non_neg_integer()) -> [boolean()].
+near([], _Left) -> [];
+near([{_, {eq, _}} | Rest], 0) -> [false | near(Rest, 0)];
+near([{_, {eq, _}} | Rest], Left) -> [true | near(Rest, Left - 1)];
+near([_ | Rest], _Left) -> [true | near(Rest, ?CONTEXT_LINES)].
+
+-spec with_gaps([{pos_integer(), op()}], pos_integer()) -> [iolist()].
+with_gaps([], _Expected) ->
+    [];
+with_gaps([{Number, Op} | Rest], Expected) when Number > Expected ->
+    Gap = [<<"@@ line ">>, integer_to_binary(Number), <<" @@\n">>],
+    [Gap | with_gaps([{Number, Op} | Rest], Number)];
+with_gaps([{Number, {del, _} = Op} | Rest], _Expected) ->
+    [render_op(Op) | with_gaps(Rest, Number)];
+with_gaps([{Number, Op} | Rest], _Expected) ->
+    [render_op(Op) | with_gaps(Rest, Number + 1)].
+
+-doc "A short name for exactly this text, by which an edit says what it started from.".
+-spec text_version(binary()) -> binary().
+text_version(Text) ->
+    <<Prefix:8/binary, _/binary>> = crypto:hash(sha256, Text),
+    binary:encode_hex(Prefix, lowercase).
 
 -doc """
 Compute the aligned line operations from `Old` to `New` (exposed for tests and

@@ -492,6 +492,13 @@
       ],
       "optional": []
     },
+    "read-file": {
+      "access": "change",
+      "required": [
+        "path"
+      ],
+      "optional": []
+    },
     "recheck-image": {
       "access": "read",
       "required": [],
@@ -610,6 +617,20 @@
         "author",
         "author_kind",
         "base_version"
+      ]
+    },
+    "save-file": {
+      "access": "change",
+      "required": [
+        "path"
+      ],
+      "optional": [
+        "author",
+        "author_kind",
+        "base_version",
+        "new_text",
+        "old_text",
+        "text"
       ]
     },
     "save-method": {
@@ -1471,6 +1492,17 @@
       "value.text": "string",
       "value.truncated": "boolean"
     },
+    "read-file": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.path": "string",
+      "value.text": "string",
+      "value.unsaved": "boolean",
+      "value.version": "string"
+    },
     "reload-file": {
       "id": "string",
       "session": "string",
@@ -1561,6 +1593,16 @@
       "value": "object",
       "value.class": "string",
       "value.replaced": "string",
+      "value.version": "string"
+    },
+    "save-file": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.path": "string",
+      "value.unsaved": "boolean",
       "value.version": "string"
     },
     "save-method": {

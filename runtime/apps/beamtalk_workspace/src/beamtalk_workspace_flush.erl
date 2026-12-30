@@ -1108,7 +1108,16 @@ phase_a_loop([{File, Entries} | Rest], Prepared, Conflicts, Unreadable) ->
 %% current_source/1`), so they splice into that text as they would into a file.
 -spec prepare_file(binary(), [term()]) ->
     {ok, #prepared{}} | {conflict, map()} | {error, #beamtalk_error{}}.
-prepare_file(File, Entries) ->
+prepare_file(File, [First | _] = Entries) ->
+    case beamtalk_workspace_changelog:entry_kind(First) of
+        %% No class has its source in such a file, so all of them are of this kind.
+        file -> beamtalk_workspace_text_files:prepare(File, Entries);
+        _ -> prepare_source_file(File, Entries)
+    end.
+
+-spec prepare_source_file(binary(), [term()]) ->
+    {ok, #prepared{}} | {conflict, map()} | {error, #beamtalk_error{}}.
+prepare_source_file(File, Entries) ->
     case {lists:partition(fun is_new_class_entry/1, Entries), remove_class_entries(Entries)} of
         {_, [Removal]} when length(Entries) =:= 1 ->
             prepare_remove_class(File, Entries, Removal);

@@ -697,6 +697,22 @@
         }
       }
     },
+    "read-file": {
+      "op": "read-file",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "path": "docs/guide.md",
+          "text": "# Guide\n",
+          "unsaved": false,
+          "version": "0f1e2d3c4b5a6978"
+        }
+      }
+    },
     "reload-file": {
       "op": "reload-file",
       "response": {
@@ -833,6 +849,21 @@
         "value": {
           "class": "Counter",
           "replaced": "none",
+          "version": "0f1e2d3c4b5a6978"
+        }
+      }
+    },
+    "save-file": {
+      "op": "save-file",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "path": "docs/guide.md",
+          "unsaved": true,
           "version": "0f1e2d3c4b5a6978"
         }
       }

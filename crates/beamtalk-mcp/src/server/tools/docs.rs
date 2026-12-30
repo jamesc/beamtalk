@@ -412,7 +412,7 @@ impl OfflineTools {
 
     /// Search for Beamtalk classes by keyword or concept.
     #[tool(
-        description = "Find which class offers something, by keyword or method name. Then see docs for the whole class.",
+        description = "Find which class offers something, by keyword or method name. Then see docs.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn search_classes(

@@ -111,6 +111,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     is_durable_pending/1,
     flushable_pending/0,
     waiting_for_save/0,
+    written_by_a_flush/0,
     hidden_by_tries/0,
     unflushable_pending/0,
     current_source/1,
@@ -425,7 +426,7 @@ hidden_by_tries() ->
         not beamtalk_workspace_changelog_views:is_clean(E)
     ].
 
-%% The newest edit of each target that a flush can write, oldest first.
+-doc "The newest edit of each target that a flush can write, oldest first.".
 -spec written_by_a_flush() -> [entry()].
 written_by_a_flush() ->
     Newest = maps:from_list(with_shadow_keys(flushable_pending())),
@@ -1265,7 +1266,8 @@ survivor_seqs(Entries) ->
     | {class_key(), undefined, kind()}
     | {class_key(), undefined, kind(), {after_rename, non_neg_integer()}}
     | {class_key(), binary(), side() | undefined, {after_rename, non_neg_integer()}}
-    | {rename, non_neg_integer()}.
+    | {rename, non_neg_integer()}
+    | {file, binary() | undefined}.
 -type class_key() :: binary() | {binary(), {name_lost_by, non_neg_integer()}}.
 -spec shadow_key(entry()) -> shadow_key().
 shadow_key(#entry{} = E) ->
@@ -1281,6 +1283,8 @@ with_shadow_keys(Entries) ->
     [{shadow_key(E, Takers), E} || E <- Entries].
 
 -spec shadow_key(entry(), [entry()]) -> shadow_key().
+shadow_key(#entry{kind = file, source_file = File}, _Takers) ->
+    {file, File};
 shadow_key(E, Takers) ->
     case {beamtalk_workspace_kinds:rename(E#entry.kind), E#entry.selector} of
         {none, undefined} ->
@@ -1648,8 +1652,13 @@ entry_side(#entry{}) -> undefined.
 -spec entry_intent(entry()) -> intent().
 entry_intent(#entry{intent = V}) -> V.
 
--doc "What an entry changed, for a message: `Class>>selector`, or the class.".
+-doc """
+What an entry changed, for a message: `Class>>selector`, the class, or the path of a file in
+the project.
+""".
 -spec entry_name(entry()) -> binary().
+entry_name(#entry{kind = file, source_file = File}) ->
+    beamtalk_repl_paths:in_project(File);
 entry_name(#entry{class = Class, selector = undefined}) -> Class;
 entry_name(#entry{class = Class, selector = Selector}) -> <<Class/binary, ">>", Selector/binary>>.
 

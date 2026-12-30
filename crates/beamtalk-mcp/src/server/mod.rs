@@ -463,9 +463,10 @@ fn slim_schema(schema: &mut serde_json::Map<String, serde_json::Value>, descript
     }
 }
 
-/// Declares that it only reads, which is right, but with `scope: "system"` it
-/// sends `process-tree-system`, which has `change` access.
-const NEEDS_CHANGE_FOR_SOME_ARGUMENTS: &str = "supervision_tree";
+/// These declare that they only read, which is right, but need `change` access.
+/// `supervision_tree` sends `process-tree-system` with `scope: "system"`; `read_file` always
+/// sends `read-file`, as an Observer reads no files (BT-7490).
+const READ_WITH_CHANGE_ACCESS: [&str; 2] = ["supervision_tree", "read_file"];
 
 /// The names of the tools that need no more than `read` access whatever their
 /// arguments are, sorted. They declare that they only read, and
@@ -476,7 +477,7 @@ pub fn read_only_tools() -> Vec<String> {
         .iter()
         .filter(|tool| is_read_only(tool))
         .map(|tool| tool.name.to_string())
-        .filter(|name| name != NEEDS_CHANGE_FOR_SOME_ARGUMENTS)
+        .filter(|name| !READ_WITH_CHANGE_ACCESS.contains(&name.as_str()))
         .collect();
     names.sort_unstable();
     names

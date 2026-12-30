@@ -1933,6 +1933,7 @@
       "isRemoveClass",
       "isRenameClass",
       "isRenameMethod",
+      "isFile",
       "printString"
     ],
     "method_details": [
@@ -1944,7 +1945,7 @@
       {
         "selector": "className",
         "signature": "className",
-        "doc": "The name (Symbol) of the class that was patched.\n\nNamed `className` rather than `class` because every object already\nresponds to `class` (returning the metaclass).\n\n## Examples\n```beamtalk\n(Workspace changes select: [:e | true]) first className   // => _\n```"
+        "doc": "The name (Symbol) of the class that was patched, or nil for a changed file\nthat isn't code (see `isFile`).\n\nNamed `className` rather than `class` because every object already\nresponds to `class` (returning the metaclass).\n\n## Examples\n```beamtalk\n(Workspace changes select: [:e | true]) first className   // => _\n```"
       },
       {
         "selector": "selector",
@@ -1954,7 +1955,7 @@
       {
         "selector": "kind",
         "signature": "kind",
-        "doc": "The kind of patch: #instance, #class, #'new-class', #'class-def',\n#'remove-method', #'remove-class', #'rename-class', #'rename-method',\nor #unknown."
+        "doc": "The kind of patch: #instance, #class, #'new-class', #'class-def',\n#'remove-method', #'remove-class', #'rename-class', #'rename-method',\n#file, or #unknown."
       },
       {
         "selector": "oldClass",
@@ -2082,9 +2083,14 @@
         "doc": "Whether this entry renamed a method (`renameSelector:to:`, ADR 0114)."
       },
       {
+        "selector": "isFile",
+        "signature": "isFile",
+        "doc": "Whether this entry changed a file of the project that isn't code, such as\n`README.md`. It has a `sourceFile` and no class.\n\n## Examples\n```beamtalk\nWorkspace changes select: [:e | e isFile]   // => _\n```"
+      },
+      {
         "selector": "printString",
         "signature": "printString",
-        "doc": "Developer-readable representation, e.g. \"Counter>>increment\",\n\"Counter (new-class)\", \"Counter (class-def)\", \"Counter (remove-class)\",\n\"Counter -> Accumulator (rename-class)\", or\n\"Counter>>increment -> incrementBy (rename-method)\".\n\n## Examples\n```beamtalk\n(Workspace changes select: [:e | true]) first printString   // => _\n```"
+        "doc": "Developer-readable representation, e.g. \"Counter>>increment\",\n\"Counter (new-class)\", \"Counter (class-def)\", \"Counter (remove-class)\",\n\"Counter -> Accumulator (rename-class)\",\n\"Counter>>increment -> incrementBy (rename-method)\", or the path of a file\nwith \" (file)\".\n\n## Examples\n```beamtalk\n(Workspace changes select: [:e | true]) first printString   // => _\n```"
       }
     ],
     "is_sealed": true,
@@ -2153,7 +2159,7 @@
       {
         "selector": "revertAll:",
         "signature": "revertAll: entries",
-        "doc": "Undo all the changes `entries` record in one step, such as every edit an\nagent made.\n\nThis is not one `revert:` after another:\n  - A method goes back to what it was before the first of `entries` that\n    edited it, however often they did. An unsaved edit that someone made\n    before that comes back, and is still waiting to be saved.\n  - What someone else edited after `entries` did is left alone.\n  - A class that `entries` created, removed, renamed or redefined is\n    restored too, unless someone has edited it since.\n  - An edit of a method that mentions a name which was changed by an unsaved\n    rename before it is left alone, and so is that rename.\n  - The entries that were undone are retired: they stay in `allEntries`, and\n    nothing new is recorded.\n\nUndo restores code, not state: objects keep the values they have.\n\nReturns a Dictionary: `#reverted` is how many entries were undone, and\n`#left` lists what was left alone, each with `#className`, `#selector`\n(nil for a whole class) and `#reason`, and `#editedBy` (`#human` or `#agent`)\nwhen a later edit is the reason.\n\nRaises a structured error, and undoes nothing, when any of `entries` is\nsaved already (undo that with git), when none is left to undo, and in a\nrelease. Entries of before a restart are ignored: their edits are gone.\n\n## Examples\n```beamtalk\nWorkspace changes revertAll: (Workspace changes select: [:e | e isAgent])\n// => ERROR: nothing to undo\n```\n\nEverything that one question to the IDE's agent changed:\n```beamtalk\nquestion := \"the turn of one of its entries\"\nchanged := Workspace changes select: [:e | e isActive and: [e turn =:= question]]\nWorkspace changes revertAll: changed\n// => ERROR: nothing to undo\n```"
+        "doc": "Undo all the changes `entries` record in one step, such as every edit an\nagent made.\n\nThis is not one `revert:` after another:\n  - A method goes back to what it was before the first of `entries` that\n    edited it, however often they did. An unsaved edit that someone made\n    before that comes back, and is still waiting to be saved.\n  - What someone else edited after `entries` did is left alone.\n  - A class that `entries` created, removed, renamed or redefined is\n    restored too, unless someone has edited it since.\n  - An edit of a method that mentions a name which was changed by an unsaved\n    rename before it is left alone, and so is that rename.\n  - The entries that were undone are retired: they stay in `allEntries`, and\n    nothing new is recorded.\n\nUndo restores code, not state: objects keep the values they have.\n\nReturns a Dictionary: `#reverted` is how many entries were undone, and\n`#left` lists what was left alone, each with `#className`, `#selector`\n(nil for a whole class) and `#reason`, a file that isn't code with `#file`, and `#editedBy` (`#human` or `#agent`)\nwhen a later edit is the reason.\n\nRaises a structured error, and undoes nothing, when any of `entries` is\nsaved already (undo that with git), when none is left to undo, and in a\nrelease. Entries of before a restart are ignored: their edits are gone.\n\n## Examples\n```beamtalk\nWorkspace changes revertAll: (Workspace changes select: [:e | e isAgent])\n// => ERROR: nothing to undo\n```\n\nEverything that one question to the IDE's agent changed:\n```beamtalk\nquestion := \"the turn of one of its entries\"\nchanged := Workspace changes select: [:e | e isActive and: [e turn =:= question]]\nWorkspace changes revertAll: changed\n// => ERROR: nothing to undo\n```"
       },
       {
         "selector": "clear",

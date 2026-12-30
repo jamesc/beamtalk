@@ -1343,7 +1343,9 @@ fn tool_router_registers_every_tool_exactly_once() {
         "try_method",
         "save_class",
         "read_class",
+        "read_file",
         "change_class_comment",
+        "change_file",
         "remove_method",
         "remove_class",
         "rename_class",
@@ -1479,4 +1481,125 @@ async fn a_request_says_when_its_tool_call_began() {
         client.cancel().await.unwrap();
         server.abort();
     }
+}
+
+#[tokio::test]
+async fn read_file_answers_the_version_and_the_text() {
+    for (unsaved, note) in [(false, ""), (true, "\nIts change isn't saved yet.")] {
+        let (_fake, mcp) = fake_mcp(respond_only_to(
+            serde_json::json!({"op": "read-file", "path": "docs/guide.md"}),
+            serde_json::json!({"value": {
+                "path": "docs/guide.md", "text": "# Guide\n", "version": "abc", "unsaved": unsaved
+            }}),
+        ))
+        .await;
+        let result = mcp.read_file(read_guide(None)).await.unwrap();
+        assert_eq!(
+            call_text(&result),
+            format!("Version: abc{note}\n\n# Guide\n")
+        );
+    }
+}
+
+/// Each part goes on where the one before it ended, and together they are the file.
+#[tokio::test]
+async fn read_file_answers_a_long_text_in_parts() {
+    let whole = "a line with an é\n".repeat(9_000);
+    let value = serde_json::json!({"text": whole, "version": "abc", "unsaved": false});
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({ "value": value }))).await;
+    let mut from_line = None;
+    let mut read = String::new();
+    loop {
+        let result = mcp.read_file(read_guide(from_line)).await.unwrap();
+        let text = call_text(&result);
+        let (notes, part) = text.split_once("\n\n").unwrap();
+        assert!(part.len() <= 60_000);
+        read.push_str(part);
+        let Some((_, next)) = notes.split_once("from_line ") else {
+            break;
+        };
+        from_line = Some(next.trim_end_matches('.').parse().unwrap());
+    }
+    assert!(from_line.is_some());
+    assert_eq!(read, whole);
+    let result = mcp.read_file(read_guide(Some(9_999))).await.unwrap();
+    assert_eq!(call_text(&result), "Version: abc\n\n");
+}
+
+fn read_guide(from_line: Option<usize>) -> Parameters<ReadFileParams> {
+    Parameters(ReadFileParams {
+        path: "docs/guide.md".to_string(),
+        from_line,
+    })
+}
+
+#[tokio::test]
+async fn change_file_sends_a_passage_or_the_whole_text() {
+    for (old_text, base_version, sent) in [
+        (
+            Some("old"),
+            Some("abc"),
+            serde_json::json!({"old_text": "old", "new_text": "new", "base_version": "abc"}),
+        ),
+        (None, None, serde_json::json!({"text": "new"})),
+    ] {
+        let mut request = serde_json::json!({
+            "op": "save-file",
+            "path": "docs/guide.md",
+            "author": "mcp:change_file",
+            "author_kind": "agent"
+        });
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(sent.as_object().unwrap().clone());
+        let (_fake, mcp) = fake_mcp(respond_only_to(
+            request,
+            serde_json::json!({"value": {
+                "path": "docs/guide.md", "version": "def", "unsaved": true
+            }}),
+        ))
+        .await;
+        let result = mcp
+            .change_file(change_guide(old_text, base_version))
+            .await
+            .unwrap();
+        assert_eq!(
+            call_text(&result),
+            "docs/guide.md changed, not saved yet: programs and tests read the old text until \
+             then.\nVersion: def"
+        );
+    }
+}
+
+#[tokio::test]
+async fn change_file_refused_as_stale_says_what_to_do() {
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
+        "status": ["done", "error"],
+        "error": "docs/guide.md has changed since this edit was started",
+        "error_kind": "stale_edit"
+    })))
+    .await;
+    let result = mcp
+        .change_file(change_guide(None, Some("old")))
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(true));
+    let text = call_text(&result);
+    assert!(
+        text.contains("has changed") && text.contains("read_file"),
+        "{text}"
+    );
+}
+
+fn change_guide(
+    old_text: Option<&str>,
+    base_version: Option<&str>,
+) -> Parameters<ChangeFileParams> {
+    Parameters(ChangeFileParams {
+        path: "docs/guide.md".to_string(),
+        old_text: old_text.map(str::to_string),
+        new_text: "new".to_string(),
+        base_version: base_version.map(str::to_string),
+    })
 }
