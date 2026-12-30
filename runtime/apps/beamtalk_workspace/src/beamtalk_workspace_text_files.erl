@@ -664,9 +664,8 @@ make(Kind, Message) ->
 make(Kind, Message, Hint) ->
     beamtalk_repl_errors:make(Kind, 'Workspace', iolist_to_binary(Message), Hint).
 
--spec message_text(term()) -> binary().
-message_text({beamtalk_string, Text}) -> Text;
-message_text(Text) when is_binary(Text) -> Text.
+-spec message_text({beamtalk_string, binary()}) -> binary().
+message_text({beamtalk_string, Text}) -> Text.
 
 -spec to_utf8(file:filename()) -> binary().
 to_utf8(Name) ->
