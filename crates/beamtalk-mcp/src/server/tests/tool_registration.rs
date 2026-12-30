@@ -297,7 +297,10 @@ fn descriptions_say_what_runs_code_or_changes_files() {
         ("remove_method", "Beamtalk code to run"),
         ("read_method", "Runs no code"),
         ("read_class", "Runs no code"),
-        ("change_class_comment", "overwrite somebody's edit"),
+        (
+            "change_class_comment",
+            "Refused if the comment is no longer",
+        ),
         ("precheck_method", "Runs no code"),
         ("flush", "DESTRUCTIVE with confirm_destructive"),
         ("flush", "deletes the .bt file"),

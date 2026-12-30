@@ -955,7 +955,10 @@ defmodule BtAttachWeb.Live.Next.Code do
 
           {:error, reason} when elem(reason, 1) == :stale_edit ->
             # The page then has the other comment, and `comment_instead/1` offers to replace it.
-            {:refused, socket |> assign(:edit_error, nil) |> show_class(class)}
+            # Where it can't be read, the refusal says why.
+            socket = socket |> assign(:edit_error, nil) |> show_class(class)
+            why = if comment_instead(socket.assigns), do: nil, else: error_text({:error, reason})
+            {:refused, assign(socket, :edit_error, why)}
 
           other ->
             {:refused, assign(socket, :edit_error, error_text(other))}

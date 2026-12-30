@@ -500,6 +500,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper: the comment that a class has from now on; `nil` for none."
   def put_class_comment(class, comment), do: put({:comment, class}, {:is, comment})
 
+  @doc "Test helper: with `true`, no class says any more which version its comment has."
+  def hide_comment_version(flag) when is_boolean(flag), do: put(:hide_comment_version, flag)
+
   defp class_comment(class) do
     case get({:comment, class}) do
       {:is, comment} -> comment
@@ -1360,7 +1363,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
          %{"name" => "probe", "default" => :null, "has_default" => class == "Sampled"}
        ],
        "comment" => class_comment(class) || :null,
-       "comment_version" => version(class_comment(class)),
+       "comment_version" =>
+         if(get(:hide_comment_version), do: :null, else: version(class_comment(class))),
        # BT-2578: `Subprocess` / `Headless` stand in for native: classes (ADR
        # 0056) so the "Erlang backend" badge + native pane can be
        # exercised (`Subprocess` has shipped source, `Headless` does not); every

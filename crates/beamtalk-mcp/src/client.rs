@@ -752,13 +752,12 @@ impl ReplClient {
         &self,
         class: &str,
         comment: &str,
-        base_version: Option<&str>,
+        base_version: &str,
     ) -> Result<ReplResponse, String> {
-        let mut request =
-            RequestBuilder::save_class_comment_by(class, comment, MCP_CHANGE_CLASS_COMMENT_AUTHOR);
-        if let Some(version) = base_version {
-            request = RequestBuilder::from_version(request, version);
-        }
+        let request = RequestBuilder::from_version(
+            RequestBuilder::save_class_comment_by(class, comment, MCP_CHANGE_CLASS_COMMENT_AUTHOR),
+            base_version,
+        );
         self.send_with_timeout(&request, eval_io_timeout()).await
     }
 

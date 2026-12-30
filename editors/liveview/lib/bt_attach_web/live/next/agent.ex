@@ -463,9 +463,6 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   # ── What a question shows ───────────────────────────────────────────────────
 
-  # The agent didn't say which version it read, so the workspace can't compare.
-  @unchecked "Replaces the comment even if somebody changes it before you answer."
-
   # All that the tool would get, in parts: `{:code | :diff | :text, title, lines}`.
   defp parts(%{tool: "save_method" = tool, input: %{"body" => body} = input}, socket)
        when is_binary(body) do
@@ -484,16 +481,14 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp parts(%{tool: "change_class_comment" = tool, input: %{"comment" => text} = input}, socket)
        when is_binary(text) do
     others = others(tool, Map.delete(input, "base_version"), ["comment"])
-    unchecked = if input["base_version"], do: nil, else: @unchecked
 
     case comment(input["class"], socket) do
       {:ok, comment} ->
         lines = difference(as_comment(comment), as_comment(text))
         same? = Enum.all?(lines, &(&1.kind == :context))
-        [{:diff, if(same?, do: "The same as now", else: unchecked), lines} | others]
+        [{:diff, if(same?, do: "The same as now"), lines} | others]
 
       {:new, title} ->
-        title = [title, unchecked] |> Enum.filter(& &1) |> Enum.join(". ")
         [{:code, title, lines(as_comment(text))} | others]
     end
   end

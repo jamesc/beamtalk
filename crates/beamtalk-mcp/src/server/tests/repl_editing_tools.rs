@@ -253,11 +253,11 @@ async fn save_method_refused_as_stale_says_what_to_do() {
     );
 }
 
-fn change_counter_comment(base_version: Option<&str>) -> Parameters<ChangeClassCommentParams> {
+fn change_counter_comment(base_version: &str) -> Parameters<ChangeClassCommentParams> {
     Parameters(ChangeClassCommentParams {
         class: "Counter".to_string(),
         comment: "Counts.\n\nFrom 0.".to_string(),
-        base_version: base_version.map(str::to_string),
+        base_version: base_version.to_string(),
     })
 }
 
@@ -308,7 +308,7 @@ async fn change_class_comment_sends_the_text_and_answers_the_new_version() {
     ))
     .await;
     let result = mcp
-        .change_class_comment(change_counter_comment(Some("abc")))
+        .change_class_comment(change_counter_comment("abc"))
         .await
         .unwrap();
     assert_eq!(
@@ -317,20 +317,13 @@ async fn change_class_comment_sends_the_text_and_answers_the_new_version() {
     );
 }
 
-#[tokio::test]
-async fn change_class_comment_without_a_base_version_says_when_it_replaced_a_comment() {
-    for (replaced, noted) in [("abc", true), ("none", false)] {
-        let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
-            "value": {"class": "Counter", "version": "def", "replaced": replaced}
-        })))
-        .await;
-        let result = mcp
-            .change_class_comment(change_counter_comment(None))
-            .await
-            .unwrap();
-        let text = call_text(&result);
-        assert_eq!(text.contains("without checking"), noted, "{text}");
-    }
+#[test]
+fn change_class_comment_needs_the_version_that_the_edit_started_from() {
+    let error = serde_json::from_value::<ChangeClassCommentParams>(serde_json::json!({
+        "class": "Counter", "comment": "Counts."
+    }))
+    .unwrap_err();
+    assert!(error.to_string().contains("base_version"), "{error}");
 }
 
 #[tokio::test]
@@ -342,7 +335,7 @@ async fn change_class_comment_refused_as_stale_says_what_to_do() {
     })))
     .await;
     let result = mcp
-        .change_class_comment(change_counter_comment(Some("old")))
+        .change_class_comment(change_counter_comment("old"))
         .await
         .unwrap();
     assert_eq!(result.is_error, Some(true));

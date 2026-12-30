@@ -122,9 +122,8 @@ defmodule BtAttach.Agent.Permission do
   @spec turned_off() :: {:deny, String.t()}
   def turned_off, do: {:deny, @off}
 
-  @doc "Whether the server of a tool says that it only reads. Without a word it doesn't."
-  @spec reads?(request()) :: boolean()
-  def reads?(request), do: request["read_only"] == true
+  # Whether the server of a tool says that it only reads. Without a word it doesn't.
+  defp reads?(request), do: request["read_only"] == true
 
   defp no_input(tool, unknown) do
     known = Enum.map_join(Tools.inputs()[tool], ", ", &"`#{&1}`")

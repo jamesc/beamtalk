@@ -389,10 +389,10 @@ pub struct ChangeClassCommentParams {
     /// The new comment, plain text.
     #[schemars(description = "The whole comment, without \"///\"")]
     pub comment: String,
-    /// The version of the comment that the edit started from.
-    #[serde(default)]
+    /// The version of the comment that the edit started from. Required, so that nobody's
+    /// change is overwritten unseen.
     #[schemars(description = "From read_class or the last change; \"none\" without a comment")]
-    pub base_version: Option<String>,
+    pub base_version: String,
 }
 
 /// Parameters for the `try_method` MCP tool (ADR 0082 Phase 3).

@@ -1000,6 +1000,16 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".doc", "Mine.")
     end
 
+    test "a refused comment says why when the one there now can't be read", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      view |> element("button", "Edit comment") |> render_click()
+      Stub.put_class_comment("Counter", "Theirs.")
+      Stub.hide_comment_version(true)
+
+      view |> form("form.edit") |> render_submit(%{source: "Mine."})
+      assert has_element?(view, "form.edit", "It has changed since")
+    end
+
     test "a typed comment is kept, and is no new method", %{conn: conn} do
       view = open(conn, "/next/code/Counter")
       view |> element("button", "Edit comment") |> render_click()

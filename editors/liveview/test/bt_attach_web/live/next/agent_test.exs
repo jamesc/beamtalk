@@ -744,22 +744,16 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     view = open(conn)
 
     ask = fn class, text ->
-      asks("change_class_comment", %{"class" => class, "comment" => text})
+      input = %{"class" => class, "comment" => text, "base_version" => "v1"}
+      asks("change_class_comment", input)
     end
 
     text = "The Counter class.\n\n## Overview\nCounts."
     publish(view, status: :running, questions: [ask.("Counter", text)])
     assert view |> element("#agent-ask-q1 .remove") |> render() =~ "A stubbed class comment."
     assert view |> element("#agent-ask-q1 .add") |> render() =~ "/// Counts."
-    unchecked = "even if somebody changes it before you answer"
-    assert view |> element("#agent-ask-q1") |> render() =~ unchecked
-
-    publish(view, status: :running, questions: [])
-    input = %{"class" => "Counter", "comment" => text, "base_version" => "v1"}
-    checked = asks("change_class_comment", input)
-    html = publish(view, status: :running, questions: [checked])
-    assert html =~ "/// Counts."
-    refute html =~ unchecked
+    # The version says nothing to the person.
+    refute view |> element("#agent-ask-q1") |> render() =~ "v1"
 
     BtAttachWeb.StubWorkspaceClient.put_class_comment("Counter", nil)
     publish(view, status: :running, questions: [])

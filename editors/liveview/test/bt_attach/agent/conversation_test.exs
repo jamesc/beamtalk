@@ -269,7 +269,7 @@ defmodule BtAttach.Agent.ConversationTest do
     end
 
     # No class has this name, so a call that is allowed changes nothing.
-    @comment ~s(mcp change_class_comment {"class": "NoSuchClassAtAll", "comment": "A."})
+    @comment ~s(mcp change_class_comment {"class": "NoSuchClassAtAll", "comment": "A.", "base_version": "none"})
 
     defp comment_step(snapshot),
       do: snapshot.entries |> Enum.filter(&(&1.kind == :step)) |> List.last()
@@ -298,12 +298,15 @@ defmodule BtAttach.Agent.ConversationTest do
       assert %{state: :refused} = comment_step(until(&(&1.status == :idle)))
     end
 
-    test "Auto allows no open question about what was turned off", %{server: server, say: say} do
+    test "what was turned off is not allowed in Auto, by an answer either", context do
+      %{server: server, say: say} = context
       say.("ask")
       :ok = Conversation.ask(server, @comment)
-      assert [_] = until(&(&1.questions != [])).questions
+      assert [%{id: id}] = until(&(&1.questions != [])).questions
       say.("off")
       :ok = Conversation.set_mode(server, :auto)
+      assert [%{id: ^id}] = Conversation.snapshot(server).questions
+      :ok = Conversation.answer(server, id, :once)
       assert %{state: :refused} = comment_step(until(&(&1.status == :idle)))
     end
   end

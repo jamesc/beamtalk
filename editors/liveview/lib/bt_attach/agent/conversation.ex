@@ -483,8 +483,7 @@ defmodule BtAttach.Agent.Conversation do
           |> Map.merge(%{
             id: request["request_id"],
             kind: kind,
-            input: request["tool_input"],
-            reads: Permission.reads?(request)
+            input: request["tool_input"]
           })
 
         {:reply, :wait, publish(%{state | questions: state.questions ++ [question]})}

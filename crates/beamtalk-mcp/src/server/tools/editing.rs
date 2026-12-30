@@ -357,7 +357,7 @@ impl BeamtalkMcp {
     /// Sends the `save-class-comment` operation, which keeps the header, the fields and the
     /// methods, and appends a `ChangeLog` entry that a later `flush` writes.
     #[tool(
-        description = "Replace a class's comment. The file changes only with a later flush. Pass base_version, or you may overwrite somebody's edit.",
+        description = "Replace a class's comment. The file changes only with a later flush. Refused if the comment is no longer the one of base_version.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn change_class_comment(
@@ -375,11 +375,7 @@ impl BeamtalkMcp {
 
         let response = self
             .client
-            .save_class_comment(
-                &params.class,
-                &params.comment,
-                params.base_version.as_deref(),
-            )
+            .save_class_comment(&params.class, &params.comment, &params.base_version)
             .await
             .internal_err()?;
 
@@ -388,7 +384,7 @@ impl BeamtalkMcp {
                 .error_message()
                 .unwrap_or("The comment has changed");
             return Ok(error_result(format!(
-                "ERROR: {message}\nCall 'read_class' for the comment as it is now, make your edit on it, and pass the version it answers. Do not leave out 'base_version' to get past this: that would throw the other change away."
+                "ERROR: {message}\nCall 'read_class' for the comment as it is now, make your edit on it, and pass the version it answers."
             )));
         }
         check_response!(response, "Failed to change the comment");
@@ -398,10 +394,6 @@ impl BeamtalkMcp {
         if let Some(version) = value["version"].as_str() {
             text.push_str("\nVersion: ");
             text.push_str(version);
-        }
-        if params.base_version.is_none() && value["replaced"].as_str().is_some_and(|v| v != "none")
-        {
-            text.push_str("\nNote: changed without 'base_version', so this replaced the comment without checking whether somebody had changed it. 'read_class' answers the version to pass.");
         }
         append_changelog_warnings(&mut text, Some(&value));
 
