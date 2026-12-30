@@ -795,7 +795,7 @@ immutable_primitive_error(Class, FieldName) ->
 
 ## Workspace→Runtime Cross-Context Coupling Rules
 
-`beamtalk_workspace` is built on `beamtalk_runtime` and `beamtalk_stdlib`, which call each other. Don't add a direct call from `beamtalk_runtime` to a module of the workspace: go through `beamtalk_workspace_callback`. Two older direct calls remain, in `beamtalk_logging_config` and `beamtalk_stdlib_test`.
+`beamtalk_workspace` is built on `beamtalk_runtime` and `beamtalk_stdlib`, which call each other. Don't add a direct call from `beamtalk_runtime` to a module of the workspace: go through `beamtalk_workspace_callback`. Older code still calls the workspace without it: `beamtalk_logging_config` and `beamtalk_stdlib_test` directly, `beamtalk_class_refactor` through `erlang:apply/3`.
 
 The Workspace context (DDD Context: `Workspace Context`) is a *customer* of the Object System context and the Hot Reload context. These rules govern direct calls from workspace source files to **Object System and Hot Reload internals only**. Shared infrastructure modules (`beamtalk_error`, `beamtalk_actor`, etc.) that are used across all contexts are not subject to these rules.
 
