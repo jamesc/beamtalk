@@ -46,6 +46,12 @@ files_test_() ->
                 {"paths that aren't one of the project", fun bad_paths/1},
                 {"links", fun links/1},
                 {"what Git ignores", fun ignored_by_git/1},
+                {"a broken repository", fun broken_repository/1},
+                {"a path that is too long", fun long_paths/1},
+                {"two new files that can't both be", fun new_files_that_clash/1},
+                {"the list never shows what is on disk", fun shown_from_the_change/1},
+                {"a link in the file's place says nothing", fun link_since_the_change/1},
+                {"changed while others are saved", fun changed_during_the_save/1},
                 {"an Observer reads none", fun not_for_observers/1}
             ]
         ]
@@ -361,6 +367,65 @@ ignored_by_git(#{folder := Folder} = Ctx) ->
     ?assertMatch(#{<<"text">> := <<"kept\n">>}, read(<<"tracked.log">>)),
     save(?AGENT, <<"*.md">>, <<"x\n">>).
 
+broken_repository(Ctx) ->
+    write(Ctx, "private/a.md", <<"a\n">>),
+    write(Ctx, ".git", <<"gitdir: /nowhere/at/all\n">>),
+    [refused(permission_denied, <<"Git can't say">>, R) || R <- both(<<"private/a.md">>)].
+
+long_paths(_Ctx) ->
+    Deep = iolist_to_binary([lists:duplicate(4000, <<"d/">>), <<"a.md">>]),
+    Long = <<"docs/", (binary:copy(<<"y">>, 300))/binary, ".md">>,
+    [
+        refused(invalid_argument, <<"not the path of a file in the project">>, Result)
+     || Path <- [Deep, Long], Result <- both(Path)
+    ].
+
+new_files_that_clash(Ctx) ->
+    save(?AGENT, <<"d/a.md">>, <<"a\n">>),
+    [
+        refused(
+            invalid_argument,
+            <<"beside the unsaved file d/a.md">>,
+            request(<<"save-file">>, #{path => Path, text => <<"x">>})
+        )
+     || Path <- [<<"d/a.md/b.md">>, <<"D/A.md">>, <<"d">>]
+    ],
+    save(?AGENT, <<"d/a.md">>, <<"again\n">>),
+    save(?AGENT, <<"d/a2.md">>, <<"b\n">>),
+    ?assertMatch(#{conflicts := []}, flush()),
+    ?assertEqual(<<"again\n">>, disk(Ctx, "d/a.md")).
+
+shown_from_the_change(Ctx) ->
+    write(Ctx, "guide.md", <<"one\n">>),
+    save(?AGENT, <<"guide.md">>, <<"mine\n">>),
+    write(Ctx, "guide.md", <<"KEY=1\n">>),
+    ?assertMatch([#{<<"diff">> := <<"- one\n+ mine\n">>, <<"clean">> := false}], rows()).
+
+link_since_the_change(Ctx) ->
+    write(Ctx, "guide.md", <<"one\n">>),
+    write(Ctx, "secret/.env", <<"mine\n">>),
+    save(?AGENT, <<"guide.md">>, <<"mine\n">>),
+    ok = file:delete(path(Ctx, "guide.md")),
+    case file:make_symlink(path(Ctx, "secret/.env"), path(Ctx, "guide.md")) of
+        ok ->
+            ?assertMatch(
+                [#{<<"diff">> := <<"- one\n+ mine\n">>, <<"clean">> := false}], rows()
+            ),
+            ?assertMatch(#{conflicts := [#{reason := <<"file_closed">>}]}, flush());
+        {error, _} ->
+            ok
+    end.
+
+changed_during_the_save(Ctx) ->
+    write(Ctx, "guide.md", <<"one\n">>),
+    save(?AGENT, <<"guide.md">>, <<"mine\n">>),
+    [Entry] = beamtalk_workspace_text_files:pending(list_to_binary(path(Ctx, "guide.md"))),
+    ?assertEqual(ok, beamtalk_workspace_text_files:check_again([Entry])),
+    write(Ctx, "guide.md", <<"theirs\n">>),
+    ?assertMatch(
+        {conflict, <<"external_edit">>, _}, beamtalk_workspace_text_files:check_again([Entry])
+    ).
+
 not_for_observers(Ctx) ->
     write(Ctx, "guide.md", <<"one\n">>),
     [
@@ -377,6 +442,19 @@ not_for_observers(Ctx) ->
 key_patterns_conformance_test() ->
     #{<<"patterns">> := Patterns} = conformance(),
     ?assertEqual(Patterns, beamtalk_workspace_text_files:key_patterns()).
+
+%% So does it with the characters that don't show.
+hidden_characters_conformance_test() ->
+    #{<<"hidden">> := Hidden} = conformance(),
+    Expected = lists:append([lists:seq(First, Last) || [First, Last] <- Hidden]),
+    ?assertEqual(
+        Expected,
+        [
+            C
+         || C <- lists:seq(0, 16#1FFFF) ++ lists:seq(16#DFF00, 16#E10FF),
+            beamtalk_workspace_text_files:is_hidden(C)
+        ]
+    ).
 
 %%% Helpers
 

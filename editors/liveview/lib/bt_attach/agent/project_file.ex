@@ -36,15 +36,19 @@ defmodule BtAttach.Agent.ProjectFile do
   """
   @spec mark(map(), Path.t() | nil) :: map()
   def mark(%{"tool_name" => tool, "tool_input" => %{"path" => path}} = request, project)
-      when tool in @tools and is_binary(path) and is_binary(project),
-      do: Map.put(request, :file, kind(path, project))
+      when tool in @tools and is_binary(path) and is_binary(project) do
+    # A change of a file that can't be told is a question; to read one is refused, as it can
+    # be a closed one under another name.
+    closed? = tool == "mcp__beamtalk__read_file" and not told?(path)
+    Map.put(request, :file, if(closed?, do: :closed, else: kind(path, project)))
+  end
 
   def mark(request, _project), do: request
 
   @doc "What the file `path` of `project` is."
   @spec kind(String.t(), Path.t(), (-> {:ok, [String.t()]} | :unsure)) :: kind()
   def kind(path, project, brought_in \\ nil) do
-    parts = if String.valid?(path), do: parts(path), else: []
+    parts = if short?(path) and String.valid?(path), do: parts(path), else: []
     name = Enum.join(parts, "/")
 
     cond do
@@ -53,8 +57,17 @@ defmodule BtAttach.Agent.ProjectFile do
       fold(List.last(parts)) == "beamtalk.toml" -> :beamtalk_toml
       not plain?(path, parts) -> :running_files
       not harmless?(Enum.map(parts, &fold/1)) -> :running_files
-      true -> unless_brought_in(name, brought_in || fn -> look(project) end)
+      true -> unless_brought_in(name, brought_in || fn -> look(project, name) end)
     end
+  end
+
+  # The limits of the workspace. The patterns are compared with each folder on the way.
+  defp short?(path),
+    do: byte_size(path) <= 1000 and length(:binary.matches(path, "/")) < 30
+
+  defp told?(path) do
+    parts = if short?(path) and String.valid?(path), do: parts(path), else: []
+    parts != [] and ".." not in parts and plain?(path, parts)
   end
 
   # Not one that a system reads in another way: Windows drops a dot or a space at the end of
@@ -99,5 +112,5 @@ defmodule BtAttach.Agent.ProjectFile do
     end
   end
 
-  defp look(project), do: Guide.in_time(fn -> Guide.brought_in(project) end)
+  defp look(project, name), do: Guide.in_time(fn -> Guide.brought_in(project, name) end)
 end

@@ -147,15 +147,24 @@ defmodule BtAttach.Agent.Guide do
   themselves, as paths of the project. A name that has no file yet is among them: who makes
   one writes into the text. `:unsure` when that can't be said in full, as when a text is
   very long.
+
+  The texts are looked for in the top folder and in the folders on the way to `path`: a
+  program reads those of a folder when it works on a file there. What one in another folder
+  brings in isn't found.
   """
-  @spec brought_in(Path.t()) :: {:ok, [String.t()]} | :unsure
-  def brought_in(project) do
+  @spec brought_in(Path.t(), String.t()) :: {:ok, [String.t()]} | :unsure
+  def brought_in(project, path \\ "") do
     with {:ok, root} <- real(project) do
       none = ClosedFiles.patterns([])
       start = Map.merge(%{files: [], left_out: [], cut: false}, walk(@far_bytes, @far))
+      start = Map.put(start, :tops, Enum.uniq([root, Path.expand(project)]))
 
       walked =
-        for name <- @starts, there?(Path.join(root, name)), reduce: start do
+        for folder <- folders(path),
+            text <- @starts,
+            name = Path.join(folder, text),
+            there?(Path.join(root, name)),
+            reduce: start do
           walked ->
             case file(root, name, none) do
               {:ok, path} ->
@@ -174,6 +183,11 @@ defmodule BtAttach.Agent.Guide do
     else
       _ -> :unsure
     end
+  end
+
+  defp folders(path) do
+    parts = path |> Path.split() |> Enum.drop(-1)
+    ["" | Enum.scan(parts, &Path.join(&2, &1))]
   end
 
   # Also when the text has the whole path of the file.
@@ -209,18 +223,44 @@ defmodule BtAttach.Agent.Guide do
         }
 
         text
-        |> pointed(guide.limits.names + 1)
-        |> Enum.reduce(guide, &follow(&2, root, name, &1, steps + 1, closed))
+        |> named(guide, name)
+        |> Enum.reduce(guide, &follow(&2, root, &1, steps + 1, closed))
 
       {:error, why} ->
         leave_out(guide, name, why)
     end
   end
 
-  # `to` is what stands behind an `@`. Most of the time that is a file, but it can be anything.
-  defp follow(guide, root, from, to, steps, closed) do
-    name = beside(from, to)
+  # What stands behind an `@`, as paths. Most of the time that is a file, but it can be
+  # anything.
+  defp named(text, %{tops: tops} = guide, from) do
+    text
+    |> maybe_pointed()
+    |> Stream.flat_map(&(&1 |> in_tops(from, tops) |> List.wrap()))
+    |> Stream.uniq()
+    |> Enum.take(guide.limits.names + 1)
+  end
 
+  defp named(text, guide, from),
+    do: text |> pointed(guide.limits.names + 1) |> Enum.map(&beside(from, &1))
+
+  # The path in the project of what a text in the file `from` points to, or nil if it leads
+  # out of it.
+  defp in_tops(to, from, [root | _] = tops) do
+    to = if to =~ ~r/\A~\//, do: Path.expand(to), else: to
+    whole = to |> Path.expand(Path.join(root, Path.dirname(from)))
+
+    Enum.find_value(tops, fn top ->
+      size = byte_size(top) + 1
+
+      with <<start::binary-size(^size), rest::binary>> when rest != "" <- whole,
+           true <- String.downcase(start) == String.downcase(top <> "/"),
+           do: rest,
+           else: (_ -> nil)
+    end)
+  end
+
+  defp follow(guide, root, name, steps, closed) do
     cond do
       name in guide.names ->
         guide
@@ -474,6 +514,28 @@ defmodule BtAttach.Agent.Guide do
     end)
     |> Enum.uniq()
     |> Enum.take(most)
+  end
+
+  # Everything that a program could take for such a name, also in code: it isn't known how
+  # each of them reads a text. One too many only means a question more.
+  defp maybe_pointed(text) do
+    ~r/@((?:\\\s|[^\s])+)/u
+    |> Regex.scan(text, capture: :all_but_first)
+    |> Stream.flat_map(fn [run] ->
+      # `r@v2.md` is one name, and `@a.md,@b.md` are two.
+      parts = String.split(run, "@")
+      for from <- 0..(length(parts) - 1), do: parts |> Enum.drop(from) |> Enum.join("@")
+    end)
+    |> Stream.flat_map(fn to ->
+      to = Regex.replace(~r/\\(\s)/u, to, "\\1")
+
+      for cut <- [~r/\z/, ~r/#.*/s, ~r/["'`<>@#].*/su, ~r/[,;()\[\]{}|*].*/su],
+          to = Regex.replace(cut, to, "", global: false),
+          to <- [to, Regex.replace(~r/[\p{P}\p{S}]+\z/u, to, "")],
+          to <- [to, String.replace(to, "\\", "/")],
+          to != "",
+          do: to
+    end)
   end
 
   # ── For the agent ───────────────────────────────────────────────────────────

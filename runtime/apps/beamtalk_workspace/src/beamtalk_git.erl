@@ -324,8 +324,32 @@ git_ignored(Path) ->
         end
     end,
     case with_project(git_ignored, Ask) of
-        {error, #beamtalk_error{kind = file_not_found}} -> {ok, false};
-        Result -> Result
+        {error, #beamtalk_error{kind = file_not_found}} = Err ->
+            %% Git says the same of a repository that is broken, as of a worktree whose main
+            %% folder isn't there. Then nobody knows what it ignores.
+            case project_dir() of
+                {ok, Dir} ->
+                    case has_git_above(filename:absname(beamtalk_native_text:to_native(Dir))) of
+                        false -> {ok, false};
+                        true -> Err
+                    end;
+                {error, _} ->
+                    Err
+            end;
+        Result ->
+            Result
+    end.
+
+-spec has_git_above(file:filename()) -> boolean().
+has_git_above(Dir) ->
+    case file:read_link_info(filename:join(Dir, ".git")) of
+        {error, enoent} ->
+            case filename:dirname(Dir) of
+                Dir -> false;
+                Above -> has_git_above(Above)
+            end;
+        _ ->
+            true
     end.
 
 -doc """

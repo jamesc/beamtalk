@@ -790,12 +790,19 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     assert shown.(%{"new_text" => text}, nil) =~ "The same as now"
     assert shown.(%{"new_text" => String.trim(text)}, nil) =~ "Only the ends of lines change"
 
+    # An end that changes beside another edit, where the line looks the same.
+    ends = String.replace(text, "line 2\n", "line 2\r\n")
+    more = String.replace(ends, "line 10\n", "ten\n")
+    assert shown.(%{"new_text" => more}, nil) =~ "The ends of lines change, too"
+    refute shown.(%{"new_text" => String.replace(text, "10", "ten")}, nil) =~ "ends of lines"
+
     # What the workspace will refuse.
     assert shown.(%{"old_text" => "line 1", "new_text" => "x"}, nil) =~ "exactly once"
     assert shown.(%{"old_text" => "no line", "new_text" => "x"}, nil) =~ "exactly once"
     assert shown.(%{"new_text" => "x", "base_version" => "v0"}, nil) =~ "is not as it was"
 
     assert shown.(%{"path" => "new.md", "new_text" => "Hello."}, nil) =~ "New file"
+    assert shown.(%{"path" => "new.md", "new_text" => "a\r\nb"}, nil) =~ "line ends of Windows"
 
     # One yes is for one of these.
     for {kind, says} <- [{"running_files", "can run commands"}, {"beamtalk_toml", "next build"}] do

@@ -31,6 +31,7 @@ what is between them is all removed, then all added.
 %% What `changed_lines/2` shows.
 -define(CONTEXT_LINES, 3).
 -define(MAX_DIFF_LINES, 2000).
+-define(MAX_DIFF_BYTES, 200000).
 
 %% One aligned line: kept (in both), deleted (only on disk), inserted (only in
 %% the in-memory body).
@@ -49,20 +50,43 @@ unified(Old, New) ->
 -doc """
 `unified/2` with only the changed lines and three around them, for the text of a whole
 file. `@@ line 12 @@` stands where lines are left out, with the number that the next line has
-in the new text. What is longer than `?MAX_DIFF_LINES` lines ends with the number of the rest.
+in the new text. What is longer than `?MAX_DIFF_LINES` lines or `?MAX_DIFF_BYTES` ends with the number of
+lines that are left out.
 """.
 -spec changed_lines(binary(), binary()) -> binary().
 changed_lines(Old, New) ->
-    Lines = near_changes(ops(Old, New)),
-    Shown =
-        case length(Lines) - ?MAX_DIFF_LINES of
-            More when More > 0 ->
-                Rest = [<<"@@ ">>, integer_to_binary(More), <<" more lines @@\n">>],
-                [lists:sublist(Lines, ?MAX_DIFF_LINES), Rest];
-            _ ->
-                Lines
-        end,
-    iolist_to_binary([Shown, last_line_break(Old, New)]).
+    {Shown, Rest} = room_for(near_changes(ops_between(Old, New)), ?MAX_DIFF_LINES, ?MAX_DIFF_BYTES),
+    iolist_to_binary([Shown, left_out(length(Rest)), last_line_break(Old, New)]).
+
+-spec room_for([iolist()], non_neg_integer(), integer()) -> {[iolist()], [iolist()]}.
+room_for([Line | Rest] = Lines, Count, Bytes) ->
+    case Bytes - iolist_size(Line) of
+        Left when Count > 0, Left >= 0 ->
+            {Shown, LeftOut} = room_for(Rest, Count - 1, Left),
+            {[Line | Shown], LeftOut};
+        _ ->
+            {[], Lines}
+    end;
+room_for([], _Count, _Bytes) ->
+    {[], []}.
+
+-spec left_out(non_neg_integer()) -> iolist().
+left_out(0) -> [];
+left_out(1) -> [<<"@@ 1 more line is not shown @@\n">>];
+left_out(More) -> [<<"@@ ">>, integer_to_binary(More), <<" more lines are not shown @@\n">>].
+
+%% `ops/2` with a table for only what is between the first and the last change: a file is
+%% long, and most edits are small.
+-spec ops_between(binary(), binary()) -> [op()].
+ops_between(Old, New) ->
+    {Start, OldRest, NewRest} = common(split_lines(Old), split_lines(New), []),
+    {EndReversed, OldMiddle, NewMiddle} =
+        common(lists:reverse(OldRest), lists:reverse(NewRest), []),
+    lists:append([
+        [{eq, Line} || Line <- Start],
+        line_ops(lists:reverse(OldMiddle), lists:reverse(NewMiddle)),
+        [{eq, Line} || Line <- lists:reverse(EndReversed)]
+    ]).
 
 %% `ops/2` says nothing of the line break at the end, and it can be all that changed.
 -spec last_line_break(binary(), binary()) -> binary().
@@ -123,8 +147,10 @@ for callers that want to render the diff differently). Oldest-to-newest order.
 """.
 -spec ops(binary(), binary()) -> [op()].
 ops(Old, New) ->
-    OldLines = split_lines(Old),
-    NewLines = split_lines(New),
+    line_ops(split_lines(Old), split_lines(New)).
+
+-spec line_ops([binary()], [binary()]) -> [op()].
+line_ops(OldLines, NewLines) ->
     case length(OldLines) * length(NewLines) > ?MAX_CELLS of
         true ->
             coarse(OldLines, NewLines);

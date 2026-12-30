@@ -1208,6 +1208,24 @@ async fn list_changes_leaves_out_the_oldest_diffs_of_a_long_list() {
     assert!(note.contains("1 of the older entries"), "{note}");
 }
 
+/// The IDE's front checks the path of `read_file`, and never sees the answer to
+/// `list_changes`: text of a file in it could be of one that the person closed.
+#[tokio::test]
+async fn list_changes_names_a_file_without_its_text() {
+    let entry = serde_json::json!({
+        "seq": 1, "kind": "file", "file": "secrets/prod.yaml", "active": true,
+        "shadowed": false, "clean": false, "diff": "-key: old\n+key: hunter2",
+        "textBefore": "key: old", "textAfter": "key: hunter2",
+    });
+    let (_fake, mcp) = fake_mcp(respond_value(
+        serde_json::json!({"entries": [entry], "truncated": false, "pending_truncated": false, "dirty": {}}),
+    ))
+    .await;
+    let text = call_text(&mcp.list_changes().await.unwrap());
+    assert!(text.contains("secrets/prod.yaml"), "{text}");
+    assert!(!text.contains("hunter2") && !text.contains("old"), "{text}");
+}
+
 #[tokio::test]
 async fn list_changes_keeps_the_newest_diff_whatever_its_size() {
     let entries: Vec<_> = [100, 70_000]

@@ -1519,11 +1519,16 @@ phase_b_loop(Replacer, [P | Rest], Shadowed, Committed, Failed, Skipped, RenameE
 %%   - `move_noop` — the move already completed in an earlier, crashed or
 %%     marker-failed attempt; no I/O.
 -spec commit(beamtalk_file_replace:replacer(), #prepared{}) ->
-    ok | {error, atom() | {old_file_kept, binary()}}.
-commit(Replacer, #prepared{op = write, tmp = Tmp, file = File}) ->
-    after_rename(
-        beamtalk_workspace_staging:commit(Replacer, Tmp, beamtalk_native_text:to_native(File)), File
-    );
+    ok | {error, atom() | {old_file_kept, binary()} | {conflict, binary(), binary()}}.
+commit(Replacer, #prepared{op = write, tmp = Tmp, file = File, entries = [First | _] = Entries}) ->
+    IsText = beamtalk_workspace_changelog:entry_kind(First) =:= file,
+    case IsText andalso beamtalk_workspace_text_files:check_again(Entries) of
+        {conflict, _, _} = Conflict ->
+            {error, Conflict};
+        _ ->
+            Path = beamtalk_native_text:to_native(File),
+            after_rename(beamtalk_workspace_staging:commit(Replacer, Tmp, Path), File)
+    end;
 commit(_Replacer, #prepared{op = delete, tmp = Tmp}) ->
     file:delete(Tmp);
 commit(_Replacer, #prepared{op = noop}) ->
@@ -1552,7 +1557,10 @@ commit(Replacer, #prepared{op = move, tmp = Tmp, file = NewPath, old_file = OldP
 commit(_Replacer, #prepared{op = move_noop}) ->
     ok.
 
--spec commit_failure(atom() | {old_file_kept, binary()}) -> {binary(), binary()}.
+-spec commit_failure(atom() | {old_file_kept, binary()} | {conflict, binary(), binary()}) ->
+    {binary(), binary()}.
+commit_failure({conflict, Reason, Detail}) ->
+    {Reason, Detail};
 commit_failure({old_file_kept, OldPath}) ->
     {<<"old_file_kept">>,
         iolist_to_binary([

@@ -4,7 +4,7 @@
 defmodule BtAttach.Agent.ClosedFilesTest do
   use ExUnit.Case, async: true
 
-  alias BtAttach.Agent.ClosedFiles
+  alias BtAttach.Agent.{ClosedFiles, Quoted}
 
   # Reads the rules as `git` reads a `.gitignore`, which is the form that Claude Code's
   # documentation names. That Claude Code itself keeps to them is not shown here.
@@ -49,6 +49,13 @@ defmodule BtAttach.Agent.ClosedFilesTest do
     closed? = &ClosedFiles.closed_path?("/project", &1, patterns)
     assert Enum.reject(shared["closed"], closed?) == []
     assert Enum.filter(shared["open"], closed?) == []
+
+    # And the same characters that don't show. A line break and a tab are none in a text.
+    hidden = Enum.flat_map(shared["hidden"], fn [first, last] -> first..last end)
+    chars = Enum.concat([0..0xD7FF, 0xE000..0x1FFFF, 0xDFF00..0xE10FF])
+    shown? = &(Quoted.visible(<<&1::utf8>>) == <<&1::utf8>>)
+    assert Enum.reject(chars, shown?) == hidden -- [?\t, ?\n]
+    refute Enum.any?(hidden, &Quoted.plain_name?(<<"a", &1::utf8, ".md">>))
   end
 
   test "a person can close more, and nothing else" do

@@ -57,7 +57,8 @@ defmodule BtAttach.Agent.Claude do
   write files, save or commit in another way. The person may be asked before a \
   change or before code runs, and may say no. Lines at the start of a message that begin with `>` go along \
   with the question. `About` names a class, a method or an unsaved change: look it up with \
-  your tools (`list_changes` has the changes). `Selected from` says where the text below it \
+  your tools (`list_changes` has the changes; for a file the new text is in `read_file`, and your own \
+  `Read` has the old one). `Selected from` says where the text below it \
   stands, which the person selected in the IDE. `About the object` gives a name that \
   `evaluate` knows, for an object that the person pointed at in the Inspector. Speak of it as the person does, \
   by what stands after `called`, and use the name only in code. You can read all \

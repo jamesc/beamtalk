@@ -48,6 +48,23 @@ defmodule BtAttach.Agent.ProjectFileTest do
         do: assert(ProjectFile.kind(path, dir) == :running_files, inspect(path))
   end
 
+  test "a path that can't be told is not read", %{tmp_dir: dir} do
+    of = fn tool, path ->
+      %{"tool_name" => "mcp__beamtalk__" <> tool, "tool_input" => %{"path" => path}}
+      |> ProjectFile.mark(dir)
+      |> Map.fetch!(:file)
+    end
+
+    deep = String.duplicate("d/", 4000) <> "a.md"
+
+    for path <- ["SECRET~1/x.txt", "a/../b.md", "a.md:x", "a\\b", "", "READ\u3164ME.md", deep] do
+      assert of.("read_file", path) == :closed, inspect(path)
+      assert of.("change_file", path) == :running_files, inspect(path)
+    end
+
+    assert of.("read_file", "build.sh") == :running_files
+  end
+
   test "the project's own settings", %{tmp_dir: dir} do
     for path <- ~w(beamtalk.toml BEAMTALK.TOML ./beamtalk.toml packages/a/beamtalk.toml),
         do: assert(ProjectFile.kind(path, dir) == :beamtalk_toml, path)
@@ -61,16 +78,17 @@ defmodule BtAttach.Agent.ProjectFileTest do
   end
 
   test "what a text for agents brings in", %{tmp_dir: dir} do
-    write(dir, "AGENTS.md", "See @docs/rules.md and @docs/not-there.md, and not `@docs/code.md`.")
+    write(dir, "AGENTS.md", "See @docs/rules.md and @docs/not-there.md, or `@docs/code.md`.")
     write(dir, "CLAUDE.md", "@#{Path.join(dir, "docs/whole.md")}\n")
     write(dir, "docs/rules.md", "@more/deep.md")
     for name <- ~w(docs/more/deep.md docs/code.md), do: write(dir, name, "Text.")
 
-    for path <- ~w(docs/rules.md docs/RULES.md docs/not-there.md docs/whole.md docs/more/deep.md),
+    # Also a name in code: programs differ in what they take for that.
+    for path <- ~w(docs/rules.md docs/RULES.md docs/not-there.md docs/whole.md docs/more/deep.md
+                   docs/code.md),
         do: assert(ProjectFile.kind(path, dir) == :running_files, path)
 
-    for path <- ~w(docs/code.md docs/other.md),
-        do: assert(ProjectFile.kind(path, dir) == :harmless, path)
+    assert ProjectFile.kind("docs/other.md", dir) == :harmless
   end
 
   test "through a link, it is the file that the link leads to", %{tmp_dir: dir} do

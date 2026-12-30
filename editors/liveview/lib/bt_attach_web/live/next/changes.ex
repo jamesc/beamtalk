@@ -11,6 +11,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
   import Phoenix.Component, only: [assign: 2, assign: 3, update: 3]
 
   alias BtAttach.Agent.Conversation
+  alias BtAttach.Agent.Quoted
   alias BtAttach.Agent.Turns
   alias BtAttach.Facade
   alias BtAttach.Workspace
@@ -328,7 +329,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
   defp comment?(_kind, _lines), do: false
 
   # Of an empty file that got a text, it can't be told from here.
-  defp new_file?("file", [_ | _] = lines), do: Enum.all?(lines, &(&1.kind == :add))
+  defp new_file?("file", [_ | _] = lines), do: Enum.all?(lines, &(&1.kind in [:add, :note]))
   defp new_file?(_kind, _lines), do: false
 
   # What an undo does, and what becomes of the objects that are running.
@@ -373,7 +374,21 @@ defmodule BtAttachWeb.Live.Next.Changes do
       for %{kind: kind, marker: marker, content: text} <- UnifiedDiff.parse(diff),
           kind != :meta do
         text = String.replace_prefix(text, gap, "")
-        %{kind: kind, marker: marker, text: text, indent: SourceLines.indent(text)}
+        # What the workspace says about the difference, and not where in the file it is.
+        note = kind == :hunk && Regex.run(~r/\A@@ (?!-|line \d)(.+) @@\z/, text)
+
+        if note,
+          do: %{kind: :note, marker: "", text: List.last(note), indent: 0},
+          else: %{kind: kind, marker: marker, text: text, indent: SourceLines.indent(text)}
+      end
+
+    # What doesn't show is spelled out, but not the line ends of a file from Windows.
+    windows? = Enum.all?(lines, &(&1.kind in [:hunk, :note] or String.ends_with?(&1.text, "\r")))
+
+    lines =
+      for line <- lines do
+        text = if windows?, do: String.trim_trailing(line.text, "\r"), else: line.text
+        %{line | text: Quoted.visible(text)}
       end
 
     # A hunk's header stands for the lines left out before it; nothing is before the first.

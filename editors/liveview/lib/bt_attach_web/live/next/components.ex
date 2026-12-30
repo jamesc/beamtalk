@@ -278,7 +278,12 @@ defmodule BtAttachWeb.Live.Next.Components do
     <div class={["bt-code diff", @plain && "other"]} role="group" aria-label={@label}>
       <%= for line <- @lines do %>
         <div :if={line.kind == :hunk} class="gap">Further down</div><div
-          :if={line.kind != :hunk}
+          :if={line.kind == :note}
+          class="gap"
+        >
+          ({line.text})
+        </div><div
+          :if={line.kind not in [:hunk, :note]}
           class={["ln", line.kind]}
           data-side={line.kind}
           style={"--i:#{line.indent}"}

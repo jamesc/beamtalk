@@ -74,3 +74,33 @@ long_text_with_added_lines_test() ->
         lists:sublist(Kept, 300) ++ [{ins, <<"x">>}] ++ lists:nthtail(300, Kept),
         beamtalk_workspace_diff:ops(Text(Lines), Text(Start ++ [<<"x">>] ++ End))
     ).
+
+%% The person has to know that something of a long change isn't shown (BT-7490).
+changed_lines_of_a_long_text_test() ->
+    Text = fun(Count, Line) -> iolist_to_binary(lists:duplicate(Count, [Line, <<"\n">>])) end,
+    Last = fun(New) ->
+        Lines = binary:split(
+            beamtalk_workspace_diff:changed_lines(<<>>, New), <<"\n">>, [global, trim]
+        ),
+        {length(Lines), lists:last(Lines)}
+    end,
+    ?assertEqual({2000, <<"+ a">>}, Last(Text(2000, <<"a">>))),
+    ?assertEqual({2001, <<"@@ 1 more line is not shown @@">>}, Last(Text(2001, <<"a">>))),
+    ?assertEqual({2001, <<"@@ 1000 more lines are not shown @@">>}, Last(Text(3000, <<"a">>))),
+    ?assertEqual(
+        {1, <<"@@ 1 more line is not shown @@">>}, Last(binary:copy(<<"a">>, 1000000))
+    ).
+
+%% Lines that are the same at both ends need no table, and are left out.
+changed_lines_in_a_long_text_test() ->
+    Text = fun(Middle) ->
+        Side = fun(From) -> [[integer_to_binary(N), $\n] || N <- lists:seq(From, From + 5000)] end,
+        iolist_to_binary([Side(1), Middle, Side(6000)])
+    end,
+    ?assertEqual(
+        <<
+            "@@ line 4999 @@\n  4999\n  5000\n  5001\n- a\n  b\n+ c\n"
+            "  6000\n  6001\n  6002\n"
+        >>,
+        beamtalk_workspace_diff:changed_lines(Text(<<"a\nb\n">>), Text(<<"b\nc\n">>))
+    ).

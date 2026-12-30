@@ -507,12 +507,14 @@ defmodule BtAttachWeb.Live.Next.Agent do
         {title, now} = in_file(text, old, new)
         title = if input["base_version"] == version, do: title, else: @file_moved_on
         lines = text |> difference(now) |> near()
-        title = title || only_ends(text, now, lines)
+        title = title || ends(text, now, lines)
         part = if lines == [], do: {:text, nil, [title]}, else: {:diff, title, lines}
         [part | others]
 
       {:new, title} ->
         passage = if old, do: [{:code, "In place of", lines(old)}], else: []
+        windows? = title == "New file" and new =~ "\r\n"
+        title = if windows?, do: "New file, with the line ends of Windows", else: title
         passage ++ [{:code, title, lines(new)} | others]
     end
   end
@@ -679,10 +681,24 @@ defmodule BtAttachWeb.Live.Next.Agent do
     end
   end
 
-  # Lines are compared without their ends, and those can be all that changes.
-  defp only_ends(same, same, _lines), do: "The same as now"
-  defp only_ends(_text, _now, []), do: "Only the ends of lines change"
-  defp only_ends(_text, _now, _lines), do: nil
+  # Lines are compared without their ends, and those can be all that changes, or change
+  # where nothing else does.
+  defp ends(same, same, _lines), do: "The same as now"
+  defp ends(_text, _now, []), do: "Only the ends of lines change"
+
+  defp ends(text, now, _lines) do
+    whole = &String.split(&1, "\n")
+    bare = fn text -> text |> whole.() |> Enum.map(&String.trim_trailing(&1, "\r")) end
+
+    kept = fn split ->
+      for {:eq, lines} <- compared(split.(text), split.(now)), do: length(lines)
+    end
+
+    last = &Regex.run(~r/[\r\n]*\z/, &1)
+
+    if Enum.sum(kept.(whole)) != Enum.sum(kept.(bare)) or last.(text) != last.(now),
+      do: "The ends of lines change, too"
+  end
 
   # The changed lines with three around them. A file can be long.
   @around 3

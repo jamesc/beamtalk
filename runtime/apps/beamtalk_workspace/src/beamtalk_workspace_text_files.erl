@@ -29,14 +29,18 @@ part from the running program, and so would an Erlang file.
 -include_lib("kernel/include/file.hrl").
 -include("beamtalk_workspace_flush.hrl").
 
--export([read/1, change/4, prepare/2, waiting/0, pending/1, key_patterns/0]).
+-export([read/1, change/4, prepare/2, check_again/1, waiting/0, pending/1, key_patterns/0]).
 
 -ifdef(TEST).
--export([holds_keys/1]).
+-export([holds_keys/1, is_hidden/1]).
 -endif.
 
 -define(LOG, beamtalk_workspace_changelog).
 -define(MAX_BYTES, 1048576).
+%% Of a path in the project: no more than a disk takes, and each folder on the way costs.
+-define(MAX_PATH, 1000).
+-define(MAX_PARTS, 30).
+-define(MAX_NAME, 255).
 
 %% The new text, or one passage and what takes its place.
 -type change() :: {text, binary()} | {replace, binary(), binary()}.
@@ -98,6 +102,7 @@ change(Path, Change, BaseVersion, Author) ->
                 {ok, Place} ?= open_place(Path),
                 {ok, Old, Before} ?= text_of_version(Place, BaseVersion),
                 {ok, New} ?= changed(Place, Old, Change),
+                ok ?= fits_the_others(Place, Before),
                 ok ?= check_text(Place, New),
                 ok ?= record(Place, Old, New, Before, Author),
                 ok = beamtalk_repl_loader_methods:maybe_autoflush(durable),
@@ -127,20 +132,53 @@ was made, or say the new text already; and it may not have become a closed one s
     {ok, #prepared{}} | {conflict, map()} | {error, #beamtalk_error{}}.
 prepare(File, Entries) ->
     Entry = lists:last(Entries),
-    Conflict = fun(Reason, Detail) ->
-        {conflict, beamtalk_workspace_flush_support:conflict_map(File, Reason, Entries, Detail)}
-    end,
-    case {?LOG:read_source_body(Entry), before_of(Entry), open_place(?LOG:entry_name(Entry))} of
-        {{error, Reason}, _, _} ->
+    case {?LOG:read_source_body(Entry), before_of(Entry)} of
+        {{error, Reason}, _} ->
             {error, beamtalk_workspace_flush_support:source_body_error(File, Reason)};
-        {_, {error, Reason}, _} ->
+        {_, {error, Reason}} ->
             {error, beamtalk_workspace_flush_support:prev_source_error(File, Reason)};
-        {_, _, {error, #beamtalk_error{message = Message}}} ->
+        {{ok, New}, {ok, Before}} ->
+            case as_it_was(Entry, Before, New) of
+                {ok, Disk} ->
+                    stage(File, New, Entries, Disk =/= absent);
+                {conflict, Reason, Detail} ->
+                    {conflict,
+                        beamtalk_workspace_flush_support:conflict_map(
+                            File, Reason, Entries, Detail
+                        )}
+            end
+    end.
+
+-doc """
+The look of `prepare/2` once more, just before the staged text takes the file's place: other
+files were staged in between.
+""".
+-spec check_again([beamtalk_workspace_changelog:entry(), ...]) ->
+    ok | {conflict, binary(), binary()}.
+check_again(Entries) ->
+    Entry = lists:last(Entries),
+    case {?LOG:read_source_body(Entry), before_of(Entry)} of
+        {{ok, New}, {ok, Before}} ->
+            case as_it_was(Entry, Before, New) of
+                {ok, _} -> ok;
+                {conflict, _, _} = Conflict -> Conflict
+            end;
+        _ ->
+            {conflict, <<"source_file_unreadable">>, <<"The text of the change can't be read">>}
+    end.
+
+%% What the file says, if that is what a flush may replace.
+-spec as_it_was(beamtalk_workspace_changelog:entry(), binary() | absent, binary()) ->
+    {ok, binary() | absent} | {conflict, binary(), binary()}.
+as_it_was(Entry, Before, New) ->
+    Conflict = fun(Reason, Detail) -> {conflict, Reason, Detail} end,
+    case open_place(?LOG:entry_name(Entry)) of
+        {error, #beamtalk_error{message = Message}} ->
             Conflict(<<"file_closed">>, message_text(Message));
-        {{ok, New}, {ok, Before}, {ok, Place}} ->
+        {ok, Place} ->
             case on_disk(Place) of
                 {ok, Disk} when Disk =:= Before; Disk =:= New ->
-                    stage(File, New, Entries, Disk =/= absent);
+                    {ok, Disk};
                 {ok, absent} ->
                     Conflict(
                         <<"external_edit">>,
@@ -160,13 +198,17 @@ prepare(File, Entries) ->
     end.
 
 -spec stage(binary(), binary(), [beamtalk_workspace_changelog:entry()], boolean()) ->
-    {ok, #prepared{}} | {error, #beamtalk_error{}}.
+    {ok, #prepared{}} | {conflict, map()}.
 stage(File, New, Entries, Exists) ->
     case beamtalk_workspace_flush_support:stage_text(File, New) of
         {ok, Tmp} ->
             {ok, #prepared{file = File, tmp = Tmp, entries = Entries, pre_existing = Exists}};
-        {error, _} = Err ->
-            Err
+        %% Of this file only: the others can be written without it.
+        {error, #beamtalk_error{message = Message}} ->
+            {conflict,
+                beamtalk_workspace_flush_support:conflict_map(
+                    File, <<"source_file_unreadable">>, Entries, message_text(Message)
+                )}
     end.
 
 %%% ----------------------------------------------------------------------------
@@ -315,6 +357,36 @@ check_text(#{path := Path}, Text) ->
 is_text(Bin) ->
     is_binary(unicode:characters_to_binary(Bin)) andalso binary:match(Bin, <<0>>) =:= nomatch.
 
+%% Two new files that can't both be made: one would be the folder of the other, or a disk that
+%% ignores capitals takes their names for the same. Then no save would go through.
+-spec fits_the_others(place(), binary() | absent) -> ok | {error, #beamtalk_error{}}.
+fits_the_others(#{path := Path, file := File}, absent) ->
+    Parts = fun(Name) -> [fold(Part) || Part <- binary:split(Name, <<"/">>, [global])] end,
+    Mine = Parts(Path),
+    Others = [
+        ?LOG:entry_name(E)
+     || E <- ?LOG:flushable_pending(),
+        ?LOG:entry_kind(E) =:= file,
+        ?LOG:entry_source_file(E) =/= File
+    ],
+    Clash = fun(Other) ->
+        Theirs = Parts(Other),
+        lists:prefix(Mine, Theirs) orelse lists:prefix(Theirs, Mine)
+    end,
+    case lists:search(Clash, Others) of
+        false ->
+            ok;
+        {value, Other} ->
+            {error,
+                make(
+                    invalid_argument,
+                    [Path, <<" can't be made beside the unsaved file ">>, Other],
+                    <<"Nothing was changed. Take another name.">>
+                )}
+    end;
+fits_the_others(_Place, _Before) ->
+    ok.
+
 %% A text that is the same as before is no change. One that goes back to what is on disk is:
 %% undoing it brings the unsaved edit before it back.
 -spec record(
@@ -358,7 +430,8 @@ record(#{file := File}, _Old, New, Before, {Author, AuthorKind}) ->
 open_place(Path) ->
     maybe
         {ok, RootBin} ?= beamtalk_repl_paths:project_root(),
-        true ?= is_binary(Path) andalso is_binary(unicode:characters_to_binary(Path)),
+        true ?= is_binary(Path) andalso is_short(Path),
+        true ?= is_binary(unicode:characters_to_binary(Path)),
         true ?= is_plain(Path),
         ok ?= beamtalk_repl_paths:check_relative(Path),
         Asked = [P || P <- binary:split(Path, <<"/">>, [global]), P =/= <<>>, P =/= <<".">>],
@@ -392,21 +465,53 @@ open_place(Path) ->
 %% last can also make a name look like another one in the question to the person.
 -spec is_plain(binary()) -> boolean().
 is_plain(Path) ->
-    Hidden = lists:any(
-        fun(C) ->
-            C < 16#20 orelse C =:= 16#7F orelse (C >= 16#80 andalso C =< 16#9F) orelse
-                C =:= 16#AD orelse
-                (C >= 16#200B andalso C =< 16#200F) orelse (C >= 16#2028 andalso C =< 16#202E) orelse
-                (C >= 16#2060 andalso C =< 16#206F) orelse C =:= 16#FEFF
-        end,
-        unicode:characters_to_list(Path)
-    ),
+    Hidden = lists:any(fun is_hidden/1, unicode:characters_to_list(Path)),
     Trailing = fun(Name) ->
         Name =/= <<".">> andalso Name =/= <<>> andalso
             lists:member(binary:last(Name), [$., $\s])
     end,
     not Hidden andalso binary:match(Path, [<<"\\">>, <<":">>]) =:= nomatch andalso
         not lists:any(Trailing, binary:split(Path, <<"/">>, [global])).
+
+%% Looked at first: what follows takes time and memory for each folder on the way, also for
+%% those that aren't there.
+-spec is_short(binary()) -> boolean().
+is_short(Path) ->
+    byte_size(Path) =< ?MAX_PATH andalso
+        begin
+            Parts = binary:split(Path, <<"/">>, [global]),
+            length(Parts) =< ?MAX_PARTS andalso
+                lists:all(fun(Part) -> byte_size(Part) =< ?MAX_NAME end, Parts)
+        end.
+
+%% Whether a character doesn't show, or turns the text after it around. The front spells the
+%% same ones out; tests/conformance/closed_files_conformance.json holds both to the list.
+-spec is_hidden(char()) -> boolean().
+is_hidden(C) ->
+    lists:any(fun({First, Last}) -> C >= First andalso C =< Last end, [
+        {16#00, 16#1F},
+        {16#7F, 16#9F},
+        {16#AD, 16#AD},
+        {16#034F, 16#034F},
+        {16#061C, 16#061C},
+        {16#115F, 16#1160},
+        {16#17B4, 16#17B5},
+        {16#180B, 16#180F},
+        {16#200B, 16#200F},
+        {16#2028, 16#202E},
+        {16#2060, 16#206F},
+        {16#2800, 16#2800},
+        {16#3164, 16#3164},
+        {16#FE00, 16#FE0F},
+        {16#FEFF, 16#FEFF},
+        {16#FFA0, 16#FFA0},
+        {16#FFF0, 16#FFFB},
+        {16#13430, 16#1345F},
+        {16#1BCA0, 16#1BCA3},
+        {16#1D159, 16#1D159},
+        {16#1D173, 16#1D17A},
+        {16#E0000, 16#E0FFF}
+    ]).
 
 %% `Names` are those of the file and its folders, as written and as the disk has them.
 -spec not_closed(place(), [binary()], file:filename()) -> ok | {error, #beamtalk_error{}}.

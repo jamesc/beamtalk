@@ -8,7 +8,7 @@ defmodule BtAttach.Agent.GuideTest do
   """
   use ExUnit.Case, async: true
 
-  alias BtAttach.Agent.Guide
+  alias BtAttach.Agent.{Guide, ProjectFile}
 
   @moduletag :tmp_dir
 
@@ -282,6 +282,51 @@ defmodule BtAttach.Agent.GuideTest do
     # What isn't read to the end can name more.
     write(project, "docs/deep.md", String.duplicate("x\n", 2_000_000))
     assert Guide.brought_in(project) == :unsure
+  end
+
+  test "a name is found however a program could read it", %{project: project} do
+    write(project, "docs/abs.md", "@from-abs.md\n")
+
+    write(project, "AGENTS.md", """
+    An unpaired ` here.
+
+    @docs/a.md and ` there.
+
+    ```
+    ```js
+    ```
+
+    @docs/b.md @docs/my\\ rules.md @docs/r@v2.md (see @docs/c.md), @docs/d.md,@docs/e.md
+    `@docs/f.md` @docs/g.md#part @docs\\h.md
+    @../#{Path.basename(project)}/docs/i.md
+    @#{Path.join(project, "docs/abs.md")}
+    @~/elsewhere.md @/etc/hosts.md
+    """)
+
+    {:ok, names} = Guide.brought_in(project)
+
+    for name <- ["my rules", "r@v2", "abs", "from-abs"] ++ Enum.map(?a..?i, &<<&1>>),
+        do: assert("docs/#{name}.md" in names, name)
+
+    refute Enum.any?(names, &(&1 =~ "elsewhere" or &1 =~ "hosts"))
+    # What is sent along keeps to the names that are meant.
+    assert Enum.map(read(project).files, & &1.name) == ["AGENTS.md"]
+  end
+
+  test "a text for agents in a folder counts for the files in and below it", context do
+    %{project: project} = context
+    write(project, "docs/CLAUDE.md", "@style.md and @api/names.md\n")
+    write(project, "docs/style.md", "Style.\n")
+
+    assert Guide.brought_in(project, "src/notes.md") == {:ok, []}
+
+    for path <- ~w(docs/style.md docs/api/names.md) do
+      {:ok, names} = Guide.brought_in(project, path)
+      assert Enum.sort(names) == ~w(docs/CLAUDE.md docs/api/names.md docs/style.md)
+      assert ProjectFile.kind(path, project) == :running_files
+    end
+
+    assert ProjectFile.kind("docs/other.md", project) == :harmless
   end
 
   test "whether it is used is remembered for the project alone", context do

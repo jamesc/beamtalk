@@ -377,6 +377,8 @@ What stays open:
   once on macOS in December 2026, searches over a whole project left `.env` out. The agent
   is told that such files are closed, so it should say so instead of "not found". The IDE
   sees what a search found, but not before Claude Code does.
+- **Your own changes.** You can open and change such a file in the IDE. The agent then sees
+  in its list of changes that the file has one, but not its text.
 - **Copies.** A key in another file, or in the program's state, is not recognized.
 - **Capitals.** Don't count on `SERVER.PEM` being recognized.
 

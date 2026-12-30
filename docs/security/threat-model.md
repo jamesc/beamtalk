@@ -226,12 +226,16 @@ does. A question is consent, not a sandbox:
   an `AGENTS.md` steers the next agent. So everything that isn't on a short list of plain texts
   asks in *Auto* too, each time (`BtAttach.Agent.ProjectFile`; `running_files` and
   `beamtalk_toml` in `[agent.may]`). The front tells by the name, and by what the texts for
-  agents bring in with an `@`. What isn't on the list counts as able to run something.
+  agents bring in with an `@`: those in the top folder and in the folders above the file. A
+  text in another folder that brings in a file outside its own isn't found. What isn't on the list counts as able to run something.
 - **The workspace decides which files there are,** for every client
   (`beamtalk_workspace_text_files`): none outside the project, behind a link, in `.git` or
   `_build`, ignored by Git, or with a name of a file with keys, and no code. It looks again when
   the file is saved. The person's own `deny_read` is known only to the front, so it binds the
-  agent's tools and not a client that calls `read-file` itself.
+  agent's tools and not a client that calls `read-file` itself. The front can't see what `list_changes` answers, so
+  that names a changed file without its text.
+- **A project can run the examples in its `.md` files** (`beamtalk test-docs`), and such a file
+  still counts as a plain text. In *Auto* the agent changes code without a question anyway.
 - **Files with keys are closed by name only.** Claude Code reads files of the project
   without asking the front. So the front starts it with deny rules for `.env` files,
   private keys and files with sign-ins, and with the person's own (`deny_read`), and
