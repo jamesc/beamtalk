@@ -557,6 +557,59 @@ makes no relup itself) unpacks a new version of `beamtalk_stdlib`, with its
 helper, beside the old one. Programs that run at that moment go on, and the next
 start uses the new helper.
 
+### What a started program inherits
+
+A program that you start with `Subprocess`, `ReactiveSubprocess` or `OS run:`
+gets the environment of the node. That is not quite the one the release was
+started with.
+
+**`PATH` has the release's own Erlang in front:** `<release>/erts-<vsn>/bin`, then
+`<release>/bin`. So the program finds the release's `erl`, `erlc`, `escript` and
+`epmd` before the installed ones. That Erlang has only the libraries your
+application needs. A program that builds something in Erlang fails with it, for
+example `rebar3`:
+
+```
+===> Rebar dependency inets could not be loaded for reason {"no such file or directory", "inets.app"}
+```
+
+With `beamtalk run` you don't see this, as the Erlang there is a whole one.
+Setting `PATH` before the start doesn't help, since Erlang puts its directories in
+front again. Give the program the `PATH` from before the start:
+
+```beamtalk
+Subprocess open: "rebar3" args: #("compile") env: #{"PATH" => System originalPath} dir: "."
+```
+
+`ReactiveSubprocess` takes the same `env:`. `OS run:` has none; use `Subprocess`,
+or change `PATH` for everything the node starts from then on, for example when
+your application starts:
+
+```beamtalk
+System setEnv: "PATH" value: (System originalPath ifNil: [""])
+```
+
+Leave `PATH` as it is for a program that has to use the release's own `erl` or
+`epmd`. `System originalPath` is the usual `PATH` where no release runs, so the
+same code works with `beamtalk run`. With `--no-include-erts` the Erlang in front
+is the installed one that runs the release.
+
+**These variables are set too:**
+
+| Variable | Value |
+|---|---|
+| `ROOTDIR`, `BINDIR`, `EMU`, `PROGNAME` | where the Erlang of the release is and how it was started |
+| `ERL_EPMD_ADDRESS` | `127.0.0.1`; with `RELEASE_DISTRIBUTION=tls` it follows `RELEASE_DIST_INTERFACE` |
+| `ERL_CRASH_DUMP_SECONDS` | `0`: an Erlang program writes no `erl_crash.dump` |
+
+An installed `erl` sets the first four itself. The last two apply to every Erlang
+program that inherits them. To leave one out, give it `nil` in `env:`, as in
+`#{"ERL_EPMD_ADDRESS" => nil}`. `cleanEnv:` passes on only what you name. If
+`PATH` is in it, use `System originalPath` there too, not `System getEnv: "PATH"`.
+
+A program started from `foreground` doesn't get `RELEASE_COOKIE`: the start script
+removes it.
+
 ## `--upgrade-from` as a deploy gate
 
 Moving a running release from Beamtalk 0.11 to 0.12? See
