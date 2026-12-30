@@ -694,8 +694,7 @@ loader_setup() ->
     Tmp = unicode:characters_to_list(element(2, beamtalk_file:'tempDirectory'())),
     Proj = Tmp ++ "/bt_loader_proj_" ++ beamtalk_test_unique:id(),
     ok = file:make_dir(Proj),
-    %% Remember the classes alive now; teardown stops what the tests loaded.
-    persistent_term:put({?MODULE, classes_before, Proj}, live_class_names()),
+    Classes = beamtalk_test_class:live_names(),
     %% A recorded root package (BT-3651: the launcher-set `root_package` env
     %% workspace_meta reads at init) exercises compute_package_module_name/1's
     %% package-qualified branch. The beamtalk.toml is still read by the loader's
@@ -726,11 +725,28 @@ loader_setup() ->
     %% capture_signature_generation/1 actually record into the store instead
     %% of taking only its best-effort catch path (`noproc`).
     beamtalk_test_boot:ensure_server(beamtalk_workspace_signature_store),
-    Proj.
+    {Proj, Classes}.
 
-loader_teardown(Proj) ->
+loader_teardown({Proj, Classes}) ->
     application:unset_env(beamtalk_runtime, root_package),
-    stop_classes_loaded_since(Proj),
+    try
+        remove_loaded(Classes)
+    after
+        stop_loader(Proj)
+    end.
+
+%% The tests load many uniquely named classes (and protocols); left behind they stay registered
+%% with their xref rows and show up in later modules' global scans, e.g. as implementors of #bar
+%% (BT-4962), and each of their modules is asked about by a later sync (BT-7498).
+remove_loaded(Before) ->
+    ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
+    try
+        beamtalk_test_class:remove_since(Before)
+    after
+        ok = beamtalk_capability:clear()
+    end.
+
+stop_loader(Proj) ->
     %% Stop the singleton servers this fixture started so later test modules
     %% (e.g. beamtalk_workspace_changelog_tests, which start_link their own
     %% registered server with a {ok, Pid} match) see a clean slate.
@@ -746,28 +762,6 @@ loader_teardown(Proj) ->
     %% Best-effort recursive cleanup of the temp project directory.
     beamtalk_test_fs:rm_rf(Proj),
     ok.
-
-live_class_names() ->
-    [Name || {Name, _Module} <- beamtalk_class_registry:live_class_entries()].
-
-%% The tests load many uniquely named classes (and protocols); left running they
-%% stay registered with their xref rows and show up in later modules' global
-%% scans, e.g. as implementors of #bar (BT-4962).
-stop_classes_loaded_since(Proj) ->
-    Before = persistent_term:get({?MODULE, classes_before, Proj}, undefined),
-    _ = persistent_term:erase({?MODULE, classes_before, Proj}),
-    case Before of
-        undefined ->
-            ok;
-        _ ->
-            lists:foreach(
-                fun(Name) ->
-                    beamtalk_test_class:stop(Name),
-                    ok = beamtalk_xref:purge_class(Name)
-                end,
-                live_class_names() -- Before
-            )
-    end.
 
 %% Write a .bt file inside the project src dir and return its absolute path.
 write_bt(Proj, Name, Source) ->
@@ -2192,7 +2186,7 @@ t_invalid_path_segment_is_load_error(Proj) ->
     end.
 
 loader_integration_test_() ->
-    {setup, fun loader_setup/0, fun loader_teardown/1, fun(Proj) ->
+    {setup, fun loader_setup/0, fun loader_teardown/1, fun({Proj, _Classes}) ->
         [
             %% BT-4472: the first compile after setup pays the cold cost
             %% (loading `compile`, the compiler port, ...). Absorb it here

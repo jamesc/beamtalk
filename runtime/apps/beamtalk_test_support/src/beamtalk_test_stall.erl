@@ -14,16 +14,16 @@ runs a test and, if it takes too long, writes this to `user`, and so to the node
 
 - how long each part of the test took (`Phase(Name)` starts a part),
 - how much CPU time the node got meanwhile, and its run queues, which tell a wait from a busy machine,
-- how long the disk takes now, which every process of the node waits for that has a file,
 - where the test and the file server were, in samples of the whole test: what one look at its end
   shows may have started just then,
 - the stack of each process that runs, has messages waiting or is inside Beamtalk's own code. Those
-  with the same stack are one entry.
+  with the same stack are one entry,
+- how long the disk takes now, which every process of the node waits for that has a file.
 
 It changes nothing about the test and its time limit.
 """.
 
--export([watch/2, report/2]).
+-export([watch/2, report/2, disk/0]).
 
 -define(MAX_PROCESSES, 40).
 -define(MAX_FRAMES, 8).
@@ -55,7 +55,9 @@ watch(Ms, Fun) ->
                     report(Test, #{
                         phases => Phases, cpu => CpuNow - Cpu, start => Start, places => Places
                     })
-                ])
+                ]),
+                %% By itself and last: a disk that is stuck must not hold back the stacks.
+                io:format(user, "~ts--- end of the slow test's report~n", [disk()])
         end
     end),
     try
@@ -99,7 +101,7 @@ place(Pid) ->
             "gone"
     end.
 
--doc "The report on the process `Test`, as `watch/2` writes it.".
+-doc "The report on the process `Test`, as `watch/2` writes it, without the time of the disk.".
 -spec report(pid(), #{
     phases := phases(), cpu := integer(), start := integer(), places := places()
 }) -> iolist().
@@ -124,7 +126,6 @@ report(Test, #{phases := Phases, cpu := Cpu, start := Start, places := Places}) 
             statistics(run_queue_lengths), length(processes())
         ]),
         [io_lib:format("~ts: ~b ms~n", [Name, Took]) || {Name, Took} <- durations(Phases, Now)],
-        disk(),
         [
             io_lib:format("~b times ~tp at ~ts~n", [N, Who, Place])
          || {N, {Who, Place}} <- lists:sublist(
@@ -135,8 +136,7 @@ report(Test, #{phases := Phases, cpu := Cpu, start := Start, places := Places}) 
         [
             io_lib:format("... and ~b more places~n", [length(Busy) - ?MAX_PROCESSES])
          || length(Busy) > ?MAX_PROCESSES
-        ],
-        "--- end of the slow test's report\n"
+        ]
     ].
 
 %% `Phases` is latest first, and its head is still running. Answers them in the order they ran.
@@ -166,14 +166,13 @@ is_idle([_, {_, Status}, {_, Queued}, _]) ->
 is_beamtalk(Module) ->
     lists:prefix("beamtalk", atom_to_list(Module)).
 
-%% How long it takes to look at a file and to write one that is on the disk when it returns. Not by
-%% the file server, which may be what is stuck.
+-doc """
+How long it takes to look at a file and to write one that is on the disk when it returns. Not by
+the file server, which may be what is stuck.
+""".
 -spec disk() -> iolist().
 disk() ->
-    Path = filename:join(
-        unicode:characters_to_list(element(2, beamtalk_file:'tempDirectory'())),
-        "bt_stall_" ++ beamtalk_test_unique:id()
-    ),
+    Path = filename:join(beamtalk_test_fs:base_dir(), "bt_stall_" ++ beamtalk_test_unique:id()),
     {Write, Written} = timer:tc(fun() ->
         maybe
             {ok, File} ?= file:open(Path, [write, raw]),
