@@ -5200,6 +5200,11 @@ defmodule BtAttachWeb.NextLiveTest do
       Stub.set_project(%{name: "my_app", dependencies: [], supervisor: nil, texts: []})
       refute conn |> open("/next/package/stdlib") |> has_element?(".readme")
       refute conn |> open("/next/package/my_app") |> has_element?(".readme")
+
+      # Spelled out, it is longer than what is shown of a file.
+      Stub.set_package_readmes(%{"HTTP" => "é" <> String.duplicate("\u00AD", 40_000)})
+      view = open(conn, "/next/package/HTTP")
+      assert has_element?(view, ".readme p.mute", "only its start is shown")
     end
 
     test "only an https address is a link", %{conn: conn} do

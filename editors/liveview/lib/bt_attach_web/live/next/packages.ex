@@ -55,7 +55,7 @@ defmodule BtAttachWeb.Live.Next.Packages do
   defp readme(name, socket) do
     case Facade.dispatch(:package_readme, %{package: name}, RequestContext.build(socket)) do
       {:ok, nil} -> %{}
-      {:ok, readme} -> %{readme: %{readme | text: Texts.visible(readme.text)}}
+      {:ok, readme} -> %{readme: Texts.shown(readme)}
       {:error, reason} when elem(reason, 1) == :unknown_op -> %{}
       other -> %{readme_error: Code.error_text(other)}
     end

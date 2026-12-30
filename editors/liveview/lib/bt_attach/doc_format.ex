@@ -78,8 +78,9 @@ defmodule BtAttach.DocFormat do
   behind the language of a fence. `plain/1` leaves out nothing.
 
   The author can be anyone, and a small text can be made so that laying it out takes
-  minutes or gigabytes. So a text over #{@small} bytes is laid out in a process of its own,
-  with a limit on its time and memory. One that goes over a limit is shown as it is written.
+  minutes or gigabytes. So a text over #{@small} bytes, or any with `:address`, whose answers
+  can be longer than the text, is laid out in a process of its own, with a limit on its time
+  and memory. One that goes over a limit is shown as it is written.
   """
   @spec to_html(binary() | nil,
           control: (binary() -> Phoenix.HTML.Safe.t()) | nil,
@@ -96,7 +97,7 @@ defmodule BtAttach.DocFormat do
 
     cond do
       blank?(doc) -> nil
-      byte_size(doc) <= @small -> {:safe, lay_out(doc, opts)}
+      byte_size(doc) <= @small and opts[:address] == nil -> {:safe, lay_out(doc, opts)}
       true -> {:safe, limited(fn -> lay_out(doc, opts) end) || as_written(doc)}
     end
   end

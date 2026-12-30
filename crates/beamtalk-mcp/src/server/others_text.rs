@@ -7,7 +7,7 @@
 /// Characters that don't show or that turn the text around them, as inclusive
 /// ranges. The IDE has the same (`BtAttach.Agent.Quoted`), and
 /// `tests/fixtures/hidden_characters.json` is compared with both.
-const HIDDEN: [(char, char); 20] = [
+const HIDDEN: [(char, char); 22] = [
     ('\0', '\u{8}'),
     ('\u{B}', '\u{1F}'),
     ('\u{7F}', '\u{9F}'),
@@ -26,6 +26,8 @@ const HIDDEN: [(char, char); 20] = [
     ('\u{FEFF}', '\u{FEFF}'),
     ('\u{FFA0}', '\u{FFA0}'),
     ('\u{FFF0}', '\u{FFFB}'),
+    ('\u{1BCA0}', '\u{1BCA3}'),
+    ('\u{1D159}', '\u{1D159}'),
     ('\u{1D173}', '\u{1D17A}'),
     ('\u{E0000}', '\u{E0FFF}'),
 ];

@@ -79,7 +79,15 @@ defmodule BtAttach.RepositoryFilesTest do
   end
 
   test "without a repository a path leads nowhere" do
-    for address <- [nil, "http://github.com/a/b", "https://me:pw@github.com/a/b", "ssh://x/y"] do
+    for address <- [
+          nil,
+          "http://github.com/a/b",
+          "https://me:pw@github.com/a/b",
+          "ssh://x/y",
+          "https://github.com/a/..",
+          "https://github.com/a/%2E./b",
+          "https://github.com/a/" <> String.duplicate("b", 500)
+        ] do
       facts = [address: address, fetched_from: "https://github.com/a/b", commit: @commit]
       assert resolve("a.md", facts) == nil
       assert resolve("#a", facts) == nil

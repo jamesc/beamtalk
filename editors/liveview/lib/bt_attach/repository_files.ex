@@ -12,8 +12,11 @@ defmodule BtAttach.RepositoryFiles do
   page of the repository. Without a repository it is no link.
 
   The authors of the package wrote both the README and the address of the repository, so an
-  address that this makes never leaves the page of that repository.
+  address that this makes never leaves the page of that repository. Every link in the README
+  has that address in it, so one that is very long counts as none.
   """
+
+  @longest 500
 
   @type repository :: %{
           address: String.t() | nil,
@@ -29,7 +32,7 @@ defmodule BtAttach.RepositoryFiles do
   """
   @spec resolver(repository()) :: (String.t() -> String.t() | nil)
   def resolver(%{address: address, fetched_from: fetched_from, commit: commit}) do
-    page = if address && web?(address), do: page(address)
+    page = if address && usable?(address), do: page(address)
     commit = if page && fetched_from && same?(page, page(fetched_from)), do: sha(commit)
     files = page && files(page, commit)
     &resolve(&1, page, files)
@@ -42,6 +45,12 @@ defmodule BtAttach.RepositoryFiles do
       {:ok, %URI{scheme: "https", host: host, userinfo: nil}} when host not in [nil, ""],
       URI.new(address)
     )
+  end
+
+  # With `..` in its path it would lead to another page than it says.
+  defp usable?(address) do
+    byte_size(address) <= @longest and web?(address) and
+      not (address =~ ~r/\/(\.|%2e){1,2}([\/?#]|\z)/i)
   end
 
   defp page(address),

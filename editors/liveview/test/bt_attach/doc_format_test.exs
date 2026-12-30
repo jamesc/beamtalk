@@ -322,6 +322,11 @@ defmodule BtAttach.DocFormatTest do
     assert html.("![a](b.png)") =~ link.("b.png", "a")
     assert html.("![](b.png)") =~ link.("b.png", "https://x.test/b.png")
     assert html.("[![a](b.png)](c)") =~ ~s(<p class="doc-p">#{link.("c", "a")}</p>)
+    # A small text whose links are long together is shown as it is written.
+    assert DocFormat.to_html(String.duplicate("[](a)", 400),
+             address: fn _ -> "https://x.test/" <> String.duplicate("b", 100_000) end
+           ) == DocFormat.plain(String.duplicate("[](a)", 400))
+
     assert html.("[a](nowhere) [b](script)") == ~s(<p class="doc-p">a b</p>)
     refute html.("![a](b.png)") =~ "<img"
   end

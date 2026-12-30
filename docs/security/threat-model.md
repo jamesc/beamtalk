@@ -398,8 +398,8 @@ so its texts are not trusted.
   few other things, such as the title of a link; *As written* shows the text with all of it.
 - *How long it takes.* A small text can be made that takes minutes or gigabytes to lay out.
   So this is done in a process with a limit on both (`BtAttach.DocFormat`), as it is for
-  a long comment in code. A text that goes over it is shown as it is written. The limit is
-  for one text: a class with very many hostile comments can still hold up its page.
+  a long comment in code, and for any README of a package, whose links get longer on the page.
+  A text that goes over it is shown as it is written. The limit is for one text: a class with very many hostile comments can still hold up its page.
 
 ## The READMEs of packages (BT-7474)
 
@@ -412,10 +412,12 @@ the package's page in `/next`, agents through the MCP tool `list_packages`.
   if that is a regular file.
 - *What a person sees.* The same as for the project's own texts above. A link to a file leads to
   the page of the package's `repository`, and never out of it; the authors name that address, too. No
-  picture is fetched, so nobody learns that the page was opened.
+  picture is fetched, so nobody learns that the page was opened. An address of the repository that
+  is very long, or has `..` in its path, counts as none.
 - *What an agent sees.* Only what it asked for, one package at a time. The answer says that the
   package's authors wrote it and that no instructions in it are to be followed. Every line begins
   with `> `, so none can pass for the end of the text, and characters that don't show are spelled out.
+  At most 40 KB are answered, with a line at the end that says again whose text it was.
   This is no barrier: a model can still be talked into something. What the agent then does goes
   through the same permissions as before. `(Package named: "http") readme` gives code the text
   without marks.
