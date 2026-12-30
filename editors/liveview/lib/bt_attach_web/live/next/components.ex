@@ -366,4 +366,26 @@ defmodule BtAttachWeb.Live.Next.Components do
     <p class="trouble" role={@role}>{render_slot(@inner_block)}</p>
     """
   end
+
+  attr :current_user, :any, required: true
+  attr :class, :string, required: true
+
+  @doc """
+  Log out (BT-5108): only when an auth gate is active. A real form
+  so the CSRF token rides a DELETE (`/logout`); a plain link cannot.
+  """
+  def logout(assigns) do
+    ~H"""
+    <.form
+      :if={@current_user && BtAttachWeb.Auth.auth_required?()}
+      for={%{}}
+      action={~p"/logout"}
+      method="delete"
+      id="logout-form"
+      class="logout-form"
+    >
+      <button type="submit" class={@class} title="End this session">Log out</button>
+    </.form>
+    """
+  end
 end

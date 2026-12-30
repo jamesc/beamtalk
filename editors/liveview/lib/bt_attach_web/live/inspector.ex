@@ -52,17 +52,17 @@ defmodule BtAttachWeb.Live.Inspector do
   alias BtAttach.Workspace
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.Inspector.View
+  alias BtAttachWeb.Live.ProcessTree
   alias BtAttachWeb.Live.RequestContext
+  alias BtAttachWeb.Live.Values
 
   # Moved to `Inspector.View` in BT-5112; kept so every call site is unchanged.
   defdelegate inspector_windows(assigns), to: View
   defdelegate stat_mailbox(stats), to: View
-  defdelegate stat_reductions(stats), to: View
+  defdelegate stat_reductions(stats), to: Values
   defdelegate stat_status(stats), to: View
   defdelegate term_kind(term), to: View
   defdelegate field_rows(fields), to: View
-  defdelegate scalar_kind(term), to: View
-  defdelegate supervisor_child_rows(term), to: View
   defdelegate target_info(label, term), to: View
   defdelegate children_cut_notice(target), to: View
   defdelegate supervisor_target_info(label, term, rows, truncated), to: View
@@ -576,7 +576,7 @@ defmodule BtAttachWeb.Live.Inspector do
           %{
             pane
             | target: supervisor_target_info(label, term, child_rows, truncated),
-              rows: supervisor_child_rows(child_rows),
+              rows: ProcessTree.child_rows(child_rows),
               crumbs: crumbs,
               error: nil
           }
@@ -623,7 +623,7 @@ defmodule BtAttachWeb.Live.Inspector do
         | target: target_info(label, term),
           rows: [],
           crumbs: crumbs,
-          error: "#{label} is a #{scalar_kind(term)} — no fields to inspect"
+          error: "#{label} is a #{Values.scalar_kind(term)} — no fields to inspect"
       }
       |> track_pane(socket, term)
     end

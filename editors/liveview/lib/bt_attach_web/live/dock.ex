@@ -57,7 +57,7 @@ defmodule BtAttachWeb.Live.Dock do
   BT-3296) directly, `BtAttachWeb.Live.SystemBrowser`'s `open_class/2`
   (extracted BT-3297) focuses the System Browser on a class from the REPL
   `:help` meta-command, the Tests pane's `discover_test_classes/1` (extracted
-  BT-3298, `BtAttachWeb.Live.TestRunner`) backs the `dock_tab`/`:test` lazy
+  BT-3298, `BtAttachWeb.Live.TestRuns`) backs the `dock_tab`/`:test` lazy
   first-open, and `flush_destructive/3`'s class-name check reuses
   `BtAttachWeb.Live.ClassModals.valid_class_name?/1` (also BT-3298) — this
   module calls those public functions rather than duplicating their logic,
@@ -86,7 +86,7 @@ defmodule BtAttachWeb.Live.Dock do
   alias BtAttachWeb.Live.Inspector
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.SystemBrowser
-  alias BtAttachWeb.Live.TestRunner
+  alias BtAttachWeb.Live.TestRuns
   alias BtAttachWeb.Live.Warnings
   alias BtAttachWeb.WorkspaceLive
 
@@ -1425,8 +1425,8 @@ defmodule BtAttachWeb.Live.Dock do
   # load the test catalogue on first open — the Tests pane's own events
   # (`tests_refresh`/`run_tests`/`load_tests`/`run_test_class`/
   # `open_test_method`) are NOT part of this extraction (BT-3295's "Events to
-  # move" list); they belong to `BtAttachWeb.Live.TestRunner` (extracted
-  # BT-3298), so the actual discovery RPC (`TestRunner.discover_test_classes/1`)
+  # move" list); they belong to `BtAttachWeb.Live.TestRuns` (extracted
+  # BT-3298), so the actual discovery RPC (`TestRuns.discover_test_classes/1`)
   # lives there too — this is a thin call-through, not a reimplementation.
 
   # Load the test catalogue once (lazy first open of the Tests tab).
@@ -1434,7 +1434,7 @@ defmodule BtAttachWeb.Live.Dock do
   # re-discover.
   defp ensure_test_classes(socket) do
     if is_nil(socket.assigns.test_classes),
-      do: TestRunner.discover_test_classes(socket),
+      do: TestRuns.discover_test_classes(socket),
       else: socket
   end
 end

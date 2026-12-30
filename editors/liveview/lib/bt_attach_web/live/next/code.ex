@@ -20,7 +20,7 @@ defmodule BtAttachWeb.Live.Next.Code do
   alias BtAttach.Drafts
   alias BtAttach.Facade
   alias BtAttachWeb.Live.FacadeError
-  alias BtAttachWeb.Live.MethodEditor.Signature
+  alias BtAttachWeb.Live.Signature
   alias BtAttachWeb.Live.Next.Aliases
   alias BtAttachWeb.Live.Next.ClassList
   alias BtAttachWeb.Live.Next.Native

@@ -20,7 +20,6 @@ defmodule BtAttachWeb.Live.Next.Native do
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.RequestContext
-  alias BtAttachWeb.Live.SystemBrowser
 
   @doc """
   The Erlang that `class`'s native method runs, as `%{module, function, lines}`.
@@ -143,7 +142,7 @@ defmodule BtAttachWeb.Live.Next.Native do
         {:ok,
          %{
            module: module,
-           path: SystemBrowser.clean_native_path(reply["source_file"]),
+           path: clean_path(reply["source_file"]),
            text: text,
            function: text && function(reply["selected_function"])
          }}
@@ -220,4 +219,25 @@ defmodule BtAttachWeb.Live.Next.Native do
   defp kind(:comment), do: "comment"
   defp kind(kind) when kind in [:string, :char], do: "string"
   defp kind(category), do: if(:erl_scan.reserved_word(category), do: "keyword")
+
+  @roots ~w(apps deps src native lib)
+  @doc """
+  The path of a source file as it is shown: from the project's own folder on, never the
+  folders of the machine, which can be another person's (BT-2668). Nil when there is none.
+  """
+  def clean_path(path) when is_binary(path) and path != "" do
+    if String.starts_with?(path, "/") do
+      segments = String.split(path, "/", trim: true)
+
+      case Enum.find_index(segments, &(&1 in @roots)) do
+        nil -> List.last(segments)
+        idx -> segments |> Enum.drop(idx) |> Enum.join("/")
+      end
+    else
+      # Already relative (no leading "/"): trust it as the project-relative form.
+      path
+    end
+  end
+
+  def clean_path(_), do: nil
 end
