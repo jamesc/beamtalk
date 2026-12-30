@@ -95,7 +95,7 @@ I put one example of each into a real file and ran the lint: 24 of 24 were repor
 | E5 | Where to verify syntax; the parser tests as a source | A1; the parser tests move to `common-tasks.md` | |
 | E6 | Pattern lookup, with `grep` lines | moves to `common-tasks.md`, shorter | |
 | E7 | Duplication: search first, shared leaf module, "keep in sync" comments, what to do with a test that compares two copies | is in `architecture-principles.md` § 6 and § 7 | |
-| E8 | Rust/Erlang boundary: what drifts, the existing fixtures | moves to `architecture-principles.md` § 6 | § 7 covers tests across the boundary, but not the rule "shared fixture or generated code"
+| E8 | Rust/Erlang boundary: what drifts, the existing fixtures | moves to `architecture-principles.md` § 6 | § 7 covers tests across the boundary, but not the rule "shared fixture or generated code" |
 | E9 | DDD: use the domain's terms | is in `docs/beamtalk-ddd-model.md` | |
 | E10 | DDD: header in each new module | is in `erlang-guidelines.md`; the Rust form moves to `rust-guidelines.md`, ?3 | |
 | E11 | EEP-59 documentation attributes | is in `erlang-guidelines.md` | |
