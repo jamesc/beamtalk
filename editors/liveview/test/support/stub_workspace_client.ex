@@ -878,7 +878,15 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   @doc "Test helper: seed the `git_diff/1` result (e.g. a unified-diff string)."
   def set_git_diff(result), do: put(:git_diff_result, result)
-  def git_stage(path), do: record({:git_stage, path}) && {:ok, nil}
+
+  def git_stage(path) do
+    record({:git_stage, path})
+    if staged = get(:git_staged), do: put(:git_status, staged)
+    {:ok, nil}
+  end
+
+  @doc "Test helper: seed the status that Git has once a file is staged."
+  def set_git_staged(status), do: put(:git_staged, status)
   def git_unstage(path), do: record({:git_unstage, path}) && {:ok, nil}
 
   def git_commit(message, branch) do

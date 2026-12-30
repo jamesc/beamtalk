@@ -663,6 +663,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
   def commit(socket, message) do
     message = String.trim(message)
+    # Before the tick, which reads Git again: this is the branch that the person saw.
+    shown = Branch.shown(socket.assigns.branch)
     socket = socket |> assign(:commit_message, message) |> tick_only_file(message)
 
     cond do
@@ -677,7 +679,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
       true ->
         in_commit = Enum.count(socket.assigns.git.files, & &1.in)
-        params = %{message: message, branch: Branch.shown(socket.assigns.branch)}
+        params = %{message: message, branch: shown}
         reply = Facade.dispatch(:git_commit, params, RequestContext.build(socket))
         socket = committed(socket, reply)
 

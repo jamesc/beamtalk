@@ -544,7 +544,17 @@ hook_after_switch(#{top := Top}) ->
     {value, #{<<"branch">> := <<"x">>, <<"hook">> := Said}} = new_branch(<<"x">>),
     ?assertNotEqual(nomatch, binary:match(Said, <<"the hook minds">>)),
     %% Refused before the switch, with the hook still there.
-    ?assertMatch({error, _}, new_branch(<<"x">>)).
+    ?assertMatch({error, _}, new_branch(<<"x">>)),
+    %% Stopped when its time was up: git had made the branch, or it hadn't.
+    Late = {error, beamtalk_error:new(timeout, 'Git', git_new_branch)},
+    Project = #{
+        dir => list_to_binary(Top), prefix => <<>>, deadline => erlang:monotonic_time(millisecond)
+    },
+    ?assertMatch(
+        {ok, #{branch := <<"x">>, hook := <<"It took too long", _/binary>>}},
+        beamtalk_git:made_branch(<<"x">>, Late, Project)
+    ),
+    ?assertEqual(Late, beamtalk_git:made_branch(<<"y">>, Late, Project)).
 
 branch_alone(#{top := Top}) ->
     ?assertMatch(#{<<"remote">> := null, <<"main">> := null}, branch()),

@@ -4035,9 +4035,24 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, ".good", "Committed")
     end
 
-    defp git_file(path, index, worktree) do
+    test "a file ticked by the commit itself goes to the branch shown before", %{conn: conn} do
+      git_file("src/counter.bt", :unmodified, :modified)
+      git_branch("fix", "origin", "main")
+      view = open(conn, "/next/changes")
+      Stub.set_git_staged(git_files("src/counter.bt", :modified, :unmodified))
+      git_branch("main", "origin", "main")
+
+      view |> form("#commit-form", message: "Count by two") |> render_submit()
+      assert {:git_stage, "src/counter.bt"} in Stub.calls()
+      assert {:git_commit, "Count by two", "fix"} in Stub.calls()
+    end
+
+    defp git_file(path, index, worktree),
+      do: Stub.set_git_status(git_files(path, index, worktree))
+
+    defp git_files(path, index, worktree) do
       file = %{path: path, index: index, worktree: worktree}
-      Stub.set_git_status({:ok, %{branch: "main", truncated: false, files: [file]}})
+      {:ok, %{branch: "main", truncated: false, files: [file]}}
     end
 
     test "a file shows what changed in it, in the commit and since", %{conn: conn} do

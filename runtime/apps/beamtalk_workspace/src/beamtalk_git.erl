@@ -116,6 +116,7 @@ never crashed.
     run_git_in/3,
     run_git_in/4,
     mutate/4,
+    made_branch/3,
     diff/2,
     whole_records/1,
     repo_prefix/2,
@@ -589,8 +590,7 @@ git_new_branch(Name) when is_binary(Name) ->
             %% `--no-track`: with `branch.autoSetupMerge=always` the new branch would
             %% have the local one it is made from as its upstream.
             Args = [<<"switch">>, <<"--no-track">>, <<"--create">>, Name, <<"--">>],
-            {ok, Output, Code} ?= run_mutation(git_new_branch, Args, Project),
-            made_branch(Name, Output, Code, Project)
+            made_branch(Name, run_mutation(git_new_branch, Args, Project), Project)
         end
     end);
 git_new_branch(_Name) ->
@@ -614,11 +614,23 @@ check_not_taken(Name, Project) ->
             Err
     end.
 
--spec made_branch(binary(), binary(), non_neg_integer(), project()) ->
+-spec made_branch(
+    binary(), {ok, binary(), non_neg_integer()} | {error, #beamtalk_error{}}, project()
+) ->
     {ok, map()} | {error, #beamtalk_error{}}.
-made_branch(Name, _Output, 0, _Project) ->
+made_branch(Name, {ok, _Output, 0}, _Project) ->
     {ok, #{branch => Name, hook => nil}};
-made_branch(Name, Output, Code, Project) ->
+made_branch(Name, {error, #beamtalk_error{kind = timeout}} = Err, Project) ->
+    %% A `post-checkout` hook that takes too long is stopped after the switch.
+    case current_branch(git_new_branch, Project#{deadline => deadline()}) of
+        {ok, Name} ->
+            {ok, #{branch => Name, hook => <<"It took too long, so it was stopped.">>}};
+        _ ->
+            Err
+    end;
+made_branch(_Name, {error, _} = Err, _Project) ->
+    Err;
+made_branch(Name, {ok, Output, Code}, Project) ->
     %% `git switch` answers 1 when only its `post-checkout` hook failed, after the
     %% switch, and 128 when it refused, as for a name that is taken.
     case current_branch(git_new_branch, Project) of
