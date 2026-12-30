@@ -317,7 +317,8 @@ the file of a kept conversation says so, too, and one that doesn't say counts as
 (`BtAttach.Agent.Permission`, `Conversation`). In *Auto* only the tools that the server
 marks as reading run without a question, and that counts as a use. What that leaves open:
 
-- A server in `mcp_trusted` doesn't make *Auto* ask. The person says so for each server, on the
+- A server in `mcp_trusted` doesn't make *Auto* ask, and with `files = "allow"` a class comment
+  still changes without a question after its use, in both modes. The person says so for each server, on the
   settings page, which warns of places where strangers can write. A stranger's text there can
   then lead to code that nobody sees first. The trust is looked up for each call, so it ends
   with the next one, and it goes when the person stops using the server on that page. It goes by

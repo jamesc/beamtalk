@@ -31,7 +31,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
   # rows of `@shown` are on the page.
   @cases [
     {"files", "Change class comments",
-     "They wait in Changes until they are saved. In Auto, only Off stops them."},
+     "They wait in Changes until they are saved. In Auto they change without a question, as code does."},
     {"save", "Save", "All that waits in Changes is written to the files."},
     {"commit", "Make a branch, commit", "Nobody looks at the commit before it is made."},
     {"push", "Push, prepare a pull request", "What is committed leaves this machine."},
@@ -456,7 +456,8 @@ defmodule BtAttachWeb.Live.Next.Settings do
               I trust what's in here
             </.tick>
             <p class="mute small">
-              Text from this server is treated like your own: Auto goes on without questions.
+              Text from this server is treated like your own: Auto goes on without questions, and what
+              you set to <em>Allow</em> stays allowed.
               Leave it off if strangers can write there, as in a public repository on GitHub.
             </p>
           <% end %>

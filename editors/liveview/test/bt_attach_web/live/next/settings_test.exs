@@ -190,6 +190,8 @@ defmodule BtAttachWeb.Live.Next.SettingsTest do
     trusted = ~s(mcp_trusted = ["github", "linear", "linear"])
     File.write!(file, "[agent]\nmcp = [\"linear\"]\n#{trusted}\n")
     view = open(conn)
+    # What it means is said at the switch (ADR 0169 Amendment 6).
+    assert has_element?(view, ".server", ~r/without questions, and what\s+you set to\s+Allow/)
     view |> tick("trust", "linear") |> render_click()
     assert IdeConfig.agent_mcp_trusted() == ["github"]
     view |> tick("use", "github") |> render_click()
