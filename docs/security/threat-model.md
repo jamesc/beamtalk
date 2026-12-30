@@ -410,7 +410,9 @@ the package's page in `/next`, agents through the MCP tool `list_packages`.
   links to, so a package can't bring in a file of the person's computer. `package-readme`
   takes the name of a loaded package, never a path, and reads the copy beside its `.app` file
   if that is a regular file.
-- *What a person sees.* The same as for the project's own texts above. A link to a file leads to
+- *What a person sees.* The same as for the project's own texts above, but for HTML comments:
+  the layout leaves them out, and only *As written* shows them. An agent that asks for the README
+  gets them, so a comment can tell it something that a person who reads only the layout doesn't see. A link to a file leads to
   the page of the package's `repository`, and never out of it; the authors name that address, too. No
   picture is fetched, so nobody learns that the page was opened. An address of the repository that
   is very long, or has `..` in its path, counts as none.
