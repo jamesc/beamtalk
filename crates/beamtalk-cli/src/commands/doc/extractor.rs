@@ -35,6 +35,8 @@ pub struct ClassInfo {
 
 /// Information about a documented method.
 pub struct MethodInfo {
+    /// The selector (e.g., `at:put:`).
+    pub selector: String,
     /// The formatted method signature (e.g., `at: index put: value`).
     pub signature: String,
     /// The method-level doc comment extracted from source.
@@ -98,6 +100,7 @@ pub(super) fn parse_class_info(root: &Utf8Path, path: &Utf8Path) -> Result<Optio
         .or_else(|| path.file_name().map(String::from));
 
     let to_info = |m: DocMethod| MethodInfo {
+        selector: m.selector,
         signature: m.signature,
         doc_comment: m.doc_comment,
         line_number: m.line_number,

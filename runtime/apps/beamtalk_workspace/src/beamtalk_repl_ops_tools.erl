@@ -18,13 +18,14 @@ the function its message calls, with the names as params:
 | `help` | `Beamtalk help:`, `erlangHelp:`, each also with `selector:` | `read` |
 | `packages` | `Package all`, `named:` | `read` |
 | `package-classes` | `Package classes:` | `read` |
+| `package-readme` | `(Package named:) readme` | `read` |
 | `precheck-method` | `aClass precheckCompile:source:` | `read` |
 | `recheck-image` | `Workspace recheckImage` | `read` |
 | `try-method` | `aClass tryCompile:source:` | `change` |
 | `reload-class` | `aClass reload` | `change` |
 | `load-path` | `Workspace load:` | `change` |
 
-All but `packages` answer `{ok, Value, Output, Warnings}` as `eval` does, so the
+All but `packages` and `package-readme` answer `{ok, Value, Output, Warnings}` as `eval` does, so the
 value on the wire is the one the message has. A raised `#beamtalk_error{}` is
 the reply. Looking up an unknown name creates no atom, except in `precheck-method`,
 which compiles its source.
@@ -77,6 +78,14 @@ handle_term(<<"package-classes">>, Params, _Msg, _SessionPid) ->
         fun([Package]) ->
             answer(<<"package-classes">>, fun() -> beamtalk_package:classes(Package) end)
         end
+    );
+handle_term(<<"package-readme">>, Params, _Msg, _SessionPid) ->
+    beamtalk_repl_ops_edit:with_fields(
+        <<"package-readme">>,
+        [
+            {<<"package">>, beamtalk_repl_params:nonempty_binary(Params, <<"package">>)}
+        ],
+        fun([Package]) -> package_readme(Package) end
     );
 handle_term(<<"precheck-method">>, Params, _Msg, _SessionPid) ->
     with_method(<<"precheck-method">>, Params, fun(ClassObject, Selector, Source) ->
@@ -257,7 +266,8 @@ packages() ->
                         <<"licenses">> => [text(L) || L <- Licenses],
                         <<"repository">> => text_or_null(Repository),
                         <<"documentation">> => text_or_null(Documentation),
-                        <<"fetched_from">> => fetched_from(Name)
+                        <<"fetched_from">> => or_null(beamtalk_package:fetched_from(Name)),
+                        <<"fetched_commit">> => or_null(beamtalk_package:fetched_commit(Name))
                     }}
             catch
                 error:#{error := #beamtalk_error{kind = package_not_found}} -> false
@@ -266,12 +276,26 @@ packages() ->
         beamtalk_package:all()
     ).
 
--spec fetched_from(binary()) -> binary() | null.
-fetched_from(Name) ->
-    case beamtalk_package:fetched_from(Name) of
-        undefined -> null;
-        Page -> Page
+%% The package's authors wrote the text: a client has to say so where it shows it.
+-spec package_readme(binary()) -> beamtalk_repl_ops:op_result().
+package_readme(Name) ->
+    try beamtalk_package:named(Name) of
+        _Loaded ->
+            {Text, Truncated} =
+                case beamtalk_package:readme_start(Name) of
+                    {ok, Start, Cut} -> {Start, Cut};
+                    none -> {null, false}
+                end,
+            {value, #{
+                <<"package">> => Name, <<"text">> => Text, <<"truncated">> => Truncated
+            }}
+    catch
+        error:#{error := #beamtalk_error{} = Error} -> {error, Error}
     end.
+
+-spec or_null(binary() | undefined) -> binary() | null.
+or_null(undefined) -> null;
+or_null(Bin) -> Bin.
 
 -spec text_or_null(beamtalk_string:t() | nil) -> binary() | null.
 text_or_null(nil) -> null;

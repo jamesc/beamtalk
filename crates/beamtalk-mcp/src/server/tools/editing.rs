@@ -226,7 +226,7 @@ impl BeamtalkMcp {
     /// auto-prunes on workspace restart. Promote a successful spike by calling
     /// `save_method` with the same source.
     #[tool(
-        description = "Install a method for a trial: flush never writes it, and a restart drops it. To keep it, call save_method with the same body. It replaces whatever runs, so read the method first. Body: the whole method, header included: \"withdraw: amount => ...\".",
+        description = "Install a method for a trial: flush never writes it, and a restart drops it. To keep it, use save_method. It replaces whatever runs, so read the method first. Body: the whole method, header included: \"withdraw: amount => ...\".",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn try_method(

@@ -110,7 +110,7 @@ impl BeamtalkMcp {
 
     /// Enable actor trace event capture (ADR 0069).
     #[tool(
-        description = "Record every actor send for get_traces, and statistics per actor. Turns on enable_stats too.",
+        description = "Record every actor send for get_traces, and statistics per actor. Turns on enable_stats too. To find what is slow, use profile.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn enable_tracing(&self) -> Result<CallToolResult, rmcp::ErrorData> {

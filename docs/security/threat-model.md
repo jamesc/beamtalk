@@ -194,6 +194,17 @@ beyond loopback (`BtAttach.Agent`). An Observer never gets it: the page, its eve
 and the conversation are refused for any role but Owner. While it is off, no process
 of it exists and no code of it is loaded.
 
+**The settings page** (`/next/settings`, `BtAttachWeb.Live.Next.Settings`, BT-7483) writes
+`ide.toml`. Only an Owner can use it, and nobody can with OIDC or beyond loopback, whether an
+agent is on or not; an Observer sees neither the agent's settings nor the path of the file,
+only the address of the sign-in. What a
+browser sends is held against a fixed list of keys and values, and a server's name against
+those in the person's Claude Code. No key is shown, asked for or written. The agent has no tool
+that reaches the page or the file. Evaluated code can write the file, as it can any other of
+the person's, and what it writes counts from the next message on. So a question that is
+switched off there is one more thing that evaluated code can switch off; it could do before
+what the question is about.
+
 **What the agent gets**
 
 | | |
@@ -306,6 +317,12 @@ the file of a kept conversation says so, too, and one that doesn't say counts as
 (`BtAttach.Agent.Permission`, `Conversation`). In *Auto* only the tools that the server
 marks as reading run without a question, and that counts as a use. What that leaves open:
 
+- A server in `mcp_trusted` doesn't make *Auto* ask, and with `files = "allow"` a class comment
+  still changes without a question after its use, in both modes. The person says so for each server, on the
+  settings page, which warns of places where strangers can write. A stranger's text there can
+  then lead to code that nobody sees first. The trust is looked up for each call, so it ends
+  with the next one, and it goes when the person stops using the server on that page. It goes by
+  the server's name, which can stand for another server in another project.
 - The mark is the server's own word. And what is asked of a reading tool, such as the words
   of a search, goes to the service unseen; the panel shows it afterwards.
 
@@ -403,8 +420,31 @@ so its texts are not trusted.
   few other things, such as the title of a link; *As written* shows the text with all of it.
 - *How long it takes.* A small text can be made that takes minutes or gigabytes to lay out.
   So this is done in a process with a limit on both (`BtAttach.DocFormat`), as it is for
-  a long comment in code. A text that goes over it is shown as it is written. The limit is
-  for one text: a class with very many hostile comments can still hold up its page.
+  a long comment in code, and for any README of a package, whose links get longer on the page.
+  A text that goes over it is shown as it is written. The limit is for one text: a class with very many hostile comments can still hold up its page.
+
+## The READMEs of packages (BT-7474)
+
+A package's `README.md` is text by its authors, and a build brings it along. People read it on
+the package's page in `/next`, agents through the MCP tool `list_packages`.
+
+- *What is read.* The build copies the file, or another `.md` file of the same package that it
+  links to, so a package can't bring in a file of the person's computer. `package-readme`
+  takes the name of a loaded package, never a path, and reads the copy beside its `.app` file
+  if that is a regular file.
+- *What a person sees.* The same as for the project's own texts above, but for HTML comments:
+  the layout leaves them out, and only *As written* shows them. An agent that asks for the README
+  gets them, so a comment can tell it something that a person who reads only the layout doesn't see. A link to a file leads to
+  the page of the package's `repository`, and never out of it; the authors name that address, too. No
+  picture is fetched, so nobody learns that the page was opened. An address of the repository that
+  is very long, or has `..` in its path, counts as none.
+- *What an agent sees.* Only what it asked for, one package at a time. The answer says that the
+  package's authors wrote it and that no instructions in it are to be followed. Every line begins
+  with `> `, so none can pass for the end of the text, and characters that don't show are spelled out.
+  At most 40 KB are answered, with a line at the end that says again whose text it was.
+  This is no barrier: a model can still be talked into something. What the agent then does goes
+  through the same permissions as before. `(Package named: "http") readme` gives code the text
+  without marks.
 
 ## Residual risks (accepted)
 

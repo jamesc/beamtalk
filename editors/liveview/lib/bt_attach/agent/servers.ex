@@ -85,6 +85,64 @@ defmodule BtAttach.Agent.Servers do
     end
   end
 
+  @typedoc """
+  A server for the settings page: with `named?` it is in `ide.toml`, and `why` says why it can't
+  be used. `address` is the scheme and the host.
+  """
+  @type offer :: %{
+          name: String.t(),
+          address: String.t() | nil,
+          named?: boolean(),
+          why: String.t() | nil
+        }
+
+  @doc """
+  The servers that `ide.toml` names, and those that the person added to Claude Code for the
+  project of this front's workspace, or for all.
+  """
+  @spec offered() :: {:ok, [offer()]} | {:error, String.t()}
+  def offered do
+    with {:ok, names} <- named(IdeConfig.agent_mcp()),
+         {:ok, target} <- Target.find() do
+      {:ok, offered(names, target.project)}
+    else
+      {:error, {_reason, sentence}} -> {:error, sentence}
+      {:error, sentence} -> {:error, sentence}
+    end
+  end
+
+  defp named(nil), do: {:ok, []}
+  defp named(names) when is_list(names), do: {:ok, names}
+  defp named({:error, why}), do: {:error, "No server of yours: #{why}."}
+  defp named(_other), do: {:error, "`mcp` in ide.toml has to be a list of names."}
+
+  @spec offered([String.t()], String.t(), map()) :: [offer()]
+  def offered(names, project, env \\ System.get_env()) do
+    settings = settings(env)
+
+    added =
+      for servers <- places(settings, project),
+          is_map(servers),
+          name <- Map.keys(servers),
+          do: name
+
+    for name <- Enum.sort(Enum.uniq(names ++ added)),
+        do: offer(definition(name, settings, project), name, name in names)
+  end
+
+  defp offer({:ok, %{"url" => url}}, name, named?),
+    do: %{name: name, address: address(url), named?: named?, why: nil}
+
+  defp offer({:error, why}, name, named?),
+    do: %{name: name, address: nil, named?: named?, why: why}
+
+  # Where Claude Code has the servers for a project, the first one first.
+  defp places(settings, project) do
+    projects = get(settings, "projects")
+    own = for dir <- [project, repository(project)], do: get(get(projects, dir), "mcpServers")
+    own ++ [get(settings, "mcpServers")]
+  end
+
   defp settings(env) do
     home =
       Enum.find(
@@ -113,10 +171,7 @@ defmodule BtAttach.Agent.Servers do
         {:error, "#{name} left out: can't read .claude.json."}
 
       true ->
-        projects = get(settings, "projects")
-        own = for dir <- [project, repository(project)], do: get(get(projects, dir), "mcpServers")
-
-        case Enum.find_value(own ++ [get(settings, "mcpServers")], &get(&1, name)) do
+        case Enum.find_value(places(settings, project), &get(&1, name)) do
           nil -> {:error, "#{name} left out: add it with `claude mcp add`."}
           definition -> usable(name, definition)
         end

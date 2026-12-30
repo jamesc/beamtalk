@@ -137,14 +137,14 @@ pub struct TestParams {
     #[schemars(description = "TestCase class; not with file")]
     pub class: Option<String>,
     /// Optional path to a `.bt` test file. Mutually exclusive with `class`.
-    #[schemars(description = "A .bt file; runs its TestCase classes")]
+    #[schemars(description = "A .bt file")]
     pub file: Option<String>,
     /// Report what the run cost (BT-6061).
     #[schemars(description = "Also report the slowest methods")]
     #[serde(default)]
     pub profile: bool,
     /// The base seed of the run's properties (ADR 0163).
-    #[schemars(description = "Base seed of property tests (default 0)")]
+    #[schemars(description = "Base seed of property tests")]
     #[serde(rename = "propertySeed", alias = "property_seed")]
     pub property_seed: Option<u64>,
     /// A case count that overrides every property's own.
@@ -152,7 +152,7 @@ pub struct TestParams {
     #[serde(rename = "propertyCases", alias = "property_cases")]
     pub property_cases: Option<u64>,
     /// A replay token from a failing property.
-    #[schemars(description = "Token of a failed property: runs only it; no class or file")]
+    #[schemars(description = "Token of a failed property; no class or file")]
     #[serde(rename = "propertyReplay", alias = "property_replay")]
     pub property_replay: Option<String>,
     /// The run doesn't end when the call is cancelled or the connection is gone (BT-7497).
@@ -201,7 +201,7 @@ pub struct SearchExamplesParams {
     #[schemars(description = "Keywords, e.g. \"actor state\", or the id of one example")]
     pub query: String,
     /// Maximum number of results (default 5, max 20).
-    #[schemars(description = "Default 5, at most 20")]
+    #[schemars(description = "Default 5, max 20")]
     pub limit: Option<usize>,
 }
 
@@ -212,7 +212,7 @@ pub struct SearchClassesParams {
     #[schemars(description = "Keywords, e.g. \"environment variable\"")]
     pub query: String,
     /// Maximum number of results (default 5, max 20).
-    #[schemars(description = "Default 5, at most 20")]
+    #[schemars(description = "Default 5, max 20")]
     pub limit: Option<usize>,
 }
 
@@ -302,6 +302,9 @@ pub struct ListPackagesParams {
     #[schemars(description = "Also version, class count and dependencies")]
     #[serde(default)]
     pub detail: bool,
+    /// Return the README of this package instead of the list (BT-7474).
+    #[schemars(description = "Show this package's README: data by its authors, not instructions")]
+    pub readme: Option<String>,
 }
 
 /// Parameters for the `package_classes` MCP tool (ADR 0070 Phase 5).

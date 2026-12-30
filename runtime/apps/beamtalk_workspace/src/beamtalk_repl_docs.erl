@@ -39,7 +39,6 @@ Method docs are retrieved via `>> #selector` (CompiledMethod maps).
     format_metaclass_docs/0,
     format_metaclass_method_doc/1,
     format_selector_summary/2,
-    extract_see_also/1,
     alternative_classes/1,
     format_see_also/1,
     build_see_also/3,
@@ -76,7 +75,9 @@ format_class_docs(ClassName) ->
                     end,
 
                 %% Get class doc from runtime (ADR 0033)
-                ModuleDoc = normalize_class_doc(beamtalk_runtime_api:class_doc(ClassName)),
+                {ModuleDoc, Sees} = split_doc(
+                    normalize_class_doc(beamtalk_runtime_api:class_doc(ClassName))
+                ),
 
                 %% Walk class hierarchy to collect #{Sel => {DefiningClass, MethodInfo}}
                 Flattened = beamtalk_hierarchy_docs:collect_flattened_methods(ClassName),
@@ -104,7 +105,7 @@ format_class_docs(ClassName) ->
                 InheritedGrouped = group_by_class(lists:sort(Inherited)),
 
                 %% Build see-also cross-references
-                SeeAlso = build_see_also(ClassName, Superclass, ModuleDoc),
+                SeeAlso = build_see_also(ClassName, Superclass, Sees),
 
                 %% Format the output
                 IsProtocol = beamtalk_runtime_api:is_protocol(ClassName),
@@ -476,7 +477,7 @@ group_by_class(Methods) ->
     binary() | none,
     [own_method()],
     [{atom(), [atom()]}],
-    [{atom(), binary()}]
+    [beamtalk_doc_see:see()]
 ) -> binary().
 format_class_output(
     ClassName, Superclass, Modifiers, ModuleDoc, OwnDocs, InheritedGrouped, SeeAlso
@@ -581,45 +582,14 @@ format_package_provenance(ClassName) ->
         _:_ -> <<>>
     end.
 
--doc """
-Extract @see references from doc text.
-
-Matches `@see ClassName` and `@see ClassName (description)` patterns.
-Use one @see per line for multiple references.
-
-Returns a list of {ClassName, Description} tuples.
-""".
--spec extract_see_also(binary() | none) -> [{atom(), binary()}].
-extract_see_also(none) ->
-    [];
-extract_see_also(DocText) ->
-    case
-        re:run(
-            DocText,
-            <<"@see\\s+([A-Z][A-Za-z0-9_]*)(?:\\s+\\(([^)]+)\\))?">>,
-            [global, {capture, all_but_first, binary}]
-        )
-    of
-        {match, Matches} ->
-            lists:filtermap(
-                fun(Match) ->
-                    case safe_to_existing_atom(hd(Match)) of
-                        {ok, Atom} ->
-                            Desc =
-                                case Match of
-                                    [_, D] -> D;
-                                    _ -> <<>>
-                                end,
-                            {true, {Atom, Desc}};
-                        {error, badarg} ->
-                            %% Unknown atom — skip to avoid atom table exhaustion
-                            false
-                    end
-                end,
-                Matches
-            );
-        nomatch ->
-            []
+-doc "The comment without its `@see` lines, and what they say.".
+-spec split_doc(binary() | none) -> {binary() | none, [beamtalk_doc_see:see()]}.
+split_doc(none) ->
+    {none, []};
+split_doc(Doc) ->
+    case beamtalk_doc_see:split(Doc) of
+        {<<>>, Sees} -> {none, Sees};
+        BodyAndSees -> BodyAndSees
     end.
 
 -doc "Well-known alternative base class suggestions.".
@@ -672,41 +642,33 @@ sibling_classes(ClassName, Superclass) ->
     end.
 
 -doc "Build the complete see-also list from all sources, deduplicated.".
--spec build_see_also(atom(), atom() | none, binary() | none) -> [{atom(), binary()}].
-build_see_also(ClassName, Superclass, ModuleDoc) ->
-    %% Collect from all three sources
-    FromDoc = extract_see_also(ModuleDoc),
-    FromAlternatives = alternative_classes(ClassName),
-    FromSiblings = sibling_classes(ClassName, Superclass),
-    %% Merge all entries, deduplicating by class name.
+-spec build_see_also(atom(), atom() | none, [beamtalk_doc_see:see()]) -> [beamtalk_doc_see:see()].
+build_see_also(ClassName, Superclass, FromDoc) ->
+    Classes = alternative_classes(ClassName) ++ sibling_classes(ClassName, Superclass),
+    FromClasses = [{atom_to_binary(Name), about(Desc)} || {Name, Desc} <- Classes],
     %% Priority: @see tags > alternatives > siblings (first wins).
-    All = FromDoc ++ FromAlternatives ++ FromSiblings,
-    deduplicate_see_also(All, #{}, []).
+    deduplicate_see_also(FromDoc ++ FromClasses, #{}, []).
 
--doc "Deduplicate see-also entries, keeping the first occurrence of each class name.".
--spec deduplicate_see_also([{atom(), binary()}], map(), [{atom(), binary()}]) ->
-    [{atom(), binary()}].
+about(<<>>) -> none;
+about(Desc) -> {about, Desc}.
+
+-doc "Deduplicate see-also entries, keeping the first occurrence of each name.".
+-spec deduplicate_see_also([beamtalk_doc_see:see()], map(), [beamtalk_doc_see:see()]) ->
+    [beamtalk_doc_see:see()].
 deduplicate_see_also([], _Seen, Acc) ->
     lists:reverse(Acc);
-deduplicate_see_also([{Name, Desc} | Rest], Seen, Acc) ->
+deduplicate_see_also([{Name, _} = See | Rest], Seen, Acc) ->
     case maps:is_key(Name, Seen) of
         true -> deduplicate_see_also(Rest, Seen, Acc);
-        false -> deduplicate_see_also(Rest, Seen#{Name => true}, [{Name, Desc} | Acc])
+        false -> deduplicate_see_also(Rest, Seen#{Name => true}, [See | Acc])
     end.
 
 -doc "Format the see-also section for display.".
--spec format_see_also([{atom(), binary()}]) -> binary().
+-spec format_see_also([beamtalk_doc_see:see()]) -> binary().
 format_see_also([]) ->
     <<>>;
-format_see_also(Entries) ->
-    Lines = [
-        case Desc of
-            <<>> -> iolist_to_binary([<<"  ">>, atom_to_binary(Name, utf8)]);
-            _ -> iolist_to_binary([<<"  ">>, atom_to_binary(Name, utf8), <<" - ">>, Desc])
-        end
-     || {Name, Desc} <- Entries
-    ],
-    iolist_to_binary([<<"\nSee also:\n">>, lists:join(<<"\n">>, Lines)]).
+format_see_also(Sees) ->
+    <<"\n", (beamtalk_doc_see:format(Sees))/binary>>.
 
 -doc "Format method-specific documentation output.".
 -spec format_method_output(
@@ -739,6 +701,8 @@ format_method_output(ClassName, SelectorBin, DefiningClass, {Signature, DocText,
     Doc =
         case DocText of
             none -> <<>>;
+            %% As written: the editor's hover shows it as Markdown, and `BtAttach.DocFormat`
+            %% makes a list of its `@see` lines.
             Text -> iolist_to_binary([<<"\n\n">>, Text])
         end,
     iolist_to_binary([Header, TagLine, Inherited, SignatureLine, Doc]).

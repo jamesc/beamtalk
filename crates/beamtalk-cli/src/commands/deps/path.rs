@@ -21,6 +21,7 @@ use tracing::info;
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_package::manifest;
 
+use crate::commands::app_file::FetchedFrom;
 use crate::commands::build::PackageSurface;
 use crate::commands::build::compile_loop::{
     CollectCore, CompileSession, UnitScope, compile_package_sources, derive_units,
@@ -171,12 +172,12 @@ pub(crate) fn canonicalize_dep_path(
 /// default is a direct dependency. A dependency's class-name clash errors name
 /// it by this position, so they read as the root build prints them (BT-5800).
 ///
-/// `fetched_from` is where it came from, as a page for a browser (BT-7367).
+/// `fetched_from` is where it came from (BT-7367).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GraphPosition {
     pub(crate) is_direct: bool,
     pub(crate) via_chain: Vec<String>,
-    pub(crate) fetched_from: Option<String>,
+    pub(crate) fetched_from: Option<FetchedFrom>,
 }
 
 impl GraphPosition {
@@ -593,7 +594,7 @@ fn compile_dependency_with_context(
             own_class_module_index: &own_class_module_index,
         },
         &source_files,
-        position.fetched_from.as_deref(),
+        position.fetched_from.as_ref(),
     )?;
 
     info!(dep = %dep_name, "Dependency compiled successfully");
@@ -800,7 +801,7 @@ fn generate_dependency_app_file(
     module_names: &[String],
     classes: &DepAppClasses<'_>,
     source_files: &[Utf8PathBuf],
-    fetched_from: Option<&str>,
+    fetched_from: Option<&FetchedFrom>,
 ) -> Result<()> {
     // A dependency's manifest is read leniently (BT-5133/BT-5186): one written
     // for a newer toolchain may carry keys this one does not know.

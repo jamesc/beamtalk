@@ -1,78 +1,307 @@
 {
-  "_comment": "How `@see` lines in a doc-comment are shown: lines of text, [Name] being a link. Read by `beamtalk doc` (crates/beamtalk-cli/src/commands/doc/mod.rs) and the IDE (editors/liveview/test/bt_attach/doc_format_test.exs). The known classes are Actor and Object.",
+  "_comment": "How the `@see` lines of a doc comment are shown: `body` is the comment without them, `see` what they name, for the list at its end. `name` is a link if `link` is set. `about` is the text in brackets after it, shown without them; `then` is any other text after it. The known classes are Object, with the method printString, and its subclass Actor, with withTimeout: and +, and spawn on its class side. Read by `beamtalk doc` (crates/beamtalk-cli/src/commands/doc/see.rs), the IDE (editors/liveview/test/bt_attach/doc_format/see_test.exs) and `:help` (runtime/apps/beamtalk_runtime/test/beamtalk_doc_see_tests.erl), which writes `»` as `>>`.",
   "cases": [
     {
       "name": "consecutive lines",
       "doc": "Text.\n\n@see Actor (for processes)\n@see Object (for the rest)",
-      "lines": [
-        "Text.",
-        "@see [Actor] (for processes)",
-        "@see [Object] (for the rest)"
+      "body": "Text.",
+      "see": [
+        {
+          "name": "Actor",
+          "link": true,
+          "about": "for processes"
+        },
+        {
+          "name": "Object",
+          "link": true,
+          "about": "for the rest"
+        }
       ]
     },
     {
       "name": "straight after text",
       "doc": "Some text\ngoes on\n@see Actor",
-      "lines": [
-        "Some text goes on",
-        "@see [Actor]"
+      "body": "Some text\ngoes on",
+      "see": [
+        {
+          "name": "Actor",
+          "link": true
+        }
       ]
     },
     {
       "name": "a wrapped line goes on",
-      "doc": "@see Actor (for\nprocesses)\n@see Object",
-      "lines": [
-        "@see [Actor] (for processes)",
-        "@see [Object]"
+      "doc": "@see Actor (for\n  processes)\n@see Object",
+      "body": "",
+      "see": [
+        {
+          "name": "Actor",
+          "link": true,
+          "about": "for processes"
+        },
+        {
+          "name": "Object",
+          "link": true
+        }
+      ]
+    },
+    {
+      "name": "between other text",
+      "doc": "One.\n\n@see Actor\n\nTwo.\n\n@see Object",
+      "body": "One.\n\nTwo.",
+      "see": [
+        {
+          "name": "Actor",
+          "link": true
+        },
+        {
+          "name": "Object",
+          "link": true
+        }
+      ]
+    },
+    {
+      "name": "up to the next block",
+      "doc": "@see Actor\n## Examples\n@see Object\n- one\n@see Actor\n```\n1\n```",
+      "body": "## Examples\n- one\n```\n1\n```",
+      "see": [
+        {
+          "name": "Actor",
+          "link": true
+        },
+        {
+          "name": "Object",
+          "link": true
+        },
+        {
+          "name": "Actor",
+          "link": true
+        }
+      ]
+    },
+    {
+      "name": "code in backticks is no block, a comment without an end is",
+      "doc": "@see Actor\n```x``` for processes\n@see Object\n    <!-- a\n    b -->",
+      "body": "    <!-- a\n    b -->",
+      "see": [
+        {
+          "name": "Actor",
+          "link": true,
+          "then": "```x``` for processes"
+        },
+        {
+          "name": "Object",
+          "link": true
+        }
       ]
     },
     {
       "name": "a class that is not known",
       "doc": "@see Missing (gone)\n@see Actor",
-      "lines": [
-        "@see Missing (gone)",
-        "@see [Actor]"
+      "body": "",
+      "see": [
+        {
+          "name": "Missing",
+          "link": false,
+          "about": "gone"
+        },
+        {
+          "name": "Actor",
+          "link": true
+        }
       ]
     },
     {
       "name": "a method",
-      "doc": "@see Actor#withTimeout:\n@see Actor class#spawn",
-      "lines": [
-        "@see [Actor]#withTimeout:",
-        "@see [Actor] class#spawn"
+      "doc": "@see Actor#withTimeout:\n@see Actor#withTimeout: (for a slow answer)\n@see Actor class#spawn (to start one)\n@see Actor#+",
+      "body": "",
+      "see": [
+        {
+          "name": "Actor » withTimeout:",
+          "link": true
+        },
+        {
+          "name": "Actor » withTimeout:",
+          "link": true,
+          "about": "for a slow answer"
+        },
+        {
+          "name": "Actor class » spawn",
+          "link": true,
+          "about": "to start one"
+        },
+        {
+          "name": "Actor » +",
+          "link": true
+        }
+      ]
+    },
+    {
+      "name": "a method that is not known",
+      "doc": "@see Actor#spawn\n@see Actor class#withTimeout:\n@see Missing#x",
+      "body": "",
+      "see": [
+        {
+          "name": "Actor » spawn",
+          "link": false
+        },
+        {
+          "name": "Actor class » withTimeout:",
+          "link": false
+        },
+        {
+          "name": "Missing » x",
+          "link": false
+        }
+      ]
+    },
+    {
+      "name": "an inherited method",
+      "doc": "@see Actor#printString",
+      "body": "",
+      "see": [
+        {
+          "name": "Actor » printString",
+          "link": true
+        }
+      ]
+    },
+    {
+      "name": "not a selector",
+      "doc": "@see Actor#foo:bar\n@see Actor#\n@see Actor class#foo:bar\n@see Actor class#\n@see Actor >> withTimeout:\n@see Actor#printString class#x",
+      "body": "",
+      "see": [
+        {
+          "name": "Actor#foo:bar",
+          "link": false
+        },
+        {
+          "name": "Actor#",
+          "link": false
+        },
+        {
+          "name": "Actor class#foo:bar",
+          "link": false
+        },
+        {
+          "name": "Actor class#",
+          "link": false
+        },
+        {
+          "name": "Actor",
+          "link": true,
+          "then": ">> withTimeout:"
+        },
+        {
+          "name": "Actor » printString",
+          "link": true,
+          "then": "class#x"
+        }
       ]
     },
     {
       "name": "a path",
       "doc": "@see docs/ADR/0070.md Section 8\n@see Actor/x\n@see Actor.md",
-      "lines": [
-        "@see docs/ADR/0070.md Section 8",
-        "@see Actor/x",
-        "@see Actor.md"
+      "body": "",
+      "see": [
+        {
+          "name": "docs/ADR/0070.md Section 8",
+          "link": false
+        },
+        {
+          "name": "Actor/x",
+          "link": false
+        },
+        {
+          "name": "Actor.md",
+          "link": false
+        }
       ]
     },
     {
       "name": "a known class is only part of the name",
       "doc": "@see Actor_Two\n@see Actors",
-      "lines": [
-        "@see Actor_Two",
-        "@see Actors"
-      ]
-    },
-    {
-      "name": "not at the start of a line",
-      "doc": "Text, @see Actor\n@seen Actor",
-      "lines": [
-        "Text, @see Actor @seen Actor"
+      "body": "",
+      "see": [
+        {
+          "name": "Actor_Two",
+          "link": false
+        },
+        {
+          "name": "Actors",
+          "link": false
+        }
       ]
     },
     {
       "name": "punctuation after the name",
-      "doc": "@see Actor.\n@see Object, for the rest\n@see Actor: the base",
-      "lines": [
-        "@see [Actor].",
-        "@see [Object], for the rest",
-        "@see [Actor]: the base"
+      "doc": "@see Actor.\n@see Object, for the rest\n@see Actor: the base\n@see Actor - the base\n@see Actor#withTimeout:, too",
+      "body": "",
+      "see": [
+        {
+          "name": "Actor",
+          "link": true,
+          "then": "."
+        },
+        {
+          "name": "Object",
+          "link": true,
+          "then": ", for the rest"
+        },
+        {
+          "name": "Actor",
+          "link": true,
+          "then": ": the base"
+        },
+        {
+          "name": "Actor",
+          "link": true,
+          "then": "- the base"
+        },
+        {
+          "name": "Actor » withTimeout:",
+          "link": true,
+          "then": ", too"
+        }
+      ]
+    },
+    {
+      "name": "brackets in the text",
+      "doc": "@see Actor (one (two) three)\n@see Actor (one) and (two)\n@see Actor (one",
+      "body": "",
+      "see": [
+        {
+          "name": "Actor",
+          "link": true,
+          "about": "one (two) three"
+        },
+        {
+          "name": "Actor",
+          "link": true,
+          "then": "(one) and (two)"
+        },
+        {
+          "name": "Actor",
+          "link": true,
+          "then": "(one"
+        }
+      ]
+    },
+    {
+      "name": "not at the start of a line",
+      "doc": "Text, @see Actor\n@seen Actor\n@see\n- @see Actor",
+      "body": "Text, @see Actor\n@seen Actor\n@see\n- @see Actor",
+      "see": []
+    },
+    {
+      "name": "in code and in an HTML comment",
+      "doc": "```\n@see Actor\n~~~\n@see Actor\n```\n\n    @see Actor\n\n<!-- a\n@see Actor\n-->\n@see Object",
+      "body": "```\n@see Actor\n~~~\n@see Actor\n```\n\n    @see Actor\n\n<!-- a\n@see Actor\n-->",
+      "see": [
+        {
+          "name": "Object",
+          "link": true
+        }
       ]
     }
   ]

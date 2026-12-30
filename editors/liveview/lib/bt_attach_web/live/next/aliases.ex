@@ -85,6 +85,7 @@ defmodule BtAttachWeb.Live.Next.Aliases do
       package: package,
       origin: text(row, "source_origin"),
       doc: text(row, "doc"),
+      see: Code.see(text(row, "doc"), classes, ctx),
       lines: SourceLines.split("type #{head(row)} = #{text(row, "expansion")}"),
       path: path,
       class: class,

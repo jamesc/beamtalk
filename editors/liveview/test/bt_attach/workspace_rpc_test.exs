@@ -643,6 +643,22 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.project_text("README.md") == {:error, {:unexpected_reply, {:value, []}}}
     end
 
+    test "package_readme dispatches package-readme" do
+      asks = fn decoded ->
+        assert decoded == %{"op" => "package-readme", "package" => "http"}
+      end
+
+      reply = &{:value, %{"package" => "http", "text" => &1, "truncated" => &2}}
+      mock_rpc(decode_asserting(asks, reply.("# HTTP", true)))
+      assert Workspace.package_readme("http") == {:ok, %{text: "# HTTP", truncated: true}}
+
+      mock_rpc(decode_asserting(asks, reply.(:null, false)))
+      assert Workspace.package_readme("http") == {:ok, nil}
+
+      mock_rpc(decode_asserting(asks, {:value, []}))
+      assert Workspace.package_readme("http") == {:error, {:unexpected_reply, {:value, []}}}
+    end
+
     test "packages dispatches packages, and says when the reply is none" do
       asks = fn decoded -> assert %{"op" => "packages"} = decoded end
       mock_rpc(decode_asserting(asks, {:value, %{"packages" => [%{"name" => "http"}]}}))
@@ -2188,7 +2204,7 @@ defmodule BtAttach.WorkspaceRpcTest do
 
     test "project/0 answers the project, or nil when there is none or it cannot be told" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, @info}))
-      assert Workspace.project() == @bank
+      assert Workspace.project() == Map.put(@bank, :beamtalk, "1.2.3")
 
       # A workspace that is too old to say, or cannot.
       for project <- [%{"name" => "bank"}, %{"name" => "bank", "dependencies" => nil}] do
@@ -2197,7 +2213,13 @@ defmodule BtAttach.WorkspaceRpcTest do
         )
 
         assert Workspace.project() ==
-                 %{name: "bank", dependencies: nil, supervisor: nil, texts: []}
+                 %{
+                   name: "bank",
+                   dependencies: nil,
+                   supervisor: nil,
+                   texts: [],
+                   beamtalk: "1.2.3"
+                 }
       end
 
       for reply <- [

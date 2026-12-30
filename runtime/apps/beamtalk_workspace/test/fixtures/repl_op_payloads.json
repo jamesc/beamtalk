@@ -1441,6 +1441,7 @@
               "dependencies": [],
               "description": "The standard library of Beamtalk",
               "documentation": "https://www.beamtalk.dev/apidocs/",
+              "fetched_commit": null,
               "fetched_from": null,
               "licenses": [
                 "Apache-2.0"
@@ -1450,6 +1451,21 @@
               "version": "0.4.0"
             }
           ]
+        }
+      }
+    },
+    "package-readme": {
+      "op": "package-readme",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "package": "http",
+          "text": "# HTTP\n",
+          "truncated": false
         }
       }
     },

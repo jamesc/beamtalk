@@ -268,7 +268,7 @@ impl BeamtalkMcp {
 
     /// Load all `.bt` source files from a project in dependency order.
     #[tool(
-        description = "Load all source files of a project into the workspace, superclasses first.",
+        description = "Load all source files of a project. Answers the classes and the errors per file.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn load_project(
@@ -509,7 +509,7 @@ impl BeamtalkMcp {
 
     /// Inspect the generated Core Erlang code for a beamtalk expression or loaded class.
     #[tool(
-        description = "Show the generated Core Erlang of a loaded class, or of a snippet ('code').",
+        description = "Show the generated Core Erlang of a loaded class, or of a snippet.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn show_codegen(

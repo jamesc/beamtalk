@@ -40,6 +40,7 @@ defmodule BtAttach.Agent.ConversationTest do
     opts = opts ++ Enum.to_list(Map.take(context, [:idle_ms, :look_ms]))
     opts = opts ++ [servers: fn -> servers(dir, context[:servers] || []) end]
     opts = opts ++ [guide: fn -> Guide.read(dir, nil, []) end]
+    opts = opts ++ [trusted: fn -> context[:trusted] || [] end]
     server = start_supervised!({Conversation, opts})
     Conversation.subscribe()
     {:ok, server: server}
@@ -296,6 +297,21 @@ defmodule BtAttach.Agent.ConversationTest do
       say.("off")
       :ok = Conversation.answer(server, question.id, :once)
       assert %{state: :refused} = comment_step(until(&(&1.status == :idle)))
+    end
+
+    @tag servers: ["linear"], trusted: ["linear"]
+    test "allow stays after a server that the person trusts", %{server: server, say: say} do
+      say.("allow")
+      :ok = Conversation.ask(server, "tool mcp__linear__read {}")
+      [question] = until(&(&1.questions != [])).questions
+      :ok = Conversation.answer(server, question.id, :once)
+      until(&(&1.status == :idle))
+
+      :ok = Conversation.ask(server, @comment)
+      # Failed for the class that isn't there, and not asked.
+      now = until(&(&1.status == :idle or &1.questions != []))
+      assert %{questions: []} = now
+      assert %{state: :failed} = comment_step(now)
     end
 
     test "what was turned off is not allowed in Auto, by an answer either", context do
