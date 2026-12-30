@@ -361,8 +361,8 @@ fn extract_leading_comments(source: &str) -> String {
 
 /// Generate an OTP application callback module (`beamtalk_{appname}_app.erl`).
 ///
-/// The generated module implements the OTP `application` behaviour, calling
-/// the Beamtalk supervisor's `start_link` from `start/2`. It is compiled to
+/// The generated module implements the OTP `application` behaviour: `start/2` starts
+/// the root supervisor with `beamtalk_supervisor:start_root/2`. It is compiled to
 /// BEAM and placed alongside the other package modules in the build directory.
 fn generate_otp_app_callback(
     build_dir: &Utf8Path,
@@ -381,14 +381,7 @@ fn generate_otp_app_callback(
          -export([start/2, stop/1]).\n\
          \n\
          start(_Type, _Args) ->\n\
-             case '{sup_module}':'start_link'() of\n\
-                 {{ok, Pid}} = Ok ->\n\
-                     SupTuple = {{beamtalk_supervisor, '{supervisor_class}', '{sup_module}', Pid}},\n\
-                     beamtalk_supervisor:register_root(SupTuple),\n\
-                     Ok;\n\
-                 Err ->\n\
-                     Err\n\
-             end.\n\
+             beamtalk_supervisor:start_root('{supervisor_class}', '{sup_module}').\n\
          \n\
          stop(_State) -> ok.\n"
     );

@@ -43,7 +43,7 @@ This module is the only owner of:
 Evaluation runs in the calling process by default (`evaluate/3`). With the
 `case_limit_ms` option, `check/3` runs every evaluation, generation and
 shrinking alike, in a fresh monitored worker killed when the evaluation ends,
-with a per-case deadline (`evaluate_isolated/4`, BT-6452). The `ensure` option
+with a per-case deadline (`evaluate_isolated/5`, BT-6452). The `ensure` option
 is the per-case teardown, run in the calling process after the worker is gone.
 """.
 
@@ -1027,8 +1027,10 @@ the case linked to the worker gets the exit signal, and so does the worker's
 registered name and process dictionary. The call returns only once the worker is
 gone.
 
-The worker and all it starts carry the case's mark as their group leader
-(`case_mark` in the evaluation). `after_case/2` releases it.
+The worker and all it starts carry a mark as their group leader
+(`beamtalk_property_cleanup`), made for this one evaluation: it is `case_mark` in
+the answer, and `after_case/2` releases it. The cases of a property share one
+(`evaluate_isolated/5`), because a release scans all processes of the node.
 
 An evaluation still running after `LimitMs` is killed and fails as `timeout`:
 the failure's `kind` is `timeout`, with the limit in `limit_ms` and `phase` (`check`
@@ -1040,12 +1042,18 @@ fails as a raise of that exit.
 """.
 -spec evaluate_isolated(arbitrary(), fun((term()) -> term()), source(), pos_integer()) ->
     evaluation().
-evaluate_isolated(G, Check, Source0, LimitMs) when is_integer(LimitMs), LimitMs > 0 ->
+evaluate_isolated(G, Check, Source, LimitMs) ->
+    Mark = beamtalk_property_cleanup:new_mark(),
+    (evaluate_isolated(G, Check, Source, LimitMs, Mark))#{case_mark => Mark}.
+
+%% Every process the case starts inherits the group leader `Mark`, which is how
+%% they are known when it has ended (BT-6930).
+-spec evaluate_isolated(
+    arbitrary(), fun((term()) -> term()), source(), pos_integer(), Mark :: pid()
+) -> evaluation().
+evaluate_isolated(G, Check, Source0, LimitMs, Mark) when is_integer(LimitMs), LimitMs > 0 ->
     Parent = self(),
     Ref = make_ref(),
-    %% Every process the case starts inherits this group leader, which is how
-    %% `after_case/2` knows them (BT-6930).
-    Mark = beamtalk_property_cleanup:new_mark(),
     Notify = fun(Partial) -> Parent ! {Ref, generated, Partial} end,
     Case = beamtalk_refactor_support:keep_save_mark(fun() ->
         evaluate(G, Check, Source0, Notify)
@@ -1068,14 +1076,12 @@ evaluate_isolated(G, Check, Source0, LimitMs) when is_integer(LimitMs), LimitMs 
         end
     end),
     {Evaluation, State} = await_worker(Ref, Worker, Mon, not_started, LimitMs, undefined),
-    Final =
-        case stop_worker(Ref, Worker, Mon, State) of
-            %% A result sent as the limit expired beats a timeout (as in
-            %% `beamtalk_test_case:run_test_method/5`).
-            {late, Late} when State =:= timeout -> Late;
-            _ -> Evaluation
-        end,
-    Final#{case_mark => Mark}.
+    case stop_worker(Ref, Worker, Mon, State) of
+        %% A result sent as the limit expired beats a timeout (as in
+        %% `beamtalk_test_case:run_test_method/5`).
+        {late, Late} when State =:= timeout -> Late;
+        _ -> Evaluation
+    end.
 
 await_worker(Ref, Worker, Mon, Deadline, LimitMs, Partial) ->
     Left =
@@ -1244,7 +1250,7 @@ shrunk), or the discard limit. Options (all optional):
 - `deadline`: a `erlang:monotonic_time(millisecond)` the property must end by;
   shrinking stops 1 s before it (`undefined`: no deadline)
 - `evaluate`: a function with `evaluate/3`'s contract (default `evaluate/3`, or
-  `evaluate_isolated/4` with `case_limit_ms`). Its evaluations carry
+  `evaluate_isolated/5` with `case_limit_ms`). Its evaluations carry
   `has_value` (default `true`): `false` when the case made no value
 - `case_limit_ms`: run every evaluation in its own worker with this deadline
 - `ensure`: a function (or `undefined`) called with the generated value after every evaluation
@@ -1262,13 +1268,29 @@ Answers a map with `result` (`passed`, `gave_up` or `failed`), `cases`
 """.
 -spec check(arbitrary(), fun((term()) -> term()), map()) -> map().
 check(G, Check, Opts) ->
+    with_mark(Opts, fun(Mark) -> check(G, Check, Opts, Mark) end).
+
+%% One mark for all cases of a property that runs them in workers (BT-7468).
+with_mark(#{evaluate := _}, Fun) ->
+    Fun(none);
+with_mark(#{case_limit_ms := _}, Fun) ->
+    Mark = beamtalk_property_cleanup:new_mark(),
+    try
+        Fun(Mark)
+    after
+        beamtalk_property_cleanup:release(Mark)
+    end;
+with_mark(_Opts, Fun) ->
+    Fun(none).
+
+check(G, Check, Opts, Mark) ->
     Ctx = #{
         name => maps:get(name, Opts, {<<"Property">>, <<"check">>, 1}),
         gen => G,
         check => Check,
         base => maps:get(base_seed, Opts, 0),
         cases => maps:get(cases, Opts, 100),
-        evaluate => with_after_case(evaluator(Opts), maps:get(ensure, Opts, undefined)),
+        evaluate => with_after_case(evaluator(Opts, Mark), maps:get(ensure, Opts, undefined), Mark),
         on_event => maps:get(on_event, Opts, fun(_) -> ok end),
         opts => Opts
     },
@@ -1278,14 +1300,14 @@ check(G, Check, Opts) ->
         throw:{?ENSURE_FAILED, Ensure} -> #{result => ensure_failed, ensure => Ensure}
     end.
 
-evaluator(#{evaluate := Eval}) ->
+evaluator(#{evaluate := Eval}, _Mark) ->
     Eval;
-evaluator(#{case_limit_ms := LimitMs}) ->
-    fun(G, Check, Source) -> evaluate_isolated(G, Check, Source, LimitMs) end;
-evaluator(_Opts) ->
+evaluator(#{case_limit_ms := LimitMs}, Mark) ->
+    fun(G, Check, Source) -> evaluate_isolated(G, Check, Source, LimitMs, Mark) end;
+evaluator(_Opts, _Mark) ->
     fun evaluate/3.
 
-with_after_case(Eval, Ensure) ->
+with_after_case(Eval, Ensure, Mark) ->
     fun(G, Check, Source) ->
         Evaluation = Eval(G, Check, Source),
         try
@@ -1300,15 +1322,18 @@ with_after_case(Eval, Ensure) ->
                         value => maps:get(value, Evaluation)
                     }}
                 )
+        after
+            Mark =:= none orelse beamtalk_property_cleanup:stop_named(Mark)
         end,
         Evaluation
     end.
 
 -doc """
 The teardown of one case, once its worker is gone: run `Ensure` on the value the
-case made, if it made one, then stop the named actors the case left behind
-(`beamtalk_property_cleanup`, BT-6930). `ensure:` runs first, so that it still
-finds them. An exception of `Ensure` passes through, after the actors are stopped.
+case made, if it made one, then, if the case has a mark of its own, stop the named
+actors it left behind (`beamtalk_property_cleanup`, BT-6930). `ensure:` runs first,
+so that it still finds them. An exception of `Ensure` passes through, after the
+actors are stopped.
 """.
 -spec after_case(evaluation(), fun((term()) -> term()) | undefined) -> ok.
 after_case(Evaluation, Ensure) ->

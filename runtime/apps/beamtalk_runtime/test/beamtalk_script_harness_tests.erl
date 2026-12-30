@@ -231,3 +231,34 @@ with_entry_type(Type, Fun) ->
     after
         meck:unload(beamtalk_class_metadata)
     end.
+
+%% BT-7406: the throw of a `Program exit:` is found in what wraps it, and the reports about
+%% the processes that it ends are dropped, and no others.
+exit_status_in_finds_the_wrapped_exit_test() ->
+    Exit = {beamtalk_script_exit, 6},
+    ?assertEqual({ok, 6}, beamtalk_script_harness:exit_status_in({shutdown, [a, #{r => Exit}]})),
+    ?assertEqual({ok, 6}, beamtalk_script_harness:exit_status_in([a | Exit])),
+    ?assertEqual(none, beamtalk_script_harness:exit_status_in({beamtalk_script_exit, 999})),
+    ?assertEqual(none, beamtalk_script_harness:exit_status_in({shutdown, [a, #{r => b}]})).
+
+request_stop_after_start_drops_only_the_reports_of_the_exit_test() ->
+    Event = fun(Reason) ->
+        #{level => error, meta => #{}, msg => {report, #{label => crash, reason => Reason}}}
+    end,
+    try
+        ok = beamtalk_script_harness:request_stop_after_start(6),
+        ?assertEqual({ok, 6}, beamtalk_script_harness:stop_requested()),
+        #{filters := Filters} = logger:get_primary_config(),
+        [{Filter, Extra}] = [F || {beamtalk_program_exit, F} <- Filters],
+        ?assertEqual(stop, Filter(Event({throw, {beamtalk_script_exit, 6}}), Extra)),
+        ?assertEqual(ignore, Filter(Event(badarg), Extra)),
+        %% An actor's `initialize` logs its text, with the reason beside it.
+        Logged = #{
+            level => error,
+            meta => #{reason => {throw, {beamtalk_script_exit, 6}}},
+            msg => {string, <<"text">>}
+        },
+        ?assertEqual(stop, Filter(Logged, Extra))
+    after
+        beamtalk_script_harness:clear_stop_requested()
+    end.

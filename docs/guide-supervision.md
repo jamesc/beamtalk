@@ -134,7 +134,7 @@ Override these instance methods:
 | `childClass` | required | the class of a `DynamicSupervisor`'s children |
 | `maxChildren` | `#infinity` | the most children of a `DynamicSupervisor` |
 | `childShutdown` | `nil` | [how long](#pools) a `DynamicSupervisor`'s children have to end |
-| `initialize` | does nothing | runs once after the start |
+| `initialize` | does nothing | [runs once](#initialize-of-a-supervisor) after the start |
 
 The arguments of `spawnWith:` are in `self args`, so one class can be set up in different ways. `supervise` and `spawn` give `nil`.
 
@@ -159,7 +159,13 @@ room args at: #mailers                           // => 3
 - A setting may send messages to a class, its own class too: `maxRestarts => App limit`.
 - These methods are on the instance side. Only `class supervisionPolicy` and `class supervisionSpec` are on the class side; `class strategy` and the like are a compile error.
 
-**`initialize`** runs in the process of the caller when the supervisor and its children are running, so here messages to `self` work. It runs once for each supervisor that you start with one of these messages. It does not run for the supervisor that `beamtalk.toml` names under `[application]`, for one inside another supervisor, or after a restart. If it raises, the supervisor is stopped and the start fails: `spawn` and `spawnWith:` raise the same error, the others answer `supervisor_start_failed`.
+### `initialize` of a Supervisor
+
+`initialize` runs when the supervisor and its children are running, so here messages to `self` work. Use it to connect children to each other. It runs once for each supervisor that you start with one of the messages below, in the process of the caller, and once for the root supervisor that `beamtalk.toml` names under [`[application]`](beamtalk-packages.md#application-section), each time the application starts.
+
+It does not run for a supervisor inside another one, after a restart of a child, or when new code is loaded. So what it told a child is gone when that child restarts: a child that needs another one for as long as it runs should find it by its `withName:`.
+
+If it raises, the supervisor and its children are stopped and the start fails. `spawn` and `spawnWith:` raise the same error, `supervise`, `spawnAs:` and `spawnWith:as:` answer `supervisor_start_failed`, and an application doesn't start: `beamtalk run .` prints the error and ends with status 1, as a release does.
 
 ## Starting a Supervisor
 

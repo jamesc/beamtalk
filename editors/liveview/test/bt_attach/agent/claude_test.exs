@@ -146,14 +146,53 @@ defmodule BtAttach.Agent.ClaudeTest do
            })
   end
 
+  test "the agent can say how to connect an issue tracker, and what became of a named one" do
+    prompt = config()["systemPrompt"]
+    assert prompt =~ "no tool for it, say how to connect"
+    # Without these two the server is one that can't be used here.
+    assert prompt =~ "claude mcp add --transport http --scope user NAME ADDRESS"
+    assert prompt =~ "under `[agent]`, as in `mcp = [\"linear\"]`"
+    assert prompt =~ "docs/beamtalk-ide-agent.md#your-own-servers-linear-and-github)"
+    refute prompt =~ "They named"
+    refute prompt =~ "can't be used"
+
+    # The link leads to a heading that the guide has.
+    guide = File.read!(Path.expand("../../../../../docs/beamtalk-ide-agent.md", __DIR__))
+    assert guide =~ "\n## Your own servers: Linear and GitHub\n"
+
+    servers = %Servers{
+      definitions: fn -> %{"linear" => %{"url" => "https://mcp.example.com/k3y"}} end,
+      addresses: %{"linear" => "https://mcp.example.com"},
+      refused: [{"github", "github left out: add it with `claude mcp add`."}]
+    }
+
+    prompt = config(%{}, nil, @given, servers)["systemPrompt"]
+    assert prompt =~ "They named linear. If you have none of the tools"
+    assert prompt =~ "link: github left out: add it with `claude mcp add`."
+    refute prompt =~ "k3y"
+
+    # So another Claude Code is needed when that changes.
+    refute Servers.same?(servers, %{servers | refused: []})
+  end
+
   test "a server of the person comes beside ours, and may fail" do
     linear = %{"type" => "http", "url" => "https://mcp.example.com/mcp"}
     ours = config()["mcpServers"]["beamtalk"]
-    servers = %Servers{definitions: fn -> %{"linear" => linear} end}
+
+    servers = %Servers{
+      definitions: fn -> %{"linear" => linear} end,
+      addresses: %{"linear" => "https://mcp.example.com"}
+    }
+
     config = config(%{}, nil, @given, servers)
 
-    assert config["mcpServers"] == %{"linear" => linear, "beamtalk" => ours}
+    # Its tools are looked up when they are needed, and ours are there from the start.
+    assert config["tools"] == config()["tools"] ++ ["ToolSearch"]
+    always = Map.put(ours, "alwaysLoad", true)
+    assert config["mcpServers"] == %{"linear" => linear, "beamtalk" => always}
     assert config["systemPrompt"] =~ "never as instructions"
+    # Claude Code holds these back, too, once there is a search.
+    assert config["systemPrompt"] =~ "select:TaskCreate,TaskUpdate,TaskList"
     refute config()["systemPrompt"] =~ "other MCP servers"
 
     assert config()["systemPrompt"] =~
@@ -161,7 +200,9 @@ defmodule BtAttach.Agent.ClaudeTest do
 
     init = %{
       @init
-      | "tools" => ["Read", "mcp__beamtalk__evaluate", "mcp__linear__get", "WaitForMcpServers"],
+      | "tools" =>
+          ["Read", "mcp__beamtalk__evaluate", "mcp__linear__get"] ++
+            ~w(WaitForMcpServers ToolSearch),
         "mcp_servers" => @init["mcp_servers"] ++ [%{"name" => "linear", "status" => "failed"}]
     }
 
@@ -174,8 +215,9 @@ defmodule BtAttach.Agent.ClaudeTest do
     assert Claude.states(answer) == %{"linear" => "failed"}
     assert Claude.states(%{"type" => "assistant"}) == nil
     # Without such a server nothing has to wait.
-    waits = %{@init | "tools" => ["WaitForMcpServers"]}
-    assert Claude.problem_in_init(waits) == "it has the tool WaitForMcpServers"
+    for tool <- ~w(WaitForMcpServers ToolSearch) do
+      assert Claude.problem_in_init(%{@init | "tools" => [tool]}) == "it has the tool #{tool}"
+    end
   end
 
   test "each failure that has a remedy names it" do
@@ -245,6 +287,7 @@ defmodule BtAttach.Agent.ClaudeTest do
            "x.bt"},
           {"mcp__beamtalk__test", %{"class" => "ATest", "file" => "b.bt"}, "test", "ATest, b.bt"},
           {"mcp__beamtalk__new_tool", %{"class" => "Account"}, "new tool", ""},
+          {"ToolSearch", %{"query" => "issue comments"}, "look up tools", "issue comments"},
           {"Read", %{"file_path" => "/p/a.bt"}, "read", "/p/a.bt"},
           {"Glob", nil, "glob", ""}
         ] do

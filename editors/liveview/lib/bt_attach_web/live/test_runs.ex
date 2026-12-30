@@ -53,6 +53,13 @@ defmodule BtAttachWeb.Live.TestRuns do
      |> assign(tests_running: false, test_op_run: nil)}
   end
 
+  # A row of classes: those that `ran` have their results, also when the next one ended it.
+  def handle_async(:test_op, {:ok, {:row, ran, tests, last}}, socket) do
+    {:noreply, socket} = handle_async(:test_op, {:ok, {:run, last}}, socket)
+    results = if ran != [], do: %{"ran" => ran, "tests" => tests}
+    {:noreply, assign(socket, test_results: results)}
+  end
+
   # A newer run/load `cancel_async`-ed this one. Safe as a no-op only because
   # every `cancel_async(:test_op, …)` is immediately followed by a paired
   # `start_async(:test_op, …)` (in `start/2`) that has
@@ -82,15 +89,35 @@ defmodule BtAttachWeb.Live.TestRuns do
   # `start_async` task rather than blocking the LiveView process. A rapid second action `cancel_async`-es
   # the in-flight op so only the latest result wins. The result lands in
   # `handle_async(:test_op, …)`; `tests_running` disables the controls meanwhile.
-  @doc "Run the tests of `class`, or all with nil. An earlier run is stopped first."
+  @doc """
+  Run the tests of `class`, or of some classes, or all with nil. An earlier run is stopped first.
+  """
   def run(socket, class) do
     ctx = RequestContext.build(socket)
 
     start(socket, fn run ->
       # Off the LiveView process — capture only `ctx`, never `socket`.
-      {:run, Facade.dispatch(:run_tests, %{class: class, run: run}, ctx)}
+      if is_list(class), do: row(class, run, ctx), else: {:run, dispatch(class, run, ctx)}
     end)
   end
+
+  # One class after the other under one run id. A Stop between two of them is recorded for
+  # that id, so the workspace refuses the next one, and the first error ends the row.
+  # Stop keeps the results from before the run, for all of its classes, as with any other run.
+  defp row(classes, run, ctx) do
+    Enum.reduce_while(classes, {:row, [], [], nil}, fn class, {:row, ran, before, _last} ->
+      case dispatch(class, run, ctx) do
+        {:ok, %{"tests" => tests}} = last ->
+          {:cont, {:row, [class | ran], before ++ tests, last}}
+
+        other ->
+          {:halt, {:row, ran, before, other}}
+      end
+    end)
+  end
+
+  defp dispatch(class, run, ctx),
+    do: Facade.dispatch(:run_tests, %{class: class, run: run}, ctx)
 
   # Start a run/load in the `:test_op` task under a fresh run id, which the
   # op carries to the workspace so `stop/1` can stop it by name
@@ -318,9 +345,9 @@ defmodule BtAttachWeb.Live.TestRuns do
   @doc "An id that a run or a load can be stopped by."
   def new_run_id, do: 18 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
 
-  # Apply a completed `run_tests` dispatch to the socket. Pure (no dispatch);
-  # shared by `handle_async/3` so the async path and any future sync caller agree An error (incl. a non-Owner RBAC denial)
-  # surfaces as `tests_error` and clears any stale results.
+  # Apply a completed `run_tests` dispatch to the socket. Pure (no dispatch).
+  # An error (incl. a non-Owner RBAC denial) surfaces as `tests_error` and clears any
+  # stale results.
   defp apply_test_result(socket, {:ok, result}) when is_map(result),
     do: assign(socket, test_results: result, tests_error: nil)
 

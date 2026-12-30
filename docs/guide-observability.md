@@ -128,6 +128,59 @@ See [ADR 0069](ADR/0069-actor-observability-and-tracing.md) for the design of tr
 - The class-side methods of `Logger` configure the log: `logLevel:`, `logFormat:`, `enableDebug:`, `disableDebug:`, `disableAllDebug`, `debugTargets`, `activeDebugTargets` and `loggerInfo`.
 - The log goes to `workspace.log` in a workspace, and to stderr in a program (`beamtalk run Class selector`, an escript). `beamtalk test` shows the log of the tests that fail. See [Tooling](beamtalk-tooling.md).
 
+### Log Files of Your Own
+
+A service can write log files beside `workspace.log`. This one has two: one with a line for each request, and one with everything else.
+
+```beamtalk
+Actor subclass: ShopLogs
+  initialize =>
+    dir := File tempDirectory ++ "/shop_logs"
+    Logger addFile: #service path: dir ++ "/service.log" options: #{#lines => #all, #olderFiles => 9}
+    Logger addFile: #requests path: dir ++ "/requests.log" options: #{#olderFiles => 2, #format => #text}
+
+  terminate: _reason =>
+    Logger removeFile: #requests
+    Logger removeFile: #service
+// => _
+
+logs := ShopLogs spawn
+// => _
+
+Logger info: "GET /orders 200" metadata: #{#log => #requests}   // only in requests.log
+// => nil
+
+Logger warning: "The queue is long"   // in workspace.log and service.log
+// => nil
+
+logs stop
+// => _
+
+(File readAll: File tempDirectory ++ "/shop_logs/requests.log") unwrap includesSubstring: "GET /orders 200"
+// => true
+
+File deleteAll: File tempDirectory ++ "/shop_logs"
+// => Result ok: nil
+```
+
+- **`#log => #requests`** in the metadata names the file. Such a line isn't in `workspace.log`, nor on the stderr of a program or the stdout of a release, so many requests can't push out the warnings there, and `workspace.log` keeps at most 500 lines a second, which an added file doesn't. Class, selector and level are kept.
+- **No line is lost for lack of a file.** If no file has that name, or the line's level is below the file's `#level`, the line goes where any other line goes.
+- **`#lines => #all`** gives a file every line except those that went to another file. They are in `workspace.log` too.
+
+| Option | Default | |
+|---|---|---|
+| `#lines` | `#named` | `#named` or `#all` |
+| `#level` | `#info` | the lowest level in the file |
+| `#format` | `#json` | `#json` has the whole metadata; `#text` has time, level, class and selector, message |
+| `#maxBytes` | 10485760 (10 MB) | the size at which a new file is begun |
+| `#olderFiles` | 5 | how many full files are kept, at most 1000: `requests.log.0` is the newest of them |
+
+- **The level is the file's own.** In a program and a release `Logger logLevel` is `#notice`, but a file at `#info` gets the `Logger info:` lines all the same, and stderr and stdout show no more than before. Lines of the runtime and of Erlang code need `logLevel` as well. `Logger logLevel: #none` turns the files off too.
+- **If the file can't be written,** `addFile:` answers a `Result error:` and logs a warning. The service runs on, and the lines stay in `workspace.log`. If the file is lost later, because its directory is gone and can't be made again, there is a warning and the lines go to `workspace.log` from then on; a few that were being written at that moment can be lost. A full disk isn't noticed: the lines are lost, as they are in `workspace.log`. If the disk is slow, the processes that log wait for it.
+- **A file stays open until `removeFile:`,** also when the actor that added it was killed. Adding a file of the same name again replaces it, so a restarted actor just does that. Reloading a class changes nothing.
+- **Secrets** are redacted as in `workspace.log`; see [Secrets in Logs](guide-actors.md#secrets-in-logs) and [Secret Fields](guide-classes-and-values.md#secret-fields). `workspace.log` is in a directory that only you can read. An added file gets the usual rights of a new file (the umask), so choose its directory with that in mind, and not one where other users can create files.
+- `Logger logFiles` answers the open files, a Dictionary from the name to the path.
+
 ## Telemetry Events
 
 `Telemetry` sends events of your application to the BEAM's [`telemetry`](https://hexdocs.pm/telemetry) library, which Phoenix and Ecto use too. Erlang and Elixir handlers, LiveDashboard, StatsD exporters and `opentelemetry_telemetry` see them like any other event.

@@ -534,7 +534,9 @@ bootstrap, activation of every shipped `bt@*` module, and
 `beamtalk_actor_sup` — **before** `beamtalk_<pkg>_app:start/2` runs. The
 generated `_app` keeps doing exactly what it does now
 (`'<Sup>':'start_link'()` + `beamtalk_supervisor:register_root/1`,
-`outputs.rs:316-341`); an earlier draft had it performing activation
+`outputs.rs:316-341`; since BT-7406 both are in
+`beamtalk_supervisor:start_root/2`, which also runs the root's
+`initialize`); an earlier draft had it performing activation
 itself, which would have been a second copy of the workspace's job. The
 invariant to test is unchanged — every `bt@*` class registered before the
 root supervisor spawns its first actor — and the boot smoke test in Phase 2

@@ -31,7 +31,7 @@ use super::node_state::{
     answers_on_port, is_node_running, recorded_process_alive, unresponsive_node_error,
     workspace_node_may_be_live,
 };
-use super::process::{is_starting, settle_cut_off_start, start_detached_node};
+use super::process::{is_starting, node_to_use, settle_cut_off_start, start_detached_node};
 use super::storage::{
     NodeInfo, WorkspaceMetadata, acquire_workspace_lock, cleanup_stale_node_info, generate_cookie,
     get_node_info, get_workspace_metadata, is_unused, mark_unused, mark_used, read_port_file,
@@ -430,7 +430,7 @@ pub fn get_or_start_workspace(
     settle_cut_off_start(paths, &workspace_id)?;
 
     // Check if node is already running (under lock)
-    if let Some(node_info) = get_node_info(paths, &workspace_id)? {
+    if let Some(node_info) = node_to_use(paths, &workspace_id)? {
         if is_node_running(paths, &node_info, Some(&workspace_id)) {
             return Ok((node_info, false, workspace_id)); // Existing node
         }

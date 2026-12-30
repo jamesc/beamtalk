@@ -10,6 +10,8 @@ through a real session shell and the real edit queue. Autoflush is on.
 -export([setup/0, cleanup/1, in_project/2, write/3, request/4, eval/3, save_method/5]).
 
 -define(PERSON, [read, change, save]).
+%% A test ends at EUnit's 5 s. One that takes this long says what it waits for (BT-7468).
+-define(SLOW_MS, 4000).
 
 setup() ->
     ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
@@ -47,7 +49,11 @@ cleanup(#{tmp := Tmp, old_home := OldHome, servers := Servers}) ->
     ok = beamtalk_capability:clear().
 
 %% A session of its own, the classes loaded as their files say, nothing pending.
-in_project(#{tmp := Tmp} = Ctx, Test) ->
+in_project(Ctx, Test) ->
+    beamtalk_test_stall:watch(?SLOW_MS, fun(Phase) -> in_project(Ctx, Test, Phase) end).
+
+in_project(#{tmp := Tmp} = Ctx, Test, Phase) ->
+    Phase(load),
     ok = beamtalk_workspace_changelog:clear(),
     Before = beamtalk_test_class:live_names(),
     ok = beamtalk_test_class:snapshot_instances(?MODULE),
@@ -84,14 +90,17 @@ in_project(#{tmp := Tmp} = Ctx, Test) ->
     ],
     [{ok, _, _, _} = request(?PERSON, Shell, <<"load-path">>, #{path => F}) || F <- Files],
     ok = beamtalk_workspace_meta:set_setting(autoflush, true),
+    Phase(test),
     try
         %% `HoldShown printString` compiles a method. On a busy machine that can take longer than a
         %% shown value may, and then the edit is never made: only a hang guard bounds it here.
         beamtalk_actor_print:with_value_guard(4000, fun() -> Test(Ctx#{shell => Shell}) end)
     after
+        Phase(stop),
         ok = beamtalk_workspace_meta:set_setting(autoflush, false),
         beamtalk_test_proc:shutdown(Shell),
         ok = beamtalk_test_class:stop_instances_since(?MODULE),
+        Phase(remove_classes),
         ok = beamtalk_test_class:remove_since(Before)
     end.
 
