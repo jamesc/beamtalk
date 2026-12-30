@@ -852,8 +852,8 @@ the moment the stop lands has already sent its result, and is still counted.
 ```
 
 With `"leave": true` the client only says that it doesn't want the run any more that it asked for
-with `start-tests` and this `run`. The run stops, and `stopped` is 1, if nobody else wants it: no
-other connection that asked for it, and no request without `stop_with_connection`.
+with `start-tests` and this `run`. The run stops, and `stopped` is 1, if no other request for it is
+left. A connection can have several, and one without `stop_with_connection` always stays.
 
 A node that cannot record the stop (BT-5826: its stop-recording process is
 not running; BT-5830: it already holds 10 000 live stops, each kept for a

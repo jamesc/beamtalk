@@ -154,44 +154,44 @@ leaving() ->
         end)
      || _ <- [1, 2]
     ],
+    Leave = fun beamtalk_workspace_test_runs:leave/1,
     {{started, #{number := Number}}, Worker} = start(<<"r1">>, plan(<<"ATest">>), #{owner => One}),
     {already, _} = join(<<"r2">>, #{owner => Two}),
+    %% Two agents of one client: each request counts.
     {already, _} = join(<<"r3">>, #{owner => Two}),
-    ?assertEqual({left, false}, beamtalk_workspace_test_runs:leave(<<"r1">>, One)),
-    ?assertEqual({left, false}, beamtalk_workspace_test_runs:leave(<<"r1">>, One)),
+    ?assertEqual({left, false}, Leave(<<"r1">>)),
+    ?assertEqual({left, false}, Leave(<<"r1">>)),
+    ?assertEqual({left, false}, Leave(<<"r3">>)),
     ?assertMatch(#{state := running}, beamtalk_workspace_test_runs:wait(Number, 0)),
-    %% By either of its names, or as its connection goes.
-    ?assertEqual({left, true}, beamtalk_workspace_test_runs:leave(<<"r3">>, Two)),
+    ?assertEqual({left, true}, Leave(<<"r2">>)),
     ?assertMatch(#{state := stopped}, beamtalk_workspace_test_runs:wait(Number, 0)),
     ok = beamtalk_test_wait:dead(Worker, 4000),
-    ?assertEqual({left, false}, beamtalk_workspace_test_runs:leave(<<"r2">>, Two)),
-    ?assertEqual(unknown, beamtalk_workspace_test_runs:leave(<<"r4">>, Two)),
+    ?assertEqual({left, false}, Leave(<<"r2">>)),
+    ?assertEqual(unknown, Leave(<<"r4">>)),
+    %% A connection that ends takes all its requests along.
     {{started, #{number := Next}}, _} = start(<<"r5">>, plan(<<"ATest">>), #{owner => One}),
     {already, _} = join(<<"r6">>, #{owner => Two}),
+    {already, _} = join(<<"r7">>, #{owner => Two}),
     One ! stop,
     ok = beamtalk_test_wait:dead(One, 4000),
     ?assertMatch(#{state := running}, beamtalk_workspace_test_runs:wait(Next, 0)),
     Two ! stop,
     ?assertMatch(#{state := stopped}, beamtalk_workspace_test_runs:wait(Next, 4000)),
     %% Who wants it to go on keeps it from every leaving.
-    {{started, #{number := Last}}, Staying} = start(<<"r7">>, plan(<<"ATest">>), #{owner => self()}),
-    {already, _} = join(<<"r8">>, #{}),
-    ?assertEqual({value, #{<<"stopped">> => 0}}, leave(<<"r7">>)),
+    {{started, #{number := Last}}, Staying} = start(<<"r8">>, plan(<<"ATest">>), #{owner => self()}),
+    {already, _} = join(<<"r9">>, #{}),
+    ?assertEqual({value, #{<<"stopped">> => 0}}, leave(<<"r8">>)),
     ?assertMatch(#{state := running}, beamtalk_workspace_test_runs:wait(Last, 0)),
     finish(Staying, {test_results, beamtalk_test_runner:result_of([], 0.0)}).
 
+%% Both are requests of one connection.
 left_first() ->
     {{started, #{number := Number}}, _} = start(<<"r1">>, plan(<<"ATest">>), #{owner => self()}),
-    Late = spawn(fun() ->
-        receive
-            stop -> ok
-        end
-    end),
     ?assertEqual({value, #{<<"stopped">> => 0}}, leave(<<"r2">>)),
-    {already, _} = join(<<"r2">>, #{owner => Late}),
+    {already, _} = join(<<"r2">>, #{owner => self()}),
+    ?assertMatch(#{state := running}, beamtalk_workspace_test_runs:wait(Number, 0)),
     ?assertEqual({value, #{<<"stopped">> => 1}}, leave(<<"r1">>)),
-    ?assertMatch(#{state := stopped}, beamtalk_workspace_test_runs:wait(Number, 0)),
-    Late ! stop.
+    ?assertMatch(#{state := stopped}, beamtalk_workspace_test_runs:wait(Number, 0)).
 
 leave(Run) ->
     Params = #{<<"run">> => Run, <<"leave">> => true},

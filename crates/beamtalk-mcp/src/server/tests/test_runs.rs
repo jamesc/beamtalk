@@ -49,6 +49,7 @@ impl Workspace {
             log.lock().unwrap().push(req.clone());
             let mut row = row.lock().unwrap();
             match req["op"].as_str().unwrap() {
+                "start-tests" if row["slow_start"] == true => serde_json::json!({"id": "nobody"}),
                 "start-tests" => {
                     let already = row["already"] == true;
                     if !already {
@@ -335,27 +336,59 @@ async fn the_last_cancelled_call_stops_the_run() {
     };
     let first = call("test");
     until(|| waiting(1)).await;
-    let name = workspace.started();
     workspace.set("already", true);
     let second = call("test");
     until(|| waiting(2)).await;
     let third = call("test_result");
     until(|| waiting(3)).await;
-    for early in [second, first] {
-        early.abort();
-        assert!(early.await.is_err());
-    }
+    // Two still wait, as many as asked for it.
+    second.abort();
+    assert!(second.await.is_err());
     // The next call is answered after a stop would have been sent.
     workspace.set("silent", false);
     workspace.result(None, None).await;
     assert!(workspace.cancelled().is_empty());
-    third.abort();
+    first.abort();
     until(|| workspace.cancelled().len() == 1).await;
-    assert_ne!(
-        workspace.cancelled(),
-        [name],
-        "it leaves under its last name"
-    );
+    third.abort();
+    until(|| workspace.cancelled().len() == 2).await;
+    assert_eq!(sorted(workspace.cancelled()), workspace.names_asked());
+}
+
+/// A call leaves a run only for itself: not for an agent that asks again later, and not when it
+/// doesn't know yet which run it gets.
+#[tokio::test]
+async fn a_cancelled_call_leaves_the_run_to_the_others() {
+    let workspace = Workspace::with("running", results(1, 0)).await;
+    workspace.test(false).await;
+    let first = workspace.started();
+    workspace.set("already", true);
+    for (state, op, left) in [("slow_start", "start-tests", 1), ("silent", "test-runs", 2)] {
+        workspace.set(state, true);
+        let before = workspace.asked.lock().unwrap().len();
+        let mcp = workspace.mcp.clone();
+        let call = tokio::spawn(async move { mcp.test(Parameters(TestParams::default())).await });
+        until(|| {
+            let asked = workspace.asked.lock().unwrap();
+            asked[before..].iter().any(|req| req["op"] == op)
+        })
+        .await;
+        call.abort();
+        until(|| workspace.cancelled().len() == left).await;
+        workspace.set(state, false);
+        if state == "slow_start" {
+            assert!(!workspace.cancelled().contains(&first));
+        }
+    }
+    // One name is left for the first agent, and `interrupt` leaves that too.
+    assert_eq!(workspace.names_asked().len(), 3);
+    workspace.interrupt(None).await;
+    assert_eq!(sorted(workspace.cancelled()), workspace.names_asked());
+}
+
+fn sorted(mut names: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
+    names.sort_by_key(ToString::to_string);
+    names
 }
 
 /// A client that is stopped cancels its call. That stops the run, whether `test` waits for it
@@ -401,16 +434,21 @@ async fn a_cancelled_call_stops_the_run_it_started() {
                 assert!(workspace.cancelled().is_empty());
             } else {
                 until(|| workspace.cancelled().len() > before).await;
-                assert_eq!(workspace.cancelled()[before..], [workspace.last_started()]);
             }
+        }
+        if !keep_running {
+            assert_eq!(sorted(workspace.cancelled()), workspace.names_asked());
         }
         server.abort();
     }
 }
 
 impl Workspace {
-    fn last_started(&self) -> serde_json::Value {
-        self.run.lock().unwrap()["run"].clone()
+    /// The names under which `test` asked for a run.
+    fn names_asked(&self) -> Vec<serde_json::Value> {
+        let asked = self.asked.lock().unwrap();
+        let starts = asked.iter().filter(|req| req["op"] == "start-tests");
+        sorted(starts.map(|req| req["run"].clone()).collect())
     }
 }
 

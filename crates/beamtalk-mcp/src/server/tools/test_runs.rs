@@ -35,9 +35,11 @@ const LIST_AT_MOST: usize = 100;
 #[derive(Clone, Default)]
 pub(crate) struct OwnRuns(Arc<Mutex<BTreeMap<u64, OwnRun>>>);
 
+#[derive(Default)]
 struct OwnRun {
-    /// The name under which this server asked for it.
-    run: String,
+    /// The names under which this server asked for it and hasn't left it yet, one for each `test`.
+    /// The run ends with the last of them. It doesn't matter which name goes for which call.
+    asked: Vec<String>,
     /// The tool calls that wait for it now.
     waiting: usize,
 }
@@ -46,13 +48,29 @@ impl OwnRuns {
     fn with<T>(&self, change: impl FnOnce(&mut BTreeMap<u64, OwnRun>) -> T) -> T {
         change(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
+
+    fn asked(&self, number: u64, run: String) {
+        self.with(|own| own.entry(number).or_default().asked.push(run));
+    }
+
+    /// `run` has left the run `number`.
+    fn left(&self, number: u64, run: &str) {
+        self.with(|own| {
+            if let Some(entry) = own.get_mut(&number) {
+                entry.asked.retain(|name| name != run);
+                if entry.asked.is_empty() {
+                    own.remove(&number);
+                }
+            }
+        });
+    }
 }
 
-/// Leaves a run when the last tool call that waits for it is cancelled: that drops the call.
+/// Leaves a run when the tool call that waits for it is cancelled: that drops the call.
 struct StopWhenCancelled {
     client: Arc<ReplClient>,
     own_runs: OwnRuns,
-    /// The name of the run while its number isn't known.
+    /// The name under which the call asks for a run, while it doesn't know its number.
     asked: Option<String>,
     /// The run that the call waits for.
     number: Option<u64>,
@@ -70,27 +88,56 @@ impl StopWhenCancelled {
         });
     }
 
-    /// The call ends. The name of its run, if no other call waits for that.
-    fn ends(&mut self) -> Option<String> {
+    /// The call was answered: the agent still wants a run that goes on.
+    fn answered(&mut self) {
+        self.asked = None;
+        if let Some(number) = self.number.take() {
+            self.own_runs.with(|own| {
+                if let Some(own) = own.get_mut(&number) {
+                    own.waiting = own.waiting.saturating_sub(1);
+                }
+            });
+        }
+    }
+
+    /// The call was cancelled. The name to leave its run under, unless the calls that still wait
+    /// need all that are there.
+    fn cancelled(&mut self) -> Option<(Option<u64>, String)> {
+        if let Some(run) = self.asked.take() {
+            return Some((None, run));
+        }
         let number = self.number.take()?;
         self.own_runs.with(|own| {
             let own = own.get_mut(&number)?;
             own.waiting = own.waiting.saturating_sub(1);
-            (own.waiting == 0).then(|| own.run.clone())
+            if own.asked.len() <= own.waiting {
+                return None;
+            }
+            Some((Some(number), own.asked.pop()?))
         })
     }
 }
 
 impl Drop for StopWhenCancelled {
     fn drop(&mut self) {
-        if let Some(run) = self.asked.take().or_else(|| self.ends()) {
-            let client = Arc::clone(&self.client);
-            tokio::spawn(async move {
-                if let Err(e) = client.leave_tests(&run).await {
-                    tracing::warn!("couldn't stop the test run of a cancelled call: {e}");
-                }
-            });
-        }
+        let Some((number, run)) = self.cancelled() else {
+            return;
+        };
+        let client = Arc::clone(&self.client);
+        let own_runs = self.own_runs.clone();
+        tokio::spawn(async move {
+            let problem = match client.leave_tests(&run).await {
+                Ok(response) if response.is_error() => response.error_message().map(str::to_string),
+                Ok(_) => return,
+                Err(e) => Some(e),
+            };
+            let problem = problem.unwrap_or_default();
+            tracing::warn!("couldn't stop the test run of a cancelled call: {problem}");
+            // `interrupt` tries again.
+            if let Some(number) = number {
+                own_runs.asked(number, run);
+            }
+        });
     }
 }
 
@@ -217,14 +264,11 @@ impl BeamtalkMcp {
         let already = started.run != run;
         // One that was running already ends with this server as well if nobody else wants it.
         if !params.keep_running {
-            self.own_runs.with(|own| {
-                let waiting = own.get(&started.number).map_or(0, |own| own.waiting);
-                own.insert(started.number, OwnRun { run, waiting });
-            });
+            self.own_runs.asked(started.number, run);
             stop.waits_for(started.number);
         }
         let result = self.wait_for_run(started.number, None, timer).await;
-        stop.ends();
+        stop.answered();
         let mut result = result?;
         if already {
             let note = format!(
@@ -259,7 +303,7 @@ impl BeamtalkMcp {
             let result = self
                 .wait_for_run(number, params.tests_of.as_deref(), timer)
                 .await;
-            stop.ends();
+            stop.answered();
             return result;
         }
         if params.tests_of.is_some() {
@@ -395,28 +439,19 @@ impl BeamtalkMcp {
         let mut problems = Vec::new();
         let own: Vec<_> = self
             .own_runs
-            .with(|own| own.iter().map(|(n, own)| (*n, own.run.clone())).collect());
-        for (number, run) in own {
-            let problem = match self.client.leave_tests(&run).await {
-                Ok(response) if response.is_error() => response
-                    .error_message()
-                    .unwrap_or("Failed to stop the test run")
-                    .to_string(),
-                Ok(response) => {
-                    self.own_runs.with(|own| own.remove(&number));
-                    if told(&response, "stopped").is_ok_and(|n: u64| n > 0) {
-                        told_of.push(format!("Run {number} stopped."));
-                    } else if self.goes_on(number).await {
-                        told_of.push(format!(
-                            "Run {number} goes on: another client wants it. 'interrupt' with run \
-                             {number} stops it for all."
-                        ));
-                    }
-                    continue;
+            .with(|own| own.iter().map(|(n, own)| (*n, own.asked.clone())).collect());
+        for (number, asked) in own {
+            match self.leave_run(number, &asked).await {
+                Ok(true) => told_of.push(format!("Run {number} stopped.")),
+                Ok(false) if self.goes_on(number).await => told_of.push(format!(
+                    "Run {number} goes on: another client wants it. 'interrupt' with run \
+                     {number} stops it for all."
+                )),
+                Ok(false) => {}
+                Err(problem) => {
+                    problems.push(format!("Run {number} couldn't be stopped: {problem}"));
                 }
-                Err(e) => e,
-            };
-            problems.push(format!("Run {number} couldn't be stopped: {problem}"));
+            }
         }
         if problems.is_empty() {
             Ok(told_of)
@@ -424,6 +459,21 @@ impl BeamtalkMcp {
             told_of.append(&mut problems);
             Err(told_of.join("\n"))
         }
+    }
+
+    /// Leave the run `number` under all the names in `asked`. Whether that stopped it.
+    async fn leave_run(&self, number: u64, asked: &[String]) -> Result<bool, String> {
+        let mut stopped = false;
+        for run in asked {
+            let response = self.client.leave_tests(run).await?;
+            if response.is_error() {
+                let problem = response.error_message();
+                return Err(problem.unwrap_or("Failed to stop the test run").to_string());
+            }
+            self.own_runs.left(number, run);
+            stopped = stopped || told(&response, "stopped").is_ok_and(|n: u64| n > 0);
+        }
+        Ok(stopped)
     }
 
     async fn goes_on(&self, number: u64) -> bool {

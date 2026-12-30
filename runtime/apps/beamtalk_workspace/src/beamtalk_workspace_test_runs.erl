@@ -16,17 +16,18 @@ which tells what is done through the listener it is given (`beamtalk_test_case:l
 under a client's `run` id (`beamtalk_repl_test_runs`), so `cancel-tests` stops it as it does any
 other run.
 
-A run can have owners, the processes that serve the connections of the clients who asked for it: it
-is stopped when the last of them has gone or left it (`leave/2`). Who asks without an owner wants the
-run to go on, and then nobody's leaving stops it, but `cancel-tests` does. Classes that run already are not started a second time: who asks for the same gets the run
-that goes on, and who asks for them with other options is refused. A run ends with this server too,
-as nobody could stop it or read its result then.
+Several requests can want the same run. Each can have an owner, the process that serves the client's
+connection. The run is stopped when the last request has left it (`leave/1`) or lost its owner. A
+request without an owner wants the run to go on: then nobody's leaving stops it, but `cancel-tests`
+does. Classes that run already are not started a second time: who asks for the same gets the run that
+goes on, and who asks for them with other options is refused. A run ends with this server too, as
+nobody could stop it or read its result then.
 """.
 
 -include_lib("kernel/include/logger.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([start_link/0, start/1, leave/2, wait/2, known/0]).
+-export([start_link/0, start/1, leave/1, wait/2, known/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
 -export_type([run/0, plan/0, work/0]).
@@ -53,6 +54,9 @@ as nobody could stop it or read its result then.
     error => #beamtalk_error{}
 }.
 
+%% A request with an owner: its name, and the monitor of that process. One process can have several.
+-type owner() :: {Name :: binary(), Monitor :: reference()}.
+
 -record(run, {
     number :: pos_integer(),
     run :: binary(),
@@ -64,7 +68,7 @@ as nobody could stop it or read its result then.
     worker :: undefined | {pid(), reference()},
     %% Under which names clients asked for it: `run`, and that of each who joined.
     names :: [binary()],
-    owners = [] :: [{pid(), reference()}],
+    owners = [] :: [owner()],
     %% Somebody asked for it without an owner.
     stays = false :: boolean(),
     waiting = [] :: [{gen_server:from(), reference()}],
@@ -108,14 +112,14 @@ start(#{work := Work, run := Run} = Asked) ->
     gen_server:call(?MODULE, {start, Asked#{work := Marked}}).
 
 -doc """
-The client with the process `Owner` doesn't want the run any more that it asked for under the name
-`Name`. `{left, true}` when that stops the run, and `unknown` when there is none with this name.
+The request with the name `Name` doesn't want its run any more. `{left, true}` when that stops the
+run, and `unknown` when there is none with this name.
 """.
--spec leave(binary(), pid()) -> {left, boolean()} | unknown.
-leave(Name, Owner) ->
+-spec leave(binary()) -> {left, boolean()} | unknown.
+leave(Name) ->
     case whereis(?MODULE) of
         undefined -> unknown;
-        Server -> gen_server:call(Server, {leave, Name, Owner})
+        Server -> gen_server:call(Server, {leave, Name})
     end.
 
 -doc "The run with this number when it is over, or as it is after `Ms` milliseconds.".
@@ -155,10 +159,10 @@ handle_call({start, #{plan := Plan} = Asked}, _From, #state{runs = Runs} = State
                     {reply, {refused, NoRoom}, State}
             end
     end;
-handle_call({leave, Name, Owner}, _From, #state{runs = Runs} = State) ->
+handle_call({leave, Name}, _From, #state{runs = Runs} = State) ->
     case [Run || #run{names = Names} = Run <- Runs, lists:member(Name, Names)] of
         [Run | _] ->
-            {Stopped, Left} = without(Owner, Run),
+            {Stopped, Left} = without(named(Name, Run), Run),
             {reply, {left, Stopped}, put_run(Left, State)};
         [] ->
             {reply, unknown, State}
@@ -205,7 +209,7 @@ handle_info({'DOWN', Ref, process, Pid, Reason}, #state{runs = Runs} = State) ->
         [#run{worker = {Pid, Ref}} = Run] ->
             {noreply, put_run(over(Reason, Run), State)};
         [Run] ->
-            {_, Left} = without(Pid, Run),
+            {_, Left} = without([lists:keyfind(Ref, 2, Run#run.owners)], Run),
             {noreply, put_run(Left, State)};
         [] ->
             {noreply, State}
@@ -238,40 +242,38 @@ add_run(Asked, Options, Worker, #state{runs = Runs, next = Next} = State) ->
 -spec joined(map(), #run{}) -> #run{}.
 joined(#{run := Name} = Asked, #run{names = Names} = Run) ->
     Joined = with_owner(Asked, Run#run{names = [Name | Names]}),
-    case {beamtalk_repl_test_stops:consume(Name), Asked} of
-        {true, #{owner := Owner}} -> element(2, without(Owner, Joined));
-        _ -> Joined
+    case beamtalk_repl_test_stops:consume(Name) of
+        true -> element(2, without(named(Name, Joined), Joined));
+        false -> Joined
     end.
 
 -spec with_owner(map(), #run{}) -> #run{}.
-with_owner(#{owner := Owner}, #run{owners = Owners} = Run) ->
-    case lists:keymember(Owner, 1, Owners) of
-        true -> Run;
-        false -> Run#run{owners = [{Owner, monitor(process, Owner)} | Owners]}
-    end;
+with_owner(#{owner := Owner, run := Name}, #run{owners = Owners} = Run) ->
+    Run#run{owners = [{Name, monitor(process, Owner)} | Owners]};
 with_owner(#{}, Run) ->
     Run#run{stays = true}.
 
-%% The run without this owner. When it was the last one, that stops the run.
--spec without(pid(), #run{}) -> {boolean(), #run{}}.
-without(Owner, #run{owners = Owners, stays = Stays, worker = Worker} = Run) ->
-    case lists:keytake(Owner, 1, Owners) of
+%% The run without these owners. When they were the last ones, that stops the run.
+-spec without([owner()], #run{}) -> {boolean(), #run{}}.
+without([], Run) ->
+    {false, Run};
+without(Gone, #run{owners = Owners, stays = Stays, worker = Worker} = Run) ->
+    _ = [demonitor(Ref, [flush]) || {_, Ref} <- Gone],
+    Left = Run#run{owners = Owners -- Gone},
+    case Left#run.owners =:= [] andalso not Stays of
+        true ->
+            {Pid, Monitor} = Worker,
+            demonitor(Monitor, [flush]),
+            %% What it runs ends with it (`beamtalk_repl_test_runs`, "Not orphaned").
+            exit(Pid, kill),
+            {true, over(killed, Left)};
         false ->
-            {false, Run};
-        {value, {_, Ref}, Others} ->
-            demonitor(Ref, [flush]),
-            Left = Run#run{owners = Others},
-            case Others =:= [] andalso not Stays of
-                true ->
-                    {Pid, Monitor} = Worker,
-                    demonitor(Monitor, [flush]),
-                    %% What it runs ends with it (`beamtalk_repl_test_runs`, "Not orphaned").
-                    exit(Pid, kill),
-                    {true, over(killed, Left)};
-                false ->
-                    {false, Left}
-            end
+            {false, Left}
     end.
+
+-spec named(binary(), #run{}) -> [owner()].
+named(Name, #run{owners = Owners}) ->
+    [Owner || {Of, _} = Owner <- Owners, Of =:= Name].
 
 -spec other_options_error(pos_integer()) -> #beamtalk_error{}.
 other_options_error(Number) ->

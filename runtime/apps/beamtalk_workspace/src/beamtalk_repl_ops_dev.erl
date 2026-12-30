@@ -616,14 +616,13 @@ list_classes_row(Name, Loaded, Filter) ->
 %% request has not come yet, its stop is recorded, and it is left once more: it may have come meanwhile.
 -spec leave_run(binary(), pid()) -> beamtalk_repl_ops:op_result().
 leave_run(Run, SessionPid) ->
-    Owner = beamtalk_repl_jobs:owner(),
     Told = fun(Stopped) -> {value, #{<<"stopped">> => length([yes || Stopped])}} end,
-    case beamtalk_workspace_test_runs:leave(Run, Owner) of
+    case beamtalk_workspace_test_runs:leave(Run) of
         {left, Stopped} ->
             Told(Stopped);
         unknown ->
             Cancelled = beamtalk_repl_test_runs:cancel(Run, SessionPid),
-            case beamtalk_workspace_test_runs:leave(Run, Owner) of
+            case beamtalk_workspace_test_runs:leave(Run) of
                 {left, true} -> Told(true);
                 _ -> Cancelled
             end
