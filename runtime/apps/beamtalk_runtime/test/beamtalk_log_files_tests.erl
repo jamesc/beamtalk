@@ -31,6 +31,7 @@ log_files_test_() ->
                 fun parent_directories_are_created/1,
                 fun lines_come_back_after_remove/1,
                 fun a_second_add_replaces_the_first/1,
+                fun the_same_file_again_stays_open/1,
                 fun files_outlive_their_owner/1,
                 fun an_unwritable_file_is_an_error/1,
                 fun an_open_file_survives_a_failed_add/1,
@@ -48,6 +49,8 @@ log_files_test_() ->
                 fun a_program_cannot_hide_a_line/1,
                 fun other_handlers_get_no_more_than_before/1,
                 fun secrets_under_a_key_of_loggers_own/1,
+                fun metadata_cannot_forge_a_line/1,
+                fun control_characters_are_escaped/1,
                 fun crash_reports_are_as_in_the_nodes_log/1,
                 fun transcript_output_is_no_line/1,
                 fun filters_are_external_funs/1,
@@ -207,6 +210,19 @@ a_second_add_replaces_the_first(Dir) ->
     ?assertEqual([<<"three">>], messages(Second)),
     ?assertEqual([], lines(node_log(Dir))).
 
+%% So a restarted actor makes no gap in which a line is in no file.
+the_same_file_again_stays_open(Dir) ->
+    Requests = add(Dir, requests, #{}),
+    Process = requests_process(),
+    Requests = add(Dir, requests, #{}),
+    ?assertEqual(Process, requests_process()),
+    Requests = add(Dir, requests, #{level => debug}),
+    ?assertNotEqual(Process, requests_process()),
+    ok = beamtalk_test_proc:kill_and_wait(requests_process()),
+    Requests = add(Dir, requests, #{level => debug}),
+    send(info, <<"one">>, #{log => requests}),
+    ?assertEqual([<<"one">>], messages(Requests)).
+
 files_outlive_their_owner(Dir) ->
     Requests = path(Dir, requests),
     Test = self(),
@@ -316,11 +332,9 @@ a_dead_handler_below_the_nodes_level(Dir) ->
 %% `logger` reads a handler's configuration and then calls it. Here the file is added
 %% again in between.
 a_late_sender_leaves_the_new_handler(Dir) ->
-    Old = begin
-        _ = add(Dir, requests, #{}),
-        requests_process()
-    end,
-    Requests = add(Dir, requests, #{}),
+    _ = add(Dir, requests, #{}),
+    Old = requests_process(),
+    Requests = add(Dir, requests, #{level => debug}),
     New = requests_process(),
     ?assertNotEqual(Old, New),
     Event = #{level => info, msg => {string, "late"}, meta => #{time => 0, log => requests}},
@@ -350,14 +364,15 @@ many_lines_at_once_are_all_there(Dir) ->
     [send(info, integer_to_binary(N), #{log => requests}) || N <- lists:seq(1, 2000)],
     ?assertEqual([integer_to_binary(N) || N <- lists:seq(1, 2000)], messages(Requests)).
 
-%% More than OTP's handler lets wait before it drops lines.
+%% More senders at once than OTP's handler lets wait before it drops lines. Two lines of
+%% each are enough: every line waits for a write, and 10 each took over 5 s on macOS.
 many_senders_at_once_lose_nothing(Dir) ->
     Requests = add(Dir, requests, #{}),
     Senders = [
         spawn_monitor(fun() ->
             [
                 send(info, integer_to_binary(S * 100 + N), #{log => requests})
-             || N <- lists:seq(0, 9)
+             || N <- [0, 1]
             ]
         end)
      || S <- lists:seq(1, 1000)
@@ -368,7 +383,7 @@ many_senders_at_once_lose_nothing(Dir) ->
         end
      || {Pid, Ref} <- Senders
     ],
-    Expected = [integer_to_binary(S * 100 + N) || S <- lists:seq(1, 1000), N <- lists:seq(0, 9)],
+    Expected = [integer_to_binary(S * 100 + N) || S <- lists:seq(1, 1000), N <- [0, 1]],
     ?assertEqual(lists:sort(Expected), lists:sort(messages(Requests))).
 
 %% `Log.0` would be overwritten when `Log` is full.
@@ -421,6 +436,46 @@ secrets_under_a_key_of_loggers_own(Dir) ->
     [Line] = lines(Text),
     ?assertEqual(nomatch, binary:match(Line, <<"S3CRET">>)),
     ?assertMatch({match, _}, re:run(Line, "login$")).
+
+%% BT-7500: `logger` has keys of these names itself. A `gl` that is no process made the
+%% send raise, and a `time` that is no number broke the formatter.
+metadata_cannot_forge_a_line(Dir) ->
+    Requests = add(Dir, requests, #{}),
+    Year = {beamtalk_string, <<"1999">>},
+    send(warning, <<"real">>, #{
+        log => requests,
+        %% The program has a key of that name, too.
+        {beamtalk_string, <<"meta_time">>} => 7,
+        time => Year,
+        gl => 1,
+        pid => 2,
+        line => 3,
+        level => debug,
+        msg => Year
+    }),
+    [Line] = lines(Requests),
+    Decoded = json:decode(Line),
+    ?assertMatch(
+        #{
+            <<"level">> := <<"warning">>,
+            <<"msg">> := <<"real">>,
+            <<"meta_time">> := <<"7">>,
+            <<"meta_meta_time">> := <<"1999">>,
+            <<"meta_msg">> := <<"1999">>,
+            <<"meta_gl">> := <<"1">>,
+            <<"meta_pid">> := <<"2">>,
+            <<"meta_line">> := <<"3">>
+        },
+        Decoded
+    ),
+    ?assertEqual(list_to_binary(pid_to_list(self())), maps:get(<<"pid">>, Decoded)),
+    ?assertNotMatch(<<"1999", _/binary>>, maps:get(<<"time">>, Decoded)).
+
+control_characters_are_escaped(Dir) ->
+    Text = add(Dir, text, #{format => text}),
+    send(info, <<"GET /\r\e[2Kforged">>, #{log => text}),
+    [Line] = lines(Text),
+    ?assertMatch({_, _}, binary:match(Line, <<"GET /\\r\\e[2Kforged">>)).
 
 %%====================================================================
 %% Crash reports, output, debug targets

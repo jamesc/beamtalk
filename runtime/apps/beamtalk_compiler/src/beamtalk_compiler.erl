@@ -52,6 +52,7 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     class_definition_source/2,
     resolve_method_insertion/2,
     parse_errors/1,
+    format_source/3,
     categorize_methods/2,
     leading_class_definition/1,
     replace_class_definition/3,
@@ -853,7 +854,7 @@ The definition of `ClassName' as `Source' writes it (BT-6973). See
 `beamtalk_compiler_port:class_definition_source/3'.
 """.
 -spec class_definition_source(binary(), atom() | binary()) ->
-    {ok, binary(), [{binary(), binary() | none}]} | {error, atom(), binary()}.
+    {ok, binary(), [{binary(), binary() | none}], binary() | none} | {error, atom(), binary()}.
 class_definition_source(Source, ClassName) ->
     beamtalk_compiler_server:class_definition_source(Source, ClassName).
 
@@ -872,6 +873,15 @@ The syntax errors in `Source' (BT-6940). See `beamtalk_compiler_port:parse_error
 -spec parse_errors(binary()) -> {ok, [binary()]} | {error, atom(), binary()}.
 parse_errors(Source) ->
     beamtalk_compiler_server:parse_errors(Source).
+
+-doc """
+`Source' as `beamtalk fmt' lays it out for `SourceFile' (BT-7486). See
+`beamtalk_compiler_port:format_source/4'.
+""".
+-spec format_source(binary(), binary() | undefined, binary() | undefined) ->
+    {ok, binary()} | {error, atom(), binary()}.
+format_source(Source, SourceFile, Was) ->
+    beamtalk_compiler_server:format_source(Source, SourceFile, Was).
 
 -doc """
 The complete method definition for `Source' patching `Selector' (BT-4911).

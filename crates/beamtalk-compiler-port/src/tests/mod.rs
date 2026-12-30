@@ -37,6 +37,8 @@
 //!   like `beamtalk build`
 //! - [`same_file_extension_fold`] — BT-4721: same-file extensions fold into
 //!   the host class; duplicates and native-actor instance extensions error
+//! - [`format_source`] — BT-7486: a class file laid out like `beamtalk fmt`, unless the
+//!   file it replaces was not
 //! - [`warning_hints`] — BT-4449: each warning is a `#{message, hint?}`
 //!   map, the diagnostic hint kept as its own field
 
@@ -207,6 +209,7 @@ mod diagnostics_class_hierarchy;
 mod dispatch_and_hierarchy_meta;
 mod expect_at_the_prompt;
 mod expression_assignment;
+mod format_source;
 mod load_project_parity;
 mod module_naming_and_misc;
 mod protocol_sources_wire;

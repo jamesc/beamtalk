@@ -701,7 +701,8 @@ resolve_class_def_entry(#{source := Current} = Base, ClassNameBin, LiveSource, D
             span_error_entry(Base, <<>>, Reason)
     end.
 
-%% Whether the image has had the definition that the file has now.
+%% Whether the image has had the definition that the file has now. The class's own text can
+%% be laid out while its file is not: saving a method does that.
 -spec is_known_definition(binary(), binary(), binary(), binary()) -> boolean().
 is_known_definition(DiskDefinition, ClassNameBin, LiveSource, Current) ->
     Live =
@@ -718,7 +719,7 @@ is_known_definition(DiskDefinition, ClassNameBin, LiveSource, Current) ->
         {ok, Definition} <- [beamtalk_workspace_changelog:read_prev_source_body(E)]
     ],
     lists:any(
-        fun(Known) -> string:trim(Known, trailing) =:= string:trim(DiskDefinition, trailing) end,
+        fun(Known) -> beamtalk_workspace_layout:is_same_definition(Known, DiskDefinition) end,
         Live ++ Pending
     ).
 
@@ -1430,10 +1431,7 @@ is_protocol(NameBin) ->
 %% `undefined` when it is nowhere.
 -spec current_class_source(binary()) -> binary() | undefined.
 current_class_source(ClassNameBin) ->
-    case beamtalk_workspace_class_source:find(ClassNameBin) of
-        Source when is_list(Source) -> unicode:characters_to_binary(Source);
-        undefined -> undefined
-    end.
+    beamtalk_workspace_class_source:text(ClassNameBin).
 
 -doc """
 Emit a `"remove-class"` ChangeLog entry for a just-completed

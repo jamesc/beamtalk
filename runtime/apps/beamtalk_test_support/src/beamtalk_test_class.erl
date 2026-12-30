@@ -28,6 +28,7 @@ its name, never by a process (ADR 0167). Replaces the per-file `start_class/N`, 
     snapshot_instances/1,
     stop_instances_since/1,
     live_names/0,
+    classless_modules/0,
     remove_since/1
 ]).
 
@@ -167,9 +168,23 @@ Remove every class outside the standard library that declares something secret, 
 declaration can't be read, and unload its module. While one is there, no crash shows the text of its error
 (`beamtalk_actor_redaction:may_name_secrets/2`), so a test of such a text calls this first. A
 test that needs one of them again loads it with `fixture/1` or `ensure_fixture_loaded/2`.
+
+The Erlang module behind a `native:` class says what that class declares only once it is loaded.
+So each is loaded first, or the class counts from the moment that a test loads it (BT-7468).
 """.
 -spec forget_secrets() -> ok.
 forget_secrets() ->
+    lists:foreach(
+        fun code:ensure_loaded/1,
+        [
+            Native
+         || Module <- erlang:loaded(),
+            beamtalk_module_name:is_user_class_module(Module),
+            {ok, Meta} <- [beamtalk_class_metadata:read_meta_detailed(Module)],
+            Native <- [beamtalk_class_registry:meta_backing_module(Meta)],
+            Native =/= none
+        ]
+    ),
     Classes = beamtalk_class_metadata:foldl_modules(
         fun({Class, Module}, Found) ->
             case beamtalk_module_name:is_stdlib_module(Module) of
@@ -266,10 +281,46 @@ stored source and the compiler server's copy all go; no ChangeLog entry is writt
 the two in the setup and teardown of a suite that loads a class per test: each class left
 behind is part of every later compile request, in that suite and in all after it
 (BT-6158).
+
+A module that a class has moved out of, as by a rename, goes too. The runtime keeps it for
+the actors that still run it, so a node that ran the flush suites had about a thousand, each
+of which a sync asks every process about (BT-7498). So does the module of each evaluation, if
+the server that uses their names again isn't there (`beamtalk_eval_module_pool`).
 """.
 -spec remove_since([atom()]) -> ok.
 remove_since(Before) ->
-    lists:foreach(fun remove_with_subclasses/1, live_names() -- Before).
+    lists:foreach(fun remove_with_subclasses/1, live_names() -- Before),
+    lists:foreach(fun unload_unused/1, classless_modules() ++ evaluated_modules()).
+
+-doc """
+The class modules outside the standard library that no class runs in. Not one that is in a
+directory of the code path, as a fixture's: a test that wants it finds it there again.
+""".
+-spec classless_modules() -> [module()].
+classless_modules() ->
+    Used = beamtalk_class_registry:module_to_class_map(),
+    [
+        Module
+     || Module <- erlang:loaded(),
+        beamtalk_module_name:is_user_class_module(Module),
+        not is_map_key(Module, Used),
+        code:where_is_file(atom_to_list(Module) ++ ".beam") =:= non_existing
+    ].
+
+-spec evaluated_modules() -> [module()].
+evaluated_modules() ->
+    case whereis(beamtalk_eval_module_pool) of
+        undefined ->
+            [M || M <- erlang:loaded(), beamtalk_module_name:repl_eval_index(M) =/= error];
+        _Pool ->
+            []
+    end.
+
+%% One that a process still runs stays.
+-spec unload_unused(module()) -> ok.
+unload_unused(Module) ->
+    _ = code:soft_purge(Module) andalso code:delete(Module) andalso code:soft_purge(Module),
+    ok.
 
 remove_with_subclasses(Name) ->
     lists:foreach(

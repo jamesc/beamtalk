@@ -1277,8 +1277,9 @@ defmodule BtAttach.Workspace do
   # are workspace-global reflection), so `self()` is passed only to satisfy `request/3`'s arity. The `{:value, _}`
   # term is returned verbatim — `encode/2` (JSON) is never invoked, so the
   # wire-shaped rows arrive live over distribution (BT-2399 / ADR 0096).
-  defp dispatch_browse(op, params) when is_binary(op) and is_map(params) do
-    case request_op(op, params, self(), @rpc_long_timeout) do
+  defp dispatch_browse(op, params, timeout \\ @rpc_long_timeout)
+       when is_binary(op) and is_map(params) do
+    case request_op(op, params, self(), timeout) do
       {:value, value} -> {:value, value}
       {:error, reason} -> {:error, reason}
       {:badrpc, reason} -> {:error, {:unreachable, reason}}
@@ -2007,17 +2008,16 @@ defmodule BtAttach.Workspace do
       "author_kind" => "human"
     }
 
-    case dispatch_browse("save-method", maybe_put_param(params, "base_version", base_version)) do
-      {:value, %{"class" => class_bin, "warnings" => [_ | _] = warnings}} ->
-        {:ok, to_string(class_bin), Enum.map(warnings, &to_string/1)}
-
-      {:value, %{"class" => class_bin}} ->
-        {:ok, to_string(class_bin)}
-
-      other ->
-        edit_error(other)
-    end
+    params = maybe_put_param(params, "base_version", base_version)
+    edited(dispatch_browse("save-method", params))
   end
+
+  # What an edit of a class answers: its name, and what there is to say about it.
+  defp edited({:value, %{"class" => class, "warnings" => [_ | _] = warnings}}),
+    do: {:ok, to_string(class), Enum.map(warnings, &to_string/1)}
+
+  defp edited({:value, %{"class" => class}}), do: {:ok, to_string(class)}
+  defp edited(other), do: edit_error(other)
 
   @doc """
   Create a brand-new class from a source String at a target path (ADR 0082
@@ -2061,6 +2061,28 @@ defmodule BtAttach.Workspace do
       other ->
         edit_error(other)
     end
+  end
+
+  @doc """
+  Give `class` the comment `comment`, plain text without the `///` (BT-7490,
+  `save-class-comment`). It runs at once, and `flush/0` writes it to the file.
+
+  `base_version` is the `"comment_version"` that `browse_class_definition/1` answered for
+  the comment the edit started from; with another one there now it is refused as
+  `stale_edit`. With `nil` it replaces whatever there is. Answers as `save_method/6` does.
+  """
+  def save_class_comment(class, comment, base_version, author)
+      when is_binary(class) and is_binary(comment) and is_binary(author) and
+             (is_nil(base_version) or is_binary(base_version)) do
+    params = %{
+      "class" => class,
+      "comment" => comment,
+      "author" => author,
+      "author_kind" => "human"
+    }
+
+    params = maybe_put_param(params, "base_version", base_version)
+    edited(dispatch_browse("save-class-comment", params))
   end
 
   @doc """
@@ -2939,14 +2961,60 @@ defmodule BtAttach.Workspace do
       )
 
   @doc """
-  The branch that is checked out, the remote a push of it goes to, and that remote's
-  default branch as far as it is known without asking it: `{:ok, %{name:, remote:,
-  main:}}`, each nil if there is none, or `{:error, reason}`.
+  The branch that is checked out, the remote a push of it goes to and that remote's
+  default branch as far as it is known without asking it (`name`, `remote`, `main`), how
+  many commits are still to push (`unpushed`), the address where the pushed branch
+  becomes a pull request (`page`) and the push as a line for the terminal (`command`):
+  `{:ok, map}`, each nil if there is none, or `{:error, reason}`.
   """
   def git_branch do
     case dispatch_browse("git-branch", %{}) do
-      {:value, %{"branch" => name, "remote" => remote, "main" => main}} ->
-        {:ok, %{name: null_to_nil(name), remote: null_to_nil(remote), main: null_to_nil(main)}}
+      {:value, %{"branch" => name, "unpushed" => unpushed} = value} ->
+        {:ok,
+         %{
+           name: null_to_nil(name),
+           remote: null_to_nil(value["remote"]),
+           main: null_to_nil(value["main"]),
+           unpushed: unpushed,
+           page: null_to_nil(value["page"]),
+           command: null_to_nil(value["command"])
+         }}
+
+      other ->
+        git_result_error(other)
+    end
+  end
+
+  # The workspace gives a push 15 min and the calls before it 2 min in all, and its answer
+  # to one that took longer has to arrive as well.
+  @rpc_push_timeout :timer.minutes(18)
+
+  @doc """
+  Push `branch`, which has to be the one that is checked out, to its remote. Returns
+  `{:ok, %{pushed:, remote:, main:, page:}}`; `pushed` is false when it is the remote's
+  default branch and `main_too` is false, and nothing was sent then.
+
+  The workspace has no ssh agent in its environment, so it gets the address of this
+  front's.
+  """
+  def git_push(branch, main_too) when is_binary(branch) and is_boolean(main_too) do
+    params = %{"branch" => branch, "main_too" => main_too}
+
+    params =
+      case System.get_env("SSH_AUTH_SOCK") do
+        socket when socket in [nil, ""] -> params
+        socket -> Map.put(params, "ssh_auth_sock", socket)
+      end
+
+    case dispatch_browse("git-push", params, @rpc_push_timeout) do
+      {:value, %{"pushed" => pushed, "remote" => remote} = value} ->
+        {:ok,
+         %{
+           pushed: pushed,
+           remote: remote,
+           main: null_to_nil(value["main"]),
+           page: null_to_nil(value["page"])
+         }}
 
       other ->
         git_result_error(other)

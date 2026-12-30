@@ -518,22 +518,17 @@ pub(crate) fn write_atomic(
 /// [`write_atomic`] pays would only slow every build (BT-5075).
 pub(crate) fn write_atomic_if_changed(
     path: &Utf8Path,
-    contents: &str,
+    contents: impl AsRef<[u8]>,
     tmp_prefix: &str,
 ) -> std::io::Result<()> {
-    if fs::read(path).is_ok_and(|existing| existing == contents.as_bytes()) {
+    let contents = contents.as_ref();
+    if fs::read(path).is_ok_and(|existing| existing == contents) {
         return Ok(());
     }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    write_atomic_impl(
-        path.as_std_path(),
-        contents.as_bytes(),
-        tmp_prefix,
-        false,
-        false,
-    )
+    write_atomic_impl(path.as_std_path(), contents, tmp_prefix, false, false)
 }
 
 /// The one atomic file write for the CLI (BT-5017): stage the bytes in a

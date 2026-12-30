@@ -606,6 +606,22 @@ web name:
     cd editors/liveview
     exec mix phx.server
 
+# Open the pages of the IDE with a real project in Chromium and WebKit and report by rules
+# what looks broken (BT-7493, scripts/look/README.md). Needs `just build`. The first time it
+# fetches beamtalk-willow and the two browsers.
+#   just look-check                 every page, 1280 and 390 pixels, light and dark
+#   just look-check class talk      only these pages (names: editors/liveview/look/pages.js)
+#   just look-check --no-build class --browser webkit --width 390 --scheme dark
+[unix]
+look-check *args:
+    @{{py}} -I editors/liveview/look/look_check.py {{args}}
+
+# Test the rules of `look-check`: each with a fault put in on purpose, in both browsers.
+# Needs the browsers, which `look-check` installs; the nightly runs it before the look.
+[unix]
+test-look-rules:
+    @LOOK_PLAYWRIGHT="${LOOK_PLAYWRIGHT:-$PWD/editors/liveview/assets}" node --test scripts/look/test_rules.js scripts/look/test_look.js
+
 # Run the LiveView IDE as a NON-LOCALHOST authenticated front (ADR 0091).
 # Like `web`, but starts the server in prod mode behind OIDC + HTTPS, with the
 # dist cookie provisioned to Phoenix as an INFRASTRUCTURE SECRET (a file), never
@@ -1083,7 +1099,7 @@ lint-repo: \
     test-workflow-paths
 
 # Lint (BT-5089): every `just <recipe>` and repo path named in the contributor docs
-# (AGENTS.md, CONTRIBUTING.md, docs/agents, docs/development, four ADRs' paths)
+# (AGENTS.md, CONTRIBUTING.md, docs/development, four ADRs' paths)
 # exists. Intended historical references live in scripts/ci/docs-refs-allowlist.txt.
 # Also (BT-6180) each ADR's `## Status` word matches its docs/ADR/README.md row (check_adr_status.py).
 lint-docs-refs:

@@ -79,7 +79,7 @@ See `docs/ADR/0096-system-browser-data-source.md`.
 
 -export([handle/4, handle_term/4, describe_ops/0]).
 %% For `save-method`'s check that an edit started from what runs now.
--export([method_version/3]).
+-export([method_source/3, method_text/3, method_version/3, version_of/1, comment_version/1]).
 
 %% `info_fields/1` (method_info() -> {Line, SourceStatus, Provenance}),
 %% `row_doc_signature/5` (the synthetic-only doc/signature
@@ -608,7 +608,7 @@ method_text_fields(ClassName, ClassSide, Selector, _SourceStatus) ->
                 method_field(MethodObj, '__source__'),
                 method_field(MethodObj, '__doc__'),
                 method_field(MethodObj, '__signature__'),
-                version_of(ClassName, MethodObj)
+                version_of(text_of(ClassName, MethodObj))
             };
         undefined ->
             {null, null, null, null};
@@ -637,6 +637,15 @@ For a protocol it is the version of the method it provides.
 -spec method_version(binary(), instance | class, binary()) ->
     binary() | unknown | unreadable.
 method_version(ClassNameBin, Side, SelectorBin) ->
+    version_of(method_text(ClassNameBin, Side, SelectorBin)).
+
+-doc """
+The source that `method_version/3` is the version of: `none`, `unknown` and `unreadable`
+as there.
+""".
+-spec method_text(binary(), instance | class, binary()) ->
+    {ok, binary()} | none | unknown | unreadable.
+method_text(ClassNameBin, Side, SelectorBin) ->
     case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
         {ok, ClassName} ->
             case
@@ -648,17 +657,17 @@ method_version(ClassNameBin, Side, SelectorBin) ->
                 {false, _} ->
                     unknown;
                 {true, {error, _}} ->
-                    ?NO_METHOD_VERSION;
+                    none;
                 {true, {ok, Selector}} ->
                     case provision_source(ClassName, Side =:= class, Selector) of
                         {ok, Provision} ->
-                            version_of_source(Provision);
+                            {ok, Provision};
                         unreadable ->
                             unreadable;
                         none ->
                             case read_method(ClassName, Side =:= class, Selector) of
                                 undefined -> unreadable;
-                                Method -> version_of(ClassName, Method)
+                                Method -> text_of(ClassName, Method)
                             end
                     end
             end;
@@ -666,18 +675,74 @@ method_version(ClassNameBin, Side, SelectorBin) ->
             unknown
     end.
 
+-doc "The source that `method_text/3` answers, `undefined` when there is none to read.".
+-spec method_source(binary(), instance | class, binary()) -> binary() | undefined.
+method_source(ClassNameBin, Side, SelectorBin) ->
+    case method_text(ClassNameBin, Side, SelectorBin) of
+        {ok, Source} -> Source;
+        _ -> undefined
+    end.
+
+-doc """
+The version of the comment that `ClassName` has now, `<<"none">>` without one,
+`unknown` when the class is not loaded, or `unreadable` when the compiler did not
+answer. It is the `comment_version` that
+`browse-class-definition` answers.
+""".
+-spec comment_version(binary()) -> binary() | unknown | unreadable.
+comment_version(ClassNameBin) ->
+    case beamtalk_runtime_api:find_class(ClassNameBin) of
+        {ok, ClassName} ->
+            {_Comment, Version} = comment_of(ClassName),
+            Version;
+        _ ->
+            unknown
+    end.
+
+%% The comment and its version, from the text that `save-class-comment` changes. The
+%% running class can have another one (`doc:`), which no save replaces. A class without a
+%% text has no comment to save, so there the running one is as good.
+-spec comment_of(atom()) -> {binary() | null, binary() | unreadable}.
+comment_of(ClassName) ->
+    ClassNameBin = atom_to_binary(ClassName),
+    case beamtalk_workspace_class_source:find(ClassNameBin) of
+        undefined ->
+            with_version(class_doc(ClassName));
+        Source ->
+            Text = beamtalk_repl_loader_support:encode_source(Source),
+            case beamtalk_compiler:class_definition_source(Text, ClassNameBin) of
+                {ok, _Definition, _Fields, none} -> with_version(null);
+                {ok, _Definition, _Fields, Comment} -> with_version(Comment);
+                {error, _Reason, _Message} -> {class_doc(ClassName), unreadable}
+            end
+    end.
+
+-spec with_version(binary() | null) -> {binary() | null, binary()}.
+with_version(Comment) -> {Comment, version_of_comment(Comment)}.
+
+-spec version_of_comment(binary() | null) -> binary().
+version_of_comment(null) -> ?NO_METHOD_VERSION;
+version_of_comment(Comment) -> version_of_source(Comment).
+
 %% The class-side read walks the superclasses, so an inherited method can come
 %% back; a save makes a new method here, not a new version of that one.
--spec version_of(atom(), term()) -> binary().
-version_of(ClassName, #{'__defining_class__' := ClassName} = MethodObj) ->
+-spec text_of(atom(), term()) -> {ok, binary()} | none.
+text_of(ClassName, #{'__defining_class__' := ClassName} = MethodObj) ->
     case method_field(MethodObj, '__source__') of
-        null ->
-            ?NO_METHOD_VERSION;
-        Source ->
-            version_of_source(Source)
+        null -> none;
+        Source -> {ok, Source}
     end;
-version_of(_ClassName, _MethodObj) ->
-    ?NO_METHOD_VERSION.
+text_of(_ClassName, _MethodObj) ->
+    none.
+
+-doc "The version of what `method_text/3` answers.".
+-spec version_of
+    ({ok, binary()} | none) -> binary();
+    (unknown) -> unknown;
+    (unreadable) -> unreadable.
+version_of({ok, Source}) -> version_of_source(Source);
+version_of(none) -> ?NO_METHOD_VERSION;
+version_of(Unknown) -> Unknown.
 
 -spec version_of_source(binary()) -> binary().
 version_of_source(Source) ->
@@ -765,6 +830,7 @@ browse_class_definition(ClassName) ->
                 beamtalk_runtime_api:is_abstract(ClassName)
             end),
             Slots = state_slots(ClassName, Meta),
+            {Comment, CommentVersion} = comment_of(ClassName),
             {Definition, State} =
                 case source_definition(ClassName, SourceFile, Slots) of
                     {ok, Text, SourceSlots} ->
@@ -783,7 +849,14 @@ browse_class_definition(ClassName) ->
                 <<"category">> => category_of(ModName),
                 <<"definition">> => Definition,
                 <<"state">> => State,
-                <<"comment">> => class_doc(ClassName),
+                <<"comment">> => Comment,
+                %% What `save-class-comment` takes as its `base_version`; `null` when it
+                %% could not be read.
+                <<"comment_version">> =>
+                    case CommentVersion of
+                        unreadable -> null;
+                        _ -> CommentVersion
+                    end,
                 <<"native">> => beamtalk_repl_ops_browse_native:meta_is_native(Meta),
                 <<"backing_module">> =>
                     beamtalk_repl_ops_browse_support:atom_or_null(
@@ -833,7 +906,7 @@ source_definition(ClassName, SourceFile, Slots) ->
             Tracked -> Tracked
         end,
     case is_binary(Source) andalso beamtalk_compiler:class_definition_source(Source, ClassName) of
-        {ok, Text, Fields} ->
+        {ok, Text, Fields, _Comment} ->
             Defaults = maps:from_list(Fields),
             SlotNames = [Name || #{<<"name">> := Name} <- Slots],
             case lists:sort(SlotNames) =:= lists:sort(maps:keys(Defaults)) of

@@ -9,6 +9,8 @@ Guidelines for generating Erlang code and working with the BEAM runtime in the B
 - [OTP Design Principles](https://www.erlang.org/doc/system/design_principles.html) - Official OTP patterns
 - [Erlang Efficiency Guide](https://www.erlang.org/doc/system/efficiency_guide.html) - Performance best practices
 - [Core Erlang Specification](https://www.it.uu.se/research/group/hipe/cerl/) - Core Erlang format
+- [The BEAM Book](https://blog.stenmans.org/theBeamBook/) - How the VM works inside
+- [Gleam compiler](https://github.com/gleam-lang/gleam) - Another compiler from Rust to the BEAM
 
 ---
 
@@ -45,10 +47,10 @@ When generating Core Erlang or Erlang source:
 - `-moduledoc "Module purpose here".` after `-behaviour` for the module summary
 - `-doc "Function purpose here".` before each exported function
 - Do **not** use `-doc false` for internal helpers — keep docs visible for developers and tooling
-- Include DDD Context annotation using **triple `%`** (module-level style): `%%% **DDD Context:** ContextName` — never `%%`
+- A line `%%% **DDD Context:** ContextName` isn't required in a new module. Leave the ones that are there. If you write one, use **triple `%`** (module-level style), never `%%`, and a label from the table
 - Reference: [EEP-59](https://www.erlang.org/eeps/eep-0059), [EEP-48](https://www.erlang.org/eeps/eep-0048)
 
-**Valid DDD Context labels** (use exactly one of these 7):
+**DDD Context labels:**
 
 | Context | Used for |
 |---|---|
@@ -78,6 +80,12 @@ module 'my_module' ['main'/0]
 - Generate unique variable names to avoid shadowing (use counters: `_cor0`, `_cor1`)
 - Preserve source locations in annotations for error messages
 - Quote all atoms: `'module_name'`, `'function_name'`
+
+**The Rust code that writes it** uses only the `Document` / `docvec!` API with typed leaves
+([ADR 0089](../ADR/0089-typed-document-leaves.md)):
+- **Leaves:** `leaf::atom`, `leaf::var`, `leaf::string_lit`, `leaf::int_lit`, `leaf::fname`, `leaf::binary_lit` and the others in `leaf`. Never `format!()` or joined strings, not even for an atom, an arity or a map key. Convert older code of that kind when you meet it.
+- **Structure** (`let`, `case`, `try`, `do`, `call`, `primop`) comes from the constructors in `beamtalk_cerl_doc::form`: `let_in`, `case_of` with `clause`, `try_of_catch`, `seq`, `call`, `primop`. Don't write `"let "`, `" in "` or `"catch <"` as strings.
+- **The shared shapes** for `try` and for wrapping an error are `try_catch_doc` and `wrap_and_reraise_doc` (`crates/beamtalk-codegen/src/core_erlang/exception_forms.rs`).
 
 **Variable Generation:**
 ```erlang
@@ -159,7 +167,7 @@ While an actor callback runs, the actor state map lives in one cell owned by `be
 
 ## Error Handling - CRITICAL
 
-**NO bare tuple errors EVER!** All errors MUST use the structured `#beamtalk_error{}` system.
+**No error reaches the user as a bare tuple.** Every error that a user can see MUST be a structured `#beamtalk_error{}`. A helper inside the runtime may return `{ok, V} | {error, R}` if the public boundary translates it.
 
 ### Structured Error Records
 
@@ -180,7 +188,7 @@ error(Error2).
 When generating Core Erlang, ALWAYS use `beamtalk_error` module calls:
 
 ```erlang
-%% ❌ WRONG - bare tuple errors are FORBIDDEN
+%% ❌ WRONG - a bare tuple or atom reaches the user
 call 'erlang':'error'({'some_error', 'message'})
 call 'erlang':'error'('simple_atom')
 
@@ -216,6 +224,10 @@ When generating hints in Core Erlang, use the binary literal format:
 In codegen, `leaf::binary_lit` writes this form. For a text the module carries as data (a
 source, a doc comment, a signature) use `leaf::embedded_text`: the same literal in the `.beam`,
 at about a fiftieth of the `.core` text.
+
+### Values in Error Texts and Logs
+
+A term that is written with `~p` or `~w` may hold a value with a secret field. `beamtalk_error:format_text/2` and `term_text/1` redact those fields. `just lint-banned-patterns` reports only `chars_to_binary(io_lib:format(...))`. With `iolist_to_binary` or a bare `io_lib:format`, redact a term that may hold a value yourself: `beamtalk_value_redaction:redact/1`.
 
 ### Benefits
 
@@ -692,7 +704,7 @@ supervisor_restart_test() ->
     {ok, SupPid} = my_sup:start_link(),
     [{_, ChildPid, _, _}] = supervisor:which_children(SupPid),
     exit(ChildPid, kill),
-    %% Wait with beamtalk_test_wait, never a bare timer:sleep (AGENTS.md)
+    %% Wait with beamtalk_test_wait, never a bare timer:sleep (testing-strategy.md)
     beamtalk_test_wait:until(fun() ->
         case supervisor:which_children(SupPid) of
             [{_, P, _, _}] when is_pid(P) -> P =/= ChildPid;
@@ -782,6 +794,8 @@ immutable_primitive_error(Class, FieldName) ->
 ---
 
 ## Workspace→Runtime Cross-Context Coupling Rules
+
+`beamtalk_workspace` is built on `beamtalk_runtime` and `beamtalk_stdlib`, which call each other. Don't add a direct call from `beamtalk_runtime` to a module of the workspace: go through `beamtalk_workspace_callback`. Older code still calls the workspace without it: `beamtalk_logging_config` and `beamtalk_stdlib_test` directly, `beamtalk_class_refactor` and `beamtalk_behaviour_intrinsics` through `erlang:apply/3`.
 
 The Workspace context (DDD Context: `Workspace Context`) is a *customer* of the Object System context and the Hot Reload context. These rules govern direct calls from workspace source files to **Object System and Hot Reload internals only**. Shared infrastructure modules (`beamtalk_error`, `beamtalk_actor`, etc.) that are used across all contexts are not subject to these rules.
 

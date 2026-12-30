@@ -9,8 +9,8 @@
 `Workspace flush` and `Workspace flush:` implementation (ADR 0082 Phase 2;
 destructive tiering per ADR 0113 Phase 2).
 
-Writes pending ChangeLog entries to disk via trivia-preserving byte-span splice
-(no AST reprint), atomically (`<file>.tmp` → atomic rename), with external-edit
+Writes pending ChangeLog entries to disk via trivia-preserving byte-span splice,
+laid out as `beamtalk fmt` does it, atomically (`<file>.tmp` → atomic rename), with external-edit
 conflict detection and post-write pruning of the affected entries from the
 active view.
 
@@ -56,6 +56,17 @@ each splice leaves earlier byte offsets untouched.
 
 For `kind: #'new-class'` entries: the `targetPath` must not exist on disk; the
 full source is written, with the edits made to the class since spliced in.
+
+## Layout (BT-7486)
+
+The spliced text is laid out by the formatter of `beamtalk fmt` before it is staged
+(`beamtalk_workspace_layout:file_text/4`), so a file that `fmt-check` accepts is still
+accepted after a flush. A file that wasn't formatted before gets the splice and nothing
+else. When the formatter refuses the text, the splice is written as it is, with a warning.
+
+An edit whose recorded span no longer fits, because an earlier flush wrote other edits of
+the file, is found by name. It is written only over the exact bytes that it replaces; else
+it is a conflict, as after an external edit.
 
 ## Atomicity (single-file)
 
@@ -1183,6 +1194,7 @@ prepare_new_class(File, Entries, New, Edits) ->
                     stage_new_class(
                         File,
                         Entries,
+                        Body,
                         beamtalk_workspace_flush_sites:apply_splices(Body, Edits)
                     );
                 {error, Reason} ->
@@ -1203,14 +1215,16 @@ prepare_new_class(File, Entries, New, Edits) ->
                 )}
     end.
 
-stage_new_class(File, Entries, {ok, Body}) ->
+%% `Recorded` is the class as it was made, already laid out unless the formatter refused it.
+stage_new_class(File, Entries, Recorded, {ok, Edited}) ->
+    Body = beamtalk_workspace_layout:file_text(File, Recorded, Edited, Entries),
     case beamtalk_workspace_flush_support:stage(File, none, Body, Entries) of
         {ok, Tmp} ->
             {ok, #prepared{file = File, tmp = Tmp, entries = Entries, pre_existing = false}};
         NotStaged ->
             NotStaged
     end;
-stage_new_class(_File, _Entries, NotSpliced) ->
+stage_new_class(_File, _Entries, _Recorded, NotSpliced) ->
     NotSpliced.
 
 %%% ----------------------------------------------------------------------------

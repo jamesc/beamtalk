@@ -158,6 +158,15 @@ impl std::fmt::Display for FormatError {
 
 impl std::error::Error for FormatError {}
 
+impl FormatError {
+    /// Why the text was refused, for a caller that has no file to leave unchanged.
+    #[must_use]
+    pub fn reason(&self) -> String {
+        self.to_string()
+            .replace("; the file was left unchanged", "")
+    }
+}
+
 /// Checks that `formatted` is a faithful rewrite of `source`, whose parse is
 /// `module`. See the module docs for what "faithful" means.
 pub(super) fn verify_round_trip(

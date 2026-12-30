@@ -693,7 +693,7 @@ Phases, each its own PR or small epic; `/plan-adr` turns these into issues.
 
 **Phase 0: statuses and holds (S).** Mark ADR 0132 and ADR 0128 Superseded
 by this ADR, amend ADR 0041's claim, update `docs/beamtalk-language-features.md`
-§Blocks and `docs/agents/expanded.md`. Close BT-3872 (#4374 unmerged),
+§Blocks and `docs/development/state-threading.md`. Close BT-3872 (#4374 unmerged),
 BT-3873, BT-3874, BT-3885 follow-ups and BT-3893; close BT-3865 as
 superseded.
 
@@ -800,8 +800,7 @@ to BT-3902.
   BT-3895, BT-3885
 - Related ADRs: ADR 0041 (amended), ADR 0128 (superseded), ADR 0132
   (superseded), ADR 0131, ADR 0130, ADR 0120, ADR 0118, ADR 0111, ADR 0122
-- Documentation: `docs/beamtalk-principles.md` §4; `docs/agents/expanded.md`
-  § State-Threading Codegen; `docs/development/debugging.md` § ThreadedIr
+- Documentation: `docs/beamtalk-principles.md` §4; `docs/development/state-threading.md`; `docs/development/debugging.md` § ThreadedIr
   verifier; `crates/beamtalk-core/src/state_threading_selectors.rs`
 - Prior art: Cog VM "remote temp vectors" (Eliot Miranda, *Closures*,
   Cog blog 2008); Pony reference capabilities; Erlang `lists:foldl`

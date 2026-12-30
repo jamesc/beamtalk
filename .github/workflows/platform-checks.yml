@@ -1,12 +1,12 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
 
-# The macOS / Windows / desktop platform checks, defined once (BT-6051).
+# The macOS / desktop platform checks, defined once (BT-6051).
 #
 # Called by by-label.yml (a PR with `ci:all-platforms`), by ci-platforms.yml (a dispatch, a
 # push to main that changes the dependency set) and by nightly.yml (every night, in
 # place of ci-platforms.yml's own schedule). Before BT-6051 the two workflows
-# each ran this job on a schedule, and nightly.yml's macOS and Windows jobs ran
+# each ran this job on a schedule, and nightly.yml's macOS jobs ran
 # the whole Rust suite again on top. The caller decides *when*; the steps live
 # here and nowhere else. scripts/ci/test_ci_platforms.py pins the shard set.
 
@@ -16,7 +16,7 @@ on:
   workflow_call:
     inputs:
       desktop:
-        description: Also run the Tauri desktop crate tests on all three OSes (not on a cache-warming push)
+        description: Also run the Tauri desktop crate tests on Linux and macOS (not on a cache-warming push)
         type: boolean
         default: true
       runtime-paths:
@@ -33,25 +33,21 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  # ─── macOS / Windows fast checks ───────────────────────────────────────
+  # ─── macOS fast checks ───────────────────────────────────────
   platform-check:
     # Each OS's Rust tests are sharded (below).
     name: platform-check (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
     strategy:
       fail-fast: false
       matrix:
-        # macOS and Windows only: Linux build, lint and tests are ci.yml's
+        # macOS only (Windows went with BT-7532): Linux build, lint and tests are ci.yml's
         # lint / test-rust / test-corpus jobs.
-        # Pin Windows to 2022: erlef/setup-beam@v1 doesn't support win25 (windows-2025) yet
         #
-        # Both OSes run `test-rust-platform` in `shards` nextest partitions.
-        # Unsharded, macOS hit the 45-minute step limit with every test passing
-        # (BT-5771), and then Windows did: its test run alone takes 15-23 min, and
-        # a cold Rust cache adds up to 9 min of build (BT-6846). Each shard builds;
+        # It runs `test-rust-platform` in `shards` nextest partitions. Unsharded, it
+        # hit the 45-minute step limit with every test passing (BT-5771). Each shard builds;
         # the last also lints; shard 1 runs the doctests and the EUnit/drift steps,
         # and checks that the shards together list every test exactly once
-        # (`just check-rust-platform-partition`, on each OS: the test list differs
-        # between them). scripts/ci/test_ci_platforms.py pins the shard set, and
+        # (`just check-rust-platform-partition`). scripts/ci/test_ci_platforms.py pins the shard set, and
         # `bt-ci ci-table check` fails if `shards` differs from the
         # `platform-checks` entry of scripts/ci/ci-table.toml.
         include:
@@ -61,15 +57,9 @@ jobs:
           - os: macos-latest
             shard: 2
             shards: 2
-          - os: windows-2022
-            shard: 1
-            shards: 2
-          - os: windows-2022
-            shard: 2
-            shards: 2
     runs-on: ${{ matrix.os }}
     # 60 (BT-5273). A cold Rust cache costs 12-15 min of dependency build on top of
-    # a ~20 min warm run, and the 40 min limit was being hit on Windows and macOS. A
+    # a ~20 min warm run, and the 40 min limit was being hit. A
     # job the timeout cancels never reaches the post step that saves the cache, so
     # main's cache stayed cold on every run and every PR started cold too (the
     # daily schedule on main failed or was cancelled at 40 min for days). The build
@@ -86,7 +76,6 @@ jobs:
         uses: ./.github/actions/setup-beamtalk
         with:
           erlang-cache: 'true'
-          # Named so nightly.yml's `windows` can restore it.
           rust-cache-shared-key: platform-check
           # Only main saves. A cache saved from a PR is scoped to that PR's ref, so
           # it never helps another PR and only crowds main's entries out (BT-4609).
@@ -103,9 +92,7 @@ jobs:
       - name: Install cargo-nextest
         uses: ./.github/actions/install-nextest
 
-      # Node.js only needed on Linux for fmt-check-js (Windows fmt-check skips JS/Erlang checks)
       - name: Setup Node.js
-        if: runner.os != 'Windows'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version-file: .tool-versions
@@ -122,7 +109,7 @@ jobs:
 
       # build first so the lints and tests reuse its artifacts.
       # Full test-stdlib/test-bunit/test-runtime run only in the Linux-only 'test' job.
-      # The full Rust suite (`test-rust`) runs on Linux only; macOS and Windows run
+      # The full Rust suite (`test-rust`) runs on Linux only; macOS runs
       # `test-rust-platform`, which skips the two pure compiler crates whose
       # platform-independent corpus tests were ~15 of the step's ~21 minutes per OS
       # (a nextest filterset, so the test build reuses `just build`'s artifacts).
@@ -165,18 +152,16 @@ jobs:
             echo "No nextest JUnit report found"
             exit 0
           fi
-          # The Windows image's Python is `python`; `python3` there can be the Store alias stub.
-          if [ "$RUNNER_OS" = Windows ]; then py=python; else py=python3; fi
-          "$py" -I scripts/ci/nextest_slowest.py "$junit" "Rust tests (test-rust-platform)" --binaries 10 --tests 20 | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I scripts/ci/nextest_slowest.py "$junit" "Rust tests (test-rust-platform)" --binaries 10 --tests 20 | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Path-confinement and git EUnit tests (BT-5746)
         if: ${{ inputs.runtime-paths && matrix.shard == 1 }}
-        # The full test-runtime runs on macOS/Windows only nightly, and the
+        # The full test-runtime runs on macOS only nightly, and the
         # nightly caller leaves this step off (`runtime-paths: false`): the
         # full run already contains these modules (BT-6051). These modules
         # pin the project-root confinement (BT-5727), whose canonical-path, case,
         # symlink and line-ending behaviour differs per OS, so a PR changing it
-        # meets Windows before it merges when it carries `ci:all-platforms`.
+        # meets macOS before it merges when it carries `ci:all-platforms`.
         timeout-minutes: 15
         run: just test-runtime-paths
 
@@ -186,12 +171,11 @@ jobs:
         # docs/development/surface-parity.md. Fails fast on inventory drift.
         run: just check-surface-drift
 
-  # ─── Desktop app (Tauri) crate tests (BT-3061), all three OSes ─────────
+  # ─── Desktop app (Tauri) crate tests (BT-3061), Linux and macOS ─────────
   # desktop/src-tauri is excluded from the root Cargo workspace (root
   # Cargo.toml's `exclude`, see desktop/README.md) because it needs the
   # Tauri toolchain — webkit2gtk-4.1/glib/gtk3 dev packages on Linux;
-  # WebView2 (preinstalled) on Windows and WKWebView (part of the OS) on
-  # macOS need no extra packages — that the rest of the workspace doesn't
+  # WKWebView (part of the OS) on macOS needs no extra packages — that the rest of the workspace doesn't
   # require, so `just build`/`just test`'s `cargo build --workspace` never
   # touches it. That left this crate's `#[cfg(test)]` unit tests (e.g.
   # `commands::tests::locked_recovers_from_a_poisoned_mutex`) running only
@@ -211,12 +195,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Same OS set as the old ci.yml job (including the win25 pin), not
-        # desktop-release.yml's full release matrix: that workflow also builds
+        # Not desktop-release.yml's full release matrix: that workflow also builds
         # macos-15-intel as a second *shipping* architecture, but this crate's
         # Rust source has no architecture-specific logic, so one macOS
         # unit-test run is sufficient coverage.
-        os: [ubuntu-latest, macos-latest, windows-2022]
+        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:

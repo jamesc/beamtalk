@@ -99,6 +99,9 @@ compiler_ops_refused_without_compiler_test_() ->
             {<<"save-class">>, #{
                 <<"source">> => <<"Object subclass: Foo">>, <<"path">> => <<"src/Foo.bt">>
             }},
+            {<<"save-class-comment">>, #{
+                <<"class">> => <<"Counter">>, <<"comment">> => <<"Counts.">>
+            }},
             {<<"reload-file">>, #{<<"path">> => <<"src/Foo.bt">>}},
             {<<"try-method">>, #{
                 <<"class">> => <<"Counter">>,
@@ -175,6 +178,7 @@ workspace_ops_refused_in_both_release_variants_test_() ->
             <<"git-unstage">>,
             <<"git-commit">>,
             <<"git-new-branch">>,
+            <<"git-push">>,
             <<"git-revert-file">>
         ],
         Caps <- [?RELEASE, ?RELEASE_WITH_COMPILER]

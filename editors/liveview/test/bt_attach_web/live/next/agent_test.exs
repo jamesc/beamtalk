@@ -740,6 +740,48 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     end
   end
 
+  test "a change of a comment is shown as a difference", %{conn: conn} do
+    view = open(conn)
+
+    ask = fn class, text ->
+      input = %{"class" => class, "comment" => text, "base_version" => "v1"}
+      asks("change_class_comment", input)
+    end
+
+    text = "The Counter class.\n\n## Overview\nCounts."
+    publish(view, status: :running, questions: [ask.("Counter", text)])
+    assert view |> element("#agent-ask-q1 .remove") |> render() =~ "A stubbed class comment."
+    assert view |> element("#agent-ask-q1 .add") |> render() =~ "/// Counts."
+    # The version says nothing to the person.
+    refute view |> element("#agent-ask-q1") |> render() =~ "v1"
+
+    BtAttachWeb.StubWorkspaceClient.put_class_comment("Counter", nil)
+    publish(view, status: :running, questions: [])
+    html = publish(view, status: :running, questions: [ask.("Counter", text)])
+    assert html =~ "Its first comment"
+  end
+
+  test "long texts are compared without looking for every line they share" do
+    lines = fn name, count -> Enum.map_join(1..count, "\n", &"#{name} #{&1}") end
+    before = "first\n" <> lines.("old", 20_000) <> "\nlast"
+    now = "first\n" <> lines.("new", 20_000) <> "\nlast"
+    shown = BtAttachWeb.Live.Next.Agent.difference(before, now)
+
+    assert Enum.frequencies_by(shown, & &1.kind) ==
+             %{context: 2, remove: 20_000, add: 20_000}
+
+    assert [%{text: "first", marker: " "}, %{text: "old 1", marker: "-"} | _] = shown
+
+    assert [%{text: "last", marker: " "}, %{text: "new 20000", marker: "+"} | _] =
+             Enum.reverse(shown)
+
+    # Lines that repeat are not counted twice.
+    same = lines.("a", 600)
+    assert Enum.all?(BtAttachWeb.Live.Next.Agent.difference(same, same), &(&1.kind == :context))
+    longer = BtAttachWeb.Live.Next.Agent.difference(same, same <> "\na 600")
+    assert Enum.count(longer, &(&1.kind == :add)) == 1
+  end
+
   test "a question shows every input of every tool, also one it doesn't know", %{conn: conn} do
     view = open(conn)
     tools = "test/fixtures/agent_tools.json" |> File.read!() |> Jason.decode!()
@@ -948,11 +990,11 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
 
   test "the mode, and a new conversation", %{conn: conn} do
     view = open(conn, %{@idle | entries: [%{id: 1, kind: :note, text: "Hello"}]})
-    assert view |> element(".may-do .on") |> render() =~ "Confirm"
+    assert view |> element(".may-do .on") |> render() =~ "Asks first"
     view |> element(".may-do button", "Auto") |> render_click()
     assert_receive {:asked, {:set_mode, :auto}}
     # Where there is no room for both, the one that is on switches.
-    view |> element(".may-do-one", "Confirm") |> render_click()
+    view |> element(".may-do-one", "Asks first") |> render_click()
     assert_receive {:asked, {:set_mode, :auto}}
     publish(view, mode: :auto, entries: [%{id: 1, kind: :note, text: "Hello"}])
     view |> element(".may-do-one", "Auto") |> render_click()

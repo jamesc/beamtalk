@@ -1,7 +1,7 @@
 # Installation
 
-Beamtalk is distributed as a pre-built binary for Linux, macOS, and Windows,
-plus a VS Code extension for the integrated development experience.
+Beamtalk is distributed as a pre-built binary for Linux and macOS (on Windows, use
+[WSL](#windows)), plus a VS Code extension for the integrated development experience.
 
 ## Requirements
 
@@ -31,18 +31,7 @@ plus a VS Code extension for the integrated development experience.
     ```
     The `Install -minimal` step is required: the archive has no `bin/` until it runs. Do not extract into `~/.erlang` (see the macOS note above). asdf (below) also works but **compiles OTP from source** (30 minutes or more); prefer the prebuilt archive unless you need a version manager.
   - Other Debian/Ubuntu releases: do **not** use `sudo apt install erlang` (too old). Use asdf (below), or the [Erlang Solutions](https://www.erlang.org/downloads) or [RabbitMQ Erlang](https://github.com/rabbitmq/erlang-packages) package repositories, and check `erl` reports a supported OTP (see `otp-support.toml`).
-  - Windows: download the `otp_win64_*.exe` installer from [erlang.org/downloads](https://www.erlang.org/downloads). The installer does **not** put `erl` on PATH (`choco install erlang` is the alternative route). Add the installed `bin` directory (the one containing `erl.exe`; `C:\Program Files\Erlang OTP\bin` for a default install) to your user PATH, preferably via System Properties → Environment Variables → Path → Edit → New, as for Beamtalk's own `bin\` below. From PowerShell instead (this rewrites the user PATH as plain text, so prefer the GUI if it holds `%VAR%` entries):
-    ```powershell
-    $bin = "C:\Program Files\Erlang OTP\bin"   # adjust if you chose another install directory
-    $user = [Environment]::GetEnvironmentVariable("Path", "User")
-    if (($user -split ";") -notcontains $bin) {
-        [Environment]::SetEnvironmentVariable("Path", (($user, $bin | Where-Object { $_ }) -join ";"), "User")
-    }
-    ```
-    Open a **new** terminal and check `erl` reports a supported OTP (see `otp-support.toml`):
-    ```powershell
-    erl -noshell -eval "io:format('~s~n',[erlang:system_info(otp_release)]), halt()."
-    ```
+  - Windows: install [WSL](#windows) and follow the Ubuntu steps in it.
   - Any platform via [asdf](https://asdf-vm.com/) (≥ 0.16). Installing is not enough: select the version and put the asdf shims on PATH (add the `export` to your shell profile):
     ```bash
     asdf plugin add erlang
@@ -87,7 +76,7 @@ curl -fsSL https://beamtalk.dev/install.sh | sh -s -- --nightly   # last nightly
 curl -fsSL https://beamtalk.dev/install.sh | sh -s -- --edge      # latest main commit (linux-x86_64, macos-arm64)
 ```
 
-The `--edge` channel (`BEAMTALK_EDGE=1` environment equivalent) installs the rolling build of the latest `main` commit, so downstream package CI can test against the current tip without waiting for a nightly. Edge is built for linux-x86_64 and macos-arm64 only; on any other target (linux-arm64, macos-x86_64, Windows) the installer stops with "edge is not built for <target>", so use `--nightly` there.
+The `--edge` channel (`BEAMTALK_EDGE=1` environment equivalent) installs the rolling build of the latest `main` commit, so downstream package CI can test against the current tip without waiting for a nightly. Edge is built for linux-x86_64 and macos-arm64 only; on any other target (linux-arm64, macos-x86_64) the installer stops with "edge is not built for <target>", so use `--nightly` there.
 
 Every channel (`edge`, `nightly` and each tagged release, release candidates included) also attaches the `install.sh` it was built with, plus `install.sh.sha256`, to its GitHub release, so a release can be installed with its own installer. The `https://beamtalk.dev/install.sh` entry point above is unchanged and tracks `main`.
 
@@ -99,9 +88,8 @@ curl -fsSL https://beamtalk.dev/install.sh | sh -s -- --uninstall
 
 ## Upgrading
 
-On Linux and macOS, run the installer again. It replaces the previous install. On
-Windows, or if you unpack a release archive yourself, delete the old Beamtalk folder
-and then extract the new archive ([Windows](#windows)). Your projects and workspaces
+Run the installer again. It replaces the previous install. If you unpack a release
+archive yourself, delete the old Beamtalk folder and then extract the new archive. Your projects and workspaces
 are not in that folder and stay as they are. To move a project from 0.11, follow
 [Upgrading from 0.11 to 0.12](beamtalk-upgrading.md).
 
@@ -118,7 +106,7 @@ it, and then it can no longer save its edits. In each project folder:
 The installer checks this. If workspaces are running from the install that it
 would replace or remove, whoever started them, it lists them, changes nothing and
 exits with an error. `--ignore-running` (or `BEAMTALK_IGNORE_RUNNING=1`) goes on
-regardless. If you unpack a release archive yourself instead, as on Windows,
+regardless. If you unpack a release archive yourself instead,
 nothing checks it for you: `beamtalk workspace list` shows what is running.
 
 ### If you extracted a release over an older one
@@ -202,26 +190,17 @@ export PATH="$HOME/beamtalk-<version>/bin:$PATH"
 
 ### Windows
 
-```
-beamtalk-<version>-windows-x86_64.zip
-```
-
-Extract the zip in your user folder. It contains one folder, `beamtalk-<version>`
-(`beamtalk-nightly` for a nightly build). Then add its `bin\` directory to your `PATH`
-via **System Properties → Environment Variables → Path → Edit**,
-adding `C:\Users\<you>\beamtalk-<version>\bin`.
-
-To upgrade, [stop your workspaces](#upgrading) and close any editor that uses Beamtalk,
-then delete the old folder before you extract the new zip. Do not extract over the old
-folder or copy the new files into it. A new nightly has the same folder name as the last
-one, so delete that one too. From PowerShell, in the folder that has both:
+There is no Windows build since 0.12.0. Install Beamtalk in
+[WSL](https://learn.microsoft.com/windows/wsl/install), which runs Linux inside Windows.
+From PowerShell:
 
 ```powershell
-Remove-Item -Recurse -Force beamtalk-<old version>
-Expand-Archive beamtalk-<version>-windows-x86_64.zip -DestinationPath .
+wsl --install -d Ubuntu-24.04
 ```
 
-If the folder's name changed, change the `bin\` directory in your `PATH` too.
+Open Ubuntu and follow the Linux steps on this page there. Beamtalk is tested on Ubuntu 24.04,
+not in WSL itself. The last release with a Windows build is
+[0.11.2](https://github.com/jamesc/beamtalk/releases/tag/v0.11.2).
 
 ### Verify
 

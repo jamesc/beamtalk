@@ -118,7 +118,7 @@ jobs:
   # merge_group run in the merge queue) every path gate is true: main runs
   # the full Linux suite, on the newest OTP in the window (BT-6082; the whole
   # window runs nightly, before a release, and on a PR that changes the window
-  # files, see `otp_window`). macOS, Windows and the
+  # files, see `otp_window`). macOS and the
   # desktop tests are platform-checks.yml's (nightly / workflow_dispatch / the
   # `ci:all-platforms` PR label); only a PR touching the paths of ci-by-path.yml's jobs
   # gets a desktop, macOS or core-diff job here.
@@ -148,9 +148,6 @@ jobs:
       # Rust/Cargo sources, the recipes or workflows that build them changed:
       # check-release-build runs, outside a pull request.
       rust: ${{ steps.filter.outputs.rust }}
-      # beamtalk-exec (or the manifests it builds from) changed: `lint`
-      # cross-checks it for Windows (BT-5057).
-      exec: ${{ steps.filter.outputs.exec }}
       # Code whose behaviour depends on the operating system, or its tests:
       # `by-path`'s test-macos-os runs (BT-6871). Never true on a push to main: the pull
       # request ran it, and the nightly runs everything on every platform.
@@ -176,7 +173,7 @@ jobs:
       shards: ${{ steps.shards.outputs.shards }}
       # Path gates and shard counts are scripts/ci/ci-table.toml's `[gate.*]` and `shards`,
       # read by `bt-ci ci-table`; the outputs above that are gates (core_diff_modes,
-      # learn, runtime, rust, exec, vscode, fixture_readers, desktop, otp_window) are
+      # learn, runtime, rust, vscode, fixture_readers, desktop, otp_window) are
       # that file's `scope = "ci"` gates.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -306,8 +303,8 @@ jobs:
   # These used to be one ubuntu `check` job (~16 min of build, clippy, fmt,
   # lints and the fast Rust tier) followed by the ~15 min corpus tier in the
   # same job. Splitting them lets each run in parallel on its own runner, so a
-  # typical PR's wall-clock is the slowest job, not their sum. macOS and
-  # Windows are platform-checks.yml's opt-in `platform-check` job.
+  # typical PR's wall-clock is the slowest job, not their sum. macOS is
+  # platform-checks.yml's opt-in `platform-check` job.
   #
   # Rust cache policy (BT-4609): every job that runs the dev-profile
   # `just build` shares one rust-cache entry (`shared-key: linux-test`), which the
@@ -416,24 +413,10 @@ jobs:
       - name: Check codegen dependency boundary (BT-3371)
         run: just check-codegen-boundary
 
-      # The two path-gated checks below were jobs of their own, about half a minute each and
-      # mostly set-up this job has done already. Same gates, same time limits; they run even
-      # when a step above failed, so one failure doesn't hide another.
+      # The path-gated check below was a job of its own, mostly set-up this job has done
+      # already. Same gate, same time limit; it runs even when a step above failed, so one
+      # failure doesn't hide another.
       #
-      # beamtalk-exec compiles for Windows (BT-5057). `cargo check` needs no linker, and its
-      # dependencies are pure Rust, so a Linux runner type-checks the Windows cfg half (lib and
-      # tests). A missing `#[cfg(unix)]`-gated import broke Windows on main once (#5530) because
-      # only the opt-in platform job built it. rust-toolchain.toml pins the channel cargo
-      # uses, so the target goes on that toolchain.
-      - name: Check beamtalk-exec and beamtalk-process for Windows (warnings denied)
-        if: ${{ !cancelled() && needs.changes.outputs.exec == 'true' }}
-        timeout-minutes: 15
-        env:
-          RUSTFLAGS: -D warnings
-        run: |
-          rustup target add x86_64-pc-windows-msvc
-          cargo check --target x86_64-pc-windows-msvc -p beamtalk-exec -p beamtalk-process --all-targets
-
       # The VS Code extension (BT-5033): `tsc`, Biome and all of `npm test`, among them
       # workspaceClient.test.ts, which pins WORKSPACE_PROTOCOL_VERSION to the runtime's
       # ?PROTOCOL_VERSION, and opPayloads.test.ts, the TypeScript reader of the per-op wire

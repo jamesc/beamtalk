@@ -111,7 +111,6 @@ also if it did not start.
 
 %% What `project-text` reads.
 -define(TEXTS, [<<"README.md">>, <<"AGENTS.md">>]).
--define(MAX_TEXT_BYTES, 262_144).
 
 %% Exported for white-box tests of the wire projection.
 -ifdef(TEST).
@@ -496,15 +495,11 @@ supervisor(Package) ->
 project_text(Name) ->
     maybe
         {ok, Path} ?= text_file(Name),
-        {ok, Read} ?= read_start(Path),
-        {ok, Text} ?= whole_characters(Read),
-        {value, #{
-            <<"name">> => Name,
-            <<"text">> => Text,
-            <<"truncated">> => byte_size(Read) > ?MAX_TEXT_BYTES
-        }}
+        {ok, Start, Truncated} ?= beamtalk_text_file:read_start(Path),
+        Text = <<_/binary>> ?= unicode:characters_to_binary(Start),
+        {value, #{<<"name">> => Name, <<"text">> => Text, <<"truncated">> => Truncated}}
     else
-        not_utf8 ->
+        {Invalid, _, _} when Invalid =:= error; Invalid =:= incomplete ->
             {error, beamtalk_repl_errors:make(io_error, 'Workspace', <<"It is not UTF-8 text">>)};
         _ ->
             {error,
@@ -545,31 +540,6 @@ text_path(Path, {ok, Target}) ->
         text_path(Other, {error, einval})
     else
         _ -> none
-    end.
-
-%% One byte more than is given out, which tells whether there is more.
--spec read_start(binary()) -> {ok, binary()} | {error, term()}.
-read_start(Path) ->
-    maybe
-        {ok, File} ?= file:open(Path, [read, raw, binary]),
-        try file:read(File, ?MAX_TEXT_BYTES + 1) of
-            eof -> {ok, <<>>};
-            Read -> Read
-        after
-            file:close(File)
-        end
-    end.
-
-%% What was cut in the middle of a character ends before it.
--spec whole_characters(binary()) -> {ok, binary()} | not_utf8.
-whole_characters(Read) ->
-    Cut = byte_size(Read) > ?MAX_TEXT_BYTES,
-    case
-        unicode:characters_to_binary(binary:part(Read, 0, min(byte_size(Read), ?MAX_TEXT_BYTES)))
-    of
-        Text when is_binary(Text) -> {ok, Text};
-        {incomplete, Text, _} when Cut -> {ok, Text};
-        _ -> not_utf8
     end.
 
 %% The packages the project itself depends on, without those that came with them. `null`

@@ -3,9 +3,9 @@
 #
 # Nightly Cross-Platform Test Suite + Distribution Builds
 # =========================================================
-# Runs the full test suite on macOS and Windows to catch platform-specific
-# issues that PR CI (Linux + macOS/Windows-minimal) would miss. The Rust tests,
-# lint and desktop checks of those platforms are platform-checks.yml, the one
+# Runs the full test suite on macOS to catch platform-specific issues that
+# PR CI (Linux, a little macOS) would miss. No Windows since BT-7532. The Rust tests,
+# lint and desktop checks of that platform are platform-checks.yml, the one
 # definition ci-platforms.yml also calls (BT-6051); the Erlang-side suites and
 # the distribution builds are below.
 #
@@ -153,13 +153,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/bt-ci version-ahead --repo "${GITHUB_REPOSITORY}"
 
-  # ─── macOS / Windows / desktop platform checks (BT-6051) ─────────────
+  # ─── macOS / desktop platform checks (BT-6051) ─────────────
   # The one definition of the platform checks, shared with ci-platforms.yml (the
   # `ci:all-platforms` PR label): build, lint, the Rust tests of the platform
   # (`test-rust-platform`), the surface-drift check, and the desktop crate tests
-  # on all three OSes. ci-platforms.yml's daily schedule is gone: this is the
-  # nightly run. `runtime-paths` is off here because the `macos (erlang)` and
-  # `windows` jobs run the whole `test-runtime`, which contains those modules.
+  # on Linux and macOS. ci-platforms.yml's daily schedule is gone: this is the
+  # nightly run. `runtime-paths` is off here because the `macos (erlang)`
+  # job runs the whole `test-runtime`, which contains those modules.
   platform-checks:
     needs: check-activity
     if: needs.check-activity.outputs.has_commits == 'true'
@@ -272,166 +272,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: beamtalk-nightly-macos-arm64
-          path: |
-            ${{ steps.package.outputs.archive }}
-            ${{ steps.package.outputs.archive }}.sha256
-          retention-days: 7
-
-  # ─── Windows x86_64 ────────────────────────────────────────────────
-  # Three legs side by side, like macOS. As one job it reached its limit of 100 minutes twice on
-  # 2026-12-27 (run 52138085432) with every test green, so no nightly was published: EUnit in one
-  # node took 47 of them, and every `just test-x` built and linked again first.
-  #   dist   : the release build, its package and the tests against the bundle
-  #   erlang : stdlib, BUnit and the EUnit suites
-  #   live   : the bench smoke and the suites that start workspaces (integration, MCP, REPL protocol)
-  # `publish-nightly` needs `windows`, which is all three: a red leg stops the publish.
-  # scripts/ci/test_ci_platforms.py pins that no suite is left out.
-  windows:
-    needs: check-activity
-    if: needs.check-activity.outputs.has_commits == 'true'
-    # Pin to 2022: erlef/setup-beam@v1 doesn't support windows-2025 yet
-    runs-on: windows-2022
-    timeout-minutes: 50
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [dist, erlang, live]
-    name: windows (${{ matrix.part }})
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Beamtalk toolchain
-        uses: ./.github/actions/setup-beamtalk
-        with:
-          # Restores platform-checks.yml's entry (debug dependencies, same image).
-          rust-cache-shared-key: platform-check
-          rust-cache-save-if: 'false'
-          erlang-cache: 'true'
-          erlang-cache-infix: -nightly
-
-      - name: Install cargo-nextest
-        if: matrix.part != 'erlang'
-        uses: ./.github/actions/install-nextest
-
-      # Once, and without the Rust test targets: the test steps below are the run-only forms.
-      # `just test-x` would build again, and each switch between the shipped binaries and those
-      # with the test features on links them anew, 2 minutes a suite.
-      - name: Build
-        if: matrix.part != 'dist'
-        run: just build-plain
-
-      - name: Test stdlib
-        if: matrix.part == 'erlang'
-        run: just run-test-stdlib
-
-      - name: Test BUnit
-        if: matrix.part == 'erlang'
-        run: just run-test-bunit
-
-      # Fresh nodes, all at once, as on the other platforms (3 on this runner). In one node it was
-      # half of the whole job.
-      - name: Test Erlang runtime
-        if: matrix.part == 'erlang'
-        run: just run-test-runtime
-
-      # node.log is a node's whole output, cwd/ what it wrote by relative path.
-      - name: Upload the EUnit nodes' logs and files
-        if: (failure() || cancelled()) && matrix.part == 'erlang'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: runtime-test-nodes-windows
-          path: |
-            runtime/_build/isolation/groups-summary.md
-            runtime/_build/isolation/group_*/
-          if-no-files-found: warn
-
-      - name: Bench smoke (criterion benches in test mode, BT-3886)
-        if: matrix.part == 'live'
-        run: just test-benches-smoke
-
-      - name: Build the Rust tests
-        if: matrix.part == 'live'
-        run: just pack-rust-tests
-
-      - name: Test workspace integration
-        if: matrix.part == 'live'
-        run: just run-test-integration
-
-      - name: Test MCP server
-        if: matrix.part == 'live'
-        run: just run-test-mcp
-
-      - name: Test REPL protocol
-        if: matrix.part == 'live'
-        run: just run-test-repl-protocol
-
-      # The cache can hold the runtime of an older version, which the package check refuses.
-      - name: Build the Erlang runtime
-        if: matrix.part == 'dist'
-        run: just build-erlang
-
-      - name: Build Rust (release)
-        if: matrix.part == 'dist'
-        run: cargo build --release --locked --quiet
-
-      - name: Build standard library (release)
-        if: matrix.part == 'dist'
-        shell: bash
-        run: ./target/release/beamtalk.exe build-stdlib
-
-      # package-release.sh installs target/share/ (the MCP example corpus,
-      # BT-4614) into the archive, so it must be built first (BT-5077).
-      - name: Build MCP example corpus
-        if: matrix.part == 'dist'
-        shell: bash
-        run: cargo run --release --locked --bin build-corpus --quiet
-
-      - name: Package zip
-        if: matrix.part == 'dist'
-        id: package
-        shell: bash
-        run: scripts/ci/package-release.sh nightly windows-x86_64
-
-      # Windows verification of BT-5077's share/ data. 7z is on the runner
-      # (package-release.sh uses it); the archive is extracted afresh so the
-      # assertion sees exactly what a user installs.
-      - name: Check archive share/ data
-        if: matrix.part == 'dist'
-        shell: bash
-        run: |
-          rm -rf archive-check
-          mkdir archive-check
-          7z x -oarchive-check "${{ steps.package.outputs.archive }}" >/dev/null
-          scripts/ci/check-archive-share.sh archive-check/beamtalk-*
-          echo "BEAMTALK_BUNDLE_BIN=$(pwd)/$(ls -d archive-check/beamtalk-*)/bin/beamtalk.exe" >> "$GITHUB_ENV"
-
-      # BT-5971: Ctrl-C failed on the release bundle in beamtalk-uat's J6 while the in-repo
-      # console tests (a cargo-built debug binary) passed, so this runs the uat-relay test
-      # against the extracted bundle, as uat does. BT-6159: a node the bundle's own beamtalk
-      # starts must find the bundle's beamtalk-exec with the bundle's bin/ off PATH. About 3
-      # minutes, most of it compiling the test binary. Until 2026-12-24 a job of 20 minutes on
-      # pull requests with `ci:all-platforms`.
-      - name: Ctrl-C and Subprocess open:, against the bundle
-        if: matrix.part == 'dist'
-        shell: bash
-        run: |
-          "$BEAMTALK_BUNDLE_BIN" --version
-          # One run per test: nextest fails when a filter matches no test, so a renamed one can't
-          # drop out unseen behind the other.
-          failed=0
-          for t in cli_repl_console::ctrl_c_interrupts_an_evaluation_through_the_uat_relay_bt_5971 \
-                   cli_run::run_subprocess_open_finds_the_installed_helper_without_path_bt_6159; do
-            cargo nextest run -p beamtalk-cli --test cli --no-capture -E "test(=$t)" || failed=1
-          done
-          exit "$failed"
-
-      - name: Upload artifact
-        if: matrix.part == 'dist'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: beamtalk-nightly-windows-x86_64
           path: |
             ${{ steps.package.outputs.archive }}
             ${{ steps.package.outputs.archive }}.sha256
@@ -940,7 +780,7 @@ jobs:
 
   # ─── Full-environment tier (BT-6049) ────────────────────────────────
   # test-cluster and the slow `beamtalk-cli` end-to-end tier, which no longer
-  # run on every PR. test-install is skipped: the `linux`, `macos` and `windows`
+  # run on every PR. test-install is skipped: the `linux` and `macos`
   # legs above run it per platform. Not a gate of `publish-nightly`, like the
   # EUnit isolation job.
   full-env:
@@ -950,11 +790,23 @@ jobs:
     with:
       skip_install: true
 
+  # ─── How the IDE looks (BT-7493) ────────────────────────────────────
+  # Opens the pages of the IDE in Chromium and WebKit and reports by rules what looks
+  # broken, in one issue of this repository. What it finds never makes the nightly red; only
+  # a page that can't be opened, a failed build or a failed test of the rules does. Not a gate of `publish-nightly`.
+  look-check:
+    needs: check-activity
+    if: needs.check-activity.outputs.has_commits == 'true'
+    permissions:
+      contents: read
+      issues: write # the issue "How the IDE looks: findings"
+    uses: ./.github/workflows/look-check.yml
+
   # ─── Publish nightly release ────────────────────────────────────────
   publish-nightly:
     # The window jobs gate the publish: a nightly build has passed the full
     # OTP window for its commit (BT-6082).
-    needs: [check-activity, version-ahead, platform-checks, macos, macos-x86_64, windows, linux, linux-arm64, otp-window]
+    needs: [check-activity, version-ahead, platform-checks, macos, macos-x86_64, linux, linux-arm64, otp-window]
     # A workflow_dispatch on a branch (e.g. to time a CI change) builds and
     # tests but must not replace the `nightly` release, which says it is from main.
     # Every job in `needs` has to pass but `linux-arm64`, which is only waited for
@@ -964,7 +816,7 @@ jobs:
       ${{ !cancelled() && github.ref == 'refs/heads/main'
       && needs.check-activity.result == 'success' && needs.version-ahead.result == 'success'
       && needs.platform-checks.result == 'success' && needs.macos.result == 'success'
-      && needs.macos-x86_64.result == 'success' && needs.windows.result == 'success'
+      && needs.macos-x86_64.result == 'success'
       && needs.linux.result == 'success' && needs.otp-window.result == 'success' }}
     # Pinned, not floating: uat tests each target on the image that built it (ADR 0154 § 3).
     runs-on: ubuntu-24.04
@@ -995,9 +847,7 @@ jobs:
             beamtalk-nightly-macos-arm64.tar.gz \
             beamtalk-nightly-macos-arm64.tar.gz.sha256 \
             beamtalk-nightly-macos-x86_64.tar.gz \
-            beamtalk-nightly-macos-x86_64.tar.gz.sha256 \
-            beamtalk-nightly-windows-x86_64.zip \
-            beamtalk-nightly-windows-x86_64.zip.sha256)"
+            beamtalk-nightly-macos-x86_64.tar.gz.sha256)"
           # The one package a nightly can go without (BT-7443).
           arm=beamtalk-nightly-linux-arm64.tar.gz
           if [ -e "dist-artifacts/$arm" ] || [ -e "dist-artifacts/$arm.sha256" ]; then

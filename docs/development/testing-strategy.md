@@ -406,6 +406,17 @@ nothing, so the compiler warns about it; use `self assert: actual equals: expect
 // => 5
 ```
 
+**An expression without `// =>` isn't run.** `just test-stdlib` and `just test-repl-protocol` fail and name the line. Give every
+expression one, also those before the line that you want to check:
+```beamtalk
+x := 0
+// => _
+3 timesRepeat: [x := x + 1]
+// => nil
+x
+// => 3
+```
+
 **With fixtures** (`@load` directive, used in bootstrap tests only):
 ```beamtalk
 // @load test/fixtures/counter.bt
@@ -955,7 +966,7 @@ answer is not one the model allows.
 
 | Property | Runs | What it costs |
 |---|---|---|
-| Sequential (`check(sequential, ?MODULE)`, 100 cases) | Every EUnit job: the pull request's `test-runtime`, the three nightly isolation orders, the OTP window, Windows and cover | The class registry model measured 0.48 s without cover and 0.69 s with it (BT-6426); under the 1 s gate. The class-side model runs 65 cases, 0.6 s without cover (BT-6614), and the class-guard model 64. A case of these two loads modules, which takes several times longer in a node that has the whole suite's modules loaded (one node, as in `test-runtime-one-node`), so `beamtalk_test_model:sequential_parts/3` divides the cases over tests with 5 s each (BT-7230). No ADR 0159 budget and no `eunit-timeout-allowlist.txt` line cover it |
+| Sequential (`check(sequential, ?MODULE)`, 100 cases) | Every EUnit job: the pull request's `test-runtime`, the three nightly isolation orders, the OTP window and cover | The class registry model measured 0.48 s without cover and 0.69 s with it (BT-6426); under the 1 s gate. The class-side model runs 65 cases, 0.6 s without cover (BT-6614), and the class-guard model 64. A case of these two loads modules, which takes several times longer in a node that has the whole suite's modules loaded (one node, as in `test-runtime-one-node`), so `beamtalk_test_model:sequential_parts/3` divides the cases over tests with 5 s each (BT-7230). No ADR 0159 budget and no `eunit-timeout-allowlist.txt` line cover it |
 | Parallel (two branches after a sequential prefix) | Nightly only, through `soak/3`, one model per fresh node. The parallel properties of the class-side and the class-guard model run through `soak/4` in modules of their own (`beamtalk_class_side_parallel_model_tests`, `beamtalk_class_guard_parallel_model_tests`), so that each soak has a node to itself. Never on a pull request (ADR 0162, decision 4) | `BT_MODEL_CASES` cases, 20000 by default, divided by the model's `soak_divisor/0`: 4000 for the class-guard model, whose cases load modules |
 
 A sequential case fails every time or is not a counterexample. A parallel one fails with a
@@ -963,7 +974,7 @@ probability, so it is replayed before it is classified.
 
 #### When a model fails
 
-A failure is never re-run until it is green. Replay the saved counterexample (the file under
+Don't repeat a failed model test until it happens to pass. Replay the saved counterexample (the file under
 `_build/test/model-failures/` and the term in the log), then classify it. Decision 6 of the ADR has
 the four kinds:
 
@@ -1485,6 +1496,17 @@ BT_WORKSPACE_COOKIE_FILE=~/.beamtalk/workspaces/NAME/cookie mix test --only
 workspace $(../../scripts/ci/liveview-workspace-test-files.sh)` from
 `editors/liveview`.
 
+**How the pages look (BT-7493).** `just look-check [PAGE...]` opens the IDE's pages with a clone
+of beamtalk-willow and a recorded conversation, in Chromium and WebKit, at 1280 and 390 pixels,
+light and dark, and reports by rules what looks broken, with pictures in `target/look/report`.
+The nightly's `look-check` job (`look-check.yml`) runs `just test-look-rules` and then every page.
+What it finds stands in one GitHub issue, "How the IDE looks: findings", which the first run
+without a finding closes. It doesn't run on pull requests, isn't in the `needs` of
+`publish-nightly`, and what it finds doesn't make it red: only a page that can't be opened, a failed
+build or a failed test of the rules does. A new page of the IDE gets a line
+in `editors/liveview/look/pages.js`; what is right in spite of a rule gets an exception there, with
+its reason. See [`scripts/look/README.md`](../../scripts/look/README.md).
+
 **Known coverage note — doc-comment rendering (BT-2558):** a method's
 documentation on the IDE's pages is covered at two seams —
 `beamtalk_repl_ops_browse_tests` asserts `browse-method-source` carries
@@ -1639,8 +1661,7 @@ few pull requests need does not get a job of its own in `ci.yml` (2026-12-24, `j
   skipped only by an input that is a path gate, and `by-path` must run whenever one of those is true.
 - **Checks a label asks for:** `label-checks.yml` calls `by-label.yml`, which calls the workflow of each label.
   One skipped entry without a label. See Opt-in CI checks.
-- **Short checks** are steps of a job with the same set-up: `lint` cross-checks `beamtalk-exec` for Windows
-  (the `exec` gate) and tests the VS Code extension (`vscode`), `test-beam` runs Dialyzer (`runtime` or `otp_window`),
+- **Short checks** are steps of a job with the same set-up: `lint` tests the VS Code extension (`vscode`), `test-beam` runs Dialyzer (`runtime` or `otp_window`),
   and `build` prints the OTP matrix. They run even when a step before them failed, and keep their own time limits.
 
 ### The CI table (BT-6086, ADR 0159 decision 8)
@@ -1779,6 +1800,7 @@ failing job (`otp-window-dialyzer (28)`).
 
 The suites' steps are in `.github/actions/beam-suite-{beam,runtime,dialyzer}`, called
 by `ci.yml` and `otp-window.yml` alike, so there is one definition of what each runs.
+Never copy the steps into a workflow.
 
 ### The Linux Rust shards (BT-6076, ADR 0159 step A)
 
@@ -1798,7 +1820,7 @@ branch-protection rule changes.
 - **Every test runs once.** `just check-rust-linux-partition` (shard 2) lists the
   unsharded fast tier and each `slice:i/N` shard with `cargo nextest list` and
   fails on a gap, an overlap or a stray test. It is `check-rust-partition
-  FILTERSET MODE N`, the check `check-rust-platform-partition` (macOS and Windows) also uses.
+  FILTERSET MODE N`, the check `check-rust-platform-partition` (macOS) also uses.
 - **Where the extras run.** Doctests, which nextest cannot partition, run in the
   `build-rust-tests` job, for every package. `test-integration-b` runs `just run-test-hermetic-home`
   (the archived `beamtalk-cli` test binaries, no compile): it ends before the shards do, and the check was
@@ -1963,7 +1985,7 @@ runs `cargo build` or `just build`.
   an upload problem. Fix that, not the consumers. Reproduce locally with `just build` followed by the failing
   recipe (`just verify-generated-builtins`, `just run-check-cli-reference`, `just test-doctests`,
   `just pack-build`). A consumer failing at the download step means the artifacts expired: re-run all jobs.
-- **macOS and Windows** (ci-platforms.yml, opt-in): see "macOS and Windows checks".
+- **macOS** (ci-platforms.yml, opt-in): see "macOS checks".
 
 ### Test timeouts (BT-6079, ADR 0159 decision 4)
 
@@ -2172,6 +2194,7 @@ list cannot go stale. Counts of tracked top-level entries: 99 before BT-6054, 80
 | `check-lint-parity.py`, `check-pins.py`, `check_docs_refs.py`, `check_env_docs.py`, `lint-unchecked-params.py`, `unchecked-reason-spellings.txt`, `check_long_lines.py`, `check_adr_status.py`, `test_check_adr_status.py`, `lint_retired_syntax.py`, `test_lint_retired_syntax.py`, `lint_duplicate_tests.py`, `test_lint_duplicate_tests.py`, `check_generated.py`, `test_check_generated.py`, `check_release_binaries.py`, `test_check_release_binaries.py` | lints of repository content (lint levels, tool pins, `long-line` findings in the stdlib and examples, doc references, environment variables, ADR status against the ADR index, retired Beamtalk syntax in docs, tests with identical bodies, files with a `GENERATED` header against their generator, the installer's binary list against `release-binaries.txt`; `unchecked-reason-spellings.txt` is the fixture the unchecked lint and the formatter's doc reflow both read). They read no workflow and decide no job or release, so they are outside the gating group; a candidate for a later port |
 | `corpus-gate.sh`, `slow-suites.sh`, `publish-guard.sh`, `publish-mode.sh`, `determine-version.sh`, `test-publish-guard.sh`, `test-determine-version.sh` | gating logic in bash, each with a bash test or a `test_merge_queue.py` or `test_just_recipes.py` pin. Not ported: a rewrite of the release path from bash to Python is a separate decision, so these are the open follow-ups of BT-6054 |
 | `advisory-scan.sh`, `check-archive-share.sh`, `check-rust-partition.sh`, `check-stdlib-class-beams.sh`, `coverage-check-threshold.sh`, `coverage-leg-timing.sh`, `dialyzer-specs.sh`, `dump-workspace-logs.sh`, `eunit-failure-summary.sh`, `liveview-server-smoke.sh`, `liveview-workspace-test-files.sh`, `stage-installer.sh`, `test-perf-smoke.sh`, `test-wire-payloads.sh` | thin wrappers: each drives external tools (`cargo`, `rebar3`, `npm`, `mix`, `find`, `escript`, `sha256sum`) in a fixed order and holds no rule of its own; `check-rust-partition.sh` calls `bt-ci nextest-partition` |
+| `findings-issue.sh` | keeps the one GitHub issue of a scheduled check (`advisory-scan.yml`, `look-check.yml`) with `gh`: opens, updates or closes it; what counts as a finding is the check's own to say |
 | `smoke-package.sh` | installs the packed linux-arm64 archive with the real installer and uses it (new project, tests, workspace, release); the nightly and a release run it on the ARM runner (BT-7443) |
 | `package-desktop-release.sh`, `package-liveview-release.sh`, `package-release.sh`, `publish-coverage-badge.sh`, `publish-rolling-release.sh`, `sign-macos-nested-binaries.sh`, `uat-dispatch-payload.sh`, `verify-macos-notarization.sh`, `verify-release-assets.sh`, `vscode-marketplace.sh` | release packaging and publishing: sequences of `tar`, `zip`, `gh`, `codesign`, `docker` that the release workflows call; each has a bash test below |
 | `test-check-stdlib-class-beams.sh`, `test-check-tools.sh`, `test-install.sh`, `test-lint-eunit-timeouts.sh`, `test-lint-stamp.sh`, `test-liveview-version.sh`, `test-liveview-workspace-test-files.sh`, `test-publish-rolling-release.sh`, `test-refresh-edge.sh`, `test-setup-workspace.sh`, `test-sign-macos-nested-binaries.sh`, `test-uat-dispatch-payload.sh`, `test-verify-macos-notarization.sh`, `test-vscode-marketplace.sh` | bash tests of the bash scripts above; they stay with them |
@@ -2197,11 +2220,15 @@ PR wall-clock is dominated by waiting for a free runner, not by job length, so
 the most expensive informational or specialised checks run on a PR only when
 it carries their label (BT-4609). `label-checks.yml` starts them all, and `by-label.yml` says which
 label starts which workflow. Adding a label starts that label's checks, and later
-pushes to a labelled PR re-run those of all its labels. The exception is `ci:corpus`, which is an
+pushes to a labelled PR re-run those of all its labels. The exception is `ci:corpus`, which is
 the only way to see the corpus tier before a merge. There is no merge queue yet
 (§ Merge queue), so the tier runs on a push to `main` and on a PR with this label,
 and nowhere else.
-AGENTS.md (Opt-in CI labels) says when to add each label.
+The table says when to add each label; AGENTS.md (Opt-in CI labels) has a short form.
+
+Also add `ci:uat` for a change to the `ssh://` transport (`cli_ssh.rs`, `beamtalk_process::ssh_run`).
+With a label or without, run `just test-corpus` locally for a change that `ci:corpus` is for, and
+`just test-cli-slow` for one to `cli_release.rs` or `cli_ssh.rs`.
 
 | Label | Workflow | Runs on `main` | Add it when |
 |-------|----------|----------------|-------------|
@@ -2209,7 +2236,7 @@ AGENTS.md (Opt-in CI labels) says when to add each label.
 | `ci:core-diff` | `core-diff.yml` (corpus `.core` diff vs the PR base) | Never | A codegen refactor should leave generated Core Erlang unchanged |
 | `core-diff:enforce` | `core-diff.yml`, failing on any diff | Never | As above, and any difference must fail the PR |
 | `ci:uat` | `uat-pr.yml` (builds the linux-x86_64 bundle with `scripts/ci/package-release.sh`, uploads it, then calls beamtalk-uat's reusable `pr-gate.yml`: contracts, J2, J4 and @fast adversarial tests; J1 and J8 need a published release and do not run). Informational, never a required check (BT-5327). Also `test-cli-slow` (the slow `beamtalk-cli` end-to-end tests) of `full-env.yml`, the in-repo full-environment tier (BT-6049). Its other two jobs, `test-install` and `test-cluster`, don't run on a PR: in three days and 21 labelled runs they found nothing. Run `just test-install` or `just test-cluster` locally for a change to what they test. None is a required check | `full-env.yml`: every merge, and nightly (without `test-install`, which the nightly's per-platform legs run) | The PR changes release machinery or the launcher (packaging, installers, bundle layout, `otp-support.toml`, `uat-pr.yml` itself), the install layout, or `cli_release.rs` |
-| `ci:all-platforms` | `platform-checks.yml` (macOS, Windows, desktop; `platform-check` runs `test-rust-platform` on each OS in two nextest shards, `just test-rust-platform-shard count:i/2`, and shard 1 of each proves with `just check-rust-platform-partition 2` that they run every test once, BT-5771, BT-6846) | Nightly (`nightly.yml` calls the same `platform-checks.yml`; `ci-platforms.yml` has no schedule of its own since BT-6051), and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
+| `ci:all-platforms` | `platform-checks.yml` (macOS, desktop; `platform-check` runs `test-rust-platform` in two nextest shards, `just test-rust-platform-shard count:i/2`, and shard 1 proves with `just check-rust-platform-partition 2` that they run every test once, BT-5771, BT-6846) | Nightly (`nightly.yml` calls the same `platform-checks.yml`; `ci-platforms.yml` has no schedule of its own since BT-6051), and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
 
 `label-checks.yml`, which starts `uat-pr.yml`, triggers on `pull_request`, never `pull_request_target`: it runs the
 PR's own code, so it gets a read-only token and no secrets, and the uat gate is
@@ -2287,36 +2314,33 @@ The same patterns are the list of what it runs (`scripts/ci/os_tests.py`):
 * the Rust tests of `RUST_TESTS` in `os_tests.py`: beamtalk-exec, and the code that
   tells whether a workspace node's process is alive and ends it (BT-6944).
 
-It does not run on Windows: there the same recipe took 10m18s with warm caches, over
-the 10 minute limit for this job (BUnit 106 s against 9 s on macOS). Windows runs
-everything nightly, and a PR with `ci:all-platforms` runs the Rust tests and the
-path-sensitive EUnit modules there. A PR with `cfg(windows)` or `cfg(unix)` code needs that label: apart from
-`lint`'s cross-check of `beamtalk-exec` and `beamtalk-process`, no PR job compiles for Windows, so a break shows in the nightly.
+No job builds or tests for Windows: it is no longer supported (BT-7532, ADR 0027 Amendment 1). What is
+left of its code goes before 0.12.0 (BT-7533).
 
 Every other test runs on Linux on every pull request (`test-beam`, `test-runtime`) and
-on macOS and Windows in the nightly. `test_os_tests.py` (in `just test-ci-ok`) fails when
+on macOS in the nightly. `test_os_tests.py` (in `just test-ci-ok`) fails when
 a test file calls an operating-system API and is neither matched by the gate nor listed
 with a reason in its `NOT_RUN`, or when a module marked path-sensitive is not matched.
 A source file whose behaviour depends on the operating system under a name the patterns
 do not match still has to be added by hand.
 
-### macOS and Windows checks, defined once (BT-6051)
+### macOS checks, defined once (BT-6051)
 
-`platform-checks.yml` (a reusable workflow) holds the macOS and Windows build, platform
+`platform-checks.yml` (a reusable workflow) holds the macOS build, platform
 lint, `test-rust-platform`, surface-drift check, the path-confinement EUnit subset and
-the desktop crate tests. Each OS is two jobs, because one job did not fit the
-45-minute step limit (macOS BT-5771, Windows BT-6846): each builds and runs half the
+the desktop crate tests. macOS is two jobs, because one job did not fit the
+45-minute step limit (BT-5771): each builds and runs half the
 tests, shard 2 also lints, and shard 1 runs the doctests, the EUnit and drift steps and
 the partition proof. `by-label.yml` calls it for a PR with `ci:all-platforms`, `ci-platforms.yml` for
 a dispatch and a cache-warming push to `main`; `nightly.yml` calls it every night.
 `ci-platforms.yml` no longer has its own schedule, which ran the same job a second
-time. In the nightly call `runtime-paths` is off: the nightly `macos (erlang)` and
-`windows (erlang)` jobs run the whole `test-runtime`, which contains those modules.
+time. In the nightly call `runtime-paths` is off: the nightly `macos (erlang)`
+job runs the whole `test-runtime`, which contains those modules.
 
-`nightly.yml` keeps what no PR-time workflow runs on those platforms: the stdlib,
+`nightly.yml` keeps what no PR-time workflow runs on macOS: the stdlib,
 BUnit, runtime, integration, MCP and REPL-protocol suites, the bench and perf smoke
-runs, the distribution builds and smoke tests, and Ctrl-C and `Subprocess open:` on the Windows release bundle. It dropped `just test-rust` on
-macOS and Windows: `platform-checks` runs `test-rust-platform`, which is the same set
+runs, the distribution builds and smoke tests. It dropped `just test-rust` on
+macOS: `platform-checks` runs `test-rust-platform`, which is the same set
 minus the `beamtalk-codegen` and `beamtalk-repl` tests (platform-independent, run on
 Linux by `test-rust` and `test-corpus`) and plus the slow `beamtalk-cli` tier.
 `platform-checks` gates `publish-nightly`, as the Rust tests it replaces did.
@@ -2443,8 +2467,7 @@ suite above builds from the commit it tests and asks "is the code right?". uat i
 the **published** bundle and asks "does the shipped thing work for a user?".
 
 **The user-only rule (ADR 0154 § 1).** A uat test may use only what a user has: the
-bundle for its target installed the documented way (`install.sh`, or the Windows zip
-plus `PATH`), an Erlang/OTP the user installs themselves within `otp-support.toml`'s
+bundle for its target installed the documented way (`install.sh`), an Erlang/OTP the user installs themselves within `otp-support.toml`'s
 window, the IDE archive, `.vsix` and image, the public registry and package
 repositories, documented commands, flags and environment variables, and the OS's own
 tools. It never checks out beamtalk source, sets an undocumented variable or calls an
@@ -2477,7 +2500,7 @@ uat's isolated `j9.yml` jobs (no token permissions, no secrets).
 | `edge-hourly-macos.yml` | the latest macOS edge build, hourly, only if it changed | the `@fast` set on macos-arm64 | uat's Actions run |
 | `gate.yml` nightly | the nightly | every layer on every target; J9 on linux | `uat/nightly/<version>` status |
 | `gate.yml` release candidate | the candidate | every layer on every target; J9 on linux | `uat/release/<version>` status and the `uat-gate` dispatch that `promote.yml` acts on |
-| `gate.yml` weekly | `latest` | the gate again; J9 on every target (linux, both macOS, Windows) | uat's Actions run |
+| `gate.yml` weekly | `latest` | the gate again; J9 on every target (linux, both macOS) | uat's Actions run |
 | `post-promotion.yml` | the release `promote.yml` just made `latest` | J1 unflagged, the documented install, on every target | a priority-2 Bug on a red |
 | `uat-pr.yml` (here, `ci:uat` label) | the PR's linux bundle | contracts, J2, J4, `@fast` adversarial | an informational check on the PR |
 
@@ -2528,7 +2551,7 @@ A job that needs a full environment (`test-install`, `test-cluster`) follows the
 same rule: it runs on `main` and nightly (`full-env.yml`), not on a PR, and is not a required check. A demoted `beamtalk-cli` test is listed by
 name in `slow_cli_test_names` in the Justfile; the fast tier excludes that set,
 `just test-cli-slow` runs it, `full-env.yml` runs it on `main`, nightly and `ci:uat`, and
-the macOS and Windows legs (`ci:all-platforms`, nightly) still run it. A name that matches
+the macOS legs (`ci:all-platforms`, nightly) still run it. A name that matches
 no test fails `just check-slow-cli-tier`.
 
 #### Package suites owned by other repos
@@ -2672,7 +2695,7 @@ mod tests {
 4. If the module tests path confinement, git operations or anything else whose
    behaviour differs per OS (canonical paths, case folding, symlinks, line
    endings), put `-beamtalk_path_sensitive(true).` under its `-module(...)`. `just
-   test-runtime-paths` (run on macOS and Windows by `ci-platforms.yml`) selects
+   test-runtime-paths` (run on macOS by `ci-platforms.yml`) selects
    modules by that attribute, so there is no list to edit. `just
    lint-path-test-modules` (part of `lint-repo`) fails on a module whose name
    contains `path`/`paths`, `git`, `staging` or `workspace_file` and has no
@@ -3237,7 +3260,7 @@ both nightly so they cannot rot; the measurements and harnesses are in
 
 ## Post-Merge CI Triage (BT-4211)
 
-Some checks (macOS, Windows, desktop, the corpus tier, the full-environment tier, coverage) are not gating on PRs, so a red `main` can go unnoticed. When one of the workflows in `ci-triage.yml`'s `workflows:` list (`CI`, `Nightly`, `CI (all platforms)`, `Nightly Coverage`, `Corpus Tier`, `Full-environment tier`, `CI Budget`, `Lint on macOS`) fails on `main`, or is dispatched and fails, `.github/workflows/ci-triage.yml` runs Claude over the failed jobs' logs. It finds the culprit commit range (last tested green commit to the red one; `cancelled` runs, whose commit was never tested, are skipped), names the likely PR, and files or updates a Linear issue:
+Some checks (macOS, desktop, the corpus tier, the full-environment tier, coverage) are not gating on PRs, so a red `main` can go unnoticed. When one of the workflows in `ci-triage.yml`'s `workflows:` list (`CI`, `Nightly`, `CI (all platforms)`, `Nightly Coverage`, `Corpus Tier`, `Full-environment tier`, `CI Budget`, `Lint on macOS`) fails on `main`, or is dispatched and fails, `.github/workflows/ci-triage.yml` runs Claude over the failed jobs' logs. It finds the culprit commit range (last tested green commit to the red one; `cancelled` runs, whose commit was never tested, are skipped), names the likely PR, and files or updates a Linear issue:
 
 - an existing open issue (or one closed or cancelled in the last 7 days) for the same failure gets a comment, and is reopened if the failure is back;
 - known-flaky failures (`Flaky:` issues) get a comment instead of a new regression issue;

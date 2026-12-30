@@ -332,3 +332,41 @@ fn reshape_of_a_source_that_does_not_parse() {
         Some("  3 +")
     );
 }
+
+// --- a body the layout has no place for (BT-7486) ---
+
+/// A comment in an interpolation is kept with the body as it was typed, in the indentation
+/// and the header of the method that is replaced. Doing it again changes nothing.
+#[test]
+fn reshape_keeps_a_body_whose_comment_has_no_place() {
+    let source = "size   =>\n      \"a{1 // why\n  }b\"";
+    for (replaced, expected) in [
+        ("", "size =>\n      \"a{1 // why\n  }b\""),
+        ("  size => 1\n", "  size =>\n        \"a{1 // why\n    }b\""),
+        (
+            "Thing >> size => 1\n",
+            "Thing >> size =>\n      \"a{1 // why\n  }b\"",
+        ),
+    ] {
+        let once = reshape_method_source(replaced, source).expect("one method");
+        assert_eq!(once, expected, "{replaced:?}");
+        assert_eq!(
+            reshape_method_source(replaced, &once).as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+/// Only then: any other comment has a place, and the method is laid out.
+#[test]
+fn reshape_lays_out_a_body_whose_comments_have_a_place() {
+    for (source, expected) in [
+        ("size=>1   // why", "size => 1  // why"),
+        ("size=>\n // why\n 1", "size =>\n  // why\n  1"),
+        ("size=>\"http://a\"", "size => \"http://a\""),
+        // A `///` line below documents what comes next, so it is not the method's.
+        ("size=>1\n  /// next", "size => 1"),
+    ] {
+        assert_eq!(reshape_method_source("", source).as_deref(), Some(expected));
+    }
+}

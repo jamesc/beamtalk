@@ -72,6 +72,8 @@ defmodule BtAttach.Agent.Conversation do
     Worker
   }
 
+  alias BtAttach.IdeConfig
+
   require Logger
 
   @topic "agent:conversation"
@@ -210,8 +212,9 @@ defmodule BtAttach.Agent.Conversation do
   def answer(server \\ __MODULE__, id, answer), do: GenServer.call(server, {:answer, id, answer})
 
   @doc """
-  Change the mode, also in the middle of a turn. `:auto` allows what is being asked,
-  unless it would ask that, too, and `:ask` holds from the next call on.
+  Change the mode, also in the middle of a turn. It counts from the next call on: what is
+  being asked stays open until somebody answers it, as the switch stands beside it and is
+  no answer.
   """
   @spec set_mode(GenServer.server(), Permission.mode()) :: :ok
   def set_mode(server \\ __MODULE__, mode) when mode in [:ask, :auto],
@@ -468,7 +471,11 @@ defmodule BtAttach.Agent.Conversation do
     names = Servers.names(state.servers)
     state = reached(state, request)
 
-    case Permission.decide(request, mode, state.allowed, reading, names) do
+    # What others wrote may be behind a change, so then a person looks at it.
+    may = IdeConfig.agent_rights()
+    may = if state.used == [], do: may, else: Map.reject(may, &(elem(&1, 1) == :allow))
+
+    case Permission.decide(request, mode, state.allowed, reading, names, may) do
       {:ask, kind} ->
         question =
           request["tool_name"]
@@ -476,8 +483,7 @@ defmodule BtAttach.Agent.Conversation do
           |> Map.merge(%{
             id: request["request_id"],
             kind: kind,
-            input: request["tool_input"],
-            reads: Permission.reads?(request)
+            input: request["tool_input"]
           })
 
         {:reply, :wait, publish(%{state | questions: state.questions ++ [question]})}
@@ -572,17 +578,7 @@ defmodule BtAttach.Agent.Conversation do
     do: {:reply, :ok, publish(%{state | mode: :ask})}
 
   def handle_call({:set_mode, :auto}, _from, state) do
-    state = marked(state)
-
-    # First the reading of the person's servers, which Auto allows: after it the rest is
-    # still a question.
-    reading? = &(&1.reads and Servers.tool(&1.kind) != nil)
-    read = Enum.filter(state.questions, reading?)
-
-    state =
-      read
-      |> Enum.reduce(%{state | mode: :auto}, &use_server(&2, &1))
-      |> settle(reading?, :allow)
+    state = %{marked(state) | mode: :auto}
 
     if state.used == [] do
       own =
@@ -591,10 +587,9 @@ defmodule BtAttach.Agent.Conversation do
           names -> " Only tools of #{Enum.join(names, " and ")} that can write still ask."
         end
 
-      text = "Auto: the agent can now run any command as you, and nobody asks you first." <> own
-      state = add(state, %{kind: :note, text: text})
-      # Another tool of one of the person's servers asks in Auto, too.
-      {:reply, :ok, publish(settle(state, &(Servers.tool(&1.kind) == nil), :allow))}
+      open = if state.questions == [], do: "", else: " What it asks now still needs your answer."
+      text = "Auto: the agent can now run any command as you, and nobody asks you first."
+      {:reply, :ok, publish(add(state, %{kind: :note, text: text <> own <> open}))}
     else
       {:reply, :ok, publish(tell_why(state))}
     end
@@ -1307,13 +1302,17 @@ defmodule BtAttach.Agent.Conversation do
     |> update_steps(&(&1.state == :running), &%{&1 | state: :stopped})
   end
 
-  # Give `answer` to the open questions that `match?`.
+  # Give `answer` to the open questions that `match?`. What was turned off in the settings
+  # since then is not allowed any more.
   defp settle(state, match?, answer) do
     {settled, open} = Enum.split_with(state.questions, match?)
+    may = if answer == :allow and settled != [], do: IdeConfig.agent_rights(), else: %{}
 
-    for question <- settled,
-        {pid, _, _} = state.worker,
-        do: Worker.answer(pid, question.id, answer)
+    for question <- settled do
+      {pid, _, _} = state.worker
+      off? = Permission.off?(question.kind, may)
+      Worker.answer(pid, question.id, if(off?, do: Permission.turned_off(), else: answer))
+    end
 
     %{state | questions: open}
   end

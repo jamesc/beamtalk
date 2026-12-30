@@ -17,12 +17,17 @@ the LiveView IDE (surface parity).
 
 Alignment uses a longest-common-subsequence over lines. Method bodies are small
 (tens of lines), so the O(n·m) table is fine and avoids pulling in a diff
-dependency.
+dependency. A comment of a class can have thousands (BT-7490): above `?MAX_CELLS`
+only the lines at the start and at the end that are the same count as kept, and
+what is between them is all removed, then all added.
 """.
 
 -export([unified/2, ops/2]).
 
 -export_type([op/0]).
+
+%% The most entries of the table, one for each pair of an old and a new line.
+-define(MAX_CELLS, 250000).
 
 %% One aligned line: kept (in both), deleted (only on disk), inserted (only in
 %% the in-memory body).
@@ -44,14 +49,38 @@ for callers that want to render the diff differently). Oldest-to-newest order.
 """.
 -spec ops(binary(), binary()) -> [op()].
 ops(Old, New) ->
-    OldT = list_to_tuple(split_lines(Old)),
-    NewT = list_to_tuple(split_lines(New)),
-    Table = lcs_table(OldT, NewT),
-    backtrack(OldT, NewT, tuple_size(OldT), tuple_size(NewT), Table, []).
+    OldLines = split_lines(Old),
+    NewLines = split_lines(New),
+    case length(OldLines) * length(NewLines) > ?MAX_CELLS of
+        true ->
+            coarse(OldLines, NewLines);
+        false ->
+            OldT = list_to_tuple(OldLines),
+            NewT = list_to_tuple(NewLines),
+            Table = lcs_table(OldT, NewT),
+            backtrack(OldT, NewT, tuple_size(OldT), tuple_size(NewT), Table, [])
+    end.
 
 %%% ----------------------------------------------------------------------------
 %%% Internals
 %%% ----------------------------------------------------------------------------
+
+-spec coarse([binary()], [binary()]) -> [op()].
+coarse(Old, New) ->
+    {Start, OldRest, NewRest} = common(Old, New, []),
+    {EndReversed, OldMiddle, NewMiddle} =
+        common(lists:reverse(OldRest), lists:reverse(NewRest), []),
+    lists:append([
+        [{eq, Line} || Line <- Start],
+        [{del, Line} || Line <- lists:reverse(OldMiddle)],
+        [{ins, Line} || Line <- lists:reverse(NewMiddle)],
+        [{eq, Line} || Line <- lists:reverse(EndReversed)]
+    ]).
+
+%% The lines that both begin with, and the rest of each.
+-spec common([binary()], [binary()], [binary()]) -> {[binary()], [binary()], [binary()]}.
+common([Line | Old], [Line | New], Acc) -> common(Old, New, [Line | Acc]);
+common(Old, New, Acc) -> {lists:reverse(Acc), Old, New}.
 
 %% Split on newlines, dropping exactly one trailing empty element so that a body
 %% with a trailing newline is not reported as ending in a spurious blank line.

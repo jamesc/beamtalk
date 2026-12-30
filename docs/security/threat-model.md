@@ -206,8 +206,8 @@ of it exists and no code of it is loaded.
 
 **None of this contains it.** With `change` the agent can evaluate code, and evaluated
 code can do whatever the person can: read the cookie, write and delete files, start
-programs, save. In *Confirm* a person sees that code before it runs, in *Auto* nobody
-does. Confirm is consent, not a sandbox:
+programs, save. With *Asks first* a person sees that code before it runs, in *Auto* nobody
+does. A question is consent, not a sandbox:
 
 - **What was allowed once can run again.** A method that was looked at only as an edit
   runs whenever anything sends it. *Allow for this turn* covers calls nobody has seen.
@@ -215,6 +215,11 @@ does. Confirm is consent, not a sandbox:
   text on the Transcript can instruct the model, and the code it then proposes can look
   harmless. The question shows all the code before it can be allowed, and spells out
   characters that do not show or that turn text around. It can't judge the code.
+- **`[agent.may]` is a setting for the agent's own tool,** no more. `files = "off"` refuses
+  `change_class_comment`; evaluated code can still redefine a class. The front reads the
+  setting before each call, and asks in both modes if `ide.toml` can't be read. The text of a
+  comment can't become code: every line of it is made a comment line in the workspace, whoever
+  sends it.
 - **Files with keys are closed by name only.** Claude Code reads files of the project
   without asking the front. So the front starts it with deny rules for `.env` files,
   private keys and files with sign-ins, and with the person's own (`deny_read`), and
@@ -243,7 +248,7 @@ does. Confirm is consent, not a sandbox:
   `beamtalk_workspace_lent_names`).
   - *What it opens up:* all that the object holds and refers to, not only what the page shows.
     Actors were in the agent's reach before; a value that only the person's session held was
-    not. Evaluating is a question in *Confirm*, as before. What a tool answers goes to the
+    not. Evaluating is a question with *Asks first*, as before. What a tool answers goes to the
     model's provider.
   - *Secret fields* of a value, and of the values in it, are replaced in the workspace before
     it is lent, so no code gets them by the name. The page has no button at a secret field of

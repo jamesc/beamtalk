@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Class-editing tool family: `reload_class`, `read_method`, `save_method`, `try_method`,
-//! `save_class`, `remove_method`, `remove_class`, `rename_class`,
+//! `save_class`, `read_class`, `change_class_comment`, `remove_method`, `remove_class`, `rename_class`,
 //! `rename_method`, and `precheck_method`.
 //!
 //! `save_method` and `save_class` send the `save-method` / `save-class`
@@ -18,12 +18,18 @@
 //! and log a `ChangeLog` entry; writing to disk is a separate, explicit
 //! `server::tools::flush` call.
 
-use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult, tool, tool_router};
+use rmcp::{
+    handler::server::wrapper::Parameters,
+    model::{CallToolResult, ContentBlock},
+    tool, tool_router,
+};
+
+use super::evaluate::warning_blocks;
 
 use crate::server::params::{
-    MethodSide, PrecheckMethodParams, ReadMethodParams, ReloadClassParams, RemoveClassParams,
-    RemoveMethodParams, RenameClassParams, RenameMethodParams, SaveClassParams, SaveMethodParams,
-    TryMethodParams,
+    ChangeClassCommentParams, MethodSide, PrecheckMethodParams, ReadClassParams, ReadMethodParams,
+    ReloadClassParams, RemoveClassParams, RemoveMethodParams, RenameClassParams,
+    RenameMethodParams, SaveClassParams, SaveMethodParams, TryMethodParams,
 };
 use crate::server::{
     BeamtalkMcp, InternalErr, ToolTimer, check_response, error_result, validate_class_name,
@@ -37,6 +43,15 @@ fn append_changelog_warnings(text: &mut String, value: Option<&serde_json::Value
     for warning in beamtalk_repl_protocol::changelog_warnings(value) {
         text.push_str("\nWarning: ");
         text.push_str(warning);
+    }
+}
+
+/// The text as it was recorded, when that is not the text that was sent (BT-7486): the
+/// agent's next edit starts from it.
+fn append_recorded_source(text: &mut String, value: Option<&serde_json::Value>) {
+    if let Some(source) = value.and_then(|v| v["source"].as_str()) {
+        text.push_str("\nThe recorded text is laid out differently:\n");
+        text.push_str(source.trim_end());
     }
 }
 
@@ -199,6 +214,7 @@ impl BeamtalkMcp {
             }
         }
         append_changelog_warnings(&mut text, response.value.as_ref());
+        append_recorded_source(&mut text, response.value.as_ref());
 
         timer.ok_text(text)
     }
@@ -256,7 +272,9 @@ impl BeamtalkMcp {
         let text = format!(
             "{text}\nThe method has a new version now: before 'save_method' with 'base_version', call 'read_method' again."
         );
-        timer.ok_text(text)
+        let mut parts = vec![ContentBlock::text(text)];
+        parts.extend(warning_blocks(&response));
+        timer.ok_parts(parts)
     }
 
     /// Create a new Beamtalk class at a path (ADR 0082 Phase 3).
@@ -309,6 +327,94 @@ impl BeamtalkMcp {
             .unwrap_or(&params.path);
         let mut text = format!("New class queued for {path}");
         append_changelog_warnings(&mut text, value);
+        append_recorded_source(&mut text, value);
+
+        timer.ok_text(text)
+    }
+
+    /// Read a class's definition and comment, and the version `change_class_comment` takes.
+    ///
+    /// Sends `browse-class-definition`, which runs no code.
+    #[tool(
+        description = "Read a class's header, fields and comment, with the comment's version for change_class_comment. Runs no code.",
+        annotations(read_only_hint = true)
+    )]
+    pub(crate) async fn read_class(
+        &self,
+        Parameters(params): Parameters<ReadClassParams>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let mut timer = ToolTimer::start_quiet("read_class");
+        validate_class_reference(&params.class)?;
+        tracing::debug!(tool = "read_class", class = %params.class, "tool invoked");
+
+        let response = self
+            .client
+            .class_definition(&params.class)
+            .await
+            .internal_err()?;
+
+        check_response!(response, "Failed to read class");
+
+        let value = response.value.unwrap_or_default();
+        let mut text = value["definition"].as_str().unwrap_or_default().to_string();
+        match value["comment"].as_str() {
+            Some(comment) => {
+                text.push_str("\n\nComment:\n");
+                text.push_str(comment);
+            }
+            None => text.push_str("\n\nNo comment."),
+        }
+        if let Some(version) = value["comment_version"].as_str() {
+            text.push_str("\n\nComment version: ");
+            text.push_str(version);
+        }
+        timer.ok_text(text)
+    }
+
+    /// Give a class a new comment (BT-7490).
+    ///
+    /// Sends the `save-class-comment` operation, which keeps the header, the fields and the
+    /// methods, and appends a `ChangeLog` entry that a later `flush` writes.
+    #[tool(
+        description = "Replace a class's comment. The file changes only with a later flush. Refused if the comment is no longer the one of base_version.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    pub(crate) async fn change_class_comment(
+        &self,
+        Parameters(params): Parameters<ChangeClassCommentParams>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let mut timer = ToolTimer::start_quiet("change_class_comment");
+        validate_class_reference(&params.class)?;
+        tracing::debug!(
+            tool = "change_class_comment",
+            class = %params.class,
+            comment_len = params.comment.len(),
+            "tool invoked"
+        );
+
+        let response = self
+            .client
+            .save_class_comment(&params.class, &params.comment, &params.base_version)
+            .await
+            .internal_err()?;
+
+        if response.error_kind() == Some("stale_edit") {
+            let message = response
+                .error_message()
+                .unwrap_or("The comment has changed");
+            return Ok(error_result(format!(
+                "ERROR: {message}\nCall 'read_class' for the comment as it is now, make your edit on it, and pass the version it answers."
+            )));
+        }
+        check_response!(response, "Failed to change the comment");
+
+        let value = response.value.unwrap_or_default();
+        let mut text = format!("Comment of {} changed", params.class);
+        if let Some(version) = value["version"].as_str() {
+            text.push_str("\nVersion: ");
+            text.push_str(version);
+        }
+        append_changelog_warnings(&mut text, Some(&value));
 
         timer.ok_text(text)
     }
@@ -439,7 +545,7 @@ impl BeamtalkMcp {
     /// 0114 "Flush" reuses ADR 0113's tier verbatim, extended to genuinely
     /// multi-file staging).
     #[tool(
-        description = "Rename a class and the references to it in loaded code (load tests first), in the running system. Files change only with a later flush with confirm_destructive.",
+        description = "Rename a class and the references to it in loaded code (load tests first). Files change only with a later flush with confirm_destructive.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn rename_class(
@@ -489,7 +595,7 @@ impl BeamtalkMcp {
     /// review, never auto-rewritten. Memory-mutating only, joining
     /// `rename-class`/`remove-class` in the same Tier 2 flush gate.
     #[tool(
-        description = "Rename a method in the running system. Of its callers, only self and super sends that are certain change with it; change the others yourself. Files change only with a later flush with confirm_destructive. Instance side only.",
+        description = "Rename a method in the running system. Of its callers, only certain self and super sends change with it; change the others yourself. Files change only with a later flush with confirm_destructive. Instance side only.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn rename_method(

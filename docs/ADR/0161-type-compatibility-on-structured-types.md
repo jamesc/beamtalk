@@ -290,6 +290,20 @@ covered them. It added D11 (a value typed `Object`, `Behaviour` or `Class` may b
 parameter asks for, leniently) and D12 (a union in an expected type-argument slot is gradual for an extracted FFI
 spec, and where a shape meets a typed `Dictionary`), and `scripts/check-package-repos.sh`, which every later step ran.
 
+**D11 for variables (owner, 2026-12-30, BT-7447).** D11 holds in three places: an argument, a return value and an
+annotated variable. With `c :: Class`, `c :: Behaviour` or `c :: Object`, all of these are accepted, and so is
+`P class` with a protocol `P` in place of `Integer class`:
+
+| Place | Example |
+|---|---|
+| argument | `self take: c`, where `take:` declares `t :: Integer class` |
+| return value | `probe: c :: Class -> Integer class => c` |
+| variable | `v :: Integer class := c` |
+
+Before, the variable warned although the other two did not. The alternative, to check `Class` strictly in all three
+places, was rejected: http, mint, catalina and buccaneer pass such values on (BT-6355). A state slot
+(`state: t :: Integer class`) is judged by the strict rule and still warns.
+
 ## Migration Path
 
 No user-facing migration. Internal: each migration PR states its diagnostic delta on `stdlib/`, `examples/` and

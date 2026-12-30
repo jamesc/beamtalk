@@ -191,9 +191,8 @@ recipes = ["test-os-dependent"]
 # (a job there has no `changes` job to read this from) and `bt-ci ci-table check` fails
 # when they differ from `shards` here.
 #   corpus.yml          the two `test-corpus` shards above
-#   platform-checks.yml the macOS and Windows `test-rust-platform` shards (a different
-#                       filterset from `test-rust`, so its own count, the same for
-#                       each OS; BT-5771, BT-6846)
+#   platform-checks.yml the macOS `test-rust-platform` shards (a different
+#                       filterset from `test-rust`, so its own count; BT-5771)
 [other.corpus-yml]
 file = ".github/workflows/corpus.yml"
 job = "test-corpus"
@@ -278,21 +277,6 @@ patterns = [
   ".github/workflows/*",
   ".github/actions/*",
   "scripts/ci/*",
-]
-
-# BT-5057: beamtalk-exec has `#[cfg(unix)]` / `#[cfg(windows)]` halves.
-[gate.exec]
-scope = "ci"
-patterns = [
-  "crates/beamtalk-exec/*",
-  "crates/beamtalk-etf/*",
-  "crates/beamtalk-process/*",
-  "crates/beamtalk-build/*",
-  "Cargo.toml",
-  "Cargo.lock",
-  "rust-toolchain.toml",
-  ".github/workflows/ci.yml",
-  ".github/actions/*",
 ]
 
 # BT-6871, BT-6879: code whose behaviour depends on the operating system (files, subprocesses,

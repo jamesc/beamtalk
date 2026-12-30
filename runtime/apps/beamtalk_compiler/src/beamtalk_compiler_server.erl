@@ -71,6 +71,7 @@ to avoid temp files on disk.
     class_definition_source/2,
     resolve_method_insertion/2,
     parse_errors/1,
+    format_source/3,
     categorize_methods/2,
     leading_class_definition/1,
     replace_class_definition/3,
@@ -151,6 +152,7 @@ to avoid temp files on disk.
     {reshape_method_source, 4},
     {resolve_method_insertion, 3},
     {parse_errors, 2},
+    {format_source, 4},
     {complete_method_source, 4}
 ]).
 
@@ -1055,7 +1057,7 @@ The definition of `ClassName' as `Source' writes it (BT-6973). See
 `beamtalk_compiler_port:class_definition_source/3'.
 """.
 -spec class_definition_source(binary(), atom() | binary()) ->
-    {ok, binary(), [{binary(), binary() | none}]} | {error, atom(), binary()}.
+    {ok, binary(), [{binary(), binary() | none}], binary() | none} | {error, atom(), binary()}.
 class_definition_source(Source, ClassName) ->
     safe_call(
         {port_call, class_definition_source, [Source, ClassName]},
@@ -1071,6 +1073,20 @@ The syntax errors in `Source' (BT-6940). See `beamtalk_compiler_port:parse_error
 parse_errors(Source) ->
     safe_call(
         {port_call, parse_errors, [Source]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
+    ).
+
+-doc """
+`Source' as `beamtalk fmt' lays it out for `SourceFile' (BT-7486). See
+`beamtalk_compiler_port:format_source/4'.
+""".
+-spec format_source(binary(), binary() | undefined, binary() | undefined) ->
+    {ok, binary()} | {error, atom(), binary()}.
+format_source(Source, SourceFile, Was) ->
+    safe_call(
+        {port_call, format_source, [Source, SourceFile, Was]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT
@@ -2017,6 +2033,7 @@ handle_compile_method_response(
         selector => Selector,
         is_class_method => decode_bool(IsClassMethod),
         method_source => MethodSource,
+        kept_as_typed => decode_bool(maps:get(kept_as_typed, Response, false)),
         merged_class_source => MergedClassSource,
         return_type => ReturnType,
         param_types => ParamTypes,

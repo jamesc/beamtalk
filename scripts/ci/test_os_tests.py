@@ -47,6 +47,8 @@ NOT_RUN = {
         "the distribution test helper: full-env.yml and nightly",
     "runtime/apps/beamtalk_runtime/test/beamtalk_dist_tls_tests.erl": "distribution: full-env.yml and nightly",
     "runtime/apps/beamtalk_runtime/test/beamtalk_native_actor_announce_tests.erl": "announcements of a native actor",
+    "runtime/apps/beamtalk_runtime/test/beamtalk_package_tests.erl":
+        "queries about packages; a link is only an example of a README that is no regular file: nightly",
     "runtime/apps/beamtalk_runtime/test/beamtalk_process_navigation_tests.erl": "process listing, not subprocess I/O",
     "runtime/apps/beamtalk_runtime/test/beamtalk_runtime_sup_tests.erl": "supervision tree children",
     "runtime/apps/beamtalk_runtime/test/beamtalk_stdlib_tests.erl": "class registration",

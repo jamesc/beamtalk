@@ -220,6 +220,14 @@ pub struct ClassDefinitionSource {
     pub definition: String,
     /// Each declared field and the text of its default value, in source order.
     pub fields: Vec<(String, Option<String>)>,
+    /// The `///` comment above the class without its marks, the lines that
+    /// [`replace_class_definition`] replaces. `None` without one.
+    pub comment: Option<String>,
+}
+
+/// Where the `///` lines directly above `class_def` start; its own line without any.
+fn class_doc_start(source: &str, class_def: &ClassDefinition) -> u32 {
+    doc_block_start(source, line_start(source, class_def.span.start()))
 }
 
 /// The definition of `class` as `source` writes it. See
@@ -252,7 +260,20 @@ pub fn class_definition_source(
             (field.name.name.to_string(), default)
         })
         .collect();
-    Ok(ClassDefinitionSource { definition, fields })
+    let header = line_start(source, class_def.span.start());
+    let doc: Vec<&str> = source[class_doc_start(source, class_def) as usize..header as usize]
+        .lines()
+        .map(|line| {
+            let text = line.trim();
+            let text = text.strip_prefix("///").unwrap_or(text);
+            text.strip_prefix(' ').unwrap_or(text)
+        })
+        .collect();
+    Ok(ClassDefinitionSource {
+        definition,
+        fields,
+        comment: (!doc.is_empty()).then(|| doc.join("\n")),
+    })
 }
 
 /// The class whose definition `source` begins with, and the byte offset where that
@@ -334,12 +355,9 @@ pub fn replace_class_definition(
     let (new_module, _diagnostics) = parse(lex_with_eof(definition));
     let new = find_class_definition(&new_module, class)?;
 
-    let doc_start = |text: &str, class_def: &ClassDefinition| {
-        doc_block_start(text, line_start(text, class_def.span.start()))
-    };
-    let new_start = doc_start(definition, new);
+    let new_start = class_doc_start(definition, new);
     let header = class_header_and_state_span(source, old);
-    let documented = Span::new(doc_start(source, old), header.end());
+    let documented = Span::new(class_doc_start(source, old), header.end());
     let brings_doc = new_start < line_start(definition, new.span.start());
     let span = if brings_doc { documented } else { header };
     let mut replacement = definition[new_start as usize..].trim_end().to_string();
@@ -754,6 +772,33 @@ mod tests {
     }
 
     #[test]
+    fn the_comment_is_the_lines_that_a_replacement_replaces() {
+        for (above, comment) in [
+            ("", None),
+            ("// plain\n", None),
+            ("/// Far.\n\n", None),
+            (
+                "/// Far.\n\n/// One.\n///\n///   two\n",
+                Some("One.\n\n  two"),
+            ),
+            ("/// Dos.\r\n/// Two.\r\n", Some("Dos.\nTwo.")),
+            ("///\n", Some("")),
+        ] {
+            let source = format!("{above}Value subclass: A\n  m => 1\n");
+            assert_eq!(
+                definition_of(&source).comment.as_deref(),
+                comment,
+                "{above:?}"
+            );
+            let kept = replaced(&source, "/// New.\nValue subclass: A").merged;
+            assert_eq!(kept.contains("Far."), above.contains("Far."), "{above:?}");
+            for gone in ["One.", "two", "Dos.", "Two."] {
+                assert!(!kept.contains(gone), "{above:?}");
+            }
+        }
+    }
+
+    #[test]
     fn definition_is_the_text_as_written_without_methods() {
         let head = "internal sealed typed Base(T) subclass: A(T) native: a_mod // why\n  \
                     shapeVersion: 2\n  uses: Comparable\n\n  /// The x.\n  field: x :: Integer = 1 + 1 // two\n  \
@@ -762,6 +807,7 @@ mod tests {
             "// top\n\n/// Doc.\n{head}\n\n  /// Method doc.\n  m => 1\n"
         ));
         assert_eq!(found.definition, head);
+        assert_eq!(found.comment.as_deref(), Some("Doc."));
         assert_eq!(
             found.fields,
             [

@@ -1330,6 +1330,65 @@ fn release_foreground_actor_program_exit_and_system_halt_test() {
     }
 }
 
+/// BT-7406: `Program exit: N` while the service starts ends a release's node with `N`,
+/// wherever it is sent. A root `initialize` that raises ends it with 1.
+#[test]
+fn release_foreground_program_exit_during_the_start_bt_7406() {
+    let project = crate::cli_run::startup_failure_fixture_project();
+    let output_dir = project.path().join("dist");
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["release", "--output"])
+        .arg(&output_dir)
+        .timeout(std::time::Duration::from_mins(3))
+        .assert()
+        .success();
+
+    let name = "cli_subprocess_fixture";
+    for (mode, status) in [
+        ("exit", 3),
+        ("exit0", 0),
+        ("child exit", 6),
+        ("nested exit", 6),
+        // Sent while the root's `initialize` hangs, by an actor that the start doesn't wait for.
+        ("step exit", 6),
+        ("initialize exit", 7),
+        // An actor spawned by a message that the root's `initialize` waits for.
+        ("message exit", 6),
+        ("initialize crash", 1),
+    ] {
+        let mut foreground = launcher_command(&output_dir, name);
+        foreground
+            .current_dir(project.path())
+            .arg("foreground")
+            .env("RELEASE_NODE", format!("bt7406_{}", std::process::id()))
+            .env("RELEASE_COOKIE", "bt7406")
+            .env("BOOT_MODE", mode);
+        let output = cli_common::output_within(foreground, std::time::Duration::from_mins(1))
+            .unwrap_or_else(|e| panic!("`{mode}` did not end the node: {e}"));
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.status.code(), Some(status), "`{mode}`:\n{text}");
+        assert_eq!(
+            text.contains("BOOT_WIRING is broken"),
+            mode == "initialize crash",
+            "`{mode}`:\n{text}"
+        );
+        crate::cli_run::assert_boot_first_terminated(project.path(), mode);
+        // The program asked for its end, so nothing reports a crash.
+        assert!(
+            status == 1
+                || !(text.contains("CRASH REPORT") || text.contains("beamtalk_script_exit")),
+            "`{mode}`:\n{text}"
+        );
+    }
+    let initialized = project.path().join("initialized.txt");
+    assert!(!initialized.exists(), "a start that failed ran on");
+}
+
 /// The launcher script to run on this platform: `bin/<name>` (POSIX `sh`,
 /// directly executable) on Unix, `bin/<name>.cmd` on Windows.
 #[cfg(unix)]
@@ -3127,6 +3186,7 @@ fn release_stages_native_modules_and_dependency_priv_test() {
     )
     .unwrap();
     std::fs::write(helper.join("priv/data.txt"), "from-dep-priv").unwrap();
+    std::fs::write(helper.join("README.md"), "# Helper").unwrap();
     std::fs::write(
         helper.join("native/helper_native.erl"),
         "%% Copyright 2026 James Casey\n\
@@ -3180,7 +3240,10 @@ fn release_stages_native_modules_and_dependency_priv_test() {
         "Object subclass: Smoke\n\
          \n\
          \x20 class own => Program exit: (Erlang foo) answer\n\
-         \x20 class dep => Program exit: (Erlang helper_native) priv_text size\n",
+         \x20 class dep => Program exit: (Erlang helper_native) priv_text size\n\
+         \x20 class readme => Program exit: (Package named: \"helper\") readme size\n\
+         \x20 class none => Program exit:\n\
+         \x20   ((Package named: \"native_release_fixture\") readme isNil ifTrue: [3] ifFalse: [4])\n",
     )
     .unwrap();
 
@@ -3240,6 +3303,8 @@ fn release_stages_native_modules_and_dependency_priv_test() {
         "lib/native_release_fixture-0.1.0/ebin/foo.beam",
         "lib/helper-0.1.0/ebin/helper_native.beam",
         "lib/helper-0.1.0/priv/data.txt",
+        // BT-7474
+        "lib/helper-0.1.0/ebin/README.md",
     ] {
         assert!(
             entries.iter().any(|e| e.trim_start_matches("./") == wanted),
@@ -3265,7 +3330,9 @@ fn release_stages_native_modules_and_dependency_priv_test() {
     // its native call's result that way: 42, and the length of priv/data.txt.
     for (tag, expr, expected) in [
         ("n1", "Smoke own", 42),
-        ("n2", "Smoke dep", 13), // "from-dep-priv".len()
+        ("n2", "Smoke dep", 13),   // "from-dep-priv".len()
+        ("n3", "Smoke readme", 8), // "# Helper".len()
+        ("n4", "Smoke none", 3),
     ] {
         let eval = isolated_launcher(&output_dir, "native_release_fixture", tag)
             .args(["eval", expr])

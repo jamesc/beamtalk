@@ -158,21 +158,26 @@ Object subclass: Caller
     assert!(diags.is_empty(), "P class <: Class: {diags:#?}");
 }
 
+/// D11 of ADR 0161 (BT-7447): a `Class` value may be the class object that the
+/// annotation asks for, as for an argument. An instance is not.
 #[test]
-fn class_into_protocol_metatype_is_a_narrowing_mismatch() {
+fn a_local_typed_as_a_protocol_metatype_accepts_a_class_but_no_instance() {
     let source = wire_source(
         r"
 Object subclass: Caller
   run: c :: Class =>
     w :: Wire class := c
     w
+  instance: i :: Integer =>
+    w :: Wire class := i
+    w
 ",
     );
     let msgs = messages(&checker_diagnostics(&source));
+    assert_eq!(msgs.len(), 1, "only the instance is reported: {msgs:#?}");
     assert!(
-        msgs.iter()
-            .any(|m| m.contains("Type mismatch") && m.contains("Wire class")),
-        "Class → Wire class is reported: {msgs:#?}"
+        msgs[0].contains("Type mismatch: declared as Wire class, got Integer"),
+        "got: {msgs:#?}"
     );
 }
 
