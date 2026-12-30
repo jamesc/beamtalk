@@ -627,7 +627,7 @@ impl BeamtalkMcp {
 
 /// One `Warning: <msg>` content block per compile warning in `response`,
 /// with a `Hint: <hint>` line when the warning carries one (BT-4449).
-fn warning_blocks(
+pub(super) fn warning_blocks(
     response: &beamtalk_repl_protocol::ReplResponse,
 ) -> impl Iterator<Item = ContentBlock> {
     response.warning_entries().into_iter().map(|w| {

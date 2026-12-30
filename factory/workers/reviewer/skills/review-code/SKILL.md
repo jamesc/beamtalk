@@ -48,7 +48,8 @@ granted, and look for a case where that isn't so.
 
 ## 5. Rules
 
-Go through "Essential Rules" in `AGENTS.md` for the languages that are touched. The ones that are
+Go through "Essential Rules" in `AGENTS.md` for the languages that are touched, and through the guides that
+its last table names for what was touched. They hold rules that `AGENTS.md` doesn't repeat. The ones that are
 missed most: a second copy of something that exists, a "keep in sync" comment without a test, docs and
 the changelog part that weren't adapted.
 

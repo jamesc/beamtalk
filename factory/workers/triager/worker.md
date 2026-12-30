@@ -44,8 +44,8 @@ Willow changes the issue after you. It does only what is in the block that it as
 - **Which issue:** the one that this task is to do. If the text only mentions one, as in "Follow-up to
   BT-5", the task has none.
 - **Status:** In Progress if the work goes on.
-- **Labels:** one each for state, area, type and size, from the lists in `docs/agents/expanded.md`,
-  "Work Tracking". Name only what is missing, and the wrong label that it replaces. Leave a label that fits,
+- **Labels:** one each for state, area, type and size, from the lists in `docs/development/issues.md`,
+  "Labels". Name only what is missing, and the wrong label that it replaces. Leave a label that fits,
   and any that isn't in those lists.
 - **Duplicate:** the other issue, only if doing one does all of both. The owner decides.
 

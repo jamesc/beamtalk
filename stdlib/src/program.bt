@@ -102,6 +102,10 @@ sealed typed Object subclass: Program native: beamtalk_program
   /// chain — there a spawned Actor returns a status to the entry method and lets
   /// *it* call `exit:`.
   ///
+  /// **While a service starts,** in the `childSpecs` of its supervisors or in
+  /// the `initialize` of its root supervisor or of an actor, it ends the program
+  /// with `code`, under `beamtalk run .` and in a release.
+  ///
   /// ## Examples
   /// ```beamtalk
   /// Program exit: 2

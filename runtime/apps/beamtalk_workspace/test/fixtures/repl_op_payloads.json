@@ -819,7 +819,8 @@
           "done"
         ],
         "value": {
-          "path": "src/Greeter.bt"
+          "path": "src/Greeter.bt",
+          "source": "Object subclass: Greeter\n"
         }
       }
     },
@@ -849,6 +850,7 @@
         "value": {
           "class": "Counter",
           "selector": "increment",
+          "source": "increment => self.value + 1",
           "version": "0f1e2d3c4b5a6978"
         }
       }

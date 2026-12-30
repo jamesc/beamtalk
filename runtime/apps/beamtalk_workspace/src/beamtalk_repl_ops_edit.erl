@@ -68,7 +68,9 @@ Term-returning handler for the editing ops.
   `instance` (the default) | `class`, `author`, `author_kind` = `human` |
   `agent`, `base_version`) → `{value, #{<<"class">> => _,
   <<"selector">> => _, <<"version">> => _, <<"replaced">> => _}}` (`replaced`
-  is the version that ran before, `"none"` for a new method), plus `<<"warnings">>` (a list of Strings) for the
+  is the version that ran before, `"none"` for a new method), plus `<<"source">>`, the
+  method as it was recorded, when that isn't the text that was sent (it is laid out as
+  `beamtalk fmt` does it, and keeps a comment: BT-7486), and `<<"warnings">>` (a list of Strings) for the
   compiler's warnings (BT-6757) and when the ChangeLog entry could not be
   recorded, so `flush` will not write it. The
   patch is durable: installed in memory and logged
@@ -84,7 +86,8 @@ Term-returning handler for the editing ops.
   header, a `///` comment or an `@expect` that it leaves out is deleted. Without a
   `base_version`, or in a body only, it is kept (BT-7103).
 * `save-class` (`source`, `path`; optional `author`, `author_kind` as for
-  `save-method`) → `{value, #{<<"path">> => _}}`, plus `<<"warnings">>` when the
+  `save-method`) → `{value, #{<<"path">> => _}}`, plus `<<"source">>` as for
+  `save-method`, and `<<"warnings">>` when the
   compiler has warnings, or the ChangeLog entry could not be recorded.
 * `save-class-comment` (`class`, `comment`; optional `author`, `author_kind` and
   `base_version` as for `save-method`) → `{value, #{<<"class">> => _,
@@ -628,12 +631,21 @@ save_method(Class, Selector, Source, Side, Params) ->
                 end)
             end),
             case Result of
-                {ok, ClassName, Replaced, Version} ->
+                {ok, ClassName, Replaced, Installed} ->
+                    Version = beamtalk_repl_ops_browse:version_of(Installed),
                     Versions = #{<<"replaced">> => Replaced, <<"version">> => Version},
                     Known = maps:filter(fun(_Key, V) -> is_binary(V) end, Versions),
+                    Now =
+                        case Installed of
+                            {ok, InstalledText} -> InstalledText;
+                            _ -> undefined
+                        end,
+                    Recorded = beamtalk_workspace_layout:recorded(Source, Now),
                     {value,
                         beamtalk_repl_ops:with_warnings(
-                            Known#{<<"class">> => ClassName, <<"selector">> => Selector},
+                            (maps:merge(Known, Recorded))#{
+                                <<"class">> => ClassName, <<"selector">> => Selector
+                            },
                             Warnings
                         )};
                 {error, Reason} ->
@@ -645,14 +657,15 @@ save_method(Class, Selector, Source, Side, Params) ->
             Err
     end.
 
-%% Compare, save and read the new version as one edit of the single writer (ADR
+%% Compare, save and read what was installed as one edit of the single writer (ADR
 %% 0157), so that no other edit lands in between. The install inside runs inline.
 -spec save_from_version(
     binary() | any, binary(), binary(), instance | class, fun(
         () -> {ok, binary()} | {error, term()}
     )
-) -> {ok, binary(), Version, Version} | {error, term()} when
-    Version :: binary() | unknown | unreadable.
+) -> {ok, binary(), Version, Installed} | {error, term()} when
+    Version :: binary() | unknown | unreadable,
+    Installed :: {ok, binary()} | none | unknown | unreadable.
 save_from_version(BaseVersion, Class, Selector, Side, Save) ->
     beamtalk_repl_loader_support:edit_module_classes(
         [Class],
@@ -667,7 +680,7 @@ save_from_version(BaseVersion, Class, Selector, Side, Save) ->
                     case Save() of
                         {ok, ClassName} ->
                             {ok, ClassName, Current,
-                                beamtalk_repl_ops_browse:method_version(Class, Side, Selector)};
+                                beamtalk_repl_ops_browse:method_text(Class, Side, Selector)};
                         {error, _} = Err ->
                             Err
                     end;
@@ -818,8 +831,12 @@ save_class(Source, Path, Author) ->
         beamtalk_repl_loader_newclass:new_class(Source, Path, Author)
     end),
     case Collected of
-        {{ok, _ClassObjects}, Warnings} ->
-            {value, beamtalk_repl_ops:with_warnings(#{<<"path">> => Path}, Warnings)};
+        {{ok, [ClassObject | _]}, Warnings} ->
+            Name = atom_to_binary(beamtalk_class_object:name(ClassObject)),
+            Recorded = beamtalk_workspace_layout:recorded(
+                Source, beamtalk_workspace_class_source:text(Name)
+            ),
+            {value, beamtalk_repl_ops:with_warnings(Recorded#{<<"path">> => Path}, Warnings)};
         {{error, Reason}, _Warnings} ->
             {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
     end.

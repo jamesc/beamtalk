@@ -18,6 +18,7 @@ pub(crate) mod completion;
 mod dependency_state;
 mod diagnostics_and_version;
 pub(crate) mod expression;
+mod format_source;
 pub(crate) mod inline_definitions;
 mod method_span;
 mod min_beamtalk;
@@ -41,6 +42,7 @@ pub(crate) use completion::handle_resolve_completion_type;
 pub(crate) use dependency_state::handle_dependency_state;
 pub(crate) use diagnostics_and_version::{handle_diagnostics, handle_version};
 pub(crate) use expression::{handle_compile_expression, handle_compile_expression_trace};
+pub(crate) use format_source::handle_format_source;
 pub(crate) use method_span::{
     handle_find_class_reference_spans, handle_find_definition_selector_spans,
     handle_find_selector_send_spans, handle_is_method_of_source, handle_reindent_method_source,

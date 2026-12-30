@@ -65,13 +65,100 @@ fn a_doc_comment_after_the_body_is_named() {
     }
 }
 
+/// A comment the layout has no place for stays in the method, which is saved as typed, in
+/// its class too, also when another method is saved after it (BT-7486).
+#[test]
+fn a_method_whose_comment_has_no_place_is_saved_as_typed() {
+    let save = |class: &str, method: &str| {
+        handle_request(&Term::from(Map::from([
+            (atom("command"), atom("compile_method")),
+            (atom("class_source"), binary(class)),
+            (atom("method_source"), binary(method)),
+            (atom("is_class_method"), atom("false")),
+        ])))
+    };
+    for (typed, saved, in_class) in [
+        (
+            "run   =>\n  \"a{1 // why\n}b\"\n  // done",
+            "run =>\n    \"a{1 // why\n  }b\"\n    // done",
+            "  run =>\n      \"a{1 // why\n    }b\"\n      // done\n",
+        ),
+        (
+            "/// Runs.\nrun => \"a{1 // why\n}b\"",
+            "/// Runs.\nrun => \"a{1 // why\n  }b\"",
+            "  /// Runs.\n  run => \"a{1 // why\n    }b\"\n",
+        ),
+    ] {
+        let response = save("Object subclass: C\n", typed);
+        let warnings = messages(&response);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("saved as you typed it") && warnings[0].contains("`// why`"),
+            "{warnings:?}"
+        );
+        let field = |response: &Term, key: &str| response_field_str(response, key).unwrap();
+        assert_eq!(field(&response, "method_source"), saved);
+        let class = field(&response, "merged_class_source");
+        assert_eq!(class, format!("Object subclass: C\n\n{in_class}"));
+
+        let response = save(&class, "other=>2");
+        assert_eq!(messages(&response), Vec::<String>::new());
+        assert_eq!(
+            field(&response, "merged_class_source"),
+            format!("{class}\n  other => 2\n")
+        );
+        // Saved again as it is, it is the same text.
+        assert_eq!(field(&save(&class, saved), "method_source"), saved);
+    }
+}
+
+/// What another save finds in the class keeps its comments: each definition is compared with
+/// its own text, so an equal comment elsewhere in the class hides nothing (BT-7486).
+#[test]
+fn another_save_keeps_every_comment_that_has_no_place() {
+    let save = |class: &str, method: &str| {
+        let response = handle_request(&Term::from(Map::from([
+            (atom("command"), atom("compile_method")),
+            (atom("class_source"), binary(class)),
+            (atom("method_source"), binary(method)),
+            (atom("is_class_method"), atom("false")),
+        ])));
+        response_field_str(&response, "merged_class_source").unwrap()
+    };
+    let header = "Value subclass: C\n";
+    let field = "  field: a = \"a{1 // why\n  }b\"\n";
+    let one = "\n  one => \"a{1 // why\n    }b\"\n";
+    let two = "\n  two => \"a{2 // why\n    }b\"\n";
+    let placed = "\n  // why\n  placed => 3  // why\n";
+    let both = "\n  // why\n  both => \"a{4 // why\n    }b\"\n";
+    let outside = "\nC >> outside => \"a{5 // why\n  }b\"\n";
+    let new = "\n  new => 9\n";
+    for members in [
+        vec![one, two],
+        vec![placed, one],
+        vec![both],
+        vec![field, "\n  one => 1\n"],
+        vec![field, one, two, placed],
+    ] {
+        let class = format!("{header}{}", members.concat());
+        assert_eq!(save(&class, "new=>9"), format!("{class}{new}"));
+    }
+    // A method outside the class body goes into it, with its comment.
+    let inside = "\n  outside => \"a{5 // why\n    }b\"\n";
+    assert_eq!(
+        save(&format!("{header}{one}{outside}"), "new=>9"),
+        format!("{header}{one}{inside}{new}")
+    );
+    // The saved method brings the comment that is equal.
+    assert_eq!(
+        save(&format!("{header}{one}"), "placed=>3 // why"),
+        format!("{header}{one}\n  placed => 3  // why\n")
+    );
+}
+
 /// A comment the parser attaches to nothing is named whatever position it is in.
 #[test]
 fn a_comment_the_rewrite_cannot_place_is_named() {
-    let warnings = save("Object subclass: C\n", "run =>\n  \"a{1 // why\n}b\"");
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(warnings[0].contains("`// why` on line 2"), "{warnings:?}");
-
     let response =
         handle_compile_expression(&compile_expression_request("C >>  // where\n  run => 1"));
     let warnings = messages(&response);

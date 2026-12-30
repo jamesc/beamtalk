@@ -22,12 +22,16 @@ use crate::respond::{
     with_verifier_warnings,
 };
 
-use beamtalk_core::ast::{Comment, CommentAttachment, CommentKind, MethodDefinition};
+use beamtalk_core::ast::{Comment, CommentAttachment, CommentKind, MethodDefinition, Module};
 use beamtalk_core::semantic_analysis::ProtocolSourceMap;
 use beamtalk_core::source_analysis::{
-    Diagnostic, Span, Token, TokenKind, is_binary_selector, lex_with_eof, parse_method,
+    Diagnostic, MethodSide, Span, Token, TokenKind, class_definition_source, is_binary_selector,
+    lex_with_eof, parse_method, replace_class_definition, resolve_method_span,
 };
-use beamtalk_core::unparse::{unparse_method_with_leading_comments, unwritten_comments};
+use beamtalk_core::unparse::{
+    reshape_method_source, unparse_method_of, unparse_method_with_leading_comments,
+    unwritten_comments,
+};
 
 use super::inline_definitions::derive_class_module_name;
 
@@ -227,6 +231,93 @@ pub(super) fn unsaved_comment_warnings(
             ..Warning::default()
         })
         .collect()
+}
+
+/// The warning about a method that is saved with its body as typed (BT-7486).
+fn kept_as_typed_warning(selector: &str, comment: &str) -> Warning {
+    Warning {
+        message: format!(
+            "The body of `{selector}` is saved as you typed it, not laid out as `beamtalk fmt` \
+             does: the comment `{comment}` is inside an expression, where it has no place"
+        ),
+        hint: Some("Move the comment to a line above the statement".to_string()),
+        ..Warning::default()
+    }
+}
+
+/// `merged`, the laid out text of `module`, with those definitions as typed that have a
+/// comment the layout has no place for (BT-7486). `saved` names the method that was saved
+/// with the text `recorded`; everything else has its text in `class_source`.
+///
+/// Each definition is compared with its own place in `merged` only: an equal comment
+/// elsewhere in the class must not count for it.
+fn with_definitions_as_typed(
+    mut merged: String,
+    class_source: &str,
+    module: &Module,
+    saved: (&str, &str, bool),
+    recorded: &str,
+) -> String {
+    let lost = |text: &str, written: &str| {
+        text.contains("//") && !unwritten_comments(text, written).is_empty()
+    };
+    if class_source.contains("//") {
+        for class in &module.classes {
+            let name = class.name.name.as_str();
+            let (Ok(typed), Ok(written)) = (
+                class_definition_source(class_source, name),
+                class_definition_source(&merged, name),
+            ) else {
+                continue;
+            };
+            if lost(&typed.definition, &written.definition)
+                && let Ok(replaced) = replace_class_definition(&merged, name, &typed.definition)
+            {
+                merged = replaced.merged;
+            }
+        }
+    }
+    let in_classes = module.classes.iter().flat_map(|class| {
+        let name = class.name.name.as_str();
+        let instance = class.methods.iter().map(move |m| (name, m, false));
+        instance.chain(class.class_methods.iter().map(move |m| (name, m, true)))
+    });
+    let outside = module
+        .method_definitions
+        .iter()
+        .map(|m| (m.class_name.name.as_str(), &m.method, m.is_class_method));
+    for (name, method, is_class_method) in in_classes.chain(outside) {
+        let selector = method.selector.name();
+        let side = if is_class_method {
+            MethodSide::Class
+        } else {
+            MethodSide::Instance
+        };
+        let text = if (name, selector.as_str(), is_class_method) == saved {
+            recorded
+        } else {
+            let own = method.span.start() as usize..method.span.end() as usize;
+            if !class_source.get(own).is_some_and(|own| own.contains("//")) {
+                continue;
+            }
+            let (span, _) = resolve_method_span(class_source, name, &selector, side);
+            let Ok(span) = span else { continue };
+            &class_source[span.start() as usize..span.end() as usize]
+        };
+        let (span, _) = resolve_method_span(&merged, name, &selector, side);
+        let Ok(span) = span else { continue };
+        let place = span.start() as usize..span.end() as usize;
+        let written = &merged[place.clone()];
+        if lost(text, written)
+            && let Some(mut text) = reshape_method_source(written, text.trim_end())
+        {
+            if written.ends_with('\n') {
+                text.push('\n');
+            }
+            merged.replace_range(place, &text);
+        }
+    }
+    merged
 }
 
 /// The error for a keyword or binary method sent without its header.
@@ -478,6 +569,7 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     // it stays in the class source as it was; a new method has nothing there.
     let recorded_method_source;
     let unsaved_comments;
+    let kept_as_typed;
     {
         let class = &mut module.classes[target_idx];
         let methods = if is_class_method {
@@ -498,7 +590,14 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
         // the operand parentheses the user wrote — as does reflection
         // (`methodSource`) from the compiled module, where codegen restores the
         // parentheses its peel removed (BT-4059).
-        recorded_method_source = beamtalk_core::unparse::unparse_method(&method);
+        recorded_method_source = unparse_method_of(&method, &parsed_source);
+        kept_as_typed = unwritten_comments(
+            &recorded_method_source,
+            &beamtalk_core::unparse::unparse_method(&method),
+        )
+        .into_iter()
+        .next()
+        .map(|(_, comment)| kept_as_typed_warning(&selector, &comment));
         unsaved_comments = unsaved_comment_warnings(
             &selector,
             &parsed_source,
@@ -517,7 +616,16 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     // the target class) preserves any sibling classes in a multi-class source —
     // matching the textual accumulation path it replaces — so the stored source
     // stays a clean inline definition with no `Class >>` extension accumulation.
-    let merged_class_source = beamtalk_core::unparse::unparse_module(&module);
+    //
+    // A definition with a comment that has no place in the layout stands there as it was
+    // typed (BT-7486): the saved method, and what had one before.
+    let merged_class_source = with_definitions_as_typed(
+        beamtalk_core::unparse::unparse_module(&module),
+        &class_source,
+        &module,
+        (&class_name, &selector, is_class_method),
+        &recorded_method_source,
+    );
 
     // Re-parse the merged source so EVERY span — for diagnostics AND codegen —
     // shares one coordinate system rooted at `merged_class_source`. The patched
@@ -625,6 +733,8 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     let mut warning_msgs = save_warnings(&warnings, &class_name, patched_method_span);
     warning_msgs.extend(near_miss_divider_warnings(&recorded_method_source));
     warning_msgs.extend(unsaved_comments);
+    let is_kept_as_typed = kept_as_typed.is_some();
+    warning_msgs.extend(kept_as_typed);
 
     // Lower the analysed (prepared) tree at the driver boundary; codegen
     // compiles it as is.
@@ -649,6 +759,7 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
             &selector,
             is_class_method,
             &recorded_method_source,
+            is_kept_as_typed,
             &merged_class_source,
             &patched_return_type,
             &patched_param_types,

@@ -514,6 +514,7 @@ compile_method_reload(ClassSource, MethodSource, Options) ->
                                 selector => maps:get(selector, CR),
                                 is_class_method => maps:get(is_class_method, CR, false),
                                 method_source => maps:get(method_source, CR),
+                                kept_as_typed => maps:get(kept_as_typed, CR, false),
                                 merged_class_source => maps:get(merged_class_source, CR),
                                 %% ADR 0105 Phase 1: declared signature,
                                 %% forwarded so the signature-generation store can

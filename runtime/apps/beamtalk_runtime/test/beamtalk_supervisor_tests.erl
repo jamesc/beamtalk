@@ -2728,6 +2728,122 @@ run_initialize_raise_stops_supervisor_test() ->
     end).
 
 %%====================================================================
+%% start_root/2 — the [application] root supervisor (BT-7406)
+%%====================================================================
+
+%% Run `Fun` with the fixture as the root supervisor's class and no root registered.
+%% The process traps exits, as the one OTP starts an application in does.
+with_root_class(Overrides, Fun) ->
+    with_bt3963_class('BT3963Sup', bt3963_static_config(Overrides), fun() ->
+        ok = beamtalk_supervisor:clear_root(),
+        Trapping = process_flag(trap_exit, true),
+        try
+            Fun()
+        after
+            process_flag(trap_exit, Trapping),
+            beamtalk_supervisor:clear_root()
+        end
+    end).
+
+start_root() ->
+    beamtalk_supervisor:start_root('BT3963Sup', beamtalk_bt3963_sup_fixture).
+
+start_root_runs_initialize_once_after_the_start_test() ->
+    Test = self(),
+    Initialize = fun(Self) ->
+        {ok, Count} = beamtalk_supervisor:countChildren(Self),
+        Test ! {initialized, Self, Count, beamtalk_supervisor:get_root(), self()},
+        nil
+    end,
+    with_root_class(#{initialize => Initialize}, fun() ->
+        {ok, Pid} = start_root(),
+        try
+            Root = bt3963_sup('BT3963Sup', Pid),
+            ?assertEqual(Root, beamtalk_supervisor:get_root()),
+            %% `current` answers the root while `initialize` runs. A link to the starting
+            %% process is what makes the application end with its root.
+            ?awaitMessage({initialized, Root, 0, Root, Test}, 2000),
+            ?assert(lists:member(Pid, element(2, process_info(self(), links)))),
+            ?assertNot(beamtalk_supervisor:root_starting()),
+            %% `App supervise` afterwards answers this one, and waits for no gate.
+            ?assertEqual(ok, beamtalk_supervisor_init_gate:await_initialized(Root))
+        after
+            stop_linked(Pid)
+        end,
+        ?assertEqual(
+            none,
+            receive
+                {initialized, _, _, _, _} -> again
+            after 0 -> none
+            end
+        )
+    end).
+
+start_root_fails_with_the_error_of_initialize_and_stops_the_root_test() ->
+    Test = self(),
+    Initialize = fun({beamtalk_supervisor, _, _, Pid}) ->
+        Test ! {root, Pid},
+        beamtalk_error:raise(beamtalk_error:new(runtime_error, 'BT3963Sup', initialize))
+    end,
+    with_root_class(#{initialize => Initialize}, fun() ->
+        ?assertMatch(
+            {error, #beamtalk_error{kind = runtime_error, selector = initialize}}, start_root()
+        ),
+        ?awaitMessage({root, Pid}, 2000),
+        ?assertNot(is_process_alive(Pid)),
+        ?assertEqual(nil, beamtalk_supervisor:get_root()),
+        ?assertNot(beamtalk_supervisor:root_starting())
+    end).
+
+start_root_answers_the_exit_status_of_initialize_test() ->
+    with_root_class(#{initialize => fun(_) -> throw({beamtalk_script_exit, 6}) end}, fun() ->
+        ?assertEqual({error, {beamtalk_script_exit, 6}}, start_root()),
+        ?assertEqual(nil, beamtalk_supervisor:get_root())
+    end).
+
+start_root_whose_start_fails_registers_no_root_test() ->
+    Raise = fun(_) ->
+        beamtalk_error:raise(beamtalk_error:new(runtime_error, 'BT3963Sup', childSpecs))
+    end,
+    with_root_class(#{childSpecs => Raise}, fun() ->
+        ?assertMatch(
+            {error, #beamtalk_error{kind = runtime_error, selector = childSpecs}}, start_root()
+        ),
+        ?assertEqual(nil, beamtalk_supervisor:get_root()),
+        ?assertNot(beamtalk_supervisor:root_starting())
+    end).
+
+%% It holds in the root and in `initialize`, and not in a process that the start does not
+%% wait for.
+root_starting_is_true_only_for_the_processes_of_the_start_test() ->
+    Test = self(),
+    Report = fun(Where) ->
+        Test ! {Where, beamtalk_supervisor:root_starting()}
+    end,
+    Overrides = #{
+        childSpecs => fun(_) ->
+            Report(root),
+            []
+        end,
+        initialize => fun(_) ->
+            Report(initialize),
+            {_, Ref} = spawn_monitor(fun() ->
+                Report(elsewhere)
+            end),
+            ?awaitMessage({'DOWN', Ref, process, _, normal}, 2000),
+            nil
+        end
+    },
+    with_root_class(Overrides, fun() ->
+        ?assertNot(beamtalk_supervisor:root_starting()),
+        {ok, Pid} = start_root(),
+        stop_linked(Pid),
+        ?awaitMessage({root, true}, 2000),
+        ?awaitMessage({initialize, true}, 2000),
+        ?awaitMessage({elsewhere, false}, 2000)
+    end).
+
+%%====================================================================
 %% to_otp_strategy/1 — all strategy variants
 %%====================================================================
 

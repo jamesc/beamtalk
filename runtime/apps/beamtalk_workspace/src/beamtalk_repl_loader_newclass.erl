@@ -162,35 +162,81 @@ revert_remove_class(_Source, _TargetPath) ->
     string(), string(), string(), {log, beamtalk_refactor_support:author()} | no_log
 ) ->
     {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
-new_class_compile(Source, TargetPath, AbsPath, Mode) ->
+new_class_compile(Source, TargetPath, AbsPath, no_log) ->
+    new_class_compiled(
+        Source, compile_new_class(Source, AbsPath, no_log), TargetPath, AbsPath, no_log
+    );
+new_class_compile(Typed, TargetPath, AbsPath, Mode) ->
+    %% BT-7486: laid out before it is compiled, so the lines of the compiled class, its
+    %% stored source and the ChangeLog entry are all those of the file.
+    {Laid, Refusal} = lay_out(Typed, AbsPath),
+    {Source, Compiled} =
+        case compile_new_class(Laid, AbsPath, Mode) of
+            {error, _} when Laid =/= Typed ->
+                %% The error is to name the lines that were typed.
+                {Typed, compile_new_class(Typed, AbsPath, Mode)};
+            Result ->
+                {Laid, Result}
+        end,
+    case {new_class_compiled(Source, Compiled, TargetPath, AbsPath, Mode), Refusal} of
+        {{ok, _} = Ok, {refused, Why}} ->
+            ok = beamtalk_workspace_layout:note_refused(
+                <<"The new class">>, Why, beamtalk_native_text:from_native(AbsPath)
+            ),
+            Ok;
+        {Installed, _} ->
+            Installed
+    end.
+
+%% The source as `beamtalk fmt` lays it out in the file, or as typed when the formatter
+%% refuses it.
+-spec lay_out(string(), string()) -> {string(), none | {refused, binary()}}.
+lay_out(Typed, AbsPath) ->
+    Text = beamtalk_repl_loader_support:encode_source(Typed),
+    case beamtalk_workspace_layout:typed(Text, beamtalk_native_text:from_native(AbsPath)) of
+        {ok, Laid} -> {beamtalk_repl_loader_support:source_text(Laid), none};
+        {refused, _, Why} -> {Typed, {refused, Why}}
+    end.
+
+-spec compile_new_class(
+    string(), string(), {log, beamtalk_refactor_support:author()} | no_log
+) ->
+    {ok, binary(), [map()], atom()} | {error, term()}.
+compile_new_class(Source, AbsPath, Mode) ->
     StdlibMode = beamtalk_repl_loader_support:is_stdlib_path(AbsPath),
     %% `compile_file/4`'s success-typing return here is a class binary or an
     %% error (the protocol-definition variant declared in its spec is produced by
     %% a different compiler entry, not this one — dialyzer confirms it can never
     %% arrive). A protocol-only source therefore surfaces as a compile error or
     %% as a class-less result that `declared_class_name([])` rejects loudly.
-    Compiled =
-        case beamtalk_repl_loader_reload:compute_package_module_name(AbsPath) of
-            {ok, ModuleNameOverride} ->
-                Indexes = beamtalk_repl_compiler:build_class_indexes(),
-                beamtalk_repl_compiler:compile_file(
-                    Source,
-                    AbsPath,
-                    StdlibMode,
-                    ModuleNameOverride,
-                    Indexes#{report_warnings => Mode =/= no_log}
-                );
-            {error, _} = NameError ->
-                NameError
-        end,
-    case Compiled of
-        {ok, Binary, ClassNames, ModuleName} ->
-            new_class_validate_and_install(
-                Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, Mode
+    case beamtalk_repl_loader_reload:compute_package_module_name(AbsPath) of
+        {ok, ModuleNameOverride} ->
+            Indexes = beamtalk_repl_compiler:build_class_indexes(),
+            beamtalk_repl_compiler:compile_file(
+                Source,
+                AbsPath,
+                StdlibMode,
+                ModuleNameOverride,
+                Indexes#{report_warnings => Mode =/= no_log}
             );
-        {error, Reason} ->
-            {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
+        {error, _} = NameError ->
+            NameError
     end.
+
+-spec new_class_compiled(
+    string(),
+    {ok, binary(), [map()], atom()} | {error, term()},
+    string(),
+    string(),
+    {log, beamtalk_refactor_support:author()} | no_log
+) ->
+    {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
+new_class_compiled(Source, {ok, Binary, ClassNames, ModuleName}, TargetPath, AbsPath, Mode) ->
+    new_class_validate_and_install(
+        Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, Mode
+    );
+new_class_compiled(_Source, {error, Reason}, _TargetPath, _AbsPath, _Mode) ->
+    {error, beamtalk_repl_errors:ensure_structured_error(Reason)}.
 
 %% With a successful compile, finish validation against the declared class name,
 %% then install the already-compiled binary (+ log unless `Mode` is `no_log`).
@@ -210,12 +256,20 @@ new_class_validate_and_install(Source, TargetPath, AbsPath, Binary, ClassNames, 
     beamtalk_repl_loader_support:run_edit(
         beamtalk_repl_loader_support:class_keys(ClassNames),
         fun() ->
-            Text = beamtalk_repl_loader_renamed:with_new_names(
-                beamtalk_repl_loader_support:encode_source(Source),
-                beamtalk_repl_loader_support:class_keys(ClassNames)
+            Encoded = beamtalk_repl_loader_support:encode_source(Source),
+            Named = beamtalk_repl_loader_renamed:with_new_names(
+                Encoded, beamtalk_repl_loader_support:class_keys(ClassNames)
             ),
+            Text = beamtalk_repl_loader_support:source_text(Named),
+            NewText =
+                case Named of
+                    Encoded -> Text;
+                    %% Another name can need another line break.
+                    _ when Mode =/= no_log -> element(1, lay_out(Text, AbsPath));
+                    _ -> Text
+                end,
             new_class_validate_and_install_locked(
-                beamtalk_repl_loader_support:source_text(Text),
+                NewText,
                 TargetPath,
                 AbsPath,
                 Binary,

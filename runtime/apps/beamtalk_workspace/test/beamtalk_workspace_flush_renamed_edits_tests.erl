@@ -260,7 +260,7 @@ older_version_is_not_written(Ctx) ->
         {ok, #{flushed := 0}} = beamtalk_workspace_flush:flush_kinds([instance]),
         ?assertEqual({ok, start_text(Class, instance)}, file:read_file(Path)),
         #{flushed := 1} = accounted(fun beamtalk_workspace_flush:flush/0),
-        Without = binary:replace(start_text(Class, instance), <<"  aa => 1\n">>, <<>>),
+        Without = binary:replace(start_text(Class, instance), <<"  aa => 1\n\n">>, <<>>),
         ?assertEqual({ok, Without}, file:read_file(Path))
     end}.
 
@@ -454,9 +454,7 @@ rename_onto_a_removed_method(Ctx) ->
             }} = beamtalk_workspace_flush:flush('rename-method', true),
             ?assertEqual({ok, Before}, file:read_file(Path)),
             _ = in_steps(),
-            %% Removing the last method leaves the blank line above it.
-            Renamed = text(Class, Side, [{"bbb", "1"}]),
-            ?assertEqual({ok, <<Renamed/binary, "\n">>}, file:read_file(Path))
+            ?assertEqual({ok, text(Class, Side, [{"bbb", "1"}])}, file:read_file(Path))
         end}
      || Side <- [instance, class]
     ].
@@ -1697,7 +1695,7 @@ class_that_says_the_old_name(#{project := Project, unique := U}) ->
             ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
             Left =
                 case Edit of
-                    {remove, aa} -> "\n\n  bb => self one\n";
+                    {remove, aa} -> "\n  bb => self one\n";
                     {save, aa} -> "\n  aa => 5\n\n  bb => self one\n"
                 end,
             ?assertEqual({ok, Text(New, Left)}, file:read_file(File(Sub))),

@@ -130,7 +130,7 @@ Workspace changes revert: Workspace changes activeEntries last
 // => Counter
 ```
 
-`Workspace flush` writes each changed method back to its place in the file, and leaves the rest of the file as it is. In a project, after two edits:
+`Workspace flush` writes each changed method back to its place in the file. In a project, after two edits:
 
 ```text
 > Workspace flush
@@ -138,6 +138,14 @@ FlushResult(conflicts: #(), files: #("/home/me/shop/src/counter.bt"), flushed: 2
 > Workspace changes isEmpty
 true
 ```
+
+### Layout
+
+Code that you save is laid out as `beamtalk fmt` does it, at the project's `line-length`: methods, new classes and definitions. So the browser, `Workspace changes` and the file show the same text.
+
+- **A formatted file stays formatted.** `beamtalk fmt-check` finds nothing in it after a flush. That can move what stands around an edit: a new class method goes before the instance methods, and a removed method takes a blank line with it.
+- **A file that wasn't formatted before** changes only where you edited. Run `beamtalk fmt` to format the rest.
+- **A comment that `fmt` has no place for**, such as one inside an expression, isn't lost. The method, class or definition is saved as you typed it, and a warning names the comment. [Comment positions](beamtalk-tooling.md) lists the places that `fmt` supports.
 
 ### Ways to Patch
 
