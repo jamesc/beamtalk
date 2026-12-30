@@ -1904,17 +1904,79 @@ defmodule BtAttach.WorkspaceRpcTest do
       mock_rpc(
         decode_asserting(
           fn req -> assert req == %{"op" => "git-branch"} end,
-          {:value, %{"branch" => "x", "remote" => "origin", "main" => :null}}
+          {:value,
+           %{
+             "branch" => "x",
+             "remote" => "origin",
+             "main" => :null,
+             "unpushed" => 2,
+             "page" => :null,
+             "command" => "git push -u origin x"
+           }}
         )
       )
 
-      assert Workspace.git_branch() == {:ok, %{name: "x", remote: "origin", main: nil}}
+      assert Workspace.git_branch() ==
+               {:ok,
+                %{
+                  name: "x",
+                  remote: "origin",
+                  main: nil,
+                  unpushed: 2,
+                  page: nil,
+                  command: "git push -u origin x"
+                }}
 
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, :not_a_repo}))
       assert Workspace.git_branch() == {:error, :not_a_repo}
 
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, :odd))
       assert Workspace.git_branch() == {:error, {:unexpected_reply, :odd}}
+    end
+
+    test "git_push/2 sends the branch, whether main may go, and where the ssh agent is" do
+      agent = System.get_env("SSH_AUTH_SOCK")
+
+      on_exit(fn ->
+        if agent,
+          do: System.put_env("SSH_AUTH_SOCK", agent),
+          else: System.delete_env("SSH_AUTH_SOCK")
+      end)
+
+      sends = fn expected ->
+        mock_rpc(
+          decode_asserting(
+            fn req -> assert req == expected end,
+            {:value,
+             %{
+               "pushed" => true,
+               "branch" => "x",
+               "remote" => "origin",
+               "main" => "main",
+               "page" => :null
+             }}
+          )
+        )
+      end
+
+      System.put_env("SSH_AUTH_SOCK", "/run/agent")
+
+      sends.(%{
+        "op" => "git-push",
+        "branch" => "x",
+        "main_too" => true,
+        "ssh_auth_sock" => "/run/agent"
+      })
+
+      assert Workspace.git_push("x", true) ==
+               {:ok, %{pushed: true, remote: "origin", main: "main", page: nil}}
+
+      System.put_env("SSH_AUTH_SOCK", "")
+      sends.(%{"op" => "git-push", "branch" => "x", "main_too" => false})
+      assert {:ok, %{pushed: true}} = Workspace.git_push("x", false)
+
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, :behind}))
+      assert Workspace.git_push("x", false) == {:error, :behind}
     end
 
     test "git_new_branch/1 sends the name as it is, and reads what a hook said" do

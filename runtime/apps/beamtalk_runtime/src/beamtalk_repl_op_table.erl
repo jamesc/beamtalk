@@ -493,7 +493,7 @@ ops() ->
             [],
             always,
             read,
-            <<"The branch, the remote it goes to and that remote's default branch, without asking the remote.">>
+            <<"The branch, its remote and what is still to push there, without asking the remote.">>
         ),
         e(
             <<"git-new-branch">>,
@@ -503,6 +503,15 @@ ops() ->
             workspace,
             save,
             <<"Make the branch `name` here and go to it; what is not committed comes along.">>
+        ),
+        e(
+            <<"git-push">>,
+            beamtalk_repl_ops_git,
+            [<<"branch">>],
+            [<<"main_too">>, <<"ssh_auth_sock">>],
+            workspace,
+            save,
+            <<"Push `branch`, which has to be checked out, to its remote; never forced.">>
         ),
         e(
             <<"git-revert-file">>,

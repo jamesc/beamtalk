@@ -24,8 +24,8 @@ text; and the text after it: that in brackets (`about`), or any other (`then`).
 """.
 -type see() :: {binary(), none | {about, binary()} | {then, binary()}}.
 
-%% The start of a block, which ends a paragraph.
--define(BLOCK, <<"^(\\s*(```|~~~)| {0,3}(>|<!--|[-*+] |[0-9]{1,9}[.)] |#{1,6}( |$)))">>).
+%% The start of a block, which ends a paragraph. `until/1` finds the others.
+-define(BLOCK, <<"^( {0,3}(>|<!--|[-*+] |[0-9]{1,9}[.)] |#{1,6}( |$)))">>).
 
 -define(IS_SPACE(C), (C =:= $\s orelse (C >= $\t andalso C =< $\r))).
 
@@ -93,14 +93,14 @@ split([Line | Rest], none, InSee, Body, Sees) ->
     case Until =:= none andalso re:run(Line, <<"^ {0,3}@see\\s+(\\S.*)$">>, [captured()]) of
         {match, [Text]} ->
             split(Rest, none, true, Body, [[trim(Text)] | Sees]);
-        _ when not InSee ->
+        _ when not InSee; Until =/= none ->
             split(Rest, Until, false, [Line | Body], Sees);
         _ ->
             case {trim(Line), re:run(Line, ?BLOCK, [{capture, none}])} of
                 {<<>>, _} ->
                     split(Rest, none, false, blank(Line, Body), Sees);
                 {_, match} ->
-                    split(Rest, Until, false, [Line | Body], Sees);
+                    split(Rest, none, false, [Line | Body], Sees);
                 {Text, nomatch} ->
                     [See | Before] = Sees,
                     split(Rest, none, true, Body, [[Text | See] | Before])

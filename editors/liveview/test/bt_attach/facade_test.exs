@@ -198,6 +198,9 @@ defmodule BtAttach.FacadeTest do
     def git_new_branch(name),
       do: record({:git_new_branch, name}) && {:ok, %{name: name, hook: nil}}
 
+    def git_push(branch, main_too),
+      do: record({:git_push, branch, main_too}) && {:ok, %{pushed: true}}
+
     def git_revert_file(path), do: record({:git_revert_file, path}) && {:ok, nil}
 
     # BT-2590: the autoflush flag read returns a bare boolean (not a tuple).
@@ -248,7 +251,7 @@ defmodule BtAttach.FacadeTest do
       end
 
       # BT-2586: the mutating git ops alter the index/working tree/history → :save.
-      for save <- ~w(git_stage git_unstage git_commit git_new_branch git_revert_file)a do
+      for save <- ~w(git_stage git_unstage git_commit git_new_branch git_push git_revert_file)a do
         assert Facade.capability(save) == :save, "#{save} should be :save"
       end
 
@@ -685,6 +688,13 @@ defmodule BtAttach.FacadeTest do
       commit = %{message: "wip", branch: nil}
       assert Facade.dispatch(:git_commit, commit) == {:error, :invalid_params}
       assert Facade.dispatch(:git_new_branch, %{name: nil}) == {:error, :invalid_params}
+
+      assert Facade.dispatch(:git_push, %{branch: nil, main_too: false}) ==
+               {:error, :invalid_params}
+
+      assert Facade.dispatch(:git_push, %{branch: "x", main_too: "yes"}) ==
+               {:error, :invalid_params}
+
       assert Facade.dispatch(:git_stage, %{path: nil}) == {:error, :invalid_params}
       assert RecordingClient.calls() == []
     end
@@ -705,6 +715,10 @@ defmodule BtAttach.FacadeTest do
       commit = %{message: "wip", branch: "main"}
       assert Facade.dispatch(:git_commit, commit, observer) == {:error, :unauthorized}
       assert Facade.dispatch(:git_new_branch, %{name: "x"}, observer) == {:error, :unauthorized}
+
+      assert Facade.dispatch(:git_push, %{branch: "x", main_too: false}, observer) ==
+               {:error, :unauthorized}
+
       assert {:ok, %{name: "main"}} = Facade.dispatch(:git_branch, %{}, observer)
 
       assert Facade.dispatch(:git_revert_file, %{path: "a.bt"}, observer) ==
@@ -713,8 +727,31 @@ defmodule BtAttach.FacadeTest do
       refute Enum.any?(
                RecordingClient.calls(),
                &(elem(&1, 0) in ~w(git_stage git_unstage git_commit git_new_branch
-                                   git_revert_file)a)
+                                   git_push git_revert_file)a)
              )
+    end
+
+    test "a push is only for a front that nobody else can reach" do
+      push = fn -> Facade.dispatch(:git_push, %{branch: "x", main_too: false}) end
+      assert push.() == {:ok, %{pushed: true}}
+
+      endpoint = Application.get_env(:bt_attach, BtAttachWeb.Endpoint)
+      oidc = Application.get_env(:bt_attach, :oidc)
+
+      on_exit(fn ->
+        Application.put_env(:bt_attach, BtAttachWeb.Endpoint, endpoint)
+        Application.put_env(:bt_attach, :oidc, oidc)
+      end)
+
+      Application.put_env(:bt_attach, :oidc, %{issuer: "https://idp"})
+      assert push.() == {:error, :push_not_here}
+
+      Application.put_env(:bt_attach, :oidc, nil)
+      http = Keyword.put(endpoint[:http] || [], :ip, {0, 0, 0, 0})
+      Application.put_env(:bt_attach, BtAttachWeb.Endpoint, Keyword.put(endpoint, :http, http))
+      assert push.() == {:error, :push_not_here}
+
+      assert Enum.count(RecordingClient.calls(), &(elem(&1, 0) == :git_push)) == 1
     end
   end
 

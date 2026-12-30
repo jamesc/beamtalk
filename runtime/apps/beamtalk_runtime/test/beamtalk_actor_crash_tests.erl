@@ -51,6 +51,7 @@ crash_test_() ->
         fun another_process_is_no_actor/0,
         fun what_it_held_is_short_text/0,
         fun a_long_reason_is_cut/0,
+        fun a_native_module_that_is_loaded_later_hides_nothing/0,
         fun a_project_with_secrets_shows_no_reason/0,
         fun an_actor_with_secrets_shows_no_reason/0,
         fun an_error_of_another_actor_with_secrets_shows_no_reason/0,
@@ -212,6 +213,16 @@ crash_with_key() ->
     assert_nowhere("zqxv-key-marker", Crash),
     Holder = element(4, 'bt@secret_key_holder':spawn()),
     assert_nowhere("zqxv-key-marker", crash_of(Holder, 'explode:', [Key])).
+
+%% The native module of that fixture declares secrets. `another_process_is_no_actor/0` loads it, and in
+%% a random order nothing had before (BT-7468).
+a_native_module_that_is_loaded_later_hides_nothing() ->
+    Native = beamtalk_actor_redaction_tests,
+    _ = beamtalk_test_class:fixture('bt@secret_native_actor'),
+    ok = beamtalk_test_module:unload(Native),
+    ok = beamtalk_test_class:forget_secrets(),
+    {module, Native} = code:ensure_loaded(Native),
+    ?assertMatch(#{reason := <<"blown">>}, crash_of(fuse(), blow, [])).
 
 %% Any class can be handed a secret, and no stack shows by whom.
 a_project_with_secrets_shows_no_reason() ->

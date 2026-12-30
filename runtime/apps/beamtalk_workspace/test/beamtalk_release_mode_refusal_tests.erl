@@ -175,6 +175,7 @@ workspace_ops_refused_in_both_release_variants_test_() ->
             <<"git-unstage">>,
             <<"git-commit">>,
             <<"git-new-branch">>,
+            <<"git-push">>,
             <<"git-revert-file">>
         ],
         Caps <- [?RELEASE, ?RELEASE_WITH_COMPILER]

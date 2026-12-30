@@ -80,6 +80,22 @@
       ]
     },
     {
+      "name": "code in backticks is no block, a comment without an end is",
+      "doc": "@see Actor\n```x``` for processes\n@see Object\n    <!-- a\n    b -->",
+      "body": "    <!-- a\n    b -->",
+      "see": [
+        {
+          "name": "Actor",
+          "link": true,
+          "then": "```x``` for processes"
+        },
+        {
+          "name": "Object",
+          "link": true
+        }
+      ]
+    },
+    {
       "name": "a class that is not known",
       "doc": "@see Missing (gone)\n@see Actor",
       "body": "",

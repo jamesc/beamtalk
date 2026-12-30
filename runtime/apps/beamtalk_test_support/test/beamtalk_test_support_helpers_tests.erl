@@ -211,6 +211,23 @@ remove_since_removes_only_later_classes_test() ->
         ok = beamtalk_capability:clear()
     end.
 
+%% A class's module from before a rename, and that of an evaluation, stay loaded until this. A
+%% fixture's, which is on the code path, isn't touched (BT-7498).
+remove_since_unloads_modules_without_a_class_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    undefined = whereis(beamtalk_eval_module_pool),
+    {module, Fixture} = code:ensure_loaded('bt@counter'),
+    Left = beamtalk_test_unique:atom("bt@bt7498_left"),
+    Evaluated = beamtalk_module_name:repl_eval_module(1 bsl 40 + erlang:phash2(Left)),
+    Text = fun(Name) -> io_lib:format("-module(~p).\n-export([f/0]).\nf() -> ok.\n", [Name]) end,
+    [ok = beamtalk_test_module:load(Name, Text(Name)) || Name <- [Left, Evaluated]],
+    ?assert(lists:member(Left, beamtalk_test_class:classless_modules())),
+    ok = beamtalk_test_class:remove_since(beamtalk_test_class:live_names()),
+    ?assertEqual(
+        [false, false, true], [erlang:module_loaded(M) || M <- [Left, Evaluated, Fixture]]
+    ),
+    ?assertNot(erlang:check_old_code(Left)).
+
 module_load_source_and_unload_test() ->
     Name = beamtalk_test_unique:atom("bt4899_src"),
     Src = io_lib:format("-module(~p).\n-export([f/0]).\nf() -> ok.\n", [Name]),
@@ -341,22 +358,29 @@ kill_and_wait_survives_linked_victim_test() ->
 
 %%% BT-7468: what a slow test waits for
 
-%% The process that holds the test up is named with its stack, and so is the part of the test.
-%% It is among the first of them, however many idle ones the node has.
+%% The process that holds the test up is named with its stack, and so is the part of the test. The
+%% idle ones that wait at one place are one entry, however many the node has: they can't push it out.
 stall_report_names_the_part_and_the_process_test() ->
     Idle = [
         spawn(fun() -> beamtalk_test_wait:until(fun() -> false end, 60000) end)
      || _ <- lists:seq(1, 100)
     ],
-    Holder = spawn(fun() -> beamtalk_test_wait:until(fun() -> false end) end),
+    Holder = spawn(fun held_up/0),
+    AtPlace = fun({Pid, Module}) ->
+        {current_stacktrace, Stack} = erlang:process_info(Pid, current_stacktrace),
+        lists:keymember(Module, 1, Stack)
+    end,
     beamtalk_test_wait:until(fun() ->
-        {current_stacktrace, Stack} = erlang:process_info(Holder, current_stacktrace),
-        lists:keymember(beamtalk_test_wait, 1, Stack)
+        lists:all(AtPlace, [{Holder, ?MODULE} | [{P, beamtalk_test_wait} || P <- Idle]])
     end),
     Now = erlang:monotonic_time(millisecond),
-    Phases = [{clean_up, Now - 100}, {load, Now - 400}],
     Report = lists:flatten(
-        beamtalk_test_stall:report(self(), #{phases => Phases, cpu => 7, start => Now - 400})
+        beamtalk_test_stall:report(self(), #{
+            phases => [{clean_up, Now - 100}, {load, Now - 400}],
+            cpu => 7,
+            start => Now - 400,
+            places => #{{test, "a_module:a_call/1 line 5"} => 31}
+        })
     ),
     [exit(P, kill) || P <- [Holder | Idle]],
     [
@@ -365,12 +389,19 @@ stall_report_names_the_part_and_the_process_test() ->
             "load: 300 ms",
             "clean_up: ",
             " 7 ms of CPU time",
+            "31 times test at a_module:a_call/1 line 5",
+            "to write one and sync it (ok)",
             pid_to_list(Holder),
-            "beamtalk_test_wait:",
-            %% 40 are listed, and there are 100 idle ones.
-            "... and "
+            "beamtalk_test_support_helpers_tests:held_up/0",
+            " more like it"
         ]
-    ].
+    ],
+    ?assert(length(string:split(Report, "beamtalk_test_wait:poll/3", all)) < 20, Report).
+
+held_up() ->
+    receive
+        go_on -> ok
+    end.
 
 stall_watch_answers_what_the_test_answers_test() ->
     ?assertEqual(

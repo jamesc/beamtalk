@@ -1115,7 +1115,7 @@
               </div>
             </div>
             <p :if={@git.cut} class="mute">There are more files; the list is cut.</p>
-            <Branch.line branch={@branch} naming={@naming} waiting role={@role} />
+            <Branch.line branch={@branch} push={@push} naming={@naming} waiting role={@role} />
             <form :if={@role == :owner} phx-submit="commit" class="line" id="commit-form">
               <label class="sr" for="commit-in">Commit message</label>
               <input
@@ -1130,7 +1130,13 @@
             </form>
           </div>
           <div :if={match?(%{files: []}, @git)} class="block">
-            <Branch.line branch={@branch} naming={@naming} waiting={false} role={@role} />
+            <Branch.line
+              branch={@branch}
+              push={@push}
+              naming={@naming}
+              waiting={false}
+              role={@role}
+            />
           </div>
           <.trouble :if={@commit_error}><.words text={@commit_error} /></.trouble>
           <p :if={@committed} role="status" class="good lines">{@committed}</p>
