@@ -372,6 +372,8 @@ patterns = [
   "stdlib/test/fixtures/wait.bt",
   "stdlib/test/fixtures/stream_*",
   "stdlib/test/fixtures/stub_delegate.bt",
+  "stdlib/test/fixtures/secret_api_token.bt",
+  "stdlib/test/fixtures/secret_vault.bt",
   "scripts/ci/os_tests.py",
   "scripts/ci/eunit-isolation.escript",
   ".github/workflows/ci-by-path.yml",

@@ -39,6 +39,8 @@ log_files_test_() ->
                 fun a_directory_is_no_file/1,
                 fun a_name_that_is_too_long/1,
                 fun a_dead_handler_gives_its_lines_back/1,
+                fun a_dead_handler_below_the_nodes_level/1,
+                fun a_late_sender_leaves_the_new_handler/1,
                 fun rotation_keeps_the_older_files/1,
                 fun many_lines_at_once_are_all_there/1,
                 fun many_senders_at_once_lose_nothing/1,
@@ -301,6 +303,40 @@ a_dead_handler_gives_its_lines_back(Dir) ->
         ]
     ).
 
+%% As in a release: no other event reaches the handler, so this one must.
+a_dead_handler_below_the_nodes_level(Dir) ->
+    ok = logger:set_primary_config(level, notice),
+    _ = add(Dir, requests, #{}),
+    ok = beamtalk_test_proc:kill_and_wait(whereis(logger_std_h_beamtalk_log_files_requests)),
+    send(info, <<"one">>, #{log => requests}),
+    ok = beamtalk_test_wait:until(fun() -> beamtalk_log_files:files() =:= [] end),
+    Lost = fun(Line) -> binary:match(Line, <<"can't be written any more">>) =/= nomatch end,
+    ok = beamtalk_test_wait:until(fun() -> lists:any(Lost, lines(node_log(Dir))) end).
+
+%% `logger` reads a handler's configuration and then calls it. Here the file is added
+%% again in between.
+a_late_sender_leaves_the_new_handler(Dir) ->
+    Old = begin
+        _ = add(Dir, requests, #{}),
+        requests_process()
+    end,
+    Requests = add(Dir, requests, #{}),
+    New = requests_process(),
+    ?assertNotEqual(Old, New),
+    Event = #{level => info, msg => {string, "late"}, meta => #{time => 0, log => requests}},
+    Config = #{
+        id => beamtalk_log_files_requests,
+        module => beamtalk_log_files,
+        formatter => {beamtalk_json_formatter, #{}},
+        config => #{olp => {logger_std_h_beamtalk_log_files_requests, Old, make_ref()}}
+    },
+    ok = beamtalk_log_files:log(Event, Config),
+    %% This change waits for the one that the late sender started, if it was first.
+    ok = beamtalk_test_wait:until(fun() -> whereis(beamtalk_log_change) =:= undefined end),
+    send(info, <<"one">>, #{log => requests}),
+    ?assertEqual(New, requests_process()),
+    ?assertEqual([<<"one">>], messages(Requests)).
+
 rotation_keeps_the_older_files(Dir) ->
     Requests = add(Dir, requests, #{max_bytes => 300, older_files => 2}),
     [send(info, integer_to_binary(N), #{log => requests}) || N <- lists:seq(1, 40)],
@@ -341,6 +377,7 @@ an_older_file_of_another_log(Dir) ->
     Add = fun(Path) -> beamtalk_log_files:add(other, Path, options(#{})) end,
     ?assertEqual({error, {same_file, requests}}, Add(Requests ++ ".0")),
     ?assertEqual({error, {same_file, node_log}}, Add(node_log(Dir) ++ ".12")),
+    ?assertNot(filelib:is_file(Requests ++ ".0")),
     ok = beamtalk_log_files:remove(requests),
     ok = Add(Requests ++ ".0"),
     ?assertEqual(
@@ -479,6 +516,11 @@ add(Dir, Name, Options) ->
     Path = path(Dir, Name),
     ok = beamtalk_log_files:add(Name, Path, options(Options)),
     Path.
+
+requests_process() ->
+    Process = whereis(logger_std_h_beamtalk_log_files_requests),
+    ?assert(is_pid(Process)),
+    Process.
 
 options(Options) ->
     maps:merge(

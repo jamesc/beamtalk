@@ -14,7 +14,7 @@ away (`2>&1 | head -1`), the process behind `logger_std_h` dies, and an event
 that meets it dying raises in `logger_std_h:log/2`. OTP then removes the handler
 and reports that with `erlang:display_string/1`, which writes to the same closed
 stderr and raises `badarg`, now out of `logger:log/4`: a `Logger warning:` in the
-program failed. `beamtalk_std_handler:log/2` removes the handler itself and returns.
+program failed. `beamtalk_std_handler:log/3` has the handler removed and returns.
 
 `divert/1` lets `beamtalk test` keep events that belong to a test.
 
@@ -48,8 +48,11 @@ divert(Diversion) when is_function(Diversion, 2) ->
 -spec log(logger:log_event(), logger:handler_config()) -> ok.
 log(Event, Config) ->
     case diverted(Event, Config) of
-        true -> ok;
-        false -> beamtalk_std_handler:log(Event, Config)
+        true ->
+            ok;
+        false ->
+            %% `{error, _}`: another process that logs was first.
+            beamtalk_std_handler:log(Event, Config, fun logger:remove_handler/1)
     end.
 
 %% A diversion that fails must not lose the event.

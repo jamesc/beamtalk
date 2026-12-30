@@ -95,6 +95,7 @@ TestCase subclass: LoggerFilesTest
     Logger error: "token" metadata: #{#token => SecretApiToken new}
     vault := SecretVault spawn
     pid := vault pid
+    @expect ffi_nested_string
     Erlang gen_server cast: pid with: {#cast, #unlock:, #("zqxv-arg-marker"), #{}}
     [Erlang gen_server stop: pid with: #boom with: 5000] on: Exception do: [:e | nil]
     tokens := self textOf: #tokens

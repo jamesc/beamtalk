@@ -14,22 +14,21 @@ configuration that it answers. The configuration itself may not have it yet: one
 was read from another handler has that one's.
 """.
 
--export([log/2, adding_handler/2, changing_config/4, removing_handler/1]).
+-export([log/3, adding_handler/2, changing_config/4, removing_handler/1]).
 
 -doc """
 Write an event. `logger` runs this in the process that logs. When the process
-behind the handler has died, `logger_std_h:log/2` raises, so the handler is
-removed here and the caller carries on.
+behind the handler has died, `logger_std_h:log/2` raises. `Remove` is then called
+with the handler's id, and the caller carries on.
 """.
--spec log(logger:log_event(), logger:handler_config()) -> ok.
-log(Event, #{id := Id} = Config) ->
+-spec log(logger:log_event(), logger:handler_config(), fun((logger:handler_id()) -> term())) -> ok.
+log(Event, #{id := Id} = Config, Remove) ->
     try
         _ = logger_std_h:log(Event, Config),
         ok
     catch
         _:_ ->
-            %% `{error, _}`: another process that logs was first.
-            _ = logger:remove_handler(Id),
+            _ = Remove(Id),
             ok
     end.
 

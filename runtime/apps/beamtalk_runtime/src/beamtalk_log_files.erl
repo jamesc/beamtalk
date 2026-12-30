@@ -119,8 +119,9 @@ add(Name, Path0, Options) ->
     Result = beamtalk_logging_config:one_at_a_time(fun() ->
         maybe
             {ok, Handler} ?= handler_id(Name),
-            ok ?= check_writable(Path),
+            %% First, as the other check creates the file.
             ok ?= check_unused(Name, Path),
+            ok ?= check_writable(Path),
             open(Name, Handler, Path, Options)
         end
     end),
@@ -356,7 +357,8 @@ wants(Level, Meta) ->
             false;
         Lowest ->
             logger:compare_levels(Level, Lowest) =/= lt andalso
-                (is_named(Level, Meta) orelse
+                %% Also if the handler has died: it is removed when it gets an event.
+                (named_file(Level, Meta) =/= none orelse
                     lists:any(
                         fun(FileLevel) -> logger:compare_levels(Level, FileLevel) =/= lt end,
                         levels_of_all()
@@ -415,22 +417,29 @@ node_log_filter(_Event, files_only) ->
 %% Whether a file of its own has this event.
 -spec taken(logger:log_event()) -> boolean().
 taken(#{level := Level, meta := Meta} = Event) ->
-    is_named(Level, Meta) andalso is_line(Event).
-
-%% Whether the metadata names an open file that has lines of this level.
--spec is_named(logger:level(), logger:metadata()) -> boolean().
-is_named(Level, #{log := Name}) when is_atom(Name) ->
-    try ets:lookup(?TABLE, Name) of
-        [#file{lines = named, level = FileLevel, process = Process}] ->
-            logger:compare_levels(Level, FileLevel) =/= lt andalso
-                is_pid(Process) andalso is_process_alive(Process);
+    case named_file(Level, Meta) of
+        #file{process = Process} when is_pid(Process) ->
+            is_process_alive(Process) andalso is_line(Event);
         _ ->
             false
+    end.
+
+%% The file that the metadata names, if it has lines of this level.
+-spec named_file(logger:level(), logger:metadata()) -> #file{} | none.
+named_file(Level, #{log := Name}) when is_atom(Name) ->
+    try ets:lookup(?TABLE, Name) of
+        [#file{lines = named, level = FileLevel} = File] ->
+            case logger:compare_levels(Level, FileLevel) of
+                lt -> none;
+                _ -> File
+            end;
+        _ ->
+            none
     catch
-        error:badarg -> false
+        error:badarg -> none
     end;
-is_named(_Level, _Meta) ->
-    false.
+named_file(_Level, _Meta) ->
+    none.
 
 %% What no file gets: the crash report that `workspace.log` leaves out, and output.
 -spec is_line(logger:log_event()) -> boolean().
@@ -445,7 +454,27 @@ is_line(Event) ->
 %%====================================================================
 
 -spec log(logger:log_event(), logger:handler_config()) -> ok.
-log(Event, Config) -> beamtalk_std_handler:log(Event, Config).
+log(Event, Config) -> beamtalk_std_handler:log(Event, Config, fun remove_dead/1).
+
+%% A file that is added again has the same handler id, and a process that logs may have
+%% read the configuration of the handler before. So look whether the one there now is
+%% dead, while no other change runs. In a process of its own, as the caller may be
+%% within such a change.
+-spec remove_dead(logger:handler_id()) -> ok.
+remove_dead(Handler) ->
+    _ = spawn(fun() ->
+        beamtalk_logging_config:one_at_a_time(fun() ->
+            case whereis(process_name(Handler)) of
+                undefined ->
+                    %% `{error, _}`: it was removed already.
+                    _ = logger:remove_handler(Handler),
+                    ok;
+                _ ->
+                    ok
+            end
+        end)
+    end),
+    ok.
 
 -spec adding_handler(logger:handler_config()) -> {ok, logger:handler_config()} | {error, term()}.
 adding_handler(Config) -> beamtalk_std_handler:adding_handler(?MODULE, Config).
