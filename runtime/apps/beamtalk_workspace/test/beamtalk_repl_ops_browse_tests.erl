@@ -1436,9 +1436,17 @@ browse_tests(#{class_name := Class}) ->
                     <<"source_file">>,
                     <<"origin">>,
                     <<"source_origin">>,
+                    <<"code_md5">>,
                     <<"is_test">>,
                     <<"is_protocol">>
                 ]
+            ),
+            %% The registered class has no module of its own.
+            ?assertEqual(null, maps:get(<<"code_md5">>, Row)),
+            Module = beamtalk_runtime_api:module_name('Object'),
+            ?assertEqual(
+                binary:encode_hex(Module:module_info(md5), lowercase),
+                maps:get(<<"code_md5">>, find_class_row(Value, <<"Object">>))
             )
         end},
         {"browse-classes is_protocol is false for an ordinary class", fun() ->

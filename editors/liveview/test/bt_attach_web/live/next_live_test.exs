@@ -4135,6 +4135,30 @@ defmodule BtAttachWeb.NextLiveTest do
       render_async(view)
     end
 
+    # The class has other code now. A load announces it twice.
+    defp edited(view, class) do
+      other_code(class)
+      loaded(view, class)
+      heard(view, %{className: String.to_atom(class)})
+    end
+
+    defp other_code(class) do
+      Stub.set_browse_classes(
+        for row <- elem(Stub.browse_classes(), 1),
+            do: if(row["name"] == class, do: Map.put(row, "code_md5", unique()), else: row)
+      )
+    end
+
+    defp loaded(view, class),
+      do:
+        send(
+          view.pid,
+          {:beamtalk_announcement, make_ref(), :ClassLoaded, nil,
+           %{className: String.to_atom(class)}}
+        )
+
+    defp unique, do: "md5-#{System.unique_integer()}"
+
     test "the tab and Changes both lead to them", %{conn: conn} do
       view = open(conn, "/next")
       view |> element(".tab", "Tests") |> render_click()
@@ -4406,7 +4430,11 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/tests")
       click_run(view, @all)
       refute page_text(view) =~ "last edit"
+      # Loaded again with the same code, as each load of tests does.
+      loaded(view, "Counter")
       heard(view, %{className: :Counter})
+      refute page_text(view) =~ "last edit"
+      edited(view, "Counter")
 
       assert has_element?(
                view,
@@ -4469,11 +4497,8 @@ defmodule BtAttachWeb.NextLiveTest do
           do:
             Stub.set_browse_classes([%{"name" => "Scratch", "source_origin" => "project"} | rows])
 
-        send(
-          view.pid,
-          {:beamtalk_announcement, make_ref(), :ClassLoaded, nil, %{className: class}}
-        )
-
+        if class == :Counter, do: other_code("Counter")
+        loaded(view, to_string(class))
         send(view.pid, :next_code)
         render(view)
         send(run, :go_on)
@@ -4482,37 +4507,7 @@ defmodule BtAttachWeb.NextLiveTest do
       end
     end
 
-    test "loading a test class for the first time is no edit", %{conn: conn} do
-      results_by_class([{"LowerTest", "testA", "pass"}])
-      not_loaded()
-      view = open(conn, "/next/tests/LowerTest")
-      click_run(view, @one)
-      render_patch(view, "/next/tests")
-      assert listed?(view, "UnloadedTest", "not loaded")
-      now_loaded()
-      heard(view, %{className: :UnloadedTest})
-      assert listed?(view, "UnloadedTest", "not run")
-      assert listed?(view, "LowerTest", "passed", "good")
-    end
-
-    test "nor is it when the classes are read again before the page hears of it", %{conn: conn} do
-      results_by_class([{"LowerTest", "testA", "pass"}])
-      not_loaded()
-      view = open(conn, "/next/tests/LowerTest")
-      click_run(view, @one)
-      render_patch(view, "/next/tests")
-      # A load of many: another class of it is heard of first.
-      now_loaded()
-      heard(view, %{className: :MadeByTest})
-      assert listed?(view, "UnloadedTest", "not run")
-      heard(view, %{className: :UnloadedTest})
-      assert listed?(view, "LowerTest", "passed", "good")
-      # The next one is an edit.
-      heard(view, %{className: :UnloadedTest})
-      assert listed?(view, "LowerTest", "passed, old")
-    end
-
-    test "of classes that are loaded together, each is an edit from its second load", %{
+    test "loading test classes for the first time is no edit, the next load can be one", %{
       conn: conn
     } do
       names = ["UnloadedTest", "OtherTest"]
@@ -4525,40 +4520,36 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/tests/LowerTest")
       click_run(view, @one)
       render_patch(view, "/next/tests")
+      assert listed?(view, "UnloadedTest", "not loaded")
 
-      load = fn name ->
-        event = %{className: String.to_atom(name)}
-        send(view.pid, {:beamtalk_announcement, make_ref(), :ClassLoaded, nil, event})
-      end
-
-      # The classes are read again only after the news of both.
-      Enum.each(names, load)
+      # The classes are read once before the page hears of any, and once between the two news.
       now_loaded(names)
-      send(view.pid, :next_code)
-      render_async(view)
+      for _ <- 1..2, do: heard(view, %{}, :ChangeLogChanged)
+      for name <- names ++ names, do: heard(view, %{className: String.to_atom(name)})
+      assert listed?(view, "UnloadedTest", "not run")
       assert listed?(view, "LowerTest", "passed", "good")
 
       for name <- names do
+        edited(view, name)
+        assert listed?(view, "LowerTest", "passed, old")
         render_patch(view, "/next/tests/LowerTest")
         click_run(view, @one)
         render_patch(view, "/next/tests")
         assert listed?(view, "LowerTest", "passed", "good")
-        heard(view, %{className: String.to_atom(name)})
-        assert listed?(view, "LowerTest", "passed, old")
       end
     end
 
-    test "nor is it when they are read again before the page hears of any", %{conn: conn} do
+    test "an edit is not missed when the classes cannot be read at first", %{conn: conn} do
       results_by_class([{"LowerTest", "testA", "pass"}])
-      not_loaded()
-      view = open(conn, "/next/tests/LowerTest")
-      click_run(view, @one)
-      render_patch(view, "/next/tests")
-      now_loaded()
-      send(view.pid, :next_code)
-      render_async(view)
-      heard(view, %{className: :UnloadedTest})
+      view = open(conn, "/next/tests")
+      click_run(view, @all)
+      rows = elem(Stub.browse_classes(), 1)
+      Stub.fail_browse_classes()
+      heard(view, %{className: :Counter})
       assert listed?(view, "LowerTest", "passed", "good")
+      Stub.set_browse_classes(rows)
+      edited(view, "Counter")
+      assert listed?(view, "LowerTest", "passed, old")
     end
 
     test "what was not run is not said to have passed", %{conn: conn} do

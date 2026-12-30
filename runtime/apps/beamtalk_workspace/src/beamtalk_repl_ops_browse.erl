@@ -262,6 +262,7 @@ class_row(Name, TestClasses) ->
             <<"origin">> => beamtalk_repl_ops_browse_origin:origin_of(SourceFile),
             <<"source_origin">> => SourceOrigin,
             <<"package">> => beamtalk_repl_ops_browse_origin:package_of(ModName, SourceOrigin),
+            <<"code_md5">> => code_md5(beamtalk_runtime_api:module_name(Name)),
             <<"is_test">> => sets:is_element(Name, TestClasses),
             %% Protocol class objects (ADR 0068) are sealed abstract
             %% subclasses of Protocol with no declared package, so they would
@@ -283,6 +284,16 @@ class_row(Name, TestClasses) ->
                 #{domain => [beamtalk, runtime]}
             ),
             false
+    end.
+
+%% Tells code from other code. A load announces a class also when its code is the same as before
+%% (BT-7473).
+-spec code_md5(module()) -> binary() | null.
+code_md5(ModName) ->
+    try
+        binary:encode_hex(erlang:get_module_info(ModName, md5), lowercase)
+    catch
+        error:badarg -> null
     end.
 
 %%% ====================================================================

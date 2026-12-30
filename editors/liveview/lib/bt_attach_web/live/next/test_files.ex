@@ -22,7 +22,6 @@ defmodule BtAttachWeb.Live.Next.TestFiles do
   alias BtAttach.Facade
   alias BtAttachWeb.Live.Next.ClassList
   alias BtAttachWeb.Live.Next.Code
-  alias BtAttachWeb.Live.Next.Tests
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.TestRuns
 
@@ -104,7 +103,7 @@ defmodule BtAttachWeb.Live.Next.TestFiles do
     else
       rows = with_tests(socket.assigns.rows, files)
       socket = assign(socket, test_files: files, rows: rows, places: ClassList.places(rows))
-      {files.state != "reading", Tests.expect(socket)}
+      {files.state != "reading", socket}
     end
   end
 

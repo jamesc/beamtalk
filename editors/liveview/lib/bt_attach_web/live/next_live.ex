@@ -1052,7 +1052,6 @@ defmodule BtAttachWeb.NextLive do
       socket
       |> assign(:code_stale, false)
       |> Code.load_rows()
-      |> Tests.settle()
       |> TestFiles.read_files()
       # The classes may come from a load that another page has started.
       |> TestFiles.look_for_load()

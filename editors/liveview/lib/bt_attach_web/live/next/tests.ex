@@ -45,10 +45,9 @@ defmodule BtAttachWeb.Live.Next.Tests do
       test_heard: 0,
       test_at: 0,
       test_edit: 0,
-      # Those of which it isn't known yet whether they are edits, as of `heard/3`.
-      test_news: [],
-      # The classes whose first load the page has yet to hear of, as of `expect/1`.
-      test_unloaded: MapSet.new(),
+      # The classes heard of since they were last read, with the number of the last news and
+      # whether tests ran then.
+      test_news: %{},
       # The list of the test classes: its filter, and the groups that are folded.
       test_filter: "",
       test_closed: MapSet.new(),
@@ -74,7 +73,6 @@ defmodule BtAttachWeb.Live.Next.Tests do
     kept = [
       :test_runs,
       :test_news,
-      :test_unloaded,
       :test_ask,
       :test_sure,
       :test_loaded,
@@ -92,45 +90,54 @@ defmodule BtAttachWeb.Live.Next.Tests do
   The workspace has loaded or removed a class (`:class`) or loaded an Erlang module
   (`:native`), as `event` says.
   """
-  def heard(socket, :native, event) do
-    if Map.get(event, :replaced, true), do: note(socket, nil, nil, false), else: socket
+  def heard(%{assigns: %{test_heard: heard}} = socket, :native, event) do
+    if Map.get(event, :replaced, true),
+      do: assign(socket, test_heard: heard + 1, test_edit: heard + 1),
+      else: socket
   end
 
-  def heard(%{assigns: %{rows: rows}} = socket, :class, event) do
+  def heard(%{assigns: %{test_heard: heard, test_news: news} = a} = socket, :class, event) do
     class = with name when name != nil <- Map.get(event, :className), do: to_string(name)
-    unloaded = socket.assigns.test_unloaded
-
-    socket
-    |> assign(:test_unloaded, MapSet.delete(unloaded, class))
-    |> note(class, Enum.find(rows, &(&1["name"] == class)), class in unloaded)
-  end
-
-  defp note(%{assigns: %{test_heard: heard, test_news: news} = a} = socket, class, row, first) do
-    new = %{at: heard + 1, class: class, row: row, first: first, running: a.tests_running}
-    assign(socket, test_heard: heard + 1, test_news: [new | news])
-  end
-
-  @doc "Now that the classes are read again: what was heard of since the last time may be edits."
-  def settle(%{assigns: %{test_news: news, test_edit: edit, rows: rows}} = socket) do
-    edits = for new <- news, edit?(new, rows), do: new.at
-    expect(assign(socket, test_news: [], test_edit: Enum.max([edit | edits])))
+    news = Map.put(news, class, %{at: heard + 1, running: a.tests_running})
+    assign(socket, test_heard: heard + 1, test_news: news)
   end
 
   @doc """
-  The rows of the classes are other ones: note those that are not loaded. One that is loaded by
-  now stays noted until its news comes, and one whose news has come is not noted again: the rows
-  can be from before it.
+  The classes were read again, and were `before`: those with other code are edits. That a class
+  was loaded says little, as a load of tests loads every class of the project again, and
+  announces each twice.
   """
-  def expect(%{assigns: %{rows: rows, test_news: news, test_unloaded: noted}} = socket) do
-    told = MapSet.new(news, & &1.class)
+  def compare(%{assigns: %{rows: rows, test_news: news, test_heard: heard} = a} = socket, before) do
+    unread = %{at: heard + 1, running: a.tests_running}
 
-    unloaded =
-      for %{"name" => name} = row <- rows,
-          name in noted or (TestFiles.unloaded?(row) and name not in told),
-          into: MapSet.new(),
-          do: name
+    edits =
+      for {class, row} <- edited(before, rows),
+          %{at: at, running: running} = Map.get(news, class, unread),
+          # A test can make a class, which has no file.
+          not running or row["source_file"] not in [nil, ""],
+          do: at
 
-    assign(socket, :test_unloaded, unloaded)
+    assign(socket,
+      test_news: %{},
+      test_edit: Enum.max([a.test_edit | edits]),
+      test_heard: Enum.max([heard | edits])
+    )
+  end
+
+  # The first time there is nothing to compare with.
+  defp edited([], _rows), do: []
+
+  defp edited(before, rows) do
+    {files, before} = Enum.split_with(before, &TestFiles.unloaded?/1)
+    before = Map.new(before, &{&1["name"], &1})
+    now = for row <- rows, not TestFiles.unloaded?(row), into: %{}, do: {row["name"], row}
+    # Loaded for the first time, a class of a test file is no edit.
+    new = Map.drop(now, Enum.map(files, & &1["name"]))
+
+    for {class, row} <- Map.merge(new, before),
+        before[class]["code_md5"] != now[class]["code_md5"] or
+          is_map_key(before, class) != is_map_key(now, class),
+        do: {class, row}
   end
 
   @doc "Fold or unfold a group of the list."
@@ -140,21 +147,6 @@ defmodule BtAttachWeb.Live.Next.Tests do
         do: MapSet.delete(closed, key),
         else: MapSet.put(closed, key)
     end)
-  end
-
-  # Not known what it was.
-  defp edit?(%{class: nil}, _rows), do: true
-
-  # A class of a test file that is loaded for the first time.
-  defp edit?(%{first: true}, _rows), do: false
-
-  defp edit?(%{class: class, row: before, running: running}, rows) do
-    case before || Enum.find(rows, &(&1["name"] == class)) do
-      # It came and went, as one does that a test makes.
-      nil -> false
-      # A test made it, and it stayed.
-      row -> not running or row["source_file"] not in [nil, ""]
-    end
   end
 
   # ── Running ─────────────────────────────────────────────────────────────────
