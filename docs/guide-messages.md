@@ -267,7 +267,7 @@ So a method declared `-> Integer` may answer `3 max: 5`, but not `3 + 2.5`, nor 
 
 Annotate a field that holds numbers: `state: count :: Integer = 0`. Arithmetic on it is then compiled directly.
 
-- **The annotation is a promise, not a check.** If the field holds something else, `self.count + 1` raises "bad arithmetic operation", even for an object that has its own `+`. That holds for `:: Float`, `:: Number` and `:: Integer | Nil` too.
+- **The annotation is a promise, not a check.** If the field holds something else, `self.count + 1` raises "an operand of '+' is …, not a number", even for an object that has its own `+`. That holds for `:: Float`, `:: Number` and `:: Integer | Nil` too.
 - A field without an annotation may hold any object: `self.count + 1` then sends `+` to it, whatever its default value is. The test for that costs little.
 - Comparisons are always checked, annotated or not.
 

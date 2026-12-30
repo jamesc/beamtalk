@@ -109,6 +109,18 @@ defmodule BtAttachWeb.NextBrowserTest do
     )
   end
 
+  test "a line says the class and the method while the name of the class is out of view", %{
+    conn: conn
+  } do
+    conn
+    |> visit(@method)
+    |> assert_has("[data-below] .phx-connected #where button", text: "Collection » collect:")
+    |> click("#where button")
+    |> refute_has("[data-below]")
+    |> refute_has("#where button")
+    |> evaluate("document.getElementById('page').scrollTop", &assert(&1 == 0))
+  end
+
   # The page as the desktop app's `workspace_window.js` marks it.
   @in_app "document.documentElement.dataset.app = ''"
   # What the two arrows say, or false for one that is grey.
@@ -448,6 +460,96 @@ defmodule BtAttachWeb.NextBrowserTest do
       under.dispatchEvent(new MouseEvent("mousemove", place))
     })()
     """)
+  end
+
+  @not_connected "Not connected to the IDE. What you type is kept."
+
+  # BT-7504. `gone` is how the connection goes, and `back` how it comes again.
+  for {how, gone, back} <- [
+        {"the IDE has stopped", :stop_ide, :start_ide},
+        {"the connection is cut", "liveSocket.getSocket().conn.close()", nil}
+      ] do
+    @tag gone: gone, back: back
+    test "while #{how} the page says so and keeps what is typed", %{conn: conn} = context do
+      first = "first#{System.unique_integer([:positive])}"
+      then = "then#{System.unique_integer([:positive])}"
+
+      put = fn text ->
+        """
+        document.querySelector("form.edit .cm-wrap").cmView
+          .dispatch({ changes: { from: 0, insert: "// #{text} " } })
+        """
+      end
+
+      on_exit(fn -> start_ide() end)
+
+      conn =
+        conn
+        |> visit(@method)
+        |> assert_has(".phx-connected #open-method .bt-code .ln")
+        |> refute_has("#not-connected", text: @not_connected)
+        |> click_button("#open-method button", "Edit")
+        |> assert_has("form.edit .cm-content")
+        |> evaluate(put.(first))
+        # So that a connection that is cut stays so until the page has said it.
+        |> evaluate(
+          "window.reconnects = liveSocket.getSocket().reconnectTimer.timerCalc;" <>
+            "liveSocket.getSocket().reconnectTimer.timerCalc = () => 6000"
+        )
+
+      conn = if context.gone == :stop_ide, do: stop_ide(conn), else: evaluate(conn, context.gone)
+
+      conn =
+        conn
+        |> assert_has("#not-connected", text: @not_connected, timeout: 6000)
+        |> evaluate(put.(then))
+        |> click_button("form.edit button", "Accept")
+        |> assert_has("form.edit .cm-content", text: then)
+        |> evaluate(
+          "getComputedStyle(document.querySelector('form.edit button[type=submit]')).cursor",
+          &assert(&1 == "not-allowed")
+        )
+
+      if context.back, do: start_ide()
+
+      conn
+      |> assert_has(".phx-connected #open-method button", text: "Go on editing", timeout: 20_000)
+      |> refute_has("#not-connected", text: @not_connected)
+      |> click_button("Go on editing")
+      |> assert_has("form.edit .cm-content", text: first)
+      |> assert_has("form.edit .cm-content", text: then)
+      |> click_button("Cancel")
+      |> refute_has("form.edit")
+    end
+  end
+
+  test "what was typed without a connection is not given to somebody else", %{conn: conn} do
+    draft = %{class: "Collection", side: "instance", selector: "collect:", base: "a"}
+    kept = %{drafts: %{a: Map.merge(draft, %{version: nil, text: "theirs"})}}
+
+    conn
+    |> visit(@method)
+    |> assert_has(".phx-connected #open-method button", text: "Edit")
+    |> evaluate("""
+    sessionStorage.setItem("work:owner", "somebody else")
+    sessionStorage.setItem("page:typed", #{Jason.encode!(Jason.encode!(kept))})
+    """)
+    |> visit(@method)
+    |> assert_has(".phx-connected #open-method button", text: "Edit")
+    |> refute_has("button", text: "Go on editing")
+    |> evaluate("sessionStorage.getItem('page:typed')", &assert(&1 == nil))
+  end
+
+  defp stop_ide(conn) do
+    :ok = Supervisor.terminate_child(BtAttach.Supervisor, BtAttachWeb.Endpoint)
+    conn
+  end
+
+  defp start_ide do
+    case Supervisor.restart_child(BtAttach.Supervisor, BtAttachWeb.Endpoint) do
+      {:ok, _pid} -> :ok
+      {:error, :running} -> :ok
+    end
   end
 
   test "a method is checked as a method, and accepted with the keyboard", %{conn: conn} do
@@ -1280,12 +1382,37 @@ defmodule BtAttachWeb.NextBrowserTest do
         |> evaluate(@too_wide, &assert(&1 == [false, false]))
         |> click(".said.changed button", "Undo")
         |> assert_has(".said.changed", text: "1 change in #{class}, undone")
-        |> refute_has(".said.changed button")
+        |> refute_has(".said.changed button[phx-click=agent_undo]")
         |> assert_has(".said.note", text: "Undone: 1 change in #{class}.")
+        |> evaluate(@too_wide, &assert(&1 == [false, false]))
+        # And back again, as often as one likes.
+        |> click(".said.changed button", "Put back")
+        |> assert_has(".said.note", text: "Put back: #{class} class » one.")
+        |> click(".said.changed button", "Undo")
+        |> assert_has(".said.changed", text: "1 change in #{class}, undone")
         # Its link leads to the changes of this question alone.
         |> visit("/next/changes?turn=" <> undone_turn())
         |> assert_has("#of-question", text: "1 change in #{class}, undone")
       end
+    end
+
+    test "a question that failed is asked again from under its failure", %{conn: conn} do
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected #box")
+      |> to_agent()
+      |> type("#agent-in", "error Overloaded")
+      |> press("#agent-in", "Enter")
+      |> assert_has(".said:has(.trouble) + #agent-again", timeout: 20_000)
+      # What is run afterwards comes below it.
+      |> click("#agent-form .which button", "Run")
+      |> assert_has("#print-form:not([hidden])")
+      |> type("#work-cm .cm-content", "3 + 4")
+      |> press("#work-cm .cm-content", "Control+Enter")
+      |> assert_has(".said:has(.trouble) + #agent-again ~ .entry .value", text: "7")
+      |> click("#agent-again")
+      |> assert_has(".trouble", count: 2, timeout: 20_000)
+      |> assert_has("#agent-again", count: 1)
     end
 
     defp undone_turn do

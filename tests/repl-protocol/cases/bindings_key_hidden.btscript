@@ -26,7 +26,7 @@ add value: 3
 
 // An input that raises keeps the variables.
 c := 5. 1 / 0
-// => ERROR: arithmetic
+// => ERROR: division by zero
 
 add value: 4
 // => 7

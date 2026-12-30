@@ -60,7 +60,7 @@ Exception
   └── Error
         ├── RuntimeError        (does_not_understand, arity_mismatch, immutable_value, etc.)
         │     └── ConcurrencyError  (the actor is gone or didn't answer)
-        ├── TypeError           (type mismatches, bad arithmetic such as 1 / 0)
+        ├── TypeError           (type mismatches, arithmetic such as 1 / 0)
         ├── InstantiationError  (e.g. `new` on an actor class)
         └── BEAMError           (Erlang `exit` and `throw`)
               ├── ExitError

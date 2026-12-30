@@ -137,7 +137,12 @@ html:not([data-app]) .in-app, html[data-app] :is(strong.project, .in-browser) { 
 /* How a key is called on this computer (root.html.heex). */
 html[data-mac] .key-ctrl, html:not([data-mac]) .key-cmd { display: none; }
 .phone { display: none; }
-.banner { flex: none; padding: 6px 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; background: var(--del); }
+:is(.banner, .lost) { flex: none; padding: 6px 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; background: var(--del); }
+.lost:empty { display: none; }
+/* `connection.js`: nothing that asks the IDE for something can be pressed then. */
+[data-lost] :is(button, a:not([target=_blank]), summary[phx-click], input[type=file] + *, .pick) { opacity: .45; cursor: not-allowed; }
+/* What it lies on would show through. */
+[data-lost] .where button { opacity: 1; color: var(--mute); }
 .banner.calm { margin: 0; background: var(--side); border-bottom: 1px solid var(--line); }
 .banner.app { align-items: flex-start; gap: 0 16px; background: var(--askbg); }
 .banner .why { flex: 1 1 0; min-width: 0; padding: 3px 0; overflow-wrap: anywhere; }
@@ -168,6 +173,12 @@ html[data-mac] .key-ctrl, html:not([data-mac]) .key-cmd { display: none; }
 .shut .work { border-left: 0; background: var(--bg); }
 .shut .work .doc pre.doc-code { background: var(--side); }
 .shut :is(.work-log, .older, .one, .work-in > .work-form) { padding-inline: max(14px, calc((100% - 760px) / 2)); }
+/* What one is in, while the class's name is out of view (`where.js`). */
+.where { position: sticky; top: -12px; z-index: 1; height: 0; visibility: hidden; }
+[data-below] .where { visibility: visible; }
+.where button { width: 100%; min-height: 28px; padding: 2px 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; background: var(--bg); border-bottom: 1px solid var(--line); }
+/* What is scrolled to stays below that line. */
+.page :is(.sec, #marked-line) { scroll-margin-top: 27px; }
 .shutter { position: sticky; top: -4px; z-index: 2; height: 0; margin-right: -30px; display: flex; justify-content: flex-end; }
 .shutter .icon { background: var(--bg); }
 .shutter .icon:hover { background: var(--pick); }
@@ -254,6 +265,7 @@ html[data-mac] .key-ctrl, html:not([data-mac]) .key-cmd { display: none; }
 .named-class { color: var(--amberink); }
 .named-class:hover { text-decoration: underline; text-underline-offset: 3px; }
 .its-code { padding: 2px 4px 4px 19px; }
+.its-code .link { display: inline; min-height: 0; }
 .instead { align-self: flex-start; margin: 0 8px; color: var(--ask); }
 .instead.right { align-self: flex-end; margin: -6px 4px 0; color: var(--amberink); }
 .said { min-width: 0; overflow-wrap: anywhere; }
@@ -275,7 +287,8 @@ html[data-mac] .key-ctrl, html:not([data-mac]) .key-cmd { display: none; }
 .said summary:hover { background: var(--pick); }
 .step > .step, .step { min-width: 0; }
 span.step { display: flex; align-items: center; gap: 7px; min-height: 24px; padding: 0 4px; white-space: nowrap; }
-span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; }
+/* The name of a method stands at its end, so it goes on a second line rather than being cut there. */
+span.step .mono { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; font-size: 12.5px; }
 .said .given { padding: 2px 4px 6px 19px; max-height: 240px; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--edge); }
 .dot.ok { background: var(--good); }
@@ -373,7 +386,9 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .todo ol { list-style: none; margin: 0; padding: 0; max-height: 30vh; overflow-y: auto; }
 .todo li { min-height: 24px; overflow-wrap: anywhere; }
 /* What is sent when the turn has ended */
-.next-up { list-style: none; margin: 0 0 4px; padding: 0; max-height: 120px; overflow-y: auto; }
+.began { display: flex; align-items: center; gap: 10px; }
+.began::before, .began::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.next-up { list-style: none; margin: 0 0 4px; padding: 0; max-height: 120px; overflow: hidden auto; }
 .next-up li { display: flex; align-items: center; gap: 4px; min-height: 26px; padding: 0 2px 0 10px; font-size: 12.5px; }
 .next-up .what { flex: 1; min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quoted span { display: block; }
@@ -458,7 +473,8 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 /* What `DocFormat` makes, here and in the editor's hover. */
 .doc-plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 .doc-table { overflow-x: auto; }
-.doc-table table { border-collapse: collapse; }
+/* A word stays whole: the table scrolls sideways then. */
+.doc-table table { border-collapse: collapse; overflow-wrap: normal; }
 .doc-table :is(th, td) { padding: 2px 14px 2px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; min-width: 9ch; }
 .doc-table :is(th, td):last-child { padding-right: 0; }
 .doc-table th { font-weight: 600; }
@@ -470,12 +486,12 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .def { padding-top: 6px; }
 .def summary { cursor: pointer; color: var(--mute); min-height: 24px; width: fit-content; }
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 0; }
-.tools .filter { flex: 1 1 120px; max-width: 210px; }
+.tools .filter { flex: 1 1 160px; max-width: 210px; }
 .sec { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 2px 16px; align-items: start; border-top: 1px solid var(--line); padding: 4px 0; }
 .sec > h2, .sec > h3 { font-size: 14px; font-weight: 400; color: var(--mute); padding-top: 2px; line-height: 1.4; }
 .sec > h3 { padding-top: 0; }
 .flow { display: flex; flex-wrap: wrap; gap: 0 2px; min-width: 0; margin-left: -8px; }
-.sel { min-height: 24px; padding: 2px 8px; border-radius: 6px; overflow-wrap: anywhere; }
+.sel { color: var(--amberink); min-height: 24px; padding: 2px 8px; border-radius: 6px; overflow-wrap: anywhere; }
 .sel:hover { background: var(--side); }
 .sel.on { background: var(--pick); }
 /* Settings */
@@ -709,7 +725,7 @@ a.slot:hover { background: var(--side); }
   .phone:has(+ .mute) { order: 2; }
   .find kbd, .on-wide { display: none; }
   .on-narrow { display: revert; }
-  .banner { padding: 6px 12px; }
+  :is(.banner, .lost) { padding: 6px 12px; }
   .body, .body:is(.changes, .setup), .body.shut, .body:is(.changes, .setup).shut { grid-template: minmax(0, 1fr) minmax(0, auto) / minmax(0, 1fr); }
   .work { --work: 100vw; grid-column: 1 / -1; height: 45dvh; max-height: 100%; border-left: 0; border-top: 1px solid var(--edge); }
   /* In a low window, too, a question with pictures has its button. */
@@ -734,6 +750,7 @@ a.slot:hover { background: var(--side); }
   .list-open .page { display: none; }
   .page { padding: 20px 16px 32px; }
   .page:has(.shutter) { padding-right: 32px; }
+  .where { top: -20px; }
   .sec { grid-template-columns: minmax(0, 1fr); }
   .sec > h2 { padding-top: 0; }
   .sec > h2 .note { display: inline; }

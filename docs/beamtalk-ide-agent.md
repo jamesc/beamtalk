@@ -127,6 +127,8 @@ instead*. Nothing happens until you click.
     read it.
   - **If you stop the agent, or a turn fails,** it is *Not sent*: send it with the arrow, change it,
     or take it back.
+  - **After an error of the model's service**, such as "overloaded", *Try again* sends the same
+    question once more.
   - **It belongs to the turn that runs.** What you allowed for the turn stays allowed. If you have
     chosen another model or effort in the meantime, or switched `AGENTS.md` on or off, messages
     wait for the end of the turn, so that your choice holds for them.
@@ -172,6 +174,9 @@ instead*. Nothing happens until you click.
   back both. This also works in an older conversation
   and after the IDE was restarted, as long as the changes are in the list. When the project
   is restarted, changes that aren't saved are gone, and the line says so.
+- **An undo can be taken back** with *Put back*, beside what was undone, as long as you don't
+  leave the page. The methods run again as the agent wrote them, not saved, as before. A
+  method that was edited after the undo stays as it is.
 - **"1 more change by an agent then"** means that a change was made in this time of which the
   IDE can't say for certain what it was for. It is not undone with the question. Look at it
   in *Changes*.
@@ -400,6 +405,8 @@ when it ran: a deleted file stays deleted, and objects keep what they did in the
 A new class that the agent only defined by running its definition isn't in *Changes* either,
 as when you do it. The line under the answer names it: *Also defined Foo, which Undo leaves*.
 Commit your work first.
+
+*Put back* takes back an undo for methods only, not for a class or a comment.
 
 Claude Code keeps a transcript of its own under `~/.claude/projects`.
 

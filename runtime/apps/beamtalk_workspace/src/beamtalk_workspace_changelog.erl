@@ -162,6 +162,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_intent/1,
     known_entry_kinds/0,
     entry_side/1,
+    entry_author/1,
     entry_author_kind/1,
     entry_source_file/1,
     entry_undo_source_file/1,
@@ -171,6 +172,8 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_name/1,
     entry_flushed/1,
     entry_cancelled/1,
+    entry_cancelled_at/1,
+    entry_save_mark/1,
     entry_is_prior_epoch/1,
     changed_code_since/2,
     entry_not_flushable_reason/1,
@@ -216,7 +219,6 @@ release nodes do not start a workspace, so this code is a no-op there.
     rotation_stuck/0,
     size/0,
     epoch/0,
-    entry_author/1,
     entry_is_orphan/1,
     entry_source_ref/1,
     entry_prev_source_ref/1,
@@ -1659,10 +1661,8 @@ entry_flushable(#entry{flushable = V}) -> V.
 -spec entry_not_flushable_reason(entry()) -> binary() | undefined.
 entry_not_flushable_reason(#entry{not_flushable_reason = V}) -> V.
 
--ifdef(TEST).
 -spec entry_author(entry()) -> binary().
 entry_author(#entry{author = V}) -> V.
--endif.
 
 -spec entry_author_kind(entry()) -> author_kind().
 entry_author_kind(#entry{author_kind = V}) -> V.
@@ -1678,6 +1678,15 @@ entry_is_prior_epoch(#entry{prior_epoch = V}) -> V.
 -doc "Whether an entry was undone or dropped, so that nothing of it is live or on disk.".
 -spec entry_cancelled(entry()) -> boolean().
 entry_cancelled(#entry{cancelled = V}) -> V.
+
+-doc "The number the next entry was to get when this one was undone or dropped.".
+-spec entry_cancelled_at(entry()) -> non_neg_integer() | undefined.
+entry_cancelled_at(#entry{cancelled_at = V}) -> V.
+
+-doc "The mark that the edit of an entry was made with, for `with_save_mark/2` to make it again.".
+-spec entry_save_mark(entry()) -> beamtalk_refactor_support:save_mark().
+entry_save_mark(#entry{without_save = true, turn = Turn}) -> {no_save, Turn};
+entry_save_mark(#entry{}) -> may_save.
 
 -doc """
 Whether `Entry` changed the running code since the entry numbered `Seq` was made:

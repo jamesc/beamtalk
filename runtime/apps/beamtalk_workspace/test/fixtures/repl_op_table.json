@@ -37,6 +37,7 @@
   {"access":"change","capability":"compiler","handler":"beamtalk_repl_ops_edit","notes":"Replace a class's comment; `comment` is plain text without the `///`.","op":"save-class-comment","optional":["author","author_kind","base_version"],"params":["class","comment"]},
   {"access":"change","capability":"workspace","handler":"beamtalk_repl_ops_edit","op":"revert-method","optional":["side"],"params":["class","selector"]},
   {"access":"change","capability":"workspace","handler":"beamtalk_repl_ops_edit","notes":"Undo a set of unsaved ChangeLog entries in one step; `seqs` lists their `seq`.","op":"revert-entries","optional":[],"params":["seqs"]},
+  {"access":"change","capability":"workspace","handler":"beamtalk_repl_ops_edit","notes":"Make undone edits of methods again; `seqs` lists the `seq` of their entries.","op":"put-back-entries","optional":[],"params":["seqs"]},
   {"access":"change","capability":"compiler","handler":"beamtalk_repl_ops_edit","op":"reload-file","optional":[],"params":["path"]},
   {"access":"change","capability":"compiler","handler":"beamtalk_repl_ops_tools","notes":"`reload` on the class: compile its source file again and migrate its actors.","op":"reload-class","optional":[],"params":["class"]},
   {"access":"change","capability":"compiler","handler":"beamtalk_repl_ops_edit","notes":"`removeSelector:` on the class, or its metaclass with `side: class`.","op":"remove-method","optional":["side","author","author_kind"],"params":["class","selector"]},

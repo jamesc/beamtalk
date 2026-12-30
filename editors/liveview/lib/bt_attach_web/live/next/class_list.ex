@@ -452,7 +452,7 @@ defmodule BtAttachWeb.Live.Next.ClassList do
     >
       <h2 class="head">
         <span :if={group.open == nil}>
-          {group.title} <span :if={group.count} class="tally">{group.count}</span>
+          {group.title} <.tally group={group} />
         </span>
         <button
           :if={group.open != nil and group.to}
@@ -473,7 +473,7 @@ defmodule BtAttachWeb.Live.Next.ClassList do
           aria-current={group.to == @shown && "page"}
         >
           <span class="sr">Package </span><span class="cut">{group.title}</span>
-          <span :if={group.count} class="tally">{group.count}</span>
+          <.tally group={group} />
         </.link>
         <button
           :if={group.open != nil and group.to == nil}
@@ -485,7 +485,7 @@ defmodule BtAttachWeb.Live.Next.ClassList do
           title={group.title}
         >
           <.chevron /><span class="cut">{group.title}</span>
-          <span :if={group.count} class="tally">{group.count}</span>
+          <.tally group={group} />
         </button>
       </h2>
       <.link
@@ -504,6 +504,18 @@ defmodule BtAttachWeb.Live.Next.ClassList do
       </.link>
       <p :if={group.key == "found" and group.rows == [] and @none} class="mute pad">{@none}</p>
     </div>
+    """
+  end
+
+  attr :group, :map, required: true
+
+  # The groups on top say what they count. Further in there is no room, and no doubt.
+  defp tally(assigns) do
+    ~H"""
+    <span :if={@group.count} class="tally">
+      {@group.count}{if @group.level == 0 and @group.key not in ["found", "failed"],
+        do: if(@group.count == 1, do: " class", else: " classes")}
+    </span>
     """
   end
 end

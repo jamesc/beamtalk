@@ -389,6 +389,15 @@ ops() ->
             change,
             <<"Undo a set of unsaved ChangeLog entries in one step; `seqs` lists their `seq`.">>
         ),
+        e(
+            <<"put-back-entries">>,
+            beamtalk_repl_ops_edit,
+            [<<"seqs">>],
+            [],
+            workspace,
+            change,
+            <<"Make undone edits of methods again; `seqs` lists the `seq` of their entries.">>
+        ),
         e(<<"reload-file">>, beamtalk_repl_ops_edit, [<<"path">>], [], compiler, change),
         e(
             <<"reload-class">>,

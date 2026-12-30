@@ -48,6 +48,7 @@ defmodule BtAttach.FacadeTest do
       do: record({:save_class_comment, c, text, base, author}) && {:ok, c}
 
     def revert(c, s, side), do: record({:revert, c, s, side}) && {:ok, c}
+    def put_back_entries(seqs), do: record({:put_back_entries, seqs}) && {:ok, length(seqs), []}
     def revert_entries(seqs), do: record({:revert_entries, seqs}) && {:ok, length(seqs), []}
     # BT-5728: the structural refactors. Each records its ChangeLog author
     # last, as the save calls above do.
@@ -1188,16 +1189,18 @@ defmodule BtAttach.FacadeTest do
       assert {:revert, "Counter", "foo", "instance"} in RecordingClient.calls()
     end
 
-    test "revert_entries takes a list of numbers, from an owner" do
-      assert Facade.capability(:revert_entries) == :change
-      assert Facade.dispatch(:revert_entries, %{seqs: [4, 7]}) == {:ok, 2, []}
-      assert RecordingClient.calls() == [{:revert_entries, [4, 7]}]
+    for op <- [:revert_entries, :put_back_entries] do
+      test "#{op} takes a list of numbers, from an owner" do
+        op = unquote(op)
+        assert Facade.capability(op) == :change
+        assert Facade.dispatch(op, %{seqs: [4, 7]}) == {:ok, 2, []}
+        assert RecordingClient.calls() == [{op, [4, 7]}]
 
-      for bad <- [[], ["4"], nil],
-          do: assert(Facade.dispatch(:revert_entries, %{seqs: bad}) == {:error, :invalid_params})
+        for bad <- [[], ["4"], nil],
+            do: assert(Facade.dispatch(op, %{seqs: bad}) == {:error, :invalid_params})
 
-      assert Facade.dispatch(:revert_entries, %{seqs: [4]}, %{role: :observer}) ==
-               {:error, :unauthorized}
+        assert Facade.dispatch(op, %{seqs: [4]}, %{role: :observer}) == {:error, :unauthorized}
+      end
     end
 
     test "non-binary args are invalid params, with no dist call" do

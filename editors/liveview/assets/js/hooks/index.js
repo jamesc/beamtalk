@@ -18,6 +18,7 @@
 //   AgentBox          — the box a question to the agent is written in
 //   AskAbout          — "Ask about this" for selected text, and its key
 //   AgentWaits        — the title while the agent waits and nobody looks
+//   Where             — the class and the method on top of a page that is scrolled down
 //   BranchLook        — notices a branch that was checked out in a terminal
 
 import { CmEditor } from "./cm_editor"
@@ -32,6 +33,7 @@ import { AskAbout } from "./ask_about"
 import { AgentWaits } from "./agent_waits"
 import { BranchLook } from "./branch_look"
 import { Look } from "./look"
+import { Where } from "./where"
 
 export const Hooks = {
   CmEditor,
@@ -46,4 +48,5 @@ export const Hooks = {
   AgentWaits,
   BranchLook,
   Look,
+  Where,
 }

@@ -31,7 +31,7 @@
 // Access exception message from caught error (BT-2707: raw badarith is
 // classified and given a readable message, not the bare Erlang atom)
 [1 / 0] on: Exception do: [:e | e message]
-// => bad arithmetic operation
+// => division by zero
 
 // Access exception kind from caught error
 [42 noSuchMethod] on: Exception do: [:e | e kind]
@@ -51,7 +51,7 @@
 
 // Exception hint — BT-2707 classified arithmetic errors carry an actionable hint
 [1 / 0] on: Exception do: [:e | e hint]
-// => Arithmetic requires numbers; check for a non-numeric operand or division by zero.
+// => Test whether the divisor is 0 before you divide.
 
 // ===========================================================================
 // BLOCK ensure: — CLEANUP HANDLING

@@ -1155,6 +1155,21 @@ defmodule BtAttach.Agent.ConversationTest do
     assert last(answer(server, "exit")).text =~ "Ask again"
     assert last(answer(server, "fine")).text == "You said: fine"
 
+    # After a failure the same question can be asked again, with its pictures, and only then.
+    assert Conversation.ask_again(server) == {:error, :gone}
+    {:ok, picture} = Picture.read("a.gif", <<"GIF89a", 9, 0, 9, 0>>)
+    refute answer(server, "fine").again
+    assert :ok = Conversation.ask(server, "error Overloaded", [picture])
+    assert until(&(&1.status == :idle and last(&1).kind == :error)).again
+    assert :ok = Conversation.ask_again(server)
+    again = until(&(&1.status == :idle and last(&1).kind == :error))
+    assert again.again
+
+    assert [%{pictures: 1}, %{pictures: 1}] =
+             again.entries
+             |> Enum.filter(&(&1.kind == :question))
+             |> Enum.take(-2)
+
     File.rm!(Path.join(dir, "claude"))
     assert :ok = Conversation.clear(server)
     until(&(&1.entries == []))

@@ -525,6 +525,42 @@ fn test_number_coercion_try_catch_compiles_through_erlc() {
     assert_compiles_through_erlc("coercion_try", &core_erlang);
 }
 
+/// BT-7507: the VM doesn't name the operands of a failed `/`, so the generated code does,
+/// unless the divisor is a literal that isn't zero.
+#[test]
+fn division_by_what_may_be_zero_names_its_operands() {
+    let divide = |right: Literal| {
+        let left = Expression::Literal(Literal::Integer(1), Span::new(0, 1));
+        let right = vec![Expression::Literal(right, Span::new(4, 5))];
+        CoreErlangGenerator::new("test")
+            .generate_binary_op("/", &left, &right)
+            .unwrap()
+            .to_pretty_string()
+    };
+    for zero in [Literal::Integer(0), Literal::Float(0.0)] {
+        let body = divide(zero);
+        assert_has(
+            "a division that can fail is raised with its operands",
+            &body,
+            &[
+                "try call 'erlang':'/'(",
+                "call 'beamtalk_message_dispatch':'raise_division'(",
+            ],
+        );
+        let core_erlang = format!(
+            "module 'division' ['f'/0]\n    attributes []\n'f'/0 =\n    ( fun () ->\n\t  {body}\n      -| [] )\nend\n"
+        );
+        assert_compiles_through_erlc("division", &core_erlang);
+    }
+    for divisor in [Literal::Integer(2), Literal::Float(0.5)] {
+        assert_lacks(
+            "a division that can't fail stays bare",
+            &divide(divisor),
+            &["try "],
+        );
+    }
+}
+
 #[test]
 fn test_number_coercion_untyped_self_field_right_operand_is_guarded() {
     // BT-3892 (fixes the BT-3266 pin): the right-operand gate reuses

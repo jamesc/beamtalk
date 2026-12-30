@@ -72,6 +72,10 @@ edit_ops_test_() ->
             fun collect_changelog_warnings_returns_queued_and_cleans_up/0},
         {"revert-entries undoes a set and says what it left alone", fun revert_entries_op/0},
         {"revert-entries refuses anything but a list of numbers", fun revert_entries_bad_seqs/0},
+        {"put-back-entries makes undone edits of methods again (BT-7507)", fun() ->
+            with_workspace_callback(fun put_back_entries_op/0)
+        end},
+        {"put-back-entries keeps the question of an edit (BT-7507)", fun put_back_keeps_turn/0},
         {"revert-method rejects an unrecognised side", fun revert_bad_side/0},
         {"reload-file refuses absolute, escaping and non-.bt paths", fun reload_file_bad_paths/0},
         {"reload-file of a missing file is a structured error", fun reload_file_missing/0},
@@ -729,27 +733,14 @@ revert_undoes_save() ->
 revert_entries_op() ->
     Name = <<"EditOpsUndoSet">>,
     define_class(Name),
-    Save = fun(Selector, Body, Kind) ->
-        {value, _} = request(<<"save-method">>, #{
-            <<"class">> => Name,
-            <<"selector">> => Selector,
-            <<"source">> => Body,
-            <<"author">> => <<"someone">>,
-            <<"author_kind">> => Kind
-        })
-    end,
+    Save = fun(Selector, Body, Kind) -> save_as(Name, Selector, Body, Kind) end,
     %% `v` goes back to an unsaved edit.
     Save(<<"v">>, <<"5">>, <<"human">>),
     Before = version(Name, <<"instance">>, <<"v">>),
     Save(<<"v">>, <<"6">>, <<"agent">>),
     Save(<<"editOpsSetKept">>, <<"1">>, <<"agent">>),
     Save(<<"editOpsSetKept">>, <<"2">>, <<"human">>),
-    {value, #{<<"entries">> := Entries}} = request(<<"changes">>, #{}),
-    Seqs = [
-        Seq
-     || #{<<"seq">> := Seq, <<"className">> := C, <<"authorKind">> := <<"agent">>} <- Entries,
-        C =:= Name
-    ],
+    Seqs = agent_seqs(Name),
     ?assertEqual(
         {value, #{
             <<"reverted">> => 1,
@@ -771,9 +762,107 @@ revert_entries_bad_seqs() ->
     [
         ?assertMatch(
             {error, #beamtalk_error{kind = invalid_argument}},
-            request(<<"revert-entries">>, #{<<"seqs">> => Bad})
+            request(Op, #{<<"seqs">> => Bad})
         )
-     || Bad <- [[], <<"1">>, [<<"1">>], null]
+     || Op <- [<<"revert-entries">>, <<"put-back-entries">>],
+        Bad <- [[], <<"1">>, [<<"1">>], null]
+    ].
+
+%% One method that was changed twice, one that was added, one of the file that was removed, and
+%% one that somebody edits after the undo.
+put_back_entries_op() ->
+    Name = <<"EditOpsPutBack">>,
+    define_class(Name),
+    save_as(Name, <<"putBackTwice">>, <<"5">>, <<"agent">>),
+    save_as(Name, <<"putBackTwice">>, <<"6">>, <<"agent">>),
+    save_as(Name, <<"putBackNew">>, <<"1">>, <<"agent">>),
+    save_as(Name, <<"putBackLater">>, <<"1">>, <<"agent">>),
+    {value, _} = request(<<"remove-method">>, #{
+        <<"class">> => Name,
+        <<"selector">> => <<"v">>,
+        <<"author">> => <<"someone">>,
+        <<"author_kind">> => <<"agent">>
+    }),
+    Version = fun(Selector) -> version(Name, <<"instance">>, Selector) end,
+    {Twice, New} = {Version(<<"putBackTwice">>), Version(<<"putBackNew">>)},
+    Seqs = agent_seqs(Name),
+    {value, #{<<"left">> := []}} = request(<<"revert-entries">>, #{<<"seqs">> => Seqs}),
+    ?assertEqual(<<"none">>, Version(<<"putBackNew">>)),
+    ?assertNotEqual(<<"none">>, Version(<<"v">>)),
+    save_as(Name, <<"putBackLater">>, <<"2">>, <<"human">>),
+    Later = Version(<<"putBackLater">>),
+    ?assertEqual(
+        {value, #{
+            <<"put_back">> => 3,
+            <<"left">> => [
+                #{
+                    <<"class">> => Name,
+                    <<"selector">> => <<"putBackLater">>,
+                    <<"reason">> => <<"it was edited after the undo">>,
+                    <<"edited_by">> => <<"human">>
+                }
+            ]
+        }},
+        request(<<"put-back-entries">>, #{<<"seqs">> => Seqs})
+    ),
+    ?assertEqual(
+        {Twice, New, <<"none">>, Later},
+        {
+            Version(<<"putBackTwice">>),
+            Version(<<"putBackNew">>),
+            Version(<<"v">>),
+            Version(<<"putBackLater">>)
+        }
+    ),
+    %% They are the agent's again, and can be undone once more.
+    Again = agent_seqs(Name),
+    ?assertEqual(3, length(Again)),
+    ?assertMatch(
+        {value, #{<<"reverted">> := 3, <<"left">> := []}},
+        request(<<"revert-entries">>, #{<<"seqs">> => Again})
+    ),
+    {error, #beamtalk_error{}} = request(<<"put-back-entries">>, #{<<"seqs">> => [1000000]}).
+
+put_back_keeps_turn() ->
+    Name = <<"EditOpsPutBackTurn">>,
+    define_class(Name),
+    beamtalk_refactor_support:with_save_mark({no_save, <<"a question">>}, fun() ->
+        save_as(Name, <<"v">>, <<"5">>, <<"agent">>)
+    end),
+    Turns = fun() ->
+        {value, #{<<"entries">> := Entries}} = request(<<"changes">>, #{}),
+        [
+            maps:get(<<"turn">>, E, none)
+         || #{<<"seq">> := Seq} = E <- Entries, lists:member(Seq, agent_seqs(Name))
+        ]
+    end,
+    ?assertEqual([<<"a question">>], Turns()),
+    Seqs = agent_seqs(Name),
+    {value, _} = request(<<"revert-entries">>, #{<<"seqs">> => Seqs}),
+    ?assertEqual([], Turns()),
+    {value, #{<<"put_back">> := 1}} = request(<<"put-back-entries">>, #{<<"seqs">> => Seqs}),
+    ?assertEqual([<<"a question">>], Turns()).
+
+save_as(Name, Selector, Body, Kind) ->
+    {value, _} = request(<<"save-method">>, #{
+        <<"class">> => Name,
+        <<"selector">> => Selector,
+        <<"source">> => Body,
+        <<"author">> => <<"someone">>,
+        <<"author_kind">> => Kind
+    }).
+
+agent_seqs(Name) ->
+    {value, #{<<"entries">> := Entries}} = request(<<"changes">>, #{}),
+    [
+        Seq
+     || #{
+            <<"seq">> := Seq,
+            <<"className">> := C,
+            <<"authorKind">> := <<"agent">>,
+            <<"active">> := true
+        } <- Entries,
+        C =:= Name
     ].
 
 revert_nothing_to_revert() ->

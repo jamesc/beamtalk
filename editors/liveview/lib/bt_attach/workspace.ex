@@ -2145,16 +2145,32 @@ defmodule BtAttach.Workspace do
   def revert_entries(seqs) when is_list(seqs) do
     case dispatch_browse("revert-entries", %{"seqs" => seqs}) do
       {:value, %{"reverted" => reverted, "left" => left}} when is_list(left) ->
-        left =
-          for %{"class" => class, "selector" => selector, "reason" => reason} = left <- left do
-            target = %{class: class, selector: null_to_nil(selector), reason: reason}
-            if by = left["edited_by"], do: Map.put(target, :edited_by, by), else: target
-          end
-
-        {:ok, reverted, left}
+        {:ok, reverted, targets_left(left)}
 
       other ->
         edit_error(other)
+    end
+  end
+
+  @doc """
+  Make the undone edits of methods with the sequence numbers `seqs` again, those that
+  `revert_entries/1` was given. Returns `{:ok, methods, left}`, `left` as there: a method that
+  was edited since the undo, and what is no edit of a method.
+  """
+  def put_back_entries(seqs) when is_list(seqs) do
+    case dispatch_browse("put-back-entries", %{"seqs" => seqs}) do
+      {:value, %{"put_back" => count, "left" => left}} when is_list(left) ->
+        {:ok, count, targets_left(left)}
+
+      other ->
+        edit_error(other)
+    end
+  end
+
+  defp targets_left(left) do
+    for %{"class" => class, "selector" => selector, "reason" => reason} = left <- left do
+      target = %{class: class, selector: null_to_nil(selector), reason: reason}
+      if by = left["edited_by"], do: Map.put(target, :edited_by, by), else: target
     end
   end
 

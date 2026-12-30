@@ -49,6 +49,8 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     memory: nil,
     guide: nil,
     summing: false,
+    began: nil,
+    again: false,
     entries: [],
     choice: @default,
     default: @default,
@@ -396,10 +398,45 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert has_element?(view, line, "3 changes in Counter (1 saved, 1 undone)")
       # Nothing is left that it could take back.
       assert has_element?(view, line, "You have edited 1 of them since, it stays.")
-      refute has_element?(view, line <> " button")
+      refute has_element?(view, line <> " button", "Undo")
+
+      # The undo itself can be undone (BT-7507).
+      view |> element(line <> " button", "Put back") |> render_click()
+      assert {:put_back_entries, [1, 2]} in Stub.calls()
+      assert_receive {:asked, {:undone, "q1", "Put back: Counter » a.", told}}
+      assert told =~ "the undo of what you changed for “Question q1”: Counter » a."
+      refute has_element?(view, line <> " button", "Put back")
+
       render_patch(view, "/next/changes?turn=q1")
       assert has_element?(view, "#of-question", "you have edited 1 of them since, it stays")
       refute has_element?(view, "#of-question button")
+    end
+
+    test "an undo on the page of the changes can be put back there", %{conn: conn} do
+      Stub.set_turns(turns([change(1, "a")]), turns([change(1, "a", active: false)]))
+      view = answered(conn)
+      render_patch(view, "/next/changes?turn=q1")
+      view |> element("#of-question button", "Undo these") |> render_click()
+      assert has_element?(view, "[role=status]", "Undone: Counter » a.")
+      view |> element("#put-back") |> render_click()
+      assert {:put_back_entries, [1]} in Stub.calls()
+      assert has_element?(view, "[role=status]", "Put back: Counter » a.")
+      refute has_element?(view, "#put-back")
+    end
+
+    test "a refused put back says why, and nothing is told as done", %{conn: conn} do
+      Stub.set_turns(turns([change(1, "a")]), turns([change(1, "a", active: false)]))
+      view = answered(conn)
+      render_patch(view, "/next/changes?turn=q1")
+      view |> element("#of-question button", "Undo these") |> render_click()
+
+      Stub.put_left([
+        %{class: "Counter", selector: "a", reason: "it was edited after the undo"}
+      ])
+
+      view |> element("#put-back") |> render_click()
+      refute render(view) =~ "Put back:"
+      assert render(view) =~ "it was edited after the undo"
     end
 
     test "an undo is told also when the list can't be read after it", %{conn: conn} do

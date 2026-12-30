@@ -444,6 +444,18 @@ examples() ->
                     }
                 ]
             }}},
+        {<<"put-back-entries">>, <<"put-back-entries">>,
+            {value, #{
+                <<"put_back">> => 2,
+                <<"left">> => [
+                    #{
+                        <<"class">> => <<"Counter">>,
+                        <<"selector">> => <<"increment">>,
+                        <<"reason">> => <<"it was edited after the undo">>,
+                        <<"edited_by">> => <<"human">>
+                    }
+                ]
+            }}},
         {<<"packages">>, <<"packages">>,
             {value, #{
                 <<"packages">> => [

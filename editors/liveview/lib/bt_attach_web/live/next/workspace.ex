@@ -37,8 +37,9 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   @shown_lines 400
   @shown_chars 20_000
 
-  # A text with more lines than this is folded.
+  # A text with more lines than this is folded, and one line that takes about as many.
   @open_lines 15
+  @open_chars 800
 
   # What is listed. `pending` is what runs now, and `pending_rest` the statements
   # typed after it, which run next. All of it is kept with the session.
@@ -594,9 +595,25 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     """
   end
 
-  defp answer(assigns) do
+  defp answer(%{entry: %{value: value}} = assigns) do
+    # Whether there is more than that says `byte_size/1` first, as `String.length/1` counts all.
+    long? =
+      lines(value) > @open_lines or
+        (byte_size(value) > @open_chars and String.length(value) > @open_chars)
+
+    assigns = assign(assigns, :long, long?)
+
     ~H"""
-    <.given class="value" text={@entry.value} to={@entry[:object]} mark="→ " gone={@entry[:gone]} />
+    <.folding
+      id={"answer-#{@entry.id}"}
+      long={@long}
+      open={@entry[:unfolded] == true}
+      click="work_unfold"
+      value={@entry.id}
+      more="Show all"
+    >
+      <.given class="value" text={@entry.value} to={@entry[:object]} mark="→ " gone={@entry[:gone]} />
+    </.folding>
     """
   end
 

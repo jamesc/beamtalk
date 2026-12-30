@@ -805,6 +805,12 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       else: {:ok, length(seqs) - length(left), left}
   end
 
+  def put_back_entries(seqs) do
+    record({:put_back_entries, seqs})
+    left = get(:left) || []
+    {:ok, length(seqs) - length(left), left}
+  end
+
   @doc "Test helper: `revert_entries/1` undoes, but its answer doesn't come."
   def lose_revert_answer, do: put(:revert_unanswered, true)
 

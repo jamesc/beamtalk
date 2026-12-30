@@ -262,9 +262,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
         <h1>Settings</h1>
       </div>
       <p :if={@settings.why_not} class="mute">{@settings.why_not}</p>
-      <.trouble :if={@settings.problem}>
-        {@settings.problem}. Nothing can be changed here until that is mended in the file.
-      </.trouble>
+      <.trouble :if={@settings.problem} phx-no-format>{@settings.problem}. Nothing can be changed here until that is mended in the file.</.trouble>
       <.trouble :if={@settings.error}>{Agent.visible(@settings.error)}</.trouble>
       <%= if @settings.owner? and @settings.problem == nil do %>
         <.agent settings={@settings} edit={@edit} />

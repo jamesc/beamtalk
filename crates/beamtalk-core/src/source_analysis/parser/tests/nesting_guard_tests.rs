@@ -479,7 +479,7 @@ fn too_deep_unclosed_runs_report_the_run_once() {
     // The skip ends at the end of input; the groups outside it are all
     // unclosed there, and that run is reported once per distinct message,
     // not once per level.
-    for (open, expected) in [("(", 2), ("[", 2), ("#(", 3)] {
+    for (open, expected) in [("(", 2), ("[", 2), ("#(", 2)] {
         let (diagnostics, _) = parse_on_small_stack(open.repeat(DEEP) + "1");
         let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
         assert_eq!(messages.len(), expected, "{open}: {messages:?}");

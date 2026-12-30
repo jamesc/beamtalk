@@ -32,6 +32,14 @@ defmodule BtAttachWeb.Live.Next.StreamTest do
                Stream.blocks([%{id: 3, code: "mine"}], said)
     end
 
+    test "a conversation begins below what was run before it, and says so only then" do
+      assert [run: %{id: 1}, began: 3, run: %{id: 4}] =
+               Stream.blocks([%{id: 1, code: "a"}, %{id: 4, code: "b"}], [], 3)
+
+      assert [run: %{id: 4}] = Stream.blocks([%{id: 4, code: "b"}], [], 3)
+      assert [run: %{id: 1}] = Stream.blocks([%{id: 1, code: "a"}], [], nil)
+    end
+
     test "two runs of the same code stay two" do
       assert [run: %{id: 1}, run: %{id: 2}] =
                Stream.blocks([%{id: 1, code: "a"}, %{id: 2, code: "a"}], [])

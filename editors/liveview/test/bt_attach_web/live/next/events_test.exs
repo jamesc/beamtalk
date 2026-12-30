@@ -130,6 +130,8 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"undo", %{"key" => @key}},
     {"undo_turn", %{"turn" => "t1"}},
     {"undo_agent", %{}},
+    {"put_back", %{}},
+    {"draft_kept", %{"class" => "Counter"}},
     {"save", %{}}
   ]
 

@@ -41,6 +41,9 @@ defmodule BtAttach.Agent.Conversation do
       once the turn is over and all is done;
     * `:memory`: how full its memory is, `%{used, room}` in tokens, or nil while that isn't
       known (`BtAttach.Agent.Memory`), and `:summing` whether it makes room right now;
+    * `:began`: where this conversation stands among other things of this node, as `:at` below
+      has it, if the person began it with *New conversation*, else nil;
+    * `:again`: whether `ask_again/1` can ask the last question again: the turn has failed;
     * `:entries`, oldest first: `%{id, at, kind, ...}` with kind `:question` (`:text`, and
       `:pictures`, how many went with it, and `:guide` if something was sent along about the
       guide: its name, with `:guide_gone` once it no longer applies), `:text`, `:error` or
@@ -85,6 +88,12 @@ defmodule BtAttach.Agent.Conversation do
   defstruct status: :idle,
             entries: [],
             next: 1,
+            # When the person began it (`:began` in the moduledoc).
+            began: nil,
+            # The question of the last turn, `{text, pictures}`, until it is answered, and
+            # whether that turn failed.
+            last: nil,
+            failed?: false,
             session: nil,
             # The file it is kept in, and its first words. Nothing is kept before a question.
             kept: nil,
@@ -189,6 +198,13 @@ defmodule BtAttach.Agent.Conversation do
   def ask(server \\ __MODULE__, prompt, pictures \\ [], objects \\ [], at \\ :now)
       when is_binary(prompt) and is_list(pictures) and is_list(objects) and at in [:now, :after],
       do: GenServer.call(server, {:ask, String.trim(prompt), pictures, objects, at}, @patience_ms)
+
+  @doc """
+  Ask the question of the last turn again, which has failed (`:again` in the snapshot). What it
+  named is lent already.
+  """
+  @spec ask_again(GenServer.server()) :: :ok | {:error, :gone | :brings_in}
+  def ask_again(server \\ __MODULE__), do: GenServer.call(server, :ask_again, @patience_ms)
 
   @doc """
   Take a waiting message back. The reply has its text, its pictures and its objects.
@@ -307,6 +323,8 @@ defmodule BtAttach.Agent.Conversation do
           todo: [Todo.task()],
           memory: %{used: pos_integer(), room: pos_integer()} | nil,
           summing: boolean(),
+          began: pos_integer() | nil,
+          again: boolean(),
           entries: [map()]
         }
   def snapshot(server \\ __MODULE__), do: GenServer.call(server, :snapshot)
@@ -402,6 +420,22 @@ defmodule BtAttach.Agent.Conversation do
     end
   end
 
+  def handle_call(:ask_again, _from, state) do
+    servers = configured(state)
+
+    # Another page may have been faster.
+    case again?(state) && state.last do
+      false ->
+        {:reply, {:error, :gone}, state}
+
+      {prompt, pictures} ->
+        # The person may have named another server since.
+        if Servers.brings_in?(servers, prompt),
+          do: {:reply, {:error, :brings_in}, state},
+          else: {:reply, :ok, publish(begin(state, prompt, pictures, servers))}
+    end
+  end
+
   def handle_call({:take_back, id, page}, from, state) do
     case Enum.find(state.waiting, &(&1.id == id)) do
       nil ->
@@ -450,7 +484,8 @@ defmodule BtAttach.Agent.Conversation do
 
   def handle_call(:clear, _from, %{status: :idle} = state) do
     end_worker(state.worker)
-    {:reply, :ok, publish(another(renewed(state)))}
+    state = another(renewed(state))
+    {:reply, :ok, publish(%{state | began: System.unique_integer([:positive, :monotonic])})}
   end
 
   def handle_call(:clear, _from, state), do: {:reply, {:error, :busy}, state}
@@ -728,7 +763,7 @@ defmodule BtAttach.Agent.Conversation do
 
     state =
       case how do
-        :ok -> state |> told() |> over() |> next()
+        :ok -> %{state | last: nil} |> told() |> over() |> next()
         {:error, sentence} -> state |> failed(sentence) |> over()
       end
 
@@ -863,7 +898,7 @@ defmodule BtAttach.Agent.Conversation do
     {state, sent, about} = guided(state, prompt)
     sent = sent <> undone_since(state, prompt)
     turn = %{id: Kept.new_id(), began: System.os_time(:millisecond)}
-    state = %{state | turn: turn}
+    state = %{state | turn: turn, last: {prompt, pictures}, failed?: false}
     question = %{kind: :question, text: prompt, pictures: length(pictures)}
     question = Map.merge(question, %{turn: turn.id, began: turn.began})
     state = add(state, Map.merge(question, about))
@@ -1305,7 +1340,17 @@ defmodule BtAttach.Agent.Conversation do
 
   # The question may not have reached Claude Code, and what went along with it neither.
   defp failed(state, sentence),
-    do: %{state | sure?: false} |> add(%{kind: :error, text: sentence}) |> back() |> hold()
+    do:
+      %{state | sure?: false, failed?: true}
+      |> add(%{kind: :error, text: sentence})
+      |> back()
+      |> hold()
+
+  # Not after a message that joined the turn: the agent may have been at that one.
+  defp again?(%{status: :idle, failed?: true, last: {prompt, _pictures}} = state),
+    do: match?(%{text: ^prompt}, Enum.find(state.entries, &(&1.kind == :question)))
+
+  defp again?(_state), do: false
 
   defp choose_now(state, choice) do
     Choice.write(state.opts[:choice_file], choice)
@@ -1459,6 +1504,8 @@ defmodule BtAttach.Agent.Conversation do
       # Another model can hold more or less, and says so only with its first answer.
       memory: if(state.choice.model == state.asked.model, do: Memory.shown(state.memory)),
       summing: state.memory.summing,
+      began: state.began,
+      again: again?(state),
       entries: Enum.reverse(state.entries)
     }
   end

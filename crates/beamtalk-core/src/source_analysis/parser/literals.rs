@@ -12,7 +12,7 @@ use crate::ast::{Comment, CommentAttachment, Expression, LiteralCommentSlots, Ma
 use crate::source_analysis::{Span, Token, TokenKind};
 use ecow::EcoString;
 
-use super::{Diagnostic, Parser};
+use super::{Diagnostic, Parser, Severity};
 
 /// What differs between the list and array literal element loops.
 struct LiteralElementsShape<'a> {
@@ -541,9 +541,16 @@ impl Parser {
             self.collect_literal_closing(slots, open_idx);
             self.advance().span()
         } else {
-            self.diagnostics
-                .push(Diagnostic::error(message, self.current_token().span()));
-            self.current_token().span()
+            // The elements ended at this token with an error that names the closer, too.
+            let span = self.current_token().span();
+            let is_told = self
+                .diagnostics
+                .last()
+                .is_some_and(|last| last.severity == Severity::Error && last.span == span);
+            if !is_told {
+                self.diagnostics.push(Diagnostic::error(message, span));
+            }
+            span
         }
     }
 

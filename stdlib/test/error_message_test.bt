@@ -25,5 +25,5 @@ TestCase subclass: ErrorMessageTest
     self assert: result failed equals: 1
     failures := result failures
     errorMsg := (failures first) at: #error
-    // Should say "bad arithmetic" instead of raw badarith atom
-    self assert: (errorMsg includesSubstring: "bad arithmetic")
+    // Should say what is wrong instead of raw badarith atom
+    self assert: (errorMsg includesSubstring: "division by zero")

@@ -7,11 +7,17 @@
 // Workspace panel is folded, and closes the page.
 
 import { copied, paint } from "./code_paint"
+import { giveTyped } from "./typed_text"
 
 const LEAVING = ["click", "submit", "keydown"]
 
 export const NextPage = {
+  reconnected() {
+    giveTyped(this)
+  },
+
   mounted() {
+    giveTyped(this)
     let queued = false
     const repaint = () => {
       if (queued) return

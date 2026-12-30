@@ -881,6 +881,47 @@ wrap_raw_badarith_is_type_error_test() ->
     ?assertEqual(type_error, Inner#beamtalk_error.kind),
     ?assertMatch({beamtalk_string, _}, Inner#beamtalk_error.hint).
 
+%% The operands in the stacktrace say which of the three it was.
+arithmetic_failure_names_the_cause_test_() ->
+    Frames = [{m, f, 1, [{file, "m.bt"}, {line, 3}]}],
+    Cases = [
+        {fun(Zero) -> 1 div Zero end, 0, <<"division by zero">>},
+        {fun(Zero) -> 1 rem Zero end, 0, <<"division by zero">>},
+        {fun(Text) -> 1 + Text end, nil, <<"an operand of '+' is UndefinedObject, not a number">>},
+        {fun(Text) -> Text * 2 end, nil, <<"an operand of '*' is UndefinedObject, not a number">>},
+        {fun(Float) -> 7 rem Float end, 1.5, <<"an operand of '%' is Float, not Integer">>},
+        {fun(Large) -> Large * Large end, 1.0e200, <<"the result is outside the Float range">>},
+        {
+            fun(Zero) -> beamtalk_message_dispatch:raise_division(1, Zero, Frames) end,
+            0,
+            <<"division by zero">>
+        },
+        {
+            fun(Zero) -> beamtalk_message_dispatch:raise_division(1, Zero, Frames) end,
+            0.0,
+            <<"division by zero">>
+        },
+        {
+            fun(Small) -> beamtalk_message_dispatch:raise_division(1.0e308, Small, Frames) end,
+            0.1,
+            <<"the result is outside the Float range">>
+        },
+        {fun(_) -> erlang:raise(error, badarith, []) end, 0, <<"bad arithmetic operation">>}
+    ],
+    [
+        ?_test(begin
+            #{error := #beamtalk_error{kind = Kind, message = {beamtalk_string, Message}}} =
+                try
+                    Fun(Value)
+                catch
+                    Class:Reason:Stack ->
+                        beamtalk_exception_handler:ensure_wrapped(Class, Reason, Stack)
+                end,
+            ?assertEqual({type_error, Expected}, {Kind, Message})
+        end)
+     || {Fun, Value, Expected} <- Cases
+    ].
+
 wrap_raw_badarith_class_is_type_error_test() ->
     #{'$beamtalk_class' := Class} = beamtalk_exception_handler:wrap_raw(badarith),
     ?assertEqual('TypeError', Class).
