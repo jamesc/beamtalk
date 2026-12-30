@@ -28,6 +28,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttach.Agent.Turns
   alias BtAttach.Facade
   alias BtAttach.Workspace
+  alias BtAttachWeb.Live.Evaluation
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.Next.About
   alias BtAttachWeb.Live.Next.Agent
@@ -804,7 +805,7 @@ defmodule BtAttachWeb.NextLive do
   end
 
   defp evaluate_code(pid, kind, code, ctx) do
-    case Facade.dispatch(:eval, %{session_pid: pid, code: code}, ctx) do
+    case answer(pid, kind, code, ctx) do
       # Every file of the project is loaded, which only a sync can say.
       {:ok, %{errors: [], unchangedCount: _} = term, output, warnings} when kind == :load ->
         {:synced, {code, {:ok, Workspace.render_term(term)}, output, warnings}}
@@ -821,6 +822,13 @@ defmodule BtAttachWeb.NextLive do
         {code, {:error, Code.error_text(other)}, nil, []}
     end
   end
+
+  # A load goes on when the page stopped waiting: stopped half way, it would leave some
+  # classes new and others old, and the next one would begin again from the start.
+  defp answer(pid, :load, code, ctx),
+    do: Facade.dispatch(:eval, %{session_pid: pid, code: code}, ctx)
+
+  defp answer(pid, _kind, code, ctx), do: Evaluation.run(pid, code, ctx)
 
   @impl true
   def handle_async(:look, _result, %{assigns: %{attached: true}} = socket),
@@ -986,10 +994,13 @@ defmodule BtAttachWeb.NextLive do
     do: {:noreply, Objects.transcript(socket, text)}
 
   def handle_info({:beamtalk_announcement, _ref, :BindingChanged, _handler, event}, socket) do
-    ours? = Map.get(event, :sessionId) in [nil, socket.assigns.session_id]
-
-    {:noreply,
-     if(ours? and socket.assigns.view == :objects, do: Objects.refresh(socket), else: socket)}
+    if Map.get(event, :sessionId) in [nil, socket.assigns.session_id] do
+      # An editor checks its text only when it changes, and a name in it can be known now.
+      socket = push_event(socket, "lint_refresh", %{})
+      {:noreply, if(socket.assigns.view == :objects, do: Objects.refresh(socket), else: socket)}
+    else
+      {:noreply, socket}
+    end
   end
 
   # An edit is in the ChangeLog only after its `ClassLoaded`, and an undo or a save

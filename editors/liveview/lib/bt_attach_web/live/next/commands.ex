@@ -15,6 +15,7 @@ defmodule BtAttachWeb.Live.Next.Commands do
 
   alias BtAttach.Facade
   alias BtAttach.Workspace
+  alias BtAttachWeb.Live.Evaluation
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Warnings
@@ -255,7 +256,7 @@ defmodule BtAttachWeb.Live.Next.Commands do
   end
 
   defp evaluate(code, %{pid: pid} = state, ctx) do
-    case Facade.dispatch(:eval, %{session_pid: pid, code: code}, ctx) do
+    case Evaluation.run(pid, code, ctx) do
       {:ok, term, output, warnings} ->
         state |> given(output, warnings) |> Map.merge(answer(term, state))
 
