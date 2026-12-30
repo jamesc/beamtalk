@@ -108,12 +108,16 @@ impl StopWhenCancelled {
         }
         let number = self.number.take()?;
         self.own_runs.with(|own| {
-            let own = own.get_mut(&number)?;
-            own.waiting = own.waiting.saturating_sub(1);
-            if own.asked.len() <= own.waiting {
+            let entry = own.get_mut(&number)?;
+            entry.waiting = entry.waiting.saturating_sub(1);
+            if entry.asked.len() <= entry.waiting {
                 return None;
             }
-            Some((Some(number), own.asked.pop()?))
+            let run = entry.asked.pop()?;
+            if entry.asked.is_empty() {
+                own.remove(&number);
+            }
+            Some((Some(number), run))
         })
     }
 }

@@ -353,6 +353,11 @@ async fn the_last_cancelled_call_stops_the_run() {
     third.abort();
     until(|| workspace.cancelled().len() == 2).await;
     assert_eq!(sorted(workspace.cancelled()), workspace.names_asked());
+    // It isn't this server's any more, even if it goes on for another client.
+    assert_eq!(
+        call_text(&workspace.interrupt(None).await),
+        "Interrupt sent"
+    );
 }
 
 /// A call leaves a run only for itself: not for an agent that asks again later, and not when it
