@@ -790,6 +790,18 @@ jobs:
     with:
       skip_install: true
 
+  # ─── How the IDE looks (BT-7493) ────────────────────────────────────
+  # Opens the pages of the IDE in Chromium and WebKit and reports by rules what looks
+  # broken, in one issue of this repository. What it finds never makes the nightly red; only
+  # a page that can't be opened, a failed build or a failed test of the rules does. Not a gate of `publish-nightly`.
+  look-check:
+    needs: check-activity
+    if: needs.check-activity.outputs.has_commits == 'true'
+    permissions:
+      contents: read
+      issues: write # the issue "How the IDE looks: findings"
+    uses: ./.github/workflows/look-check.yml
+
   # ─── Publish nightly release ────────────────────────────────────────
   publish-nightly:
     # The window jobs gate the publish: a nightly build has passed the full
