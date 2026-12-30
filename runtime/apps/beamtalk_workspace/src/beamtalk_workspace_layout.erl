@@ -64,7 +64,9 @@ note_refused(What, Why, File) ->
 -spec log_kept_as_typed(binary(), binary()) -> ok.
 log_kept_as_typed(Class, Selector) ->
     ?LOG_WARNING("A method is recorded as it was typed, not laid out", #{
-        class => Class, selector => Selector
+        domain => [beamtalk, runtime],
+        class => Class,
+        selector => Selector
     }),
     ok.
 
