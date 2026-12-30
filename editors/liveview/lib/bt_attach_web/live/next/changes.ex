@@ -207,6 +207,9 @@ defmodule BtAttachWeb.Live.Next.Changes do
       on ->
         "Autoflush is on: an accepted edit goes to its file at once."
 
+      on == false and Enum.any?(changes, &(&1.kind == "file")) ->
+        "What you accept waits here until you save it. Code runs already."
+
       on == false and changes != [] ->
         "What you accept runs at once, and waits here until you save it."
 

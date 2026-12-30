@@ -781,6 +781,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     assert html =~ "docs/a.md"
     assert html =~ "ten"
     assert html =~ "line 13"
+    refute html =~ "Further down"
     refute html =~ "line 14"
     refute html =~ version
     assert html =~ "for this turn"

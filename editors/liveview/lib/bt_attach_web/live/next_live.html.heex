@@ -1054,7 +1054,7 @@
             <.link patch={Paths.changes()} class="link">Show all</.link>
           </p>
           <p :if={@changes != [] and Changes.of_turn(@params) == nil} class="mute about">
-            <span>{Review.total(@changes)} running, not on disk yet.</span>
+            <span>{Review.total(@changes)}</span>
             <Review.fold_all changes={@changes} rows={@rows} closed={@closed_changes} />
             <button
               :if={@role == :owner and Changes.agent_seqs(@changes, @changes_cut) != []}

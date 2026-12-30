@@ -230,7 +230,12 @@ defmodule BtAttachWeb.Live.Next.Review do
   end
 
   @doc "How much waits, for the line under the title."
-  def total(changes), do: size(changes)
+  def total(changes) do
+    # A file doesn't run.
+    if Enum.any?(changes, &(&1.kind == "file")),
+      do: "#{size(changes)}, not on disk yet.",
+      else: "#{size(changes)} running, not on disk yet."
+  end
 
   attr :key, :string, required: true
   attr :closed, :any, required: true
@@ -391,6 +396,7 @@ defmodule BtAttachWeb.Live.Next.Review do
         :if={@change.key not in @closed and @change.lines != []}
         lines={@change.lines}
         label={"What changed in #{@change.name}"}
+        plain={@change.kind == "file"}
       />
       <p :if={@change.hidden_with} class="mute small">
         A later try of this method runs in its place. Saving writes this change.

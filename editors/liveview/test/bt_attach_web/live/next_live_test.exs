@@ -3713,7 +3713,8 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/changes")
 
       assert has_element?(view, ~s(.change a[href="/next/file/docs/a.md"]), "Open")
-      assert render(view) =~ "2 changes in 1 class and 1 file"
+      assert render(view) =~ "2 changes in 1 class and 1 file, not on disk yet."
+      assert has_element?(view, ".diff.other", "b")
 
       view |> element(".change button", ~r/Undo.*docs/s) |> render_click()
       assert {:revert_entries, [3, 5]} in Stub.calls()

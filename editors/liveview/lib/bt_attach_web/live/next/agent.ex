@@ -693,15 +693,18 @@ defmodule BtAttachWeb.Live.Next.Agent do
     shown =
       for at <- changed, near <- (at - @around)..(at + @around), into: MapSet.new(), do: near
 
+    # Nothing is said of what is above the first or below the last of them.
+    {first, last} = if changed == [], do: {0, -1}, else: Enum.min_max(shown)
+
     lines
     |> Enum.with_index()
+    |> Enum.filter(fn {_line, at} -> at in first..last//1 end)
     |> Enum.chunk_by(fn {_line, at} -> at in shown end)
     |> Enum.flat_map(fn [{_line, at} | _] = run ->
       if at in shown,
         do: Enum.map(run, &elem(&1, 0)),
         else: [%{kind: :hunk, marker: "", text: "", indent: 0}]
     end)
-    |> then(&if(changed == [], do: [], else: &1))
   end
 
   # `beamtalk-mcp` takes a selector with or without a leading `#`.
@@ -1686,7 +1689,12 @@ defmodule BtAttachWeb.Live.Next.Agent do
           <span class="mute small">{title}</span>
           <span class="lines" phx-no-format>{Enum.join(lines, "\n")}</span>
         </p>
-        <.diff :if={kind == :diff} lines={lines} label="What would change" />
+        <.diff
+          :if={kind == :diff}
+          lines={lines}
+          label="What would change"
+          plain={@question.tool in ~w(change_file change_class_comment)}
+        />
         <.code :if={kind == :code} lines={SourceLines.split(Enum.join(lines, "\n"))} />
         <p :if={kind == :text} class="mono lines" phx-no-format>{Enum.join(lines, "\n")}</p>
         <p :if={kind == :written} class="lines written" phx-no-format>{Enum.join(lines, "\n")}</p>
