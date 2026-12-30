@@ -713,7 +713,7 @@ This table is for `"ask"`, which also counts where nothing, or something unknown
    - a file that can run something or steers an agent (below);
    - a save that removes or renames a class or a method, or that writes something which isn't the agent's;
    - a commit to the main branch. It asks each time, and says that it is the main branch;
-   - a commit with a file that isn't the agent's alone, and a push with a commit that the agent didn't make in this conversation. A file is the agent's alone if Git had no change of it before the agent's, if before each later save of the agent's it was on disk as the last commit or the agent's save before left it, if no save wrote anything into it that isn't the agent's, and if it is now as the last save left it. In doubt it asks.
+   - a commit with a file that isn't the agent's alone, and a push with a commit that the agent didn't make in this conversation. A file is the agent's alone if every save since the last commit, the first too, found it on disk just as that commit or the save before left it and wrote nothing into it that isn't the agent's, and if it is now as the last save left it. So an edit from outside, whenever it was made, makes it ask. In doubt it asks.
 2. **These are refused, whatever is set:** a push to the main branch, force in any form, deleting a branch, changing a commit, and switching to another existing branch.
 3. **The question shows exactly what happens.** What the person allowed is then done, or nothing. The one exception is a hook at a commit (below).
 4. **Nothing reaches the disk without a save.** A changed file waits in *Changes*, like a changed method.
@@ -749,7 +749,7 @@ This table is for `"ask"`, which also counts where nothing, or something unknown
 The agent's connection still holds `read` and `change` only. With `save` in its grant, any evaluated `Workspace flush` would save, and the question would mean nothing. Instead:
 
 1. The agent calls its tool, for example `commit`. Claude Code asks the front, as for each tool.
-2. The front asks the workspace what would happen, and makes the whole operation from the answer: for a save the entries, for a commit the branch, the message and the files with a hash of each, for a push the remote's address, the branch and the newest commit.
+2. The front asks the workspace what would happen, and makes the whole operation from the answer: for a save the entries, for a commit the branch, the message and the files with a hash of each, for a push the remote's address, the branch and the newest commit. The workspace takes a name and a password out of the address first, as `https://user:TOKEN@host/…` can have them: the front, the question, the kept conversation, the agent, the logs and the link to the pull request only get the rest. The push itself uses the remote by its name.
 3. The person sees that. If they allow it, or the setting does, the front registers a **permit** with the workspace, by an operation of class `admin` like `agent-turn`.
 4. The tool sends `use-permit`, an operation of class `change`, so the agent's connection may. All it says is which kind it means: save, commit or push. The workspace looks for the permit of this agent and carries out, itself, **the operation in the permit, not one in the request.** Without a permit `use-permit` does nothing and is refused. Nothing that the agent sends counts any more.
 5. If the state is no longer what was shown (another entry, another branch, a changed file, a new commit), nothing happens, and the agent is told to ask again.
