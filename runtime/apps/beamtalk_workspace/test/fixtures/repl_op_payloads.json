@@ -494,6 +494,103 @@
         ]
       }
     },
+    "start-tests": {
+      "op": "start-tests",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "already": false,
+          "test_run": {
+            "number": 3,
+            "run": "q3Vt8kR2",
+            "of": [
+              "CounterTest"
+            ],
+            "state": "running",
+            "planned": 5,
+            "total": 1,
+            "passed": 0,
+            "failed": 1,
+            "skipped": 0,
+            "duration": 1.5,
+            "tests": [
+              {
+                "name": "testIncrement",
+                "class": "CounterTest",
+                "status": "fail",
+                "error": "Expected 2, got 1"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "test-runs": {
+      "op": "test-runs",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "test_run": {
+            "number": 3,
+            "run": "q3Vt8kR2",
+            "of": [
+              "CounterTest"
+            ],
+            "state": "running",
+            "planned": 5,
+            "total": 1,
+            "passed": 0,
+            "failed": 1,
+            "skipped": 0,
+            "duration": 1.5,
+            "tests": [
+              {
+                "name": "testIncrement",
+                "class": "CounterTest",
+                "status": "fail",
+                "error": "Expected 2, got 1"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "test-runs/list": {
+      "op": "test-runs",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "test_runs": [
+            {
+              "number": 3,
+              "run": "q3Vt8kR2",
+              "of": [
+                "CounterTest"
+              ],
+              "state": "running",
+              "planned": 5,
+              "total": 1,
+              "passed": 0,
+              "failed": 1,
+              "skipped": 0,
+              "duration": 1.5
+            }
+          ]
+        }
+      }
+    },
     "list-tests": {
       "op": "list-tests",
       "response": {

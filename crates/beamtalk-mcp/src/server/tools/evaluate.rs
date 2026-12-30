@@ -16,10 +16,9 @@ use rmcp::{
     tool, tool_router,
 };
 
-use crate::server::outputs::TestRun;
 use crate::server::params::{
-    CompleteParams, EvaluateParams, InspectParams, LoadFileParams, LoadProjectParams,
-    ShowCodegenParams, TestParams, UnloadParams,
+    CompleteParams, EvaluateParams, InspectParams, InterruptParams, LoadFileParams,
+    LoadProjectParams, ShowCodegenParams, UnloadParams,
 };
 use crate::server::{
     BeamtalkMcp, InternalErr, MCP_OUTPUT_MODE, ToolTimer, check_response, error_result,
@@ -448,13 +447,26 @@ impl BeamtalkMcp {
         timer.ok_text(format!("Class '{}' unloaded", params.class))
     }
 
-    /// Interrupt a running evaluation.
+    /// Interrupt a running evaluation, or stop a test run (BT-7497).
     #[tool(
-        description = "Cancel the evaluation that is running.",
+        description = "Cancel the evaluation or test run that is running.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
-    pub(crate) async fn interrupt(&self) -> Result<CallToolResult, rmcp::ErrorData> {
+    pub(crate) async fn interrupt(
+        &self,
+        Parameters(params): Parameters<InterruptParams>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start("interrupt");
+        if let Some(number) = params.run {
+            return self.stop_test_run(number, timer).await;
+        }
+        if !self.client.evaluates() {
+            match self.stop_own_test_runs().await {
+                Ok(told) if told.is_empty() => {}
+                Ok(told) => return timer.ok_text(told.join("\n")),
+                Err(e) => return Ok(error_result(format!("ERROR: {e}"))),
+            }
+        }
         let response = self.client.interrupt().await.internal_err()?;
 
         check_response!(response, "Failed to send interrupt");
@@ -497,7 +509,7 @@ impl BeamtalkMcp {
 
     /// Inspect the generated Core Erlang code for a beamtalk expression or loaded class.
     #[tool(
-        description = "Show the generated Core Erlang of a loaded class, or of a snippet ('code').",
+        description = "Show the generated Core Erlang of a loaded class, or of a snippet.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn show_codegen(
@@ -547,81 +559,6 @@ impl BeamtalkMcp {
         parts.extend(warnings);
 
         timer.ok_parts(parts)
-    }
-
-    /// Run `BUnit` tests.
-    #[tool(
-        description = "Run BUnit tests of a class, of a file, or all. This runs the project's code.",
-        annotations(read_only_hint = false, destructive_hint = false),
-        output_schema = rmcp::handler::server::common::schema_for_output::<TestRun>()
-    )]
-    pub(crate) async fn test(
-        &self,
-        Parameters(params): Parameters<TestParams>,
-    ) -> Result<CallToolResult, rmcp::ErrorData> {
-        let mut timer = ToolTimer::start_quiet("test");
-        tracing::debug!(tool = "test", class = ?params.class, file = ?params.file, "tool invoked");
-        if params.class.is_some() && params.file.is_some() {
-            return Ok(error_result(
-                "ERROR: 'class' and 'file' parameters are mutually exclusive".to_string(),
-            ));
-        }
-        let file = match params.file.as_deref().map(|f| self.confine_path(f)) {
-            Some(Err(e)) => return Ok(e),
-            Some(Ok(f)) => Some(f),
-            None => None,
-        };
-        let property = beamtalk_repl_protocol::PropertyOptions {
-            seed: params.property_seed,
-            cases: params.property_cases,
-            replay: params.property_replay.clone(),
-        };
-        if property.replay.is_some() && (params.class.is_some() || file.is_some()) {
-            return Ok(error_result(
-                "ERROR: 'propertyReplay' runs the one test its token names: give no 'class' or 'file'"
-                    .to_string(),
-            ));
-        }
-        let response = self
-            .client
-            .test_run(
-                params.class.as_deref(),
-                file.as_deref(),
-                params.profile,
-                &property,
-            )
-            .await
-            .internal_err()?;
-
-        check_response!(response, "Test execution failed");
-
-        let has_failures = response.has_test_error();
-
-        // The run is the tool's `structuredContent` (its declared output
-        // schema) and, as the same JSON document, its text (BT-5410).
-        let Some(results) = response.results else {
-            return Ok(error_result(
-                "ERROR: the workspace returned no test results".to_string(),
-            ));
-        };
-        let run: TestRun = match serde_json::from_value(results.clone()) {
-            Ok(run) => run,
-            Err(e) => {
-                return Ok(error_result(format!(
-                    "ERROR: unexpected test results from the workspace ({e}): {results}"
-                )));
-            }
-        };
-        let structured = serde_json::to_value(&run).internal_err()?;
-        let text = fmt::format_test_result(&structured, MCP_OUTPUT_MODE);
-
-        let mut result = if has_failures {
-            error_result(format!("TEST FAILURES:\n{text}"))
-        } else {
-            timer.ok_text(text)?
-        };
-        result.structured_content = Some(structured);
-        Ok(result)
     }
 }
 

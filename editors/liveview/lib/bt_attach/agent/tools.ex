@@ -32,8 +32,9 @@ defmodule BtAttach.Agent.Tools do
     "unload" => {~w(class), [], []},
     "load_file" => {[], [], ~w(path)},
     "load_project" => {[], [], ~w(path include_tests force)},
-    "test" => {~w(class), [], ~w(file profile propertySeed propertyCases propertyReplay)},
-    "interrupt" => {[], [], []},
+    "test" =>
+      {~w(class), [], ~w(file profile propertySeed propertyCases propertyReplay keep_running)},
+    "interrupt" => {[], [], ~w(run)},
     "enable_tracing" => {[], [], []},
     "disable_tracing" => {[], [], []},
     "enable_stats" => {[], [], []},

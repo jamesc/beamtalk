@@ -118,7 +118,11 @@ handle_term(<<"test-all">>, Params, _Msg, _SessionPid) ->
 handle_term(<<"cancel-tests">>, Params, _Msg, SessionPid) ->
     %% BT-5934: an alias of `interrupt {target}` for a run id; a connection that
     %% did not opt in to request jobs has none registered, so only the run is stopped.
-    beamtalk_repl_test_runs:cancel(run_param(Params), SessionPid);
+    Run = run_param(Params),
+    case maps:get(<<"leave">>, Params, false) of
+        true when is_binary(Run) -> leave_run(Run, SessionPid);
+        _ -> beamtalk_repl_test_runs:cancel(Run, SessionPid)
+    end;
 handle_term(<<"list-tests">>, _Params, _Msg, _SessionPid) ->
     %% Discover loaded TestCase subclasses + their selectors for the
     %% cockpit's test-runner pane. Pure reflection over the class registry — runs
@@ -605,6 +609,22 @@ list_classes_row(Name, Loaded, Filter) ->
                         #{domain => [beamtalk, runtime]}
                     ),
                     false
+            end
+    end.
+
+%% The client doesn't want the run any more that it asked for with `start-tests` (BT-7497). When that
+%% request has not come yet, its stop is recorded, and it is left once more: it may have come meanwhile.
+-spec leave_run(binary(), pid()) -> beamtalk_repl_ops:op_result().
+leave_run(Run, SessionPid) ->
+    Told = fun(Stopped) -> {value, #{<<"stopped">> => length([yes || Stopped])}} end,
+    case beamtalk_workspace_test_runs:leave(Run) of
+        {left, Stopped} ->
+            Told(Stopped);
+        unknown ->
+            Cancelled = beamtalk_repl_test_runs:cancel(Run, SessionPid),
+            case beamtalk_workspace_test_runs:leave(Run) of
+                {left, true} -> Told(true);
+                _ -> Cancelled
             end
     end.
 

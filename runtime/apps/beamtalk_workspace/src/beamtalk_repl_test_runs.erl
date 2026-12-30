@@ -50,7 +50,7 @@ long as the request that started it.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
--export([run/2, cancel/1, cancel/2, job_alias/1, run_id/1, stopped_error/0]).
+-export([run/2, cancel/1, cancel/2, job_alias/1, run_id/1, stopped_error/0, end_with/1]).
 -ifdef(TEST).
 -export([job_alias/2]).
 -endif.
@@ -199,7 +199,7 @@ run_stoppable(RunId, Work) ->
     Run = beamtalk_refactor_support:keep_save_mark(Work),
     {Pid, MRef} = spawn_monitor(fun() ->
         %% Watched before anything else (see the moduledoc).
-        ok = watch_requester(Parent),
+        ok = end_with(Parent),
         ok = beamtalk_local_pg:join(run_group(RunId), self()),
         case beamtalk_repl_test_stops:is_stopped(RunId) of
             false -> Parent ! {Tag, Run()};
@@ -219,12 +219,13 @@ run_stoppable(RunId, Work) ->
             end
     end.
 
-%% Called by the run, first: start a watcher that kills the run when the
-%% request process `Requester` goes, and ends when the run does, and wait
-%% until it monitors both. A requester already gone is still seen: monitoring
-%% a dead process delivers its `'DOWN'` at once.
--spec watch_requester(pid()) -> ok.
-watch_requester(Requester) ->
+-doc """
+Called by a run, first: start a watcher that kills the calling process when `Requester`
+goes, and ends when the caller does, and wait until it monitors both. A requester
+already gone is still seen: monitoring a dead process delivers its `'DOWN'` at once.
+""".
+-spec end_with(pid()) -> ok.
+end_with(Requester) ->
     Run = self(),
     {Watcher, WRef} = spawn_monitor(fun() ->
         RqRef = monitor(process, Requester),

@@ -581,6 +581,13 @@ async fn beside_another_build() -> (impl Drop, BeamtalkMcp) {
         if request["op"] == "describe" {
             return vec![describe_reply(request, &other_build_versions())];
         }
+        if request["op"] == "start-tests" {
+            let reply = serde_json::json!({
+                "id": request["id"], "status": ["done", "error"], "error": "Unknown op",
+                "error_kind": "unknown_op"
+            });
+            return vec![text(&reply)];
+        }
         let reply = serde_json::json!({
             "id": request["id"],
             "status": ["done"],

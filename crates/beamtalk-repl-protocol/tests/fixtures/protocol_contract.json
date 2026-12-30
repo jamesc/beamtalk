@@ -93,7 +93,9 @@
       "required": [
         "run"
       ],
-      "optional": []
+      "optional": [
+        "leave"
+      ]
     },
     "changes": {
       "access": "read",
@@ -703,6 +705,21 @@
       "required": [],
       "optional": []
     },
+    "start-tests": {
+      "access": "change",
+      "required": [
+        "run"
+      ],
+      "optional": [
+        "class",
+        "file",
+        "profile",
+        "propertyCases",
+        "propertyReplay",
+        "propertySeed",
+        "stop_with_connection"
+      ]
+    },
     "statements": {
       "access": "read",
       "required": [
@@ -746,6 +763,14 @@
         "propertyReplay",
         "propertySeed",
         "run"
+      ]
+    },
+    "test-runs": {
+      "access": "read",
+      "required": [],
+      "optional": [
+        "number",
+        "wait"
       ]
     },
     "try-method": {
@@ -1690,6 +1715,32 @@
       "value.state": "string",
       "value.unset": "array"
     },
+    "start-tests": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.already": "boolean",
+      "value.test_run": "object",
+      "value.test_run.duration": "number",
+      "value.test_run.failed": "number",
+      "value.test_run.number": "number",
+      "value.test_run.of": "array",
+      "value.test_run.of[]": "string",
+      "value.test_run.passed": "number",
+      "value.test_run.planned": "number",
+      "value.test_run.run": "string",
+      "value.test_run.skipped": "number",
+      "value.test_run.state": "string",
+      "value.test_run.tests": "array",
+      "value.test_run.tests[]": "object",
+      "value.test_run.tests[].class": "string",
+      "value.test_run.tests[].error": "string",
+      "value.test_run.tests[].name": "string",
+      "value.test_run.tests[].status": "string",
+      "value.test_run.total": "number"
+    },
     "statements": {
       "id": "string",
       "session": "string",
@@ -1717,6 +1768,51 @@
       "session": "string",
       "status": "array",
       "status[]": "string"
+    },
+    "test-runs": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.test_run": "object",
+      "value.test_run.duration": "number",
+      "value.test_run.failed": "number",
+      "value.test_run.number": "number",
+      "value.test_run.of": "array",
+      "value.test_run.of[]": "string",
+      "value.test_run.passed": "number",
+      "value.test_run.planned": "number",
+      "value.test_run.run": "string",
+      "value.test_run.skipped": "number",
+      "value.test_run.state": "string",
+      "value.test_run.tests": "array",
+      "value.test_run.tests[]": "object",
+      "value.test_run.tests[].class": "string",
+      "value.test_run.tests[].error": "string",
+      "value.test_run.tests[].name": "string",
+      "value.test_run.tests[].status": "string",
+      "value.test_run.total": "number"
+    },
+    "test-runs/list": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.test_runs": "array",
+      "value.test_runs[]": "object",
+      "value.test_runs[].duration": "number",
+      "value.test_runs[].failed": "number",
+      "value.test_runs[].number": "number",
+      "value.test_runs[].of": "array",
+      "value.test_runs[].of[]": "string",
+      "value.test_runs[].passed": "number",
+      "value.test_runs[].planned": "number",
+      "value.test_runs[].run": "string",
+      "value.test_runs[].skipped": "number",
+      "value.test_runs[].state": "string",
+      "value.test_runs[].total": "number"
     },
     "unsaved-files": {
       "id": "string",

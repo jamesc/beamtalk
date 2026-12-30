@@ -37,6 +37,8 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
 %% test process it starts; with none, the application env of `beamtalk_stdlib`
 %% (`property_seed`, `property_cases`) gives the seed and case count.
 -define(PD_PROPERTY_OPTIONS, beamtalk_property_options).
+%% Who hears of each test that ends in this process (BT-7497).
+-define(PD_LISTENER, beamtalk_test_listener).
 %% The options of a plain `run:`: base seed 0, no case override, no replay (ADR 0163 decision 3).
 -define(DEFAULT_PROPERTY_OPTIONS, #{seed => 0, cases => undefined, replay => undefined}).
 %% What a property that failed on its own (not at the runner's deadline) leaves
@@ -62,6 +64,12 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
     | {fail, atom(), binary(), [map()], map()}
     | {skip, atom(), binary()}.
 -export_type([test_outcome/0]).
+
+%% What a listener hears (`with_listener/2`): of each test that ends, and of each class with all of
+%% its tests, also those that did not run because `setUpOnce` failed. A test is as in a TestResult.
+-type news() :: {test, map()} | {class, atom(), [map()]}.
+-type listener() :: fun((news()) -> term()).
+-export_type([news/0, listener/0]).
 %% A test outcome with the milliseconds it took.
 -type timed_result() :: {test_outcome(), non_neg_integer()}.
 %% One test of a structured result (`structure_results/3`).
@@ -118,6 +126,9 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
     property_progress/1,
     property_options/0,
     with_property_options/2,
+    with_listener/2,
+    listener/0,
+    tell/1,
     bad_token_text/1
 ]).
 
@@ -363,7 +374,14 @@ run_timed(ClassName, Module, FlatMethods, TestMethods) ->
         TestMethods,
         fun(SuiteFixture) ->
             [
-                run_test_method_timed(ClassName, Module, Method, FlatMethods, SuiteFixture)
+                begin
+                    Timed1 = run_test_method_timed(
+                        ClassName, Module, Method, FlatMethods, SuiteFixture
+                    ),
+                    #{tests := [Test]} = structure_timed_results(ClassName, [Timed1], 0.0),
+                    ok = tell({test, Test}),
+                    Timed1
+                end
              || Method <- TestMethods
             ]
         end
@@ -2066,6 +2084,34 @@ with_property_options(Overrides, Fun) ->
             undefined -> erase(?PD_PROPERTY_OPTIONS);
             _ -> put(?PD_PROPERTY_OPTIONS, Previous)
         end
+    end.
+
+-doc """
+Run `Fun` with `Listener` hearing of the tests that this process runs, and the processes that
+`beamtalk_test_runner` starts for it. A test that runs other tests is told once, as itself.
+""".
+-spec with_listener(listener() | undefined, fun(() -> Result)) -> Result.
+with_listener(undefined, Fun) ->
+    Fun();
+with_listener(Listener, Fun) ->
+    put(?PD_LISTENER, Listener),
+    try
+        Fun()
+    after
+        erase(?PD_LISTENER)
+    end.
+
+-spec listener() -> listener() | undefined.
+listener() -> get(?PD_LISTENER).
+
+-spec tell(news()) -> ok.
+tell(News) ->
+    case listener() of
+        undefined ->
+            ok;
+        Listener ->
+            _ = Listener(News),
+            ok
     end.
 
 %% Replay mode (`--property-replay`, `run:replay:`): the one property the token

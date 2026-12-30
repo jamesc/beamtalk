@@ -28,7 +28,10 @@ A job that waits on an edit job (A1/A2) is only the waiter: killing it does not
 stop the edit (`beamtalk_workspace_install_job`).
 """.
 
--export([start/3, start/4, start/5, interrupt/2, interrupt_job/1, survives_owner/1]).
+-export([start/3, start/4, start/5, interrupt/2, interrupt_job/1, survives_owner/1, owner/0]).
+
+%% In a job: the process that started it.
+-define(OWNER_KEY, '$beamtalk_request_job_owner').
 
 -doc """
 Start `Work` as a job for request `Id` of session `SessionPid`, owned by the
@@ -85,6 +88,17 @@ start(SessionPid, Id, Aliases, Work, Opts) when
             end
     end.
 
+-doc """
+The process that serves the connection of this request: the owner of the job that calls this, or
+the caller, where requests are no jobs.
+""".
+-spec owner() -> pid().
+owner() ->
+    case get(?OWNER_KEY) of
+        undefined -> self();
+        Owner -> Owner
+    end.
+
 %% The job's process, which runs `Work` when it gets `{Ref, go}`.
 start_waiting(Work) ->
     Owner = self(),
@@ -93,6 +107,7 @@ start_waiting(Work) ->
         receive
             {Ref, go} -> ok
         end,
+        put(?OWNER_KEY, Owner),
         Owner ! {request_job_done, self(), Work()}
     end),
     {Pid, MonRef, Ref}.

@@ -226,6 +226,32 @@ ops() ->
             change,
             <<"`run`: an id that `cancel-tests` can stop the run by. `profile`: true adds a `profile` report (the slowest methods of the run) to the results (BT-6061). `propertySeed`, `propertyCases` and `propertyReplay`: as for `test`.">>
         ),
+        e(
+            <<"start-tests">>,
+            beamtalk_repl_ops_test_runs,
+            [<<"run">>],
+            [
+                <<"class">>,
+                <<"file">>,
+                <<"profile">>,
+                <<"propertySeed">>,
+                <<"propertyCases">>,
+                <<"propertyReplay">>,
+                <<"stop_with_connection">>
+            ],
+            workspace,
+            change,
+            <<"Start what `test` runs, and answer at once with the run's number. The workspace keeps the run and its result (`test-runs`). `run`: an id that `cancel-tests` can stop it by. With `stop_with_connection` true it stops when the connection ends.">>
+        ),
+        e(
+            <<"test-runs">>,
+            beamtalk_repl_ops_test_runs,
+            [],
+            [<<"number">>, <<"wait">>],
+            workspace,
+            read,
+            <<"The last runs of `start-tests`, or the one with `number`, for the end of which it waits up to `wait` milliseconds.">>
+        ),
         e(<<"list-tests">>, beamtalk_repl_ops_dev, [], [], always, read),
         e(
             <<"project-tests">>,
@@ -250,10 +276,10 @@ ops() ->
             <<"cancel-tests">>,
             beamtalk_repl_ops_dev,
             [<<"run">>],
-            [],
+            [<<"leave">>],
             always,
             change,
-            <<"Stop the `test`, `test-all`, `load-tests` or `load-project` request started with this `run` id.">>
+            <<"Stop the `test`, `test-all`, `load-tests`, `load-project` or `start-tests` request started with this `run` id. With `leave` true, a run of `start-tests` goes on if another request wants it.">>
         ),
         %% --- Loading and workspace mutation ---
         e(<<"load-source">>, beamtalk_repl_ops_load, [<<"source">>], [], compiler, change),

@@ -40,7 +40,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_WORKSPACE_BOOT_TIMEOUT_SECS` | MCP server: how long `--start` waits for `beamtalk workspace start`, which compiles the project first, in seconds; default 600. |
 | `BEAMTALK_WORKSPACE_TCP_TIMEOUT_SECS` | MCP server: how long to wait for the workspace TCP port; the code default is 60. |
 | `BEAMTALK_MCP_EVAL_TIMEOUT` | MCP server: timeout for `eval`, in seconds; default 30. The `evaluate` tool's `timeout_secs` overrides it per call. |
-| `BEAMTALK_MCP_TEST_TIMEOUT` | MCP server: timeout for test operations, in seconds; default 120. |
+| `BEAMTALK_MCP_TEST_TIMEOUT` | MCP server: how long `test` and `test_result` wait for the end of a test run before they answer how far it is, in seconds; default 120. |
 | `BEAMTALK_REPL_STARTUP_TIMEOUT_MS` | MCP client: how long to wait for a shared REPL to start, in milliseconds. |
 | `BEAMTALK_COMPILER_PORT_BIN` | Path of the compiler port binary; checked before the build directories and `PATH`. Every node the CLI starts to run code (`run`, `test`, `test-script`, `test-docs`, REPL, workspace) gets it set to the binary beside the running `beamtalk`, or to the caller's own value if set. A workspace whose compiler can't start does not start and says why. `beamtalk release` with `include-compiler` packs the binary beside the running `beamtalk`, and the one named here only when there is none. |
 | `BEAMTALK_BUILD_FOR_VERSION` | Set by a workspace for the `beamtalk deps build` that it runs in a `:sync`: its own version. A command of another version refuses, as the workspace doesn't load code that another version compiled. |
