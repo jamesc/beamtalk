@@ -89,7 +89,7 @@ Returns `{ok, ResultMap}` where ResultMap contains:
   - `summary` — human-readable summary binary
   - `changed_count` — number of files reloaded
   - `unchanged_count` — number of unchanged files
-  - `deleted_count` — number of deleted files
+  - `deleted_count` — number of deleted files whose classes and modules are gone too
   - `total_files` — total file count including deleted
 
   - `dependencies` — names of the dependencies whose changed code was loaded
@@ -97,6 +97,9 @@ Returns `{ok, ResultMap}` where ResultMap contains:
 Changed dependencies are built and loaded before anything of the project
 (`beamtalk_workspace_dependency_sync`, BT-6888). The project files that the change can
 reach are then compiled again (BT-7365).
+
+What the project or a dependency has no more is taken out at the end, when all else is loaded
+(`beamtalk_workspace_sync_removal`, BT-7464).
 
 Returns `{error, #beamtalk_error{}}` if no beamtalk.toml found, if the project or
 a dependency needs a newer Beamtalk (`min-beamtalk`, BT-6837), or if a changed
@@ -281,7 +284,8 @@ do_sync_project_clean(
         reloaded := ReloadedDeps,
         recompile := RecompileAll,
         errors := DepErrors,
-        warnings := DepWarnings
+        warnings := DepWarnings,
+        gone := GoneInDependencies
     } = LoadedDependencies,
     %% Load the workspace project's own .app metadata so that
     %% beamtalk_package:all/0 and Workspace dependencies can discover it.
@@ -391,7 +395,6 @@ do_sync_project_clean(
             true -> #{};
             false -> tracked_protocols()
         end,
-    DeletedBtCount = handle_deleted_files(DeletedBt),
     %% One that was loaded again by hand is settled.
     {LoadedAgain, RemovedProtocols} = lists:partition(
         fun({Name, _File}) -> beamtalk_repl_loader_protocol:is_protocol_name(Name) end,
@@ -410,6 +413,14 @@ do_sync_project_clean(
     %% protocol.
     Pending = beamtalk_workspace_meta:stale_uses(),
     {FileUses, OtherUses} = protocol_uses(Protocols, Pending, AllBtFiles, PackageName),
+    %% Those are found not to compile once the protocol is gone.
+    Declared = [N || #{defined := Defined} <- ChangedInfos, {protocol, N} <- Defined],
+    UsesOfGone = [
+        Use
+     || {_, Protocol} = Use <- OtherUses,
+        lists:any(fun(P) -> lists:member(Protocol, maps:get(P, Tracked, [])) end, DeletedBt),
+        not lists:member(Protocol, Declared)
+    ],
     Recompiled =
         case RecompileAll of
             false -> [P || P <- UnchangedBt, is_map_key(P, FileUses)];
@@ -428,8 +439,15 @@ do_sync_project_clean(
          || #{path := P, defined := Defined} <- BatchInfos
         },
     LiveSources = unsaved_sources(Recompiled ++ PutOff),
-    NativesInUse = lists:append([remove_deleted_native(P) || P <- DeletedErl]),
-    DeletedCount = DeletedBtCount + length(DeletedErl) - length(NativesInUse),
+    %% What is gone stays loaded until all else is: the actors run on (BT-7464).
+    Gone = beamtalk_workspace_sync_removal:new(#{
+        files => DeletedBt,
+        natives => DeletedErl,
+        native_files => AllErlFiles,
+        dependencies => GoneInDependencies,
+        defined => [now_named(N) || N <- AllDefined, is_binary(N)],
+        needs => [N || #{needs := Needs} <- BatchInfos, N <- Needs, is_binary(N)]
+    }),
     %% Before compiling any native .erl, regenerate the
     %% beamtalk_classes.hrl header from the live class→module index so native
     %% modules that `-include("beamtalk_classes.hrl")` build against the current
@@ -442,7 +460,7 @@ do_sync_project_clean(
     HeaderChanged =
         NativeFound =/= [] andalso
             beamtalk_workspace_native_build:regenerate_native_class_header(
-                AbsPath, PackageName, SrcFound
+                AbsPath, PackageName, SrcFound, beamtalk_workspace_sync_removal:class_names(Gone)
             ),
     %% Decide which native .erl to (re)compile. The mtime check only
     %% catches .erl edits; it misses the case where the *header* changed (a class
@@ -480,7 +498,7 @@ do_sync_project_clean(
     {
         {
             {AllClasses, FileErrors, SessionWarnings, Together, Stopped},
-            {OtherErrors, OtherStale},
+            {LoadedOtherErrors, LoadedOtherStale},
             {SubclassErrors, SubclassWarnings}
         },
         QueuedWarnings
@@ -489,15 +507,49 @@ do_sync_project_clean(
             Sources = #{
                 live => LiveSources, live_first => Recompiled ++ PutOff, tracked => TrackedSources
             },
-            Loaded = load_files(SortedChanged, Plan, Sources, SessionPid, LoadWait, Progress),
-            Others = reload_other_users(OtherUses, LoadWait),
+            Loaded = load_files(
+                SortedChanged,
+                Plan,
+                Sources,
+                SessionPid,
+                #{
+                    load_wait => LoadWait,
+                    gone => beamtalk_workspace_sync_removal:compile_options(Gone)
+                },
+                Progress
+            ),
+            Others = reload_other_users(OtherUses -- UsesOfGone, LoadWait),
             {Loaded, Others, recompile_subclasses(LoadWait)}
         end),
+    #{files := Removed, dependencies := LessDependencies, warnings := RemovalWarnings} =
+        case {Stopped, NativeErrors ++ FileErrors ++ LoadedOtherErrors ++ SubclassErrors} of
+            {[], []} ->
+                beamtalk_workspace_sync_removal:remove(Gone, LoadWait);
+            {[_ | _], _} ->
+                beamtalk_workspace_sync_removal:keep(Gone, <<"the sync was stopped">>);
+            {[], _} ->
+                beamtalk_workspace_sync_removal:keep(
+                    Gone, <<"not everything that changed could be loaded">>
+                )
+        end,
+    lists:foreach(fun beamtalk_workspace_meta:remove_file_mtime/1, Removed),
+    DeletedCount = length(Removed),
+    {{GoneErrors, GoneStale}, GoneWarnings} =
+        beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+            reload_other_users(
+                [Use || {_, Protocol} = Use <- UsesOfGone, not is_loaded({protocol, Protocol})],
+                LoadWait
+            )
+        end),
+    OtherErrors = LoadedOtherErrors ++ GoneErrors,
+    OtherStale = LoadedOtherStale ++ GoneStale,
     %% Else a class can have been compiled without the new subclasses in the files after it.
     Checked = [Class || Together, Class <- AllClasses],
     ok = beamtalk_workspace_shape_recheck_worker:release(compiled_together(Checked)),
     %% Each class that uses a protocol gives the warnings of the protocol's methods again.
-    LoadWarnings = lists:uniq(SessionWarnings ++ QueuedWarnings ++ SubclassWarnings),
+    LoadWarnings = lists:uniq(
+        SessionWarnings ++ QueuedWarnings ++ SubclassWarnings ++ GoneWarnings
+    ),
     BtErrors =
         name_stale_uses(
             name_old_versions(FileErrors, BatchInfos, LiveSources), FileUses
@@ -526,7 +578,7 @@ do_sync_project_clean(
     ],
     record_file_mtimes_from_snapshot(SuccessfulBtMtimes),
     BroughtBack = removed_protocols_loaded(
-        RemovedProtocols, DeletedBt ++ [P || {P, _} <- SuccessfulBtMtimes]
+        RemovedProtocols, Removed ++ [P || {P, _} <- SuccessfulBtMtimes]
     ),
     %% A file that failed is still to be loaded: the next sync tries it again, though
     %% it may not have changed (a dependency did, or the load was forced). So is a
@@ -560,8 +612,11 @@ do_sync_project_clean(
         ],
     %% Drain class collision warnings so cross-project class
     %% redefinitions produce a clear diagnostic instead of silent eviction.
-    CollisionWarnings = collect_load_warnings(AllClasses),
+    CollisionWarnings = collect_load_warnings(
+        AllClasses, beamtalk_workspace_sync_removal:modules(Gone)
+    ),
     TotalFiles = length(AllFiles) + DeletedCount,
+    ChangedDeps = ReloadedDeps ++ (LessDependencies -- ReloadedDeps),
     ChangedCount = length(SortedChanged) - length(Stopped) + length(ChangedErl),
     UnchangedCount = length(UnchangedBt) - length(Recompiled) + length(UnchangedErl),
     %% BT-6528: a file that failed to compile was not reloaded. Count distinct
@@ -575,9 +630,9 @@ do_sync_project_clean(
         classes => ClassNames,
         errors => Errors,
         dep_errors => DepErrorMsgs,
-        warnings => LeftOut ++ DepWarnings ++ NativesInUse ++ CollisionWarnings ++ BroughtBack ++
+        warnings => LeftOut ++ DepWarnings ++ RemovalWarnings ++ CollisionWarnings ++ BroughtBack ++
             LoadWarnings,
-        dependencies => ReloadedDeps,
+        dependencies => ChangedDeps,
         stopped => length(Stopped),
         summary => build_incremental_summary(
             AttemptedCount,
@@ -586,7 +641,7 @@ do_sync_project_clean(
             DeletedCount,
             FailedCount,
             length(Stopped),
-            ReloadedDeps
+            ChangedDeps
         ),
         changed_count => ChangedCount,
         failed_count => FailedCount,
@@ -691,10 +746,18 @@ launcher_project_path() ->
     (compiling | loading, Done :: non_neg_integer(), Total :: pos_integer()) -> continue | stop
 ).
 -type definition() :: binary() | {protocol, binary()}.
+%% What a load needs besides its files.
+-type batch_options() :: #{
+    load_wait := beamtalk_repl_loader_support:load_wait(),
+    %% `beamtalk_workspace_sync_removal:compile_options/1`.
+    gone := #{batch_gone_classes := [binary()], batch_gone_files := [binary()]}
+}.
 %% The compile options of one load.
 -type project_batch() :: #{
     project_batch := binary(),
     batch_failed := [binary()],
+    batch_gone_classes := [binary()],
+    batch_gone_files := [binary()],
     batch_ahead => true,
     compiled_first => beamtalk_workspace_compile_first:compiled(),
     tracked_sources => beamtalk_repl_loader_support:tracked_sources(),
@@ -1220,18 +1283,18 @@ A new class or protocol that can't be loaded leaves the classes that need it as 
     [load_step()],
     sources(),
     pid() | undefined,
-    beamtalk_repl_loader_support:load_wait(),
+    batch_options(),
     progress()
 ) ->
     {[map()], [map()], [binary()], Together :: boolean(), Stopped :: [string()]}.
-load_files(Sorted, Plan, #{live := LiveSources} = Sources, SessionPid, LoadWait, Progress) ->
+load_files(Sorted, Plan, #{live := LiveSources} = Sources, SessionPid, Options, Progress) ->
     %% BT-4378: every compile of this batch carries the same `project_batch'
     %% token (merged into the compile options with the indexes), so the
     %% compiler port verifies the project scope once per load, not per file
     %% or per fan-out recompile (BT-4394).
     Modules = #{Path => own_module(Step, LiveSources) || #{path := Path} = Step <- Plan},
     Batch = new_project_batch(
-        [Path || #{path := Path} <- Plan], Modules, LiveSources, LoadWait
+        [Path || #{path := Path} <- Plan], Modules, LiveSources, Options
     ),
     Refers = #{Class => Refs || #{new := New, refers := Refs} <- Plan, Class <- New},
     {Compiled, Edits0} = compile_first(
@@ -1429,7 +1492,16 @@ ask_for_file(Path, FileModule, LiveSources, Batch) ->
             end,
         Options = maps:merge(
             beamtalk_repl_compiler:build_class_indexes(),
-            maps:with([project_batch, batch_failed, batch_ahead], Batch)
+            maps:with(
+                [
+                    project_batch,
+                    batch_failed,
+                    batch_ahead,
+                    batch_gone_classes,
+                    batch_gone_files
+                ],
+                Batch
+            )
         ),
         {SourceBin, Asked, Answer} = beamtalk_repl_compiler:ask_for_file(
             Source, Path, beamtalk_repl_loader_support:is_stdlib_path(Path), Module, Options
@@ -1631,12 +1703,12 @@ tracked_sources(Path, ProtocolsOf) ->
 %% that each is compiled against the new version of the others, also of those that are
 %% loaded after it (BT-7240).
 -spec new_project_batch(
-    [string()], modules(), #{string() => string()}, beamtalk_repl_loader_support:load_wait()
+    [string()], modules(), #{string() => string()}, batch_options()
 ) -> project_batch().
-new_project_batch(Files, Modules, LiveSources, LoadWait) ->
+new_project_batch(Files, Modules, LiveSources, #{load_wait := LoadWait, gone := Gone}) ->
     Token = integer_to_binary(erlang:unique_integer([positive])),
     ok = send_interfaces(Token, Files, Modules, LiveSources),
-    #{
+    Gone#{
         project_batch => Token,
         batch_failed => [],
         load_wait => LoadWait,
@@ -1787,6 +1859,12 @@ formats them as human-readable binary strings for the protocol response.
 """.
 -spec collect_load_warnings([map()]) -> [binary()].
 collect_load_warnings(Classes) ->
+    collect_load_warnings(Classes, []).
+
+%% A class whose file moved, or that came from another package, takes the place of itself: nothing is
+%% said when it was in one of the modules `Gone`.
+-spec collect_load_warnings([map()], [module()]) -> [binary()].
+collect_load_warnings(Classes, Gone) ->
     %% Use safe_to_existing_atom (not list_to_atom) to avoid leaking atoms for
     %% user-defined class names. Class atoms must already exist after loading.
     ClassNames = lists:filtermap(
@@ -1804,7 +1882,7 @@ collect_load_warnings(Classes) ->
     Collisions = beamtalk_runtime_api:drain_class_warnings_by_names(ClassNames),
     [
         format_collision_warning(ClassName, OldModule, NewModule)
-     || {ClassName, OldModule, NewModule} <- Collisions
+     || {ClassName, OldModule, NewModule} <- Collisions, not lists:member(OldModule, Gone)
     ].
 
 -spec format_collision_warning(atom(), atom(), atom()) -> binary().
@@ -1986,75 +2064,6 @@ record_file_mtimes_from_snapshot(Snapshot) ->
             beamtalk_workspace_meta:set_file_mtime(Path, Mtime)
         end,
         Snapshot
-    ).
-
-%% Unload the module of a deleted `native/*.erl`. While something uses it, it stays, with a warning,
-%% and the next sync finds the file deleted again.
--spec remove_deleted_native(string()) -> [binary()].
-remove_deleted_native(Path) ->
-    ?LOG_INFO(
-        "sync-project: native .erl file deleted: ~ts",
-        [Path],
-        #{domain => [beamtalk, runtime]}
-    ),
-    % elp:fixme W0023 intentional atom creation
-    Module = list_to_atom(filename:basename(Path, ".erl")),
-    case beamtalk_workspace_module_removal:remove_native(Module) of
-        ok ->
-            beamtalk_workspace_meta:remove_file_mtime(Path),
-            [];
-        {in_use, User} ->
-            [
-                iolist_to_binary([
-                    "Module ",
-                    atom_to_binary(Module),
-                    " is no longer part of the project but stays loaded: it is still used by ",
-                    User
-                ])
-            ]
-    end.
-
--doc """
-Handle files that were previously loaded but have been deleted.
-Unregisters their classes from the class registry and unloads their BEAM modules.
-Returns the count of deleted files processed.
-""".
--spec handle_deleted_files([string()]) -> non_neg_integer().
-handle_deleted_files([]) ->
-    0;
-handle_deleted_files(DeletedFiles) ->
-    %% Build the module-to-class map once for all deleted files.
-    ModToClass = beamtalk_workspace_module_removal:module_to_class_name_map(),
-    LoadedModules =
-        case beamtalk_workspace_meta:loaded_modules() of
-            {ok, Mods} -> Mods;
-            {error, _} -> []
-        end,
-    lists:foreach(
-        fun(Path) ->
-            ?LOG_INFO(
-                "load-project: file deleted, unloading: ~ts",
-                [Path],
-                #{domain => [beamtalk, runtime]}
-            ),
-            %% Find modules loaded from this path and unregister them.
-            unload_modules_for_path(Path, ModToClass, LoadedModules),
-            beamtalk_workspace_meta:remove_file_mtime(Path)
-        end,
-        DeletedFiles
-    ),
-    length(DeletedFiles).
-
--doc "Find and unload all modules that were loaded from a given source path.".
--spec unload_modules_for_path(string(), #{atom() => binary()}, [
-    {atom(), string() | undefined}
-]) -> ok.
-unload_modules_for_path(Path, ModToClass, LoadedModules) ->
-    lists:foreach(
-        fun(ModuleName) ->
-            beamtalk_workspace_module_removal:remove_class(ModuleName, ModToClass)
-        end,
-        [ModuleName || {ModuleName, SourcePath} <- LoadedModules, SourcePath =:= Path]
     ).
 
 -doc """

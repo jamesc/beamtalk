@@ -142,17 +142,7 @@ project() ->
 
 %% The table of loaded code lives as long as its owner, as in a workspace.
 table_owner() ->
-    Test = self(),
-    Owner = spawn(fun() ->
-        ok = beamtalk_workspace_dependency_sync:ensure_table(),
-        Test ! {table_ready, self()},
-        receive
-            stop -> ok
-        end
-    end),
-    receive
-        {table_ready, Owner} -> Owner
-    end.
+    beamtalk_test_proc:table_owner(fun beamtalk_workspace_dependency_sync:ensure_table/0).
 
 cleanup({Dir, Owner}) ->
     meck:unload(),
