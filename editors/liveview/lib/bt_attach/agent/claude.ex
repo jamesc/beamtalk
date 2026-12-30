@@ -10,6 +10,8 @@ defmodule BtAttach.Agent.Claude do
   Claude Code's own `Read`, `Grep` and `Glob`, and the tools for its to-do list: no shell,
   no writing, no network, no settings files, and no MCP server of the project or of the
   person's account, unless the person named one of their own (`BtAttach.Agent.Servers`).
+  Then it has `ToolSearch` as well, which looks up the descriptions of tools when they are
+  needed (BT-7489).
   What it may do with them, `BtAttach.Agent.Permission` answers call by call.
   `problem_in_settings/2` and `problem_in_init/2` check that it got exactly this, as
   every default of Claude Code is an agent with more.
@@ -76,6 +78,9 @@ defmodule BtAttach.Agent.Claude do
 
   # Only waits until a server is connected.
   @waiting "WaitForMcpServers"
+
+  # Without it, Claude Code loads the description of every tool of every server at the start.
+  @tool_search "ToolSearch"
 
   @doc "The `claude` program, or a sentence that says where it was looked for."
   @spec find(%{String.t() => String.t()}) :: {:ok, String.t()} | {:error, {atom(), String.t()}}
@@ -145,7 +150,7 @@ defmodule BtAttach.Agent.Claude do
       # about everything else the front is asked (`BtAttach.Agent.Permission`).
       "permissionMode" => @mode,
       "askPermission" => true,
-      "tools" => @own_tools,
+      "tools" => if(own == %{}, do: @own_tools, else: @own_tools ++ [@tool_search]),
       "disallowedTools" => closed,
       "settingSources" => [],
       "strictMcpConfig" => true,
@@ -153,12 +158,17 @@ defmodule BtAttach.Agent.Claude do
       "readTimeoutMs" => @start_timeout_ms,
       "cleanEnv" => true,
       "env" => environment(env),
-      "mcpServers" => Map.put(own, @server, server(installation, target, turns, env))
+      "mcpServers" => with_ours(own, server(installation, target, turns, env))
     }
     |> put_unless_nil("resumeSessionId", session)
     |> put_unless_nil("model", given.model)
     |> put_unless_nil("reasoning", given.effort)
   end
+
+  # Ours are needed in every conversation, so they don't wait for a search. Claude Code before
+  # 2.1.121 ignores `alwaysLoad` and looks them up as well.
+  defp with_ours(own, ours) when own == %{}, do: %{@server => ours}
+  defp with_ours(own, ours), do: Map.put(own, @server, Map.put(ours, "alwaysLoad", true))
 
   defp instructions(closed, own) do
     closed = if closed == [], do: "", else: " " <> ClosedFiles.about(closed)
@@ -170,6 +180,9 @@ defmodule BtAttach.Agent.Claude do
 
   @doc "Whether this is one of Claude Code's own tools."
   def own_tool?(name), do: name in @own_tools
+
+  @doc "Claude Code's tool that looks up the descriptions of other tools."
+  def tool_search, do: @tool_search
 
   @doc "The whole environment of the agent."
   @spec environment(map()) :: %{String.t() => String.t()}
@@ -224,7 +237,7 @@ defmodule BtAttach.Agent.Claude do
     names = [@server | named]
 
     allowed? = fn tool ->
-      tool in @own_tools or (tool == @waiting and named != []) or
+      tool in @own_tools or (tool in [@waiting, @tool_search] and named != []) or
         (match?({server, _} when is_binary(server), Servers.tool(tool)) and
            elem(Servers.tool(tool), 0) in names)
     end
@@ -408,6 +421,7 @@ defmodule BtAttach.Agent.Claude do
   # to disk, which the agent can't do.
   defp label("save_method"), do: "change method"
   defp label("save_class"), do: "define class"
+  defp label(@tool_search), do: "look up tools"
   defp label(tool), do: tool |> String.replace("_", " ") |> String.downcase()
 
   defp label(tool, _server), do: tool |> String.replace("_", " ") |> String.trim()
@@ -440,6 +454,7 @@ defmodule BtAttach.Agent.Claude do
     do: ["path"]
 
   def subject(tool) when tool in ~w(search_classes search_examples), do: ["query"]
+  def subject(@tool_search), do: ["query"]
   def subject("list_classes"), do: ["filter"]
   def subject("package_classes"), do: ["package"]
   def subject(tool) when tool in ~w(inspect actor_stats), do: ["actor"]
