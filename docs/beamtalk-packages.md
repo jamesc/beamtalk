@@ -78,7 +78,7 @@ pkg licenses        // => #("Apache-2.0")
 - `readme` answers the text of the file, or `nil` if the package has no `README.md`. It reads the file each time; nothing of it is kept in memory or in a module. The standard library has none: its documentation is at `documentation`.
 - You get at most the first 256 KB. The last line then says that the text was cut. Bytes that aren't UTF-8 become `U+FFFD` (`�`).
 - A changed or removed README is there after the next build, which compiles nothing for it. In a running workspace, `:sync` brings the README of a dependency along when it loads a new version of it. A change to nothing but the README of a path dependency needs a `beamtalk build`.
-- A `README.md` that is a link is copied only if it leads to another `.md` file in the same package. The build warns about any other link and leaves it out.
+- A `README.md` that is a link is copied only if it leads to another `.md` file in the same package. The build warns about any other link and leaves it out. It also leaves the README out if `_build` or a directory in it is a link, and then writes and removes no `README.md` there.
 - `beamtalk release` includes the READMEs. A program made with `beamtalk build --escript` has none, so `readme` answers `nil` there.
 - Only this file is copied: no changelog, no `docs/` folder.
 

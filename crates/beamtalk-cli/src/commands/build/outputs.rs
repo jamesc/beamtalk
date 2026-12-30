@@ -122,7 +122,7 @@ pub(crate) fn generate_package_outputs(
         None,
     )?;
     info!(name = %pkg.name, "Generated .app file");
-    crate::commands::package_readme::update_package_readme(project_root, build_dir)?;
+    crate::commands::package_readme::update_package_readme(project_root, project_root, build_dir)?;
 
     // Generate per-package corpus files for MCP discovery.
     // The corpus_dir is _build/dev/ (parent of ebin/) so MCP can find it
