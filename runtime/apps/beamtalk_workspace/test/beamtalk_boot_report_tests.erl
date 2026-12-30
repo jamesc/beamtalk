@@ -42,6 +42,20 @@ exit_reports_status_and_logged_messages_test() ->
         )
     end).
 
+%% BT-7500: the CLI prints the report on a terminal as it is.
+a_logged_message_has_no_control_characters_test() ->
+    with_log(fun(Log) ->
+        ok = beamtalk_boot_report:begin_boot(),
+        ?LOG_ERROR("X is not set\r\e[2K", [], #{domain => [beamtalk, user]}),
+        ?assertEqual(
+            3, beamtalk_boot_report:record_failure(error, {beamtalk_script_exit, 3}, [], Log)
+        ),
+        ?assertEqual(
+            <<"\n=== startup report ===\n  X is not set\\r\\e[2K\n=== end report ===\n">>,
+            read(Log)
+        )
+    end).
+
 crash_reports_the_beamtalk_error_before_the_trace_test() ->
     with_log(fun(Log) ->
         ok = beamtalk_boot_report:begin_boot(),
