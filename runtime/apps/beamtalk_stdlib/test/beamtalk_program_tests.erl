@@ -125,6 +125,27 @@ owned_exit_while_the_root_starts_records_the_status_test_() ->
      || From <- [Exit, InInitialize]
     ]).
 
+%% A sync send of the start that timed out waits no more, so the start may end while the exit
+%% records its status.
+owned_exit_as_the_start_ends_stops_the_node_test_() ->
+    with_caps(?OWNED, [
+        fun() ->
+            meck:new([beamtalk_supervisor, beamtalk_script_harness], [passthrough]),
+            try
+                meck:expect(beamtalk_supervisor, root_starting, [], meck:seq([true, false])),
+                meck:expect(beamtalk_script_harness, stop_node, fun(Code) ->
+                    throw({stopped, Code})
+                end),
+                ?assertThrow(
+                    {stopped, 4}, in_actor(initialize, fun() -> beamtalk_program:exit(4) end)
+                )
+            after
+                meck:unload(),
+                beamtalk_script_harness:clear_stop_requested()
+            end
+        end
+    ]).
+
 %% The start does not wait for an actor that a message or a `continueWith:` step spawns
 %% meanwhile, so its `initialize` ends no start.
 shared_exit_from_an_actor_the_start_does_not_wait_for_test_() ->
