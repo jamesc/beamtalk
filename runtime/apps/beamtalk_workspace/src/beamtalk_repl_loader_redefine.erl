@@ -106,15 +106,20 @@ redefine(ClassName, Typed) ->
     %% The author is the caller's: resolved outside the job the edit runs in.
     Author = beamtalk_refactor_support:current_author_context(),
     edit_source(ClassName, fun(Source) ->
-        Definition = beamtalk_repl_loader_renamed:with_new_names(Typed, [ClassName]),
-        redefine_source(ClassName, Source, Definition, Author)
+        Named = beamtalk_repl_loader_renamed:with_new_names(Typed, [ClassName]),
+        maybe
+            {ok, Definition, Refusal} ?= lay_out(Source, ClassName, Named),
+            {ok, _} = Done ?= redefine_source(ClassName, Source, Definition, Author),
+            ok = Refusal(),
+            Done
+        end
     end).
 
+%% `Definition` is recorded as it is.
 -spec redefine_source(binary(), binary(), binary(), beamtalk_refactor_support:author()) ->
     {ok, redefined()} | {error, term()}.
-redefine_source(ClassName, Source, Typed, Author) ->
+redefine_source(ClassName, Source, Definition, Author) ->
     maybe
-        {ok, Definition, Refusal} ?= lay_out(Source, ClassName, Typed),
         {ok, #{merged := Merged, methods := Methods, missing := Missing} = Change} ?=
             replace_definition(Source, ClassName, Definition),
         Entry = ?ENTRIES:class_def_entry(ClassName, Source, Change, Author),
@@ -127,7 +132,6 @@ redefine_source(ClassName, Source, Typed, Author) ->
                 {error, Reason} -> {error, explain(Reason, ClassName, Missing)};
                 Installed -> Installed
             end,
-        ok = Refusal(),
         ok = beamtalk_repl_loader_methods:maybe_autoflush(durable),
         {ok, #{
             definition => Definition,
@@ -140,7 +144,8 @@ redefine_source(ClassName, Source, Typed, Author) ->
 -doc """
 Give `ClassName` the comment `Comment`, plain text without the `///`, and keep its
 definition and methods (BT-7490). It is a redefinition with the header and fields the
-class has: the entry, the undo and the flush are those of `redefine/2`.
+class has: the entry, the undo and the flush are those of `redefine/2`. Those parts stay
+as they are written, also when `beamtalk fmt` would lay them out in another way.
 
 The class has to come from a file: a comment is worth keeping only where it can be saved.
 """.
