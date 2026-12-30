@@ -439,7 +439,10 @@ impl CoreErlangGenerator {
         for class in &module.classes {
             for method in &class.methods {
                 if seen.insert(method.selector.name().to_string()) {
-                    methods.push(self.generate_actor_method(class, method)?);
+                    let method_doc = self
+                        .generate_actor_method(class, method)
+                        .map_err(|error| self.refused_in_method(method, error))?;
+                    methods.push(method_doc);
                 }
             }
         }

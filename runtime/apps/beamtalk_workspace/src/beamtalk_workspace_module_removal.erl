@@ -19,8 +19,12 @@ longer has (`beamtalk_workspace_dependency_sync`).
     remove_class/2,
     remove_native/1,
     remove_unused_native/1,
+    unload/1,
     unload_classless/2,
-    users/1
+    users/1,
+    actors/1,
+    old_module_advice/1,
+    stays_text/3
 ]).
 
 -doc """
@@ -129,8 +133,10 @@ unload_classless(Module, Binary) ->
         false -> unload(Module)
     end.
 
-%% The code of a module with blocks is never freed here, as that would break them. No process is
-%% ended.
+-doc """
+Unload a module without a class. The code of one with blocks is never freed here, as that would
+break them. No process is ended.
+""".
 -spec unload(module()) -> ok.
 unload(Module) ->
     HasBlocks =
@@ -209,9 +215,11 @@ Those of the loaded `Modules` that something uses, each with who does, for the u
 - a supervisor with a child of it, which can start it again;
 - a process that runs one of its functions now, or has a block of it on its stack, which is
   where a waiting actor has its state;
-- an ETS table with a block of it.
+- an ETS table with a block of it;
+- a process or an ETS table that has a value of its class: a send to that finds the class by its
+  name, so it would fail without the class (BT-7464).
 
-This finds each actor, but not each block (`unload_classless/2`).
+This finds each actor, but not each block or value (`unload_classless/2`).
 
 Compiled code that names a class is no user: once the class is in another module, it looks the
 class up (`beamtalk_class_assumptions`).
@@ -219,16 +227,7 @@ class up (`beamtalk_class_assumptions`).
 -spec users([module()]) -> #{module() => binary()}.
 users(Modules) ->
     Loaded = [M || M <- Modules, erlang:module_loaded(M)],
-    Callbacks =
-        #{
-            M => process_text(Pid)
-         || Loaded =/= [],
-            Pid <- processes(),
-            {{dictionary, '$initial_call'}, {M, _, _}} <- [
-                erlang:process_info(Pid, {dictionary, '$initial_call'})
-            ],
-            lists:member(M, Loaded)
-        },
+    Callbacks = actors(Loaded),
     Children =
         #{
             M => iolist_to_binary(["a child of the supervisor ", atom_to_binary(Supervisor)])
@@ -243,6 +242,41 @@ users(Modules) ->
         maps:merge(Known, Running),
         in_tables(Loaded -- maps:keys(maps:merge(Known, Running)))
     ).
+
+-doc """
+Those of `users/1` that a process has as its behaviour callbacks, such as an actor. That one goes on
+with the module until it is started again.
+""".
+-spec actors([module()]) -> #{module() => binary()}.
+actors(Modules) ->
+    #{
+        M => process_text(Pid)
+     || Modules =/= [],
+        Pid <- processes(),
+        {{dictionary, '$initial_call'}, {M, _, _}} <- [
+            erlang:process_info(Pid, {dictionary, '$initial_call'})
+        ],
+        lists:member(M, Modules)
+    }.
+
+-doc """
+The end of a warning about the old `Modules` of classes that are in other ones now, and that
+something uses. Only an actor can be started again: a block in a table, say, has to go.
+""".
+-spec old_module_advice([module()]) -> iodata().
+old_module_advice(Modules) ->
+    Actors = actors(Modules),
+    [
+        [
+            ". An actor can't change to the module its class is in now: start it again to have it"
+            " run the new code"
+         || map_size(Actors) > 0
+        ],
+        [
+            ". A sync unloads what no actor runs once nothing needs it"
+         || Modules -- maps:keys(Actors) =/= []
+        ]
+    ].
 
 %% The stack as text is the one way to see all of its frames and the terms in them, and it copies
 %% nothing of the process. In a process of its own, so that the caller is looked at too: a method
@@ -266,7 +300,7 @@ running(Modules) ->
 -spec scan_stacks([module()]) -> #{module() => binary()}.
 scan_stacks(Modules) ->
     %% The VM writes `('bt@a@b':method/1 + 8)` for a frame and `#Fun<bt@a@b.0.1>` for a block, and
-    %% quotes only some names.
+    %% quotes only some names. The class of a value is among what its map has.
     Patterns = [
         {M,
             binary:compile_pattern([
@@ -274,6 +308,10 @@ scan_stacks(Modules) ->
                 <<"(", Name/binary, ":">>,
                 <<"#Fun<'", Name/binary, "'.">>,
                 <<"#Fun<", Name/binary, ".">>
+                | [
+                    beamtalk_error:format_text("~tw=>~tw", [?BT_CLASS_TAG_KEY, Class])
+                 || Class <- classes_in(M)
+                ]
             ])}
      || M <- Modules, Name <- [atom_to_binary(M)]
     ],
@@ -286,20 +324,36 @@ scan_stacks(Modules) ->
         binary:match(Stack, Pattern) =/= nomatch
     }.
 
+%% The classes that are in the module now. One that another module took over is not its any more.
+-spec classes_in(module()) -> [atom()].
+classes_in(Module) ->
+    [
+        Class
+     || {Class, _} <- proplists:get_value(
+            beamtalk_class, erlang:get_module_info(Module, attributes), []
+        ),
+        beamtalk_class_metadata:lookup_module(Class) =:= {ok, Module}
+    ].
+
 %% Tables that only their owner can read are left out.
 -spec in_tables([module()]) -> #{module() => binary()}.
 in_tables([]) ->
     #{};
 in_tables(Modules) ->
-    Wanted = maps:from_keys(Modules, true),
+    Wanted = maps:from_list(
+        [{M, M} || M <- Modules] ++ [{{class, C}, M} || M <- Modules, C <- classes_in(M)]
+    ),
     #{
-        M => beamtalk_error:format_text("a block in the table ~tp", [Name])
+        M => beamtalk_error:format_text("a block or a value in the table ~tp", [Name])
      || Table <- ets:all(),
         Name <- [ets:info(Table, name)],
         M <- modules_in_table(Table, Wanted)
     }.
 
--spec modules_in_table(ets:table(), #{module() => true}) -> [module()].
+%% What tells that a term needs a module: a block of it, or a value of its class.
+-type wanted() :: #{module() | {class, atom()} => module()}.
+
+-spec modules_in_table(ets:table(), wanted()) -> [module()].
 modules_in_table(Table, Wanted) ->
     try
         ets:foldl(fun(Row, Found) -> modules_in(Row, Wanted, Found) end, [], Table)
@@ -308,13 +362,20 @@ modules_in_table(Table, Wanted) ->
         error:badarg -> []
     end.
 
--spec modules_in(term(), #{module() => true}, [module()]) -> [module()].
+-spec modules_in(term(), wanted(), [module()]) -> [module()].
 modules_in([Head | Tail], Wanted, Found) ->
     modules_in(Tail, Wanted, modules_in(Head, Wanted, Found));
 modules_in(Term, Wanted, Found) when is_tuple(Term) ->
     modules_in(tuple_to_list(Term), Wanted, Found);
 modules_in(Term, Wanted, Found) when is_map(Term) ->
-    maps:fold(fun(K, V, Acc) -> modules_in([K | V], Wanted, Acc) end, Found, Term);
+    OfClass =
+        case Term of
+            #{?BT_CLASS_TAG_KEY := Class} when is_map_key({class, Class}, Wanted) ->
+                [maps:get({class, Class}, Wanted)];
+            #{} ->
+                []
+        end,
+    maps:fold(fun(K, V, Acc) -> modules_in([K | V], Wanted, Acc) end, OfClass ++ Found, Term);
 modules_in(Term, Wanted, Found) when is_function(Term) ->
     {module, Module} = erlang:fun_info(Term, module),
     {env, Env} = erlang:fun_info(Term, env),
@@ -337,3 +398,18 @@ process_text(Pid) ->
         Name =/= nil
     ],
     iolist_to_binary(lists:join(" ", ["process" || Names =:= []] ++ Names ++ [pid_to_list(Pid)])).
+
+-doc """
+The warning about `Names`, such as `Class Foo`, that `Of` (`of the project`, say) has no more and
+that stay loaded for `Reason`.
+""".
+-spec stays_text([iodata(), ...], iodata(), iodata()) -> binary().
+stays_text(Names, Of, Reason) ->
+    {Are, Stay} =
+        case Names of
+            [_] -> {" is", " stays"};
+            _ -> {" are", " stay"}
+        end,
+    iolist_to_binary([
+        lists:join(", ", Names), Are, " no longer part ", Of, " but", Stay, " loaded: ", Reason
+    ]).

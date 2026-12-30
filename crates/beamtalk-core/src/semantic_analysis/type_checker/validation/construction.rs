@@ -38,7 +38,7 @@ impl TypeChecker {
         let Some(InferredType::Known { class_name, .. }) = env.get_local("self") else {
             return;
         };
-        let Some(declared_type) = hierarchy.state_field_type(&class_name, &field.name) else {
+        let Some(declared_type) = hierarchy.inherited_field_type(&class_name, &field.name) else {
             return; // No type annotation on this field
         };
         // ADR 0164 §4: a value headed by a recursive alias reference is
@@ -352,7 +352,7 @@ impl TypeChecker {
             };
             if slots.iter().any(|s| s.as_str() == key_name.as_str()) {
                 // Known slot — value-check against the declared type when typed.
-                if let Some(declared_ty) = hierarchy.state_field_type(class_name, key_name) {
+                if let Some(declared_ty) = hierarchy.inherited_field_type(class_name, key_name) {
                     self.check_spawn_with_value(
                         class_name,
                         key_name,
@@ -686,7 +686,7 @@ impl TypeChecker {
                 continue;
             };
             let field = EcoString::from(field.as_str());
-            let Some(declared) = hierarchy.state_field_type(class_name, &field) else {
+            let Some(declared) = hierarchy.inherited_field_type(class_name, &field) else {
                 continue; // Untyped, or no such field.
             };
             let emitted_from = self.diagnostics.len();
@@ -868,7 +868,15 @@ impl TypeChecker {
             if supplied.contains(field_name.as_str()) || already_assigned(&field_name) {
                 continue;
             }
-            let Some(ty) = hierarchy.state_field_type(class_name, &field_name) else {
+            // An actor checks its slots when it starts, by the type that the
+            // declaring class wrote: `item :: T` must be set in a
+            // `Slot(Template | Nil) subclass: Box` too (BT-7462).
+            let ty = if hierarchy.is_value_subclass(class_name) {
+                hierarchy.inherited_field_type(class_name, &field_name)
+            } else {
+                hierarchy.state_field_type(class_name, &field_name)
+            };
+            let Some(ty) = ty else {
                 continue; // Untyped — defaults to `nil`, no check (ADR 0124 §6).
             };
             let has_default = hierarchy.state_field_has_default(class_name, &field_name);

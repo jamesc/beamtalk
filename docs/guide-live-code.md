@@ -22,6 +22,13 @@ Part of the [language guide](beamtalk-language-features.md): loading, live patch
 - `Counter reload` compiles the class again from its source file and answers `Counter`.
 
 There is no `:load` command. The loaded classes are there at once, and running actors use the new code from their next message.
+
+`Workspace sync` can run while actors work. It compiles all changed files first, then loads them, new classes before those that use them, and removes the classes whose files are gone at the very end. So when you rename a class in its file, or move code to a new one, an actor that sends to it during the sync gets the old class or the new one, never an error that the class is missing. A method that has begun ends with the code that it began with.
+
+- If a file can't be loaded, nothing is removed. The sync's warning names what stays, and the next sync goes on from there.
+- A class also stays while something still needs it: an actor of it, an object of it that an actor has, or a method that began before the sync. The warning names the user, and each later sync tries again.
+- An actor that goes on in the old module of a class that moved can need any other class, so while it runs, nothing that is gone is removed. Start it again to have the next sync do that. A block of the old module that a table still has does the same until it is taken out.
+
 Each of the three shows the warnings and hints of the files it compiles, as `beamtalk build` does, with file and line. An unchanged file isn't compiled again, so its warnings aren't repeated.
 
 More about `Workspace`: [Workspace and Reflection](guide-workspace-and-reflection.md#workspace).

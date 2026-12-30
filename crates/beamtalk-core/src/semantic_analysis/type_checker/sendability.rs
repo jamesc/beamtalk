@@ -412,7 +412,7 @@ impl TierWalk<'_> {
     fn tier_of_fields(&mut self, name: &str, depth: u8) -> Tier {
         let mut tier = Tier::Sendable;
         for field in self.hierarchy.all_state(name) {
-            let field_tier = match self.hierarchy.state_field_type(name, &field) {
+            let field_tier = match self.hierarchy.inherited_field_type(name, &field) {
                 // Resolve the stored `DeclaredType` through the shared
                 // resolver so generic annotations keep their `type_args`:
                 // `List(Port)` becomes `Known("List", [Known("Port")])`, not

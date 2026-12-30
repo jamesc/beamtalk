@@ -228,6 +228,25 @@ sealed typed Object subclass: System native: beamtalk_system
   /// ```
   class findExecutable: name :: String -> String | Nil => self delegate
 
+  /// Return the `PATH` that a release was started with (class method).
+  ///
+  /// Erlang puts its own directories in front of `PATH`, so a program that a
+  /// release starts finds the release's `erl`, `erlc` and `escript` first. Those
+  /// have only the libraries that the application needs. Give a program this
+  /// `PATH` to let it find the installed ones: `Subprocess open: "rebar3" args:
+  /// #("compile") env: #{"PATH" => System originalPath} dir: "."`.
+  ///
+  /// `System setEnv:value:` doesn't change it in a release. Elsewhere, as in
+  /// `beamtalk run`, it is the same as `System getEnv: "PATH"`. It is `nil` if
+  /// `PATH` was not set. A `nil` in `env:` removes the variable, so the line
+  /// above is right then too; `cleanEnv:` refuses it.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// System originalPath =:= (System getEnv: "PATH")    // => true
+  /// ```
+  class originalPath -> String | Nil => self delegate
+
   // === Halting the VM ===
 
   /// Halt the whole VM with status 0 — the nuclear, whole-node option.

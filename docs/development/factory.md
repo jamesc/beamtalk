@@ -9,15 +9,19 @@ name. In a permissions file or a definition of your own, `jamesc/beamtalk-factor
 | Stage | Who | What happens | Asks you |
 |---|---|---|---|
 | triage | triager, then the service | Is it one clear task, and still open? Then the issue in Linear is set to In Progress and gets missing labels, or is closed as a duplicate | if it looks like a duplicate, isn't clear, is too large, or a larger issue covers it |
-| plan | planner | The cause or the design, the files, the tests | if only you can decide something |
-| build | the service, coder, then the service | The plan becomes a comment on the issue. The service runs `just check-tools`, `just build` and `just lint` on the untouched code. Then code and tests, a commit. Then the service runs `just ci-changed`, and the coder mends what fails. Then the push, and the pull request if there is none yet | before a push that changes [certain files](#pushes-that-ask-you), or before each if you set it so |
-| verify | reviewer, then the service | Looks for mistakes in the open pull request. Then the service waits until it is green; back to build if it isn't, or if there are mistakes | |
-| ship | foreman, then the service | Says what the pull request changes and what was checked. Then the service waits for the merge | always: you merge it, or say what has to change |
+| plan | planner, then the service | The cause or the design, the files, the tests. After your yes the plan becomes a comment on the issue | always: you approve the plan, or say what has to change |
+| build | the service, coder, then the service | The service runs `just check-tools`, `just build` and `just lint` on the untouched code. Then code and tests, a commit. Then the service runs `just ci-changed`, and the coder fixes what fails. Then the push, and the pull request if there is none yet | before a push that changes [certain files](#pushes-that-ask-you) that the plan didn't name, or before each if you set it so |
+| verify | reviewer, then the service | Looks for mistakes in the open pull request. Then the service waits until it is green; back to build if it isn't, or if there are mistakes. Then it waits for the merge | always: you merge the pull request, or say what has to change |
+| ship | the service, reviewer if `main` is red | The service waits for the pipeline of `main` with your merge in it. If it passes, the task ends. If it fails, the reviewer finds out whether this change is the cause | only if `main` is red: start a task that fixes it, one that reverts it, or neither |
 
-What verify or you want changed becomes another commit on the same pull request. At `ship` it was green a
+**The plan is where you steer.** It begins with what you have to know or decide. *Yes*, *approved* or the button accepts it,
+with what it suggests; "Yes, but call it X" does too, and the next stages get your words. Anything else sends it back to the
+planner, and you are asked again. The files that an approved plan names aren't asked about at the push. If the work comes back
+from `verify`, the yes still holds. A new plan is shown again.
+
+What verify or you want changed becomes another commit on the same pull request. When you are asked to merge, it was green a
 moment ago, and the service goes on looking every 15 minutes: if a check fails or `main` brings a conflict, the question
-says so and has a button to send it back (needs a beamtalk-willow with
-[#238](https://github.com/jamesc/beamtalk-willow/pull/238)). Merge it, and the task ends by itself within about a minute. Or say what has to change, and the task goes
+says so and has a button to send it back. Merge it, and the task goes on by itself within about a minute. Or say what has to change, and the task goes
 back to build. If you close the pull request without merging it, the task says so and asks how it goes on.
 
 **Green** means that the required checks have passed, no review thread is open, no review asks for changes,
@@ -28,35 +32,39 @@ commits of `main` to merge. The next push goes to the same pull
 request.
 
 - **You resolve the review threads** on GitHub, also those that the coder has dealt with: until then the task
-  waits, and `factory status` says so. The coder can't answer there; what it says is in the output of `code`. If you
+  waits, and `willow status` says so. The coder can't answer there; what it says is in the output of `code`. If you
   add a comment to the thread, it goes to the coder once more. `resolve: true` in the permissions lets the
   service resolve them, in your name.
 - **Whose comments count:** those of people who may write to the repository, and the review's in CI. Others reach
-  no agent; `factory status` says how many there were.
-- **After three times in a row** without green, or 72 hours without a result, the task is held. `factory retry <task>`
+  no agent; `willow status` says how many there were.
+- **After three times in a row** without green, or 72 hours without a result, the task is held. `willow retry <task>`
   looks again.
-- **You can merge or close it at any time.** If you merge while the service waits, the task ends. If you close it, the
-  task is held, or at `ship` it asks you how it goes on. The factory never merges.
+- **You can merge or close it at any time.** If you merge while the service waits, the task goes on to `ship`, and mistakes
+  that were found are not fixed. If you close it, the task is held, or asks you how it goes on if it has already asked for the merge. The factory never merges.
 - **You can commit to the branch.** The coder merges your commits before its next push. Don't rewrite the branch: then
   the task is held.
+
+**After the merge** the service looks at the pipelines of `main`. The first run that finishes and has your merge in it decides,
+also if a later merge started it. A cancelled one doesn't count. If none begins within 15 minutes, as after a change of the
+docs only, the task ends. What counts are the checks that a merge needs, here `ci-ok`. The others on `main`, such as the corpus
+or the edge build, are not looked at. A check that a merge needs and that `main` doesn't run, such as the review, is waited for
+15 minutes, too. A task that you start from a red `main` goes through all stages on a branch of its own. As `main` may be
+what is broken, its first checks may fail, and the coder gets what they printed. If `main` is green again before you answer, the question goes away.
 
 **The code is checked before the coder starts.** The service runs `just check-tools`, `just build` and `just lint`
 once for each task, on code that nobody has changed yet. If one fails, this machine or `main` is the cause, not
 the coder's work: the task is held at once, and no agent looks for a mistake that isn't its own. See
-[what to do then](#if-a-task-is-held). Tasks that began before the definition had these checks go on without them.
+[what to do then](#if-a-task-is-held).
 
 **`just ci-changed` is run by the service**, not by an agent, before each push. If it fails, the coder gets
-the end of the output and mends it, and it runs again. After three failures in a row the task is held, and so
-it is at once if the check could not run, for example because it took more than two hours. `factory status` then
-says what to do, and `factory retry <task>` runs the check again. If a push asks you, the question says whether it
-passed on just the commit that is shown. Tasks that began before the definition had the check go on without it, but their coder already
-gets the new instructions, which leave `just ci-changed` to the service, and their reviewer believes that it
-ran. The same goes for the wait until the pull request is green: open tasks don't have it. So finish such
-tasks before the `git pull` that brings the checks, and before you set `ask: false`: they would push without the check
-and without a question. Or keep `ask: true`, run `just ci-changed` yourself before you agree to their push, and look at
-CI yourself at `ship`.
+the end of the output and fixes it, and it runs again. After three failures in a row the task is held, and so
+it is at once if the check could not run, for example because it took more than two hours. `willow status` then
+says what to do, and `willow retry <task>` runs the check again. If a push asks you, the question says whether it
+passed on just the commit that is shown.
 
-A foreman decides after each stage how it goes on. Your answers go to the agents word for word.
+**The foreman compares each result with the issue and the changes** before it counts, and the agent gets its objections. The
+service checks first what needs no agent: that there is a commit, or that the files of the plan exist. Your answers go to
+the agents word for word.
 
 **Duplicates:** triage shows you both issues and why it takes them for the same. Only if you say yes is
 this one marked as a duplicate of the other, which moves it to Linear's status Duplicate, and the task
@@ -64,12 +72,12 @@ ends. You can undo that in Linear. If you say no, the work goes on with what you
 an issue for no other reason. Only `yes`, `approved` or the button counts as a yes; after something like "ok" it asks again.
 
 **What is written to Linear, the service writes itself**, with no agent: the status, the labels, a duplicate, and one
-comment with the plan word for word and what you decided about it. The comment changes if the task is planned again, and a new
+comment with the approved plan word for word and what you decided about it. The comment changes if the task is planned again, and a new
 pull request links to it. The triager only proposes the status and the labels, in a fixed form, and only for a
 `BT` issue that the text of the task names. If the text just mentions one ("Follow-up to BT-5"), nothing is written to it, and
 the plan isn't either. If you change the status or the labels after the triager looked, yours stay. The title, the
 description, closed issues and other issues are never changed. If Linear
-refuses or can't be reached, the task goes on. What was written and what was not is on the task's page and in `factory status`.
+refuses or can't be reached, the task goes on. What was written and what was not is on the task's page and in `willow status`.
 If you delete the comment, the task doesn't write it again.
 
 ## Before you start: what can go wrong
@@ -94,7 +102,7 @@ If you delete the comment, the task doesn't write it again.
   3 minutes longer (3.5 minutes instead of half a minute on 4 cores), and after one in `beamtalk-cli` 15 seconds longer. The first
   build takes no longer, and a workspace needs less than half the space. A
   workspace that was made before this still compiles incrementally. If a check fails there with that error, enter this in
-  its `beamtalk`, which gives it the same setting, and then `factory retry <task>`:
+  its `beamtalk`, which gives it the same setting, and then `willow retry <task>`:
 
   ```bash
   mkdir -p ../.cargo && printf '[build]\nincremental = false\n' > ../.cargo/config.toml && cargo clean
@@ -102,15 +110,17 @@ If you delete the comment, the task doesn't write it again.
 
 - **Workspaces are never deleted.** Each task has a full clone with a full build of its own. Delete
   those of finished tasks by hand, in `workspaces` in the data directory.
+- **A task may use 5 million tokens** (`tokens` in `factory.yaml`). Then it stops and waits for you; `willow retry <task> --tokens 2M`
+  gives it 2 million more. `FACTORY_TASK_TOKENS` can lower the limit for all tasks, and `--tokens`
+  with `willow start` sets any other for that one.
 - **Two tasks at a time** are enough to begin with (`FACTORY_MAX_RUNS=2`): each may be running a build
   and the whole test suite.
 
 ## Start it
 
-1. **Set up the factory** as "Try it" and "The command `factory`" in
+1. **Set up the factory** as "Try it" and "The command `willow`" in
    [its README](https://github.com/jamesc/beamtalk-willow#try-it) say, up to a finished task. It
-   has to include [#177](https://github.com/jamesc/beamtalk-willow/pull/177), with which it knows the key `x-willow`
-   of this definition. **An older one says nothing and runs without all the checks**, or refuses the definition. The machine
+   has to include [#302](https://github.com/jamesc/beamtalk-willow/pull/302). An older one refuses this definition and starts no new task. The machine
    also needs what `just ci-changed` needs here, see
    [CONTRIBUTING.md](../../CONTRIBUTING.md#without-devcontainer). **Before the first task, run
    `just check-tools`** in a checkout of this repository: it names each missing tool with the command
@@ -136,9 +146,7 @@ If you delete the comment, the task doesn't write it again.
 
    The definition loads only if they let the service run `just check-tools`, `just build`, `just lint` and
    `just ci-changed` for the coder. In the example `just *` does. If you want to allow the coder less, keep an entry for
-   each of the four. Once the service runs, `factory check` has a line such as `x-willow, 3 entry checks, 2 exit checks` below
-   the one for the definition. Without it the factory is too old, and leaves out the checks, also the one for the pull
-   request.
+   each of the four.
 
 4. **Make three keys.** None goes in a file.
    - Linear, for reading: a personal API key with only the permission `Read`. Triager and planner get it.
@@ -174,54 +182,48 @@ If you delete the comment, the task doesn't write it again.
    export FACTORY_DATA=~/beamtalk-factory-data
    export FACTORY_MAX_RUNS=2
    beamtalk run .
-   factory check
-   factory start "BT-1234"
-   factory watch
+   willow check
+   willow start "BT-1234"
+   willow watch
    ```
 
    `FACTORY_ROOT` is the directory `factory` in that clone, not the clone itself. Start a task only once
-   `factory check` has the line with the checks (step 3) and names nothing as missing.
+   `willow check` names nothing as missing.
 
-`factory status` shows the questions and which command answers them. The dashboard has buttons for some
+`willow status` shows the questions and which command answers them. The dashboard has buttons for some
 answers. If the issue that triage calls a duplicate isn't one, say in words what is different. If you are asked about a push, look at
-`factory diff <task>` first: a pushed branch runs in CI. `beamtalk workspace stop` stops the service.
+`willow diff <task>` first: a pushed branch runs in CI. `beamtalk workspace stop` stops the service.
 
 ### Pushes that ask you
 
 The permissions of step 3 have `ask: false`, so most pushes go by themselves. A push that changes a path in the list
-`askFor` waits for your yes, and the question names the files. The example file has the whole list, among them `factory/`, what steers the agents (`AGENTS.md`,
+`askFor` waits for your yes, and the question names the files. Those that the plan named and you approved are left out. The example file has the whole list, among them `factory/`, what steers the agents (`AGENTS.md`,
 `docs/agents/`, `.claude/`), what CI runs (`Justfile`, `scripts/`, `.github/`) and what brings code of others (`Cargo.toml`, `package.json`,
 `beamtalk.toml`, their lock files and more). The list is yours to change. With `ask: true` you are asked before every push.
 
 Before each push, with or without a question, the service also looks for its own keys in the files, names and messages of
 the commits, and doesn't push if it finds one. It can't recognise anything else that is private, and **this repository is public**.
 
-Both need a beamtalk-willow with [#234](https://github.com/jamesc/beamtalk-willow/pull/234) and
-[#240](https://github.com/jamesc/beamtalk-willow/pull/240). An older one doesn't start with `askFor`, so update the factory first,
-then the file, and restart the service.
-
 ## If a task is held
 
-`factory status` gives the reason and what to do. Some of them, and what to do if `main` has the fix:
+`willow status` gives the reason and what to do. Some of them, and what to do if `main` has the fix:
 
 - **`the entry check … failed`, `before any agent began there`:** `just check-tools`, `just build` or `just lint` failed
   on code that nobody has changed. The last lines it printed are on the task's page. If something on this machine is missing or
-  broken, mend it. If `main` is broken, wait for its fix and merge it as below. Then `factory retry <task>`
+  broken, fix it. If `main` is broken, wait for its fix and merge it as below. Then `willow retry <task>`
   runs all three again, and the coder starts once they pass.
 - **`the agent had not all its MCP servers`:** Linear can't be reached or refused the key, so the agent was
-  stopped in its first turn. Triager and planner use `LINEAR_API_KEY`. If the key is right, `factory retry <task>` once Linear answers again. If it is wrong, stop the
-  service and start it with the right one; the task then goes on by itself. This needs a beamtalk-willow with
-  [#117](https://github.com/jamesc/beamtalk-willow/pull/117); an older one lets the agent go on without Linear.
+  stopped in its first turn. Triager and planner use `LINEAR_API_KEY`. If the key is right, `willow retry <task>` once Linear answers again. If it is wrong, stop the
+  service and start it with the right one; the task then goes on by itself.
 - **`the agent says that it can't mend the cause`:** `just ci-changed` failed, and the coder wrote `CANNOT MEND:` with what
-  you have to do, such as to install a tool. If it is right, do that, then `factory retry <task>`, which runs the
-  check first. This needs [#119](https://github.com/jamesc/beamtalk-willow/pull/119); before, the coder tried
-  twice more.
+  you have to do, such as to install a tool. If it is right, do that, then `willow retry <task>`, which runs the
+  check first.
 - **The fix is in `main`.** The workspace of a task stays at the `main` that it began with. Merge the new one
-  before the retry, with the whole id that `factory status` shows:
+  before the retry, with the whole id that `willow status` shows:
 
   ```bash
   ws=~/beamtalk-factory-data/workspaces/<id>/beamtalk
-  git -C "$ws" fetch origin main && git -C "$ws" merge --no-edit origin/main && factory retry <task>
+  git -C "$ws" fetch origin main && git -C "$ws" merge --no-edit origin/main && willow retry <task>
   ```
 
   If there is a conflict, nothing is retried. Solve and commit it, or undo the merge with `git -C "$ws" merge --abort`.
@@ -244,9 +246,8 @@ In this order, as a new definition can need a newer factory:
    build and goes on, with its tasks. Restart it instead (below) if `:sync` says so, or if you change a key, a variable or
    the permissions. The factory's README has
    [the other cases](https://github.com/jamesc/beamtalk-willow#running) under "When a new build needs a restart".
-2. **The definition.** If the one you have still says `x-beamtalk`, first do the check described below. Then
-   `git -C ~/beamtalk-definition pull`. The service sees it by itself. New tasks use it, open
-   ones keep their stages. If it is refused, `factory status` says why, and no new task starts until that is mended.
+2. **The definition.** `git -C ~/beamtalk-definition pull`. The service sees it by itself. New tasks use it, open
+   ones keep their stages. If it is refused, `willow status` says why, and no new task starts until that is fixed.
 3. **Your permissions.** They don't change with the definition. See what differs, and take over what changed in the example, also
    lines that are gone:
 
@@ -256,16 +257,22 @@ In this order, as a new definition can need a newer factory:
 
    The service reads that file only when it starts, so restart it if you changed something.
 
-**From `x-beamtalk` to `x-willow`**, once: the key got the factory's name. Update the factory first, as above, and look that
-`factory check` has a line with `x-beamtalk` and its numbers of checks. Only then pull the definition. The line then says
-`x-willow`, with the same numbers. A factory without that line knows neither, and would go on without any check.
+**To the definition with approvals**, once, from the one whose last stage was a question at `ship`:
 
-**From a definition whose clerk was an agent** to this one, once: update the factory first, as above. The old definition and
-open tasks go on with it. Then stop the service. Pull the definition, and in your permissions take out `clerk` below `workers`
-and take over `issues` from the example. Start the service with the new key as `LINEAR_WRITE_KEY`. Do both together: the new definition
-is refused without `issues`, and the old one with it, as no agent may have that key. The message says which of the two files is older.
-`factory check` then tries the key: it only reads, so whether the key may write shows with the first task. Open tasks keep
-their stages. One that has yet to write to Linear writes nothing there and says so, and at `ship` it waits for your answer as before.
+- Update the factory first. The old definition goes on with it.
+- Then pull this one. Your permissions work as they are.
+- **If you pull this one first,** Willow says in `willow status` what it can't read, and starts no new task. Open ones go on,
+  until you restart it: then they wait. Update the factory, or check out the commit before in the clone, and all goes on.
+- The example of the permissions has two new lists, `keys` and `reads`: the keys that the definition may name, and the repositories
+  that it may have fetched. A file without them works as before, and the definition may name any. If you add them, restart the service.
+- **Open tasks keep the stages that they began with**, also one that waits for your answer. They need the worker `clerk`, which
+  no new task uses. If you take it away, such a task stops before it writes to Linear and says `the definition has no agent
+  'clerk'`. It goes on by itself once the worker is back. So leave `workers/clerk/` until no task is open that began before.
+- **Back to the old definition** works too: check out the commit before in the clone. New tasks take the old stages, and open
+  ones keep theirs. One with the new stages goes on up to `ship`, which needs the worker `watcher`, and waits there.
+- **Back to an older factory** is something else. It doesn't start while the full log of a task with the new stages is there. One
+  from before [#298](https://github.com/jamesc/beamtalk-willow/pull/298) doesn't start with `keys` or `reads` in the permissions either: take them out first. The factory's
+  README says what to do, under "Going back to an older build".
 
 **To restart**, enter `beamtalk workspace stop` in the directory of beamtalk-willow, best while no agent is working, and
 then `beamtalk run .` with the same variables and keys. In a new terminal that means the `read` lines of step 4
@@ -283,10 +290,8 @@ and the `export` lines of step 5 again. Open tasks go on.
 - **See open pull requests** that the issue doesn't link to.
 - **Start by itself.** You start each task.
 
-The whole way through the stages was only tried with a stand-in for the agents. Real agents have read an issue
-in Linear, planned and coded, but not got to a pull request yet. The service has never written to the real Linear, and
-no task has ended by a real merge: both were only tried with stand-ins. So stay close to the first tasks, and look in
-`factory status` for what was refused or not written.
+The new stages were only tried with stand-ins for the agents and for GitHub, and without Linear. So stay close to the first tasks, and look in
+`willow status` for what was refused or not written.
 
 ## Change it
 
@@ -295,20 +300,21 @@ worker is told, with its skills, and `runners/checkout.yaml` how a workspace is 
 Beamtalk belong in [AGENTS.md](../../AGENTS.md), which every agent reads. The format is the
 [Open Factory Spec](https://github.com/jamesc/beamtalk-ofs).
 
-Your answer at a gate reaches the next stage and each later one that has `inputs` or is done by the
-foreman, so keep the `inputs` of a stage that needs it. Two kinds don't get out of the stage they are
-inside: those in `triage`, and what you say when asked about a push, which only reaches `code`. That is
-why the outputs of `triage`, `code` and `build` repeat them.
+The head of `factory.yaml` says how to read it. The words in it are explained in Willow's
+[definition.md](https://github.com/jamesc/beamtalk-willow/blob/main/docs/definition.md).
+
+Your answer reaches the next stage and each later one that has `inputs` or is done by the foreman, so keep the `inputs` of a stage
+that needs it. What you say when asked about a push only reaches `code`. That is why the outputs of `code` and `build` repeat it.
 
 **The definition knows none of Beamtalk's tools**, only commands of this repository: `scripts/setup-workspace.sh`
 gets a fresh clone ready, and `just` recipes are the checks. Another project would do the same, with a script
 of its own for the setup and commands of its own for the checks. To fix the tools themselves, the spec has an image, `dockerImage`
 in `runners/checkout.yaml`: `none` here, as the tools are those of your machine, and for later, with containers.
 
-No CI job checks the definition. Do it by hand, in a clone of beamtalk-ofs. It prints nothing if all is well:
+No CI job checks the definition. Do it by hand, in a checkout of this repository. No service is needed:
 
 ```bash
-beamtalk run OfsCheck main: /absolute/path/to/beamtalk/factory
+willow check --definition factory
 ```
 
 After the merge, bring it to your service as [Updating](#updating) says. A worker with another name, another

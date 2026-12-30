@@ -93,6 +93,12 @@ impl CoreErlangGenerator {
         &mut self,
         module: &Module,
     ) -> Document<'static> {
+        // The registration only describes the module, so it refuses nothing. It is
+        // what records the assumptions of the code before it, though.
+        if self.refusals_only {
+            self.take_assumptions_doc();
+            return Document::Nil;
+        }
         // Skip only if there are no class definitions AND no protocols.
         // Protocol-only files still need register_class/0 for protocol
         // registration.

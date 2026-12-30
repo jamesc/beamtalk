@@ -533,6 +533,21 @@ mod tests {
         assert!(cmd.contains("\"ERL_CRASH_DUMP_SECONDS=0\""), "{cmd}");
     }
 
+    /// BT-7460: the `.cmd` records `PATH` with delayed expansion only, as a
+    /// `PATH` with `&` or `)` would otherwise be parsed. The `sh` one is run in
+    /// `write_launcher_scripts_sh_handles_spaced_root_and_hides_cookie`, and both
+    /// in `cli_release.rs`.
+    #[test]
+    fn write_launcher_cmd_records_the_original_path() {
+        let (root, _temp) = write_scripts(true);
+        let cmd = std::fs::read_to_string(root.join("bin/orders.cmd").as_std_path()).unwrap();
+        assert!(
+            cmd.contains("set \"BEAMTALK_ORIG_PATH=set:!PATH!\""),
+            "{cmd}"
+        );
+        assert!(!cmd.contains("%PATH%"), "{cmd}");
+    }
+
     /// BT-5126 / BT-5185: no verb may put a cookie on the `erl` command line,
     /// in `ERL_AFLAGS` or in an `-args_file` (all of them expand into the
     /// BEAM's argv): not the real one and not a placeholder. The cookie goes
@@ -602,6 +617,7 @@ mod tests {
             "#!/bin/sh\nfor a; do echo \"ARG[$a]\"; done\necho \"AFLAGS=$ERL_AFLAGS\"\n\
              echo \"RELEASECOOKIE=$RELEASE_COOKIE\"\necho \"HOME=$HOME\"\n\
              echo \"COOKIEHOME=$BEAMTALK_COOKIE_HOME\"\necho \"ORIG=$BEAMTALK_ORIG_HOME\"\n\
+             echo \"ORIGPATH=$BEAMTALK_ORIG_PATH\"\n\
              echo \"FILE=$(cat \"$HOME/.erlang.cookie\")\"\n\
              echo \"DIRMODE=$(stat -c %a \"$HOME\" 2>/dev/null || stat -f %Lp \"$HOME\")\"\n\
              echo \"FILEMODE=$(stat -c %a \"$HOME/.erlang.cookie\" 2>/dev/null || stat -f %Lp \"$HOME/.erlang.cookie\")\"\n",
@@ -640,6 +656,10 @@ mod tests {
             assert!(stdout.contains("FILE=s3cr3t-cookie\n"), "{verb}: {stdout}");
             assert!(
                 stdout.contains("ORIG=set:/the/real/home\n"),
+                "{verb}: {stdout}"
+            );
+            assert!(
+                stdout.contains(&format!("ORIGPATH=set:{path}\n")),
                 "{verb}: {stdout}"
             );
             let home = stdout

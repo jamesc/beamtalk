@@ -22,6 +22,9 @@ start(_StartType, _StartArgs) ->
     %% release node booted with a private cookie home gets the real one back.
     _ = beamtalk_cookie_home:restore(),
 
+    %% BT-7460: before any program is started, which would inherit the variable.
+    ok = beamtalk_original_path:capture(),
+
     %% BT-7008: before any class of a release that is started in the foreground, whose
     %% stdin is empty, can read it. A launcher that calls this too finds it done.
     ok = beamtalk_null_stdin:end_input_if_null(),

@@ -41,13 +41,15 @@ use tracing::{debug, info, instrument, warn};
 
 mod compile_source;
 mod source_chunk;
+#[cfg(test)]
+pub(crate) use compile_source::{AnalysedSource, analyse_source};
+pub(crate) use compile_source::{
+    CheckedSource, check_source, compile_source_with_bindings, diagnostics_are_errors,
+    report_findings,
+};
 pub use compile_source::{
     ClassHierarchyContext, CompileContext, CoreErlangInput, ProvisionSink, compile_source,
     report_alias_collisions, write_core_erlang_with_bindings,
-};
-pub(crate) use compile_source::{
-    analyse_source_with_bindings, codegen_refusal, compile_source_with_bindings,
-    diagnostics_are_errors,
 };
 #[cfg(test)]
 pub(crate) use source_chunk::SOURCE_CHUNK;
