@@ -731,7 +731,7 @@ missing.
 #### `load-tests` — Load the Project's Test Files (BT-2557)
 
 Load the project's `test/` `.bt` files into the live image so subsequent
-`list-tests` / `test-all` calls (the LiveView IDE's Tests page) see them. Plain
+`list-tests` / `test-all` calls see them (the LiveView IDE's Tests page sends the second). Plain
 `load-project` defaults to `include_tests=false`, so a freshly-opened project
 loads only `src/` and the test catalogue starts empty. This op delegates to the
 same incremental sync as `load-project`, scoped to the project's `test/`
