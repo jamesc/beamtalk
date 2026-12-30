@@ -492,7 +492,7 @@ Actor subclass: Mailer
 ```
 
 - `Class#selector` is a method, and `Class class#selector` one on the class side. An inherited method can be named too.
-- In `beamtalk doc` and the IDE the class or method is a link. If there is none with this name, it is text.
+- In `beamtalk doc` and the IDE the class or method is a link. If there is none with this name, it is text. `beamtalk doc` has no entry for a method that comes from a `field:` or `state:` declaration, so there it is text too.
 - Text in brackets after it is shown without the brackets: *Value: for immutable data*.
 
 ### Method Categories

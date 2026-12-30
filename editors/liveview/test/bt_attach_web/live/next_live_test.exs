@@ -4521,6 +4521,39 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(open(conn, "/next"), "h1", "Counter")
     end
 
+    # The page of a test that is not loaded, with these `@see` lines, and how often it asked
+    # for the methods of Counter.
+    defp with_sees(conn, sees) do
+      over = %{"comment" => Enum.map_join(sees, "\n", &"@see #{&1}")}
+
+      Stub.put_test_files(
+        [Stub.test_file_class("UnloadedTest", @tests_of_counter, over)],
+        "ready"
+      )
+
+      asked = fn ->
+        Enum.count(Stub.calls(), &(&1 == {:browse_protocols, "Counter", "instance"}))
+      end
+
+      before = asked.()
+      view = open(conn, "/next/code/UnloadedTest")
+      {view, asked.() - before}
+    end
+
+    test "`@see` finds a method of a test that is not loaded", %{conn: conn} do
+      {view, 0} = with_sees(conn, ["UnloadedTest#testUp", "UnloadedTest#no"])
+      up = ~s|.doc-see a[href="/next/code/UnloadedTest/instance/testUp"]|
+      assert has_element?(view, up, "UnloadedTest » testUp")
+      assert has_element?(view, ".doc-see li", "UnloadedTest » no")
+      refute has_element?(view, ".doc-see a", "» no")
+    end
+
+    test "`@see` lines that name methods of one class ask for it once", %{conn: conn} do
+      {_view, one} = with_sees(conn, ["Counter#a"])
+      assert one > 0
+      assert {_view, ^one} = with_sees(conn, ["Counter#a", "Counter#b", "Counter#c"])
+    end
+
     test "who sends a method counts the tests that are not loaded", %{conn: conn} do
       not_loaded("reading")
       view = open(conn, "/next/code/Counter/instance/increment")

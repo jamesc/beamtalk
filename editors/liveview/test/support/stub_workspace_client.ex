@@ -1202,6 +1202,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   end
 
   def browse_protocols(class, side) do
+    record({:browse_protocols, class, side})
+
     selectors =
       cond do
         side == "instance" and class == "Subprocess" ->

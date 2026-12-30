@@ -8,8 +8,8 @@
 -moduledoc """
 The `@see` lines of a doc comment, which are shown as one list at its end (BT-7492).
 
-`beamtalk_interface` (`:help`, `Beamtalk help:`) and `beamtalk_repl_docs` (the
-editor's hover) show a comment with `text/1`. `beamtalk doc`
+`beamtalk_interface` (`:help`, `Beamtalk help:`) shows a comment with `text/1`, and
+`beamtalk_repl_docs` (the editor's hover of a class) the list with `format/1`. `beamtalk doc`
 (`crates/beamtalk-cli/src/commands/doc/see.rs`) and the IDE (`BtAttach.DocFormat.See`)
 have the same rules; `doc_see_cases.json` has the cases all three are tested with.
 """.

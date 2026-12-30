@@ -350,20 +350,42 @@ defmodule BtAttachWeb.Live.Next.Code do
   def see(doc, rows, ctx) do
     {_body, sees} = See.split(doc)
 
-    for %{selector: selector, side: side} = see when selector != nil <- sees,
-        Enum.any?(rows, &(name(&1) == see.class)),
-        from = with_method([see.class | Enum.reverse(ancestors(rows, see.class))], see, ctx),
-        into: %{},
-        do: {see.name, Paths.method(from, side, selector)}
+    # Each class is asked once, however many lines name a method of it.
+    {found, _asked} =
+      for(%{selector: selector} = see when selector != nil <- sees, do: see)
+      |> Enum.filter(fn see -> Enum.any?(rows, &(name(&1) == see.class)) end)
+      |> Enum.map_reduce(%{}, fn see, asked ->
+        line = [see.class | Enum.reverse(ancestors(rows, see.class))]
+        {from, asked} = with_method(line, see, asked, rows, ctx)
+        {from && {see.name, Paths.method(from, see.side, see.selector)}, asked}
+      end)
+
+    found |> Enum.reject(&is_nil/1) |> Map.new()
   end
 
-  defp with_method(classes, %{side: side, selector: selector}, ctx) do
-    Enum.find(classes, fn class ->
-      class
-      |> protocol_sections(side, ctx)
-      |> Enum.any?(&(%{selector: selector, side: side} in &1.methods))
-    end)
+  defp with_method([], _see, asked, _rows, _ctx), do: {nil, asked}
+
+  defp with_method([class | above], %{side: side} = see, asked, rows, ctx) do
+    asked = Map.put_new_lazy(asked, {class, side}, fn -> selectors(class, side, rows, ctx) end)
+
+    if see.selector in asked[{class, side}],
+      do: {class, asked},
+      else: with_method(above, see, asked, rows, ctx)
   end
+
+  defp selectors(class, side, rows, ctx) do
+    sections =
+      case unloaded(rows, class) do
+        nil -> protocol_sections(class, side, ctx)
+        row -> file_sections(row, rows, class)
+      end
+
+    for s <- sections, %{side: ^side, selector: selector} <- s.methods, do: selector
+  end
+
+  # The row of a class that is only in a test file.
+  defp unloaded(rows, class),
+    do: Enum.find(rows, &(name(&1) == class and TestFiles.unloaded?(&1)))
 
   # The classes that have every method the protocol asks for, the project's first.
   defp conforming(rows, protocol, ctx) do
@@ -496,7 +518,7 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   # A superclass can be in a test file that is not loaded either.
   defp sections(rows, class, ctx) do
-    case Enum.find(rows, &(name(&1) == class and TestFiles.unloaded?(&1))) do
+    case unloaded(rows, class) do
       nil -> loaded_sections(class, rows, ctx)
       row -> file_sections(row, rows, class)
     end

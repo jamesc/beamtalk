@@ -78,7 +78,7 @@ fn see_html(see: &See, classes: &HashMap<String, &ClassInfo>) -> String {
         (Some(_), Some(address)) => format!("[{}]({address})", markdown_escape(&see.name)),
         (Some(_), None) => markdown_escape(&see.name),
         // So that no block starts here.
-        (None, _) if see.name.starts_with(|c: char| c.is_ascii_punctuation()) => {
+        (None, _) if see.name.starts_with(['#', '>', '-', '+']) || see.name.starts_with("* ") => {
             format!("\\{}", see.name)
         }
         (None, _) => see.name.clone(),

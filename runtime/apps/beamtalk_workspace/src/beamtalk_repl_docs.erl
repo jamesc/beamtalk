@@ -701,7 +701,9 @@ format_method_output(ClassName, SelectorBin, DefiningClass, {Signature, DocText,
     Doc =
         case DocText of
             none -> <<>>;
-            Text -> iolist_to_binary([<<"\n\n">>, beamtalk_doc_see:text(Text)])
+            %% As written: the editor's hover shows it as Markdown, and `BtAttach.DocFormat`
+            %% makes a list of its `@see` lines.
+            Text -> iolist_to_binary([<<"\n\n">>, Text])
         end,
     iolist_to_binary([Header, TagLine, Inherited, SignatureLine, Doc]).
 

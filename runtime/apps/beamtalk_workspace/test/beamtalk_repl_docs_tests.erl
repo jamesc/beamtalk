@@ -420,6 +420,13 @@ format_class_output_with_see_also_test() ->
     ?assert(binary:match(Result, <<"Actor">>) =/= nomatch),
     ?assert(binary:match(Result, <<"immutable data">>) =/= nomatch).
 
+%% The hover shows it as Markdown, in which the lines of a list for a terminal are one.
+format_method_output_keeps_see_lines_test() ->
+    Doc = <<"Text.\n\n@see Actor (for processes)\n@see Object">>,
+    Help = beamtalk_repl_docs:format_method_output('A', <<"b">>, 'A', {<<"b">>, Doc, []}),
+    Hover = beamtalk_repl_ops_dev_complete:hover_markdown(method, Help),
+    ?assertEqual(<<"    == A >> b ==\n      b\n\n", Doc/binary>>, Hover).
+
 format_class_output_no_see_also_test() ->
     Result = beamtalk_repl_docs:format_class_output(
         'MyClass',

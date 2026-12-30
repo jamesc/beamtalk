@@ -815,7 +815,7 @@ mod tests {
         let classes = known.iter().map(|c| (c.name.clone(), c)).collect();
         let html = render_doc_comment(
             "Text.\n\n@see Actor (for `x` and <b>)\n@see Actor#withTimeout: (for y)\n\
-             @see Actor - z\n@see Actor#printString\n@see # no\n@see Actor#*\n\n## Examples",
+             @see Actor - z\n@see Actor#printString\n@see # no\n@see [a](https://b.example)\n@see `c`\n@see Actor#*\n\n## Examples",
             &classes,
         );
         assert_eq!(
@@ -825,7 +825,8 @@ mod tests {
              <li><a href=\"Actor.html#withTimeout--ms\">Actor » withTimeout:</a> for y</li>\n\
              <li><a href=\"Actor.html\">Actor</a> - z</li>\n\
              <li><a href=\"Object.html#printString\">Actor » printString</a></li>\n\
-             <li># no</li>\n<li>Actor » *</li>\n</ul>\n"
+             <li># no</li>\n<li><a href=\"https://b.example\">a</a></li>\n<li><code>c</code></li>\n\
+             <li>Actor » *</li>\n</ul>\n"
         );
         assert!(!render_doc_comment("Text.", &classes).contains("See also"));
     }
@@ -926,7 +927,7 @@ mod tests {
             is_internal: false,
             doc_comment: None,
             methods: vec![MethodInfo {
-                selector: "SELX".to_string(),
+                selector: "parentMethod".to_string(),
                 signature: "parentMethod".into(),
                 doc_comment: None,
                 line_number: None,
