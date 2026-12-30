@@ -93,7 +93,8 @@ impl TypeChecker {
     ///
     /// The annotation is the declared type of the local and wins over any
     /// inferred position type, exactly as in `x :: T := expr`. It is trusted,
-    /// not tested at runtime. For a tuple position whose type is known, an
+    /// not tested at runtime. For a tuple position, or an element of a
+    /// collection ([`Self::sequence_positions`]), whose type is known, an
     /// incompatible annotation draws the same assignment-mismatch warning as
     /// `x :: T := expr`.
     pub(in crate::semantic_analysis::type_checker) fn bind_annotated_destructure_vars(
@@ -108,6 +109,10 @@ impl TypeChecker {
                 &Self::non_nil_type(value_ty, &self.structural_cx()),
                 elements.len(),
             ),
+            Pattern::Array { elements, .. } | Pattern::List { elements, .. } => self
+                .sequence_positions(pattern, value_ty, hierarchy)
+                .and_then(|(element, _)| element)
+                .map(|element| vec![element; elements.len()]),
             _ => None,
         };
         let mut annotated: Vec<(
@@ -287,6 +292,47 @@ impl TypeChecker {
         env.set_local(binding.name.clone(), narrowed);
     }
 
+    /// The type of the elements, if known, and of the rest of a collection
+    /// `pattern` over a value of type `position` (BT-5301, BT-7418): a `T` and
+    /// a `List(T)` over a `List(T)`. The destructuring form
+    /// ([`Pattern::Array`]) reads an `Array(T)` too, and its rest is a
+    /// collection of the same class. It names the places of a pair
+    /// (`#[name, value] := pair asArray`), where the elements of mixed type are
+    /// not all of either type: those stay unknown.
+    fn sequence_positions(
+        &self,
+        pattern: &Pattern,
+        position: &InferredType,
+        hierarchy: &ClassHierarchy,
+    ) -> Option<(Option<InferredType>, InferredType)> {
+        let destructures = matches!(pattern, Pattern::Array { .. });
+        let sequence = Self::non_nil_type(position, &self.structural_cx());
+        let InferredType::Known {
+            class_name,
+            type_args,
+            ..
+        } = &sequence
+        else {
+            return None;
+        };
+        let [element] = type_args.as_slice() else {
+            return None;
+        };
+        if !(WellKnownClass::List.is(class_name)
+            || (destructures && WellKnownClass::Array.is(class_name)))
+        {
+            return None;
+        }
+        // A recursive alias may stand for a union (ADR 0164).
+        let normal = self.cx(hierarchy).head_normal_if_alias(element);
+        let mixed = matches!(
+            normal.as_ref().unwrap_or(element),
+            InferredType::Union { .. }
+        );
+        let element = (!(destructures && mixed)).then(|| element.clone());
+        Some((element, sequence))
+    }
+
     /// Walk `pattern`, which is matched against a value of type `position`
     /// (`None` when unknown), typing its variables from the position (BT-5351):
     /// a plain variable binds the position type (`Dynamic` where the position
@@ -298,7 +344,8 @@ impl TypeChecker {
     /// The walk also emits the map-pattern key warning (BT-5361): each
     /// `Pattern::Map` with a known `position` is checked by
     /// `warn_map_pattern_keys`, so every caller must pass `Some(position)`.
-    /// Array elements have no position type and are not checked.
+    /// The elements of a pattern over a `List(T)` (or an `Array(T)`, in a
+    /// destructuring) have the position `T` ([`Self::sequence_positions`]).
     fn narrow_in_position(
         &mut self,
         pattern: &Pattern,
@@ -338,29 +385,21 @@ impl TypeChecker {
                     self.narrow_in_position(&segment.value, None, narrow_types, hierarchy, env);
                 }
             }
-            Pattern::Array { elements, .. } => {
-                for e in elements {
-                    self.narrow_in_position(e, None, narrow_types, hierarchy, env);
-                }
+            Pattern::Array {
+                elements,
+                rest: tail,
+                ..
             }
-            // BT-5301: over a `List(T)` an element is a `T` and the tail a
-            // `List(T)`.
-            Pattern::List { elements, tail, .. } => {
-                let list = position
-                    .map(|p| Self::non_nil_type(p, &self.structural_cx()))
-                    .filter(|p| {
-                        matches!(p, InferredType::Known { class_name, type_args, .. }
-                        if WellKnownClass::List.is(class_name) && type_args.len() == 1)
-                    });
-                let element = match &list {
-                    Some(InferredType::Known { type_args, .. }) => type_args.first(),
-                    _ => None,
-                };
+            | Pattern::List { elements, tail, .. } => {
+                let (element, sequence) = position
+                    .and_then(|p| self.sequence_positions(pattern, p, hierarchy))
+                    .unzip();
+                let element = element.flatten();
                 for e in elements {
-                    self.narrow_in_position(e, element, narrow_types, hierarchy, env);
+                    self.narrow_in_position(e, element.as_ref(), narrow_types, hierarchy, env);
                 }
                 if let Some(t) = tail {
-                    self.narrow_in_position(t, list.as_ref(), narrow_types, hierarchy, env);
+                    self.narrow_in_position(t, sequence.as_ref(), narrow_types, hierarchy, env);
                 }
             }
             Pattern::Map { pairs, .. } => {
@@ -426,7 +465,9 @@ impl TypeChecker {
         ),
     ) {
         match pattern {
-            Pattern::Tuple { elements, .. } => {
+            Pattern::Tuple { elements, .. }
+            | Pattern::Array { elements, .. }
+            | Pattern::List { elements, .. } => {
                 for (i, e) in elements.iter().enumerate() {
                     if let Pattern::Type { binding, class, .. } = e {
                         visit(binding, class, Some(i));
@@ -434,15 +475,8 @@ impl TypeChecker {
                         Self::collect_type_patterns(e, &mut |b, c, _| visit(b, c, None));
                     }
                 }
-            }
-            Pattern::Array { elements, .. } => {
-                for e in elements {
-                    Self::collect_type_patterns(e, &mut |b, c, _| visit(b, c, None));
-                }
-            }
-            Pattern::List { elements, tail, .. } => {
-                for e in elements.iter().chain(tail.as_deref()) {
-                    Self::collect_type_patterns(e, &mut |b, c, _| visit(b, c, None));
+                if let Pattern::List { tail: Some(t), .. } = pattern {
+                    Self::collect_type_patterns(t, &mut |b, c, _| visit(b, c, None));
                 }
             }
             Pattern::Map { pairs, .. } => {
@@ -730,12 +764,30 @@ impl TypeChecker {
         // For `self.<field>` keys, resolve via the class
         // hierarchy using the `self` binding in the env.
         if let EnvKey::SelfField(field_name) = var_key
-            && let Some(InferredType::Known { class_name, .. }) = env.get_local("self")
-            && let Some(field_type) = hierarchy.state_field_type(&class_name, field_name)
+            && let Some(InferredType::Known {
+                class_name,
+                type_args,
+                ..
+            }) = env.get_local("self")
+            && let Some(owner) = hierarchy.field_owner(&class_name, field_name)
+            && let Some(field_type) = owner.state_types.get(field_name)
         {
+            // BT-7418: in `Gen(Template) subclass: Box` the inherited `field:
+            // item :: T` holds a `Template`, as its getter answers one.
+            let subst = if owner.name == class_name {
+                type_resolver::SubstitutionMap::new()
+            } else {
+                Self::build_inherited_substitution_map(
+                    aliases,
+                    hierarchy,
+                    &class_name,
+                    &type_args,
+                    &owner.name,
+                )
+            };
             return aliases.resolve_declared_type(
-                &field_type,
-                &type_resolver::SubstitutionMap::new(),
+                field_type,
+                &subst,
                 protocol_registry,
                 TypeStringContext::Declared,
             );
