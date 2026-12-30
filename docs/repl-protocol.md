@@ -783,7 +783,7 @@ job and `cancel-tests` is an alias of `interrupt` for the run id, so the
 message is the job rule's `Interrupted`, BT-5934). If `cancel-tests`
 reaches the node before the run has registered, the run does not start and
 answers the same error. Without `run`, a test op cannot be stopped this way.
-`cancel-tests` is `change`, like the ops it stops; LiveView's Tests pane Stop
+`cancel-tests` is `change`, like the ops it stops; LiveView's Tests page Stop
 sends it, and so does Stop in the Workspace of `/next` for `:test` and `:sync`. Run ids are node-wide, not per session or connection, so any `change`
 client that knows an id can stop that run: a client should use an id that
 cannot be guessed (LiveView sends 144 random bits).

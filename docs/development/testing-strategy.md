@@ -559,7 +559,7 @@ beamtalk test --property-seed random --property-cases 10000 --property-timeout-c
 
 `BEAMTALK_PROPERTY_SEED` and `BEAMTALK_PROPERTY_CASES` are the same options as variables. The REPL
 protocol's `test` op and MCP's `test` tool take `propertySeed`, `propertyCases` and `propertyReplay`.
-The LiveView Tests pane has no control and runs the defaults. A property is one test under the 0.5 s
+The LiveView Tests page has no control and runs the defaults. A property is one test under the 0.5 s
 budget and the 30 s timeout, so at 100 cases a case has about 5 ms; lower `propertyCases` or make the
 cases cheaper before raising a timeout. The engine stops by case count, never by time.
 
