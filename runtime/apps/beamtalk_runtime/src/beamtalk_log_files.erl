@@ -295,7 +295,7 @@ formatter(json) ->
 formatter(text) ->
     Sender =
         {beamtalk_class, [beamtalk_class, ">>", beamtalk_selector, " "], [{mfa, [mfa, " "], []}]},
-    {logger_formatter, #{
+    {beamtalk_text_formatter, #{
         template => [time, " [", level, "] ", Sender, msg, "\n"], single_line => true
     }}.
 

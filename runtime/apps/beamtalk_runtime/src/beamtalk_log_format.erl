@@ -19,7 +19,8 @@ Extracted to avoid duplicating identical logic between
     format_domain/1,
     format_mfa/1,
     format_mfa_or/2,
-    report_chardata/2
+    report_chardata/2,
+    to_binary/1
 ]).
 
 -doc "Format the timestamp from OTP logger metadata as an ISO 8601 UTC binary.".
@@ -68,6 +69,15 @@ format_mfa_or({M, F, A} = Mfa, _Default) when is_atom(M), is_atom(F), is_integer
     beamtalk_stack_frame:raw_mfa(Mfa);
 format_mfa_or(_, Default) ->
     Default.
+
+-doc "Encode a log's text as UTF-8. What comes after bytes that are no text is left out.".
+-spec to_binary(unicode:chardata()) -> binary().
+to_binary(Chardata) ->
+    case unicode:characters_to_binary(Chardata) of
+        Bin when is_binary(Bin) -> Bin;
+        {error, Encoded, _} -> Encoded;
+        {incomplete, Encoded, _} -> Encoded
+    end.
 
 -doc """
 Render a logger report to chardata using the event's `report_cb` (arity 1 or

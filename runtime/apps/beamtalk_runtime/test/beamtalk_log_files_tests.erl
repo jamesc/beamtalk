@@ -48,6 +48,8 @@ log_files_test_() ->
                 fun a_program_cannot_hide_a_line/1,
                 fun other_handlers_get_no_more_than_before/1,
                 fun secrets_under_a_key_of_loggers_own/1,
+                fun metadata_cannot_forge_a_line/1,
+                fun control_characters_are_escaped/1,
                 fun crash_reports_are_as_in_the_nodes_log/1,
                 fun transcript_output_is_no_line/1,
                 fun filters_are_external_funs/1,
@@ -421,6 +423,37 @@ secrets_under_a_key_of_loggers_own(Dir) ->
     [Line] = lines(Text),
     ?assertEqual(nomatch, binary:match(Line, <<"S3CRET">>)),
     ?assertMatch({match, _}, re:run(Line, "login$")).
+
+%% BT-7500: `logger` has keys of these names itself. A `gl` that is no process made the
+%% send raise, and a `time` that is no number broke the formatter.
+metadata_cannot_forge_a_line(Dir) ->
+    Requests = add(Dir, requests, #{}),
+    Year = {beamtalk_string, <<"1999">>},
+    send(warning, <<"real">>, #{
+        log => requests, time => Year, gl => 1, pid => 2, line => 3, level => debug, msg => Year
+    }),
+    [Line] = lines(Requests),
+    Decoded = json:decode(Line),
+    ?assertMatch(
+        #{
+            <<"level">> := <<"warning">>,
+            <<"msg">> := <<"real">>,
+            <<"meta_time">> := <<"1999">>,
+            <<"meta_msg">> := <<"1999">>,
+            <<"meta_gl">> := <<"1">>,
+            <<"meta_pid">> := <<"2">>,
+            <<"meta_line">> := <<"3">>
+        },
+        Decoded
+    ),
+    ?assertEqual(list_to_binary(pid_to_list(self())), maps:get(<<"pid">>, Decoded)),
+    ?assertNotMatch(<<"1999", _/binary>>, maps:get(<<"time">>, Decoded)).
+
+control_characters_are_escaped(Dir) ->
+    Text = add(Dir, text, #{format => text}),
+    send(info, <<"GET /\r\e[2Kforged">>, #{log => text}),
+    [Line] = lines(Text),
+    ?assertMatch({_, _}, binary:match(Line, <<"GET /\\r\\e[2Kforged">>)).
 
 %%====================================================================
 %% Crash reports, output, debug targets
