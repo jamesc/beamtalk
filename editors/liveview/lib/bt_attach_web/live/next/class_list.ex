@@ -4,7 +4,7 @@
 defmodule BtAttachWeb.Live.Next.ClassList do
   @moduledoc """
   The list on the left of the Code view of `/next`: which groups there are, what is in
-  each, and how they look.
+  each, and how they look. The Tests view has the test classes of it (`test_groups/6`).
 
   The package comes first and what kind of thing it is second. The project is on top
   under its name, then the dependencies, each under its own, then the standard library.
@@ -175,6 +175,49 @@ defmodule BtAttachWeb.Live.Next.ClassList do
       "" -> packages(rows, places, order, open, project, others)
       query -> [found(rows, places, others, String.downcase(query))]
     end
+  end
+
+  @doc """
+  The test classes `rows` as groups like those of `groups/7`, by the folders of their files.
+  Those of `failed` stand in a group of their own on top. `closed` has the keys of the
+  groups that are folded: the others are open.
+  """
+  def test_groups(rows, places, filter, closed, project, failed) do
+    case String.trim(filter) do
+      "" ->
+        {bad, rest} = Enum.split_with(rows, &(&1["name"] in failed))
+
+        top =
+          if bad == [],
+            do: [],
+            else: [group("failed", "Failed", 0, nil, length(bad), fn -> ordered(bad, "az") end)]
+
+        top ++ test_packages(rest, places, closed, project)
+
+      query ->
+        group = found(rows, places, [], String.downcase(query))
+        [%{group | rows: Enum.sort_by(group.rows, &(&1.name not in failed))}]
+    end
+  end
+
+  # The project first, then the others by name.
+  defp test_packages(rows, places, closed, project) do
+    rows
+    |> Enum.group_by(&places[&1["name"]].package)
+    |> Enum.sort_by(fn {package, _members} -> {package != :project, to_string(package)} end)
+    |> Enum.flat_map(fn {package, members} ->
+      key = package_key(package)
+      folders = for row <- members, do: folder_key(key, places[row["name"]].folder)
+      open = MapSet.difference(MapSet.new([key | folders]), closed)
+      {top, folders} = classes(key, 0, members, places, "folders", open)
+
+      title =
+        if package == :project,
+          do: project[:name] || "This project",
+          else: package || "Package unknown"
+
+      nest(group(key, title, 0, open, length(members), top), folders)
+    end)
   end
 
   defp found(rows, places, others, q) do
@@ -370,7 +413,7 @@ defmodule BtAttachWeb.Live.Next.ClassList do
       assigns
       |> assign(:error, Code.others_error(assigns.others))
       |> assign(
-        :groups,
+        :shown_groups,
         groups(
           assigns.rows,
           assigns.places,
@@ -382,6 +425,25 @@ defmodule BtAttachWeb.Live.Next.ClassList do
         )
       )
 
+    ~H"""
+    <.drawn
+      groups={@shown_groups}
+      shown={@shown}
+      toggle="toggle_group"
+      none={@error == nil && (@unsure || "Nothing matches.")}
+    />
+    <p :if={@error} class="trouble" role="alert"><.words text={@error} /></p>
+    """
+  end
+
+  attr :groups, :list, required: true, doc: "as of `groups/7` or `test_groups/6`"
+  attr :shown, :string, required: true, doc: "the address of the row that is on the page"
+  attr :toggle, :string, required: true, doc: "the event that folds a group"
+  attr :none, :any, required: true, doc: "what to say when the filter finds nothing"
+
+  @doc "Groups, one below the other. A row can have a `tone` for its note, and `more` of it
+  for screen readers."
+  def drawn(assigns) do
     ~H"""
     <div
       :for={group <- @groups}
@@ -396,7 +458,7 @@ defmodule BtAttachWeb.Live.Next.ClassList do
           :if={group.open != nil and group.to}
           type="button"
           class="fold"
-          phx-click="toggle_group"
+          phx-click={@toggle}
           phx-value-key={group.key}
           aria-expanded={to_string(group.open)}
           aria-label={"Contents of the package #{group.title}"}
@@ -417,11 +479,13 @@ defmodule BtAttachWeb.Live.Next.ClassList do
           :if={group.open != nil and group.to == nil}
           type="button"
           class="fold"
-          phx-click="toggle_group"
+          phx-click={@toggle}
           phx-value-key={group.key}
           aria-expanded={to_string(group.open)}
+          title={group.title}
         >
-          <.chevron />{group.title} <span :if={group.count} class="tally">{group.count}</span>
+          <.chevron /><span class="cut">{group.title}</span>
+          <span :if={group.count} class="tally">{group.count}</span>
         </button>
       </h2>
       <.link
@@ -431,14 +495,15 @@ defmodule BtAttachWeb.Live.Next.ClassList do
         class={["item", row.to == @shown && "on"]}
         style={"--d:#{row.depth}"}
       >
-        <span class="cut">{row.name}</span>
-        <span :if={row.note} class="note">{row.note}</span>
+        <span class="row-text">
+          <span class="cut">{row.name}</span>
+          <span :if={row.note} class={["note", row[:tone]]}>
+            {row.note}<span :if={row[:more]} class="sr">{row.more}</span>
+          </span>
+        </span>
       </.link>
-      <p :if={group.key == "found" and group.rows == [] and @error == nil} class="mute pad">
-        {@unsure || "Nothing matches."}
-      </p>
+      <p :if={group.key == "found" and group.rows == [] and @none} class="mute pad">{@none}</p>
     </div>
-    <p :if={@error} class="trouble" role="alert"><.words text={@error} /></p>
     """
   end
 end

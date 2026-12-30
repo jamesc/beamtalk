@@ -22,6 +22,7 @@
       <.tab to={Paths.changes()} on={@view == :changes}>
         Changes<span :if={@changes != []} class="count">{length(@changes)}</span>
       </.tab>
+      <.tab to={Paths.tests()} on={@view == :testing}>Tests<Tests.tally state={assigns} /></.tab>
     </nav>
     <button
       :if={@view != :changes}
@@ -30,7 +31,7 @@
       phx-click="toggle_list"
       aria-expanded={to_string(@list_open)}
     >
-      {if @list_open, do: "Close list", else: if(@view == :code, do: "Classes", else: "List")}
+      {if @list_open, do: "Close list", else: if(@view == :objects, do: "List", else: "Classes")}
     </button>
     <span :if={@role != :owner} class="mute small">Look only</span>
     <.logout current_user={assigns[:current_user]} class="link" />
@@ -124,13 +125,6 @@
           >
             New<span class="sr"> class</span>
           </button>
-          <.link
-            patch={Paths.tests()}
-            class="link"
-            aria-current={(@place == :tests and not shut?(assigns)) && "page"}
-          >
-            Tests
-          </.link>
         </span>
       </div>
       <p :if={@rows_error} class="trouble" role="alert"><.words text={@rows_error} /></p>
@@ -152,6 +146,14 @@
              }),
              do: shown_row(%{package: @package, alias: @alias, erlang: @erlang, page: @page})
         }
+      />
+    </nav>
+
+    <nav :if={@view == :testing} class="list" aria-label="Test classes">
+      <p :if={@rows_error} class="trouble" role="alert"><.words text={@rows_error} /></p>
+      <Tests.list
+        state={assigns}
+        shown={if @place == :test_class and not shut?(assigns), do: @params["class"]}
       />
     </nav>
 
@@ -238,7 +240,7 @@
         <%!-- ── Code: a class ─────────────────────────────────────────── --%>
         <section
           :if={
-            @view == :code and @place != :tests and @page == nil and @uses == nil and
+            @view == :code and @page == nil and @uses == nil and
               @erlang == nil and @alias == nil and @package == nil and @text == nil and @attached
           }
           class="empty"
@@ -514,7 +516,7 @@
           </p>
         </section>
 
-        <Tests.page :if={@place == :tests and @attached} state={assigns} />
+        <Tests.page :if={@view == :testing and @attached} state={assigns} />
 
         <%!-- ── Code: a type alias ───────────────────────────────────── --%>
         <section :if={@view == :code and @alias}>
@@ -1074,9 +1076,7 @@
 
           <div :if={match?(%{files: [_ | _]}, @git)} class="block">
             <h2 class="part">On disk, not committed</h2>
-            <p class="mute">
-              <span :if={@git.branch}>Branch <span class="mono">{@git.branch}</span>. </span>Tick what goes into the next commit.
-            </p>
+            <p class="mute">Tick what goes into the next commit.</p>
             <div :for={file <- @git.files}>
               <div class="line">
                 <label class="file">
@@ -1135,18 +1135,22 @@
               </div>
             </div>
             <p :if={@git.cut} class="mute">There are more files; the list is cut.</p>
+            <Branch.line branch={@branch} naming={@naming} waiting role={@role} />
             <form :if={@role == :owner} phx-submit="commit" class="line" id="commit-form">
-              <label class="sr" for="commit-in">What changed</label>
+              <label class="sr" for="commit-in">Commit message</label>
               <input
                 id="commit-in"
                 name="message"
                 class="field"
                 value={@commit_message}
-                placeholder="What changed"
+                placeholder="Commit message"
                 autocomplete="off"
               />
               <button type="submit" class="btn" phx-disable-with="Committing…">Commit</button>
             </form>
+          </div>
+          <div :if={match?(%{files: []}, @git)} class="block">
+            <Branch.line branch={@branch} naming={@naming} waiting={false} role={@role} />
           </div>
           <.trouble :if={@commit_error}><.words text={@commit_error} /></.trouble>
           <p :if={@committed} role="status" class="good lines">{@committed}</p>

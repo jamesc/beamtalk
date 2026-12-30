@@ -476,10 +476,31 @@ ops() ->
             <<"git-commit">>,
             beamtalk_repl_ops_git,
             [<<"message">>],
+            [<<"branch">>],
+            workspace,
+            save,
+            <<
+                "Commit the staged index through system `git`, so hooks and signing apply; with "
+                "`branch`, only while that one is checked out."
+            >>
+        ),
+        e(
+            <<"git-branch">>,
+            beamtalk_repl_ops_git,
+            [],
+            [],
+            always,
+            read,
+            <<"The branch, the remote it goes to and that remote's default branch, without asking the remote.">>
+        ),
+        e(
+            <<"git-new-branch">>,
+            beamtalk_repl_ops_git,
+            [<<"name">>],
             [],
             workspace,
             save,
-            <<"Commit the staged index through system `git`, so hooks and signing apply.">>
+            <<"Make the branch `name` here and go to it; what is not committed comes along.">>
         ),
         e(
             <<"git-revert-file">>,

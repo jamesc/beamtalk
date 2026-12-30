@@ -91,6 +91,7 @@ workspace_ops() ->
         <<"git-stage">>,
         <<"git-unstage">>,
         <<"git-commit">>,
+        <<"git-new-branch">>,
         <<"git-revert-file">>,
         flush,
         'flush:',

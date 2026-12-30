@@ -35,8 +35,8 @@ defmodule BtAttach.Agent.PermissionTest do
 
     for {value, in_ask, in_auto} <- [
           {nil, ask, :allow},
-          {"allow", :allow, :allow},
-          {"unknown", ask, ask}
+          {:allow, :allow, :allow},
+          {:unknown, ask, ask}
         ] do
       may = if value, do: %{"files" => value}, else: %{}
       assert decide.(:ask, may, []) == in_ask
@@ -45,14 +45,14 @@ defmodule BtAttach.Agent.PermissionTest do
     end
 
     for mode <- [:ask, :auto, :wary] do
-      assert {:deny, reason} = decide.(mode, %{"files" => "off"}, ["change_class_comment"])
+      assert {:deny, reason} = decide.(mode, %{"files" => :off}, ["change_class_comment"])
       assert Permission.refused?(reason)
     end
 
     # The key is about files and comments, and not about code.
     code = %{request | "tool_name" => "mcp__beamtalk__save_method", "tool_input" => %{}}
 
-    for value <- ["off", "allow"] do
+    for value <- [:off, :allow] do
       may = %{"files" => value}
       assert Permission.decide(code, :ask, MapSet.new(), [], [], may) == {:ask, "save_method"}
     end
@@ -111,6 +111,15 @@ defmodule BtAttach.Agent.PermissionTest do
         do: assert(decide(tool, mode) == :allow)
 
     for tool <- ~w(Task TaskStop TaskOutput), do: assert({:deny, _} = decide(tool, :auto))
+  end
+
+  test "looking up tools asks nothing, and is there only with a server of the person" do
+    request = %{"tool_name" => "ToolSearch", "tool_input" => %{"query" => "issues"}}
+
+    for mode <- [:ask, :auto, :wary] do
+      assert Permission.decide(request, mode, MapSet.new(), @reading, ["linear"]) == :allow
+      assert {:deny, _} = Permission.decide(request, mode, MapSet.new(), @reading, [])
+    end
   end
 
   test "allowing a kind allows that kind" do

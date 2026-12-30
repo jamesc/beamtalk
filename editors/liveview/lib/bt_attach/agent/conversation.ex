@@ -472,8 +472,8 @@ defmodule BtAttach.Agent.Conversation do
     state = reached(state, request)
 
     # What others wrote may be behind a change, so then a person looks at it.
-    may = IdeConfig.agent_may()
-    may = if state.used == [], do: may, else: Map.reject(may, &(elem(&1, 1) == "allow"))
+    may = IdeConfig.agent_rights()
+    may = if state.used == [], do: may, else: Map.reject(may, &(elem(&1, 1) == :allow))
 
     case Permission.decide(request, mode, state.allowed, reading, names, may) do
       {:ask, kind} ->
@@ -1306,7 +1306,7 @@ defmodule BtAttach.Agent.Conversation do
   # since then is not allowed any more.
   defp settle(state, match?, answer) do
     {settled, open} = Enum.split_with(state.questions, match?)
-    may = if answer == :allow and settled != [], do: IdeConfig.agent_may(), else: %{}
+    may = if answer == :allow and settled != [], do: IdeConfig.agent_rights(), else: %{}
 
     for question <- settled do
       {pid, _, _} = state.worker

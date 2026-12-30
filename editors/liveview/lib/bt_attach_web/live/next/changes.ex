@@ -15,6 +15,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
   alias BtAttach.Facade
   alias BtAttach.Workspace
   alias BtAttachWeb.Live.Next.About
+  alias BtAttachWeb.Live.Next.Branch
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Files
   alias BtAttachWeb.Live.Next.Paths
@@ -661,7 +662,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
           {:none, "No commit from here: #{Code.error_text(other)}"}
       end
 
-    socket |> assign(:git, git) |> Files.again()
+    socket |> assign(:git, git) |> Branch.load() |> Files.again()
   end
 
   @doc "The files of a status that could be committed."
@@ -682,6 +683,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
   def commit(socket, message) do
     message = String.trim(message)
+    # Before the tick, which reads Git again: this is the branch that the person saw.
+    shown = Branch.shown(socket.assigns.branch)
     socket = socket |> assign(:commit_message, message) |> tick_only_file(message)
 
     cond do
@@ -696,8 +699,9 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
       true ->
         in_commit = Enum.count(socket.assigns.git.files, & &1.in)
-        ctx = RequestContext.build(socket)
-        socket = git(socket, Facade.dispatch(:git_commit, %{message: message}, ctx))
+        params = %{message: message, branch: shown}
+        reply = Facade.dispatch(:git_commit, params, RequestContext.build(socket))
+        socket = committed(socket, reply)
 
         if socket.assigns.commit_error,
           do: socket,
@@ -708,6 +712,20 @@ defmodule BtAttachWeb.Live.Next.Changes do
             )
     end
   end
+
+  # Another branch was checked out since the page was read, in a terminal for example.
+  defp committed(socket, {:error, reason} = refused) when elem(reason, 1) == :stale_branch do
+    text = Code.error_text(refused)
+
+    socket
+    |> load_git()
+    |> assign(
+      committed: nil,
+      commit_error: "Not committed: #{text}. If that is right, commit again."
+    )
+  end
+
+  defp committed(socket, reply), do: git(socket, reply)
 
   # What was just saved goes into the next commit, and so does a file that is gone
   # because its class got another name. Not a file that Git listed before, unless it was

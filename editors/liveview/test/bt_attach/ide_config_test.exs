@@ -356,20 +356,20 @@ defmodule BtAttach.IdeConfigTest do
                IdeConfig.agent_mcp(write!(tmp, ~s([agent]\nmcp = [\n  "linear",\n]\n)))
     end
 
-    test "what the agent may do", %{tmp: tmp} do
+    test "what counts for the agent, with the doubts", %{tmp: tmp} do
+      ask = Map.new(~w(files save commit push), &{&1, :ask})
+      unknown = Map.new(ask, fn {key, _} -> {key, :unknown} end)
       may = ~s([agent.may]\nfiles = "allow"\nsave = "off"\ncommit = "ask"\npush = "yes"\n)
 
-      assert IdeConfig.agent_may(write!(tmp, may)) ==
-               %{"files" => "allow", "save" => "off", "push" => "unknown"}
+      assert IdeConfig.agent_rights(write!(tmp, may)) ==
+               %{"files" => :allow, "save" => :off, "commit" => :ask, "push" => :unknown}
 
       for text <- ["", "[agent]\n", "[agent.may]\n", ~s([oidc]\nissuer = "x"\n)],
-          do: assert(IdeConfig.agent_may(write!(tmp, text)) == %{})
+          do: assert(IdeConfig.agent_rights(write!(tmp, text)) == ask)
 
-      assert IdeConfig.agent_may(tmp <> ".missing") == %{}
+      assert IdeConfig.agent_rights(tmp <> ".missing") == ask
 
       # What it says can't be known, and could be an "off".
-      unknown = Map.new(~w(files save commit push), &{&1, "unknown"})
-
       for text <- [
             "[agent.may]\nfiles = off\n",
             ~s([agent.may]\nfile = "off"\n),
@@ -378,17 +378,224 @@ defmodule BtAttach.IdeConfigTest do
             ~s([agent]\nmay.files = "off"\n),
             ~s(agent.may.files = "off"\n),
             ~s([agent]\nmay = "off"\n),
-            ~s(agent = "off"\n)
+            ~s(agent = "off"\n),
+            # Saved as Latin-1.
+            <<"[agent.may]\nfiles = \"off\" # caf", 0xE9, "\n">>
           ],
-          do: assert(IdeConfig.agent_may(write!(tmp, text)) == unknown, text)
+          do: assert(IdeConfig.agent_rights(write!(tmp, text)) == unknown, inspect(text))
 
-      assert IdeConfig.agent_may(write!(tmp, ~s([agent.may]\nfiles = "Off"\n))) ==
-               %{"files" => "unknown"}
+      assert IdeConfig.agent_rights(write!(tmp, ~s([agent.may]\nfiles = "Off"\n))) ==
+               %{ask | "files" => :unknown}
 
-      # Saved as Latin-1.
-      path = write!(tmp, <<"[agent.may]\nfiles = \"off\" # caf", 0xE9, "\n">>)
-      assert IdeConfig.agent_may(path) == unknown
-      assert IdeConfig.agent_mcp(path) == {:error, "ide.toml is not UTF-8 text"}
+      # A name that isn't known takes an "off" from nobody, and lets nothing go.
+      text = ~s([agent.may]\nfiles = "allow"\nsave = "off"\ncomit = "off"\n)
+      assert IdeConfig.agent_rights(write!(tmp, text)) == %{unknown | "save" => :off}
+    end
+
+    defp add(name, path),
+      do: IdeConfig.change(["agent"], &%{"mcp" => Enum.uniq((&1["mcp"] || []) ++ [name])}, path)
+
+    test "a server is named and taken out, and the rest stays", %{tmp: tmp} do
+      source = ~s([agent]\nprovider = "claude" # me\n\n# Roles\n[oidc.roles]\nowner = ["a"]\n)
+      path = write!(tmp, source)
+      File.chmod!(path, 0o640)
+
+      assert add("linear", path) == :ok
+      assert add("github", path) == :ok
+      assert add("linear", path) == :ok
+      list = ~s(mcp = ["linear", "github"]\n)
+      assert File.read!(path) == String.replace(source, "# me\n", "# me\n" <> list)
+
+      assert IdeConfig.change(["agent"], &%{"mcp" => &1["mcp"] -- ["linear"]}, path) == :ok
+      assert IdeConfig.agent_mcp(path) == ["github"]
+      assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o640
+      assert Path.wildcard(path <> ".*") == []
+    end
+
+    test "a new ide.toml is the person's only, and a link stays a link", %{tmp: tmp} do
+      dir = tmp <> ".d"
+      on_exit(fn -> File.rm_rf(dir) end)
+      path = Path.join(dir, "ide.toml")
+      assert add("linear", path) == :ok
+      assert File.read!(path) == ~s([agent]\nmcp = ["linear"]\n)
+      assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
+
+      link = Path.join(dir, "link.toml")
+      File.ln_s!("ide.toml", link)
+      assert add("github", link) == :ok
+      assert File.read_link!(link) == "ide.toml"
+      assert IdeConfig.agent_mcp(path) == ["linear", "github"]
+    end
+
+    test "a file that can't be changed cleanly stays as it is", %{tmp: tmp} do
+      for {source, why} <- [
+            {~s([agent]\nmcp = [\n  "linear",\n]\n), "parse error"},
+            {~s([agent]\nmcp = ["a"]\nmcp = ["b"]\n), "parse error"}
+          ] do
+        path = write!(tmp, source)
+        assert {:error, sentence} = add("github", path)
+        assert sentence =~ why
+        assert sentence =~ "by hand"
+        assert File.read!(path) == source
+      end
+
+      File.rm!(tmp)
+      File.mkdir!(tmp)
+      assert {:error, _} = add("github", tmp)
+    end
+
+    test "a link behind a link leads where the system goes", %{tmp: tmp} do
+      dir = tmp <> ".d"
+      on_exit(fn -> File.rm_rf(dir) end)
+      File.mkdir_p!(Path.join(dir, "dots/deep"))
+      File.mkdir_p!(Path.join(dir, "home"))
+      real = Path.join(dir, "dots/ide.toml")
+      # Where the text of the link would lead: `home/` and not `dots/`.
+      other = Path.join(dir, "home/ide.toml")
+      File.write!(real, "[agent]\n")
+      File.write!(other, "# Another file\n")
+      File.ln_s!(Path.join(dir, "dots/deep"), Path.join(dir, "home/sub"))
+      link = Path.join(dir, "link.toml")
+      File.ln_s!("home/sub/../ide.toml", link)
+
+      assert add("linear", link) == :ok
+      assert File.read!(real) == ~s([agent]\nmcp = ["linear"]\n)
+      assert File.read!(other) == "# Another file\n"
+
+      loop = Path.join(dir, "loop.toml")
+      File.ln_s!("loop.toml", loop)
+      assert {:error, "ide.toml is a link that leads nowhere" <> _} = add("linear", loop)
+    end
+
+    test "a file with a second name stays as it is", %{tmp: tmp} do
+      path = write!(tmp, "[agent]\n")
+      second = path <> ".second"
+      on_exit(fn -> File.rm(second) end)
+      File.ln!(path, second)
+      assert {:error, "ide.toml has another name" <> _} = add("linear", path)
+      assert File.read!(path) == "[agent]\n"
+    end
+
+    test "all values of a change are written, or none", %{tmp: tmp} do
+      path = write!(tmp, ~s([agent.tools.linear]\nask = ["get"]\nallow = []\n))
+      tools = ["agent", "tools", "linear"]
+      to_allow = fn %{"ask" => ["get"], "allow" => []} -> %{"ask" => [], "allow" => ["get"]} end
+      assert IdeConfig.change(tools, to_allow, path) == :ok
+      assert IdeConfig.agent_tools("linear", path) == %{others: :ask, tools: %{"get" => :allow}}
+
+      source = File.read!(path)
+      wrong = fn _ -> %{"allow" => ["x"], "headers" => ["y"]} end
+      assert {:error, _} = IdeConfig.change(tools, wrong, path)
+      assert File.read!(path) == source
+    end
+
+    test "only the agent's settings can be written", %{tmp: tmp} do
+      path = write!(tmp, "[agent]\n")
+
+      for {table, key, value} <- [
+            {["oidc"], "issuer", "x"},
+            {["oidc", "roles"], "owner", ["x"]},
+            {["agent"], "mcp", "linear"},
+            {["agent"], "x\n[oidc]\nissuer", "x"},
+            {["agent", "may"], "force", "allow"},
+            {["agent", "may"], "commit", "banana"},
+            {["agent"], "start", "banana"},
+            {["agent", "tools"], "others", "allow"},
+            {["agent", "tools", "a]\n[oidc"], "others", "allow"},
+            {["agent", "tools", "a.b"], "others", "allow"}
+          ] do
+        assert {:error, _} = IdeConfig.change(table, fn _ -> %{key => value} end, path)
+        assert File.read!(path) == "[agent]\n"
+      end
+    end
+
+    test "what the agent may do", %{tmp: tmp} do
+      ask = %{"files" => :ask, "save" => :ask, "commit" => :ask, "push" => :ask}
+      assert IdeConfig.agent_may(tmp) == ask
+      assert IdeConfig.agent_start(tmp) == :confirm
+      assert IdeConfig.agent_mcp_trusted(tmp) == []
+
+      path =
+        write!(tmp, """
+        [agent]
+        start = "auto"
+        mcp_trusted = ["linear"]
+        [agent.may]
+        files = "allow"
+        save = "Allow"
+        commit = ["allow"]
+        push = "off"
+        force = "allow"
+        """)
+
+      assert IdeConfig.agent_may(path) == %{ask | "files" => :allow, "push" => :off}
+      assert IdeConfig.agent_start(path) == :auto
+      assert IdeConfig.agent_mcp_trusted(path) == ["linear"]
+
+      # A file with a mistake anywhere allows nothing.
+      File.write!(path, "[agent.may]\nfiles = \"allow\"\n[agent]\nn = 1\n")
+      assert IdeConfig.agent_may(path) == ask
+
+      File.write!(path, "[agent]\nmay = \"allow\"\ntools = \"allow\"\nstart = \"x\"\n")
+      assert IdeConfig.agent_may(path) == ask
+      assert IdeConfig.agent_tools("linear", path) == %{others: :ask, tools: %{}}
+      assert IdeConfig.agent_start(path) == :confirm
+    end
+
+    test "a tool in two lists has the stricter choice", %{tmp: tmp} do
+      path =
+        write!(tmp, """
+        [agent.tools.linear]
+        others = "allow"
+        allow = ["a", "b", "c"]
+        ask = ["b", "c"]
+        off = ["c"]
+        """)
+
+      assert IdeConfig.agent_tools("linear", path) ==
+               %{others: :allow, tools: %{"a" => :allow, "b" => :ask, "c" => :off}}
+
+      assert IdeConfig.agent_tools("github", path) == %{others: :ask, tools: %{}}
+    end
+
+    test "a mistake among a server's tools allows nothing", %{tmp: tmp} do
+      for wrong <- [
+            ~s(off = "delete"),
+            ~s(ask = "delete"),
+            ~s(Off = ["delete"]),
+            ~s("off" = ["delete"]),
+            ~s(off = ["del\\x65te"]),
+            ~s(off = ["delete"]\noff = ["other"]),
+            ~s([agent.tools.linear.off]\ndelete = "x")
+          ] do
+        path =
+          write!(tmp, ~s([agent.tools.linear]\nothers = "allow"\nallow = ["get"]\n#{wrong}\n))
+
+        tools = IdeConfig.agent_tools("linear", path)
+        assert tools.others == :ask
+        refute :allow in Map.values(tools.tools)
+      end
+    end
+
+    test "nothing in the file makes the start fall over", %{tmp: tmp} do
+      for source <- [
+            ~s(oidc = "x"\n),
+            ~s(oidc = ["x"]\n),
+            String.replace(@full, "ACME_SECRET", "A=B"),
+            String.replace(@full, "ACME_SECRET", ~S(A\u0000B))
+          ],
+          do: assert({:error, <<_, _::binary>>} = IdeConfig.load(write!(tmp, source)))
+    end
+
+    test "pages that write at the same time lose nothing", %{tmp: tmp} do
+      path = write!(tmp, "[agent]\n")
+      names = for n <- 1..20, do: "s#{n}"
+
+      assert names
+             |> Task.async_stream(&add(&1, path))
+             |> Enum.all?(&(&1 == {:ok, :ok}))
+
+      assert Enum.sort(IdeConfig.agent_mcp(path)) == Enum.sort(names)
     end
 
     test "the model and the effort", %{tmp: tmp} do
