@@ -310,6 +310,8 @@ the whole project for each file. With it, the classes and protocols of the files
 `batch_interfaces/2' take the place of the ones that are loaded (BT-7240), and
 `batch_failed => [Path]' names those of the files that did not load. `batch_ahead => true' says that
 none of them is loaded yet: the file is compiled for when the others before it are (BT-7297).
+`batch_gone_classes => [Name]' and `batch_gone_files => [Path]' are what the load takes out at its
+end, the classes by name and the protocols by file: the compiler does not see them (BT-7464).
 Returns `{ok, #{core_erlang, module_name, classes, warnings}}',
 `{ok, protocol_definition, #{core_erlang, module_name, protocols, warnings}}',
 or `{error, Diagnostics}'.
@@ -1841,7 +1843,9 @@ do_compile(Port, Source, Options) ->
                 Request1#{
                     project_batch => ProjectBatch,
                     batch_failed => maps:get(batch_failed, Options, []),
-                    batch_ahead => maps:get(batch_ahead, Options, false)
+                    batch_ahead => maps:get(batch_ahead, Options, false),
+                    batch_gone_classes => maps:get(batch_gone_classes, Options, []),
+                    batch_gone_files => maps:get(batch_gone_files, Options, [])
                 };
             _ ->
                 Request1

@@ -133,7 +133,8 @@ pub(super) struct FilePackage {
 /// load, the classes and protocols of the load's files are the new ones, not those of the live
 /// image (BT-7240, [`crate::batch`]). With `batch_ahead` in the request none of them is loaded yet,
 /// and the two indexes become what they will be when the load gets to the file (BT-7297). That is
-/// an error for a load, or a file, that is not known here.
+/// an error for a load, or a file, that is not known here. What the load takes out at its end is not
+/// there for its files ([`Gone`]).
 pub(super) fn request_package_of_file(
     request: &Map,
     scope: &RequestScope,
@@ -151,17 +152,18 @@ pub(super) fn request_package_of_file(
             unpinned: HashSet::new(),
         });
     };
+    let gone = Gone::of(request);
     let ImageProtocols {
         infos,
         defs,
         sources,
-    } = image_protocols(request, scope)?;
-    let failed = match map_get(request, "batch_failed") {
-        Some(Term::List(paths)) => paths.elements.iter().filter_map(term_to_string).collect(),
-        _ => BTreeSet::new(),
-    };
+    } = image_protocols_without(request, scope, &gone.files)?;
+    let failed = texts(request, "batch_failed");
     let interfaces = crate::batch::interfaces(&token, failed, &defs).unwrap_or_default();
     let mut classes = image_classes(request);
+    classes.retain(|class| !gone.classes.contains(class.name.as_str()));
+    class_module_index.retain(|name, _| !gone.classes.contains(name));
+    class_superclass_index.retain(|name, _| !gone.classes.contains(name));
     if map_get(request, "batch_ahead").and_then(term_to_bool) == Some(true) {
         let path = map_get(request, "source_path").and_then(term_to_string);
         let mut image = crate::batch::Image {
@@ -199,6 +201,32 @@ pub(super) fn request_package_of_file(
     })
 }
 
+/// What a project load takes out once its files are loaded, and what the live image has until then
+/// (BT-7464). The files are compiled for the time after that, as `beamtalk build` does.
+struct Gone {
+    /// The classes, by name.
+    classes: BTreeSet<String>,
+    /// The files whose protocols go: another package can have a protocol of the same name.
+    files: BTreeSet<String>,
+}
+
+impl Gone {
+    fn of(request: &Map) -> Self {
+        Self {
+            classes: texts(request, "batch_gone_classes"),
+            files: texts(request, "batch_gone_files"),
+        }
+    }
+}
+
+/// The texts in the list `key` of the request, none if it has no such list.
+fn texts(request: &Map, key: &str) -> BTreeSet<String> {
+    match map_get(request, key) {
+        Some(Term::List(texts)) => texts.elements.iter().filter_map(term_to_string).collect(),
+        _ => BTreeSet::new(),
+    }
+}
+
 /// The superclass that the live image gives the entry it has for each protocol
 /// among its classes. `Protocol` is sealed, so nothing else has it.
 const PROTOCOL_CLASS: &str = "Protocol";
@@ -223,9 +251,31 @@ struct ImageProtocols {
 }
 
 fn image_protocols(request: &Map, scope: &RequestScope) -> Result<ImageProtocols, Term> {
+    image_protocols_without(request, scope, &BTreeSet::new())
+}
+
+/// [`image_protocols`] but for those that are declared in one of the files `gone`.
+fn image_protocols_without(
+    request: &Map,
+    scope: &RequestScope,
+    gone: &BTreeSet<String>,
+) -> Result<ImageProtocols, Term> {
     let mut defs = Vec::new();
     let mut sources = ProtocolSourceMap::new();
-    for protocol in carried_protocols(request, scope)? {
+    let (going, staying): (Vec<_>, Vec<_>) = carried_protocols(request, scope)?
+        .into_iter()
+        .partition(|protocol| {
+            protocol
+                .path
+                .as_ref()
+                .is_some_and(|path| gone.contains(path))
+        });
+    let stays = |name: &str| staying.iter().any(|protocol| protocol.name == name);
+    let mut registered = extract_protocol_registry(request);
+    registered.retain(|info| {
+        stays(&info.name) || !going.iter().any(|protocol| info.name == protocol.name)
+    });
+    for protocol in staying {
         let package = protocol.package.as_deref();
         defs.extend(parse_protocol_def(&protocol.name, &protocol.text, package));
         insert_protocol_source(
@@ -239,7 +289,7 @@ fn image_protocols(request: &Map, scope: &RequestScope) -> Result<ImageProtocols
         );
     }
     Ok(ImageProtocols {
-        infos: protocol_infos(extract_protocol_registry(request), &defs),
+        infos: protocol_infos(registered, &defs),
         defs,
         sources,
     })

@@ -9,6 +9,7 @@
 //! failures, and its `Result` alias.
 
 use beamtalk_core::source_analysis::Span;
+use ecow::EcoString;
 use std::fmt;
 use thiserror::Error;
 
@@ -100,6 +101,8 @@ pub enum CodeGenError {
         erlang_name: String,
         /// The later of the two uses.
         span: Option<Span>,
+        /// The instance method whose signature that use is in.
+        method: Option<EcoString>,
     },
 
     /// A construct whose writes must reach the code after it got to a lowering
@@ -242,6 +245,8 @@ pub enum CodeGenError {
         variable: String,
         /// Source location.
         location: String,
+        /// The position of the block or the assignment.
+        span: Span,
     },
 
     /// Block arity mismatch in nil-testing method.
@@ -256,6 +261,8 @@ pub enum CodeGenError {
         selector: String,
         /// The actual arity of the block.
         arity: usize,
+        /// The position of the block.
+        span: Span,
     },
 
     /// Block arity mismatch with method-specific hint.
@@ -272,6 +279,8 @@ pub enum CodeGenError {
         actual: usize,
         /// Method-specific fix suggestion.
         hint: String,
+        /// The position of the block.
+        span: Span,
     },
 }
 
@@ -330,13 +339,30 @@ impl CodeGenError {
         match self {
             CodeGenError::UnsupportedFeature { span, .. }
             | CodeGenError::UnmappedPrimitive { span, .. }
+            | CodeGenError::DuplicateMethod { span, .. }
             | CodeGenError::AliasTypeNameCollision { span, .. }
             | CodeGenError::WriteNotThreaded { span, .. } => *span,
             CodeGenError::FieldAssignmentInUnsupportedBlock { span, .. }
             | CodeGenError::ValueSelfFieldAssignmentInMatchArm { span, .. }
-            | CodeGenError::ValueSelfMutationLostAcrossNestedLoop { span, .. } => Some(*span),
-            _ => None,
+            | CodeGenError::ValueSelfMutationLostAcrossNestedLoop { span, .. }
+            | CodeGenError::LocalMutationInStoredClosure { span, .. }
+            | CodeGenError::BlockArityMismatch { span, .. }
+            | CodeGenError::BlockArityError { span, .. } => Some(*span),
+            CodeGenError::Internal(_) | CodeGenError::Format(_) => None,
         }
+    }
+
+    /// The error's text without the ` at offset N` that some variants end in, for
+    /// a consumer that shows the position itself.
+    pub(in crate::core_erlang) fn message_without_offset(mut self) -> String {
+        if let CodeGenError::UnsupportedFeature { span, .. }
+        | CodeGenError::UnmappedPrimitive { span, .. }
+        | CodeGenError::DuplicateMethod { span, .. }
+        | CodeGenError::WriteNotThreaded { span, .. } = &mut self
+        {
+            *span = None;
+        }
+        self.to_string()
     }
 }
 
@@ -386,12 +412,13 @@ mod tests {
     }
 
     #[test]
-    fn span_returns_none_for_block_arity_mismatch() {
+    fn span_returns_the_block_of_a_block_arity_mismatch() {
         let err = CodeGenError::BlockArityMismatch {
             selector: "ifNotNil:".to_string(),
             arity: 2,
+            span: Span::new(0, 5),
         };
-        assert_eq!(err.span(), None);
+        assert_eq!(err.span(), Some(Span::new(0, 5)));
     }
 
     #[test]
@@ -425,6 +452,7 @@ mod tests {
         let err = CodeGenError::BlockArityMismatch {
             selector: "ifNotNil:".to_string(),
             arity: 2,
+            span: Span::new(0, 5),
         };
         let s = err.to_string();
         assert!(s.contains("ifNotNil:"), "expected 'ifNotNil:' in: {s}");

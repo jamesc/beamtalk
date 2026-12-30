@@ -48,6 +48,7 @@ clear_all_tables() ->
             ets:delete_all_objects(beamtalk_xref_references),
             ets:delete_all_objects(xref_class_gen),
             ets:delete_all_objects(beamtalk_xref_state_vars),
+            ets:delete_all_objects(beamtalk_xref_site_keys),
             S
         end)
     catch
@@ -1135,6 +1136,196 @@ purge_method_removes_one_method_test_() ->
             )
         end)
     ]}.
+
+%% BT-7464: the rows of a class are deleted by the keys that it wrote. Whatever the order of loads,
+%% reloads and removals, the index has what the classes have now, and nothing else.
+index_follows_every_change_test_() ->
+    {foreach, fun setup/0, fun cleanup/1, [
+        {"one after the other", fun() ->
+            Rand = rand:seed_s(exsss, 7464),
+            {_, Classes, Last} = lists:foldl(
+                fun(_, {R0, Classes0, _}) ->
+                    {R1, Change} = random_change(R0),
+                    ok = make_change(Change),
+                    Classes1 = changed(Change, Classes0),
+                    ?assertEqual({Change, indexed(Classes1)}, {Change, live_rows()}),
+                    {R1, Classes1, Change}
+                end,
+                {Rand, #{}, none},
+                lists:seq(1, 400)
+            ),
+            assert_no_stale_rows(Last, Classes)
+        end},
+        %% As two syncs do, each with classes of its own that share all selectors and references.
+        {"two at once", fun() ->
+            Self = self(),
+            Workers = [
+                spawn_link(fun() -> Self ! {self(), change_many(Mine, Seed)} end)
+             || {Mine, Seed} <- [{[c1, c2], 1}, {[c3, c4], 2}]
+            ],
+            All = [
+                receive
+                    {W, Classes} -> Classes
+                end
+             || W <- Workers
+            ],
+            Classes = lists:foldl(fun maps:merge/2, #{}, All),
+            ?assertEqual(indexed(Classes), live_rows()),
+            assert_no_stale_rows(all, Classes)
+        end}
+    ]}.
+
+change_many(Mine, Seed) ->
+    {_, Classes} = lists:foldl(
+        fun(_, {R0, Classes0}) ->
+            {R1, Change} = random_change(R0, Mine),
+            ok = make_change(Change),
+            {R1, changed(Change, Classes0)}
+        end,
+        {rand:seed_s(exsss, Seed), #{}},
+        lists:seq(1, 200)
+    ),
+    Classes.
+
+random_change(R) -> random_change(R, [c1, c2, c3, c4]).
+
+random_change(R0, Classes) ->
+    {Class, R1} = pick(Classes, R0),
+    {Kind, R2} = pick([register, register, reload, purge, purge_method], R1),
+    case Kind of
+        purge ->
+            {R2, {purge, Class}};
+        purge_method ->
+            {Selector, R3} = pick([m1, m2, m3], R2),
+            {ClassSide, R4} = pick([true, false], R3),
+            {R4, {purge_method, Class, ClassSide, Selector}};
+        _ ->
+            {Entries, R3} = lists:foldl(
+                fun({Selector, ClassSide}, {Acc, S0}) ->
+                    {Has, S1} = pick([true, false], S0),
+                    %% A class can name itself and the others.
+                    {Sent, S2} = pick([s1, s2, s3], S1),
+                    {Named, S3} = pick([c1, c2, c3, c4], S2),
+                    Entry = #{
+                        selector => Selector,
+                        class_side => ClassSide,
+                        line => 1,
+                        sends => [#{selector => S, line => 2} || S <- [Sent, common]],
+                        references => [#{class => Named, line => 3}]
+                    },
+                    {[Entry || Has] ++ Acc, S3}
+                end,
+                {[], R2},
+                [{S, Side} || S <- [m1, m2, m3], Side <- [true, false]]
+            ),
+            {R3, {Kind, Class, Entries}}
+    end.
+
+pick(List, R0) ->
+    {N, R1} = rand:uniform_s(length(List), R0),
+    {lists:nth(N, List), R1}.
+
+make_change({register, Class, Entries}) ->
+    beamtalk_xref:register_class(Class, Entries);
+make_change({reload, Class, Entries}) ->
+    ok = beamtalk_xref:purge_class(Class),
+    beamtalk_xref:register_class(Class, Entries);
+make_change({purge, Class}) ->
+    beamtalk_xref:purge_class(Class);
+make_change({purge_method, Class, ClassSide, Selector}) ->
+    beamtalk_xref:purge_method(Class, ClassSide, Selector).
+
+changed({purge, Class}, Classes) ->
+    maps:remove(Class, Classes);
+changed({purge_method, Class, ClassSide, Selector}, Classes) ->
+    Classes#{
+        Class => [
+            E
+         || #{selector := S, class_side := Side} = E <- maps:get(Class, Classes, []),
+            {S, Side} =/= {Selector, ClassSide}
+        ]
+    };
+changed({_, Class, Entries}, Classes) ->
+    Classes#{Class => Entries}.
+
+indexed(Classes) ->
+    Rows = fun(Field, Key) ->
+        lists:sort([
+            {maps:get(Key, Site), Class, Side, Selector}
+         || {Class, Entries} <- maps:to_list(Classes),
+            #{selector := Selector, class_side := Side} = Entry <- Entries,
+            Site <- maps:get(Field, Entry)
+        ])
+    end,
+    {Rows(sends, selector), Rows(references, class)}.
+
+live_rows() ->
+    Rows = fun(Keys, Read) ->
+        lists:sort([
+            {Key, Owner, Side, Method}
+         || Key <- Keys, #{owner := Owner, class_side := Side, method := Method} <- Read(Key)
+        ])
+    end,
+    {
+        Rows([s1, s2, s3, common], fun beamtalk_xref:senders_of/1),
+        Rows([c1, c2, c3, c4], fun beamtalk_xref:references_to/1)
+    }.
+
+%% Readers ignore the rows of an older generation, so a delete that misses some is only seen here.
+assert_no_stale_rows(Change, Classes) ->
+    ok = beamtalk_test_wait:sync(beamtalk_xref),
+    {Sent, Named} = indexed(Classes),
+    Methods = lists:append(maps:values(Classes)),
+    ?assertEqual(
+        {Change, length(Methods), length(Sent), length(Named)},
+        {
+            Change,
+            ets:info(beamtalk_xref_methods, size),
+            ets:info(beamtalk_xref_senders, size),
+            ets:info(beamtalk_xref_references, size)
+        }
+    ).
+
+%% BT-7464: a scan of these tables for each class made up a third of a big project's load.
+deletes_scan_no_table_test_() ->
+    {foreach, fun setup/0, fun cleanup/1, [
+        ?_test(begin
+            Xref = whereis(beamtalk_xref),
+            ok = register_counter(),
+            1 = erlang:trace(Xref, true, [call, {tracer, self()}]),
+            1 = erlang:trace_pattern({ets, select_delete, 2}, true, []),
+            try
+                ok = register_counter(),
+                ok = beamtalk_xref:purge_method('Counter', false, 'increment'),
+                ok = beamtalk_xref:purge_class('Counter'),
+                ok = beamtalk_test_wait:sync(beamtalk_xref)
+            after
+                erlang:trace(Xref, false, [call]),
+                erlang:trace_pattern({ets, select_delete, 2}, false, [])
+            end,
+            Ref = erlang:trace_delivered(Xref),
+            ?awaitMessage({trace_delivered, Xref, Ref}, 1000),
+            Keys = [
+                Key
+             || {Table, [{{Key, _}, _, _}]} <- select_deletes(Xref),
+                %% Small: one row for each state variable.
+                Table =/= beamtalk_xref_state_vars
+            ],
+            ?assert(lists:member('+', Keys)),
+            ?assert(lists:member({'Counter', false, 'increment'}, Keys)),
+            ?assertEqual([], [Key || Key <- Keys, has_wildcard(Key)])
+        end)
+    ]}.
+
+has_wildcard(Key) when is_tuple(Key) -> lists:any(fun has_wildcard/1, tuple_to_list(Key));
+has_wildcard(Key) -> Key =:= '_'.
+
+select_deletes(Xref) ->
+    receive
+        {trace, Xref, call, {ets, select_delete, [Table, Spec]}} ->
+            [{Table, Spec} | select_deletes(Xref)]
+    after 0 -> []
+    end.
 
 %%====================================================================
 %% build_method_entry/5 — runtime xref-entry construction

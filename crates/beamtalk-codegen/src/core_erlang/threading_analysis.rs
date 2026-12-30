@@ -970,6 +970,7 @@ impl CoreErlangGenerator {
             return Err(CodeGenError::LocalMutationInStoredClosure {
                 variable: variable.clone(),
                 location: location(),
+                span,
             });
         }
 

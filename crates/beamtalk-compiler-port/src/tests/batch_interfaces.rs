@@ -92,3 +92,58 @@ fn a_request_without_its_fields_is_refused() {
         );
     }
 }
+
+/// BT-7464: a load takes out what is gone at its end, so the image still has it. Its files are
+/// compiled for the time after that.
+#[test]
+fn compile_does_not_see_what_the_load_takes_out() {
+    let texts = |texts: &[&str]| {
+        let texts: Vec<Term> = texts.iter().map(|text| binary(text)).collect();
+        Term::from(eetf::List::from(texts))
+    };
+    let compiled = |source: &str, classes: &[&str], files: &[&str]| {
+        let mut request = compile_request(source);
+        let protocol = Term::from(Map::from([
+            (atom("name"), binary("Ranked")),
+            (
+                atom("text"),
+                binary("Protocol define: Ranked\n  < other -> Boolean\n\n  one -> Integer => 1\n"),
+            ),
+            (atom("path"), binary("ranked.bt")),
+        ]));
+        for (key, value) in [
+            ("project_batch", binary("gone")),
+            (
+                "class_superclass_index",
+                Term::from(Map::from([(binary("Base"), binary("Object"))])),
+            ),
+            (
+                "class_module_index",
+                Term::from(Map::from([(binary("Base"), binary("bt@base"))])),
+            ),
+            (
+                "protocol_sources",
+                Term::from(eetf::List::from(vec![protocol])),
+            ),
+            ("batch_gone_classes", texts(classes)),
+            ("batch_gone_files", texts(files)),
+        ] {
+            request.map.insert(atom(key), value);
+        }
+        handle_compile(&request)
+    };
+    // A superclass that is not there makes the class an actor, with a warning.
+    let below = "Base subclass: Low\n  low => 1\n";
+    let warnings = |classes: &[&str]| {
+        let answer = compiled(below, classes, &["ranked.bt"]);
+        assert_eq!(response_status(&answer).as_deref(), Some("ok"));
+        response_warning_messages(&answer).join("\n")
+    };
+    assert_eq!(warnings(&["Other"]), "");
+    assert!(warnings(&["Base"]).contains("Superclass `Base` is not loaded"));
+    let user = "Value subclass: User\n  uses: Ranked\n\n  < other => true\n";
+    for (file, status) in [("other.bt", "ok"), ("ranked.bt", "error")] {
+        let answer = compiled(user, &["Base"], &[file]);
+        assert_eq!(response_status(&answer).as_deref(), Some(status), "{file}");
+    }
+}

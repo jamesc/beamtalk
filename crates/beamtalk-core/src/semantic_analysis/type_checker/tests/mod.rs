@@ -151,6 +151,7 @@ mod bt7404_early_return_in_inferred_type;
 mod bt7418_class_of_a_value;
 mod bt7433_conditional_write_join;
 mod bt7435_match_arm_write_join;
+mod bt7462_inherited_field_type;
 mod cast_and_sync_send;
 mod destructure_and_extension;
 mod dynamic_and_blocks;

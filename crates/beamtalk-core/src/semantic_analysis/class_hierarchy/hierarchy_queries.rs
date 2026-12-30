@@ -16,6 +16,7 @@ use std::ops::ControlFlow;
 use super::ClassHierarchy;
 use super::class_info::{
     AutoConstructors, ClassInfo, DirectConstructors, InitializeAssignsSummary, MethodInfo,
+    SuperclassTypeArg,
 };
 use super::declared_type::DeclaredType;
 
@@ -1047,6 +1048,52 @@ impl ClassHierarchy {
                 ControlFlow::Continue(())
             }
         })
+    }
+
+    /// The declared type of the field `field_name` as `class_name` has it
+    /// (BT-7462): [`Self::state_field_type`], with the type parameters of the
+    /// class that declares it replaced by what `class_name` and the classes
+    /// between them give. In `Slot(Template) subclass: Box` the inherited
+    /// `state: item :: T` is a `Template`; in `Slot(U) subclass: Forward(U)`
+    /// it is a `U`.
+    ///
+    /// Below a superclass without type arguments (`Slot subclass: Raw`)
+    /// nothing says what `T` is, and it stays as declared (BT-7030).
+    #[must_use]
+    pub fn inherited_field_type(&self, class_name: &str, field_name: &str) -> Option<DeclaredType> {
+        let owner = self.field_owner(class_name, field_name)?;
+        let declared = owner.state_types.get(field_name)?;
+        // What the parameters of the class at hand stand for.
+        let mut bindings: Vec<(EcoString, DeclaredType)> = Vec::new();
+        let mut below: Option<&ClassInfo> = None;
+        for info in self.ancestors(class_name) {
+            let arguments: Vec<DeclaredType> = match below {
+                None => info
+                    .type_params
+                    .iter()
+                    .map(|name| DeclaredType::simple(name.clone()))
+                    .collect(),
+                Some(below) => below
+                    .superclass_type_args
+                    .iter()
+                    .map(|argument| match argument {
+                        SuperclassTypeArg::ParamRef { param_index } => {
+                            bindings.get(*param_index).map_or_else(
+                                || DeclaredType::simple("Dynamic"),
+                                |(_, bound)| bound.clone(),
+                            )
+                        }
+                        SuperclassTypeArg::Concrete { declared } => declared.substitute(&bindings),
+                    })
+                    .collect(),
+            };
+            bindings = info.type_params.iter().cloned().zip(arguments).collect();
+            if info.name == owner.name {
+                break;
+            }
+            below = Some(info);
+        }
+        Some(declared.substitute(&bindings))
     }
 
     /// Returns whether a state field carries an explicit default value,

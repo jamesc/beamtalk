@@ -80,7 +80,7 @@ pub(in crate::core_erlang) struct MethodFrame<'a> {
     /// `(source_text, source_path)` in effect before `enter` swapped in a
     /// flattened provision's protocol source (ADR 0127 §3); `None` when the
     /// method is the class's own and nothing was swapped.
-    prev_source: Option<(Option<String>, Option<String>)>,
+    prev_source: Option<(Option<super::source_text::SourceText>, Option<String>)>,
     /// ADR 0133 Phase 3 (BT-3911): the enclosing body's per-body generator
     /// state ([`BodyState`]), parked here for the method's body, which starts
     /// from the default (a body lowered inside another one, a `ClassBuilder`
@@ -183,7 +183,9 @@ impl<'a> MethodFrame<'a> {
                 let prev_path = generator.source_path.clone();
                 let prev_text = generator
                     .source_text
-                    .replace(protocol_source.text.to_string());
+                    .replace(super::source_text::SourceText::new(
+                        protocol_source.text.to_string(),
+                    ));
                 // A protocol with no path (REPL-defined) must not borrow the
                 // user's: its lines count through the protocol's text, so
                 // stamping them with the user's file would name a line of a

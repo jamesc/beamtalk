@@ -126,7 +126,7 @@ quietly ignored.
 |-------|-------------|
 | **File**, **FileHandle** | File system operations |
 | **Subprocess**, **ReactiveSubprocess** | OS process execution; `close` ends the program and its actor ([ADR 0051](ADR/0051-subprocess-execution.md)) |
-| **OS**, **System** | Platform info and system operations (`System findExecutable: "git"` → the program's path or `nil`; `System processorCount` → how many processors Beamtalk can use; `System memory` and `processCount` → bytes in use and processes running) |
+| **OS**, **System** | Platform info and system operations (`System findExecutable: "git"` → the program's path or `nil`; `System originalPath` → the `PATH` from before a release was started; `System processorCount` → how many processors Beamtalk can use; `System memory` and `processCount` → bytes in use and processes running) |
 | **Json** | Data serialisation (JSON) |
 | **JsonMapping**, **JsonMappable** | Declarative JSON field mapping (BT-2819) — see [§ JsonMapping](guide-collections.md#objects-as-json) |
 | **Regex** | Regular expression matching |

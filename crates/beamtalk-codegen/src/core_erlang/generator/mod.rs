@@ -200,7 +200,12 @@ pub struct CoreErlangGenerator {
     /// `State`.
     pub(in crate::core_erlang) actor_closure: Option<super::actor_state_access::ActorClosure>,
     /// Original source text for extracting method source.
-    pub(in crate::core_erlang) source_text: Option<String>,
+    pub(in crate::core_erlang) source_text: Option<super::source_text::SourceText>,
+    /// Where the last error was raised (`refusal.rs`).
+    pub(in crate::core_erlang) refusal_site: Option<super::refusal::RefusalSite>,
+    /// Whether only the module's errors are wanted
+    /// (`driver::refusal_of_analysed_module`): what cannot refuse is left out.
+    pub(in crate::core_erlang) refusals_only: bool,
     /// Source identity of each provision-bearing protocol (ADR 0127 §3);
     /// `MethodFrame::enter` swaps `source_text`/`source_path` to a flattened
     /// method's protocol's for the method's body.
@@ -723,6 +728,8 @@ impl CoreErlangGenerator {
             block_depth: 0,
             actor_closure: None,
             source_text: None,
+            refusal_site: None,
+            refusals_only: false,
             protocol_sources: std::collections::HashMap::new(),
             local_protocol_names: std::collections::HashSet::new(),
             stdlib_protocol_uses: std::collections::HashSet::new(),

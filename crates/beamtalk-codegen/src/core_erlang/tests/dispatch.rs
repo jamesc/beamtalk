@@ -3596,6 +3596,7 @@ fn test_bt2276_class_methods_wrong_arity_block_rejected_table() {
                 expected,
                 actual,
                 hint,
+                ..
             }) => {
                 assert_has(
                     &format!("[{label}] error should name the selector"),

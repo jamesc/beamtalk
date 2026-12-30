@@ -87,6 +87,8 @@ rows() ->
             maxOpenFiles, class, [[]]},
         {'bt@stdlib@system', class_processorCount, beamtalk_system, processorCount, 'System',
             processorCount, class, [[]]},
+        {'bt@stdlib@system', class_originalPath, beamtalk_system, originalPath, 'System',
+            originalPath, class, [[]]},
         {'bt@stdlib@system', 'class_findExecutable:', beamtalk_system, findExecutable, 'System',
             'findExecutable:', class, [[<<"erl">>], [<<"no_such_program_bt7267">>], [42], [Tagged]]},
         {'bt@stdlib@system', class_hostname, beamtalk_system, hostname, 'System', hostname, class, [

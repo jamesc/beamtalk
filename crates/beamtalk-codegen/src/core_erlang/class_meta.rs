@@ -203,7 +203,7 @@ impl CoreErlangGenerator {
         &self,
         module: &Module,
     ) -> Document<'static> {
-        let Some(class) = module.classes.first() else {
+        let Some(class) = module.classes.first().filter(|_| !self.refusals_only) else {
             return Document::Nil;
         };
 

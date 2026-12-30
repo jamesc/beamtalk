@@ -65,6 +65,13 @@ export ERL_EPMD_ADDRESS
 ERL_CRASH_DUMP_SECONDS=0
 export ERL_CRASH_DUMP_SECONDS
 
+# BT-7460: `erlexec` puts the directories of the Erlang it starts in front of
+# `PATH`. The node answers the one from before as `System originalPath`, and
+# takes this variable out of its environment (`beamtalk_original_path:capture/0`).
+# `PATH` is always set here: a shell started without one has its own default.
+__ORIG_PREFIX__PATH="set:$PATH"
+export __ORIG_PREFIX__PATH
+
 # BT-5127: the client verbs below (`stop`/`ping`/`rpc`/`remote_console`)
 # start distributed nodes too, and the foreground node's `vm.args` pin
 # does not reach them. Each passes `-kernel inet_dist_use_interface
