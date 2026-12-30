@@ -383,9 +383,14 @@ examples() ->
             {value, #{
                 <<"class">> => <<"Counter">>,
                 <<"selector">> => <<"increment">>,
+                <<"source">> => <<"increment => self.value + 1">>,
                 <<"version">> => <<"0f1e2d3c4b5a6978">>
             }}},
-        {<<"save-class">>, <<"save-class">>, {value, #{<<"path">> => <<"src/Greeter.bt">>}}},
+        {<<"save-class">>, <<"save-class">>,
+            {value, #{
+                <<"path">> => <<"src/Greeter.bt">>,
+                <<"source">> => <<"Object subclass: Greeter\n">>
+            }}},
         {<<"revert-method">>, <<"revert-method">>,
             {value, #{<<"class">> => <<"Counter">>, <<"selector">> => <<"increment">>}}},
         {<<"revert-entries">>, <<"revert-entries">>,

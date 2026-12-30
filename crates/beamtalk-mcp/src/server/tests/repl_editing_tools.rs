@@ -353,6 +353,37 @@ async fn save_method_reports_changelog_warnings() {
     );
 }
 
+/// BT-7486: the agent goes on with the text that was recorded.
+#[tokio::test]
+async fn a_save_answers_the_recorded_text_when_it_is_another() {
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
+        "value": {"class": "Counter", "path": "src/x.bt", "version": "v2", "source": "inc => 1\n"}
+    })))
+    .await;
+    let saved = mcp
+        .save_method(Parameters(SaveMethodParams {
+            class: "Counter".to_string(),
+            selector: "inc".to_string(),
+            body: "inc=>1".to_string(),
+            side: None,
+            base_version: Some("v1".to_string()),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(
+        call_text(&saved),
+        "Counter\nVersion: v2\nThe recorded text is laid out differently:\ninc => 1"
+    );
+    let created = mcp
+        .save_class(Parameters(SaveClassParams {
+            source: "x".to_string(),
+            path: "src/x.bt".to_string(),
+        }))
+        .await
+        .unwrap();
+    assert!(call_text(&created).ends_with("laid out differently:\ninc => 1"));
+}
+
 #[tokio::test]
 async fn save_class_reports_changelog_warnings() {
     let (_fake, mcp) = fake_mcp(respond(serde_json::json!({

@@ -18,7 +18,8 @@ use beamtalk_cerl_doc::{Document, INDENT, join, leaf, line, nest};
 use beamtalk_core::ast::{
     Block, ClassDefinition, Expression, ExpressionStatement, MethodDefinition,
 };
-use beamtalk_core::source_analysis::Span;
+use beamtalk_core::source_analysis::{MethodSide, Span};
+use beamtalk_core::unparse::method_source_as_typed;
 use ecow::EcoString;
 
 /// Extracts the package name from a BEAM module name following the
@@ -545,7 +546,8 @@ impl CoreErlangGenerator {
             method.selector.name(),
             is_class_method,
         );
-        if method.return_type.is_some() && self.method_return_types_written_back.contains_key(&key)
+        let laid_out = if method.return_type.is_some()
+            && self.method_return_types_written_back.contains_key(&key)
         {
             let mut stripped = method.clone();
             beamtalk_core::semantic_analysis::clear_return_type_writeback_for_key(
@@ -556,7 +558,17 @@ impl CoreErlangGenerator {
             self.as_written_method_source(&stripped)
         } else {
             self.as_written_method_source(method)
-        }
+        };
+        // A comment that the layout has no place for is only in the file (BT-7486).
+        let side = if is_class_method {
+            MethodSide::Class
+        } else {
+            MethodSide::Instance
+        };
+        self.source_text
+            .as_ref()
+            .and_then(|file| method_source_as_typed(file, (class_name, side), method, &laid_out))
+            .unwrap_or(laid_out)
     }
 }
 

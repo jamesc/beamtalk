@@ -560,6 +560,15 @@ For ADR 0046 (VSCode sidebar): no migration. The sidebar gains a "pending change
   - Pharo `.changes` file model: <https://books.pharo.org/booklet-PharoToolingHandbook/pdf/2017-02-PharoToolingHandbook.pdf>
   - LSP `workspace/applyEdit`: <https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_applyEdit>
 
+## Note (2026-12-30, BT-7486): saved code is laid out by the formatter
+
+A flush still splices bytes and does not reprint the class from its AST. Two steps were added, both with the formatter of `beamtalk fmt` at the project's line length:
+
+- What is typed is laid out when it is recorded: a new class and a definition too, as methods were before. The entry, `Workspace changes` and the file then show one text, and the spans of later edits are measured in it.
+- The spliced file is laid out before it is staged, if it was formatted before the splice. A file that wasn't formatted gets the splice and nothing else.
+
+A text that the formatter refuses is recorded and written as it was typed, with a warning. A flush that writes only some of a file's edits can move the others, so an edit whose span no longer fits is looked up by class, side and selector, and is written only over the exact bytes that it replaces. Otherwise it is an `external_edit` conflict, as before.
+
 ## Amendment 1 — Cockpit Positioning: live-first (agents) / git-first (humans)
 
 **Status: Accepted (2026-06-19), decided in BT-2585.** This section refines —

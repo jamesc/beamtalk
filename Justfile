@@ -1083,7 +1083,7 @@ lint-repo: \
     test-workflow-paths
 
 # Lint (BT-5089): every `just <recipe>` and repo path named in the contributor docs
-# (AGENTS.md, CONTRIBUTING.md, docs/agents, docs/development, four ADRs' paths)
+# (AGENTS.md, CONTRIBUTING.md, docs/development, four ADRs' paths)
 # exists. Intended historical references live in scripts/ci/docs-refs-allowlist.txt.
 # Also (BT-6180) each ADR's `## Status` word matches its docs/ADR/README.md row (check_adr_status.py).
 lint-docs-refs:

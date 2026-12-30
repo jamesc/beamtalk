@@ -536,6 +536,21 @@ assert_command_recognized(<<"resolve_method_insertion">>) ->
 assert_command_recognized(<<"parse_errors">>) ->
     ?assertEqual({ok, []}, beamtalk_compiler:parse_errors(<<"type Sign = #plus\n">>)),
     ?assertMatch({ok, [<<"Line 1: ", _/binary>> | _]}, beamtalk_compiler:parse_errors(<<"=> 3">>));
+assert_command_recognized(<<"format_source">>) ->
+    Laid = <<"Value subclass: Bt7486\n\n  one => 1\n">>,
+    ?assertEqual(
+        {ok, Laid},
+        beamtalk_compiler:format_source(
+            <<"Value   subclass: Bt7486\n one=>1">>, undefined, undefined
+        )
+    ),
+    ?assertMatch(
+        {error, parse_errors, _}, beamtalk_compiler:format_source(<<"=> 3">>, undefined, Laid)
+    ),
+    ?assertMatch(
+        {error, refused, <<"cannot keep a comment", _/binary>>},
+        beamtalk_compiler:format_source(<<"\"a{1 // why\n}\"">>, undefined, undefined)
+    );
 assert_command_recognized(<<"compile_method">>) ->
     ClassSource = <<"Object subclass: Bt3095MethodTarget\n  greet => 42">>,
     MethodSource = <<"greet => 43">>,

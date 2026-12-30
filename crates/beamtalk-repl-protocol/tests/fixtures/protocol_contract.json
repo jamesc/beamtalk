@@ -1591,7 +1591,8 @@
       "status": "array",
       "status[]": "string",
       "value": "object",
-      "value.path": "string"
+      "value.path": "string",
+      "value.source": "string"
     },
     "save-method": {
       "id": "string",
@@ -1601,6 +1602,7 @@
       "value": "object",
       "value.class": "string",
       "value.selector": "string",
+      "value.source": "string",
       "value.version": "string"
     },
     "sessions": {
