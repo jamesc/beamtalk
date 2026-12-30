@@ -28,3 +28,4 @@ mod orchestrate;
 mod tests;
 
 pub use orchestrate::build_stdlib;
+pub(crate) use orchestrate::stdlib_for_check;

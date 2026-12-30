@@ -13,6 +13,8 @@
 //! (`compute_direct_call_eligible`, `is_actor_class`) live here too.
 
 use crate::core_erlang::generator::CoreErlangGenerator;
+use crate::core_erlang::refusal::Refused;
+use crate::core_erlang::source_text::SourceText;
 use crate::core_erlang::{
     CodeGenError, CodegenOptions, DirectCallClassInfo, DirectCallTable, GeneratedModule, Result,
 };
@@ -22,7 +24,7 @@ use beamtalk_core::ast::{Module, normalize};
 use beamtalk_core::semantic_analysis::flattened_hierarchy::{FlattenSpec, flattened_hierarchy_of};
 use beamtalk_core::semantic_analysis::trait_expansion::stdlib_uses_of;
 use beamtalk_core::semantic_analysis::{AnalysedModule, AnalysisResult};
-use beamtalk_core::source_analysis::Span;
+use beamtalk_core::source_analysis::{Diagnostic, Span};
 use ecow::EcoString;
 use std::borrow::Cow;
 
@@ -97,7 +99,8 @@ pub fn generate_module_with_warnings(
     options: CodegenOptions,
 ) -> Result<GeneratedModule> {
     let (canonical, peeled_parens) = canonical_module(module)?;
-    generate_prepared(canonical, peeled_parens, None, options)
+    generate_prepared(canonical, peeled_parens, None, options, false)
+        .map_err(|refused| refused.error)
 }
 
 /// Generates Core Erlang for the module a driver's
@@ -119,6 +122,15 @@ pub fn generate_analysed_module_with_warnings(
     analysed: AnalysedModule,
     options: CodegenOptions,
 ) -> Result<GeneratedModule> {
+    generate_analysed(analysed, options, false).map_err(|refused| refused.error)
+}
+
+/// With `refusals_only`, the code is empty: see [`refusal_of_analysed_module`].
+fn generate_analysed(
+    analysed: AnalysedModule,
+    options: CodegenOptions,
+    refusals_only: bool,
+) -> std::result::Result<GeneratedModule, Box<Refused>> {
     let AnalysedModule {
         module,
         peeled_parens,
@@ -132,7 +144,27 @@ pub fn generate_analysed_module_with_warnings(
         peeled_parens,
         Some((stdlib_protocol_uses, result)),
         options,
+        refusals_only,
     )
+}
+
+/// What code generation refuses in an analysed module, as a diagnostic at the
+/// place of the mistake; `None` when a build generates the module.
+///
+/// It runs [`generate_analysed_module_with_warnings`], the same lowering with
+/// the same hand-off contract, without the parts that cannot refuse: the class
+/// registration, the reflection metadata and the text of the module.
+///
+/// The diagnostic's [`provision`](Diagnostic::provision) names the protocol whose
+/// file its span lies in, when the method comes from one.
+#[must_use]
+pub fn refusal_of_analysed_module(
+    analysed: AnalysedModule,
+    options: CodegenOptions,
+) -> Option<Diagnostic> {
+    let class_name = analysed.module.classes.first().map(|c| c.name.span);
+    let refused = generate_analysed(analysed, options, true).err()?;
+    Some(refused.into_diagnostic(class_name))
 }
 
 /// [`generate_analysed_module_with_warnings`], returning the code only.
@@ -173,9 +205,11 @@ fn generate_prepared(
     peeled_parens: normalize::PeeledParens,
     analysis: Option<AnalysisHandOff>,
     options: CodegenOptions,
-) -> Result<GeneratedModule> {
+    refusals_only: bool,
+) -> std::result::Result<GeneratedModule, Box<Refused>> {
     let mut options = options;
     let mut generator = configured_generator(&canonical, &mut options, peeled_parens);
+    generator.refusals_only = refusals_only;
     let AnalysisBasis {
         mut hierarchy,
         analysis_handed_off,
@@ -342,17 +376,18 @@ fn generate_prepared(
 
     // Route based on whether class is actor or value type
     let doc = if CoreErlangGenerator::is_actor_class(module, &hierarchy) {
-        generator.generate_actor_module(module)?
+        generator.generate_actor_module(module)
     } else {
-        generator.generate_value_type_module(module)?
-    };
+        generator.generate_value_type_module(module)
+    }
+    .map_err(|error| generator.refused(error, module))?;
 
-    finish_generation(
+    Ok(finish_generation(
         generator,
         &doc,
         module.span,
         options.inject_verifier_violation,
-    )
+    )?)
 }
 
 /// Canonicalises the module the self-sufficient path compiles (borrowing it
@@ -422,7 +457,7 @@ fn configured_generator(
     generator.peeled_parens = peeled_parens;
     generator.current_pipeline_sends = module.pipeline_sends.clone();
     generator.current_literal_comments = module.literal_comments.clone();
-    generator.source_text = options.source_text.take();
+    generator.source_text = options.source_text.take().map(SourceText::new);
     generator.set_stdlib_mode(options.stdlib_mode);
     generator.constructor_check = options.constructor_check;
     generator.unsettled_classes = std::mem::take(&mut options.unsettled_classes);
@@ -724,6 +759,12 @@ fn finish_generation(
     }
 
     generator.inject_synthetic_verifier_violation(inject_verifier_violation, module_span);
+    if generator.refusals_only {
+        return Ok(GeneratedModule {
+            code: String::new(),
+            warnings: Vec::new(),
+        });
+    }
     let code = doc.to_pretty_string();
     // BT-4591: left-to-right operand evaluation is a checked invariant on the
     // finished text — no list cell or map literal may hold two operands that

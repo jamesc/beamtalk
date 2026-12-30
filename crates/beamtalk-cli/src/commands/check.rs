@@ -4,15 +4,15 @@
 //! `beamtalk check` — run the semantic checker over a package without emitting
 //! bytecode.
 //!
-//! This command runs the same Pass 1 class/protocol/alias index construction
-//! and the same per-file analysis pipeline
-//! ([`crate::beam_compiler::analyse_source_with_bindings`]) as `beamtalk
-//! build`, so annotation/type errors surface with identical diagnostics —
-//! then generates the code of each file that passed, in memory, for what only
-//! code generation refuses (BT-7410, [`crate::beam_compiler::codegen_refusal`]).
-//! It never writes `.core`/`.beam` files for Beamtalk sources, never shows the
-//! findings of the post-codegen verifier, and never produces OTP packaging artifacts (`.app` file, corpus
-//! files).
+//! This command runs the same Pass 1 class/protocol/alias index construction and
+//! the same per-file analysis as `beamtalk build`, so annotation/type errors
+//! surface with identical diagnostics. It then lowers each file that passed, in
+//! memory, for what only code generation refuses (BT-7410,
+//! [`check_source`](crate::beam_compiler::check_source)). The files are checked on
+//! every core and reported in their order. `stdlib/src` is checked as
+//! `build-stdlib` compiles it. The command never writes `.core`/`.beam` files for
+//! Beamtalk sources, never shows the findings of the post-codegen verifier, and
+//! never produces OTP packaging artifacts (`.app` file, corpus files).
 //!
 //! Dependency resolution is shared with `build` (stale dependencies are
 //! built for their metadata, exactly as a build would do), and the reused
@@ -27,16 +27,16 @@
 use beamtalk_cli::env::Env;
 use beamtalk_core::file_walker::collect_project_source_files;
 use beamtalk_process::{errln, outln};
-use beamtalk_project::package::{find_package_root, try_canonicalize};
+use beamtalk_project::package::{find_package_root, is_under_stdlib_src_dir, try_canonicalize};
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::Result;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use tracing::{error, info, instrument};
 
-use crate::beam_compiler::{CompileContext, diagnostics_are_errors};
+use crate::beam_compiler::{CompileContext, ProvisionSink, diagnostics_are_errors};
 use crate::commands::build::compile_loop::{
-    CompileSession, SourceUnit, UnitCompiled, UnitSink, compile_package_sources,
+    CompileSession, SourceUnit, UnitCompiled, UnitSink, check_package_sources,
 };
 use crate::commands::build::{
     CachedAst, Pass2Inputs, build_class_index, collect_source_files_from_dir,
@@ -44,6 +44,7 @@ use crate::commands::build::{
     new_compile_context, pass2_inputs, prepare_options, resolve_and_validate_dependencies,
     setup_check_environment, setup_maybe_empty_build_environment, warn_if_otp_out_of_window,
 };
+use crate::commands::build_stdlib::stdlib_for_check;
 use crate::commands::deps::toolchain::explain_manifest_error;
 
 /// [`run_check`] with `--format json`: the human rendering still goes to
@@ -223,6 +224,9 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
     crate::commands::build_stamp::require_usable_toolchain()?;
     warn_if_otp_out_of_window();
 
+    if let Some(lib_dir) = stdlib_source_dir(Utf8Path::new(path)) {
+        return check_stdlib(&lib_dir, Utf8Path::new(path), options);
+    }
     let CheckScope { root, part } = check_scope(path)?;
     let path = root.as_str();
 
@@ -318,44 +322,12 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
         error!("Check failed for type alias errors");
     }
     all_check_diags.extend(alias_collisions);
-    // Unlike `build` (which stops at the first failing file), check analyses
-    // every file so one run reports the whole error surface.
-    let mut sink = CheckSink {
-        options,
-        ctx: &check_ctx,
-        files_checked: 0,
-        failed_files: 0,
-        diagnostics: all_check_diags,
-    };
-    compile_package_sources(
-        &CompileSession::new(options, &check_ctx).analyse_only(),
+    let failed_files = check_units(
+        &CompileSession::new(options, &check_ctx),
         &file_module_pairs,
         &mut cached_asts,
-        &mut sink,
+        all_check_diags,
     )?;
-    let CheckSink {
-        failed_files,
-        diagnostics: all_check_diags,
-        ..
-    } = sink;
-
-    let repeated = check_ctx
-        .provision_sink
-        .flush(check_ctx.hierarchy.package.protocol_sources(), options);
-
-    let mut all_check_diags = all_check_diags;
-    crate::diagnostic::remove_repeated_provisions(&mut all_check_diags, &repeated);
-    let all_check_diags = crate::diagnostic::dedupe_provision_diagnostics(all_check_diags);
-    let diagnostic_summary = beamtalk_core::source_analysis::DiagnosticSummary::from_diagnostics(
-        &all_check_diags,
-        file_module_pairs.len(),
-    );
-
-    // Print diagnostic summary at end of the check, matching `build`.
-    if !options.suppress_warnings && !diagnostic_summary.is_empty() {
-        errln!();
-        errln!("{diagnostic_summary}");
-    }
 
     if stub_failed {
         miette::bail!("check failed: stub declarations contain errors");
@@ -363,15 +335,109 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
     if alias_collisions_failed && failed_files == 0 {
         miette::bail!("check failed: type alias errors");
     }
-    if failed_files > 0 {
-        miette::bail!(
-            "check failed: {failed_files} of {} file(s) contain errors",
-            file_module_pairs.len()
-        );
-    }
+    check_verdict(failed_files, file_module_pairs.len())
+}
 
-    errln!("Checked {} file(s) — no errors", file_module_pairs.len());
+/// Checks `units` and prints what it finds, with a summary that also counts the
+/// diagnostics that were `reported` before. Answers how many files failed.
+///
+/// Unlike `build` (which stops at the first failing file), check analyses every
+/// file so one run reports the whole error surface.
+fn check_units(
+    session: &CompileSession<'_, '_>,
+    units: &[SourceUnit],
+    cached_asts: &mut HashMap<Utf8PathBuf, CachedAst>,
+    reported: Vec<beamtalk_core::source_analysis::Diagnostic>,
+) -> Result<usize> {
+    let CompileSession { options, ctx, .. } = *session;
+    let mut sink = CheckSink {
+        options,
+        ctx,
+        files_checked: 0,
+        failed_files: 0,
+        diagnostics: reported,
+    };
+    check_package_sources(session, units, cached_asts, &mut sink)?;
+    let CheckSink {
+        failed_files,
+        mut diagnostics,
+        ..
+    } = sink;
+
+    let repeated = ctx
+        .provision_sink
+        .flush(ctx.hierarchy.package.protocol_sources(), options);
+    crate::diagnostic::remove_repeated_provisions(&mut diagnostics, &repeated);
+    let diagnostics = crate::diagnostic::dedupe_provision_diagnostics(diagnostics);
+    let summary = beamtalk_core::source_analysis::DiagnosticSummary::from_diagnostics(
+        &diagnostics,
+        units.len(),
+    );
+
+    // Print diagnostic summary at end of the check, matching `build`.
+    if !options.suppress_warnings && !summary.is_empty() {
+        errln!();
+        errln!("{summary}");
+    }
+    Ok(failed_files)
+}
+
+/// The last line of a check of `files` files, of which `failed_files` failed.
+fn check_verdict(failed_files: usize, files: usize) -> Result<()> {
+    if failed_files > 0 {
+        miette::bail!("check failed: {failed_files} of {files} file(s) contain errors");
+    }
+    errln!("Checked {files} file(s) — no errors");
     Ok(())
+}
+
+/// The `stdlib/src` directory that `path` is or lies in, spelled as the user did
+/// where that is possible; `None` for a file of a package, wherever that is.
+fn stdlib_source_dir(path: &Utf8Path) -> Option<Utf8PathBuf> {
+    if !is_under_stdlib_src_dir(path.as_std_path())
+        || find_package_root(path.as_std_path()).is_some()
+    {
+        return None;
+    }
+    let is_source_dir = |dir: &Utf8Path| {
+        try_canonicalize(dir.as_std_path()).ends_with(std::path::Path::new("stdlib/src"))
+    };
+    let canonical = Utf8PathBuf::from_path_buf(try_canonicalize(path.as_std_path())).ok()?;
+    path.ancestors()
+        .map(|dir| if dir == "" { Utf8Path::new(".") } else { dir })
+        .chain(canonical.ancestors())
+        .find(|dir| is_source_dir(dir))
+        .map(Utf8Path::to_path_buf)
+}
+
+/// [`run_check`] for the standard library or the part of it at `path`. Its
+/// sources are in no package and declare the classes that others may not, so
+/// they are checked with what `build-stdlib` compiles them with.
+fn check_stdlib(
+    lib_dir: &Utf8Path,
+    path: &Utf8Path,
+    options: &beamtalk_core::CompilerOptions,
+) -> Result<()> {
+    let (mut units, compile) = stdlib_for_check(lib_dir, options.warnings_as_errors)?;
+    let part = try_canonicalize(path.as_std_path());
+    units.retain(|(file, ..)| try_canonicalize(file.as_std_path()).starts_with(&part));
+    if units.is_empty() {
+        miette::bail!("No .bt source files found in '{path}'");
+    }
+    let options = beamtalk_core::CompilerOptions {
+        suppress_warnings: options.suppress_warnings,
+        ..compile.options
+    };
+    let ctx = CompileContext {
+        provision_sink: ProvisionSink::collecting(),
+        ..compile.ctx
+    };
+    let session = CompileSession {
+        bindings: Some(&compile.bindings),
+        ..CompileSession::new(&options, &ctx)
+    };
+    let failed_files = check_units(&session, &units, &mut HashMap::new(), Vec::new())?;
+    check_verdict(failed_files, units.len())
 }
 
 /// `check`'s policy for the shared compile loop: analyse every file, never
@@ -552,6 +618,7 @@ mod tests {
     /// generation only, so a check that stops after the analysis passes a file
     /// that `beamtalk test` doesn't compile.
     #[test]
+    #[serial_test::serial(diagnostic_collector)]
     fn check_reports_what_only_code_generation_refuses() {
         let env = &beamtalk_cli::env::Env::from_process();
         let (_temp, project) = test_project_with("main.bt", "Object subclass: Main\n");
@@ -638,6 +705,125 @@ mod tests {
             emitted.is_empty(),
             "check must not emit bytecode, found: {emitted:?}"
         );
+    }
+
+    /// BT-7410: the files are checked at once, and reported in their order.
+    #[test]
+    #[serial_test::serial(diagnostic_collector)]
+    fn check_reports_files_in_their_order() {
+        let temp = TempDir::new().unwrap();
+        let project = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        let src = project.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let name = |i: usize| format!("in_order{i:02}.bt");
+        for i in 0..40 {
+            // The first files are the longest.
+            let filler = "  // Another line.\n".repeat(20 * (40 - i));
+            let source = format!(
+                "Object subclass: InOrder{i:02}\n{filler}  bad: x => x foo ifNotNil: [:a :b | a]\n"
+            );
+            std::fs::write(src.join(name(i)), source).unwrap();
+        }
+        let (result, diagnostics) = check_diagnostics(&project);
+        let report = flat_report(&result.expect_err("every file is refused"));
+        assert!(report.contains("40 of 40 file(s)"), "{report}");
+        let files: Vec<String> = diagnostics
+            .iter()
+            .filter(|d| d["severity"] == "error")
+            .filter_map(|d| Utf8Path::new(d["file"].as_str()?).file_name())
+            .filter(|file| file.starts_with("in_order"))
+            .map(str::to_string)
+            .collect();
+        assert_eq!(files, (0..40).map(name).collect::<Vec<_>>());
+    }
+
+    /// The error about `ifNotNil:`, which only code generation refuses, in the
+    /// one file that has it: `(file, line)`.
+    fn if_not_nil_errors(diagnostics: &[serde_json::Value], file: &str) -> Vec<(String, u64)> {
+        diagnostics
+            .iter()
+            .filter(|d| {
+                d["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("ifNotNil: block must take"))
+            })
+            .filter_map(|d| Some((d["file"].as_str()?.to_string(), d["line"].as_u64()?)))
+            .filter(|(path, _)| path.ends_with(file) || path.contains("near_walk"))
+            .collect()
+    }
+
+    /// The first lines keep the protocol's offsets from being those of a class file.
+    const NEAR_WALKER: &str = "// A protocol, with a comment in front of it so that\n\
+         // the offsets in this file are other ones.\n\
+         Protocol define: NearWalker\n  \
+         things -> Object\n\n  \
+         size -> Object =>\n    \
+         self things ifNotNil: [:a :b | a]\n";
+    const NEAR_WALK: &str =
+        "Object subclass: NearWalk\n  uses: NearWalker\n\n  things -> Object => 3\n";
+
+    /// BT-7410: a mistake in a method that a protocol provides is in the protocol's
+    /// file, once, however many classes use it.
+    #[test]
+    #[serial_test::serial(diagnostic_collector)]
+    fn check_shows_a_refusal_in_the_file_of_the_protocol() {
+        let (_temp, project) = test_project_with("near_walker.bt", NEAR_WALKER);
+        std::fs::write(
+            project.join("beamtalk.toml"),
+            "[package]\nname = \"near\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let src = project.join("src");
+        std::fs::write(src.join("near_walk.bt"), NEAR_WALK).unwrap();
+        std::fs::write(
+            src.join("near_walk_actor.bt"),
+            NEAR_WALK.replace("Object subclass: NearWalk", "Actor subclass: NearWalkActor"),
+        )
+        .unwrap();
+        let (result, diagnostics) = check_diagnostics(&project);
+        result.expect_err("the check must fail");
+        let errors = if_not_nil_errors(&diagnostics, "near_walker.bt");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].0.ends_with("near_walker.bt"), "{errors:?}");
+        assert_eq!(errors[0].1, 7, "{errors:?}");
+    }
+
+    /// The same for a protocol of a dependency.
+    #[test]
+    #[serial_test::serial(diagnostic_collector)]
+    fn check_shows_a_refusal_in_the_file_of_a_dependency_protocol() {
+        let temp = TempDir::new().unwrap();
+        let consumer = consumer_with_dependency(
+            &temp,
+            &[("near_walker.bt", NEAR_WALKER)],
+            &[("near_walk.bt", NEAR_WALK)],
+        );
+        let (result, diagnostics) = check_diagnostics(&consumer);
+        result.expect_err("the check must fail");
+        let errors = if_not_nil_errors(&diagnostics, "near_walker.bt");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].0.ends_with("near_walker.bt"), "{errors:?}");
+        assert_eq!(errors[0].1, 7, "{errors:?}");
+    }
+
+    /// BT-7410: the standard library passes its own check, whole and one file of it.
+    #[test]
+    fn check_passes_on_the_standard_library() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let lib = Utf8PathBuf::from_path_buf(beamtalk_workspace::cargo_workspace_root!())
+            .unwrap()
+            .join("stdlib/src");
+        for path in [lib.join("object.bt"), lib] {
+            run_check(
+                env,
+                path.as_str(),
+                &beamtalk_core::CompilerOptions {
+                    warnings_as_errors: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap_or_else(|error| panic!("{path}: {}", flat_report(&error)));
+        }
     }
 
     #[test]
