@@ -213,6 +213,8 @@ defmodule BtAttachWeb.Live.Next.SettingsTest do
     File.write!(file, "[agent]\ndeny_read = \"secrets/**\"\n")
     view |> element(".patterns button") |> render_click()
     assert IdeConfig.agent_deny_read() == "secrets/**"
+    # And the page shows it no longer.
+    refute has_element?(view, ".patterns button")
   end
 
   test "what a browser sends otherwise changes nothing", %{conn: conn, toml: file} do

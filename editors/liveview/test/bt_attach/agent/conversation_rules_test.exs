@@ -202,7 +202,10 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       set(settings, {:error, "ide.toml parse error (bad) at line 3"})
       worker = ask(server)
       assert snapshot(server).default == @opus
-      said = "Your settings stay as they were: ide.toml parse error (bad) at line 3"
+
+      said =
+        "Your settings stay as they were, but nothing new begins in Auto: ide.toml parse error (bad) at line 3"
+
       assert [%{kind: :note, text: ^said}, %{kind: :question}] = entries(server)
       send(server, {:agent_turn, worker, :ok})
       # Said once, and again after it was mended in between.

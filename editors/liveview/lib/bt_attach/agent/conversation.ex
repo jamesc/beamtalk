@@ -1018,7 +1018,8 @@ defmodule BtAttach.Agent.Conversation do
   # Read each time: a change counts from the next question on.
   defp configured(state), do: Keyword.get(state.opts, :servers, &Servers.none/0).()
 
-  # The settings of `ide.toml` as they are now. With one that can't be meant, all stay as they were.
+  # The settings of `ide.toml` as they are now. With one that can't be meant, all stay as they were
+  # but `start`.
   defp renewed(state) do
     case Keyword.get(state.opts, :settings, fn -> nil end).() do
       nil ->
@@ -1041,7 +1042,11 @@ defmodule BtAttach.Agent.Conversation do
             opts: Keyword.put(state.opts, :start, :confirm)
         }
 
-        tell_once(with_trust(state), :settings, "Your settings stay as they were: #{why}")
+        tell_once(
+          with_trust(state),
+          :settings,
+          "Your settings stay as they were, but nothing new begins in Auto: #{why}"
+        )
     end
   end
 

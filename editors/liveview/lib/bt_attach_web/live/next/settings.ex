@@ -135,6 +135,8 @@ defmodule BtAttachWeb.Live.Next.Settings do
     case changes? and change(event, params) do
       {:error, why} -> assign(socket, :settings, read(socket.assigns, why))
       {table, change} -> written(socket, IdeConfig.change(table, change))
+      # Refused: the page may be older than the file, so it shows the file as it is now.
+      nil -> show(socket)
       _ -> socket
     end
   end

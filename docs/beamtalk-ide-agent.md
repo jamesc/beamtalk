@@ -48,7 +48,8 @@ What you set counts from your next message on, only on and off with the next sta
 running turn goes on as it was. If a variable such as `BT_IDE_AGENT_MODEL` sets a value, the page
 names the variable, and you can't change it there. If the file has a mistake, the page names the
 line and changes nothing. The agent then keeps the model, the time limit and the closed files it
-had, and has no server of yours and trusts none until the file is right again.
+had. Until the file is right again it has no server of yours, trusts none, and begins no
+conversation in Auto.
 
 The agent has no tool that changes these settings, and you are the only one who can click there.
 [Code that it runs](#this-is-no-wall) can still write to your files, this one included. With a
