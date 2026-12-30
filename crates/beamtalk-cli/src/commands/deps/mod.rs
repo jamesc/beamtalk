@@ -127,6 +127,10 @@ pub fn ensure_deps_resolved(
     };
 
     clean_stale_deps(project_root, &resolved)?;
+    // Not a part of compiling a dependency: a changed README compiles nothing.
+    for dep in &resolved {
+        crate::commands::package_readme::update_package_readme(&dep.root, &dep.ebin_path)?;
+    }
 
     Ok(resolved)
 }

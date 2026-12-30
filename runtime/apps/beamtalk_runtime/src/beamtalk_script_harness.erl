@@ -36,13 +36,18 @@ immediate `halt_node/1`.
     write_error/2,
     no_entry_class/1,
     stop_requested/0,
-    mark_stop_requested/1
+    mark_stop_requested/1,
+    request_stop_after_start/1,
+    exit_status_in/1
 ]).
+%% Logger filter callback (an external fun, so it survives a code reload).
+-export([drop_exit_report/2]).
 -ifdef(TEST).
 -export([clear_stop_requested/0, declared_not_a_list/3, raw_trace/3]).
 -endif.
 
 -define(STOP_KEY, {?MODULE, stop_requested}).
+-define(EXIT_FILTER, beamtalk_program_exit).
 
 %%% ============================================================================
 %%% Public API
@@ -265,6 +270,45 @@ mark_stop_requested(Code) ->
         _ -> ok
     end.
 
+-doc """
+As `mark_stop_requested/1`, for a `Program exit:` while the program's `[application]`
+starts, which throws and so makes the start fail (`beamtalk_supervisor:start_root/2` then
+stops the node). The processes that the throw ends report a crash; those reports are
+dropped, since the program asked for its end.
+""".
+-spec request_stop_after_start(0..255) -> ok.
+request_stop_after_start(Code) ->
+    mark_stop_requested(Code),
+    _ = logger:add_primary_filter(?EXIT_FILTER, {fun ?MODULE:drop_exit_report/2, []}),
+    ok.
+
+-doc false.
+-spec drop_exit_report(logger:log_event(), term()) -> logger:filter_return().
+drop_exit_report(#{msg := Msg, meta := Meta}, _) ->
+    case exit_status_in([Msg | maps:get(reason, Meta, none)]) of
+        {ok, _} -> stop;
+        none -> ignore
+    end.
+
+-doc """
+The status of the `Program exit:` throw inside `Term`, the reason of a failed start,
+however deeply the supervisors and the application controller wrapped it.
+""".
+-spec exit_status_in(term()) -> {ok, 0..255} | none.
+exit_status_in({beamtalk_script_exit, N}) when is_integer(N), N >= 0, N =< 255 ->
+    {ok, N};
+exit_status_in(Term) when is_tuple(Term) ->
+    exit_status_in(tuple_to_list(Term));
+exit_status_in(Term) when is_map(Term) ->
+    exit_status_in(maps:values(Term));
+exit_status_in([Head | Tail]) ->
+    case exit_status_in(Head) of
+        none -> exit_status_in(Tail);
+        Found -> Found
+    end;
+exit_status_in(_) ->
+    none.
+
 -doc "The status of a requested graceful stop, or `none`.".
 -spec stop_requested() -> {ok, 0..255} | none.
 stop_requested() ->
@@ -278,6 +322,7 @@ stop_requested() ->
 -spec clear_stop_requested() -> ok.
 clear_stop_requested() ->
     _ = persistent_term:erase(?STOP_KEY),
+    _ = logger:remove_primary_filter(?EXIT_FILTER),
     ok.
 -endif.
 

@@ -73,12 +73,15 @@ defmodule BtAttach.IdeConfig do
   @spec load(String.t()) :: {:ok, t() | nil} | {:error, String.t()}
   def load(path \\ default_path()) do
     with {:ok, file_map} <- read_file(path),
-         oidc_file = Map.get(file_map, "oidc", %{}) do
+         %{} = oidc_file <- Map.get(file_map, "oidc", %{}) do
       if requested?(oidc_file) do
         resolve(oidc_file)
       else
         {:ok, nil}
       end
+    else
+      {:error, why} -> {:error, why}
+      _ -> {:error, "`oidc` in ide.toml has to be a table, [oidc]"}
     end
   end
 
@@ -145,6 +148,216 @@ defmodule BtAttach.IdeConfig do
       {:ok, %{"agent" => %{"mcp" => names}}} -> names
       {:ok, _} -> nil
       {:error, why} -> {:error, why}
+    end
+  end
+
+  @doc """
+  Whether a new conversation starts in Confirm or in Auto: `[agent]` / `start = "auto"`. All else
+  is `:confirm`.
+  """
+  @spec agent_start(String.t()) :: :confirm | :auto
+  def agent_start(path \\ default_path()),
+    do: if(agent_table(path)["start"] == "auto", do: :auto, else: :confirm)
+
+  @doc """
+  The servers of `mcp` whose content the person trusts: `[agent]` / `mcp_trusted = ["linear"]`.
+  """
+  @spec agent_mcp_trusted(String.t()) :: [String.t()]
+  def agent_mcp_trusted(path \\ default_path()), do: names(agent_table(path)["mcp_trusted"])
+
+  @may ~w(files save commit push)
+
+  @doc """
+  What the agent may do besides code, from `[agent.may]`: `:ask`, `:allow` or `:off` for each of
+  `files`, `save`, `commit` and `push`. One that isn't there, or isn't one of these words, is
+  `:ask`, and so are all of a file that can't be read: nothing is ever `:allow` by a mistake.
+  """
+  @spec agent_may(String.t()) :: %{String.t() => :ask | :allow | :off}
+  def agent_may(path \\ default_path()) do
+    may = table(agent_table(path)["may"])
+    Map.new(@may, &{&1, choice(may[&1])})
+  end
+
+  @doc """
+  What the person chose for the tools of the server `name`, from `[agent.tools.NAME]`: the
+  `choice` of each tool in one of the lists, and `others` for the rest. A tool in two lists has
+  the stricter choice. All else is `:ask`. A table with a mistake in it allows nothing, as the
+  mistake can be in the line that forbids something.
+  """
+  @spec agent_tools(String.t(), String.t()) :: %{
+          others: :ask | :allow | :off,
+          tools: %{String.t() => :ask | :allow | :off}
+        }
+  def agent_tools(name, path \\ default_path()) do
+    chosen = path |> agent_table() |> Map.get("tools") |> table() |> Map.get(name) |> table()
+    clear? = Enum.all?(chosen, fn {key, value} -> known?(:tools, key, value) end)
+    limit = &if(clear? or &1 != :allow, do: &1, else: :ask)
+
+    %{
+      others: limit.(choice(chosen["others"])),
+      # The later one wins.
+      tools:
+        for(
+          choice <- [:allow, :ask, :off],
+          tool <- names(chosen[to_string(choice)]),
+          into: %{},
+          do: {tool, limit.(choice)}
+        )
+    }
+  end
+
+  defp choice("allow"), do: :allow
+  defp choice("off"), do: :off
+  defp choice(_), do: :ask
+
+  defp table(%{} = table), do: table
+  defp table(_), do: %{}
+
+  # One name that isn't in quotes makes the whole file unreadable, so a list has only texts.
+  defp names(names) when is_list(names), do: names
+  defp names(_), do: []
+
+  @choices ~w(ask allow off)
+
+  # What the IDE writes. Nothing about the sign-in is among it.
+  defp known?(:agent, "start", value), do: value in ~w(confirm auto)
+
+  defp known?(:agent, key, value) when key in ~w(provider model effort turn_minutes),
+    do: is_binary(value)
+
+  defp known?(:agent, key, value) when key in ~w(mcp mcp_trusted deny_read), do: texts?(value)
+  defp known?(:may, key, value) when key in @may, do: value in @choices
+  defp known?(:tools, "others", value), do: value in @choices
+  defp known?(:tools, key, value) when key in @choices, do: texts?(value)
+  defp known?(_table, _key, _value), do: false
+
+  defp texts?(value), do: is_list(value) and Enum.all?(value, &is_binary/1)
+
+  @doc """
+  Change values of the table at `path` in `ide.toml` (BT-7483): `["agent"]`, `["agent", "may"]` or
+  `["agent", "tools", name]`. `change` gets the table as it is now and returns the values that get
+  another one. All of them are written, or none, and nothing else in the file changes.
+
+  `{:error, sentence}` if that can't be done, and then the file is as it was. Only the page calls
+  this, for a click of the person. Nothing about the sign-in (`[oidc]`) can be written. The file is
+  replaced by a new one with the same rights, without what else the system may keep beside it
+  (extended attributes, access lists).
+  """
+  @spec change(
+          [String.t(), ...],
+          (map() -> %{String.t() => String.t() | [String.t()]}),
+          String.t()
+        ) ::
+          :ok | {:error, String.t()}
+  def change(table, change, file \\ default_path()) do
+    # Two pages can be open. This is about this node's own, so no other one is asked.
+    :global.trans({__MODULE__, self()}, fn -> change_now(table, change, file) end, [node()])
+  end
+
+  @by_hand "Change it by hand."
+
+  defp change_now(table, change, file) do
+    with {:ok, file} <- real_path(file, 10),
+         {:ok, source, stat} <- to_change(file),
+         {:ok, map} <- parsed(source),
+         new = change.(table(get_in_tables(map, table))),
+         :ok <- known(table, new),
+         {:ok, text} <- put_all(source, table, new) do
+      if text == source, do: :ok, else: replace(file, source, text, stat)
+    else
+      {:error, sentence} -> {:error, "#{sentence}. #{@by_hand}"}
+      _ -> {:error, "The IDE can't change this ide.toml without touching the rest. #{@by_hand}"}
+    end
+  end
+
+  defp get_in_tables(map, path), do: Enum.reduce(path, map, &Map.get(table(&2), &1))
+
+  # What is no setting of the agent is a mistake of the caller.
+  defp known(table, new) do
+    kind =
+      case table do
+        ["agent"] -> :agent
+        ["agent", "may"] -> :may
+        ["agent", "tools", name] -> if name =~ ~r/\A[A-Za-z0-9_-]+\z/, do: :tools
+        _ -> nil
+      end
+
+    if Enum.all?(new, fn {key, value} -> known?(kind, key, value) end),
+      do: :ok,
+      else: {:error, "The IDE doesn't write this into ide.toml"}
+  end
+
+  defp put_all(source, table, new) do
+    Enum.reduce_while(Enum.sort(new), {:ok, source}, fn {key, value}, {:ok, source} ->
+      case BtAttach.Toml.put(source, table, key, value) do
+        {:ok, source} -> {:cont, {:ok, source}}
+        :error -> {:halt, :error}
+      end
+    end)
+  end
+
+  # The file can be a link into the person's own dotfiles, and stays one. A `..` in a link is left
+  # to the system: behind another link it doesn't lead where the text says.
+  defp real_path(_file, 0), do: {:error, "ide.toml is a link that leads nowhere"}
+
+  defp real_path(file, left) do
+    case File.read_link(file) do
+      {:ok, to} -> file |> Path.dirname() |> beside(to) |> real_path(left - 1)
+      _ -> {:ok, file}
+    end
+  end
+
+  defp beside(dir, to), do: if(Path.type(to) == :absolute, do: to, else: Path.join(dir, to))
+
+  defp to_change(file) do
+    with {:ok, %File.Stat{type: :regular, access: :read_write, links: 1} = stat} <-
+           File.stat(file),
+         {:ok, source} <- File.read(file) do
+      {:ok, source, stat}
+    else
+      {:error, :enoent} ->
+        {:ok, "", nil}
+
+      # Only one of its names would get the new text.
+      {:ok, %File.Stat{type: :regular, links: links}} when links > 1 ->
+        {:error, "ide.toml has another name (a hard link)"}
+
+      _ ->
+        {:error, "ide.toml can't be written"}
+    end
+  end
+
+  # As a whole: whoever reads the file meanwhile, or if this ends in the middle, has the old one.
+  defp replace(file, source, text, stat) do
+    part = "#{file}.#{Base.encode16(:crypto.strong_rand_bytes(6))}.new"
+    mode = if stat, do: stat.mode &&& 0o777, else: 0o600
+
+    with :ok <- File.mkdir_p(Path.dirname(file)),
+         :ok <- File.write(part, "", [:exclusive]),
+         :ok <- File.chmod(part, mode),
+         :ok <- same_owner(part, stat),
+         :ok <- File.write(part, text, [:sync]),
+         {:ok, ^source, _stat} <- to_change(file),
+         :ok <- File.rename(part, file) do
+      :ok
+    else
+      problem ->
+        File.rm(part)
+
+        case problem do
+          {:ok, _other, _stat} -> {:error, "ide.toml has just changed. Try again."}
+          {:error, why} when is_binary(why) -> {:error, "#{why}. #{@by_hand}"}
+          _ -> {:error, "ide.toml can't be written. #{@by_hand}"}
+        end
+    end
+  end
+
+  defp same_owner(_part, nil), do: :ok
+
+  defp same_owner(part, %{uid: uid, gid: gid}) do
+    case File.stat(part) do
+      {:ok, %{uid: ^uid, gid: ^gid}} -> :ok
+      _ -> {:error, "ide.toml belongs to another user or group"}
     end
   end
 
@@ -228,7 +441,8 @@ defmodule BtAttach.IdeConfig do
     secret_env =
       optional("client_secret_env", "BT_OIDC_CLIENT_SECRET_ENV", oidc_file, @default_secret_env)
 
-    case System.get_env(secret_env) do
+    # Asked for another name, the system raises.
+    case if(secret_env =~ ~r/[=\0]/, do: nil, else: System.get_env(secret_env)) do
       value when is_binary(value) and value != "" ->
         {:ok, value}
 
@@ -320,16 +534,20 @@ defmodule BtAttach.IdeConfig do
 
   # A missing file is not an error (12-factor path); other IO errors and parse
   # failures are. Never include file *contents* in an error (may carry secrets).
+  defp parsed(source) do
+    case BtAttach.Toml.parse(source) do
+      {:ok, map} ->
+        {:ok, map}
+
+      {:error, {kind, lineno, _raw}} ->
+        {:error, "ide.toml parse error (#{kind}) at line #{lineno}"}
+    end
+  end
+
   defp read_file(path) do
     case File.read(path) do
       {:ok, source} ->
-        case BtAttach.Toml.parse(source) do
-          {:ok, map} ->
-            {:ok, map}
-
-          {:error, {kind, lineno, _raw}} ->
-            {:error, "ide.toml parse error (#{kind}) at line #{lineno}"}
-        end
+        parsed(source)
 
       {:error, :enoent} ->
         {:ok, %{}}

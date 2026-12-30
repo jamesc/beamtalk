@@ -152,6 +152,7 @@ pub mod lint;
 pub mod logs;
 pub(crate) mod native_beams;
 pub mod new;
+pub(crate) mod package_readme;
 pub(crate) mod priv_dir;
 pub mod protocol;
 pub mod publish;

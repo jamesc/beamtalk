@@ -154,6 +154,19 @@ From 0.12 on, `beamtalk repl` connects to a running workspace of another version
 
 Both sides need this change: a workspace that 0.11 started still refuses a 0.12 command ("Version mismatch"), so stop it before you install, as above. The reasons are in [the REPL protocol](repl-protocol.md#version-lock-bt-4327-bt-7416).
 
+## The root supervisor's `initialize`
+
+The supervisor that `beamtalk.toml` names under `[application]` now runs its `initialize`, once, when its children are running. Until 0.11 it was skipped, without a word, under `beamtalk run .` and in a release. It ran only if you started the supervisor yourself with `supervise` or `spawn`.
+
+Look at the root supervisor of each project. If it has an `initialize`:
+
+- **Remove what you wrote to make up for it,** such as a child that does the same work, or it is done twice.
+- **Mind an error in it.** It stops the service: `beamtalk run .` and the release end with status 1.
+
+`Program exit: N` while a service starts now always ends the program with `N`. A release ended with 1 if it came from `childSpecs`, and `beamtalk run .` if it came from an actor's `initialize`. A script that starts the service and looks for 1 needs the new status. See [Ending the Program](guide-workspace-and-reflection.md#ending-the-program).
+
+All this takes effect once you build the project with 0.12.
+
 ## Releases
 
 An upgrade is a restart. Build with 0.12, and compare with the release that runs now:

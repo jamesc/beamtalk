@@ -383,10 +383,20 @@ redact_message({Format, Args}) when is_list(Args) ->
 redact_metadata(Meta) ->
     maps:map(
         fun(Key, Value) ->
-            case lists:member(Key, ?LOGGER_META_KEYS) of
+            case lists:member(Key, ?LOGGER_META_KEYS) andalso is_loggers_own(Key, Value) of
                 true -> Value;
                 false -> redact(Value)
             end
         end,
         Meta
     ).
+
+%% A `Logger` send can have metadata of any key. Under `mfa` a formatter for text
+%% prints the value, whatever it is.
+-spec is_loggers_own(atom(), term()) -> boolean().
+is_loggers_own(mfa, {Module, Function, Arity}) ->
+    is_atom(Module) andalso is_atom(Function) andalso is_integer(Arity);
+is_loggers_own(mfa, _Value) ->
+    false;
+is_loggers_own(_Key, _Value) ->
+    true.

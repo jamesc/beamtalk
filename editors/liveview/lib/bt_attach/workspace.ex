@@ -2483,7 +2483,8 @@ defmodule BtAttach.Workspace do
   The loaded packages, through the `packages` operation (BT-7367): binary-keyed maps with
   `name`, `version`, `class_count`, `dependencies`, and what each says about itself in
   `description`, `licenses`, `repository` and `documentation`. `fetched_from` is the page
-  of the repository that a dependency came from. An older workspace has only the first four.
+  of the repository that a dependency came from, and `fetched_commit` the commit. An older
+  workspace has only the first four.
   """
   @spec packages() :: {:ok, [map()]} | {:error, term()}
   def packages do
@@ -2491,6 +2492,28 @@ defmodule BtAttach.Workspace do
       {:value, %{"packages" => rows}} when is_list(rows) -> {:ok, rows}
       {:error, _} = error -> error
       other -> {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  @doc """
+  The start of the `README.md` of a loaded package, through the `package-readme` operation,
+  or `nil` if it has none. The package's authors wrote it.
+  """
+  @spec package_readme(String.t()) ::
+          {:ok, %{text: String.t(), truncated: boolean()} | nil} | {:error, term()}
+  def package_readme(package) do
+    case dispatch_browse("package-readme", %{"package" => package}) do
+      {:value, %{"text" => text} = reply} when is_binary(text) ->
+        {:ok, %{text: text, truncated: reply["truncated"] == true}}
+
+      {:value, %{"text" => none}} when none in [nil, :null] ->
+        {:ok, nil}
+
+      {:error, _} = error ->
+        error
+
+      other ->
+        {:error, {:unexpected_reply, other}}
     end
   end
 
@@ -2928,9 +2951,45 @@ defmodule BtAttach.Workspace do
   Commit the staged index with `message` (`git commit -m`). Invokes system `git`
   so hooks/signing/config apply. The message travels as one structured param,
   never through a shell. Returns `{:ok, nil}` or `{:error, reason}`.
+
+  `branch` is the one that was shown (`""` for none). When another is checked out by
+  now, nothing is committed and the error is `stale_branch`.
   """
-  def git_commit(message) when is_binary(message),
-    do: git_mutation_result(dispatch_browse("git-commit", %{"message" => message}))
+  def git_commit(message, branch) when is_binary(message) and is_binary(branch),
+    do:
+      git_mutation_result(
+        dispatch_browse("git-commit", %{"message" => message, "branch" => branch})
+      )
+
+  @doc """
+  The branch that is checked out, the remote a push of it goes to, and that remote's
+  default branch as far as it is known without asking it: `{:ok, %{name:, remote:,
+  main:}}`, each nil if there is none, or `{:error, reason}`.
+  """
+  def git_branch do
+    case dispatch_browse("git-branch", %{}) do
+      {:value, %{"branch" => name, "remote" => remote, "main" => main}} ->
+        {:ok, %{name: null_to_nil(name), remote: null_to_nil(remote), main: null_to_nil(main)}}
+
+      other ->
+        git_result_error(other)
+    end
+  end
+
+  @doc """
+  Make the branch `name` and go to it (`git switch --create`), with what is not
+  committed. A name that is taken is refused. Returns `{:ok, %{name:, hook:}}`, where
+  `hook` is what the repository's hook printed when it failed after that, or nil.
+  """
+  def git_new_branch(name) when is_binary(name) do
+    case dispatch_browse("git-new-branch", %{"name" => name}) do
+      {:value, %{"branch" => made, "hook" => hook}} ->
+        {:ok, %{name: made, hook: null_to_nil(hook)}}
+
+      other ->
+        git_result_error(other)
+    end
+  end
 
   @doc """
   Discard a working-tree change for a single path (`git restore --`) — the

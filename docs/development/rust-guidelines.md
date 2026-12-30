@@ -8,6 +8,7 @@ Follow these established guidelines:
 - [Rust API Guidelines Checklist](https://rust-lang.github.io/api-guidelines/checklist.html) — naming, traits, documentation
 - [Microsoft Rust Guidelines](https://microsoft.github.io/rust-guidelines/) — pragmatic patterns for safety and maintainability
 - [Rust Style Guide](https://doc.rust-lang.org/nightly/style-guide/) — formatting conventions
+- [Rust Design Patterns](https://rust-unofficial.github.io/patterns/) — common patterns and idioms
 
 ## License Headers
 
@@ -78,6 +79,8 @@ Use `#[expect(...)]` instead of `#[allow(...)]` for lint overrides — it warns 
 #[expect(clippy::unused_async, reason = "will add I/O later")]
 pub async fn ping() {}
 ```
+
+Never silence a clippy warning without a reason beside it. First try to fix the cause: split a long function, remove dead code, correct a return type.
 
 ## Naming Conventions
 
@@ -231,6 +234,11 @@ pub(crate) enum ParseErrorKind {
 Use `thiserror` for error definitions, `miette` for user-facing diagnostics with source spans.
 
 **Diagnostic message wording:** interpolated names (classes, selectors, variables) are wrapped in backticks: ``format!("Unknown package `{name}`")``, not single quotes. The class of the receiver, as the subject of the sentence, stays plain (``Account has no `depositt:`. Did you mean `deposit:`?``). The running system says the messages about an unknown class or method in the same words (BT-7377): both sides take the text from one place (`near_names.rs`, `beamtalk_near_names.erl`, held together by `near_names_conformance.json`). Backticks are the majority style in the semantic-analysis messages; new messages use them, and an older single-quoted message is converted when you touch it (tests and the language service match on message text, so convert a message together with its assertions). A message that several checks emit is built by one helper (for example `unresolved_class_diagnostic`) rather than retyped at each site.
+
+## Output and Logging
+
+- **For users:** `beamtalk_process::console` (`outln!`, `errln!`), not `println!`. Clippy warns about `println!` in `beamtalk-cli` and `beamtalk-process`.
+- **For diagnostics:** the `tracing` crate (`trace!`, `debug!`, `info!`, `warn!`, `error!`). Switch it on with, for example, `RUST_LOG=beamtalk_cli=debug`.
 
 ## Type Safety
 

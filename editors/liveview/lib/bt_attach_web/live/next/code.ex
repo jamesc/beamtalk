@@ -98,6 +98,7 @@ defmodule BtAttachWeb.Live.Next.Code do
           rows_error: nil,
           recent: recent
         )
+        |> Tests.compare(socket.assigns.rows)
 
       other ->
         assign(socket, rows_error: error_text(other))

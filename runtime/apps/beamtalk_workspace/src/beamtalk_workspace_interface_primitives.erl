@@ -207,8 +207,18 @@ newClass(Source, Path) ->
     case validate_new_class_args(Source, Path) of
         {ok, SourceBin, PathBin} ->
             case beamtalk_repl_loader_newclass:new_class(SourceBin, PathBin) of
-                {ok, ClassObjects} -> ClassObjects;
-                {error, Err} -> beamtalk_error:raise(Err)
+                {ok, [ClassObject | _] = ClassObjects} ->
+                    Name = atom_to_binary(beamtalk_class_object:name(ClassObject)),
+                    beamtalk_refactor_support:note_warnings(
+                        beamtalk_workspace_layout:recorded_note(
+                            SourceBin,
+                            beamtalk_workspace_class_source:text(Name),
+                            beamtalk_refactor_support:current_author_context()
+                        )
+                    ),
+                    ClassObjects;
+                {error, Err} ->
+                    beamtalk_error:raise(Err)
             end;
         {error, Err} ->
             beamtalk_error:raise(Err)

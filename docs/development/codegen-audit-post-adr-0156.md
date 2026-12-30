@@ -62,7 +62,7 @@ reachable. `jamesc/symphony` does not exist; the repo is `jamesc/beamtalk-sympho
   project-reload tests and unrelated to codegen. `cli_logs` tests were not run.
 - **Zero coverage is not proof of death.** A function with a live caller whose call line never
   ran can be a coverage gap (a missing test) rather than dead code. The table marks which.
-- **Test-pass is not proof of a guard's absence.** AGENTS.md requires a state-threading fix to
+- **Test-pass is not proof of a guard's absence.** `state-threading.md` requires a state-threading fix to
   be general: an invariant, a `VerifyError` that fails before the fix, and a generated-corpus
   proof. The experiments show the guards can go; they are not that proof.
 - **Rust tests under the relaxation were not run.** Snapshots would change by design (modes
@@ -450,7 +450,7 @@ real cause is the value-type field-write guard (`LoopGuards::field_writes_need_s
   Lifting the fold guard as well (E2b) panics the verifier immediately: `TupleAccWithFamily` on
   `bt4003residuals_test.bt`.
 - **Feasible / risk.** Yes, but it is new lowering in `ThreadedIr` (letrec emit, a tuple-acc-with-family
-  shape in `verify`/`emit`/`fold_driver`, the early-exit `^` case for `Other`). High: AGENTS.md's rule
+  shape in `verify`/`emit`/`fold_driver`, the early-exit `^` case for `Other`). High: `state-threading.md`'s rule
   applies (state the invariant, add the `VerifyError` that fails on the repro, prove it over a generated corpus).
 - **Size.** M (letrec, 6 loops) plus M (folds, 4+1 nodes); count it as one L step.
 - **Lines freed after this step alone.** About **0**. The guard narrows, nothing becomes unreachable

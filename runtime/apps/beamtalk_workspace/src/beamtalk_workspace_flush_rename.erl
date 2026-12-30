@@ -724,8 +724,9 @@ prepare_rename_move(Rename, OldPath, Entries) ->
     case file:read_file(beamtalk_native_text:to_native(OldPath)) of
         {ok, OldBody} ->
             maybe
-                {ok, NewBody} ?=
+                {ok, Edited} ?=
                     beamtalk_workspace_renamed_text:apply_entries(OldPath, OldBody, Entries),
+                NewBody = beamtalk_workspace_layout:file_text(NewPath, OldBody, Edited, Entries),
                 ok ?= check_rename_target_safe(NewPath, NewBody, Rename),
                 {ok, Tmp} ?=
                     beamtalk_workspace_flush_support:stage(NewPath, OldBody, NewBody, Entries),
@@ -876,8 +877,9 @@ prepare_rewritten_file(File, Entries) ->
     case file:read_file(beamtalk_native_text:to_native(File)) of
         {ok, Disk} ->
             maybe
-                {ok, NewBody} ?=
+                {ok, Edited} ?=
                     beamtalk_workspace_renamed_text:apply_entries(File, Disk, Entries),
+                NewBody = beamtalk_workspace_layout:file_text(File, Disk, Edited, Entries),
                 {ok, Tmp} ?= beamtalk_workspace_flush_support:stage(File, Disk, NewBody, Entries),
                 {ok, #prepared{file = File, tmp = Tmp, entries = Entries, pre_existing = true}}
             end;

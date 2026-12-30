@@ -36,6 +36,7 @@ See also: docs/ADR/0070-package-namespaces-and-dependencies.md Section 8
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
+-include_lib("kernel/include/file.hrl").
 
 -export([
     all/0,
@@ -48,12 +49,15 @@ See also: docs/ADR/0070-package-namespaces-and-dependencies.md Section 8
     dependencies/1,
     dependencies_if_loaded/1,
     fetched_from/1,
+    fetched_commit/1,
     find_app_for_package/1,
     declared_native_modules/0,
     native_modules_of_app/1,
     root_package/0,
     root_package_name/0,
     supervisorClass/1,
+    readme/1,
+    readme_start/1,
     set_root_package/1,
     set_ambiguous_root_package/0,
     refresh_app_classes/1,
@@ -112,6 +116,46 @@ supervisorClass(#{?BT_CLASS_TAG_KEY := 'Package', name := PkgName}) ->
             end;
         error ->
             nil
+    end.
+
+-doc """
+The `README.md` of a package (`Package readme`), or `nil`. The text of a longer
+file ends with a line that says that it was cut.
+""".
+-spec readme(map()) -> beamtalk_string:t() | nil.
+readme(#{?BT_CLASS_TAG_KEY := 'Package', name := PkgName}) ->
+    case readme_start(PkgName) of
+        {ok, Text, false} ->
+            beamtalk_primitive:string_from_binary(Text);
+        {ok, Text, true} ->
+            beamtalk_primitive:string_from_binary(
+                <<Text/binary, "\n\n[Cut here: the README is longer than 256 KB.]\n">>
+            );
+        none ->
+            nil
+    end.
+
+-doc """
+The start of a loaded package's `README.md`, and whether the file goes on.
+
+`beamtalk build` puts it beside the package's `.app` file, which the code path
+finds in a project, a release and on another machine alike. It is read each time.
+Bytes that aren't UTF-8 become U+FFFD. `none` for a package that has no README or
+one that can't be read, is not loaded, or is in an escript, and for the standard
+library.
+""".
+-spec readme_start(binary() | beamtalk_string:t()) -> {ok, binary(), boolean()} | none.
+readme_start(PkgName) ->
+    maybe
+        {ok, App} ?= find_app_for_package(PkgName),
+        AppFile = [_ | _] ?= code:where_is_file(atom_to_list(App) ++ ".app"),
+        Path = filename:join(filename:dirname(AppFile), "README.md"),
+        %% The build writes a file. Anything else isn't from it.
+        {ok, #file_info{type = regular}} ?= file:read_link_info(Path),
+        {ok, Start, Truncated} ?= beamtalk_text_file:read_start(Path),
+        {ok, beamtalk_text:replace_invalid(Start), Truncated}
+    else
+        _ -> none
     end.
 
 -doc """
@@ -551,16 +595,30 @@ Unlike `repository` it is not what the package says about itself.
 """.
 -spec fetched_from(binary()) -> binary() | undefined.
 fetched_from(PkgName) ->
+    fetched(fetched_from, PkgName).
+
+-doc """
+The commit of that repository that the package was last compiled from. If a dependency
+moves to a commit that changes no source, the old one stays, though its README is the
+new one. `undefined` as for `fetched_from/1`, and for a package built by a Beamtalk that
+did not write it yet.
+""".
+-spec fetched_commit(binary()) -> binary() | undefined.
+fetched_commit(PkgName) ->
+    fetched(fetched_commit, PkgName).
+
+-spec fetched(fetched_from | fetched_commit, binary()) -> binary() | undefined.
+fetched(Key, PkgName) ->
     case find_app_for_package(PkgName) of
-        {ok, AppName} -> maps:get(fetched_from, package_metadata(AppName), undefined);
+        {ok, AppName} -> maps:get(Key, package_metadata(AppName), undefined);
         error -> undefined
     end.
 
 -doc """
 What the `[package]` section of a package's `beamtalk.toml` says about it for
 people: the `{package_metadata, #{...}}` env key that `beamtalk build` writes,
-with only the keys the package declares, and `fetched_from/1`. `#{}` when it declares none, or was
-built by a Beamtalk that did not write the key yet.
+with only the keys the package declares, and those of `fetched_from/1` and
+`fetched_commit/1`. `#{}` when it declares none, or was built by a Beamtalk that did not write the key yet.
 """.
 -spec package_metadata(atom()) -> map().
 package_metadata(AppName) ->

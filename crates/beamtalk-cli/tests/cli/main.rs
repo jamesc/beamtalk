@@ -58,6 +58,7 @@ mod cli_null_stdin;
 mod cli_other_build;
 mod cli_otp_matrix;
 mod cli_package_addresses;
+mod cli_package_readme;
 mod cli_path_dep_priv;
 mod cli_publish_warnings;
 mod cli_release;

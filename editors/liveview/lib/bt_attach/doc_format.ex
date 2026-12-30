@@ -25,8 +25,8 @@ defmodule BtAttach.DocFormat do
 
   Every piece of author text is HTML-escaped, so a doc-comment can never inject
   HTML — the only tags emitted are the ones this module and `Inline` produce. HTML
-  in a comment is shown as text, but for lines that are an HTML comment, which are
-  not shown. The result is a `Phoenix.HTML`-safe tuple, ready to render directly in
+  in a comment is shown as text, but an HTML comment is not shown, except in code. The
+  result is a `Phoenix.HTML`-safe tuple, ready to render directly in
   a HEEx template.
 
   A caller can put a control of its own on each Beamtalk example (the `:control`
@@ -71,22 +71,27 @@ defmodule BtAttach.DocFormat do
   function answers for its text, or as code when that is `nil`. `beamtalk doc` has no such
   links, so this is for other texts than doc-comments.
 
+  With `:address`, a link or a picture leads to what the function answers for the address it
+  has in the text, and is only text when that is `nil`.
+
   A block of code is Beamtalk if its fence says `beamtalk`, and in a doc-comment also if it
   names no language. With `bare_code: :text`, for other texts, one without a language is
   not. A block that isn't Beamtalk has the class `other`, and the page doesn't colour it.
 
-  With `comments: true`, an HTML comment is shown as text, too. A few other things are left
+  With `comments: true`, an HTML comment is shown as text. A few other things are left
   out all the same, such as the title of a link, a cell without a heading and what is
   behind the language of a fence. `plain/1` leaves out nothing.
 
   The author can be anyone, and a small text can be made so that laying it out takes
-  minutes or gigabytes. So a text over #{@small} bytes is laid out in a process of its own,
-  with a limit on its time and memory. One that goes over a limit is shown as it is written.
+  minutes or gigabytes. So a text over #{@small} bytes, or any with `:address`, whose answers
+  can be longer than the text, is laid out in a process of its own, with a limit on its time
+  and memory. One that goes over a limit is shown as it is written.
   """
   @spec to_html(binary() | nil,
           control: (binary() -> Phoenix.HTML.Safe.t()) | nil,
           see: (See.t() -> Phoenix.HTML.Safe.t() | nil) | false | nil,
           code_link: (binary() -> Phoenix.HTML.Safe.t() | nil) | nil,
+          address: (binary() -> binary() | nil) | nil,
           comments: boolean(),
           bare_code: :beamtalk | :text
         ) :: safe()
@@ -98,7 +103,7 @@ defmodule BtAttach.DocFormat do
 
     cond do
       blank?(doc) -> nil
-      byte_size(doc) <= @small -> {:safe, lay_out(doc, opts)}
+      byte_size(doc) <= @small and opts[:address] == nil -> {:safe, lay_out(doc, opts)}
       true -> {:safe, limited(fn -> lay_out(doc, opts) end) || as_written(doc)}
     end
   end
@@ -472,9 +477,9 @@ defmodule BtAttach.DocFormat do
     end
   end
 
-  defp block({:heading, level, text}, _opts) do
+  defp block({:heading, level, text}, opts) do
     tag = "h#{min(level + 2, 6)}"
-    ["<", tag, " class=\"doc-h\">", Inline.html(text), "</", tag, ">"]
+    ["<", tag, " class=\"doc-h\">", Inline.html(text, nil, opts[:address]), "</", tag, ">"]
   end
 
   defp block({:list, nil, items}, opts),
@@ -523,7 +528,7 @@ defmodule BtAttach.DocFormat do
     ["<tr>", cells, "</tr>"]
   end
 
-  defp inline(text, opts), do: Inline.html(text, opts[:code_link])
+  defp inline(text, opts), do: Inline.html(text, opts[:code_link], opts[:address])
 
   # ── Lines ────────────────────────────────────────────────────────────────────
 
@@ -596,13 +601,18 @@ defmodule BtAttach.DocFormat do
     end
   end
 
-  # The lines after an HTML comment that has its lines to itself (`<!-- btskip: … -->`,
-  # a note to the doc-example runner), or `nil` when the lines don't start with one.
+  # The lines after an HTML comment that starts a line (`<!-- btskip: … -->`, a note to the
+  # doc-example runner), with what is behind its end, or `nil` when the lines don't start
+  # with one. `Inline` leaves out the others.
   defp after_comment([line | _] = lines) do
     if line =~ ~r/^\s*<!--/ do
       case Enum.drop_while(lines, &(not String.contains?(&1, "-->"))) do
-        [last | rest] -> if last =~ ~r/^((?!-->).)*-->\s*$/, do: rest
-        [] -> nil
+        [last | rest] ->
+          [_comment, after_it] = String.split(last, "-->", parts: 2)
+          if blank?(after_it), do: rest, else: [String.trim_leading(after_it) | rest]
+
+        [] ->
+          nil
       end
     end
   end

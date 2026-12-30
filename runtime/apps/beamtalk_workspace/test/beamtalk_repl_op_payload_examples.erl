@@ -278,6 +278,7 @@ examples() ->
                     <<"origin">> => <<"project">>,
                     <<"source_origin">> => <<"project">>,
                     <<"package">> => <<"proj">>,
+                    <<"code_md5">> => <<"900150983cd24fb0d6963f7d28e17f72">>,
                     <<"is_test">> => false,
                     <<"is_protocol">> => false
                 }
@@ -382,9 +383,14 @@ examples() ->
             {value, #{
                 <<"class">> => <<"Counter">>,
                 <<"selector">> => <<"increment">>,
+                <<"source">> => <<"increment => self.value + 1">>,
                 <<"version">> => <<"0f1e2d3c4b5a6978">>
             }}},
-        {<<"save-class">>, <<"save-class">>, {value, #{<<"path">> => <<"src/Greeter.bt">>}}},
+        {<<"save-class">>, <<"save-class">>,
+            {value, #{
+                <<"path">> => <<"src/Greeter.bt">>,
+                <<"source">> => <<"Object subclass: Greeter\n">>
+            }}},
         {<<"revert-method">>, <<"revert-method">>,
             {value, #{<<"class">> => <<"Counter">>, <<"selector">> => <<"increment">>}}},
         {<<"revert-entries">>, <<"revert-entries">>,
@@ -411,7 +417,8 @@ examples() ->
                         <<"licenses">> => [<<"Apache-2.0">>],
                         <<"repository">> => <<"https://github.com/jamesc/beamtalk">>,
                         <<"documentation">> => <<"https://www.beamtalk.dev/apidocs/">>,
-                        <<"fetched_from">> => null
+                        <<"fetched_from">> => null,
+                        <<"fetched_commit">> => null
                     }
                 ]
             }}},
@@ -496,6 +503,12 @@ examples() ->
                     <<"missing">> => [<<"BANK_DB">>]
                 }
             }}},
+        {<<"package-readme">>, <<"package-readme">>,
+            {value, #{
+                <<"package">> => <<"http">>,
+                <<"text">> => <<"# HTTP\n">>,
+                <<"truncated">> => false
+            }}},
         {<<"project-text">>, <<"project-text">>,
             {value, #{
                 <<"name">> => <<"README.md">>,
@@ -551,6 +564,14 @@ examples() ->
             }}},
         {<<"git-stage">>, <<"git-stage">>, {value, #{<<"path">> => <<"src/counter.bt">>}}},
         {<<"git-commit">>, <<"git-commit">>, {value, #{<<"committed">> => true}}},
+        {<<"git-branch">>, <<"git-branch">>,
+            {value, #{
+                <<"branch">> => <<"fix/withdraw">>,
+                <<"remote">> => <<"origin">>,
+                <<"main">> => <<"main">>
+            }}},
+        {<<"git-new-branch">>, <<"git-new-branch">>,
+            {value, #{<<"branch">> => <<"fix/withdraw">>, <<"hook">> => null}}},
         %% BT-5205: process navigation (`beamtalk_repl_ops_process`). The term holds a
         %% live `handle`; `encode/2` sends its stable id, and a foreign child's is `null`.
         {<<"children">>, <<"children">>,

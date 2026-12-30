@@ -225,12 +225,19 @@
         "selector"
       ]
     },
+    "git-branch": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
     "git-commit": {
       "access": "save",
       "required": [
         "message"
       ],
-      "optional": []
+      "optional": [
+        "branch"
+      ]
     },
     "git-diff": {
       "access": "read",
@@ -245,6 +252,13 @@
       "optional": [
         "count"
       ]
+    },
+    "git-new-branch": {
+      "access": "save",
+      "required": [
+        "name"
+      ],
+      "optional": []
     },
     "git-revert-file": {
       "access": "save",
@@ -420,6 +434,13 @@
       "optional": []
     },
     "package-classes": {
+      "access": "read",
+      "required": [
+        "package"
+      ],
+      "optional": []
+    },
+    "package-readme": {
       "access": "read",
       "required": [
         "package"
@@ -775,6 +796,7 @@
       "value[]": "object",
       "value[].abstract": "boolean",
       "value[].category": "string",
+      "value[].code_md5": "string",
       "value[].comment": "string",
       "value[].internal": "boolean",
       "value[].is_protocol": "boolean",
@@ -1092,6 +1114,16 @@
       "status": "array",
       "status[]": "string"
     },
+    "git-branch": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.branch": "string",
+      "value.main": "string",
+      "value.remote": "string"
+    },
     "git-commit": {
       "id": "string",
       "session": "string",
@@ -1136,6 +1168,15 @@
       "value.commits[].subject": "string",
       "value.commits[].ts": "string",
       "value.limit": "number"
+    },
+    "git-new-branch": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.branch": "string",
+      "value.hook": "null"
     },
     "git-stage": {
       "id": "string",
@@ -1392,6 +1433,16 @@
       "value.classes[].source_file": "string",
       "value.classes[].source_origin": "string"
     },
+    "package-readme": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.package": "string",
+      "value.text": "string",
+      "value.truncated": "boolean"
+    },
     "packages": {
       "id": "string",
       "session": "string",
@@ -1404,6 +1455,7 @@
       "value.packages[].dependencies": "array",
       "value.packages[].description": "string",
       "value.packages[].documentation": "string",
+      "value.packages[].fetched_commit": "null",
       "value.packages[].fetched_from": "null",
       "value.packages[].licenses": "array",
       "value.packages[].licenses[]": "string",
@@ -1539,7 +1591,8 @@
       "status": "array",
       "status[]": "string",
       "value": "object",
-      "value.path": "string"
+      "value.path": "string",
+      "value.source": "string"
     },
     "save-method": {
       "id": "string",
@@ -1549,6 +1602,7 @@
       "value": "object",
       "value.class": "string",
       "value.selector": "string",
+      "value.source": "string",
       "value.version": "string"
     },
     "sessions": {

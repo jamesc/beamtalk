@@ -93,7 +93,13 @@ push:
       - "**/CLAUDE.md"
       - "**/.mcp.json"
       - .claude/
-      - docs/agents/
+      - docs/development/architecture-principles.md
+      - docs/development/common-tasks.md
+      - docs/development/erlang-guidelines.md
+      - docs/development/issues.md
+      - docs/development/rust-guidelines.md
+      - docs/development/state-threading.md
+      - docs/development/testing-strategy.md
       - Justfile
       - "**/*.just"
       - scripts/

@@ -141,7 +141,7 @@ A start that fails halfway ends what it had started: the processes of its superv
 | `beamtalk run Class selector --connect`, `bin/<name> rpc` | the log of the node it connects to | that node's level |
 | a release's `bin/<name> foreground` | OTP's `default` handler: stdout, or what the release's `sys.config` says | `notice` and above |
 
-`Logger logLevel: #info` in the program shows more (or less). Until it is sent, a log on stderr starts at `#warning` although `Logger logLevel` answers `#notice`, the level of the node. `Transcript` output is the program's output, not a log message, so `Logger logLevel:` does not silence it. `Logger logFormat: #json` switches the log to one JSON object per event, which also carries the `metadata:`. Under `bin/<name> foreground` the release's `sys.config` chooses the format; `logFormat:` changes nothing there. Log lines never go to the stdout of the commands in the first two rows, so piped output and `--format json` stay clean. A closed stderr (`beamtalk run … 2>&1 | head`) ends the log, not the program. Secrets are redacted in the same way in all of them. A release in the foreground logs to stdout because container platforms collect a service's log there.
+`Logger logLevel: #info` in the program shows more (or less). Until it is sent, a log on stderr starts at `#warning` although `Logger logLevel` answers `#notice`, the level of the node. `Transcript` output is the program's output, not a log message, so `Logger logLevel:` does not silence it. `Logger logFormat: #json` switches the log to one JSON object per event, which also carries the `metadata:`. Under `bin/<name> foreground` the release's `sys.config` chooses the format; `logFormat:` changes nothing there. Log lines never go to the stdout of the commands in the first two rows, so piped output and `--format json` stay clean. A closed stderr (`beamtalk run … 2>&1 | head`) ends the log, not the program. Secrets are redacted in the same way in all of them. A release in the foreground logs to stdout because container platforms collect a service's log there. `Logger addFile:path:` adds [log files of your own](guide-observability.md#log-files-of-your-own) in all of them.
 
 **Debug targets:** `Logger enableDebug:` shows the events of one part of the node in that log, whatever the level is, and leaves `Logger logLevel` as it is:
 
@@ -912,6 +912,9 @@ Flushed 1 change(s) across 1 file(s)
 #{}
 ```
 
+A file that was formatted before is still formatted after a flush
+([Layout](guide-live-code.md#layout)).
+
 If `flush` detects an external edit on a target file, nothing is written; the
 entries stay pending and the result's `conflicts` name the file. When a target
 file is gone, its entries stay pending too, but as a rule the other files are
@@ -1437,7 +1440,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `reload_class` | Hot-reload a class, migrating running actors to the new code |
 | `unload` | Remove a class from the workspace and stop its running actors. It records a `remove-class` change, as `remove_class` does, so a later `flush` with `confirm_destructive` deletes its file. Refuses stdlib classes and classes with subclasses |
 | `list_classes` | List loaded Beamtalk classes (optional `filter`: a superclass, `stdlib` or `user`) |
-| `list_packages` | List loaded packages as a JSON array of names (`detail=true`: one line each with version, class count and dependencies). Runs no code, so `read` access is enough |
+| `list_packages` | List loaded packages as a JSON array of names (`detail=true`: one line each with version, class count and dependencies). `readme="http"` shows the README of that package instead, at most its first 40 KB. The package's authors wrote it, so the answer says so and every line of it begins with `> `. Runs no code, so `read` access is enough |
 | `package_classes` | List the classes belonging to a named package. Runs no code, so `read` access is enough |
 | `docs` | Query class/method documentation (`class`, or `erlang_module` for Erlang FFI, plus optional selector). Runs no code, so `read` access is enough |
 | `test` | Run tests (all, by `class`, or by `file`; `class` and `file` are mutually exclusive). Returns the run as `structuredContent` (`duration`, `total`, `passed`, `failed`, `skipped`, `tests`), with an `outputSchema`. A `file` with no loaded `TestCase` class is an error. `profile: true` adds a `profile` (`wall_ms` and the top methods by total time) for "why are my tests slow?" (BT-6061) |
@@ -1451,7 +1454,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `read_method` | One method's source as it runs now, with its `version` (`class`, `selector`, optional `side`). Runs no code, so `read` access is enough |
 | `save_method` | Durable live patch (ADR 0082): wraps `aClass compile: #sel source: body`; logs a durable ChangeEntry. Optional `side` (`instance`, the default, or `class`) installs a class-side method (BT-5165). For a keyword or binary selector the body must be the whole method, header included, because only the header names the parameters (BT-6902). A `///` doc comment or `@expect` that the method has stays when the new text has none (BT-7103). With `base_version`, the version `read_method` or the last save answered, the save is refused when somebody has changed the method since, and a whole method is taken as it is: a comment left out is deleted. Without it the save replaces whatever runs and says so (BT-7274) |
 | `try_method` | Ephemeral spike (ADR 0082): wraps `aClass tryCompile: #sel source: body` (`aClass class tryCompile: ...` with `side` `class`, BT-5165); logs an ephemeral ChangeEntry (not flushable — pruned on workspace restart or via `Workspace changes clear`) |
-| `save_class` | Create a new class file (ADR 0082): sends the `save-class` op (`Workspace newClass: source at: path` semantics); logs a `kind: #'new-class'` ChangeEntry (flush writes the file to disk) |
+| `save_class` | Create a new class file (ADR 0082): sends the `save-class` op (`Workspace newClass: source at: path` semantics); logs a `kind: #'new-class'` ChangeEntry (flush writes the file to disk). The source is laid out as `beamtalk fmt` does it; if the formatter refuses it, it is kept as typed and a warning says why. The answer has the recorded text when it isn't the text that was sent; so do those of `save_method`, `try_method` and `evaluate` (BT-7486) |
 | `remove_method` | Remove a method from a class (ADR 0112): wraps `Behaviour>>removeSelector:` with an optional `if_absent` fallback: Beamtalk code that runs, and whose value is answered, when the class itself has no such method; blank answers `nil`. Instance side only. Refused for a class without recorded source, such as a stdlib class |
 | `remove_class` | Remove a class entirely (ADR 0113): wraps `removeFromSystem`, in memory only: stops its actors, and a later `flush` with `confirm_destructive` deletes the file. Refuses stdlib classes and classes with subclasses |
 | `rename_class` | Rename a class in the running system (ADR 0114): wraps `renameTo:`, auto-rewriting in-project cross-file references. Files change only with a later `flush` with `confirm_destructive`. Refuses stdlib and dependency classes and a name that is taken |

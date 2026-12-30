@@ -815,7 +815,7 @@ note under "Timer Lifecycle" with the rule in ADR 0137.
 `@expect actor_state_abroad`, covering field writes, field reads and
 self-sends in blocks passed to `Timer`, another actor or a non-direct class
 method (ADR 0137, The rule), the amendment notes in ADR 0133 and ADR 0041,
-and `docs/agents/expanded.md` § State-Threading Codegen.
+and `docs/development/state-threading.md`.
 
 #4452, #4455 and #4463 landed as stopgaps because each removed a silent wrong
 answer. No new actor-state rejection should be added before Phase 3.

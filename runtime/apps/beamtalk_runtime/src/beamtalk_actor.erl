@@ -273,7 +273,7 @@ decode/encode helpers and the pending-action helpers.
 
 %% BT-3992: initialize acknowledgement, called from generated init/1 and
 %% handle_continue/2.
--export([take_init_ack/2, ack_initialized/2, ack_init_failed/1]).
+-export([take_init_ack/2, ack_initialized/2, ack_init_failed/1, initializing/0]).
 
 %% Message send helpers (lifecycle-aware wrappers)
 -export([sync_send/3, sync_send/4, cast_send/3]).
@@ -540,6 +540,15 @@ ack_init_failed(Reason) ->
         undefined -> ok
     end,
     ok.
+
+-doc """
+Whether the calling process is an actor in its `initialize` with a starter that waits for
+it, so that a raise here makes the start fail. Not so in the `continueWith:` steps that
+follow, nor in a message.
+""".
+-spec initializing() -> boolean().
+initializing() ->
+    get(?BT_INIT_ACK_KEY) =/= undefined.
 
 -doc """
 Spawn an actor, with initialize synchronization.

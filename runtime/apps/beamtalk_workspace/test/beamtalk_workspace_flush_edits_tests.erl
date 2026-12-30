@@ -127,7 +127,7 @@ new_method_keeps_its_side(Ctx) ->
             {Door, Side, Form},
             ["  one => 1\n"],
             [{Door, Side, "build", Form, "4"}],
-            ["  one => 1\n", "\n", ["  ", side_prefix(Side), "build => 4\n"]]
+            added(Side, "  one => 1\n", "build => 4\n")
         )
      || {Door, Side, Form} <- doors()
     ].
@@ -143,7 +143,7 @@ one_selector_on_both_sides(Ctx) ->
             {compile_source, class, "build", bare, "4"},
             {compile_source, instance, "build", bare, "5"}
         ],
-        ["  one => 1\n", "\n", "  class build => 4\n", "\n", "  build => 5\n"]
+        ["  class build => 4\n", "\n", "  one => 1\n", "\n", "  build => 5\n"]
     ).
 
 %% `class` goes after the doc comment and before `sealed`.
@@ -696,14 +696,29 @@ text_of(Source, {Selector, Side, _, _}) ->
 %%====================================================================
 
 %% Whatever follows the class body stays behind the new method, byte for byte.
+%% In a file that `beamtalk fmt` leaves as it is, a class-side method goes before the
+%% instance ones, where `fmt` wants it (BT-7486). The other files get it at the end.
 new_method_goes_to_the_end_of_the_class_body(Ctx) ->
+    Formatted = [
+        nothing,
+        comment,
+        alias,
+        alias_with_comments,
+        alias_without_blank_line,
+        extension,
+        class_extension,
+        long_last_method
+    ],
     [
         file_case(
             Ctx,
             {Label, Side},
             Members ++ Tail,
             [{compile_source, Side, "build", bare, "4"}],
-            [Members, Separator, "  ", side_prefix(Side), "build => 4\n", Expected]
+            case Side =:= class andalso lists:member(Label, Formatted) of
+                true -> [added(class, Members, "build => 4\n"), Expected];
+                false -> [Members, Separator, "  ", side_prefix(Side), "build => 4\n", Expected]
+            end
         )
      || Side <- [instance, class],
         {Label, Members, Tail, Separator, Expected} <- [
@@ -746,7 +761,7 @@ new_methods_keep_their_order(Ctx) ->
             {compile_source, instance, "one", bare, "11"},
             {compile_source, instance, "four", bare, "4"}
         ],
-        "  one => 11\n\n  two => 2\n\n  class three => 3\n\n  four => 4\n"
+        "  class three => 3\n\n  one => 11\n\n  two => 2\n\n  four => 4\n"
         "\ntype Sign = #plus | #minus\n"
     ).
 
@@ -875,7 +890,7 @@ removed_before_it_was_flushed(#{project := Project, unique := U} = Ctx) ->
                         {remove, Side, "extra"},
                         {compile_source, Side, "extra", bare, "5"}
                     ],
-                    Members ++ ["\n  ", side_prefix(Side), "extra => 5\n"]
+                    added(Side, Members, "extra => 5\n")
                 ),
                 edit_case(
                     Ctx,
@@ -886,7 +901,7 @@ removed_before_it_was_flushed(#{project := Project, unique := U} = Ctx) ->
                         {compile_source, class, "extra", bare, "3"},
                         {remove, Side, "extra"}
                     ],
-                    Members ++ ["\n  ", side_prefix(other(Side)), "extra => 3\n"]
+                    added(other(Side), Members, "extra => 3\n")
                 )
             ]
          || Side <- [instance, class]
@@ -921,7 +936,12 @@ removed_from_the_file(Ctx) ->
             {Label, Side},
             ["  one => 1\n", "\n", "  ", side_prefix(Side), "extra => 2\n"],
             Edits ++ [{remove, Side, "extra"}],
-            ["  one => 1\n", "\n"]
+            case Side of
+                instance -> ["  one => 1\n"];
+                %% `beamtalk fmt` would move `extra`, so the rest of the file stays as it is,
+                %% with the blank line that was above `extra`.
+                class -> ["  one => 1\n", "\n"]
+            end
         )
      || Side <- [instance, class],
         {Label, Edits} <- [
@@ -935,7 +955,7 @@ removed_from_the_file(Ctx) ->
 %%====================================================================
 
 %% `newClass:at:`, then edits, then one flush: the file holds the class as it is
-%% live (BT-6912).
+%% live (BT-6912), laid out as `beamtalk fmt` does it: class-side methods first (BT-7486).
 edits_of_an_unsaved_class_are_saved_with_it(Ctx) ->
     One = "  one => 1\n",
     [
@@ -947,8 +967,8 @@ edits_of_an_unsaved_class_are_saved_with_it(Ctx) ->
                     ["  make => 1\n", "\n", "  class make => 2\n"],
                     [{Door, Side, "make", Form, "3"}],
                     case Side of
-                        instance -> ["  make => 3\n", "\n", "  class make => 2\n"];
-                        class -> ["  make => 1\n", "\n", "  class make => 3\n"]
+                        instance -> ["  class make => 2\n", "\n", "  make => 3\n"];
+                        class -> ["  class make => 3\n", "\n", "  make => 1\n"]
                     end
                 ),
                 new_class_case(
@@ -956,7 +976,7 @@ edits_of_an_unsaved_class_are_saved_with_it(Ctx) ->
                     {unsaved_new, Door, Side, Form},
                     [One],
                     [{Door, Side, "build", Form, "4"}],
-                    [One, "\n  ", side_prefix(Side), "build => 4\n"]
+                    added(Side, One, "build => 4\n")
                 )
             ]
          || {Door, Side, Form} <- doors()
@@ -966,11 +986,9 @@ edits_of_an_unsaved_class_are_saved_with_it(Ctx) ->
          || Side <- [instance, class],
             Extra <- [["  ", side_prefix(Side), "extra => 2\n"]],
             {Label, Members, Edits, Expected} <- [
-                {removed, [One, "\n", Extra], [{remove, Side, "extra"}], [One, "\n"]},
+                {removed, [One, "\n", Extra], [{remove, Side, "extra"}], [One]},
                 {patched_and_removed, [One, "\n", Extra],
-                    [{compile_source, Side, "extra", bare, "3"}, {remove, Side, "extra"}], [
-                        One, "\n"
-                    ]},
+                    [{compile_source, Side, "extra", bare, "3"}, {remove, Side, "extra"}], [One]},
                 {added_and_removed, [One],
                     [{compile_source, Side, "more", bare, "3"}, {remove, Side, "more"}], [One]},
                 {patched_twice, [Extra, "\n", One],
@@ -985,7 +1003,7 @@ edits_of_an_unsaved_class_are_saved_with_it(Ctx) ->
                         {compile_source, Side, "more", bare, "5"},
                         {remove, Side, "extra"}
                     ],
-                    ["\n", "  one => 11111\n", "\n  ", side_prefix(Side), "more => 5\n"]}
+                    added(Side, "  one => 11111\n", "more => 5\n")}
             ]
         ]
     ].
@@ -1014,7 +1032,7 @@ unsaved_class_with_a_relative_path(#{project := Project, unique := U}) ->
             "relative path",
             Class,
             Path,
-            class_source(Class, ["  one => 2\n", "\n", "  class two => 3\n"])
+            class_source(Class, ["  class two => 3\n", "\n", "  one => 2\n"])
         )
     ].
 
@@ -1107,7 +1125,7 @@ linked_case(Label, Dir, Link, U) ->
             Label,
             Class,
             filename:join(Link, File),
-            class_source(Class, ["  one => 2\n", "\n", "  class two => 3\n"])
+            class_source(Class, ["  class two => 3\n", "\n", "  one => 2\n"])
         )
     ].
 
@@ -1319,6 +1337,10 @@ check(Name, Class, Path, Expected) ->
 
 class_source(Class, Members) ->
     iolist_to_binary(["Value subclass: ", Class, "\n\n", Members]).
+
+%% The members of a formatted class with `Method` added to `Members`.
+added(instance, Members, Method) -> [Members, "\n  ", Method];
+added(class, Members, Method) -> ["  class ", Method, "\n", Members].
 
 side_prefix(class) -> "class ";
 side_prefix(instance) -> "".

@@ -13,6 +13,7 @@
 use super::*;
 use beamtalk_core::ast::TypeAnnotation;
 use beamtalk_core::semantic_analysis::{InferredType, MethodReturnKey, TypeProvenance};
+use beamtalk_core::source_analysis::{lex_with_eof, parse};
 use ecow::EcoString;
 
 #[test]
@@ -56,5 +57,30 @@ fn extract_method_source_preserves_explicit_return_type_annotation() {
     assert!(
         source.contains("-> Hello"),
         "explicit user-written return-type annotation was stripped: {source:?}"
+    );
+}
+
+/// A comment inside an interpolation has no place in the layout. It stays in the source that
+/// a browser shows, so that an edit of the method does not lose it (BT-7486).
+#[test]
+fn extract_method_source_keeps_a_comment_that_the_layout_has_no_place_for() {
+    let file = "Value subclass: Hello\n\n  class make => 1\n\n  /// One.\n  one =>\n    \"a{1 // why\n  }b\"  // End.\n\n  \
+                two=>2 // Two.\n";
+    let (module, _) = parse(lex_with_eof(file));
+    let mut generator = CoreErlangGenerator::new("test");
+    generator.source_text = Some(crate::core_erlang::source_text::SourceText::new(
+        file.to_string(),
+    ));
+    let sources: Vec<String> = module.classes[0]
+        .methods
+        .iter()
+        .map(|method| generator.extract_method_source("Hello", false, method))
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            "/// One.\none =>\n    \"a{1 // why\n  }b\"  // End.",
+            "two => 2  // Two."
+        ]
     );
 }

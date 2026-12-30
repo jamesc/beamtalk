@@ -106,7 +106,7 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
    far down in it does not move along, and makes what is around it longer (BT-7458). */
 :where(
   .list, .page, .work-log, .older, .over-box, .dialog, .given, .quoted, .guide-text, .todo ol, .next-up, .outcome,
-  .banner pre, .running .bt-code, .cm-hover-doc, .doc-table, .short
+  .banner pre, .running .bt-code, .cm-hover-doc, .doc-table, .short, .failed pre
 ) { position: relative; }
 .bar {
   flex: none; min-height: 40px; padding: 0 12px 0 18px; display: flex; align-items: center; gap: 12px;
@@ -121,6 +121,9 @@ html:not([data-app]) .in-app, html[data-app] :is(strong.project, .in-browser) { 
 .tab:hover { background: var(--pick); }
 .tab.on { background: var(--pick); color: var(--ink); font-weight: 600; }
 .count { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--amber); color: var(--onamber); font-size: 12px; line-height: 20px; text-align: center; font-weight: 600; }
+.count.failing { background: var(--bad); color: var(--bg); }
+/* What failed before the last edit may not fail any more. */
+.count.old { background: none; box-shadow: inset 0 0 0 1px var(--edge); color: var(--mute); }
 .find { color: var(--mute); }
 /* How a key is called on this computer (root.html.heex). */
 html[data-mac] .key-ctrl, html:not([data-mac]) .key-cmd { display: none; }
@@ -418,8 +421,11 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .item.on { background: var(--pick); font-weight: 600; }
 /* One line: the note gives way first, and the name only when nothing is left of the note. */
 .item :is(.cut, .why) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
 .item .why { flex-shrink: 1000000; }
 .item .note { margin-left: auto; color: var(--mute); font-size: 12.5px; font-weight: 400; white-space: nowrap; }
+.item .note.bad { color: var(--bad); }
+.item .note.good { color: var(--good); }
 .order { margin: 8px 0 0 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; }
 .order .seg button { padding: 0 5px; font-size: 13px; }
 .order .end > .link + .link { margin-left: 8px; }
@@ -604,11 +610,16 @@ a.slot:hover { background: var(--side); }
 #commit-form { padding-top: 6px; }
 .failed { padding-top: 6px; }
 .failed p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.failed pre { margin: 0; overflow-x: auto; }
 
 /* Tests */
 .run { align-self: center; color: var(--amberink); }
 .run:disabled { opacity: .5; }
 .title > .run { margin: 0 -4px; }
+.btn.run { gap: 5px; }
+.failed-class { padding-top: 8px; }
+.failed-class > .test > :is(.link, .small) { align-self: baseline; }
+.failed-class > .failed { padding: 2px 0 0 24px; }
 /* A finger needs more room than it shows. */
 .run { position: relative; }
 .run::after { content: ""; position: absolute; inset: 0; }
@@ -618,6 +629,8 @@ a.slot:hover { background: var(--side); }
 .sec > h2 .note { display: block; }
 .test { display: flex; align-items: center; gap: 0 8px; min-width: 0; margin-left: -5px; }
 .test .link { color: inherit; }
+.main-hint { font-weight: 600; }
+#branch-in { max-width: 36ch; }
 .warned { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding: 2px 0; }
 .warned .link { min-height: 0; font-size: inherit; }
 .test .small { white-space: nowrap; }
@@ -650,10 +663,14 @@ a.slot:hover { background: var(--side); }
 
 @media (max-width: 900px) {
   .bar { flex-wrap: wrap; padding: 8px 12px; gap: 6px 8px; }
-  .project { flex: 1 1 auto; }
-  .project.in-app { flex: 0 1 auto; margin-right: auto; }
-  .tabs { order: 1; flex: 1; gap: 0; }
-  .phone { display: inline-flex; order: 2; }
+  .project { flex: 1 1 60px; }
+  .project.in-app { margin-right: auto; }
+  /* A phone has the tabs with their counts in a line of their own. */
+  .tabs { order: 1; flex: 1 1 auto; flex-wrap: wrap; gap: 0; }
+  .tab { padding: 0 8px; }
+  .phone { display: inline-flex; }
+  /* "Look only" takes the room above. */
+  .phone:has(+ .mute) { order: 2; }
   .find kbd, .on-wide { display: none; }
   .on-narrow { display: revert; }
   .banner { padding: 6px 12px; }

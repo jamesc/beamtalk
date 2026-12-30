@@ -198,7 +198,7 @@ of it exists and no code of it is loaded.
 
 | | |
 |---|---|
-| Its tools | `beamtalk-mcp` for the attached workspace only, with `read` and `change`, never `save` or `admin`; and Claude Code's own: four that keep its to-do list, in a file of Claude Code's under `~/.claude`, and `Read`, `Grep` and `Glob`, which the front refuses outside the project when Claude Code asks it. That it asks was seen once with a real account, for `Read` on a Mac with Claude Code 2.1.353 ([evidence](../ADR/0169-agent-trial-evidence.md) §12), and not for `Grep` or `Glob`. This rests on Claude Code: a read that it allows without asking never reaches the front |
+| Its tools | `beamtalk-mcp` for the attached workspace only, with `read` and `change`, never `save` or `admin`; and Claude Code's own: four that keep its to-do list, in a file of Claude Code's under `~/.claude`; `ToolSearch`, only if the person named a server of their own, which reads the descriptions of the tools that it has anyway; and `Read`, `Grep` and `Glob`, which the front refuses outside the project when Claude Code asks it. That it asks was seen once with a real account, for `Read` on a Mac with Claude Code 2.1.353 ([evidence](../ADR/0169-agent-trial-evidence.md) §12), and not for `Grep` or `Glob`. This rests on Claude Code: a read that it allows without asking never reaches the front |
 | Its settings | None of the person's or the project's: no hooks, no other MCP servers than those the person named (below), no permission rules. The front compares what the program reports with this at every start and ends it on any difference |
 | Its environment | A short list of names (`HOME`, `PATH`, `USER`, the locale and what Windows needs), never `SECRET_KEY_BASE`, the workspace's cookie or an OIDC secret |
 | Its sign-in | Its own. The front never reads or stores it |
@@ -206,8 +206,8 @@ of it exists and no code of it is loaded.
 
 **None of this contains it.** With `change` the agent can evaluate code, and evaluated
 code can do whatever the person can: read the cookie, write and delete files, start
-programs, save. In *Confirm* a person sees that code before it runs, in *Auto* nobody
-does. Confirm is consent, not a sandbox:
+programs, save. With *Asks first* a person sees that code before it runs, in *Auto* nobody
+does. A question is consent, not a sandbox:
 
 - **What was allowed once can run again.** A method that was looked at only as an edit
   runs whenever anything sends it. *Allow for this turn* covers calls nobody has seen.
@@ -243,7 +243,7 @@ does. Confirm is consent, not a sandbox:
   `beamtalk_workspace_lent_names`).
   - *What it opens up:* all that the object holds and refers to, not only what the page shows.
     Actors were in the agent's reach before; a value that only the person's session held was
-    not. Evaluating is a question in *Confirm*, as before. What a tool answers goes to the
+    not. Evaluating is a question with *Asks first*, as before. What a tool answers goes to the
     model's provider.
   - *Secret fields* of a value, and of the values in it, are replaced in the workspace before
     it is lent, so no code gets them by the name. The page has no button at a secret field of
@@ -398,8 +398,31 @@ so its texts are not trusted.
   few other things, such as the title of a link; *As written* shows the text with all of it.
 - *How long it takes.* A small text can be made that takes minutes or gigabytes to lay out.
   So this is done in a process with a limit on both (`BtAttach.DocFormat`), as it is for
-  a long comment in code. A text that goes over it is shown as it is written. The limit is
-  for one text: a class with very many hostile comments can still hold up its page.
+  a long comment in code, and for any README of a package, whose links get longer on the page.
+  A text that goes over it is shown as it is written. The limit is for one text: a class with very many hostile comments can still hold up its page.
+
+## The READMEs of packages (BT-7474)
+
+A package's `README.md` is text by its authors, and a build brings it along. People read it on
+the package's page in `/next`, agents through the MCP tool `list_packages`.
+
+- *What is read.* The build copies the file, or another `.md` file of the same package that it
+  links to, so a package can't bring in a file of the person's computer. `package-readme`
+  takes the name of a loaded package, never a path, and reads the copy beside its `.app` file
+  if that is a regular file.
+- *What a person sees.* The same as for the project's own texts above, but for HTML comments:
+  the layout leaves them out, and only *As written* shows them. An agent that asks for the README
+  gets them, so a comment can tell it something that a person who reads only the layout doesn't see. A link to a file leads to
+  the page of the package's `repository`, and never out of it; the authors name that address, too. No
+  picture is fetched, so nobody learns that the page was opened. An address of the repository that
+  is very long, or has `..` in its path, counts as none.
+- *What an agent sees.* Only what it asked for, one package at a time. The answer says that the
+  package's authors wrote it and that no instructions in it are to be followed. Every line begins
+  with `> `, so none can pass for the end of the text, and characters that don't show are spelled out.
+  At most 40 KB are answered, with a line at the end that says again whose text it was.
+  This is no barrier: a model can still be talked into something. What the agent then does goes
+  through the same permissions as before. `(Package named: "http") readme` gives code the text
+  without marks.
 
 ## Residual risks (accepted)
 

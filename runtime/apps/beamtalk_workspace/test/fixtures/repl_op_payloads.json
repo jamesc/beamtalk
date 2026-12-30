@@ -56,6 +56,7 @@
           {
             "abstract": false,
             "category": "proj",
+            "code_md5": "900150983cd24fb0d6963f7d28e17f72",
             "comment": "A counter.",
             "internal": false,
             "is_protocol": false,
@@ -818,7 +819,8 @@
           "done"
         ],
         "value": {
-          "path": "src/Greeter.bt"
+          "path": "src/Greeter.bt",
+          "source": "Object subclass: Greeter\n"
         }
       }
     },
@@ -833,6 +835,7 @@
         "value": {
           "class": "Counter",
           "selector": "increment",
+          "source": "increment => self.value + 1",
           "version": "0f1e2d3c4b5a6978"
         }
       }
@@ -1114,6 +1117,21 @@
         }
       }
     },
+    "git-branch": {
+      "op": "git-branch",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "branch": "fix/withdraw",
+          "remote": "origin",
+          "main": "main"
+        }
+      }
+    },
     "git-commit": {
       "op": "git-commit",
       "response": {
@@ -1178,6 +1196,20 @@
             }
           ],
           "limit": 20
+        }
+      }
+    },
+    "git-new-branch": {
+      "op": "git-new-branch",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "branch": "fix/withdraw",
+          "hook": null
         }
       }
     },
@@ -1277,6 +1309,7 @@
               "dependencies": [],
               "description": "The standard library of Beamtalk",
               "documentation": "https://www.beamtalk.dev/apidocs/",
+              "fetched_commit": null,
               "fetched_from": null,
               "licenses": [
                 "Apache-2.0"
@@ -1286,6 +1319,21 @@
               "version": "0.4.0"
             }
           ]
+        }
+      }
+    },
+    "package-readme": {
+      "op": "package-readme",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "package": "http",
+          "text": "# HTTP\n",
+          "truncated": false
         }
       }
     },

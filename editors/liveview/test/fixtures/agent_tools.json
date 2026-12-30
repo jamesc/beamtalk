@@ -36,7 +36,7 @@
     "list_actors": [],
     "list_changes": [],
     "list_classes": ["filter"],
-    "list_packages": ["detail"],
+    "list_packages": ["detail", "readme"],
     "nodes": [],
     "package_classes": ["package"],
     "precheck_method": ["body", "class", "selector"],

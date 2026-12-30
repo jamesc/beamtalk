@@ -23,6 +23,7 @@ use beamtalk_codegen::core_erlang::escape_atom_chars;
 
 use crate::beam_compiler::escape_erlang_string;
 use crate::commands::erlang_eval::{run_erl_eval, run_erl_eval_with_pa};
+use crate::commands::package_readme::{README, is_behind_a_link};
 use crate::commands::priv_dir::{PrivBudget, PrivSource, stage_priv_dir};
 use crate::commands::util::to_forward_slash;
 
@@ -87,6 +88,16 @@ fn stage_one_app(
         stage_ebin_file(&src, &dest.join(file_name), keep_sources)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to stage '{src}' into '{dest}'"))?;
+    }
+    // For `Package readme` (BT-7474). Not one of `ebin_files`: an escript has none.
+    // One behind a link is not of this build.
+    for ebin in &app.source_ebins {
+        let src = ebin.join(README);
+        if src.symlink_metadata().is_ok_and(|meta| meta.is_file()) && !is_behind_a_link(ebin)? {
+            stage_ebin_file(&src, &dest.join(README), keep_sources)
+                .into_diagnostic()
+                .wrap_err_with(|| format!("Failed to stage '{src}' into '{dest}'"))?;
+        }
     }
 
     // Copied so `code:priv_dir/1` resolves in the release (BT-5072).
@@ -1735,6 +1746,33 @@ mod tests {
             fs::read_to_string(dest.join("orders.app").as_std_path()).unwrap(),
             "app content"
         );
+    }
+
+    /// BT-7474: the build doesn't keep a README behind a link up to date.
+    #[cfg(unix)]
+    #[test]
+    fn stage_apps_leaves_out_a_readme_behind_a_link() {
+        let temp = TempDir::new().unwrap();
+        let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        let elsewhere = root.join("elsewhere");
+        let ebin = beamtalk_core::build_layout::BuildLayout::new(root.join("orders")).ebin_dir();
+        for linked in [false, true] {
+            if linked {
+                fs::rename(&ebin, &elsewhere).unwrap();
+                std::os::unix::fs::symlink(&elsewhere, &ebin).unwrap();
+            } else {
+                fs::create_dir_all(&ebin).unwrap();
+                fs::write(ebin.join("orders.app"), "app content").unwrap();
+                fs::write(ebin.join(README), "text").unwrap();
+            }
+            let closure = AppClosure {
+                host_apps: vec![],
+                staged_apps: vec![app("orders", "1.0.0", &ebin)],
+            };
+            let staged = stage_apps(&root.join(linked.to_string()), &closure, false).unwrap();
+            assert!(staged[0].join("orders.app").is_file());
+            assert_eq!(staged[0].join(README).is_file(), !linked);
+        }
     }
 
     /// BT-7278: beside the application's beams, with its right to run.

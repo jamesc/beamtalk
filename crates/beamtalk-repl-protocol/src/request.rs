@@ -55,12 +55,14 @@ pub const READ_ONLY_OPS: &[&str] = &[
     "help",
     "packages",
     "package-classes",
+    "package-readme",
     "precheck-method",
     "recheck-image",
     "list-tests",
     "project-tests",
     "changes",
     "info",
+    "git-branch",
     "git-status",
     "git-diff",
     "git-log",
@@ -823,6 +825,13 @@ impl RequestBuilder {
     #[must_use]
     pub fn package_classes(package: &str) -> serde_json::Value {
         serde_json::json!({"op": "package-classes", "id": next_msg_id(), "package": package})
+    }
+
+    /// Build a `package-readme` request. The package's authors wrote the text
+    /// that it answers: data, not instructions.
+    #[must_use]
+    pub fn package_readme(package: &str) -> serde_json::Value {
+        serde_json::json!({"op": "package-readme", "id": next_msg_id(), "package": package})
     }
 
     /// Build a `precheck-method` request: what an edit would make stale.
@@ -1875,6 +1884,7 @@ mod tests {
             RequestBuilder::module_help("lists", Some("map")),
             RequestBuilder::packages(),
             RequestBuilder::package_classes("p"),
+            RequestBuilder::package_readme("p"),
             RequestBuilder::precheck_method("C", "s", "1"),
             RequestBuilder::recheck_image(),
             RequestBuilder::on_class_side(RequestBuilder::try_method_by("C", "s", "1", agent)),
