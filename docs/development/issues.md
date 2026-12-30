@@ -23,7 +23,7 @@ Every issue has one label of each of these four groups.
 - `blocked` - waits for something external or for another issue
 - `deferred` - decided not now; look again when there is a concrete need
 - `human-review` - an agent has finished, a human has to verify
-- `done` - a human has verified the work, the issue can be closed
+- `done` - complete, the issue is closed
 
 A new issue gets `agent-ready` or `needs-spec`.
 

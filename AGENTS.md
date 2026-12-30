@@ -18,15 +18,17 @@ just test-bunit          # tests of language features, stdlib/test/*.bt
 just test-stdlib         # expression tests of the bootstrap primitives
 just test-runtime        # EUnit tests of the Erlang runtime
 just test-repl-protocol  # REPL and workspace
+just test-parity         # CLI, REPL, MCP and LSP agree; also test-mcp, test-integration, check-surface-drift
 just test-learn          # examples in the guides; test-stdlib-docs for those in stdlib/src
 just test-corpus         # slow Rust tier (about 10 min): run it when you touch a compiler crate
+just slow-suites         # names the slow suites that your branch can break and a pull request doesn't run
 just fmt                 # format everything
 just lint                # all lints, with clippy and Dialyzer
 just ci-changed          # what CI runs, without the slow suites that your diff doesn't touch
 just ci                  # what CI runs, all of it (about 70 min on 4 cores)
 ```
 
-Run `just fmt`, `just lint` and the suites of what you touched before you push.
+Before you push, run `just fmt`, `just lint`, the suites of what you touched and those that `just slow-suites` names.
 
 ## Essential Rules
 
@@ -38,7 +40,7 @@ Each of these is a rule that no tool checks completely. What a lint reports is u
 - **Dependencies between crates point down only:** `beamtalk-core` never imports `beamtalk-cli`, `beamtalk-lsp`, `beamtalk-codegen` or `beamtalk-language-service`.
 - **User input never panics:** no `unwrap()` on it. An operation for users returns `(Result, Vec<Diagnostic>)`.
 - **A new dependency needs a reason** in the commit message, and a security review.
-- **Structured errors:** Every error that a user can see is a `#beamtalk_error{}`. Helpers inside the runtime may use `{ok, V} | {error, R}` if the public boundary translates it.
+- **Structured errors:** Every error that the runtime or generated code shows a user is a `#beamtalk_error{}`. Helpers inside the runtime may use `{ok, V} | {error, R}` if the public boundary translates it.
 - **License headers:** Every `.rs`, `.erl`, `.hrl` and `.bt` file starts with `Copyright 2026 James Casey` and `SPDX-License-Identifier: Apache-2.0` as comments. `.md` files have none.
 - **Cross-platform temp paths:** Never write `/tmp/` in code or tests. Use `File tempDirectory`, in Erlang `beamtalk_file:'tempDirectory'()`.
 - **Generated files:** Don't edit them. Look for the generator first: `beamtalk_stdlib.app.src`, for example, comes from `build_stdlib.rs`.
@@ -58,11 +60,12 @@ Each of these is a rule that no tool checks completely. What a lint reports is u
 
 - **Erlang logging:** The OTP macros (`?LOG_ERROR`, …), never `io:format` or `logger:error()`. Set the `domain` metadata in `init/1`. How: `docs/development/erlang-guidelines.md` § Logging with OTP Logger.
 - **Codegen:** Build Core Erlang only from `Document`, `docvec!`, the typed leaves (`leaf::atom`, `leaf::var`, …) and the `form` constructors (`let_in`, `case_of`, `call`, …). Never `format!()` or joined strings, not even for an atom. More: `docs/development/erlang-guidelines.md` § Core Erlang Generation.
-- **State threading:** Read `docs/development/state-threading.md` before you touch loops, conditionals, `on:do:`/`ensure:`, folds or non-local returns in `beamtalk-codegen`. It says what a pull request there has to show. A fix for one shape only is not accepted.
+- **State threading:** Read `docs/development/state-threading.md` before you touch loops, conditionals, `on:do:`/`ensure:`, folds, non-local returns, actor state or the assignment of outer locals, in `beamtalk-codegen` or in their rules in `beamtalk-core` (`block_facts.rs`, `state_threading_selectors.rs`, `validators/local_threading/`). It says what a pull request there has to show. A fix for one shape only is not accepted.
+- **OTP versions:** The code has to run on every version in `otp-support.toml`. A pull request tests the runtime on the newest only, the nightly on all.
 
 ## Lints
 
-`just lint` prints file, line and what to use instead. Do what it says; an exception goes into the allowlist that the message names, with a reason. New test code gets no exception from `lint-test-hygiene`: that list only gets shorter. The lints are listed in `docs/development/lint-tools.md`. Those you will meet most:
+`just lint` prints file, line and what to use instead. Do what it says. If the lint has an allowlist, an exception goes there with a reason; in `.bt` files it is `@expect`. `lint-test-hygiene` accepts a reason in a comment (`%% sleep: <why>`, `%% White-box: <reason>`), and its allowlist only gets shorter. Each lint is described in `docs/development/lint-tools.md`. Those you will meet most:
 
 - `just lint-banned-patterns`: code that has a shared replacement (24 patterns, in Rust and Erlang).
 - `just lint-test-hygiene`: sleeps, waits and access to runtime internals in Erlang tests.
@@ -78,7 +81,7 @@ Each of these is a rule that no tool checks completely. What a lint reports is u
 | Workspace bindings, REPL commands, variables that stay between inputs | `tests/repl-protocol/cases/*.btscript` |
 | Runtime modules in Erlang | `runtime/apps/*/test/*_tests.erl` |
 
-A model test (`*_model_tests`) that fails is never run again until it is green: find out first which side is wrong. A Rust test that takes over 120 seconds is split; the limit stays. For both see `docs/development/testing-strategy.md`.
+**If a model test (`*_model_tests`) fails,** don't repeat it until it happens to pass. Replay the saved counterexample and classify it: runtime bug, contract gap, contract undecided or model bug. It becomes an example test before the fix merges. How: `docs/development/testing-strategy.md` § When a model fails. A Rust test that takes over 120 seconds is split; the limit stays.
 
 ## Workflow
 
@@ -97,11 +100,11 @@ A model test (`*_model_tests`) that fails is never run again until it is green: 
 | change Erlang code | `docs/development/erlang-guidelines.md` |
 | add a language feature, an AST node, a CLI command, a stdlib class or a recipe | `docs/development/common-tasks.md` |
 | write Beamtalk | `docs/beamtalk-language-features.md`, then the guide page it names |
-| change how state is threaded in codegen | `docs/development/state-threading.md` |
+| change how state is threaded, in codegen or its rules in core | `docs/development/state-threading.md` |
 | write tests, or one fails (timeouts, model tests, doc examples) | `docs/development/testing-strategy.md`, the section for the kind of test |
 | change CI: jobs, shards, path gates, OTP versions | `docs/development/testing-strategy.md` § CI Pipeline |
 | look for the cause of a crash or a wrong result | `docs/development/debugging.md` |
 | add a crate, a module or a dependency | `docs/development/architecture-principles.md`, `docs/beamtalk-ddd-model.md` |
-| make a decision about language or architecture | `docs/ADR/README.md`, `docs/ADR/TEMPLATE.md` |
+| decide something about the language, the architecture, interoperability or behaviour that users see | `docs/ADR/README.md`, `docs/ADR/TEMPLATE.md` |
 | write or label an issue | `docs/development/issues.md` |
 | prepare a release | `docs/development/releasing.md` |

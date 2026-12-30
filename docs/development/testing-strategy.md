@@ -406,7 +406,7 @@ nothing, so the compiler warns about it; use `self assert: actual equals: expect
 // => 5
 ```
 
-**An expression without `// =>` isn't run.** `just test-stdlib` fails and names the line. Give every
+**An expression without `// =>` isn't run.** `just test-stdlib` and `just test-repl-protocol` fail and name the line. Give every
 expression one, also those before the line that you want to check:
 ```beamtalk
 x := 0

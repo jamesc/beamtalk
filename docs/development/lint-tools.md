@@ -19,11 +19,18 @@ The scripts in `scripts/ci/` that fail a build when a repository rule is broken,
 | `lint-unchecked-params.py` (`lint-unchecked-params`) | Python | Every `@unchecked(param)` in the stdlib is justified | none |
 | `lint_retired_syntax.py` (`lint-retired-syntax`) | Python | Docs, doc comments and templates show no retired Beamtalk syntax | `retired-syntax-allowlist.txt` |
 | `lint_duplicate_tests.py` (`lint-duplicate-tests`) | Python | No new group of tests with identical bodies | `duplicate-tests-allowlist.txt` |
-| `check_adr_status.py` (`lint-repo`) | Python | Each ADR's `## Status` word equals its row in `docs/ADR/README.md` | `adr-status-allowlist.txt` |
+| `check_adr_status.py` (`lint-docs-refs`) | Python | Each ADR's `## Status` word equals its row in `docs/ADR/README.md` | `adr-status-allowlist.txt` |
 | `check_docs_refs.py` (`lint-docs-refs`) | Python | Every `just` recipe and repo path named in contributor docs exists | `docs-refs-allowlist.txt` |
 | `check_env_docs.py` (`lint-env-docs`) | Python | Every environment variable the code reads is in `environment-variables.md` | none |
 | `check-lint-parity.py` (`check-lint-parity`) | Python | A crate outside the Cargo workspace keeps the workspace lint levels | none |
 | `check-pins.py` (`check-pins`) | Python | Downloaded build tools are pinned and repeated pins agree | none |
 | `bt-ci` (`check-ci-recipes`, `test-ci-ok`, `test-workflow-paths`, `test-cache-keys`) | Python | Workflows, the CI table and the recipe list agree | `ci-recipes.toml`, `ci-table.toml` |
+| `check_long_lines.py` (`lint-long-lines`) | Python | No line in the `.bt` files of `stdlib/` and `examples/` is too long | none |
+| `ratchet.py` in `scripts/probes/stdlib_bad_args` (`lint-arg-ratchet`) | Python | The generated argument tests of the stdlib match its signatures | regenerate with `just gen-arg-ratchet` |
+| `just_recipes.py` (`lint-path-test-modules`) | Python | An EUnit module whose name says it depends on paths or git has `-beamtalk_path_sensitive(true)`, or `(false)` with a reason | none |
+| `check_generated.py` (`check-generated`) | Python | Generated files are up to date | regenerate with `just gen-generated` |
+| `check_release_binaries.py` (`check-release-binaries`) | Python | No packaging file keeps its own list of the shipped binaries | none |
+| `bt-ci` (`check-dependabot`) | Python | Dependabot covers the directories with action pins | none |
+| `beamtalk lint` (`lint-beamtalk-stdlib`) | Rust | The stdlib and its tests pass Beamtalk's own lint | `@expect` in the file |
 
 Python unit tests for these scripts run by discovery (`just test-ci-ok` runs every `scripts/ci/**/test_*.py`), so a new test file is picked up without a list to edit.

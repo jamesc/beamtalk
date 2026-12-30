@@ -242,7 +242,7 @@ instance someMethod
 - Keep examples in `examples/` for user learning
 - Use `@load` for any test requiring actor/class definitions
 - Run REPL-protocol tests after every compiler change
-- **ALWAYS add `// =>` assertions** - Expressions without expected output are skipped!
+- **ALWAYS add `// =>` assertions** - An expression without one isn't run, and the suite fails and names the line
 
 ## REPL-Protocol Response Verification Rules
 
@@ -253,7 +253,7 @@ instance someMethod
 42 + 3
 // => 45
 
-// ❌ BAD - Expression is skipped, not tested!
+// ❌ BAD - Not run, and the suite fails
 42 + 3
 ```
 

@@ -704,7 +704,7 @@ supervisor_restart_test() ->
     {ok, SupPid} = my_sup:start_link(),
     [{_, ChildPid, _, _}] = supervisor:which_children(SupPid),
     exit(ChildPid, kill),
-    %% Wait with beamtalk_test_wait, never a bare timer:sleep (AGENTS.md)
+    %% Wait with beamtalk_test_wait, never a bare timer:sleep (testing-strategy.md)
     beamtalk_test_wait:until(fun() ->
         case supervisor:which_children(SupPid) of
             [{_, P, _, _}] when is_pid(P) -> P =/= ChildPid;
@@ -794,6 +794,8 @@ immutable_primitive_error(Class, FieldName) ->
 ---
 
 ## Workspace→Runtime Cross-Context Coupling Rules
+
+`beamtalk_workspace` and `beamtalk_stdlib` depend on `beamtalk_runtime`. `beamtalk_runtime` depends on neither.
 
 The Workspace context (DDD Context: `Workspace Context`) is a *customer* of the Object System context and the Hot Reload context. These rules govern direct calls from workspace source files to **Object System and Hot Reload internals only**. Shared infrastructure modules (`beamtalk_error`, `beamtalk_actor`, etc.) that are used across all contexts are not subject to these rules.
 

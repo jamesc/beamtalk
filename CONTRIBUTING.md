@@ -270,7 +270,7 @@ We have three GitHub Actions workflows:
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| **CI** (`.github/workflows/ci.yml`) | Push to `main`, PRs, merge queue | Build, lint, test, coverage |
+| **CI** (`.github/workflows/ci.yml`) | Push to `main`, PRs | Build, lint, test |
 | **Release** (`.github/workflows/release.yml`) | GitHub Release published, manual | Build distributable tarball, upload as release asset |
 | **Fuzz** (`.github/workflows/fuzz.yml`) | Nightly (2 AM UTC) | Fuzz parser for crash safety |
 

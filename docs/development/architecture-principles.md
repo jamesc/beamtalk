@@ -618,6 +618,10 @@ A shared module can't serve both sides, and each side is compiled and reviewed o
 2. **The layering rule stays intact** — extraction respects "dependencies flow down only" (§1) rather than special-casing around it.
 3. **Review is cheaper** — one implementation to read, one place to fix a bug.
 
+### Known copies that a lint reports
+
+`just lint-banned-patterns` reports code that has a shared replacement. It reads single lines, so it misses some calls that are split across lines: write `is_subclass_of`, never `superclass_chain(…).any(…)`, and stop a process in an Erlang test with `beamtalk_test_proc:stop/1` or `beamtalk_test_class:stop/1`, never `try gen_server:stop`.
+
 ### Enforcement
 
 **Decision:** Document + code review (no automated enforcement for this class of duplication — it requires judgment about what counts as "the same rule").
