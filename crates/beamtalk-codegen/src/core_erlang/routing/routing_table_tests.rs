@@ -168,6 +168,7 @@ fn render(fixture: &Value) -> String {
     out.push_str(
         "];\n\
          \n\
+         #[rustfmt::skip]\n\
          pub(super) static PRIVATE_VALUES: &[PrivateValue] = &[\n",
     );
     for value in fixture["private_values"]

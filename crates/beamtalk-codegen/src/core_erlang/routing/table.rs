@@ -80,17 +80,10 @@ pub(super) static PRIVATE_KEYS: &[PrivateKeys] = &[
     PrivateKeys { class: "Uuid", private: &["bytes"], declared: &[] },
 ];
 
+#[rustfmt::skip]
 pub(super) static PRIVATE_VALUES: &[PrivateValue] = &[
-    PrivateValue {
-        key: "error",
-        tag: "beamtalk_error",
-        size: 7,
-    },
-    PrivateValue {
-        key: "ref",
-        tag: "beamtalk_announcer",
-        size: 2,
-    },
+    PrivateValue { key: "error", tag: "beamtalk_error", size: 7 },
+    PrivateValue { key: "ref", tag: "beamtalk_announcer", size: 2 },
 ];
 
 /// Selectors the dynamic entry point rewrites before classifying the receiver.
