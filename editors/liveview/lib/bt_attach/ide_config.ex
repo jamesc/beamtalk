@@ -137,10 +137,15 @@ defmodule BtAttach.IdeConfig do
 
   @doc "The variable of the environment that wins over the key `key` of `[agent]`, if it is set."
   @spec agent_variable(String.t()) :: String.t() | nil
-  def agent_variable(key) do
-    name = if key == "provider", do: "BT_IDE_AGENT", else: "BT_IDE_AGENT_#{String.upcase(key)}"
-    if System.get_env(name) not in [nil, ""], do: name
-  end
+  def agent_variable("provider"), do: if_set("BT_IDE_AGENT")
+
+  def agent_variable(key) when key in ~w(turn_minutes model effort),
+    do: if_set("BT_IDE_AGENT_#{String.upcase(key)}")
+
+  # The others are read from the file alone.
+  def agent_variable(_key), do: nil
+
+  defp if_set(name), do: if(System.get_env(name) not in [nil, ""], do: name)
 
   @doc """
   The patterns of files that the agent may not read, besides those that are always closed:

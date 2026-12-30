@@ -206,6 +206,15 @@ defmodule BtAttachWeb.Live.Next.SettingsTest do
     assert IdeConfig.agent_deny_read() == []
   end
 
+  test "an old click on Take out leaves what somebody wrote since", %{conn: conn, toml: file} do
+    File.write!(file, "[agent]\ndeny_read = [\"secrets/**\"]\n")
+    view = open(conn)
+    # Not a list, by mistake.
+    File.write!(file, "[agent]\ndeny_read = \"secrets/**\"\n")
+    view |> element(".patterns button") |> render_click()
+    assert IdeConfig.agent_deny_read() == "secrets/**"
+  end
+
   test "what a browser sends otherwise changes nothing", %{conn: conn, toml: file} do
     view = open(conn)
 

@@ -528,6 +528,12 @@ defmodule BtAttach.IdeConfigTest do
       assert IdeConfig.agent_model(path) == "opus"
       assert IdeConfig.agent_variable("model") == "BT_IDE_AGENT_MODEL"
 
+      # Nothing reads this one, so it doesn't win over the file.
+      System.put_env("BT_IDE_AGENT_START", "auto")
+      on_exit(fn -> System.delete_env("BT_IDE_AGENT_START") end)
+      assert IdeConfig.agent_start(path) == :confirm
+      assert IdeConfig.agent_variable("start") == nil
+
       assert IdeConfig.readable(path) == :ok
       assert IdeConfig.readable(tmp <> ".none") == :ok
       File.write!(path, "[agent]\nmodel = made-up-key\n")

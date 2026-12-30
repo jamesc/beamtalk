@@ -494,10 +494,9 @@ defmodule BtAttach.Agent.Conversation do
   # From the worker, which waits for the reply.
   def handle_call({:may, pid, request, reading}, _from, %{worker: {pid, _, _}} = state)
       when state.status == :running do
-    # What others wrote can mislead the agent, so from then on Auto asks, too.
-    state = marked(state)
-    # Looked up for each call: whoever takes the trust away means the next one, too.
-    state = with_trust(state)
+    # What others wrote can mislead the agent, so from then on Auto asks, too. The trust is
+    # looked up for each call: whoever takes it away means the next one, too.
+    state = state |> with_trust() |> marked() |> tell_why()
     mode = if state.mode == :auto and wary(state) != [], do: :wary, else: state.mode
     names = Servers.names(state.servers)
     state = reached(state, request)
@@ -1035,6 +1034,13 @@ defmodule BtAttach.Agent.Conversation do
         })
 
       {:error, why} ->
+        # What the file says now of Auto isn't known, so nothing begins in it.
+        state = %{
+          state
+          | mode: if(state.settled?, do: state.mode, else: :ask),
+            opts: Keyword.put(state.opts, :start, :confirm)
+        }
+
         tell_once(with_trust(state), :settings, "Your settings stay as they were: #{why}")
     end
   end

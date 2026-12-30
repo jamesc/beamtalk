@@ -262,6 +262,42 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     end
 
     @tag start: :auto
+    test "nothing begins in Auto while the file can't be read", context do
+      %{server: server, settings: settings} = context
+      auto = {:ok, %{@now | start: :auto}}
+      set(settings, auto)
+      assert look(server).mode == :auto
+      set(settings, {:error, "x"})
+      assert look(server).mode == :ask
+
+      set(settings, auto)
+      assert look(server).mode == :auto
+      worker = ask(server)
+      set(settings, {:error, "x"})
+      # One that goes on stays as it is.
+      assert look(server).mode == :auto
+      send(server, {:agent_turn, worker, :ok})
+      :ok = Conversation.clear(server)
+      assert snapshot(server).mode == :ask
+    end
+
+    @tag servers: ["linear"]
+    test "Auto says why it asks once the trust is taken away", context do
+      %{server: server, trusted: trusted} = context
+      Agent.update(trusted, fn _ -> ["linear"] end)
+      :ok = Conversation.set_mode(server, :auto)
+      worker = ask(server)
+      reads = %{"read_only" => true}
+      why = &Enum.count(entries(server), fn e -> e[:text] =~ &1 end)
+      may(server, worker, "1", "mcp__linear__get_issue", %{}, reads)
+      assert why.("so Auto asks now") == 0
+      Agent.update(trusted, fn _ -> [] end)
+      may(server, worker, "2", "mcp__linear__get_issue", %{}, reads)
+      assert why.("linear's texts can mislead, so Auto asks now.") == 1
+      send(server, {:agent_turn, worker, :ok})
+    end
+
+    @tag start: :auto
     test "after a crash it has those of the file, not those of the start", context do
       %{settings: settings, opts: opts} = context
 

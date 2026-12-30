@@ -171,8 +171,10 @@ defmodule BtAttachWeb.Live.Next.Settings do
          do: listed("deny_read", pattern, true)
   end
 
-  defp change("reopen", %{"pattern" => pattern}) when is_binary(pattern),
-    do: listed("deny_read", pattern, false)
+  # Only one that is there: a value that isn't a list stays, as with `close`.
+  defp change("reopen", %{"pattern" => pattern}) when is_binary(pattern) do
+    if pattern in listing(IdeConfig.agent_deny_read()), do: listed("deny_read", pattern, false)
+  end
 
   defp change("use", %{"name" => name, "on" => "false"}) when is_binary(name) do
     if name in named(),
