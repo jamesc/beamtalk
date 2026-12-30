@@ -43,10 +43,11 @@ defmodule BtAttach.Toml do
     |> String.split(["\r\n", "\n"])
     |> Enum.with_index(1)
     |> Enum.reduce_while({:ok, %{}, []}, fn {raw, lineno}, {:ok, acc, path} ->
-      case parse_line(strip_comment(raw)) do
-        :blank -> {:cont, {:ok, acc, path}}
-        {:table, new_path} -> {:cont, {:ok, ensure_path(acc, new_path), new_path}}
-        {:pair, key, value} -> {:cont, {:ok, put_in_path(acc, path ++ [key], value), path}}
+      with true <- String.valid?(raw),
+           {:ok, _map, _path} = read <- add(parse_line(strip_comment(raw)), acc, path) do
+        {:cont, read}
+      else
+        false -> {:halt, {:error, {:malformed, lineno, raw}}}
         {:error, kind} -> {:halt, {:error, {kind, lineno, raw}}}
       end
     end)
@@ -54,6 +55,118 @@ defmodule BtAttach.Toml do
       {:ok, map, _path} -> {:ok, map}
       {:error, _} = err -> err
     end
+  end
+
+  defp add(:blank, map, path), do: {:ok, map, path}
+  defp add({:error, _} = error, _map, _path), do: error
+
+  defp add({:table, path}, map, _path),
+    do: with(%{} = map <- ensure_path(map, path), do: {:ok, map, path})
+
+  defp add({:pair, key, value}, map, path),
+    do: {:ok, put_in_path(map, path ++ [key], value), path}
+
+  @doc """
+  `source` with `key = value` in the table at `path`, so `["agent", "may"]` for `[agent.may]`. All
+  other lines stay as they are, byte for byte, and so does a comment behind the value.
+
+  `:error` if `source` has something `parse/1` doesn't know, or has the table or the key twice.
+  """
+  @spec put(String.t(), [String.t(), ...], String.t(), String.t() | [String.t()]) ::
+          {:ok, String.t()} | :error
+  def put(source, path, key, value) do
+    with {:ok, before} <- parse(source),
+         # Nothing there takes another form: no value becomes a table, and no table a value.
+         %{} = tables <- ensure_path(before, path),
+         false <- is_map(get_in(tables, path ++ [key])),
+         {:ok, lines} <- put_line(source, path, key, value),
+         new = IO.iodata_to_binary(lines),
+         # What the reader makes of it differs in this one value, or it isn't written.
+         {:ok, now} <- parse(new),
+         true <- now == put_in_path(tables, path ++ [key], value) do
+      {:ok, new}
+    else
+      _ -> :error
+    end
+  end
+
+  defp put_line(source, table, key, value) do
+    # Each line with its end.
+    lines = Regex.split(~r/(?<=\n)/, source, trim: true)
+    ending = if String.contains?(source, "\r\n"), do: "\r\n", else: "\n"
+    value = written(value)
+
+    {found, _path} =
+      Enum.map_reduce(lines, [], fn line, path ->
+        case parse_line(strip_comment(without_end(line))) do
+          {:table, ^table} -> {:table, table}
+          {:table, other} -> {nil, other}
+          {:pair, ^key, _} when path == table -> {:key, path}
+          {:pair, _, _} when path == table -> {:pair, path}
+          _ -> {nil, path}
+        end
+      end)
+
+    case {Enum.count(found, &(&1 == :table)), Enum.count(found, &(&1 == :key))} do
+      {1, 1} ->
+        {:ok,
+         List.update_at(lines, Enum.find_index(found, &(&1 == :key)), &with_value(&1, value))}
+
+      # Behind the last value of the table, or its name if there is none.
+      {1, 0} ->
+        last = length(found) - 1 - Enum.find_index(Enum.reverse(found), &(&1 != nil))
+        {above, below} = Enum.split(lines, last + 1)
+        {:ok, [ended(above, ending), "#{key} = #{value}", ending, below]}
+
+      {0, 0} ->
+        above = if lines == [], do: [], else: [ended(lines, ending), ending]
+        {:ok, [above, "[#{Enum.join(table, ".")}]", ending, "#{key} = #{value}", ending]}
+
+      _ ->
+        :error
+    end
+  end
+
+  defp written(values) when is_list(values),
+    do: "[" <> Enum.map_join(values, ", ", &quoted/1) <> "]"
+
+  defp written(value), do: quoted(value)
+
+  # As `parse/1` takes the lines apart.
+  defp without_end(line),
+    do: line |> String.replace_suffix("\n", "") |> String.replace_suffix("\r", "")
+
+  defp ended(lines, ending),
+    do: if(String.ends_with?(List.last(lines), "\n"), do: lines, else: [lines, ending])
+
+  # `line` with another value, and the same space and comment behind it.
+  defp with_value(line, new) do
+    pair = strip_comment(line)
+    [name, value] = String.split(pair, "=", parts: 2)
+
+    space =
+      String.slice(value, 0, String.length(value) - String.length(String.trim_leading(value)))
+
+    rest = binary_part(pair, byte_size(String.trim_trailing(pair)), trailing(pair))
+    comment = binary_part(line, byte_size(pair), byte_size(line) - byte_size(pair))
+    [name, "=", space, new, rest, comment]
+  end
+
+  defp trailing(text), do: byte_size(text) - byte_size(String.trim_trailing(text))
+
+  defp quoted(value) do
+    escaped =
+      for <<char::utf8 <- value>>, into: "" do
+        case char do
+          ?\\ -> "\\\\"
+          ?" -> "\\\""
+          ?\n -> "\\n"
+          ?\t -> "\\t"
+          _ -> <<char::utf8>>
+        end
+      end
+
+    "\"" <> escaped <> "\""
   end
 
   # Drop a trailing `# comment`, but not a `#` that sits inside a quoted string.
@@ -210,12 +323,16 @@ defmodule BtAttach.Toml do
   defp unquote_chars(<<>>, _acc), do: :error
   defp unquote_chars(<<c::utf8, rest::binary>>, acc), do: unquote_chars(rest, acc <> <<c::utf8>>)
 
-  # Ensure a (possibly nested) table path exists as empty maps.
+  # Ensure a (possibly nested) table path exists as empty maps. A value on the way is no table.
   defp ensure_path(map, []), do: map
 
   defp ensure_path(map, [head | tail]) do
-    child = Map.get(map, head, %{})
-    Map.put(map, head, ensure_path(child, tail))
+    with %{} = child <- Map.get(map, head, %{}),
+         %{} = child <- ensure_path(child, tail) do
+      Map.put(map, head, child)
+    else
+      _ -> {:error, :malformed}
+    end
   end
 
   # Put a value at the dotted path (the current table path ++ key).

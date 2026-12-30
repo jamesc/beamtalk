@@ -165,4 +165,89 @@ defmodule BtAttach.TomlTest do
       assert {:error, {:malformed, 2, _}} = Toml.parse("[oidc]\nissuer = \"abc\"junk\n")
     end
   end
+
+  describe "what once raised" do
+    test "bytes that are no text, and a table where a value is" do
+      assert {:error, {:malformed, 2, _}} = Toml.parse(<<"[a]\n# ", 0xFF, "\n">>)
+      assert {:error, {:malformed, 3, _}} = Toml.parse("[a]\nb = [\"x\"]\n[a.b]\nc = \"1\"\n")
+      assert {:error, {:malformed, 3, _}} = Toml.parse("[a]\nb = \"x\"\n[a.b.c]\n")
+    end
+  end
+
+  describe "put/4" do
+    defp put(source, value \\ ["linear"]), do: Toml.put(source, ["agent"], "mcp", value)
+
+    test "changes the value, and no other byte" do
+      before =
+        "# Mine\n\n[oidc.roles]\nowner = [\"a\"]  # who\n\n[agent]\n# On\nprovider = \"claude\"\n"
+
+      behind = "\n[later]\nmcp = [\"x\"]\n# End"
+
+      assert put(before <> "  mcp=  [\"github\"]\t# mine, [not] \"yours\"\n" <> behind) ==
+               {:ok, before <> "  mcp=  [\"linear\"]\t# mine, [not] \"yours\"\n" <> behind}
+
+      assert put(before <> "mcp = [\"github\"]" <> behind, []) ==
+               {:ok, before <> "mcp = []" <> behind}
+    end
+
+    test "adds the line behind the last value of the table, else behind its name" do
+      assert put("[agent]\nprovider = \"claude\"\n# Why\n\n[b]\nx = \"1\"\n") ==
+               {:ok,
+                "[agent]\nprovider = \"claude\"\nmcp = [\"linear\"]\n# Why\n\n[b]\nx = \"1\"\n"}
+
+      assert put("[ agent ] # on\n# mcp = [\"a\"]\n") ==
+               {:ok, "[ agent ] # on\nmcp = [\"linear\"]\n# mcp = [\"a\"]\n"}
+
+      assert put("[agent]\nprovider = \"claude\"") ==
+               {:ok, "[agent]\nprovider = \"claude\"\nmcp = [\"linear\"]\n"}
+    end
+
+    test "adds the table at the end" do
+      assert put("") == {:ok, "[agent]\nmcp = [\"linear\"]\n"}
+      assert put("[b]\nx = \"1\"") == {:ok, "[b]\nx = \"1\"\n\n[agent]\nmcp = [\"linear\"]\n"}
+    end
+
+    test "a table below another one, with a text" do
+      may = &Toml.put(&1, ["agent", "may"], "push", "off")
+      assert may.("") == {:ok, "[agent.may]\npush = \"off\"\n"}
+
+      assert may.("[agent]\nmcp = []\n[agent.may] # x\npush = \"ask\" # y\n[b]\npush = \"z\"\n") ==
+               {:ok,
+                "[agent]\nmcp = []\n[agent.may] # x\npush = \"off\" # y\n[b]\npush = \"z\"\n"}
+
+      # What is in the table above it doesn't land in the one below.
+      assert put("[agent]\n[agent.may]\npush = \"ask\"\n") ==
+               {:ok, "[agent]\nmcp = [\"linear\"]\n[agent.may]\npush = \"ask\"\n"}
+
+      assert may.("[agent]\nmay = \"x\"\n") == :error
+      assert Toml.put("[agent.may]\npush = \"ask\"\n", ["agent"], "may", "x") == :error
+    end
+
+    test "keeps the line ends of Windows" do
+      assert put("[agent]\r\nmcp = []\r\n# x\r\n") ==
+               {:ok, "[agent]\r\nmcp = [\"linear\"]\r\n# x\r\n"}
+
+      assert put("[agent]\r\nprovider = \"claude\"\r\n") ==
+               {:ok, "[agent]\r\nprovider = \"claude\"\r\nmcp = [\"linear\"]\r\n"}
+    end
+
+    test "a value can't get out of its quotes" do
+      odd = ["a\"]\nprovider = \"x", "b\\", "c\t#"]
+      assert {:ok, new} = put("[agent]\nprovider = \"claude\"\n", odd)
+      assert Toml.parse(new) == {:ok, %{"agent" => %{"provider" => "claude", "mcp" => odd}}}
+    end
+
+    test "leaves a file alone that it doesn't understand, or that says it twice" do
+      for source <- [
+            "[agent]\nmcp = [\n  \"linear\",\n]\n",
+            "[agent]\nn = 1\n",
+            "[agent]\nmcp = [\"a\"]\nmcp = [\"b\"]\n",
+            "[agent]\nmcp = [\"a\"]\n[agent]\nprovider = \"claude\"\n",
+            "[agent.mcp]\nx = \"1\"\n[agent]\n[agent]\n",
+            "agent = \"x\"\n",
+            <<"[agent]\n# ", 0xFF, "\n">>
+          ],
+          do: assert(put(source) == :error)
+    end
+  end
 end
