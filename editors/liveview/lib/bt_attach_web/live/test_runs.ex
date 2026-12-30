@@ -318,9 +318,9 @@ defmodule BtAttachWeb.Live.TestRuns do
   @doc "An id that a run or a load can be stopped by."
   def new_run_id, do: 18 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
 
-  # Apply a completed `run_tests` dispatch to the socket. Pure (no dispatch);
-  # shared by `handle_async/3` so the async path and any future sync caller agree An error (incl. a non-Owner RBAC denial)
-  # surfaces as `tests_error` and clears any stale results.
+  # Apply a completed `run_tests` dispatch to the socket. Pure (no dispatch).
+  # An error (incl. a non-Owner RBAC denial) surfaces as `tests_error` and clears any
+  # stale results.
   defp apply_test_result(socket, {:ok, result}) when is_map(result),
     do: assign(socket, test_results: result, tests_error: nil)
 

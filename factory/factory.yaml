@@ -158,7 +158,8 @@ blueprint:
       outputs: |
         - The address of the pull request, or that there is none and why.
         - The commit messages, in full.
-        - Each check with its result.
+        - Each check and each test suite with its result, each failure that isn't from this change, and each slow
+          suite that was left out, with the reasons given.
         - What is left open.
         - What the owner said when asked about a push, word for word.
       start:
@@ -167,7 +168,8 @@ blueprint:
         code:
           worker: coder
           prompt: |
-            Carry out the plan, with tests, and commit. Don't push.
+            Carry out the plan, with tests. Run the tests of what you changed until they pass, and commit.
+            Don't push.
             If something has to change after a push, add commits. Never rewrite those that were pushed.
           inputs: >-
             The task, the plan, the owner's decisions, and what verify or the owner wants
@@ -175,7 +177,8 @@ blueprint:
           outputs: |
             - The commit messages, in full.
             - The files that you changed.
-            - Each check with its result.
+            - Each test suite that you ran with its result, each failure that isn't from this change and how you
+              know, and each slow suite that you left out and why.
             - What is left open.
             - What the owner has said so far when asked about a push, word for word.
           x-willow:
@@ -185,16 +188,21 @@ blueprint:
             #
             # These run once for each task, before the coder has changed anything. If one fails, the cause is
             # this machine or main, so the task waits for a person. The first build of a clone takes long.
-            # `just ci-changed` begins with the same three. In a task that `startTask` began, main may be what
-            # is broken, so there the coder gets the output and starts.
+            # In a task that `startTask` began, main may be what is broken, so there the coder gets the output and
+            # starts.
             entryChecks:
               - {run: just check-tools, timeout: 5m}
               - {run: just build, timeout: 120m}
               - {run: just lint, timeout: 120m}
-            # This runs on what was committed. If it fails, the coder gets the output and goes on. After three
-            # times in a row the task waits for a person. Nothing is pushed before it has passed.
+            # These run on what was committed, in the coder's working copy with what was built there. They only
+            # tell whether it is fit to be pushed. The tests run in the pipeline of the pull request, on a fresh
+            # checkout, and nothing is merged without it. It leaves out five slow suites, as for every pull
+            # request here: the coder runs those that the change can break, and verify looks that it has. If one
+            # of these two fails, the coder gets the output and goes on. After three times in a row the task
+            # waits for a person.
             exitChecks:
-              - {run: just ci-changed, timeout: 120m}
+              - {run: just build, timeout: 120m}
+              - {run: just lint, timeout: 120m}
           to:
             - stage: open
               when: The plan is carried out and committed.
@@ -205,6 +213,8 @@ blueprint:
         open:
           worker: publisher
           prompt: Push the branch, and open the pull request if there is none yet.
+          # A draft until its pipeline has passed. The review on GitHub leaves a draft alone.
+          x-willow: {draft: true}
           to:
             - stage: end
               when: It was pushed.
@@ -249,13 +259,19 @@ blueprint:
             buttons: ["The pull request is dropped."]
       x-willow:
         checkAs: findings
-        # Willow waits for the pull request on GitHub: its pipeline and its review there have to be good. It waits
-        # after either result, so that the coder gets the mistakes and the failed pipeline together. The limit
-        # is long because CI may queue, and a person may have to resolve a comment.
+        # Willow waits for the pull request on GitHub, after either result, so that the coder gets the mistakes and
+        # a failed pipeline together. First the pipeline. Then Willow marks the pull request
+        # as ready, and the review on GitHub begins. If main has moved on so that a merge is needed, and there is no
+        # conflict in the files, Willow merges main in itself and runs `updateBranch`. The limits are long because
+        # CI may queue, and a person may have to resolve a comment.
         exitChecks:
-          - waitFor: [pipeline, review, no-conflict]
+          - waitFor: [pipeline, no-conflict]
             otherwise: build
-            timeout: 72h
+            updateBranch: just build
+            timeout: 24h
+          - waitFor: review
+            otherwise: build
+            timeout: 48h
       to:
         - stage: ship
           when: There is no mistake that has to be fixed.

@@ -78,6 +78,8 @@ case_setup() ->
     Workspace#{id => beamtalk_test_unique:id()}.
 
 case_teardown(Workspace) ->
+    %% A case that EUnit ends at its time limit never gets to the `after` of `mocked/3` (BT-7470).
+    meck:unload(),
     beamtalk_test_fs:stop_project_workspace(Workspace).
 
 %% What the code of a file depends on: the fields, the superclass and the methods of others, which

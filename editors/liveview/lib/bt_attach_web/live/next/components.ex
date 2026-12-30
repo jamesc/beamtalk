@@ -89,12 +89,18 @@ defmodule BtAttachWeb.Live.Next.Components do
   attr :text, :string, required: true, doc: "a doc comment, or `nil`"
   attr :try, :boolean, required: true, doc: "whether there is a Workspace to put an example in"
   attr :rows, :list, required: true, doc: "the classes a name can link to"
-  attr :named, :boolean, default: false, doc: "whether code that is a class's name opens it"
+
+  attr :named, :boolean,
+    default: false,
+    doc: """
+    for a text that is no doc comment: code that is a class's name opens it, and a block
+    without a language isn't Beamtalk
+    """
 
   attr :all, :boolean, default: false, doc: "whether HTML comments are shown, too"
   attr :address, :any, default: nil, doc: "as of `DocFormat.to_html/2`"
 
-  @doc "The documentation of a class or a method."
+  @doc "The documentation of a class or a method, or another text in Markdown."
   def doc(assigns) do
     control = if assigns.try, do: &try_it(%{__changed__: nil, code: &1})
     link = &class_link(assigns.rows, &1)
@@ -106,6 +112,7 @@ defmodule BtAttachWeb.Live.Next.Components do
         class_link: link,
         code_link: named,
         address: assigns.address,
+        bare_code: if(assigns.named, do: :text, else: :beamtalk),
         comments: assigns.all
       )
 
