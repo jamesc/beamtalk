@@ -212,8 +212,9 @@ crash-isolation property).
 The window opens at `/next`, the page `beamtalk ide` opens in a browser. Its title is the
 project's name; if another project has the same one, the folder stands behind it. In the window:
 
-- **Back and forward**: ⌘[ and ⌘] on macOS, Alt+← and Alt+→ elsewhere. In an
-  editor these keys do what they do there.
+- **Back and forward**: the arrows at the left end of the bar, or ⌘[ and ⌘] on macOS,
+  where *View* has both too, and Alt+← and Alt+→ elsewhere. In an editor these keys do
+  what they do there. On a Mac, a swipe with two fingers does the same.
 - **⌘W closes the window** on macOS, also that of the list. In a project of
   0.11 it closes the tab, and ⇧⌘W the window.
 - **Links that lead out of the IDE** open in your browser.

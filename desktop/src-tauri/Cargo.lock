@@ -316,6 +316,7 @@ dependencies = [
  "libc",
  "objc2-app-kit",
  "objc2-quartz-core",
+ "objc2-web-kit",
  "serde",
  "serde_json",
  "tauri",

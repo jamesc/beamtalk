@@ -80,6 +80,22 @@ defmodule BtAttachWeb.Live.Next.Components do
     """
   end
 
+  @doc "The arrow of a button that goes back. The other one is this one turned round."
+  def way(assigns) do
+    ~H"""
+    <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16">
+      <path
+        d="M13.5 8h-11M7 3.5 2.5 8 7 12.5"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+    </svg>
+    """
+  end
+
   @doc "The bubble of a button that asks the agent about something."
   def bubble(assigns) do
     ~H"""

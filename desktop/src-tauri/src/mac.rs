@@ -1,9 +1,10 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! What only `AppKit` can do for the list's window.
+//! What only the system can do for a window.
 
 use objc2_app_kit::{NSColor, NSWindow};
+use objc2_web_kit::WKWebView;
 use tauri::WebviewWindow;
 
 /// Give a window without a frame round corners of `radius`, and the shadow of that
@@ -37,5 +38,18 @@ pub fn round(window: &WebviewWindow, radius: Option<f64>) -> tauri::Result<()> {
         ns_window.setBackgroundColor(Some(&behind));
         ns_window.setHasShadow(true);
         ns_window.invalidateShadow();
+    })
+}
+
+/// Let a swipe with two fingers go back and forward, as in Safari. Tauri has no setting
+/// for it.
+pub fn swipe_goes_back(window: &WebviewWindow) -> tauri::Result<()> {
+    window.with_webview(|webview| {
+        // SAFETY: Tauri hands out the window's own `WKWebView` and calls this on the main
+        // thread, where the view lives.
+        if let Some(view) = unsafe { webview.inner().cast::<WKWebView>().as_ref() } {
+            // SAFETY: as above.
+            unsafe { view.setAllowsBackForwardNavigationGestures(true) };
+        }
     })
 }
