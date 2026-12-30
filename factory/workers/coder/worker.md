@@ -29,9 +29,9 @@ The repository is in `beamtalk`, on the branch of this task. Read its `AGENTS.md
   | Changed | Run |
   |---|---|
   | what `scripts/ci/corpus-gate.sh` lists: the compiler's crates, `Cargo.toml`, `Cargo.lock`, `stdlib/`, `examples/`, fixtures of tests | `just test-corpus` |
-  | anything in `crates/`, `Cargo.toml` or `Cargo.lock` | `just test-cli-slow` and `just check-release-build` |
+  | anything in `crates/`, `Cargo.toml` or `Cargo.lock`, and for the first also how a release starts or is upgraded | `just test-cli-slow` and `just check-release-build` |
   | `runtime/`, `examples/cluster/`, or the workspace commands of the CLI | `just test-cluster` |
-  | the install scripts, or how a release finds its files | `just test-install` |
+  | the install scripts, `scripts/ci/package-release.sh`, `crates/beamtalk-cli/`, `runtime/` or the `Justfile` | `just test-install` |
 
   Name each in your last message with its result, or say why the change can't break it.
 - **Never** skip or weaken a test, raise a timeout or add a retry to get green.
