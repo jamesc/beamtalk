@@ -65,7 +65,7 @@ Every filter fun registered with `logger` is an external fun
 ]).
 
 %% Internal
--export([ensure_table/0, actor_down/1]).
+-export([ensure_table/0, actor_down/1, one_at_a_time/1]).
 
 %% Logger filter callbacks (external funs, so they survive code reloads).
 -export([scope_filter/2]).
@@ -177,8 +177,9 @@ to bare binaries via `beamtalk_primitive:deep_unwrap_strings/1` first. A
 message that is still not text after unwrapping (e.g. an Integer sent
 through `perform:`) is printed with `~tp` instead of failing the format.
 
-The unwrap is skipped when `Level` is below the primary level and the send is
-not one of a debug target (`enableDebug/1`). The gate checks the primary level
+The unwrap is skipped when `Level` is below the primary level, unless the send is
+one of a debug target (`enableDebug/1`) or a file wants it that `Logger addFile:path:`
+added (`beamtalk_log_files:wants/2`). `none` turns the files off too. The gate checks the primary level
 only, never `logger:allow(Level, ?MODULE)`: every user `Logger` send funnels
 through this module, so a module-level override on it must not silence or
 unlock user logging. `logger:macro_log/5`, what the `?LOG_*` macros expand to,
@@ -190,17 +191,24 @@ log(Level, Message, Meta) ->
     #{level := Primary} = logger:get_primary_config(),
     case logger:compare_levels(Level, Primary) =/= lt orelse is_target_send(Meta) of
         true ->
-            Msg = beamtalk_primitive:deep_unwrap_strings(Message),
-            Format =
-                case is_binary(Msg) of
-                    true -> "~ts";
-                    false -> "~tp"
-                end,
-            log_allowed(Level, Format, [Msg], beamtalk_primitive:deep_unwrap_strings(Meta));
+            log_send(Level, Message, Meta);
         false ->
-            ok
+            case Primary =/= none andalso beamtalk_log_files:wants(Level, Meta) of
+                true -> log_send(Level, Message, beamtalk_log_files:files_only(Meta));
+                false -> ok
+            end
     end,
     nil.
+
+-spec log_send(logger:level(), term(), map()) -> ok.
+log_send(Level, Message, Meta) ->
+    Msg = beamtalk_primitive:deep_unwrap_strings(Message),
+    Format =
+        case is_binary(Msg) of
+            true -> "~ts";
+            false -> "~tp"
+        end,
+    log_allowed(Level, Format, [Msg], beamtalk_primitive:deep_unwrap_strings(Meta)).
 
 %% Log without a second look at the primary level. OTP's contract asks for the
 %% call's Erlang location, which a `Logger` send does not have; the code merges
@@ -982,18 +990,21 @@ set_log_level(Id, Level) ->
             ok
     end.
 
-%% A change of the log's level or of its scope filter reads the handler's
-%% configuration and writes it back, so only one runs at a time on this node: in
-%% a process with a fixed name, for whose end the next one waits. The caller's
-%% death does not leave a change half done.
--spec one_at_a_time(fun(() -> ok)) -> ok.
+-doc """
+Run `Change`, a change of the log's handlers, and answer its result.
+
+It reads a handler's configuration and writes it back, so only one runs at a time on
+this node: in a process with a fixed name, for whose end the next one waits. The
+caller's death does not leave a change half done.
+""".
+-spec one_at_a_time(fun(() -> Result)) -> Result.
 one_at_a_time(Change) ->
     {Pid, Ref} = spawn_monitor(fun() ->
         ok = take_turn(),
-        ok = Change()
+        exit({?LOG_CHANGE, Change()})
     end),
     receive
-        {'DOWN', Ref, process, Pid, normal} -> ok;
+        {'DOWN', Ref, process, Pid, {?LOG_CHANGE, Result}} -> Result;
         {'DOWN', Ref, process, Pid, Reason} -> error({log_change_failed, Reason})
     end.
 

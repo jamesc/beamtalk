@@ -1,0 +1,113 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7481: `Logger addFile:path:` and the lines, secrets and errors of such a file.
+// Which line goes to which place is covered at the Erlang level:
+// runtime/apps/beamtalk_runtime/test/beamtalk_log_files_tests.erl
+//
+// Fixtures: stdlib/test/fixtures/secret_vault.bt
+//           stdlib/test/fixtures/secret_api_token.bt
+
+TestCase subclass: LoggerFilesTest
+  field: dir = nil
+
+  // Log files are the node's, so another test's lines would be in one with `#all`.
+  class serial -> Boolean => true
+
+  setUp =>
+    unique := (Erlang erlang unique_integer: #(#positive)) printString
+    self withDir: File tempDirectory ++ "/logger_files_" ++ unique
+
+  tearDown =>
+    Logger logFiles keys do: [:name | Logger removeFile: name]
+    File deleteAll: self.dir
+
+  // The text of a closed file: `removeFile:` writes what is still waiting.
+  textOf: name :: Symbol -> String =>
+    path := Logger logFiles at: name
+    Logger removeFile: name
+    (File readAll: path) unwrap
+
+  testNamedLineHasClassAndSelector =>
+    r := Logger addFile: #requests path: self.dir ++ "/a/requests.log"
+    self assert: r isOk
+    Logger info: "GET /orders 200" metadata: #{#log => #requests}
+    Logger info: "something else"
+    text := self textOf: #requests
+    self assert: (text includesSubstring: """msg"":""GET /orders 200""")
+    self assert: (text includesSubstring: """class"":""LoggerFilesTest""")
+    self assert: (text includesSubstring: """selector"":""testNamedLineHasClassAndSelector""")
+    self deny: (text includesSubstring: "something else")
+
+  testTextFormat =>
+    path := self.dir ++ "/requests.log"
+    (Logger addFile: #requests path: path options: #{#format => #text}) unwrap
+    Logger warning: "slow" metadata: #{#log => #requests}
+    self assert: ((self textOf: #requests)
+      includesSubstring: " [warning] LoggerFilesTest>>testTextFormat slow"
+    )
+
+  testLogFilesNamesTheOpenFiles =>
+    path := self.dir ++ "/requests.log"
+    (Logger addFile: #requests path: path) unwrap
+    self assert: Logger logFiles size equals: 1
+    self assert: (File exists: (Logger logFiles at: #requests))
+    self assert: (Logger removeFile: #requests) equals: nil
+    self assert: Logger logFiles isEmpty
+
+  testUnwritableFileIsAResult =>
+    (File writeAll: self.dir contents: "a file, not a directory") unwrap
+    r := Logger addFile: #requests path: self.dir ++ "/requests.log"
+    self assert: r isError
+    self assert: r error kind equals: #not_a_directory
+    self assert: Logger logFiles isEmpty
+    self assert: (Logger info: "still logs" metadata: #{#log => #requests}) equals: nil
+
+  testWrongArgumentsRaise =>
+    path := self.dir ++ "/requests.log"
+    self
+      should: [Logger addFile: #requests path: path options: #{#maxByte => 10}]
+      raise: #argument_error
+    self
+      should: [Logger addFile: #requests path: path options: #{#maxBytes => 0}]
+      raise: #argument_error
+    self
+      should: [Logger addFile: #requests path: path options: #{#olderFiles => -1}]
+      raise: #argument_error
+    self
+      should: [Logger addFile: #requests path: path options: #{#level => #loud}]
+      raise: #argument_error
+    self
+      should: [Logger addFile: #requests path: path options: #{#format => #xml}]
+      raise: #argument_error
+    self
+      should: [Logger addFile: #requests path: path options: #{#lines => #some}]
+      raise: #argument_error
+    self assert: Logger logFiles isEmpty
+
+  // The secrets of an actor that crashes, and of a value in the metadata.
+  secretsAreRedactedIn: format :: Symbol =>
+    path := self.dir ++ "/service.log"
+    options := #{#lines => #all, #format => format}
+    (Logger addFile: #service path: path options: options) unwrap
+    (Logger addFile: #tokens path: self.dir ++ "/tokens.log" options: #{#format => format}) unwrap
+    Logger error: "token" metadata: #{#token => SecretApiToken new, #log => #tokens}
+    Logger error: "token" metadata: #{#token => SecretApiToken new}
+    vault := SecretVault spawn
+    pid := vault pid
+    Erlang gen_server cast: pid with: {#cast, #unlock:, #("zqxv-arg-marker"), #{}}
+    [Erlang gen_server stop: pid with: #boom with: 5000] on: Exception do: [:e | nil]
+    tokens := self textOf: #tokens
+    text := self textOf: #service
+    self deny: (tokens includesSubstring: "zqxv")
+    self deny: (text includesSubstring: "zqxv")
+    self assert: (tokens includesSubstring: "token")
+    // The crash is there, with what isn't secret.
+    self assert: (text includesSubstring: "terminat")
+    self assert: (text includesSubstring: "boom")
+    self deny: (text includesSubstring: "process crash")
+    self deny: (text includesSubstring: "CRASH REPORT")
+
+  testSecretsAreRedactedInJson => self secretsAreRedactedIn: #json
+
+  testSecretsAreRedactedInText => self secretsAreRedactedIn: #text

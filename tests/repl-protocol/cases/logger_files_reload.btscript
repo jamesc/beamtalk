@@ -1,0 +1,51 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7481: a log file outlives a reload of the class that added it. Two reloads purge
+// the code that the first version ran, so whatever the logger kept of it would be gone.
+
+Object subclass: LfService  class path => File tempDirectory ++ "/bt7481_reload/requests.log". class open => Logger addFile: #lfRequests path: self path options: #{#format => #text}. class serve: n => Logger info: "v1 {n}" metadata: #{#log => #lfRequests}
+// => _
+
+(File deleteAll: File tempDirectory ++ "/bt7481_reload") class
+// => _
+
+LfService open
+// => Result ok: nil
+
+LfService serve: 1
+// => nil
+
+LfService class >> serve: n => Logger info: "v2 {n}" metadata: #{#log => #lfRequests}
+// => _
+
+LfService serve: 2
+// => nil
+
+LfService class >> serve: n => Logger info: "v3 {n}" metadata: #{#log => #lfRequests}
+// => _
+
+LfService serve: 3
+// => nil
+
+Logger logFiles size
+// => 1
+
+// The new version adds it again: still one file, with the lines it had.
+LfService open
+// => Result ok: nil
+
+LfService serve: 4
+// => nil
+
+Logger logFiles size
+// => 1
+
+Logger removeFile: #lfRequests
+// => nil
+
+((File readAll: LfService path) unwrap lines collect: [:l | (l split: "serve: ") last]) asList
+// => ["v1 1","v2 2","v3 3","v3 4"]
+
+(File deleteAll: File tempDirectory ++ "/bt7481_reload") isOk
+// => true

@@ -14,7 +14,7 @@ away (`2>&1 | head -1`), the process behind `logger_std_h` dies, and an event
 that meets it dying raises in `logger_std_h:log/2`. OTP then removes the handler
 and reports that with `erlang:display_string/1`, which writes to the same closed
 stderr and raises `badarg`, now out of `logger:log/4`: a `Logger warning:` in the
-program failed. `log/2` here removes the handler itself and returns.
+program failed. `beamtalk_std_handler:log/2` removes the handler itself and returns.
 
 `divert/1` lets `beamtalk test` keep events that belong to a test.
 
@@ -49,7 +49,7 @@ divert(Diversion) when is_function(Diversion, 2) ->
 log(Event, Config) ->
     case diverted(Event, Config) of
         true -> ok;
-        false -> write(Event, Config)
+        false -> beamtalk_std_handler:log(Event, Config)
     end.
 
 %% A diversion that fails must not lose the event.
@@ -67,46 +67,21 @@ diverted(Event, #{formatter := {Formatter, FormatterConfig}}) ->
 diverted(_Event, _Config) ->
     false.
 
-write(Event, #{id := Id} = Config) ->
-    try
-        _ = logger_std_h:log(Event, Config),
-        ok
-    catch
-        _:_ ->
-            %% `{error, _}`: another process that logs was first.
-            _ = logger:remove_handler(Id),
-            ok
-    end.
-
 -doc "Write what is still queued: `beamtalk_script_harness:flush_loggers/0`.".
 -spec filesync(logger:handler_id()) -> ok | {error, term()}.
 filesync(Id) ->
     logger_std_h:filesync(Id).
 
 -spec adding_handler(logger:handler_config()) -> {ok, logger:handler_config()} | {error, term()}.
-adding_handler(Config) ->
-    own(logger_std_h:adding_handler(std(Config))).
+adding_handler(Config) -> beamtalk_std_handler:adding_handler(?MODULE, Config).
 
 -spec changing_config(set | update, logger:handler_config(), logger:handler_config()) ->
     {ok, logger:handler_config()} | {error, term()}.
 changing_config(SetOrUpdate, Old, New) ->
-    own(logger_std_h:changing_config(SetOrUpdate, std(Old), std(New))).
+    beamtalk_std_handler:changing_config(?MODULE, SetOrUpdate, Old, New).
 
 -spec removing_handler(logger:handler_config()) -> ok.
-removing_handler(Config) ->
-    _ = logger_std_h:removing_handler(std(Config)),
-    ok.
+removing_handler(Config) -> beamtalk_std_handler:removing_handler(Config).
 
 -spec filter_config(logger:handler_config()) -> logger:handler_config().
-filter_config(Config) ->
-    logger_std_h:filter_config(Config).
-
-%% `logger_std_h` calls back the module that the configuration names.
--spec std(logger:handler_config()) -> logger:handler_config().
-std(#{module := _} = Config) -> Config#{module := logger_std_h};
-std(Config) -> Config.
-
--spec own({ok, logger:handler_config()} | {error, term()}) ->
-    {ok, logger:handler_config()} | {error, term()}.
-own({ok, #{module := _} = Config}) -> {ok, Config#{module := ?MODULE}};
-own(Result) -> Result.
+filter_config(Config) -> logger_std_h:filter_config(Config).

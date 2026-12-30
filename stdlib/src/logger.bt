@@ -17,7 +17,8 @@ type LogFormat = #text | #json
 ///
 /// A workspace (`beamtalk repl`, `beamtalk run .`) logs to its `workspace.log`.
 /// A program (`beamtalk run Class selector`, `beamtalk test`, an escript) logs
-/// to stderr, from `#warning` up unless it sets `logLevel:`.
+/// to stderr, from `#warning` up unless it sets `logLevel:`. `addFile:path:` adds
+/// log files of your own.
 ///
 /// ## Examples
 /// ```beamtalk
@@ -250,3 +251,86 @@ sealed typed Object subclass: Logger
   /// Logger loggerInfo
   /// ```
   class loggerInfo -> String => (Erlang beamtalk_logging_config) loggerInfo
+
+  // === Log files of your own (delegates to beamtalk_logger_files) ===
+
+  /// Open a log file under a name, with the default options of
+  /// `addFile:path:options:`. It gets the lines that name it in their metadata:
+  /// `#{#log => #requests}`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// path := File tempDirectory ++ "/logger_example/requests.log"
+  /// Logger addFile: #requests path: path
+  /// // => Result ok: nil
+  /// Logger info: "GET /orders 200" metadata: #{#log => #requests}
+  /// // => nil
+  /// Logger removeFile: #requests
+  /// // => nil
+  /// ```
+  class addFile: name :: Symbol path: path :: String -> Result(Nil, Error) =>
+    (Erlang beamtalk_logger_files) addFile: name path: path
+
+  /// Open a log file under a name. Parent directories are created, and lines are
+  /// added to a file that exists. Works in a workspace, a program and a release.
+  ///
+  /// | Option | Default | |
+  /// |---|---|---|
+  /// | `#lines` | `#named` | `#named`: the lines whose metadata has `#log => name`. `#all`: every line but those that went to another file |
+  /// | `#level` | `#info` | the lowest level the file gets |
+  /// | `#format` | `#json` | `#json`, as `workspace.log`, or `#text`: time, level, class and selector, message |
+  /// | `#maxBytes` | 10485760 | the size at which a new file is begun |
+  /// | `#olderFiles` | 5 | how many full files are kept, as `requests.log.0` and so on |
+  ///
+  /// - A line that names a file is not in the log of the workspace or program,
+  ///   unless its level is below that of the file. If there is no file of that name,
+  ///   it is treated like any other line.
+  /// - A file gets `Logger` sends from its own `#level` up, whatever `logLevel` is,
+  ///   except that `#none` turns files off too. Lines of the runtime and of Erlang
+  ///   code need `logLevel` as well.
+  /// - Secrets are redacted as in the log.
+  /// - The file stays open until `removeFile:`, also when the process that added it
+  ///   has ended and when its class is reloaded. Adding a file of the same name again
+  ///   replaces it.
+  ///
+  /// If the file can't be written, the answer is a `Result error:`, a warning is
+  /// logged, and the lines stay in the log. A file of that name that was open stays
+  /// open. Two names can't have the same path.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// path := File tempDirectory ++ "/logger_example/service.log"
+  /// Logger addFile: #service path: path options: #{#lines => #all, #olderFiles => 9}
+  /// // => Result ok: nil
+  /// Logger logFiles includesKey: #service
+  /// // => true
+  /// Logger removeFile: #service
+  /// // => nil
+  /// ```
+  class addFile: name :: Symbol
+      path: path :: String
+      options: options :: Dictionary(Symbol, Object) -> Result(Nil, Error) =>
+    (Erlang beamtalk_logger_files) addFile: name path: path options: options
+
+  /// Close a log file that `addFile:path:` opened. Its lines go to the log of the
+  /// workspace or program again. The file itself is kept. Nothing happens if there
+  /// is no log file of that name.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Logger removeFile: #noSuchFile
+  /// // => nil
+  /// ```
+  class removeFile: name :: Symbol -> Nil =>
+    (Erlang beamtalk_logger_files) removeFile: name
+
+  /// The open log files that `addFile:path:` added: a Dictionary from the name to
+  /// the absolute path.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Logger logFiles
+  /// // => #{}
+  /// ```
+  class logFiles -> Dictionary(Symbol, String) =>
+    (Erlang beamtalk_logger_files) logFiles
