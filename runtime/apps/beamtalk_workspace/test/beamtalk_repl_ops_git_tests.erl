@@ -832,7 +832,10 @@ push_refuses(#{top := Top}) ->
     Unclear = <<"it isn't clear which remote to push to">>,
     {error, Neither} = push(First),
     ?assertEqual(Unclear, message(Neither)),
-    ?assertMatch({_, _}, binary:match(hint(Neither), <<".pushRemote REMOTE">>)),
+    ?assertEqual(
+        <<"Name one in a terminal: git config branch.", First/binary, ".pushRemote REMOTE">>,
+        hint(Neither)
+    ),
     git(Top, ["config", "remote.pushDefault", bare(Top)]),
     {error, Address} = push(First),
     ?assertEqual(Unclear, message(Address)),

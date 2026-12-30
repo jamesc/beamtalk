@@ -255,7 +255,7 @@ limits(#{env := Env}, Ms) ->
 remote_to_push(Branch, Settings) ->
     case remote_of(Branch, Settings) of
         nil ->
-            {error, no_remote(remotes(Settings))};
+            {error, no_remote(Branch, remotes(Settings))};
         Remote ->
             Mirror = <<"remote.", Remote/binary, ".mirror">>,
             Url = <<"remote.", Remote/binary, ".url">>,
@@ -280,16 +280,17 @@ remote_to_push(Branch, Settings) ->
     end.
 
 %% `branch.*.pushRemote` is the setting that wins over the others.
--spec no_remote([binary()]) -> #beamtalk_error{}.
-no_remote([]) ->
+-spec no_remote(binary(), [binary()]) -> #beamtalk_error{}.
+no_remote(_Branch, []) ->
     beamtalk_error:with_hint(
         refused(<<"there is no remote to push to">>),
         <<"Add one in a terminal: git remote add origin ADDRESS">>
     );
-no_remote([_ | _]) ->
+no_remote(Branch, [_ | _]) ->
+    Key = word(<<"branch.", Branch/binary, ".pushRemote">>),
     beamtalk_error:with_hint(
         refused(<<"it isn't clear which remote to push to">>),
-        <<"Name one in a terminal: git config branch.BRANCH.pushRemote REMOTE">>
+        <<"Name one in a terminal: git config ", Key/binary, " REMOTE">>
     ).
 
 -spec no_address(binary()) -> #beamtalk_error{}.
