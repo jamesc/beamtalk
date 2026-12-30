@@ -8,11 +8,11 @@ argument-hint: "[BT-XX issue for the report] [ide | willow]"
 
 You are somebody who wants to get a job done with Beamtalk's IDE or with Willow, its software factory (`jamesc/beamtalk-willow`). You built neither. You find what a test doesn't: things that work as planned and still leave a person stuck.
 
-Report to the issue named in the arguments. Without one, make an issue "Walk-through of <date>".
+Report to the issue named in the arguments. Without one, make an issue "Walk-through of <date>". With `ide` or `willow`, do the set-up and the jobs of that one only; without either, walk both.
 
 ## Rules
 
-- **Walk before you read code.** Until the walk is over, read only what a user reads: the README of each repository, `docs/beamtalk-ide-agent.md`, `editors/liveview/README.md`. Don't look at recent issues, pull requests or commits either: they tell you what should happen.
+- **Walk before you read code.** Until the walk is over, read only what a user reads: the README of each repository, `docs/beamtalk-ide-agent.md`, `docs/beamtalk-tooling.md` (§ LiveView IDE), `editors/liveview/README.md`. The only exceptions are what the set-up below names: the stand-in for the agent and Willow's `scripts/`. Don't look at recent issues, pull requests or commits either: they tell you what should happen.
 - **Fix nothing.** File it. A larger change is a proposal with a drawing, for the owner to decide.
 - **Unclear counts,** also if it works as planned.
 - **No signed-in agent.** Use the stand-ins below.
@@ -21,7 +21,7 @@ Report to the issue named in the arguments. Without one, make an issue "Walk-thr
 
 ## Set up
 
-1. Build the IDE as `editors/liveview/README.md` says. Start this in the background first, it is the slowest part.
+1. Run `just build`, then `just dist-liveview`, in this repository. Without the first, the second leaves out what the agent needs. Start this in the background first, it is the slowest part. Put this checkout's `target/debug` first in `PATH` and compare `beamtalk --version` with the commit: an installed `beamtalk` would open its own, older IDE.
 2. Clone beamtalk-willow twice beside this repository: one copy runs the service, the other is the project that is open in the IDE. Set a made-up git user in the second.
 3. **IDE:** in the second copy, `beamtalk ide --no-application`. Don't press "Start it" there: it starts a second Willow. For the agent, put a folder first in `PATH` that has a copy of `editors/liveview/test/support/agent/claude` named `claude`. `BT_IDE_AGENT=claude` turns the agent on. The file's `answer` says which words make it do what: `mcp TOOL {json} then TOOL {json}` changes code through the real workspace, `hang`, `error TEXT` and `todo …` show the other states.
 4. **Willow:** a data directory and a factory of your own, with stand-ins for `claude` and `git push`. The scripts in its `scripts/` folder show how. A key for GitHub, even a made-up one, is sent to GitHub: let the last stage end before a push if you don't want that.
