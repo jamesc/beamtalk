@@ -49,13 +49,19 @@ defmodule BtAttachWeb.Live.Next.Branch do
   @doc "Read which branch is checked out, beside `Changes.load_git/1`."
   def load(%{assigns: %{git: %{files: _}}} = socket) do
     case Facade.dispatch(:git_branch, %{}, RequestContext.build(socket)) do
-      {:ok, branch} -> assign(socket, :branch, branch)
+      {:ok, branch} -> show(socket, branch)
       # The files and the commit are worth showing without it.
       _ -> assign(socket, :branch, only_named(socket.assigns.git.branch))
     end
   end
 
   def load(socket), do: assign(socket, branch: nil, naming: nil)
+
+  # With nothing left to push, what a push failed for is settled, as in a terminal.
+  defp show(socket, %{unpushed: 0} = branch),
+    do: socket |> assign(:branch, branch) |> push_is(error: nil)
+
+  defp show(socket, branch), do: assign(socket, :branch, branch)
 
   defp only_named(name),
     do: %{name: name, remote: nil, main: nil, unpushed: 0, page: nil, command: nil}
@@ -81,7 +87,7 @@ defmodule BtAttachWeb.Live.Next.Branch do
 
       # The same one, but pushed or committed to meanwhile.
       {{:ok, {:ok, branch}}, %{view: :changes, branch: %{}}} ->
-        assign(socket, :branch, branch)
+        show(socket, branch)
 
       _ ->
         socket
@@ -134,7 +140,7 @@ defmodule BtAttachWeb.Live.Next.Branch do
       params = %{branch: name, main_too: main_too}
 
       socket
-      |> push_is(state: :busy, branch: name, page: nil, error: nil)
+      |> push_is(state: :busy, branch: name, main: nil, page: nil, error: nil)
       |> start_async(:push_branch, fn -> Facade.dispatch(:git_push, params, ctx) end)
     end
   end
@@ -149,15 +155,15 @@ defmodule BtAttachWeb.Live.Next.Branch do
   def pushed(socket, {:ok, {:ok, %{pushed: false, main: main}}}),
     do: push_is(socket, state: :asks, main: main)
 
-  def pushed(socket, {:ok, {:ok, %{pushed: true, page: page}}}),
-    do: socket |> push_is(state: nil, page: page) |> look_now()
+  def pushed(socket, {:ok, {:ok, %{pushed: true, main: main, page: page}}}),
+    do: socket |> push_is(state: nil, main: main, page: page) |> look_now()
 
   def pushed(socket, {:ok, {:error, :push_not_here}}),
     do:
       push_is(socket, state: nil, error: "This IDE can be reached by others, so it doesn't push.")
 
   def pushed(socket, {:ok, other}),
-    do: socket |> push_is(state: nil, error: Code.error_text(other)) |> look_now()
+    do: socket |> look_now() |> push_is(state: nil, error: Code.error_text(other))
 
   def pushed(socket, {:exit, _reason}),
     do: push_is(socket, state: nil, error: "The push stopped before it had an answer.")
@@ -191,7 +197,9 @@ defmodule BtAttachWeb.Live.Next.Branch do
         busy: push.state == :busy,
         error: if(mine, do: push.error),
         done: mine and push.state == nil and push.error == nil and branch.unpushed == 0,
-        page: (mine && push.page) || branch.page
+        # The push may have learned that this is the main branch, which has no such page.
+        page:
+          if(mine and push.main == branch.name, do: nil, else: (mine && push.page) || branch.page)
       )
 
     ~H"""

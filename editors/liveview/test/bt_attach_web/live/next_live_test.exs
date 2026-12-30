@@ -4093,6 +4093,45 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "#branch .trouble")
     end
 
+    test "a refused push is forgotten once a terminal has pushed", %{conn: conn} do
+      only_here()
+      git_file("src/counter.bt", :unmodified, :modified)
+      git_branch("fix", "origin", "main", %{unpushed: 1})
+      view = open(conn, "/next/changes")
+
+      Stub.set_git_push(
+        {:error,
+         {:beamtalk_error, :sign_in_needed, :Git, :git_push, "origin asks for a sign-in",
+          :undefined, %{}}}
+      )
+
+      view |> element("#push") |> render_click()
+      render_async(view)
+      view |> element("#branch") |> render_hook("look_at_branch")
+      render_async(view)
+      assert has_element?(view, "#branch .trouble", "origin asks for a sign-in")
+
+      git_branch("fix", "origin", "main")
+      view |> element("#branch") |> render_hook("look_at_branch")
+      render_async(view)
+      refute has_element?(view, "#branch .trouble")
+      assert has_element?(view, "#branch", "Pushed to")
+    end
+
+    test "a pushed main branch has no link, also when only the push knows it", %{conn: conn} do
+      only_here()
+      git_file("src/counter.bt", :unmodified, :modified)
+      git_branch("main", "origin", nil, %{unpushed: 1})
+      view = open(conn, "/next/changes")
+      assert has_element?(view, "#push")
+      git_branch("main", "origin", nil, %{page: @page})
+      Stub.set_git_push({:ok, %{pushed: true, remote: "origin", main: "main", page: nil}})
+      view |> element("#push") |> render_click()
+      render_async(view)
+      assert has_element?(view, "#branch", "Pushed to")
+      refute has_element?(view, "#pull-request")
+    end
+
     test "a front that others can reach shows the line for a terminal", %{conn: conn} do
       command = "git push -u origin fix"
       git_branch("fix", "origin", "main", %{unpushed: 1, command: command})
