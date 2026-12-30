@@ -126,6 +126,30 @@ fn a_project_with_a_missing_part_reports_no_unknown_class() {
     }
 }
 
+/// BT-7434: with its package, the name of no class is an error, also when a
+/// workspace loads the file. A class that is declared but not loaded yet is fine.
+#[test]
+fn an_unknown_class_of_a_package_is_an_error() {
+    let source = "Value subclass: A\n  go => p@Gone new\n";
+    let compile = |files: &[(&str, &str)]| {
+        let project = project(files);
+        let path = project.path().join("src/a.bt");
+        fs::write(&path, source).expect("write");
+        handle_compile(&Map::from([
+            (atom("command"), atom("compile")),
+            (atom("source"), binary(source)),
+            (atom("source_path"), binary(path.to_string_lossy().as_ref())),
+            (atom("class_hierarchy"), Term::from(Map::from([]))),
+        ]))
+    };
+    assert_eq!(
+        diagnostic_messages(&compile(&[])),
+        ["No class is called `p@Gone`."]
+    );
+    let declared = compile(&[("src/gone.bt", DECLARES_GONE)]);
+    assert!(response_warning_messages(&declared).is_empty());
+}
+
 /// BT-7127: a superclass is needed at once, so a file that declares it doesn't
 /// help until it is loaded.
 #[test]

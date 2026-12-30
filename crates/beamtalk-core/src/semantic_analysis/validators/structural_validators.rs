@@ -200,10 +200,6 @@ fn visit_unresolved_class(
     }
 }
 
-/// The hint of a warning about an unknown class, when no other name is near.
-pub(super) const EXISTS_WHEN_IT_RUNS: &str =
-    "If it exists when the code runs, write @expect unresolved_class.";
-
 /// The unresolved-class warning (ADR 0100) for a class name that is neither
 /// in the hierarchy nor a protocol. The one place its message and hint are
 /// put together; every unresolved-class check builds it here.
@@ -231,7 +227,7 @@ pub(super) fn unresolved_class_diagnostic(
     if let Some(removed) = removed {
         diag = diag.with_hint(removed.hint());
     } else if near.is_empty() {
-        diag = diag.with_hint(EXISTS_WHEN_IT_RUNS);
+        diag = diag.with_hint("If it exists when the code runs, write @expect unresolved_class.");
     }
     diag
 }

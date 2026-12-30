@@ -2191,8 +2191,9 @@ fn run_structural_validators(
     report_unknown_names: bool,
 ) {
     // What to say of a `package@Name` that nothing declares. Only a view of the
-    // whole project knows all classes of the package; in a workspace the class
-    // may be loaded later.
+    // whole project knows all classes of the package (a workspace has it when it
+    // loads a file of a project). At the prompt, and in a file outside a project,
+    // the class may be loaded later.
     let unknown_qualified = match (report_unknown_names, cx.knowledge_scope) {
         (false, _) => validators::Unknown::NotReported,
         (true, KnowledgeScope::ProjectComplete) => validators::Unknown::Error,

@@ -11,7 +11,7 @@
 //! dependency, the current package or the stdlib), and that a qualified class
 //! name is not that of another package's class (BT-7121).
 
-use super::structural_validators::{EXISTS_WHEN_IT_RUNS, is_resolver_known_type_name};
+use super::structural_validators::is_resolver_known_type_name;
 use crate::ast::{Expression, Identifier, Module, TypeParamDecl};
 use crate::ast_walker::{for_each_class_name_in_types, walk_expression};
 use crate::semantic_analysis::ClassHierarchy;
@@ -164,7 +164,8 @@ pub struct PackageNames<'a> {
 pub enum Unknown {
     /// Something not seen may declare it.
     NotReported,
-    /// It isn't there now, but a workspace may load it before the code runs.
+    /// It isn't there now, but a workspace may load it before the code runs:
+    /// code at the prompt, or in a file outside a project.
     Warning,
     /// Every class of the package is known, and it is none of them.
     Error,
@@ -321,7 +322,12 @@ impl<'a> PackageNames<'a> {
             .with_category(DiagnosticCategory::UnresolvedClass)
             .with_subject(DiagnosticSubject::UnresolvedClass(name.name.clone()));
         Some(if near.is_empty() {
-            warning.with_hint(EXISTS_WHEN_IT_RUNS)
+            // With the package, `@expect` wouldn't stop the error of a build.
+            warning.with_hint(format!(
+                "If it exists when the code runs, write {} without the package, \
+                 with @expect unresolved_class before it",
+                name.name
+            ))
         } else {
             warning
         })
