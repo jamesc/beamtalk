@@ -612,7 +612,6 @@ list_classes_row(Name, Loaded, Filter) ->
             end
     end.
 
-%% BT-5728: the `run` id a test op can be stopped by (`beamtalk_repl_test_runs`).
 %% The client doesn't want the run any more that it asked for with `start-tests` (BT-7497). When that
 %% request has not come yet, its stop is recorded, and it is left once more: it may have come meanwhile.
 -spec leave_run(binary(), pid()) -> beamtalk_repl_ops:op_result().
@@ -630,6 +629,7 @@ leave_run(Run, SessionPid) ->
             end
     end.
 
+%% BT-5728: the `run` id a test op can be stopped by (`beamtalk_repl_test_runs`).
 -spec run_param(map()) -> term().
 run_param(Params) ->
     maps:get(<<"run">>, Params, undefined).

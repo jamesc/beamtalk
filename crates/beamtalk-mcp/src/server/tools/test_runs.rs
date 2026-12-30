@@ -30,27 +30,60 @@ const LIST_ALL_UP_TO: usize = 200;
 /// The most tests that an answer lists of a run with more than [`LIST_ALL_UP_TO`].
 const LIST_AT_MOST: usize = 100;
 
-/// The runs that this server asked for and that end with it, unless another client wants them too:
-/// their number, and the name under which it asked.
+/// The runs that this server asked for and that end with it, unless another client wants them too,
+/// by their number.
 #[derive(Clone, Default)]
-pub(crate) struct OwnRuns(Arc<Mutex<BTreeMap<u64, String>>>);
+pub(crate) struct OwnRuns(Arc<Mutex<BTreeMap<u64, OwnRun>>>);
+
+struct OwnRun {
+    /// The name under which this server asked for it.
+    run: String,
+    /// The tool calls that wait for it now.
+    waiting: usize,
+}
 
 impl OwnRuns {
-    fn with<T>(&self, change: impl FnOnce(&mut BTreeMap<u64, String>) -> T) -> T {
+    fn with<T>(&self, change: impl FnOnce(&mut BTreeMap<u64, OwnRun>) -> T) -> T {
         change(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
 
-/// Leaves a run when the tool call that waits for it is cancelled: that drops the call.
+/// Leaves a run when the last tool call that waits for it is cancelled: that drops the call.
 struct StopWhenCancelled {
     client: Arc<ReplClient>,
-    /// `None` when nothing is to be stopped.
-    run: Option<String>,
+    own_runs: OwnRuns,
+    /// The name of the run while its number isn't known.
+    asked: Option<String>,
+    /// The run that the call waits for.
+    number: Option<u64>,
+}
+
+impl StopWhenCancelled {
+    /// The call waits for the run `number` now. That does nothing if it isn't this server's.
+    fn waits_for(&mut self, number: u64) {
+        self.asked = None;
+        self.own_runs.with(|own| {
+            if let Some(own) = own.get_mut(&number) {
+                own.waiting += 1;
+                self.number = Some(number);
+            }
+        });
+    }
+
+    /// The call ends. The name of its run, if no other call waits for that.
+    fn ends(&mut self) -> Option<String> {
+        let number = self.number.take()?;
+        self.own_runs.with(|own| {
+            let own = own.get_mut(&number)?;
+            own.waiting = own.waiting.saturating_sub(1);
+            (own.waiting == 0).then(|| own.run.clone())
+        })
+    }
 }
 
 impl Drop for StopWhenCancelled {
     fn drop(&mut self) {
-        if let Some(run) = self.run.take() {
+        if let Some(run) = self.asked.take().or_else(|| self.ends()) {
             let client = Arc::clone(&self.client);
             tokio::spawn(async move {
                 if let Err(e) = client.leave_tests(&run).await {
@@ -156,7 +189,9 @@ impl BeamtalkMcp {
         let run = format!("mcp-{}", beamtalk_repl_protocol::next_msg_id());
         let mut stop = StopWhenCancelled {
             client: Arc::clone(&self.client),
-            run: (!params.keep_running).then(|| run.clone()),
+            own_runs: self.own_runs.clone(),
+            asked: (!params.keep_running).then(|| run.clone()),
+            number: None,
         };
         let response = self
             .client
@@ -168,11 +203,11 @@ impl BeamtalkMcp {
             response.error_kind(),
             Some("unknown_op" | "release_mode_no_workspace")
         ) {
-            stop.run = None;
+            stop.asked = None;
             return self.test_in_one_request(&request, timer).await;
         }
         if response.is_error() {
-            stop.run = None;
+            stop.asked = None;
         }
         check_response!(response, "Test execution failed");
         let started: KeptRun = match told(&response, "test_run") {
@@ -182,10 +217,15 @@ impl BeamtalkMcp {
         let already = started.run != run;
         // One that was running already ends with this server as well if nobody else wants it.
         if !params.keep_running {
-            self.own_runs.with(|own| own.insert(started.number, run));
+            self.own_runs.with(|own| {
+                let waiting = own.get(&started.number).map_or(0, |own| own.waiting);
+                own.insert(started.number, OwnRun { run, waiting });
+            });
+            stop.waits_for(started.number);
         }
-        let mut result = self.wait_for_run(started.number, None, timer).await?;
-        stop.run = None;
+        let result = self.wait_for_run(started.number, None, timer).await;
+        stop.ends();
+        let mut result = result?;
         if already {
             let note = format!(
                 "These tests were running already, as run {}. No other run was started.",
@@ -211,12 +251,15 @@ impl BeamtalkMcp {
             // Cancelled, it leaves the run if this server asked for it, as a cancelled `test` does.
             let mut stop = StopWhenCancelled {
                 client: Arc::clone(&self.client),
-                run: self.own_runs.with(|own| own.get(&number).cloned()),
+                own_runs: self.own_runs.clone(),
+                asked: None,
+                number: None,
             };
+            stop.waits_for(number);
             let result = self
                 .wait_for_run(number, params.tests_of.as_deref(), timer)
                 .await;
-            stop.run = None;
+            stop.ends();
             return result;
         }
         if params.tests_of.is_some() {
@@ -341,15 +384,19 @@ impl BeamtalkMcp {
         timer.ok_text(format!("Run {number} stopped: {}.", run.progress()))
     }
 
-    /// Leave the runs that this server asked for and that may still go on. Whether that stopped one.
+    /// Leave the runs that this server asked for and that may still go on. Says what became of
+    /// those that weren't over.
     ///
     /// # Errors
     ///
     /// A run couldn't be stopped. The others are, and this one is tried again the next time.
-    pub(crate) async fn stop_own_test_runs(&self) -> Result<bool, String> {
-        let mut stopped = false;
+    pub(crate) async fn stop_own_test_runs(&self) -> Result<Vec<String>, String> {
+        let mut told_of = Vec::new();
         let mut problems = Vec::new();
-        for (number, run) in self.own_runs.with(|own| own.clone()) {
+        let own: Vec<_> = self
+            .own_runs
+            .with(|own| own.iter().map(|(n, own)| (*n, own.run.clone())).collect());
+        for (number, run) in own {
             let problem = match self.client.leave_tests(&run).await {
                 Ok(response) if response.is_error() => response
                     .error_message()
@@ -357,7 +404,14 @@ impl BeamtalkMcp {
                     .to_string(),
                 Ok(response) => {
                     self.own_runs.with(|own| own.remove(&number));
-                    stopped = stopped || told(&response, "stopped").is_ok_and(|n: u64| n > 0);
+                    if told(&response, "stopped").is_ok_and(|n: u64| n > 0) {
+                        told_of.push(format!("Run {number} stopped."));
+                    } else if self.goes_on(number).await {
+                        told_of.push(format!(
+                            "Run {number} goes on: another client wants it. 'interrupt' with run \
+                             {number} stops it for all."
+                        ));
+                    }
                     continue;
                 }
                 Err(e) => e,
@@ -365,10 +419,18 @@ impl BeamtalkMcp {
             problems.push(format!("Run {number} couldn't be stopped: {problem}"));
         }
         if problems.is_empty() {
-            Ok(stopped)
+            Ok(told_of)
         } else {
-            Err(problems.join("\n"))
+            told_of.append(&mut problems);
+            Err(told_of.join("\n"))
         }
+    }
+
+    async fn goes_on(&self, number: u64) -> bool {
+        let Ok(response) = self.client.kept_test_run(number).await else {
+            return false;
+        };
+        told(&response, "test_run").is_ok_and(|run: KeptRun| run.state == TestRunState::Running)
     }
 
     /// Run the tests of `request` on a workspace that keeps no runs.

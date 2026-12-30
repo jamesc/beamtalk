@@ -201,7 +201,7 @@ async fn tests_that_run_already_are_not_started_again() {
     workspace.set("wanted", true);
     assert_eq!(
         call_text(&workspace.interrupt(None).await),
-        "Interrupt sent"
+        "Run 7 goes on: another client wants it. 'interrupt' with run 7 stops it for all."
     );
     assert_eq!(workspace.cancelled(), [workspace.started()]);
     // Its number stops it for all.
@@ -240,7 +240,7 @@ async fn a_run_that_could_not_be_stopped_is_stopped_by_the_next_interrupt() {
     workspace.set("refuse_stop", false);
     assert_eq!(
         call_text(&workspace.interrupt(None).await),
-        "Test run stopped"
+        "Run 7 stopped."
     );
     assert_eq!(workspace.cancelled().len(), 2);
 }
@@ -305,6 +305,56 @@ async fn the_last_runs_are_listed() {
     assert_eq!(
         call_text(&none.await.unwrap()),
         "The workspace has run no tests yet."
+    );
+}
+
+/// Several agents can share one server. One that is stopped doesn't stop the run of another.
+#[tokio::test]
+async fn the_last_cancelled_call_stops_the_run() {
+    let workspace = Workspace::with("running", results(1, 0)).await;
+    workspace.set("silent", true);
+    let waiting = |calls: usize| {
+        let seen = workspace.asked.lock().unwrap();
+        let waits = |req: &&serde_json::Value| req["op"] == "test-runs" && req["wait"] != 0;
+        seen.iter().filter(waits).count() == calls
+    };
+    let call = |tool: &'static str| {
+        let mcp = workspace.mcp.clone();
+        tokio::spawn(async move {
+            if tool == "test" {
+                mcp.test(Parameters(TestParams::default())).await
+            } else {
+                let run = Some(7);
+                let params = TestResultParams {
+                    run,
+                    tests_of: None,
+                };
+                mcp.test_result(Parameters(params)).await
+            }
+        })
+    };
+    let first = call("test");
+    until(|| waiting(1)).await;
+    let name = workspace.started();
+    workspace.set("already", true);
+    let second = call("test");
+    until(|| waiting(2)).await;
+    let third = call("test_result");
+    until(|| waiting(3)).await;
+    for early in [second, first] {
+        early.abort();
+        assert!(early.await.is_err());
+    }
+    // The next call is answered after a stop would have been sent.
+    workspace.set("silent", false);
+    workspace.result(None, None).await;
+    assert!(workspace.cancelled().is_empty());
+    third.abort();
+    until(|| workspace.cancelled().len() == 1).await;
+    assert_ne!(
+        workspace.cancelled(),
+        [name],
+        "it leaves under its last name"
     );
 }
 

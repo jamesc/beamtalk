@@ -462,8 +462,8 @@ impl BeamtalkMcp {
         }
         if !self.client.evaluates() {
             match self.stop_own_test_runs().await {
-                Ok(true) => return timer.ok_text("Test run stopped"),
-                Ok(false) => {}
+                Ok(told) if told.is_empty() => {}
+                Ok(told) => return timer.ok_text(told.join("\n")),
                 Err(e) => return Ok(error_result(format!("ERROR: {e}"))),
             }
         }
