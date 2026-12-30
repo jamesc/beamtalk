@@ -5,25 +5,8 @@
 # ============================
 # Builds the Beamtalk desktop picker (Tauri shell, ADR 0097, BT-2986) bundled
 # with a self-contained bt_attach ERTS release, producing installable
-# artifacts for Linux x86_64 (.AppImage / .deb), macOS arm64 + x86_64
-# (.dmg / .app), and Windows x86_64 (.msi / NSIS .exe, BT-2988).
-#
-# Windows has no `bin/server` — it's a POSIX `sh` script with no Windows
-# counterpart in a `mix release` bundle — so the Windows leg bundles
-# `bin\bt_attach.bat` (the release's own generated entry point) instead;
-# `beamtalk-desktop-broker`'s Windows spawn path
-# (`crates/beamtalk-desktop-broker/src/spawn.rs`) sets every env var
-# `bin/server` would have (`BT_WORKSPACE_NODE`, `BT_WORKSPACE_COOKIE_FILE`,
-# `SECRET_KEY_BASE`, `PHX_SERVER`) itself before invoking it directly. This
-# job runs every step under `shell: bash` (Git Bash, preinstalled on
-# GitHub-hosted Windows runners) rather than the platform default (`pwsh` on
-# Windows) — see the job-level `defaults:` below — so the Linux/macOS/
-# Windows legs share one script per step instead of forking bash/PowerShell
-# variants of every `run:` block; only `just dist-liveview`/
-# `just dist-desktop-platform` branch on OS internally (via the Justfile's
-# own `[unix]`/`[windows]` recipe attributes), because those two steps need
-# native PowerShell (`mix`/`cargo tauri` invoked with Windows env semantics)
-# rather than Git Bash shelling out to them.
+# artifacts for Linux x86_64 (.AppImage / .deb), and macOS arm64 +
+# x86_64 (.dmg / .app). No Windows since BT-7532.
 #
 # Ships on its OWN release lane, mirroring liveview-release.yml, because:
 #   1. It needs the Tauri/webview toolchain (webkit2gtk on Linux), which
@@ -57,13 +40,13 @@
 # uploaded, scripts/ci/verify-macos-notarization.sh fails a macOS leg whose
 # packaged app is not signed by that team, notarized and stapled.
 #
-# Verification status: every leg (Linux x86_64, macOS arm64, macOS x86_64,
-# Windows x86_64) has been run end to end via workflow_dispatch and builds,
+# Verification status: every leg (Linux x86_64, macOS arm64, macOS x86_64)
+# has been run end to end via workflow_dispatch and builds,
 # packages and uploads its artifact (BT-5006); the macOS legs were run
 # WITHOUT the Apple secrets, i.e. unsigned. Still unverified: the macOS
 # signing/notarization path against real Apple secrets, and the installed
-# app on Linux and Windows (needs a person at those machines — see
-# desktop/README.md). Windows installers are never code-signed. Wired into
+# app on Linux (needs a person at such a machine — see
+# desktop/README.md). Wired into
 # release.yml's `desktop-app` job.
 #
 # Two halves (ADR 0154 § 10, BT-5313), mirroring liveview-release.yml:
@@ -188,11 +171,6 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: write # gh release upload with attach
-    # Every step below runs under Git Bash, including on Windows — see the
-    # header comment's rationale. GitHub-hosted Windows runners ship Git Bash
-    # at a fixed location `shell: bash` resolves automatically; no PATH setup
-    # needed here (same mechanism ci.yml doesn't need either, since none of
-    # its steps use bash on the windows-2022 leg).
     defaults:
       run:
         shell: bash
@@ -210,11 +188,6 @@ jobs:
           - runner: macos-15-intel
             platform: macos-x86_64
             bundles: app,dmg
-          # Pin to windows-2022, matching ci.yml's own matrix note:
-          # erlef/setup-beam@v1 doesn't support win25 (windows-2025) yet.
-          - runner: windows-2022
-            platform: windows-x86_64
-            bundles: msi,nsis
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -268,28 +241,12 @@ jobs:
           BEAMTALK_AGENT_FILES: ${{ inputs.agent_files && format('{0}/agent-files', github.workspace) || '' }}
         run: just dist-liveview
 
-      - name: Smoke test bt_attach release boots (Unix)
-        if: runner.os != 'Windows'
+      - name: Smoke test bt_attach release boots
         env:
           SECRET_KEY_BASE: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
         run: |
           test -x dist-liveview/bin/server
           dist-liveview/bin/bt_attach version
-
-      # Windows counterpart (BT-2988): no `bin/server`, so this checks the
-      # release's own `bin\bt_attach.bat` directly — the same entry point
-      # `beamtalk-desktop-broker`'s Windows spawn path invokes at runtime.
-      # Invoked via `cmd //c` (Git Bash can't exec a `.bat` directly).
-      - name: Smoke test bt_attach release boots (Windows)
-        if: runner.os == 'Windows'
-        env:
-          SECRET_KEY_BASE: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
-        run: |
-          ls -la dist-liveview/bin
-          test -f dist-liveview/bin/bt_attach.bat
-          # Git Bash cannot exec a .bat by path (exits 1, no output) — go
-          # through cmd.exe (`//c`, so MSYS doesn't rewrite it to `C:/`).
-          cmd //c dist-liveview\\bin\\bt_attach.bat version
 
       # ─── Build the Tauri shell ────────────────────────────────────────────
       # Tauri v2's documented Debian/Ubuntu prerequisites
@@ -312,13 +269,6 @@ jobs:
             librsvg2-dev \
             patchelf
 
-      # No equivalent "Install Windows Tauri prerequisites" step: GitHub's
-      # windows-2022 image ships the WebView2 Runtime and MSVC Build Tools
-      # Tauri needs by default, and Tauri v2's bundler self-downloads its
-      # WiX (`.msi`)/NSIS (`.exe`) tooling on first use — see this file's
-      # header comment for why that's flagged as unverified rather than
-      # assumed (BT-2988).
-      #
       # Exact version + `--locked` (BT-5070): installs build from tauri-cli's own
       # published lockfile, so a new upstream release or dependency cannot change
       # what runs in the signing job. Keep the minor in step with the `tauri`

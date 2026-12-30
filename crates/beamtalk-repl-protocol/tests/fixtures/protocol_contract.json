@@ -450,6 +450,13 @@
       ],
       "optional": []
     },
+    "package-readme": {
+      "access": "read",
+      "required": [
+        "package"
+      ],
+      "optional": []
+    },
     "packages": {
       "access": "read",
       "required": [],
@@ -1468,6 +1475,16 @@
       "value.classes[].source_file": "string",
       "value.classes[].source_origin": "string"
     },
+    "package-readme": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.package": "string",
+      "value.text": "string",
+      "value.truncated": "boolean"
+    },
     "packages": {
       "id": "string",
       "session": "string",
@@ -1480,6 +1497,7 @@
       "value.packages[].dependencies": "array",
       "value.packages[].description": "string",
       "value.packages[].documentation": "string",
+      "value.packages[].fetched_commit": "null",
       "value.packages[].fetched_from": "null",
       "value.packages[].licenses": "array",
       "value.packages[].licenses[]": "string",

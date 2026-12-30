@@ -822,6 +822,15 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ~s(.open .doc a[href="/next/code/Ledger"]), "Ledger")
       refute has_element?(view, ".open .doc a", "Missing")
 
+      assert has_element?(
+               view,
+               ~s|.open .doc a[href="/next/code/Ledger/instance/withValue%3A"]|,
+               "Ledger » withValue:"
+             )
+
+      assert has_element?(view, ".open .doc-see li", "Ledger » gone")
+      refute has_element?(view, ".open .doc a", "gone")
+
       view |> element(".sel", "increment") |> render_click()
       assert_patch(view, "/next/code/Counter")
       refute has_element?(view, "#open-method")
@@ -5407,6 +5416,39 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(open(conn, "/next"), "h1", "Counter")
     end
 
+    # The page of a test that is not loaded, with these `@see` lines, and how often it asked
+    # for the methods of Counter.
+    defp with_sees(conn, sees) do
+      over = %{"comment" => Enum.map_join(sees, "\n", &"@see #{&1}")}
+
+      Stub.put_test_files(
+        [Stub.test_file_class("UnloadedTest", @tests_of_counter, over)],
+        "ready"
+      )
+
+      asked = fn ->
+        Enum.count(Stub.calls(), &(&1 == {:browse_protocols, "Counter", "instance"}))
+      end
+
+      before = asked.()
+      view = open(conn, "/next/code/UnloadedTest")
+      {view, asked.() - before}
+    end
+
+    test "`@see` finds a method of a test that is not loaded", %{conn: conn} do
+      {view, 0} = with_sees(conn, ["UnloadedTest#testUp", "UnloadedTest#no"])
+      up = ~s|.doc-see a[href="/next/code/UnloadedTest/instance/testUp"]|
+      assert has_element?(view, up, "UnloadedTest » testUp")
+      assert has_element?(view, ".doc-see li", "UnloadedTest » no")
+      refute has_element?(view, ".doc-see a", "» no")
+    end
+
+    test "`@see` lines that name methods of one class ask for it once", %{conn: conn} do
+      {_view, one} = with_sees(conn, ["Counter#a"])
+      assert one > 0
+      assert {_view, ^one} = with_sees(conn, ["Counter#a", "Counter#b", "Counter#c"])
+    end
+
     test "who sends a method counts the tests that are not loaded", %{conn: conn} do
       not_loaded("reading")
       view = open(conn, "/next/code/Counter/instance/increment")
@@ -6026,6 +6068,88 @@ defmodule BtAttachWeb.NextLiveTest do
 
       for label <- ["License", "Licenses", "Needs", "Documentation"],
           do: refute(fact(view, label))
+    end
+
+    test "shows its README as the text it is", %{conn: conn} do
+      on_exit(fn ->
+        Stub.set_packages(nil)
+        Stub.set_package_readmes(%{})
+      end)
+
+      refute conn |> open("/next/package/HTTP") |> has_element?(".readme")
+
+      commit = String.duplicate("4f", 20)
+      {:ok, rows} = Stub.packages()
+
+      Stub.set_packages(
+        Enum.map(rows, fn
+          %{"name" => "HTTP"} = row ->
+            page = "https://github.com/me/http"
+            %{row | "repository" => page, "fetched_from" => page, "fetched_commit" => commit}
+
+          row ->
+            row
+        end)
+      )
+
+      text = """
+      # HTTP
+      <!-- Maintainers: update
+      the table -->
+
+      A\u202Eb <b>raw</b>, [the guide](docs/guide.md "hm") and ![a picture](img/a.png).
+      """
+
+      Stub.set_package_readmes(%{"HTTP" => text, "json" => "[the guide](docs/guide.md)"})
+      view = open(conn, "/next/package/HTTP")
+      assert has_element?(view, ".readme h2", "README")
+      assert has_element?(view, ".readme h3.doc-h", "HTTP")
+      refute has_element?(view, ".readme .doc", "Maintainers")
+      assert has_element?(view, ".readme details .doc-plain", "<!-- Maintainers: update")
+      assert has_element?(view, ".readme .doc p", "A\u27E8U+202E\u27E9b <b>raw</b>")
+      assert has_element?(view, ".readme details .doc-plain", ~s|(docs/guide.md "hm")|)
+      refute has_element?(view, ".readme p.mute")
+
+      files = "https://github.com/me/http/blob/#{commit}"
+      link = &~s(.readme .doc a[href="#{files}/#{&1}"][target="_blank"][rel~="noopener"])
+      assert has_element?(view, link.("docs/guide.md"), "the guide")
+      # It would tell somebody else that it was opened.
+      assert has_element?(view, link.("img/a.png"), "a picture")
+      refute has_element?(view, ".readme img")
+
+      # Without a repository of its own.
+      view = open(conn, "/next/package/json")
+      assert has_element?(view, ".readme .doc p", "the guide")
+      refute has_element?(view, ".readme .doc a")
+    end
+
+    test "says that its README was cut, or can't be read", %{conn: conn} do
+      on_exit(fn -> Stub.set_package_readmes(%{}) end)
+      error = &{:error, {:beamtalk_error, &1, :Workspace, "It broke"}}
+
+      Stub.set_package_readmes(%{
+        "HTTP" => {:ok, %{text: "# HTTP", truncated: true}},
+        "json" => error.(:io_error),
+        "stdlib" => error.(:unknown_op),
+        "my_app" => "# Not here"
+      })
+
+      view = open(conn, "/next/package/HTTP")
+      assert has_element?(view, ".readme p.mute", "only its start is shown")
+
+      view = open(conn, "/next/package/json")
+      assert has_element?(view, ".readme .trouble", "It broke")
+      assert has_element?(view, ".facts")
+
+      # An older workspace, and the project, which has a page for its own.
+      Stub.set_project(%{name: "my_app", dependencies: [], supervisor: nil, texts: []})
+      refute conn |> open("/next/package/stdlib") |> has_element?(".readme")
+      refute conn |> open("/next/package/my_app") |> has_element?(".readme")
+
+      # Spelled out, it is longer than what is shown of a file.
+      Stub.set_package_readmes(%{"HTTP" => "é" <> String.duplicate("\u00AD", 40_000)})
+      view = open(conn, "/next/package/HTTP")
+      assert has_element?(view, ".readme p.mute", "only its start is shown")
     end
 
     test "only an https address is a link", %{conn: conn} do

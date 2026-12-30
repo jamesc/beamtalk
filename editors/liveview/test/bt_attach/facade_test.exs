@@ -90,6 +90,7 @@ defmodule BtAttach.FacadeTest do
 
     def project_text(name), do: record({:project_text, name}) && {:ok, %{text: ""}}
     def packages, do: record({:packages}) && {:ok, [%{"name" => "http"}]}
+    def package_readme(package), do: record({:package_readme, package}) && {:ok, nil}
 
     # BT-2903 (ADR 0108 Phase 8): the "Type Aliases" browse op.
     def browse_type_aliases,
@@ -249,7 +250,7 @@ defmodule BtAttach.FacadeTest do
                      senders implementors conforming_classes type_users
                      callers_of_native_module keyword_selector symbols
                      git_status git_diff git_log git_branch
-                     autoflush project project_text packages)a do
+                     autoflush project project_text packages package_readme)a do
         assert Facade.capability(read) == :read, "#{read} should be :read"
       end
 
@@ -412,6 +413,11 @@ defmodule BtAttach.FacadeTest do
     test "project_text routes the name, also for an Observer's read" do
       assert Facade.dispatch(:project_text, %{name: "README.md"}) == {:ok, %{text: ""}}
       assert {:project_text, "README.md"} in RecordingClient.calls()
+    end
+
+    test "package_readme routes the package, also for an Observer's read" do
+      assert Facade.dispatch(:package_readme, %{package: "http"}) == {:ok, nil}
+      assert {:package_readme, "http"} in RecordingClient.calls()
     end
 
     test "packages routes with no params, also for an Observer's read" do

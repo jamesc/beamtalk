@@ -11,7 +11,7 @@ use std::fs;
 use tracing::debug;
 
 use super::extractor::ClassInfo;
-use super::renderer::method_anchor;
+use super::renderer::{instance_anchor, method_anchor};
 use crate::beam_compiler::escape_erlang_string;
 
 /// CSS stylesheet content for generated documentation.
@@ -392,6 +392,7 @@ tbody tr:hover { background: var(--sidebar-bg); }
 }
 .class-doc li, .method-doc li, .readme li,
 .prose-content li { margin-bottom: 0.3rem; }
+ul.see-also { list-style: none; padding-left: 0; }
 
 /* --- Breadcrumb --- */
 .breadcrumb {
@@ -771,8 +772,11 @@ pub(super) fn write_search_js(output_dir: &Utf8Path, classes: &[ClassInfo]) -> R
         ));
 
         // Add method entries
-        for method in class.class_methods.iter().chain(class.methods.iter()) {
-            let anchor = method_anchor(&method.signature);
+        let class_side = class.class_methods.iter();
+        let class_side = class_side.map(|method| (method, method_anchor(&method.signature)));
+        let own = class.methods.iter();
+        let own = own.map(|method| (method, instance_anchor(class, method)));
+        for (method, anchor) in class_side.chain(own) {
             index_entries.push(format!(
                 "{{\"t\":\"method\",\"n\":\"{}\",\"c\":\"{}\",\"u\":\"{}.html#{}\"}}",
                 escape_erlang_string(&method.signature),

@@ -840,6 +840,11 @@ impl ReplClient {
         self.send(&RequestBuilder::package_classes(package)).await
     }
 
+    /// Send a `package-readme` operation. The package's authors wrote the text.
+    pub async fn package_readme(&self, package: &str) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::package_readme(package)).await
+    }
+
     /// Send a `save-class` operation: create a class from source at a path
     /// (BT-5203). Uses [`send`](Self::send) (never resent: not a read-only op), like [`save_method`](Self::save_method).
     /// The new class is recorded as an agent's (ADR 0082).
@@ -1925,7 +1930,10 @@ mod tests {
         let mcp = BeamtalkMcp::new(Arc::clone(&client), PathPolicy::Unconfined);
         let result = mcp
             .list_packages(rmcp::handler::server::wrapper::Parameters(
-                crate::server::ListPackagesParams { detail: true },
+                crate::server::ListPackagesParams {
+                    detail: true,
+                    readme: None,
+                },
             ))
             .await
             .map_err(|e| e.message)?;

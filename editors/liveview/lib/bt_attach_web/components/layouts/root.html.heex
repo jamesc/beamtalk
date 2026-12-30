@@ -6,11 +6,25 @@
     <meta name="color-scheme" content="light dark" />
     <meta name="csrf-token" content={get_csrf_token()} />
     <.live_title suffix=" · Beamtalk" default="Beamtalk">{assigns[:page_title]}</.live_title>
-    <%!-- Before anything is drawn: whether the Workspace panel was left folded, and how
+    <%!-- Before anything is drawn: light or dark and the size of the text (look.js), whether the Workspace panel was left folded, and how
          wide, so that the page does not jump. next_page.js and split_drag.js keep it. --%>
     <script>
       // Which key goes with a letter there: ⌘ or Ctrl (`Components.key/1`).
       if (/Mac|iPhone|iPad/.test(navigator.platform)) document.documentElement.dataset.mac = ""
+      // A cookie, as each project has a port of its own, and the browser keeps what else is
+      // stored for each of them apart.
+      window.btLook = () => {
+        const kept = (name) => document.cookie.match(`(?:^|; )bt_${name}=([a-z]+)`)?.[1]
+        const look = kept("look")
+        const dark = look ? look === "dark" : matchMedia("(prefers-color-scheme: dark)").matches
+        document.documentElement.toggleAttribute("data-dark", dark)
+        document.documentElement.dataset.size = kept("size") ?? "normal"
+        return { look: look ?? "system", size: kept("size") ?? "normal" }
+      }
+      btLook()
+      matchMedia("(prefers-color-scheme: dark)").addEventListener("change", btLook)
+      // Chosen in the window of another project.
+      window.addEventListener("focus", btLook)
       try {
         if (localStorage.getItem("bt.next.work") === "folded")
           document.documentElement.dataset.work = "folded"

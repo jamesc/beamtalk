@@ -1141,25 +1141,21 @@ defmodule BtAttachWeb.Live.Next.Agent do
         <p :for={server <- @agent.servers} class="mute" title={server.address}>
           {server.name}: {server_state(server.state)}
         </p>
-        <a
-          :if={@agent.servers == []}
-          class="link"
-          href={Claude.servers_guide()}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
+        <.link :if={@agent.servers == []} class="link" patch={Paths.settings() <> "#connections"}>
           Connect Linear or GitHub…
-        </a>
+        </.link>
+        <.link class="link" patch={Paths.settings()}>Settings</.link>
       </div>
     </details>
     """
   end
 
-  defp server_state("connected"), do: "connected"
-  defp server_state("needs-auth"), do: "not signed in"
-  defp server_state("failed"), do: "can't be reached"
-  defp server_state("pending"), do: "not connected yet"
-  defp server_state(other), do: other
+  @doc "What Claude Code says of a server, in words."
+  def server_state("connected"), do: "connected"
+  def server_state("needs-auth"), do: "not signed in"
+  def server_state("failed"), do: "can't be reached"
+  def server_state("pending"), do: "not connected yet"
+  def server_state(other), do: other
 
   defp close(id), do: JS.remove_attribute("open", to: id)
 
@@ -1332,10 +1328,11 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp default(nil), do: "Default"
   defp default(name), do: "Default (#{named(name)})"
 
-  defp named("xhigh"), do: "Extra high"
+  @doc "A model or an effort by its name on the page."
+  def named("xhigh"), do: "Extra high"
 
   # A full name stays as it is.
-  defp named(name),
+  def named(name),
     do: if(name in (Choice.models() ++ Choice.efforts()), do: String.capitalize(name), else: name)
 
   # The model that answered, as soon as one has, and else the one that is asked for.

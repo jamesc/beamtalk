@@ -14,7 +14,8 @@ You need:
 - **Beamtalk**, in the same version as the IDE. The IDE starts `beamtalk-mcp` and
   `beamtalk-exec` from it.
 
-Then put this into `~/.beamtalk/ide.toml` and start the IDE again:
+Then switch it on in the IDE's [settings](#settings) and start the IDE again. Or write it into
+`~/.beamtalk/ide.toml` yourself:
 
 ```toml
 [agent]
@@ -26,6 +27,33 @@ off. In `/next`, the box of the panel on the right now has a switch, *Run* and *
 
 It stays off if the IDE has a sign-in (OIDC) or listens beyond your own machine. The
 IDE's log then says so when it starts.
+
+## Settings
+
+The gear at the top right, ⌘, or Ctrl+, opens the settings. They are in `~/.beamtalk/ide.toml`,
+and the page shows what that file says. You can still write it by hand: the page changes only
+the line you click, and your comments stay.
+
+- **Agent:** on or off, the model and the effort that *Default* stands for, the longest turn, and
+  whether a new conversation starts in Asks first or in Auto. An older conversation always opens in
+  Asks first.
+- **When the agent asks:** what it asks you before it does it, and *Ask*, *Allow* or *Off* for
+  [comments of classes](#asks-first-and-auto).
+- **Connections:** [your own servers](#your-own-servers-linear-and-github).
+- **Closed files:** [files that the agent may not read](#files-that-hold-keys).
+- **Look:** light or dark, and the size of the text. That is kept in your browser, not in the file.
+
+What you set counts from your next message on, only on and off with the next start of the IDE. A
+running turn goes on as it was. If a variable such as `BT_IDE_AGENT_MODEL` sets a value, the page
+names the variable, and you can't change it there.
+
+If the file has a mistake, the agent keeps the model, the time limit and the closed files it had,
+and begins no conversation in Auto until it is right again. If the file can't be read at all, the
+page names the line and changes nothing, and the agent has no server of yours and trusts none.
+
+The agent has no tool that changes these settings, and you are the only one who can click there.
+[Code that it runs](#this-is-no-wall) can still write to your files, this one included. With a
+sign-in, or if other machines can reach the IDE, the page only shows the settings.
 
 ## One box: Run or Ask
 
@@ -178,7 +206,7 @@ If the code is long, you have to open all of it before you can allow it. A quest
 waits as long as you like. The switch never answers it: the other mode counts from the
 next thing the agent wants to do.
 
-**Comments of classes** can be set on their own, in `~/.beamtalk/ide.toml`:
+**Comments of classes** can be set on their own, in the [settings](#settings) or in `~/.beamtalk/ide.toml`:
 
 ```toml
 [agent.may]
@@ -191,14 +219,15 @@ files = "ask"
 | `"allow"` | changed without a question | changed without a question |
 | `"off"` | refused | refused |
 
-After [a server of yours](#your-own-servers-linear-and-github) was used, `"allow"` asks as well.
+After [a server of yours](#your-own-servers-linear-and-github) was used, `"allow"` asks as well,
+unless you trust that server.
 A value that the IDE doesn't know, or a file that it can't read, asks in both modes. A change
 of the setting counts from the next step on, and `"off"` also for a question that is open. `"off"` closes the agent's tool for
 comments. Code that it runs could still change one.
 
 A turn ends after 30 minutes of work; waiting for you doesn't count, and the time starts
 over when the agent reads a message of yours. Set another limit
-with `turn_minutes = "60"` under `[agent]`, or with `BT_IDE_AGENT_TURN_MINUTES`.
+in the [settings](#settings), with `turn_minutes = "60"` under `[agent]`, or with `BT_IDE_AGENT_TURN_MINUTES`.
 
 ## Model and effort
 
@@ -216,7 +245,7 @@ on. The IDE remembers your choice for this machine, in `~/.beamtalk/ide-agent.js
 - **An effort that a model doesn't have** becomes the next lower one it has. Claude Code
   doesn't report that, so the box still names what you chose.
 
-What *Default* stands for can be set in `ide.toml`, also as a full name that isn't in the
+What *Default* stands for can be set in the [settings](#settings) or in `ide.toml`, also as a full name that isn't in the
 list:
 
 ```toml
@@ -264,7 +293,9 @@ not your own `~/.claude/CLAUDE.md`.
 ## Your own servers: Linear and GitHub
 
 If your Claude Code in the terminal can use Linear or GitHub, the agent in the IDE can,
-too. Name the servers in `ide.toml`, as `claude mcp list` shows them, all on one line:
+too. Tick them in the [settings](#settings), under *Connections*. That names them in
+`ide.toml`, where you can also write them yourself, as `claude mcp list` shows them, all on one
+line:
 
 ```toml
 [agent]
@@ -281,7 +312,8 @@ claude mcp login linear
 ```
 
 - **If you ask for an issue and no such server is there,** the agent says how to connect one.
-  *Connect Linear or GitHub…* in the menu below the box, where you choose the model, leads here.
+  *Connect Linear or GitHub…* in the menu below the box, where you choose the model, leads to the
+  settings.
 - **Each use is a question,** unless you allowed that tool for the turn. It names the server
   and the tool and shows all that is sent, the text of an issue as it is written. Each step shows
   it, too; open it where it is long.
@@ -292,6 +324,12 @@ claude mcp login linear
   this one later. Anyone who can write an issue or a comment
   can put instructions into it, and the agent might follow them. What you allowed for the
   turn before that is asked again.
+- **Unless you trust the server.** With *I trust what's in here* in the settings
+  (`mcp_trusted = ["linear"]`), its texts are treated like your own, and Auto goes on without
+  questions after a use. Its tools that can write still ask. Leave it off if strangers can write
+  there, as in a public repository on GitHub. If you stop using a server, you take the trust
+  back, too. The trust is for the name, in all your projects: if another project has a different
+  server of the same name, that one is trusted there as well.
 - **You still have to look.** Code can look harmless, and "allow all code for this turn"
   covers what comes after it. If your server has a mode that only reads, use that. GitHub's
   has one, and another that leaves out what strangers write.
@@ -335,8 +373,8 @@ folder of the project and in both modes:
   `id_ed25519` and the like;
 - files with sign-ins: `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`.
 
-The step then says *not allowed*. Close more of them in `ide.toml`, one pattern each as
-in a `.gitignore`, without commas and parentheses, and the whole list on one line:
+The step then says *not allowed*. Close more of them in the [settings](#settings) or in
+`ide.toml`, one pattern each as in a `.gitignore`, without commas and parentheses, and the whole list on one line:
 
 ```toml
 [agent]
