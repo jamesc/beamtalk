@@ -713,7 +713,7 @@ This table is for `"ask"`, which also counts where nothing, or something unknown
    - a file that can run something or steers an agent (below);
    - a save that removes or renames a class or a method, or that writes something which isn't the agent's;
    - a commit to the main branch. It asks each time, and says that it is the main branch;
-   - a commit with a file that isn't the agent's alone, and a push with a commit that the agent didn't make in this conversation. A file is the agent's alone if Git had no change of it before the agent's, if no save wrote anything into it since that isn't the agent's, and if it is now as the last save left it. In doubt it asks.
+   - a commit with a file that isn't the agent's alone, and a push with a commit that the agent didn't make in this conversation. A file is the agent's alone if Git had no change of it before the agent's, if before each later save of the agent's it was on disk as the last commit or the agent's save before left it, if no save wrote anything into it that isn't the agent's, and if it is now as the last save left it. In doubt it asks.
 2. **These are refused, whatever is set:** a push to the main branch, force in any form, deleting a branch, changing a commit, and switching to another existing branch.
 3. **The question shows exactly what happens.** What the person allowed is then done, or nothing. The one exception is a hook at a commit (below).
 4. **Nothing reaches the disk without a save.** A changed file waits in *Changes*, like a changed method.
