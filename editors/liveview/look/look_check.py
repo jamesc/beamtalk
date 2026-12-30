@@ -7,8 +7,8 @@ Starts a workspace for a clone of beamtalk-willow without its application, and t
 release runs it, with the tests' stand-in for Claude Code. Both keep to a directory of
 their own (target/look) and end with this program. Needs a finished `just build`.
 
-Ends as look.js does: with 0 if nothing was found, 1 if something was, 2 if a page couldn't
-be looked at. 3 says that it didn't come that far.
+Ends as look.js does: with 0 if nothing was found, 1 if something was or an exception is
+needed no more, 2 if a page couldn't be looked at. 3 says that it didn't come that far.
 """
 
 import argparse

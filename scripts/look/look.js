@@ -80,7 +80,8 @@ async function lookAtAll({ pages, url, out, only, browsers, widths, schemes, job
   const opened = pages.phases.flatMap((phase) => phase.pages).filter((page) => !only || only.includes(page.name))
   const rules = [...(pages.except ?? []), ...opened.flatMap((page) => page.except ?? [])]
   const all = !only && browsers.length === 2 && widths.length === 2 && schemes.length === 2
-  return { findings: [...findings.values()], failed, unused: all ? rules.filter((r) => !used.has(r)) : [] }
+  // A page that couldn't be opened may be the one that needs an exception.
+  return { findings: [...findings.values()], failed, unused: all && !failed.length ? rules.filter((r) => !used.has(r)) : [] }
 }
 
 const firstLine = (error) => String(error.message ?? error).split("\n")[0]

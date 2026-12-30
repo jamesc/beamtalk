@@ -90,9 +90,15 @@ test("a page that can't be opened is told and doesn't end the rest", async () =>
     { name: "never", path: "/fine", open: () => Promise.reject(new Error("no such button")) },
     { name: "one", path: "/one" },
   ]
-  const { findings, failed } = await lookAt([], { phases: [{ pages }] }, { widths: [390], schemes: ["dark"] })
-  assert.equal(findings.length, 1)
-  assert.deepEqual(failed.map((f) => [f.page, f.why]), [["never", "no such button"], ["never", "no such button"]])
+  const only = await lookAt([], { phases: [{ pages }] }, { widths: [390], schemes: ["dark"] })
+  assert.equal(only.findings.length, 1)
+  assert.deepEqual(only.failed.map((f) => [f.page, f.why]), [["never", "no such button"], ["never", "no such button"]])
+
+  // The page that didn't open may be the one that needs the exception.
+  const except = [{ rule: "contrast", element: ".there", why: "only the first page has it" }]
+  const { failed, unused } = await lookAt([], { except, phases: [{ pages }] })
+  assert.equal(failed.length, 8)
+  assert.deepEqual(unused, [])
 })
 
 test("a browser that doesn't start ends the run, and the other one with it", () => {

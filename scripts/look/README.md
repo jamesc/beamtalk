@@ -16,7 +16,8 @@ just look-check --no-build class --browser webkit --width 390 --scheme dark
 
 The report, the findings as JSON and all pictures are in `target/look/report`. `--keep` leaves
 the IDE running until Enter, to look at it oneself. It ends with 0 if nothing was found, 1 if
-something was, 2 if a page couldn't be looked at, and 3 if it didn't come that far.
+something was or an exception is needed no more, 2 if a page couldn't be looked at, and 3 if it
+didn't come that far.
 
 The nightly runs the same and keeps one issue, "How the IDE looks: findings"
 (`.github/workflows/look-check.yml`). It never runs on a pull request.
