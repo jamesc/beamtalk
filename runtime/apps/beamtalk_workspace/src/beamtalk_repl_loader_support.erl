@@ -19,6 +19,9 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
 -define(OLD_CODE_WAIT_MS, 500).
 -define(NOT_PURGED_RETRIES, 25).
 -define(NOT_PURGED_RETRY_MS, 20).
+%% How many modules the processes are asked about at once: more cost memory for the answers, and
+%% save little.
+-define(OLD_CODE_BATCH, 64).
 %% How many processes a message about old code names.
 -define(SHOWN_HOLDERS, 5).
 
@@ -671,10 +674,21 @@ the processes that run its old code.
 """.
 -spec await_old_code_unused([atom()]) -> ok | {in_use, [{atom(), binary()}]}.
 await_old_code_unused(Modules) ->
-    case [InUse || M <- Modules, InUse <- await_unused(M, not_started)] of
+    case [InUse || M <- in_use(Modules), InUse <- await_unused(M, not_started)] of
         [] -> ok;
         InUse -> {in_use, InUse}
     end.
+
+%% Those of `Modules` whose old code a process runs now. A node in which much was loaded again has old
+%% code of hundreds of modules, nearly all unused. Asked about one by one, each takes a turn of the
+%% scheduler on a busy machine, so they are asked about in batches (BT-7470).
+-spec in_use([atom()]) -> [atom()].
+in_use([]) ->
+    [];
+in_use(Modules) ->
+    {Batch, Rest} = lists:split(min(?OLD_CODE_BATCH, length(Modules)), Modules),
+    Held = [M || {_Pid, M} <- holders([M || M <- Batch, erlang:check_old_code(M)])],
+    [M || M <- Batch, lists:member(M, Held)] ++ in_use(Rest).
 
 -spec await_unused(atom(), not_started | integer()) -> [{atom(), binary()}].
 await_unused(ModuleName, Deadline0) ->
@@ -801,15 +815,24 @@ holder_text(#{pid := Pid, class := Class, name := Name, function := Function}) -
         lists:join(<<" ">>, Labels ++ [pid_to_list(Pid)]), <<" in ">>, Function
     ]).
 
-%% The processes still running `ModuleName`'s old code. Each process answers for itself, once it is
-%% scheduled. So all are asked before the first answer is awaited: one after the other, a busy
-%% machine takes a turn of its scheduler for each process (BT-7470).
 -spec old_code_holders(atom()) -> [pid()].
 old_code_holders(ModuleName) ->
-    Asked = [{P, ask_for_old_code(P, ModuleName)} || P <- processes(), P =/= self()],
+    [Pid || {Pid, _} <- holders([ModuleName])].
+
+%% The processes still running old code of one of `Modules`, each with the module. Each process
+%% answers for itself, once it is scheduled. So all are asked before the first answer is awaited: one
+%% after the other, a busy machine takes a turn of its scheduler for each process (BT-7470).
+-spec holders([atom()]) -> [{pid(), atom()}].
+holders([]) ->
+    [];
+holders(Modules) ->
+    Asked = [
+        {P, M, ask_for_old_code(P, M)}
+     || P <- processes(), P =/= self(), M <- Modules
+    ],
     [
-        P
-     || {P, Ref} <- Asked,
+        {P, M}
+     || {P, M, Ref} <- Asked,
         receive
             {check_process_code, Ref, Holds} -> Holds =:= true
         end
