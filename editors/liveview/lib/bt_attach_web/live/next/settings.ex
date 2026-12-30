@@ -30,7 +30,8 @@ defmodule BtAttachWeb.Live.Next.Settings do
   # in `[agent.may]`, its name, and what can happen with *Allow* (ADR 0169 Amendment 6). Only the
   # rows of `@shown` are on the page.
   @cases [
-    {"files", "Change class comments", "They wait in Changes until they are saved."},
+    {"files", "Change class comments",
+     "They wait in Changes until they are saved. In Auto, only Off stops them."},
     {"save", "Save", "All that waits in Changes is written to the files."},
     {"commit", "Make a branch, commit", "Nobody looks at the commit before it is made."},
     {"push", "Push, prepare a pull request", "What is committed leaves this machine."},
@@ -49,7 +50,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
 
   # The keys of what the agent can do today. Whoever builds one of the cases adds its key here:
   # a switch without effect only confuses.
-  @shown []
+  @shown ["files"]
 
   # The tests show all of them.
   defp shown do
@@ -380,7 +381,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
 
     ~H"""
     <h2 class="part" id="asks">When the agent asks</h2>
-    <p :for={unclear <- @settings.unclear} :if={@cases != []} class="amber small">
+    <p :for={unclear <- @settings.unclear} class="amber small">
       The file has <code>{Agent.visible(unclear)}</code>, which means nothing here. So the agent asks.
     </p>
     <div class="facts">
@@ -689,7 +690,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
       {%{}, false} when agent.status != :idle ->
         "taken out: the agent has it until this turn ends"
 
-      {_none, true} ->
+      {_none, true} when agent != nil ->
         "from your next message on"
 
       _ ->

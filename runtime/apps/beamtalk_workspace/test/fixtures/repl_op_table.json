@@ -31,6 +31,7 @@
   {"access":"change","capability":"compiler","handler":"beamtalk_repl_ops_tools","notes":"`tryCompile:source:`: install a method that `flush` never writes.","op":"try-method","optional":["side","author","author_kind"],"params":["class","selector","source"]},
   {"access":"read","capability":"compiler","handler":"beamtalk_repl_ops_tools","notes":"`precheckCompile:source:`: what an edit would make stale. Installs nothing.","op":"precheck-method","optional":[],"params":["class","selector","source"]},
   {"access":"change","capability":"compiler","handler":"beamtalk_repl_ops_edit","notes":"Queue a new class at `path`; `author_kind` is `human` | `agent` (ChangeLog audit).","op":"save-class","optional":["author","author_kind"],"params":["source","path"]},
+  {"access":"change","capability":"compiler","handler":"beamtalk_repl_ops_edit","notes":"Replace a class's comment; `comment` is plain text without the `///`.","op":"save-class-comment","optional":["author","author_kind","base_version"],"params":["class","comment"]},
   {"access":"change","capability":"workspace","handler":"beamtalk_repl_ops_edit","op":"revert-method","optional":["side"],"params":["class","selector"]},
   {"access":"change","capability":"workspace","handler":"beamtalk_repl_ops_edit","notes":"Undo a set of unsaved ChangeLog entries in one step; `seqs` lists their `seq`.","op":"revert-entries","optional":[],"params":["seqs"]},
   {"access":"change","capability":"compiler","handler":"beamtalk_repl_ops_edit","op":"reload-file","optional":[],"params":["path"]},

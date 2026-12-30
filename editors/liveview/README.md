@@ -168,3 +168,9 @@ the `:owner` role — every hook + the eval form is in scope. Do **not** set
 `BT_IDE_DEV_AUTH` for the e2e run: it switches on the loopback dev-auth gate,
 which the headless browser does not satisfy, leaving the IDE on the
 "connecting…" screen.
+
+## How the pages look
+
+`just look-check` opens every page with a real project in Chromium and WebKit and reports by rules
+what looks broken; `just look-check class` looks at one page. A new page gets a line in
+[`look/pages.js`](look/pages.js). See [`scripts/look/README.md`](../../scripts/look/README.md).

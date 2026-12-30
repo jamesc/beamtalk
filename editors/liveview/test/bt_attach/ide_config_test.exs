@@ -356,6 +356,43 @@ defmodule BtAttach.IdeConfigTest do
                IdeConfig.agent_mcp(write!(tmp, ~s([agent]\nmcp = [\n  "linear",\n]\n)))
     end
 
+    test "what counts for the agent, with the doubts", %{tmp: tmp} do
+      special = ~w(beamtalk_toml running_files removals others_changes main_branch)
+      ask = Map.new(~w(files save commit push) ++ special, &{&1, :ask})
+      unknown = Map.new(ask, fn {key, _} -> {key, :unknown} end)
+      may = ~s([agent.may]\nfiles = "allow"\nsave = "off"\ncommit = "ask"\npush = "yes"\n)
+
+      assert IdeConfig.agent_rights(write!(tmp, may)) ==
+               %{ask | "files" => :allow, "save" => :off, "push" => :unknown}
+
+      for text <- ["", "[agent]\n", "[agent.may]\n", ~s([oidc]\nissuer = "x"\n)],
+          do: assert(IdeConfig.agent_rights(write!(tmp, text)) == ask)
+
+      assert IdeConfig.agent_rights(tmp <> ".missing") == ask
+
+      # What it says can't be known, and could be an "off".
+      for text <- [
+            "[agent.may]\nfiles = off\n",
+            ~s([agent.may]\nfile = "off"\n),
+            ~s([agent.may]\n"files" = "off"\n),
+            ~s(["agent".may]\nfiles = "off"\n),
+            ~s([agent]\nmay.files = "off"\n),
+            ~s(agent.may.files = "off"\n),
+            ~s([agent]\nmay = "off"\n),
+            ~s(agent = "off"\n),
+            # Saved as Latin-1.
+            <<"[agent.may]\nfiles = \"off\" # caf", 0xE9, "\n">>
+          ],
+          do: assert(IdeConfig.agent_rights(write!(tmp, text)) == unknown, inspect(text))
+
+      assert IdeConfig.agent_rights(write!(tmp, ~s([agent.may]\nfiles = "Off"\n))) ==
+               %{ask | "files" => :unknown}
+
+      # A name that isn't known takes an "off" from nobody, and lets nothing go.
+      text = ~s([agent.may]\nfiles = "allow"\nsave = "off"\ncomit = "off"\n)
+      assert IdeConfig.agent_rights(write!(tmp, text)) == %{unknown | "save" => :off}
+    end
+
     defp add(name, path),
       do: IdeConfig.change(["agent"], &%{"mcp" => Enum.uniq((&1["mcp"] || []) ++ [name])}, path)
 

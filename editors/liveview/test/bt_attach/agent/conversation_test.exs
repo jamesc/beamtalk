@@ -40,6 +40,7 @@ defmodule BtAttach.Agent.ConversationTest do
     opts = opts ++ Enum.to_list(Map.take(context, [:idle_ms, :look_ms]))
     opts = opts ++ [servers: fn -> servers(dir, context[:servers] || []) end]
     opts = opts ++ [guide: fn -> Guide.read(dir, nil, []) end]
+    opts = opts ++ [trusted: fn -> context[:trusted] || [] end]
     server = start_supervised!({Conversation, opts})
     Conversation.subscribe()
     {:ok, server: server}
@@ -251,6 +252,79 @@ defmodule BtAttach.Agent.ConversationTest do
     assert [%{kind: "mcp__linear__read"} = question] = asked.questions
     :ok = Conversation.answer(server, question.id, :once)
     until(&(&1.status == :idle))
+  end
+
+  describe "what the settings say about comments (BT-7490)" do
+    setup %{tmp_dir: dir} do
+      path = Path.join(dir, "ide.toml")
+      before = System.get_env("BT_IDE_CONFIG")
+      System.put_env("BT_IDE_CONFIG", path)
+
+      on_exit(fn ->
+        if before,
+          do: System.put_env("BT_IDE_CONFIG", before),
+          else: System.delete_env("BT_IDE_CONFIG")
+      end)
+
+      {:ok, say: &File.write!(path, ~s([agent.may]\nfiles = "#{&1}"\n))}
+    end
+
+    # No class has this name, so a call that is allowed changes nothing.
+    @comment ~s(mcp change_class_comment {"class": "NoSuchClassAtAll", "comment": "A.", "base_version": "none"})
+
+    defp comment_step(snapshot),
+      do: snapshot.entries |> Enum.filter(&(&1.kind == :step)) |> List.last()
+
+    @tag servers: ["linear"]
+    test "allow needs no question, until a server of the person was used", context do
+      %{server: server, say: say} = context
+      say.("allow")
+      assert %{state: :failed, result: result} = comment_step(answer(server, @comment))
+      assert result =~ "NoSuchClassAtAll"
+
+      say.("off")
+      assert %{state: :refused} = comment_step(answer(server, @comment))
+
+      say.("allow")
+      :ok = Conversation.ask(server, "tool mcp__linear__read {}")
+      [question] = until(&(&1.questions != [])).questions
+      :ok = Conversation.answer(server, question.id, :once)
+      until(&(&1.status == :idle))
+
+      :ok = Conversation.ask(server, @comment)
+      assert [%{kind: "change_class_comment"} = question] = until(&(&1.questions != [])).questions
+      # Turned off while the question is open: no button allows it any more.
+      say.("off")
+      :ok = Conversation.answer(server, question.id, :once)
+      assert %{state: :refused} = comment_step(until(&(&1.status == :idle)))
+    end
+
+    @tag servers: ["linear"], trusted: ["linear"]
+    test "allow stays after a server that the person trusts", %{server: server, say: say} do
+      say.("allow")
+      :ok = Conversation.ask(server, "tool mcp__linear__read {}")
+      [question] = until(&(&1.questions != [])).questions
+      :ok = Conversation.answer(server, question.id, :once)
+      until(&(&1.status == :idle))
+
+      :ok = Conversation.ask(server, @comment)
+      # Failed for the class that isn't there, and not asked.
+      now = until(&(&1.status == :idle or &1.questions != []))
+      assert %{questions: []} = now
+      assert %{state: :failed} = comment_step(now)
+    end
+
+    test "what was turned off is not allowed in Auto, by an answer either", context do
+      %{server: server, say: say} = context
+      say.("ask")
+      :ok = Conversation.ask(server, @comment)
+      assert [%{id: id}] = until(&(&1.questions != [])).questions
+      say.("off")
+      :ok = Conversation.set_mode(server, :auto)
+      assert [%{id: ^id}] = Conversation.snapshot(server).questions
+      :ok = Conversation.answer(server, id, :once)
+      assert %{state: :refused} = comment_step(until(&(&1.status == :idle)))
+    end
   end
 
   describe "a live object" do

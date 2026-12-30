@@ -140,9 +140,18 @@ defmodule BtAttachWeb.Live.Next.SettingsTest do
     File.write!(file, @written <> "save = \"allow\"\ncommit = \"Allow\"\n")
     view = open(conn)
     assert has_element?(view, ".settings", "After a server of yours was used")
+    # No agent runs here, so a server in use waits for no message.
+    refute has_element?(view, ".server", "from your next message on")
     # Whoever builds one of the cases adds its key here and in `@shown`.
-    refute has_element?(view, ~s([phx-click="settings_may"]))
-    refute has_element?(view, ".settings", "means nothing here")
+    shown = ["files"]
+
+    for key <- Map.keys(IdeConfig.agent_may()),
+        do: assert(has_element?(view, ~s([phx-value-key="#{key}"])) == key in shown, key)
+
+    assert has_element?(view, ".settings h3", "Change class comments")
+    assert has_element?(view, ".settings", ~s(commit = "Allow"))
+    view |> element(~s([phx-value-key="files"][phx-value-to="off"])) |> render_click()
+    assert IdeConfig.agent_rights()["files"] == :off
 
     render_hook(view, "settings_may", %{"key" => "push", "to" => "allow"})
     pick(view, "Default model", "Opus")

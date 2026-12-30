@@ -17,7 +17,10 @@ defmodule BtAttach.Drafts do
 
   @file_name "ide-drafts.json"
 
-  @typedoc "Class, side and selector; `nil` for a new method."
+  @typedoc """
+  Class, side and selector; `nil` for a new method. The comment of a class has the side
+  `"comment"`.
+  """
   @type key :: {String.t(), String.t(), String.t() | nil}
   @type draft :: %{base: String.t(), version: String.t() | nil, text: String.t()}
 

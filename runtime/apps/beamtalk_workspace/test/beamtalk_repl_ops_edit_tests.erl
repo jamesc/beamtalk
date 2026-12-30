@@ -507,6 +507,7 @@ save_ops() ->
             <<"rename-class">>,
             <<"rename-method">>,
             <<"save-class">>,
+            <<"save-class-comment">>,
             <<"save-method">>,
             <<"try-method">>
         ],
@@ -541,11 +542,20 @@ save_op_params(<<"save-class">>, Name) ->
     #{
         <<"source">> => <<"Value subclass: ", Name/binary>>,
         <<"path">> => filename:join(Project, <<Name/binary, ".bt">>)
-    }.
+    };
+%% A class with a file, which is what the op takes.
+save_op_params(<<"save-class-comment">>, Name) ->
+    {ok, #{project_path := Project}} = beamtalk_workspace_meta:get_metadata(),
+    Path = binary_to_list(filename:join(Project, <<Name/binary, ".bt">>)),
+    ok = file:write_file(Path, ["Value subclass: ", Name, "\n  v => 1\n"]),
+    {ok, _, _} = beamtalk_repl_loader:handle_load(
+        Path, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+    ),
+    #{<<"class">> => Name, <<"comment">> => <<"A comment.">>}.
 
 %% A per-op class name, so each op's entry is found on its own.
 save_op_class(Prefix, Op) ->
-    Suffix = binary:replace(Op, <<"-">>, <<>>),
+    Suffix = binary:replace(Op, <<"-">>, <<>>, [global]),
     <<Prefix/binary, Suffix/binary>>.
 
 %% The authors of the entries recorded against `Class` (or, for a class
@@ -678,6 +688,7 @@ missing_params() ->
      || {Op, Key, Params} <- [
             {<<"save-method">>, <<"source">>, #{<<"class">> => <<"C">>, <<"selector">> => <<"v">>}},
             {<<"save-class">>, <<"path">>, #{<<"source">> => <<"Object subclass: Foo">>}},
+            {<<"save-class-comment">>, <<"comment">>, #{<<"class">> => <<"C">>}},
             {<<"revert-method">>, <<"selector">>, #{<<"class">> => <<"C">>}},
             {<<"reload-file">>, <<"path">>, #{}}
         ]

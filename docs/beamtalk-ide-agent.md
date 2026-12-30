@@ -37,7 +37,8 @@ the line you click, and your comments stay.
 - **Agent:** on or off, the model and the effort that *Default* stands for, the longest turn, and
   whether a new conversation starts in Asks first or in Auto. An older conversation always opens in
   Asks first.
-- **When the agent asks:** what it asks you before it does it.
+- **When the agent asks:** what it asks you before it does it, and *Ask*, *Allow* or *Off* for
+  [comments of classes](#asks-first-and-auto).
 - **Connections:** [your own servers](#your-own-servers-linear-and-github).
 - **Closed files:** [files that the agent may not read](#files-that-hold-keys).
 - **Look:** light or dark, and the size of the text. That is kept in your browser, not in the file.
@@ -204,6 +205,25 @@ difference to the method that runs now. You can
 If the code is long, you have to open all of it before you can allow it. A question
 waits as long as you like. The switch never answers it: the other mode counts from the
 next thing the agent wants to do.
+
+**Comments of classes** can be set on their own, in the [settings](#settings) or in `~/.beamtalk/ide.toml`:
+
+```toml
+[agent.may]
+files = "ask"
+```
+
+| `files` | With *Asks first* | In *Auto* |
+|---|---|---|
+| `"ask"` (normal) | you decide each time | changed without a question |
+| `"allow"` | changed without a question | changed without a question |
+| `"off"` | refused | refused |
+
+After [a server of yours](#your-own-servers-linear-and-github) was used, `"allow"` asks as well,
+unless you trust that server.
+A value that the IDE doesn't know, or a file that it can't read, asks in both modes. A change
+of the setting counts from the next step on, and `"off"` also for a question that is open. `"off"` closes the agent's tool for
+comments. Code that it runs could still change one.
 
 A turn ends after 30 minutes of work; waiting for you doesn't count, and the time starts
 over when the agent reads a message of yours. Set another limit

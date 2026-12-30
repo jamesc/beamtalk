@@ -219,8 +219,15 @@ defmodule BtAttachWeb.Live.Next.Changes do
     method? = row.selector != "(class)"
     side = Map.get(row, :side) || "instance"
     lines = diff_lines(row.diff)
-    # What the page calls it: a class that only moved keeps its name.
-    shown = if Map.get(row, :moved), do: "move-class", else: row.kind
+    # What the page calls it: a class that only moved keeps its name, and one that only
+    # got another comment keeps its code.
+    shown =
+      cond do
+        Map.get(row, :moved) -> "move-class"
+        comment?(row.kind, lines) -> "class-comment"
+        true -> row.kind
+      end
+
     hidden_with = Map.get(row, :hidden_with)
 
     %{
@@ -294,6 +301,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
   defp what(kind, _was), do: what(kind)
 
   defp what("new-class"), do: "New class"
+  defp what("class-comment"), do: "Comment"
   defp what("class-def"), do: "Class redefined"
   defp what("remove-class"), do: "Class removed"
   defp what("remove-method"), do: "Method removed"
@@ -301,11 +309,23 @@ defmodule BtAttachWeb.Live.Next.Changes do
   defp what("move-class"), do: "Moved"
   defp what(_kind), do: nil
 
+  # A redefinition that is only of the class's comment: the lines before the first other one.
+  # Further down, a line that starts like this can be part of a string.
+  defp comment?("class-def", lines) do
+    {comment, rest} = Enum.split_while(lines, &String.starts_with?(&1.text, "///"))
+    changed? = &(&1.kind != :context)
+    Enum.any?(comment, changed?) and not Enum.any?(rest, changed?)
+  end
+
+  defp comment?(_kind, _lines), do: false
+
   # What an undo does, and what becomes of the objects that are running.
   defp undoes("new-class", _lines),
     do: "The class is removed from the running system, and its running objects are stopped."
 
   defp undoes("remove-class", _lines), do: "The class comes back. The objects it had do not."
+
+  defp undoes("class-comment", _lines), do: "Its earlier comment comes back. " <> @objects_keep
 
   defp undoes("class-def", _lines),
     do: "Its earlier code comes back. Objects lose the fields that code does not have."

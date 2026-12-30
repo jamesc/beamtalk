@@ -226,6 +226,11 @@ does. A question is consent, not a sandbox:
   text on the Transcript can instruct the model, and the code it then proposes can look
   harmless. The question shows all the code before it can be allowed, and spells out
   characters that do not show or that turn text around. It can't judge the code.
+- **`[agent.may]` is a setting for the agent's own tool,** no more. `files = "off"` refuses
+  `change_class_comment`; evaluated code can still redefine a class. The front reads the
+  setting before each call, and asks in both modes if `ide.toml` can't be read. The text of a
+  comment can't become code: every line of it is made a comment line in the workspace, whoever
+  sends it.
 - **Files with keys are closed by name only.** Claude Code reads files of the project
   without asking the front. So the front starts it with deny rules for `.env` files,
   private keys and files with sign-ins, and with the person's own (`deny_read`), and

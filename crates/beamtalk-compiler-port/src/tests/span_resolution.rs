@@ -384,7 +384,7 @@ fn class_definition_source_answers_the_text_and_the_defaults() {
             (atom("command"), atom("class_definition_source")),
             (
                 atom("source"),
-                binary("Value subclass: A\n  field: x = #()\n  field: y\n\n  one => 1\n"),
+                binary("/// Doc.\nValue subclass: A\n  field: x = #()\n  field: y\n\n  one => 1\n"),
             ),
             (atom("class_name"), binary(class)),
         ])
@@ -392,6 +392,7 @@ fn class_definition_source_answers_the_text_and_the_defaults() {
     let Term::Map(ref m) = handle_class_definition_source(&request("A")) else {
         panic!("Expected map response");
     };
+    assert_eq!(map_get(m, "comment"), Some(&binary("Doc.")));
     assert_eq!(
         map_get(m, "definition").and_then(term_to_string).as_deref(),
         Some("Value subclass: A\n  field: x = #()\n  field: y")

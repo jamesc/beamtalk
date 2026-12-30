@@ -478,6 +478,21 @@ defmodule BtAttachWeb.Live.Next.Agent do
     end
   end
 
+  defp parts(%{tool: "change_class_comment" = tool, input: %{"comment" => text} = input}, socket)
+       when is_binary(text) do
+    others = others(tool, Map.delete(input, "base_version"), ["comment"])
+
+    case comment(input["class"], socket) do
+      {:ok, comment} ->
+        lines = difference(as_comment(comment), as_comment(text))
+        same? = Enum.all?(lines, &(&1.kind == :context))
+        [{:diff, if(same?, do: "The same as now"), lines} | others]
+
+      {:new, title} ->
+        [{:code, title, lines(as_comment(text))} | others]
+    end
+  end
+
   # A tool of one of the person's servers: what is sent there is for people to read.
   defp parts(%{kind: "mcp__" <> _, input: input}, _socket) when is_map(input) do
     fields =
@@ -596,12 +611,32 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   defp running(_input, _socket), do: {:new, nil}
 
+  # As it stands in the file, so that it doesn't look like code.
+  defp as_comment(text) do
+    text
+    |> String.split(["\r\n", "\n", "\r"])
+    |> Enum.map_join("\n", &String.trim_trailing("/// " <> &1))
+  end
+
+  defp comment(class, socket) when is_binary(class) do
+    # `beamtalk-mcp` also takes the name with its package, `json@Parser`.
+    name = class |> String.split("@") |> List.last()
+
+    case Facade.dispatch(:browse_class_definition, %{class: name}, RequestContext.build(socket)) do
+      {:value, %{"comment_version" => "none"}} -> {:new, "Its first comment"}
+      {:value, %{"comment" => comment}} when is_binary(comment) -> {:ok, comment}
+      _ -> {:new, "The comment as it is now can't be read, so this is not compared with it"}
+    end
+  end
+
+  defp comment(_class, _socket), do: {:new, nil}
+
   # `beamtalk-mcp` takes a selector with or without a leading `#`.
   defp bare(selector), do: String.replace_prefix(selector, "#", "")
 
   @doc false
   def difference(before, now) do
-    for {kind, lines} <- List.myers_difference(lines(before), lines(now)), line <- lines do
+    for {kind, lines} <- compared(lines(before), lines(now)), line <- lines do
       {kind, marker} =
         case kind do
           :eq -> {:context, " "}
@@ -611,6 +646,25 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
       %{kind: kind, marker: marker, text: line, indent: SourceLines.indent(line)}
     end
+  end
+
+  # The time and the memory grow with the square of what differs, and the page waits for it.
+  # So of long texts everything between the lines they begin and end with is old, then new.
+  @compared 1_000
+
+  defp compared(before, now) when length(before) + length(now) <= @compared,
+    do: List.myers_difference(before, now)
+
+  defp compared(before, now) do
+    {start, before, now} = same(before, now)
+    {finish, before, now} = same(Enum.reverse(before), Enum.reverse(now))
+    [eq: start, del: Enum.reverse(before), ins: Enum.reverse(now), eq: Enum.reverse(finish)]
+  end
+
+  # The lines that both begin with, and the rest of each.
+  defp same(before, now) do
+    count = before |> Enum.zip(now) |> Enum.take_while(fn {a, b} -> a == b end) |> length()
+    {Enum.take(before, count), Enum.drop(before, count), Enum.drop(now, count)}
   end
 
   # What doesn't show would let a question show something else than what runs.
