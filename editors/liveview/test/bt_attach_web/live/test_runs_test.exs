@@ -8,8 +8,6 @@ defmodule BtAttachWeb.Live.TestRunsTest do
   """
   use ExUnit.Case, async: false
 
-  alias BtAttach.Facade
-  alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.TestRuns
   alias BtAttachWeb.StubWorkspaceClient
 
