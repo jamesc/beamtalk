@@ -99,7 +99,8 @@ klass := Percent                       // Percent class
 ```
 
 - A class name in an expression has this type without an annotation, so class-side messages are checked, also through variables and collections.
-- `C class` fits `Class`, `Behaviour` and `Object`. `new` on it answers a `C`; on an abstract class such as `Collection` the type is `Dynamic`, since the send is an error.
+- `C class` fits `Class`, `Behaviour` and `Object`. The other way, a value typed `Class`, `Behaviour` or `Object` is accepted where `C class` is expected, as an argument, as a return value and for a local with a type, since it may hold that class. A field with a type warns.
+- `new` on a `C class` answers a `C`; on an abstract class such as `Collection` the type is `Dynamic`, since the send is an error.
 - There are no type arguments: `List class`, not `List(E) class`.
 - For a protocol `P`, `P class` is any class that conforms to `P`: see [Class Method Requirements](guide-generics-protocols-traits.md#class-method-requirements).
 

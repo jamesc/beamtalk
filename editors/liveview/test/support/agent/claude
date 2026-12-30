@@ -24,8 +24,8 @@ HERE = os.path.dirname(os.path.realpath(sys.argv[0]))
 FIXED = [
     "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
     "--permission-prompt-tool", "stdio", "--permission-mode", "default",
-    "--tools=Read,Grep,Glob,TaskCreate,TaskGet,TaskList,TaskUpdate",
 ]  # fmt: skip
+TOOLS = "--tools=Read,Grep,Glob,TaskCreate,TaskGet,TaskList,TaskUpdate"
 
 
 # The messages that came during a turn and were not read yet, and those read in this turn.
@@ -52,6 +52,10 @@ def arguments(args):
     if args[: len(FIXED)] != FIXED:
         sys.exit(f"stand-in: unexpected arguments {given}")
     rest = args[len(FIXED) :]
+    looks_up = rest[:1] == [TOOLS + ",ToolSearch"]
+    if not looks_up and rest[:1] != [TOOLS]:
+        sys.exit(f"stand-in: unexpected tools {given}")
+    rest = rest[1:]
     if rest[:1] != ["--disallowedTools"] or not rest[1].startswith("Read(.env),"):
         sys.exit(f"stand-in: no rules for files with keys in {given}")
     rest = rest[2:]
@@ -66,7 +70,7 @@ def arguments(args):
         sys.exit(f"stand-in: unexpected arguments {given}")
     if rest[4:] != ["--setting-sources=", "--strict-mcp-config"]:
         sys.exit(f"stand-in: unexpected arguments {given}")
-    return resume, model, rest[3]
+    return resume, model, rest[3], looks_up
 
 
 class Mcp:
@@ -233,7 +237,7 @@ def answer(content, session, config, model):
     }
     # The person's own servers. Nothing is started for them: `tool mcp__NAME__TOOL {}` uses one.
     own = [name for name in config["mcpServers"] if name != "beamtalk"]
-    init["tools"] += [f"mcp__{name}__look" for name in own]
+    init["tools"] += [f"mcp__{name}__look" for name in own] + (["ToolSearch"] if own else [])
     init["mcp_servers"] += [{"name": name, "status": "connected"} for name in own]
     mcp = None
     if word == "mcp":  # mcp TOOL {arguments}
@@ -333,9 +337,12 @@ def answer(content, session, config, model):
 
 
 def main():
-    resume, model, path = arguments(sys.argv[1:])
+    resume, model, path, looks_up = arguments(sys.argv[1:])
     with open(path) as file:
         config = json.load(file)
+    # The person's servers come with the search, and then ours is loaded without it.
+    if looks_up != (len(config["mcpServers"]) > 1) or looks_up != ("alwaysLoad" in config["mcpServers"]["beamtalk"]):
+        sys.exit("stand-in: ToolSearch and alwaysLoad go with the person's servers only")
     record("started.json", {"argv": sys.argv[1:], "env": dict(os.environ), "pid": os.getpid(), "cwd": os.getcwd(), "mcp": config})
     if resume and os.path.exists(os.path.join(HERE, "forgotten")):
         lost = f"No conversation found with session ID: {resume}"

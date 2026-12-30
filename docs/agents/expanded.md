@@ -481,9 +481,11 @@ Significant design decisions are documented as ADRs in `docs/ADR/`. Create an AD
 
 ## Agent Skills
 
-Agent skills are defined as personal skills in `~/.claude/skills/` (Claude Code) or `~/.copilot/skills/` (Copilot). They are not stored in the repository.
+Most agent skills live in a repository of their own, [`jamesc/skills`](https://github.com/jamesc/skills), because they serve other projects too. `scripts/setup-cloud.sh` clones it to `.claude/skills-repo` and links the skills (both ignored by git); `/sync-skills` sends changes back to it.
 
-Available skills include: `pick-issue`, `done`, `resolve-pr`, `resolve-merge`, `create-issue`, `refresh-issue`, `update-issues`, `whats-next`, `draft-adr`, `plan-adr`, `plan-refactor`, `do-refactor`, `review-code`, `review-adr`.
+A skill that is about Beamtalk only is in this repository, in `.claude/skills/<name>/SKILL.md`, and is changed by a pull request here: `walk-through` (use the IDE and Willow as somebody who built neither, and file what is wrong or unclear).
+
+Skills from `jamesc/skills` include: `pick-issue`, `done`, `resolve-pr`, `resolve-merge`, `create-issue`, `refresh-issue`, `update-issues`, `whats-next`, `draft-adr`, `plan-adr`, `plan-refactor`, `do-refactor`, `review-code`, `review-adr`.
 
 ---
 

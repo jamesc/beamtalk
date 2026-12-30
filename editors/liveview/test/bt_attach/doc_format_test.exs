@@ -13,8 +13,8 @@ defmodule BtAttach.DocFormatTest do
   defp escape(text), do: text |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
 
   # Render to a plain string for assertions.
-  defp html(doc) do
-    case DocFormat.to_html(doc) do
+  defp html(doc, opts \\ []) do
+    case DocFormat.to_html(doc, opts) do
       nil -> nil
       safe -> Phoenix.HTML.safe_to_string(safe)
     end
@@ -176,6 +176,26 @@ defmodule BtAttach.DocFormatTest do
   end
 
   describe "indented code blocks (BT-2650)" do
+    test "a block in another language is not Beamtalk" do
+      other = ~s(<pre class="doc-code other"><code>)
+
+      for doc <- ["```markdown\n## Logger\n```", "```erlang\nfoo().\n```", "~~~text\nx\n~~~"] do
+        assert html(doc) =~ other
+        assert html(doc, bare_code: :text) =~ other
+      end
+
+      for opts <- [[], [bare_code: :text]],
+          do:
+            assert(html("```beamtalk\nx foo\n```", opts) =~ ~s(<pre class="doc-code"><code>x foo))
+    end
+
+    test "a block without a language is Beamtalk in a doc-comment only" do
+      for doc <- ["```\nLogger directly: x\n```", "Text\n\n    Logger directly: x"] do
+        assert html(doc) =~ ~s(<pre class="doc-code"><code>)
+        assert html(doc, bare_code: :text) =~ ~s(<pre class="doc-code other"><code>)
+      end
+    end
+
     test "a 4-space-indented block renders as a doc-code pre" do
       out = html("Examples\n\n    c increment\n    c value")
       assert out =~ ~s(<p class="doc-p">Examples</p>)
@@ -513,7 +533,7 @@ defmodule BtAttach.DocFormatTest do
         ]
 
     own =
-      ~r/<\/?(p|h[3-6]|ul|ol|li|pre|code|div|table|thead|tbody|tr|th|td|blockquote|strong|em|del)>|<\/a>|<(hr|p|h[3-6]|ul|ol|pre|div|th|td|blockquote) class="doc-[a-z]+"( start="\d+")?>|<br>|<a href="(https?:\/\/|mailto:)[^"<>\s]+" target="_blank" rel="noopener noreferrer">/
+      ~r/<\/?(p|h[3-6]|ul|ol|li|pre|code|div|table|thead|tbody|tr|th|td|blockquote|strong|em|del)>|<\/a>|<(hr|p|h[3-6]|ul|ol|pre|div|th|td|blockquote) class="doc-[a-z]+( other)?"( start="\d+")?>|<br>|<a href="(https?:\/\/|mailto:)[^"<>\s]+" target="_blank" rel="noopener noreferrer">/
 
     for _ <- 1..3000 do
       doc = Enum.map_join(1..Enum.random(1..25), fn _ -> Enum.random(parts) end)

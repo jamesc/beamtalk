@@ -331,7 +331,9 @@ append_extra_meta(Meta, Fields) ->
         error_logger,
         logger_formatter,
         beamtalk_class,
-        beamtalk_selector
+        beamtalk_selector,
+        %% `beamtalk_log_files:files_only/1`
+        beamtalk_log_files_only
     ],
     Extra = maps:without(Dominated, Meta),
     maps:fold(

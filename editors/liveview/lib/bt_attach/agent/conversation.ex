@@ -210,8 +210,9 @@ defmodule BtAttach.Agent.Conversation do
   def answer(server \\ __MODULE__, id, answer), do: GenServer.call(server, {:answer, id, answer})
 
   @doc """
-  Change the mode, also in the middle of a turn. `:auto` allows what is being asked,
-  unless it would ask that, too, and `:ask` holds from the next call on.
+  Change the mode, also in the middle of a turn. It counts from the next call on: what is
+  being asked stays open until somebody answers it, as the switch stands beside it and is
+  no answer.
   """
   @spec set_mode(GenServer.server(), Permission.mode()) :: :ok
   def set_mode(server \\ __MODULE__, mode) when mode in [:ask, :auto],
@@ -572,17 +573,7 @@ defmodule BtAttach.Agent.Conversation do
     do: {:reply, :ok, publish(%{state | mode: :ask})}
 
   def handle_call({:set_mode, :auto}, _from, state) do
-    state = marked(state)
-
-    # First the reading of the person's servers, which Auto allows: after it the rest is
-    # still a question.
-    reading? = &(&1.reads and Servers.tool(&1.kind) != nil)
-    read = Enum.filter(state.questions, reading?)
-
-    state =
-      read
-      |> Enum.reduce(%{state | mode: :auto}, &use_server(&2, &1))
-      |> settle(reading?, :allow)
+    state = %{marked(state) | mode: :auto}
 
     if state.used == [] do
       own =
@@ -591,10 +582,9 @@ defmodule BtAttach.Agent.Conversation do
           names -> " Only tools of #{Enum.join(names, " and ")} that can write still ask."
         end
 
-      text = "Auto: the agent can now run any command as you, and nobody asks you first." <> own
-      state = add(state, %{kind: :note, text: text})
-      # Another tool of one of the person's servers asks in Auto, too.
-      {:reply, :ok, publish(settle(state, &(Servers.tool(&1.kind) == nil), :allow))}
+      open = if state.questions == [], do: "", else: " What it asks now still needs your answer."
+      text = "Auto: the agent can now run any command as you, and nobody asks you first."
+      {:reply, :ok, publish(add(state, %{kind: :note, text: text <> own <> open}))}
     else
       {:reply, :ok, publish(tell_why(state))}
     end
