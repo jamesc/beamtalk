@@ -1,7 +1,7 @@
 # ADR 0169: An Agent-Centred LiveView IDE That Hosts the User's Own Agent
 
 ## Status
-Accepted (2026-12-23), revised 2026-12-27 (Decision 2 and what follows from it) and 2026-12-28 (Decision 8); Amendment 1 accepted 2026-12-28 (the person's own MCP servers); Amendment 2 accepted 2026-12-28 (one stream and one box); Amendment 4 accepted 2026-12-29 (a live object goes along); Amendment 5 accepted 2026-12-29 (undo what one question changed)
+Accepted (2026-12-23), revised 2026-12-27 (Decision 2 and what follows from it) and 2026-12-28 (Decision 8); Amendment 1 accepted 2026-12-28 (the person's own MCP servers); Amendment 2 accepted 2026-12-28 (one stream and one box); Amendment 4 accepted 2026-12-29 (a live object goes along); Amendment 5 accepted 2026-12-29 (undo what one question changed); Amendment 6 proposed 2026-12-30 (files, saving, commits and pushes)
 
 Epic: BT-6876. The owner accepted the ADR on 2026-12-23, except the parts that rested on things nobody had tried on an ordinary machine. After the trial on Linux and on a Mac ([evidence](0169-agent-trial-evidence.md)) the owner decided the first version of the hosted agent on 2026-12-27 (BT-7277):
 
@@ -134,7 +134,7 @@ browser ──HTTPS──▶ front (LiveView + Beamtalk runtime) ──distribut
 | A tool that only reads, and the agent's own to-do list | No question | No question |
 | Everything of class `change`: editing, evaluating, running tests, loading, undoing | A question first | No question |
 | A tool the front does not know | A question first | No question |
-| `save`, `admin` | Refused | Refused |
+| `save`, `admin` | Refused (*[Amendment 6](#amendment-6-files-saving-commits-and-pushes-2026-12-30-bt-7490) proposes a question for some of `save`*) | Refused (*the same*) |
 | A tool of a server that the person named ([Amendment 1](#amendment-1-the-persons-own-mcp-servers-2026-12-28-bt-7343)) | A question first | A question first, unless it only reads |
 | Everything of class `change`, and a tool the front does not know, after such a tool was used in the conversation (Amendment 1) | A question first | A question first |
 | A file outside the project, with the agent's own tools | Refused | Refused |
@@ -688,6 +688,103 @@ Decision 4 names the turn as the set to undo, and Decision 3 takes it from the t
 - **Everything since the question began.** Simple and nearly right. Rejected: it takes the edits of a second agent or front along.
 - **The key names the question.** Rejected: one program answers many questions, and a new one for each would lose the time to start.
 - **Refuse when something is saved,** as for any other set. Rejected, see 4.
+
+## Amendment 6: Files, saving, commits and pushes (2026-12-30, BT-7490)
+
+**Status:** Proposed (2026-12-30). The owner approved what the agent may do, with Ask, Allow or Off for each, and what stays off. How that is carried out is this text. It revises Decision 3, whose table says that `save` is refused in both modes, and Decision 4, where only the person saves.
+
+### Why
+
+The agent had to answer "I can't edit the README or a class comment with the tools I have here", and could not commit to a new branch. The person then did by hand what they had asked for.
+
+### What is decided
+
+| The agent may | Key in `[agent.may]` | Confirm | Auto |
+|---|---|---|---|
+| Change files of the project and class comments | `files` | A question, with the difference | No question |
+| Save | `save` | A question | A question |
+| Make a branch, commit | `commit` | A question, with the message and the files | A question |
+| Push, and prepare the pull request | `push` | A question, with the address, the branch and the commits | A question |
+
+This table is for `"ask"`, which also counts where nothing, or something unknown, is written in `ide.toml`. `"allow"` leaves the question out in both modes, except as below. With `"off"` the agent doesn't get the tools.
+
+1. **These ask although the setting is `"allow"`:**
+   - all four, once a server of the person was used in the conversation, unless it is in `mcp_trusted` (Amendment 1, rule 3);
+   - a file that can run something or steers an agent (below);
+   - a save that removes or renames a class or a method, or that writes something which isn't the agent's;
+   - a commit to the main branch. It asks each time, and says that it is the main branch.
+2. **These are refused, whatever is set:** a push to the main branch, force in any form, deleting a branch, changing a commit, and switching to another existing branch.
+3. **The question shows exactly what happens.** What the person allowed is then done, or nothing.
+4. **Nothing reaches the disk without a save.** A changed file waits in *Changes*, like a changed method.
+5. **The person can do the same in the IDE:** change a class comment and a file, each in a plain editor.
+
+*The main branch* is the default branch of the remote, not a name. If it isn't known, a commit asks as for the main branch, and a push is refused.
+
+### Class comments
+
+`save-class-comment` (class `change`) gives a class another `///` comment. It goes the way of a changed definition: the text is put into the class's source, laid out by the formatter, compiled and installed, and recorded as a `class-def` entry. So it is in *Changes*, can be undone, belongs to its question, and is written with the save. It takes the version of the comment that the edit started from, as `save-method` does. For the agent it is the tool `change_class_comment`, under `files`.
+
+### Files
+
+- **A changed file is an entry of the ChangeLog,** of the new kind `file`, with the text before and after. The operations are `read-file` (`read`) and `save-file` (`change`), the agent's tools `read_file` and `change_file`. The entry shows its difference in *Changes*, is undone alone, with its question, or with all of the agent's, and makes autoflush wait. A save writes it in the same step as the code. After that, Git can bring the old text back.
+- **Why not write at once?** Then `change` would reach the disk, and the line of Decision 3 would be gone: a person who allowed "change files" in Auto would find a changed work tree that they never saved. The price: what Claude Code's own `Read` and `Grep` see is the file on disk. So the agent is told to use `read_file` for a file it has changed.
+- **Nobody's later edit is overwritten.** `read-file` gives a version, a hash of the text, and `save-file` needs it for a file that exists. If the text is another one by then, the edit is refused. The save compares the file on disk with the text before, byte for byte, and reports a conflict instead of writing.
+- **What can't be changed this way:**
+  - a path outside the project, also through a link, and any file that is a link itself;
+  - anything in `.git`, in whatever capitals and in whatever folder, and in `_build`;
+  - files closed to the agent (`deny_read` and the fixed ones). The front checks these, as it knows the patterns;
+  - `.bt` files, which go through the tools for code, so that the file and the running program don't part;
+  - `.erl` and `.hrl`: written by a save, they would not be what runs. Native code stays with the person;
+  - what isn't UTF-8 text, or is larger than 1 MB. Deleting and renaming files isn't offered.
+- **Files that can run something or steer an agent always ask.** It isn't possible to list all of them, so the list is of those that don't: files that end in `.md`, `.txt`, `.rst` or `.adoc`, and `LICENSE`, `NOTICE`, `CHANGELOG`, `README` without an ending. Not among them, in spite of the ending: `AGENTS.md`, `CLAUDE.md` and the like, and whatever is in a folder whose name begins with a dot. So a `Justfile`, a workflow, a hook, a script and every kind of file that nobody thought of asks. The question then says *This file can run commands*.
+- **`beamtalk.toml` asks, too.** *(open, see below)* A dependency written there brings code that runs with the next build.
+
+### Save, commit and push: a permit for one operation
+
+The agent's connection still holds `read` and `change` only. With `save` in its grant, any evaluated `Workspace flush` would save, and the question would mean nothing. Instead:
+
+1. The agent calls its tool, for example `commit`. Claude Code asks the front, as for each tool.
+2. The front asks the workspace what would happen, and makes the whole operation from the answer: for a save the entries, for a commit the branch, the message and the files with a hash of each, for a push the remote's address, the branch and the newest commit.
+3. The person sees that. If they allow it, or the setting does, the front registers a **permit** with the workspace, by an operation of class `admin` like `agent-turn`.
+4. The tool's request takes the permit, and the workspace carries out **the operation in the permit, not the one in the request.** Nothing that the agent sends counts any more.
+5. If the state is no longer what was shown (another entry, another branch, a changed file, a new commit), nothing happens, and the agent is told to ask again.
+
+A permit is for one use, on the connections of one agent, and ends with the turn, with a stop, and after a minute. The operations themselves are those of the person (`flush`, and the ones for Git with BT-7484), so there is no second way to save or push. They keep their class.
+
+- **A save writes all that waits,** as the person's does, because a part of it can leave broken files (Decision 4). The question lists each change and says which ones aren't the agent's.
+- **A commit takes the files that the question lists and no others.** What somebody else has staged is not in it. It says if the repository has a hook that runs. The names in it are data: a name that begins with `-` is refused.
+- **The pull request** is a link to the page of GitHub or GitLab where it is made, with the title and the text filled in. The person opens it there. So the IDE needs no token, and what is published under their name has their last click.
+- **No *allow for this turn*** for save, commit and push. For files there is one, and it covers only those that may go without a question.
+
+### What this does to the argument of Decision 3
+
+- **It is still consent and no wall.** Code that the agent evaluates can write files and run `git push` as the person, today as well. The permit keeps the agent's own path honest: what it does with its tools is what was shown.
+- **More can leave the machine.** A push publishes what is committed, and a text by a stranger can have led there. That is why all four ask after a server of the person was used, and why a push shows each commit.
+- **A saved file can act later:** a workflow with the next push, a hook with the next commit, an `AGENTS.md` with the next question. Those always ask.
+- **`"allow"` for all four in Auto** means that the agent works up to a pushed branch with nobody looking. The settings page and the guide say so.
+
+### Alternatives
+
+- **Give the connection `save`.** Simple, but then evaluated code saves without a question, and a setting per operation isn't possible.
+- **Let the front do it, and give the agent no tool.** Then the agent can't be asked to save or commit, and doesn't learn how it ended.
+- **Claude Code's own `Edit` and `Write`.** They write to disk at once, past *Changes*, the undo and the check for the version.
+- **The agent makes the pull request itself,** with `gh` or a token. It would need a sign-in that the IDE doesn't have today. The person's own GitHub server can do it, under the rules of Amendment 1.
+
+### Build
+
+Each step has an independent security review before the merge.
+
+| Step | What |
+|---|---|
+| 1a | Class comments: the operation, the tool, the editor for the person |
+| 1b | Files: the entry, both operations, both tools, *Changes*, the editor for the person, `[agent.may]` |
+| 2 | Permits, and save |
+| 3 | Branch and commit, with the operations of BT-7484 |
+| 4 | Push and the link to the pull request, with those of BT-7484 |
+
+### Open
+
+- **`beamtalk.toml` in Auto.** The issue lists it with the README, so it would be changed without a question. This text lets it ask, because of the dependencies. The owner decides.
 
 ## References
 
