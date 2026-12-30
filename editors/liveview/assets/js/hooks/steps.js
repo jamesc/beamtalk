@@ -26,7 +26,10 @@ history.pushState = function (state, title, url) {
   if (new URL(url ?? "", location.href).href === location.href) {
     this.replaceState(state, title, url)
   } else {
-    push.call(this, state, title, url)
+    // LiveView doesn't count a step between two pages with the same address, so its number can be
+    // one that is taken.
+    const position = Math.max(state?.position ?? 0, number() + 1)
+    push.call(this, { ...state, position }, title, url)
     added = true
   }
 }

@@ -406,6 +406,17 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> click("#arrows button:first-child")
     |> assert_has(".tab.on", text: "Changes")
     |> evaluate(@steps, &assert(&1 == ["Back to arrow#{n}", "Forward to Tests"]))
+    # LiveView doesn't count a step between the two. A page that is opened then has its own number.
+    |> evaluate("new Promise((r) => { onpopstate = () => setTimeout(r, 50); history.forward() })")
+    |> assert_has(".tab.on", text: "Tests")
+    |> evaluate("new Promise((r) => { onpopstate = () => setTimeout(r, 50); history.forward() })")
+    |> click(".tab[href='/next/objects']")
+    |> assert_has(".tab.on", text: "Inspector")
+    |> evaluate("new Promise((r) => { onpopstate = () => setTimeout(r, 50); history.back() })")
+    |> assert_has(".tab.on", text: "Tests")
+    |> click("#arrows button:last-child")
+    |> assert_has(".tab.on", text: "Inspector")
+    |> evaluate(@steps, &assert(&1 == ["Back to Tests", false]))
   end
 
   test "the box colours, explains and checks what is written", %{conn: conn} do
