@@ -46,13 +46,6 @@ defmodule BtAttachWeb.Live.Next.StreamTest do
     assert state.([:failed, :running]) == :running
   end
 
-  test "a text is long by its characters or by its lines" do
-    refute Stream.long?("Done.")
-    refute Stream.long?(String.duplicate("word ", 100))
-    assert Stream.long?(String.duplicate("word ", 300))
-    assert Stream.long?(String.duplicate("- a\n", 20))
-  end
-
   describe "the guesses" do
     @prose [
       "why does withdraw: allow a negative amount?",

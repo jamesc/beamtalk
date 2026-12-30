@@ -132,8 +132,8 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     html = publish(view, status: :running, questions: [question])
     assert html =~ "linear: get issue"
     # All of what is sent.
-    assert html =~ "id: BT-1"
-    assert html =~ "team: {"
+    assert has_element?(view, ".may .sent", ~r/id\s+BT-1/)
+    assert has_element?(view, ".may .sent", ~r/team.key\s+BT/)
     refute html =~ "can run without another question"
 
     html = publish(view, status: :running, used: ["linear"], questions: [code("1")])
@@ -167,6 +167,43 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     publish(view, status: :idle)
     Application.put_env(:bt_attach, :played_reply, {:error, :brings_in})
     assert view |> form("#agent-form", %{prompt: "/linear:x"}) |> render_submit() =~ "Not sent"
+  end
+
+  test "the question for an issue has its text as it is written", %{conn: conn} do
+    view = open(conn)
+    text = "## Logger\n\nWords, with \"quotes\" and <b>tags</b>.\npriority: 1\u202E"
+    issue = %{"title" => "A logger", "description" => text, "labels" => ["bug", "area:log"]}
+    question = asks("mcp__linear__save_issue", %{"issue" => issue})
+    publish(view, status: :running, questions: [%{question | label: "linear: save issue"}])
+
+    # Each value is beside its name, so that no line of it looks like another field.
+    fields = view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(".may .sent span")
+
+    assert Enum.map(fields, &LazyHTML.text/1) ==
+             ["issue.title", "A logger", "issue.labels (2)", "bug, area:log"]
+
+    # In a place of its own, so that a line of it doesn't look like a field.
+    written = view |> element(".may .written") |> render() |> LazyHTML.from_fragment()
+    assert LazyHTML.text(written) == String.replace(text, "\u202E", "⟨U+202E⟩")
+    assert has_element?(view, ".may p.mute", "issue.description")
+
+    # Nothing is sent before all of it was shown.
+    long = %{question | id: "q2", input: %{"description" => String.duplicate("A line\n", 40)}}
+    publish(view, status: :running, questions: [long])
+    refute has_element?(view, ".may button", "Allow once")
+    render_click(view, "agent_allow", %{"id" => "q2", "for" => "once"})
+    refute_received {:asked, _}
+    view |> element(".may button", "Show all to decide") |> render_click()
+    assert has_element?(view, ".may button", "Allow once")
+  end
+
+  test "the menu leads to the guide while there is no server", %{conn: conn} do
+    view = open(conn)
+    link = ~s(#agent-choice a[href$="beamtalk-ide-agent.md#your-own-servers-linear-and-github"])
+    assert has_element?(view, link, "Connect Linear or GitHub…")
+    linear = %{name: "linear", address: "https://mcp.linear.example", state: "connected"}
+    publish(view, servers: [linear])
+    refute has_element?(view, link)
   end
 
   describe "the model and the effort" do
@@ -1150,25 +1187,23 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert has_element?(view, ".steps > summary", "2 gave an error")
     end
 
-    test "a long answer is folded once the next question is sent, and stays open if opened", %{
-      conn: conn
-    } do
+    test "an answer is shown whole, also a long one and an earlier one", %{conn: conn} do
       view = open(conn)
-      long = Enum.map_join(1..40, "\n\n", &"Line #{&1}.")
-      answer = %{id: 5, kind: :text, text: long}
-      publish(view, entries: [@asked, answer])
-      refute has_element?(view, "#text-5.short")
-      refute has_element?(view, "#agent-5 button")
+      answer = %{id: 5, kind: :text, text: Enum.map_join(1..40, "\n\n", &"Line #{&1}.")}
+      publish(view, entries: [@asked, answer, %{@asked | id: 6}, %{answer | id: 7}])
 
-      entries = [@asked, answer, %{@asked | id: 6}]
-      publish(view, entries: entries)
-      assert has_element?(view, "#text-5.short")
-      view |> element("#agent-5 button", "Show all") |> render_click()
-      publish(view, entries: entries ++ [%{answer | id: 7}, %{@asked | id: 8}])
-      refute has_element?(view, "#text-5.short")
-      assert has_element?(view, "#text-7.short")
-      view |> element("#agent-5 button", "Show less") |> render_click()
-      assert has_element?(view, "#text-5.short")
+      for id <- [5, 7] do
+        assert has_element?(view, "#agent-#{id}", "Line 40.")
+        refute has_element?(view, "#agent-#{id} .short")
+        refute has_element?(view, "#agent-#{id} button")
+      end
+    end
+
+    test "an entry says whose it is without its colours", %{conn: conn} do
+      view = open(conn)
+      publish(view, entries: [@asked, %{id: 5, kind: :text, text: "Done."}])
+      assert has_element?(view, ~s(.said.question[role=group][aria-label="You asked"]))
+      assert has_element?(view, ~s(#agent-5[role=group][aria-label="The agent"]))
     end
 
     test "a loaded class that the agent names opens on the page", %{conn: conn} do

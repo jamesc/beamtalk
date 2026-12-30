@@ -86,10 +86,14 @@ report(Test, #{phases := Phases, cpu := Cpu, start := Start}) ->
         ]),
         [io_lib:format("~ts: ~b ms~n", [Name, Took]) || {Name, Took} <- durations(Phases, Now)],
         [describe(P, Info) || {_, P, Info} <- lists:sublist(Busy, ?MAX_PROCESSES)],
+        [
+            io_lib:format("... and ~b more~n", [length(Busy) - ?MAX_PROCESSES])
+         || length(Busy) > ?MAX_PROCESSES
+        ],
         "--- end of the slow test's report\n"
     ].
 
-%% In the order they ran; the first one here is still running.
+%% `Phases` is latest first, and its head is still running. Answers them in the order they ran.
 -spec durations(phases(), integer()) -> [{atom(), integer()}].
 durations(Phases, Now) ->
     {Parts, _} = lists:mapfoldl(fun({Name, At}, End) -> {{Name, End - At}, At} end, Now, Phases),

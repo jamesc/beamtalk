@@ -49,6 +49,8 @@ export const NextPage = {
     this.observer.observe(this.el, { childList: true, subtree: true, characterData: true })
     // The page comes back where it was, once it is shown again.
     this.observer.observe(this.el.querySelector(".body"), { attributeFilter: ["class"] })
+    // What opens has no colours yet. The event does not bubble.
+    this.el.addEventListener("toggle", repaint, true)
     paint(this.el)
 
     this.onCopy = (event) => {

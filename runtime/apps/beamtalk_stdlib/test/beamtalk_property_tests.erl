@@ -666,6 +666,31 @@ released_case_hands_its_processes_back_test() ->
         Left ! stop
     end).
 
+%% BT-7468: the cases of a property share one mark. Its release scans all
+%% processes of the node, which cost more than the cases when each had its own.
+%% What a case leaves is handed back when the property ends.
+cases_of_a_property_share_one_mark_test() ->
+    Parent = self(),
+    Check = fun(_) ->
+        Parent ! {left, group_leader(), spawn(fun wait_for_stop/0)},
+        true
+    end,
+    #{result := passed} = ?P:check(?P:byte(), Check, #{cases => 5, case_limit_ms => 5000}),
+    Seen = [
+        receive
+            {left, Mark, Left} -> {Mark, Left}
+        end
+     || _ <- lists:seq(1, 5)
+    ],
+    ?assertMatch([_], lists:usort([Mark || {Mark, _} <- Seen])),
+    lists:foreach(
+        fun({_, Left}) ->
+            ?assertEqual({group_leader, group_leader()}, process_info(Left, group_leader)),
+            Left ! stop
+        end,
+        Seen
+    ).
+
 %% A mark whose owner dies (a test killed at its deadline) releases itself.
 mark_of_a_dead_owner_releases_itself_test() ->
     with_mark_idle(fun() ->

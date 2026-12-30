@@ -146,10 +146,44 @@ defmodule BtAttach.Agent.ClaudeTest do
            })
   end
 
+  test "the agent can say how to connect an issue tracker, and what became of a named one" do
+    prompt = config()["systemPrompt"]
+    assert prompt =~ "no tool for it, say how to connect"
+    # Without these two the server is one that can't be used here.
+    assert prompt =~ "claude mcp add --transport http --scope user NAME ADDRESS"
+    assert prompt =~ "under `[agent]`, as in `mcp = [\"linear\"]`"
+    assert prompt =~ "docs/beamtalk-ide-agent.md#your-own-servers-linear-and-github)"
+    refute prompt =~ "They named"
+    refute prompt =~ "can't be used"
+
+    # The link leads to a heading that the guide has.
+    guide = File.read!(Path.expand("../../../../../docs/beamtalk-ide-agent.md", __DIR__))
+    assert guide =~ "\n## Your own servers: Linear and GitHub\n"
+
+    servers = %Servers{
+      definitions: fn -> %{"linear" => %{"url" => "https://mcp.example.com/k3y"}} end,
+      addresses: %{"linear" => "https://mcp.example.com"},
+      refused: [{"github", "github left out: add it with `claude mcp add`."}]
+    }
+
+    prompt = config(%{}, nil, @given, servers)["systemPrompt"]
+    assert prompt =~ "They named linear. If you have none of the tools"
+    assert prompt =~ "link: github left out: add it with `claude mcp add`."
+    refute prompt =~ "k3y"
+
+    # So another Claude Code is needed when that changes.
+    refute Servers.same?(servers, %{servers | refused: []})
+  end
+
   test "a server of the person comes beside ours, and may fail" do
     linear = %{"type" => "http", "url" => "https://mcp.example.com/mcp"}
     ours = config()["mcpServers"]["beamtalk"]
-    servers = %Servers{definitions: fn -> %{"linear" => linear} end}
+
+    servers = %Servers{
+      definitions: fn -> %{"linear" => linear} end,
+      addresses: %{"linear" => "https://mcp.example.com"}
+    }
+
     config = config(%{}, nil, @given, servers)
 
     assert config["mcpServers"] == %{"linear" => linear, "beamtalk" => ours}

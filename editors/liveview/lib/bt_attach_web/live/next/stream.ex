@@ -11,10 +11,6 @@ defmodule BtAttachWeb.Live.Next.Stream do
   what the box does with a text, the person has chosen before.
   """
 
-  # Longer than this, a text of the agent is folded. It is more than shows then.
-  @long_chars 600
-  @long_lines 12
-
   # Words of a sentence that are hardly ever a name in code.
   @words ~w(an the is are was were be why how what which where when who does did should
     could would can please me my it its this that these there you your we with and or if)
@@ -51,11 +47,6 @@ defmodule BtAttachWeb.Live.Next.Stream do
     states = MapSet.new(steps, & &1.state)
     Enum.find([:running, :failed, :refused, :stopped, :ok], :ok, &(&1 in states))
   end
-
-  @doc "Whether a text of the agent is folded at first."
-  @spec long?(String.t()) :: boolean()
-  def long?(text),
-    do: String.length(text) > @long_chars or length(String.split(text, "\n")) > @long_lines
 
   @doc "Whether what was run, and gave an error, reads like a question to the agent."
   @spec prose?(String.t()) :: boolean()
