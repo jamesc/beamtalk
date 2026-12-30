@@ -232,7 +232,7 @@ that for this project.
   read the rest itself.
 - **`@docs/style.md` in it brings in that file, too,** and so on: 20 files at most,
   and the first 100 names. Files outside the project and [files with
-  keys](#what-to-know-about-safety) are left out, also behind a link. The symbol says so. An
+  keys](#files-that-hold-keys) are left out, also behind a link. The symbol says so. An
   `@name` that is no file and doesn't end in `.md` is taken for a name and not mentioned.
 - **It can't allow anything.** The file may be somebody else's. The agent is told that it
   comes from the project and not from you. What the agent may do, and what you are asked,

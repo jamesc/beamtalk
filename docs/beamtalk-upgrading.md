@@ -11,7 +11,7 @@ The [changelog](https://github.com/jamesc/beamtalk/blob/main/CHANGELOG.md) has t
 1. **With 0.11, run `beamtalk lint`** and look for `class-method-process-resource` at a constructor. See [Constructors run in their caller](#constructors-run-in-their-caller).
 2. **Save your live edits and stop every workspace:** `Workspace flush` in each project's REPL, then `beamtalk workspace list` and `beamtalk workspace stop <id>`.
 3. **Install 0.12** ([Installation](beamtalk-installation.md)).
-4. **Run `beamtalk check` and `beamtalk test`.** They find most of what [Messages between actors](#messages-between-actors), [Internal methods of another package](#internal-methods-of-another-package), [Classes written with their package](#classes-written-with-their-package) and [`nil`, `true` and `false` in patterns and names](#nil-true-and-false-in-patterns-and-names) describe.
+4. **Run `beamtalk check` and `beamtalk test`.** They find most of what [Messages between actors](#messages-between-actors), [Internal classes and methods of another package](#internal-classes-and-methods-of-another-package), [Classes written with their package](#classes-written-with-their-package) and [`nil`, `true` and `false` in patterns and names](#nil-true-and-false-in-patterns-and-names) describe, and methods named [`error:`](#smaller-changes-in-the-language). Your tests also show where they compare the [text of an error](#texts-of-errors). Search your `match:` arms by hand for what [Patterns for classes and maps](#patterns-for-classes-and-maps) says.
 
 ## Constructors run in their caller
 
@@ -78,12 +78,17 @@ Loading a class again works while one of its constructors runs, also in a releas
 - **A cast that the actor has no method for no longer crashes it.** `worker news: x!` is logged as an error, and the actor carries on. An error raised inside a method still ends the actor. If the sender should hear of the mistake, leave out the `!`: the send then raises `does_not_understand`. See [Explicit Async Cast](guide-actors.md#sending-without-waiting).
 - **`beamtalk test` fails a test during which such a cast is logged.** Correct the name, or write `self allowUnknownCast: #news:` in the test if it means it.
 - **The compiler checks casts, and literal names in `perform:` and `continueWith:`.** Where an unknown name is meant, write `@expect dnu` before the statement.
+- **A timer ends with the actor that made it.** An `after:do:` or `every:do:` went on after `stop`; now it ends then, too. If a block has to run after the actor has ended, for example one set in `terminate:`, let an actor that stays alive set the timer. Timers of scripts, tests and the REPL are as before. See [Servers and Timers](guide-servers-and-timers.md).
+- **`stop`, `stopWith:`, `stopWith:timeout:` and `kill` through a name that no actor holds answer `#ok`.** They raised `no_such_process`. To find out whether the actor is there, ask `Counter named: #c`: its error is `name_not_registered`. After `unregister`, stop the actor through a direct reference.
+- **`withTimeout:` and `TimeoutProxy setTimeoutMs:` raise a `type_error` at once for a value that is no timeout,** such as `-5`. The first send through the proxy used to fail. Pass 0 to 4294967295 milliseconds, a `Duration` or `#infinity`.
 
 `PendingCall send:to:` and `answerIn:` go on working but are deprecated. [When the Answer Comes Later](guide-servers-and-timers.md#when-the-answer-comes-later) describes what takes their place.
 
-## Internal methods of another package
+## Internal classes and methods of another package
 
 **A send to a union is refused if one of its classes has the method as an `internal` one of another package.** `client buildHeaders: r` was already an error for a `client :: HttpClient`. Now it is one for `client :: HttpClient | Nil`, too. Use a public method of the package, or ask its author for one. `beamtalk check` finds every such send. See [Visibility](guide-names-and-visibility.md#visibility).
+
+**An `internal` class of another package is refused in every type.** Method parameters, return types and fields were checked already. Now a local variable, a block parameter, a `match:` arm, a protocol's signature, a type alias and the type arguments of a superclass or a `uses:` line are, too. Use a public class of that package.
 
 ## Classes written with their package
 
@@ -101,6 +106,26 @@ An `@expect unresolved_class` before a name with a package has no effect any mor
 - **In a destructuring assignment and in a binary pattern, all three are a compile error.** Use `_` to ignore the value, or bind a variable and compare it. Only in a list pattern with a tail, `#(nil | t) := xs`, does `nil` still test for `nil`.
 - **`nil`, `true`, `false`, `self` and `super` can't be the name of a variable.** Choose another name. `[:self | …]` and fields with these names still work.
 
+## Patterns for classes and maps
+
+`beamtalk check` doesn't report these. See [Pattern Matching](guide-pattern-matching.md).
+
+- **A class as the value matches `_ :: Class`, `_ :: Behaviour` and `_ :: Object`.** It used to match no type pattern. If a `match:` relies on a class falling through `_ :: Object`, put an arm `_ :: Class` before it.
+- **`#{}` matches a `Dictionary` only, and no map pattern matches an `Array`, a `Set` or a `Bag`.** Write a type pattern for these, such as `_ :: Array`.
+- **`#{#a => _} := v` raises `#key_error` if `v` has no `#a`.** It wasn't checked. Leave out a key that may be missing. If `v` is no map, or is an `Array`, a `Set` or a `Bag`, the error is `#type_error`. `#{} := v` raises `#type_error` unless `v` is a `Dictionary`.
+
+## Smaller changes in the language
+
+- **An instance-side method `error:` is a compile error.** `x error: "a"` always raises and never ran such a method; only `perform:` did. Give it another name. A class-side `error:` and a field `error` are still allowed. See [Names That a Class Can't Define](guide-messages.md#names-that-a-class-cant-define).
+- **`"{$a}"` is `"a"`, and `$a displayString` answers `"a"`.** Both gave `"97"`. Write `{$a asInteger}` for the number. A character in a variable still shows as a number.
+- **A `^` in a block whose method has ended raises a `RuntimeError`.** A test that expects the kind `#erlang_throw` there has to expect `#runtime_error`.
+- **`beamtalk check` also reports what only code generation refuses,** such as a field that a `TestCase` assigns in a stored block. `beamtalk build` or `beamtalk test` refused it already.
+- **The compiler knows the type of more values,** such as `b value` for a `b :: Block(T) | Nil`, or the elements of a `List(A) | List(B)`. So it can report a send that it let pass before. That fails a build with `--warnings-as-errors`, and every build if the send calls an `internal` method of another package. Correct the send, or declare the type you mean.
+
+## Texts of errors
+
+Many errors have new words: ``Account has no `depositt:`.`` instead of `Account does not understand 'depositt:'`, and ``No class is called `Acount`.`` instead of `Class 'Acount' not found`. Classes, kinds and codes are the same. A test or a program that compares the old texts should compare the error's class or `kind` instead.
+
 ## The IDE has new screens
 
 `/` leads to the new screens at `/next`, and those of 0.11 are gone. Change a script that uses them. [The IDE guide](deployment/remote-liveview-ide.md#the-screens) says what is where now, and what the new ones don't have: Erlang source, a class's definition and its sections are changed in the file, or a definition by evaluating it in the Workspace panel.
@@ -108,6 +133,20 @@ An `@expect unresolved_class` before a name with a package has no effect any mor
 ## Handlers for missing actors
 
 An actor that is gone or doesn't answer raises a `ConcurrencyError`, a subclass of `RuntimeError`. Handlers with `on: RuntimeError do:` and `on: Error do:` keep working. Code that compares `e class` with `RuntimeError` or `Error` should use `e isKindOf: RuntimeError`. A timeout and a missing name used to be a plain `Error`, so `on: RuntimeError do:` catches them now, too.
+
+## `Subprocess close`
+
+**`close` ends the actor of a `Subprocess` or `ReactiveSubprocess`, not only its program.**
+
+- Ask for `exitCode` before `close`. Afterwards it raises `actor_dead`.
+- Read the output you still need before `close`. Buffered lines go with the actor.
+- Through a name (`Subprocess named:`), a second `close` raises `no_such_process`, because the name goes with the actor. `stop` answers `#ok`.
+- A supervisor starts a `#permanent` one again after `close`, as it already did after `stop`.
+
+## `Package`
+
+- **`Package classes:` and `Package dependencies:` raise `package_not_found` for a package that is not loaded.** They answered an empty list. If it may be missing, ask `Package all includes: "name"` first.
+- **Code that builds a `Package` by hand** with `Package name:version:classes:dependencies:source:` must add `description:licenses:repository:documentation:`.
 
 ## A workspace that goes on running
 

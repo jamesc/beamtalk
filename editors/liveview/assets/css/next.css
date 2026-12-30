@@ -1,8 +1,8 @@
 /* Copyright 2026 James Casey
    SPDX-License-Identifier: Apache-2.0
 
-   The stylesheet of `/next` (ADR 0169). Built by esbuild (config/config.exs). Fonts are served from priv/static/fonts, so the
-   page needs nothing from another host. */
+   The stylesheet of `/next` (ADR 0169). Built by esbuild (config/config.exs). Fonts are
+   served from priv/static/fonts, so the page needs nothing from another host. */
 
 @font-face {
   font-family: "JetBrains Mono";

@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A `Value` whose fields have names that the runtime uses inside its own values.
+Value subclass: Bt7449Named
+  field: error = nil
+  field: ref = nil
+  field: queue = nil

@@ -723,7 +723,7 @@ run.
 }
 ```
 
-`state` is `reading` until all files are read, from the first request on, and after a file changed: what
+Every answer but that of `load` has `state` and `broken`. `state` is `reading` until all files are read, from the first request on, and after a file changed: what
 is missing in the answer may still be there. Ask again a moment later. It is `failed` when the compiler,
 which parses the files, doesn't answer. `broken` lists the files with an error, of which something may be
 missing.
