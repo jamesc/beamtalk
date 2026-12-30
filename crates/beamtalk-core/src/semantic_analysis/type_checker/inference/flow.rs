@@ -764,30 +764,12 @@ impl TypeChecker {
         // For `self.<field>` keys, resolve via the class
         // hierarchy using the `self` binding in the env.
         if let EnvKey::SelfField(field_name) = var_key
-            && let Some(InferredType::Known {
-                class_name,
-                type_args,
-                ..
-            }) = env.get_local("self")
-            && let Some(owner) = hierarchy.field_owner(&class_name, field_name)
-            && let Some(field_type) = owner.state_types.get(field_name)
+            && let Some(InferredType::Known { class_name, .. }) = env.get_local("self")
+            && let Some(field_type) = hierarchy.inherited_field_type(&class_name, field_name)
         {
-            // BT-7418: in `Gen(Template) subclass: Box` the inherited `field:
-            // item :: T` holds a `Template`, as its getter answers one.
-            let subst = if owner.name == class_name {
-                type_resolver::SubstitutionMap::new()
-            } else {
-                Self::build_inherited_substitution_map(
-                    aliases,
-                    hierarchy,
-                    &class_name,
-                    &type_args,
-                    &owner.name,
-                )
-            };
             return aliases.resolve_declared_type(
-                field_type,
-                &subst,
+                &field_type,
+                &type_resolver::SubstitutionMap::new(),
                 protocol_registry,
                 TypeStringContext::Declared,
             );

@@ -1071,7 +1071,7 @@ fn literal_hover_info(lit: &Literal, span: Span) -> HoverInfo {
 /// Hover for the field name of a state-field access (`self.count`): the
 /// declared state type from the class hierarchy, when there is one.
 fn field_hover_info(field: &Identifier, env: &HoverEnv<'_>) -> HoverInfo {
-    // `state_field_type` returns a bare `EcoString` from
+    // `inherited_field_type` returns a bare `EcoString` from
     // `ClassHierarchy`, not a resolved `InferredType`, so it
     // never carries a `TypeProvenance::Aliased` tag the way
     // `type_map`'s `InferredType`s do for a local/parameter
@@ -1084,10 +1084,10 @@ fn field_hover_info(field: &Identifier, env: &HoverEnv<'_>) -> HoverInfo {
     let field_type = match env.context {
         ClassContext::InstanceMethod(class) => env
             .hierarchy
-            .state_field_type(class.name.name.as_str(), field.name.as_str()),
-        ClassContext::StandaloneInstanceMethod(name) => {
-            env.hierarchy.state_field_type(name, field.name.as_str())
-        }
+            .inherited_field_type(class.name.name.as_str(), field.name.as_str()),
+        ClassContext::StandaloneInstanceMethod(name) => env
+            .hierarchy
+            .inherited_field_type(name, field.name.as_str()),
         _ => None,
     };
     let contents = if let Some(ty) = field_type {
@@ -3601,6 +3601,21 @@ mod tests {
         assert!(
             hover.contents.contains("RestartStrategy") && !hover.contents.contains('('),
             "Without an alias registry, hover must show the raw name with no expansion. Got: {}",
+            hover.contents
+        );
+    }
+
+    /// BT-7462: a field inherited from a generic class shows the type that the
+    /// subclass gives it, not the parameter it is declared with.
+    #[test]
+    fn hover_on_an_inherited_generic_field_shows_the_subclass_type() {
+        let source = "Actor subclass: Slot(T)\n  state: item :: T | Nil = nil\n\n\
+                      Slot(Integer) subclass: Box\n  read => self.item\n";
+        let offset = source.rfind("item").unwrap();
+        let hover = hover_at(source, pos_at(source, offset)).expect("hover on `self.item`");
+        assert!(
+            hover.contents.contains("`item :: Integer | Nil`"),
+            "{}",
             hover.contents
         );
     }
