@@ -454,7 +454,7 @@ Program rootSupervisor     // => nil
 - the `initialize` of the root supervisor
 - the `initialize` of an actor that they start
 
-`beamtalk run .` prints the errors that were logged with `Logger error:`; for status 0 it prints one line, since the service isn't running. An error that stops the start is reported in the same way, as a crash with status 1. In a workspace that is open already, only the start fails and the workspace goes on. A message to an actor, or a step that its `initialize` queued with `continueWith:`, holds up no start: there `Program exit: N` raises `program_exit_outside_entry`, except in a release.
+`beamtalk run .` prints the errors that were logged with `Logger error:`; for status 0 it prints one line, since the service isn't running. An error that stops the start is reported in the same way, as a crash with status 1. In a workspace that is open already, only the start fails and the workspace goes on. A message to an actor, or a step that its `initialize` queued with `continueWith:`, holds up no start: there `Program exit: N` raises `program_exit_outside_entry`. In a release it ends the program with `N` at once, and children that run already get no `terminate:`.
 
 ## Node
 

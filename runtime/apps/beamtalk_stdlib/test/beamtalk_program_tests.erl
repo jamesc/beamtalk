@@ -125,6 +125,28 @@ owned_exit_while_the_root_starts_records_the_status_test_() ->
      || From <- [Exit, InInitialize]
     ]).
 
+%% An actor that a `continueWith:` step spawns may exit just as the start ends. If the start
+%% has ended once the status is recorded, `start_root/2` may have missed it, so the exit
+%% stops the node itself.
+owned_exit_as_the_start_ends_stops_the_node_test_() ->
+    with_caps(?OWNED, [
+        fun() ->
+            meck:new([beamtalk_supervisor, beamtalk_script_harness], [passthrough]),
+            try
+                meck:expect(beamtalk_supervisor, root_starting, [], meck:seq([true, false])),
+                meck:expect(beamtalk_script_harness, stop_node, fun(Code) ->
+                    throw({stopped, Code})
+                end),
+                ?assertThrow(
+                    {stopped, 4}, in_actor(initialize, fun() -> beamtalk_program:exit(4) end)
+                )
+            after
+                meck:unload(),
+                beamtalk_script_harness:clear_stop_requested()
+            end
+        end
+    ]).
+
 %% Run `Fun` where a root supervisor runs its settings: this module stands in for the root's,
 %% whose `start_link/0` is `Fun`.
 while_root_starts(Fun) ->

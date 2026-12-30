@@ -149,6 +149,10 @@ children in order. What follows depends on the owner of the node:
   `beamtalk run .` then ends the node with `Code`, and a workspace that goes on without its
   application notes it.
 
+In a message of an actor or a `continueWith:` step the exit does not wait for the start,
+which may hang: where the program owns the node, it stops the node at once, and children
+that already run get no `terminate:`.
+
 Elsewhere no context lets `{beamtalk_script_exit, _}` escape as an uncaught throw from an
 actor or a test.
 
@@ -182,7 +186,12 @@ exit(Code) when is_integer(Code), Code >= 0, Code =< 255 ->
             beamtalk_script_harness:stop_node(Code);
         end_start ->
             beamtalk_script_harness:request_stop_after_start(Code),
-            throw({beamtalk_script_exit, Code});
+            %% `start_root/2` ends the starting state and then reads the status. If the state
+            %% has ended by now, it may have read too early, so the node is stopped here.
+            case beamtalk_supervisor:root_starting() of
+                true -> throw({beamtalk_script_exit, Code});
+                false -> beamtalk_script_harness:stop_node(Code)
+            end;
         no_session ->
             Err0 = beamtalk_error:new(program_exit_outside_entry, 'Program', 'exit:'),
             Err1 = beamtalk_error:with_details(Err0, #{status => Code}),

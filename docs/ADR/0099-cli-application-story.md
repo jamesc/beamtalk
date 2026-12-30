@@ -451,7 +451,9 @@ under `beamtalk run .`. No harness is on the call chain of a start, so
 | a workspace that goes on without its application | throws; only the start fails |
 
 A message to an actor and a `continueWith:` step hold up no start, so in a `shared`
-workspace they still raise `program_exit_outside_entry`.
+workspace they still raise `program_exit_outside_entry`. In a release they stop the node
+at once, without waiting for a start that may hang. OTP does not stop an application that
+is still starting, so its running children then get no `terminate:`.
 
 ### Amendment to the `Console` surface (BT-6935): terminal detection
 
