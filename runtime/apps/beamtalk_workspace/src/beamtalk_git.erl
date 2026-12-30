@@ -627,7 +627,7 @@ made_branch(Name, {ok, Output, Code}, Project) ->
     %% switch, and 128 when it refused, as for a name that is taken.
     case current_branch(git_new_branch, last_look(Project)) of
         {ok, Name} when Code =:= 1 ->
-            {ok, #{branch => Name, hook => printable(string:trim(Output))}};
+            {ok, #{branch => Name, hook => string:trim(printable(Output))}};
         _ ->
             {error, exit_error(git_new_branch, Code, with_stderr(<<"git switch failed">>, Output))}
     end.
@@ -1546,7 +1546,8 @@ is_not_a_repo(Stderr) ->
 %% Append trimmed stderr to a base message when present.
 -spec with_stderr(binary(), binary()) -> binary().
 with_stderr(Base, Extra) ->
-    case string:trim(Extra) of
+    %% Made text first: `string:trim/1` crashes on other bytes.
+    case string:trim(printable(Extra)) of
         <<>> -> Base;
         Trimmed -> <<Base/binary, ": ", Trimmed/binary>>
     end.

@@ -541,12 +541,23 @@ new_branch_has_no_upstream(#{top := Top}) ->
 hook_after_switch(#{top := Top}) ->
     Hook = filename:join(Top, ".git/hooks/post-checkout"),
     ok = filelib:ensure_dir(Hook),
-    ok = file:write_file(Hook, <<"#!/bin/sh\necho the hook minds >&2\nexit 3\n">>),
+    %% The odd byte is Latin-1, which is no UTF-8.
+    ok = file:write_file(Hook, <<"#!/bin/sh\nprintf 'the hook minds \\351a' >&2\nexit 3\n">>),
     ok = file:change_mode(Hook, 8#755),
     {value, #{<<"branch">> := <<"x">>, <<"hook">> := Said}} = new_branch(<<"x">>),
-    ?assertNotEqual(nomatch, binary:match(Said, <<"the hook minds">>)),
+    ?assertNotEqual(nomatch, binary:match(Said, <<"the hook minds éa"/utf8>>)),
     %% Refused before the switch, with the hook still there.
     ?assertMatch({error, _}, new_branch(<<"x">>)),
+    %% The same from a hook before a commit, on both of its outputs.
+    Before = filename:join(Top, ".git/hooks/pre-commit"),
+    ok = file:write_file(
+        Before, <<"#!/bin/sh\nprintf 'one \\351a'\nprintf 'two \\351a' >&2\nexit 1\n">>
+    ),
+    ok = file:change_mode(Before, 8#755),
+    ok = file:write_file(filename:join(Top, "hooked.bt"), <<"x\n">>),
+    git(Top, ["add", "hooked.bt"]),
+    {error, NoCommit} = beamtalk_git:git_commit(<<"Hooked">>),
+    assert_says(<<"two éa"/utf8>>, NoCommit),
     %% Stopped when its time was up: git had made the branch, or it hadn't.
     Late = {error, beamtalk_error:new(timeout, 'Git', git_new_branch)},
     Project = #{
@@ -561,6 +572,10 @@ hook_after_switch(#{top := Top}) ->
     ?assertMatch(
         {ok, #{branch := <<"x">>, hook := <<"no">>}},
         beamtalk_git:made_branch(<<"x">>, {ok, <<"no">>, 1}, Project)
+    ),
+    ?assertMatch(
+        {ok, #{hook := <<"la école"/utf8>>}},
+        beamtalk_git:made_branch(<<"x">>, {ok, <<"la ", 16#e9, "cole\n">>, 1}, Project)
     ).
 
 branch_alone(#{top := Top}) ->
