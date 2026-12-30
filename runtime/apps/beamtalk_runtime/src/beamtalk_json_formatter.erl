@@ -67,7 +67,20 @@ format_json(Level, Msg, Meta) ->
     %% Append extra metadata fields (reason, stacktrace, etc.) not already handled
     Fields7 = append_extra_meta(Meta, Fields6),
     Json = iolist_to_binary(json:encode(maps:from_list(lists:reverse(Fields7)))),
-    [Json, $\n].
+    [escape_controls(Json), $\n].
+
+%% `json` escapes only what the format demands. A terminal may act on DEL and C1 too.
+-spec escape_controls(binary()) -> binary().
+escape_controls(Json) ->
+    <<
+        <<
+            (case beamtalk_log_format:is_control(Char) of
+                true -> beamtalk_error:format_text("\\u~4.16.0B", [Char]);
+                false -> <<Char/utf8>>
+            end)/binary
+        >>
+     || <<Char/utf8>> <= Json
+    >>.
 
 -doc "Validate formatter configuration. Accepts any config.".
 -spec check_config(logger:formatter_config()) -> ok | {error, term()}.
@@ -325,37 +338,25 @@ A key with the name of a field that is there already gets the prefix `meta_`.
 -spec append_extra_meta(map(), [{binary(), term()}]) -> [{binary(), term()}].
 append_extra_meta(Meta, Fields) ->
     Dominated = [
-        time,
-        pid,
-        gl,
-        file,
-        line,
-        mfa,
         domain,
-        report_cb,
-        error_logger,
-        logger_formatter,
         beamtalk_class,
         beamtalk_selector,
         %% `beamtalk_log_files:files_only/1`
         beamtalk_log_files_only
+        | beamtalk_log_format:logger_keys()
     ],
     Extra = maps:without(Dominated, Meta),
     maps:fold(
         fun(Key, Value, Acc) ->
-            maybe_add(free_name(key_to_binary(Key), Acc), format_extra_value(Key, Value), Acc)
+            %% BT-7500: it must not replace a field, such as the level or the message.
+            Name = beamtalk_log_format:free_name(
+                key_to_binary(Key), fun(Taken) -> lists:keymember(Taken, 1, Acc) end
+            ),
+            maybe_add(Name, format_extra_value(Key, Value), Acc)
         end,
         Fields,
         Extra
     ).
-
-%% BT-7500: metadata must not replace a field, such as the level or the message.
--spec free_name(binary(), [{binary(), term()}]) -> binary().
-free_name(Name, Fields) ->
-    case lists:keymember(Name, 1, Fields) of
-        true -> free_name(<<"meta_", Name/binary>>, Fields);
-        false -> Name
-    end.
 
 -doc """
 Format an extra metadata value for JSON output.
@@ -388,7 +389,7 @@ format_extra_value(stacktrace, Stack) ->
         end,
     [raw_text_frame(Text)];
 format_extra_value(_Key, Value) when is_binary(Value) ->
-    Value;
+    beamtalk_primitive:ensure_utf8(Value);
 format_extra_value(_Key, Value) when is_atom(Value) ->
     atom_to_binary(Value, utf8);
 format_extra_value(_Key, Value) when is_integer(Value) ->
@@ -422,7 +423,7 @@ user-supplied metadata (e.g. from Beamtalk Dictionary) may use binaries.
 """.
 -spec key_to_binary(atom() | binary()) -> binary().
 key_to_binary(Key) when is_atom(Key) -> atom_to_binary(Key, utf8);
-key_to_binary(Key) when is_binary(Key) -> Key;
+key_to_binary(Key) when is_binary(Key) -> beamtalk_primitive:ensure_utf8(Key);
 key_to_binary(Key) -> beamtalk_error:term_text(Key).
 
 -doc "Conditionally prepend a key-value pair if the value is not undefined.".

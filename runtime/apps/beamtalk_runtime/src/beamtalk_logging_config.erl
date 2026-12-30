@@ -81,19 +81,6 @@ Every filter fun registered with `logger` is an external fun
 %% does not make the node collect garbage.
 -define(TARGETS_FLAG, beamtalk_debug_targets_active).
 
-%% The metadata keys of `logger`, and what a program's own of that name is called.
--define(LOGGER_KEYS, [
-    {pid, meta_pid},
-    {gl, meta_gl},
-    {time, meta_time},
-    {mfa, meta_mfa},
-    {file, meta_file},
-    {line, meta_line},
-    {report_cb, meta_report_cb},
-    {error_logger, meta_error_logger},
-    {logger_formatter, meta_logger_formatter}
-]).
-
 %% The name of the process that changes the log (`one_at_a_time/1`).
 -define(LOG_CHANGE, beamtalk_log_change).
 
@@ -218,7 +205,7 @@ log(Level, Message, Meta) ->
                     true -> "~ts";
                     false -> "~tp"
                 end,
-            log_allowed(Level, Format, [Msg], beamtalk_primitive:deep_unwrap_strings(SendMeta));
+            log_allowed(Level, Format, [Msg], SendMeta);
         false ->
             ok
     end,
@@ -226,18 +213,26 @@ log(Level, Message, Meta) ->
 
 %% BT-7500: OTP and the formatters read these keys of the metadata as their own, so a
 %% program that sets one gets another. The compiler's `domain`, `beamtalk_class` and
-%% `beamtalk_selector` replace the program's already.
+%% `beamtalk_selector` replace the program's already. Strings are unwrapped here too.
 -spec program_meta(map()) -> map().
-program_meta(Meta) ->
+program_meta(Meta0) ->
     lists:foldl(
-        fun({Key, Name}, Acc) ->
+        fun(Key, Acc) ->
             case Acc of
-                #{Key := Value} -> (maps:remove(Key, Acc))#{Name => Value};
-                #{} -> Acc
+                #{Key := Value} ->
+                    %% A binary, as a String key is by now. The JSON formatter tells
+                    %% it from a Symbol key of the same name.
+                    Name = beamtalk_log_format:free_name(
+                        <<"meta_", (atom_to_binary(Key))/binary>>,
+                        fun(Taken) -> is_map_key(Taken, Acc) end
+                    ),
+                    (maps:remove(Key, Acc))#{Name => Value};
+                #{} ->
+                    Acc
             end
         end,
-        Meta,
-        ?LOGGER_KEYS
+        beamtalk_primitive:deep_unwrap_strings(Meta0),
+        beamtalk_log_format:logger_keys()
     ).
 
 %% Log without a second look at the primary level. OTP's contract asks for the
@@ -390,8 +385,8 @@ event of a process that a caller on another node started (`bin/<name> rpc`),
 which OTP sends to that caller's node instead; a node's log must hold what
 happens on the node, as the workspace's log file does, so that filter goes. A
 handler with other filters (a `sys.config` that chose its own) is left as it is.
-The lines look as before, but with control characters escaped
-(`beamtalk_text_formatter`).
+The lines look as before, but with control characters escaped and every line after an
+event's first indented (`beamtalk_text_formatter`).
 """.
 -spec admit_beamtalk_events() -> ok.
 admit_beamtalk_events() ->

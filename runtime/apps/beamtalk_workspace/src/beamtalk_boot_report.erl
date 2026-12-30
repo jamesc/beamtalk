@@ -233,12 +233,13 @@ drop_oldest(Size) when Size > ?MAX_MESSAGES ->
 drop_oldest(_) ->
     ok.
 
-%% A message may hold any bytes, such as those of a file. What isn't text ends it here.
+%% A message may hold any bytes, such as those of a file. What isn't text ends it here,
+%% and a terminal gets no control character of it.
 -spec whole(unicode:chardata()) -> binary().
 whole(Text) ->
     case unicode:characters_to_binary(Text) of
-        Whole when is_binary(Whole) -> Whole;
-        {_, Good, _} -> <<Good/binary, "…"/utf8>>
+        Whole when is_binary(Whole) -> beamtalk_text_formatter:escape(Whole);
+        {_, Good, _} -> <<(beamtalk_text_formatter:escape(Good))/binary, "…"/utf8>>
     end.
 
 -spec logged(first | integer()) -> [binary()].

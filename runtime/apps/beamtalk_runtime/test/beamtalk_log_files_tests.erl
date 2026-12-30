@@ -442,7 +442,15 @@ metadata_cannot_forge_a_line(Dir) ->
     Requests = add(Dir, requests, #{}),
     Year = {beamtalk_string, <<"1999">>},
     send(warning, <<"real">>, #{
-        log => requests, time => Year, gl => 1, pid => 2, line => 3, level => debug, msg => Year
+        log => requests,
+        %% The program has a key of that name, too.
+        {beamtalk_string, <<"meta_time">>} => 7,
+        time => Year,
+        gl => 1,
+        pid => 2,
+        line => 3,
+        level => debug,
+        msg => Year
     }),
     [Line] = lines(Requests),
     Decoded = json:decode(Line),
@@ -450,7 +458,8 @@ metadata_cannot_forge_a_line(Dir) ->
         #{
             <<"level">> := <<"warning">>,
             <<"msg">> := <<"real">>,
-            <<"meta_time">> := <<"1999">>,
+            <<"meta_time">> := <<"7">>,
+            <<"meta_meta_time">> := <<"1999">>,
             <<"meta_msg">> := <<"1999">>,
             <<"meta_gl">> := <<"1">>,
             <<"meta_pid">> := <<"2">>,

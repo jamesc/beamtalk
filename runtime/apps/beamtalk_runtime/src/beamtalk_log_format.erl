@@ -20,7 +20,10 @@ Extracted to avoid duplicating identical logic between
     format_mfa/1,
     format_mfa_or/2,
     report_chardata/2,
-    to_binary/1
+    to_binary/1,
+    logger_keys/0,
+    free_name/2,
+    is_control/1
 ]).
 
 -doc "Format the timestamp from OTP logger metadata as an ISO 8601 UTC binary.".
@@ -69,6 +72,31 @@ format_mfa_or({M, F, A} = Mfa, _Default) when is_atom(M), is_atom(F), is_integer
     beamtalk_stack_frame:raw_mfa(Mfa);
 format_mfa_or(_, Default) ->
     Default.
+
+-doc """
+The metadata keys that `logger` sets itself, besides `domain`. A `Logger` send can't
+set them (`beamtalk_logging_config:log/3`), so they never hold a program's term, and
+`beamtalk_value_redaction` relies on that.
+""".
+-spec logger_keys() -> [atom()].
+logger_keys() ->
+    [pid, gl, time, mfa, file, line, report_cb, error_logger, logger_formatter].
+
+-doc """
+`Name`, with the prefix `meta_` as often as it takes until `IsTaken` says no: what a
+key of a program's metadata is called if the log has one of that name (BT-7500).
+""".
+-spec free_name(binary(), fun((binary()) -> boolean())) -> binary().
+free_name(Name, IsTaken) ->
+    case IsTaken(Name) of
+        true -> free_name(<<"meta_", Name/binary>>, IsTaken);
+        false -> Name
+    end.
+
+-doc "Whether a terminal may act on a character: C0, DEL and C1, a tab and a line feed too.".
+-spec is_control(char()) -> boolean().
+is_control(Char) ->
+    Char < 16#20 orelse (Char >= 16#7F andalso Char =< 16#9F).
 
 -doc "Encode a log's text as UTF-8. What comes after bytes that are no text is left out.".
 -spec to_binary(unicode:chardata()) -> binary().

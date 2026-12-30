@@ -16,14 +16,15 @@ to forge a line (BT-7500).
 """.
 
 -export([format/2, check_config/1]).
+%% For a log's text that is printed in another way.
+-export([escape/1]).
 
 %% Before a line of an event that is not its first.
 -define(INDENT, "    ").
 
 -spec format(logger:log_event(), logger:formatter_config()) -> unicode:chardata().
 format(Event, Config) ->
-    Text = beamtalk_log_format:to_binary(logger_formatter:format(Event, Config)),
-    Escaped = <<<<(escape(Char))/binary>> || <<Char/utf8>> <= crlf_as_lf(Text)>>,
+    Escaped = escape(beamtalk_log_format:to_binary(logger_formatter:format(Event, Config))),
     case Config of
         #{single_line := false} -> indent(Escaped);
         _ -> Escaped
@@ -37,20 +38,25 @@ check_config(Config) ->
 crlf_as_lf(Text) ->
     binary:replace(Text, <<"\r\n">>, <<"\n">>, [global]).
 
-%% C0, DEL and C1, but for a tab and a line feed.
--spec escape(char()) -> binary().
-escape($\t) ->
+-doc "The text with its control characters as escapes, but for tabs and line feeds.".
+-spec escape(binary()) -> binary().
+escape(Text) ->
+    <<<<(escape_char(Char))/binary>> || <<Char/utf8>> <= crlf_as_lf(Text)>>.
+
+-spec escape_char(char()) -> binary().
+escape_char($\t) ->
     <<"\t">>;
-escape($\n) ->
+escape_char($\n) ->
     <<"\n">>;
-escape($\r) ->
+escape_char($\r) ->
     <<"\\r">>;
-escape($\e) ->
+escape_char($\e) ->
     <<"\\e">>;
-escape(Char) when Char < 16#20; Char >= 16#7F, Char =< 16#9F ->
-    beamtalk_error:format_text("\\x{~.16B}", [Char]);
-escape(Char) ->
-    <<Char/utf8>>.
+escape_char(Char) ->
+    case beamtalk_log_format:is_control(Char) of
+        true -> beamtalk_error:format_text("\\x{~.16B}", [Char]);
+        false -> <<Char/utf8>>
+    end.
 
 %% The line feed at the end starts no line.
 -spec indent(binary()) -> binary().

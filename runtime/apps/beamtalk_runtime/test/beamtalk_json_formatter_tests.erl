@@ -362,6 +362,24 @@ format_extra_meta_handles_binary_keys_test() ->
     Decoded = decode_event(Event),
     ?assertEqual(<<"42">>, maps:get(<<"prompt_length">>, Decoded)).
 
+%% BT-7500: `json` leaves DEL and C1 as they are, and raises on bytes that are no text.
+format_escapes_what_a_terminal_acts_on_test() ->
+    Event = #{
+        level => info,
+        msg => {string, <<"a", 16#9B/utf8, "2K", 16#7F, "ü"/utf8>>},
+        meta => #{time => 0, body => <<16#FF>>, <<16#FE>> => 1}
+    },
+    Line = iolist_to_binary(beamtalk_json_formatter:format(Event, #{})),
+    ?assertMatch({_, _}, binary:match(Line, <<"a\\u009B2K\\u007Fü"/utf8>>)),
+    ?assertMatch(
+        #{
+            <<"msg">> := <<"a", 16#9B/utf8, "2K", 16#7F, "ü"/utf8>>,
+            <<"body">> := <<"<<FF>>">>,
+            <<"<<FE>>">> := <<"1">>
+        },
+        json:decode(string:trim(Line))
+    ).
+
 %% BT-7500: a line can't be made to show another level, message or time.
 format_extra_meta_replaces_no_field_test() ->
     Decoded = decode_event(#{
