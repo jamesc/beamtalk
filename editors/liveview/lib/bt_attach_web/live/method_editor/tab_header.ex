@@ -10,7 +10,7 @@ defmodule BtAttachWeb.Live.MethodEditor.TabHeader do
 
   """
 
-  alias BtAttachWeb.Live.MethodEditor.Signature
+  alias BtAttachWeb.Live.Signature
   alias BtAttachWeb.Live.SystemBrowser
 
   # BT-2588: the `id="method-editor-form"` hook wiring, shared verbatim

@@ -5,7 +5,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
   @moduledoc """
   Tests in `/next`: running all of them or those of one class, and what came of it.
 
-  `BtAttachWeb.Live.TestRunner` runs and stops them. It knows the last run only;
+  `BtAttachWeb.Live.TestRuns` runs and stops them. It knows the last run only;
   this module keeps the last result of every class, so running one class again does
   not lose what is known about the others.
 
@@ -23,11 +23,11 @@ defmodule BtAttachWeb.Live.Next.Tests do
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.TestFiles
   alias BtAttachWeb.Live.RequestContext
-  alias BtAttachWeb.Live.TestRunner
+  alias BtAttachWeb.Live.TestRuns
 
   def init_assigns do
     %{
-      # What `TestRunner` reads and writes.
+      # What `TestRuns` reads and writes.
       test_classes: nil,
       test_results: nil,
       tests_error: nil,
@@ -141,8 +141,8 @@ defmodule BtAttachWeb.Live.Next.Tests do
     socket = assign(socket, test_of: of, test_results: nil)
 
     case of do
-      :all -> TestRunner.handle_event("run_tests", %{}, socket)
-      class -> TestRunner.handle_event("run_test_class", %{"class" => class}, socket)
+      :all -> {:noreply, TestRuns.run(socket, nil)}
+      class -> {:noreply, TestRuns.run(socket, class)}
     end
   end
 
@@ -153,10 +153,10 @@ defmodule BtAttachWeb.Live.Next.Tests do
     do: {:noreply, socket |> assign(:test_loaded, false) |> TestFiles.start(nil, :nothing)}
 
   @doc "Stop the run, or the load."
-  def stop(%{assigns: assigns} = socket, params) do
+  def stop(%{assigns: assigns} = socket) do
     if TestFiles.loading?(assigns),
       do: {:noreply, TestFiles.stop(socket)},
-      else: TestRunner.handle_event("tests_stop", params, socket)
+      else: {:noreply, TestRuns.stop(socket)}
   end
 
   @doc "Go on after the load of the test files that this page has shown has ended."
@@ -207,7 +207,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
   defp run_loaded(%{assigns: %{test_sure: true}} = socket, of), do: run(socket, of)
   defp run_loaded(socket, of), do: unless_running(socket, of, true, &run/2)
 
-  @doc "Take over what `TestRunner` was answered, once a run has ended."
+  @doc "Take over what `TestRuns` was answered, once a run has ended."
   def finish(%{assigns: %{test_results: nil}} = socket), do: socket
 
   def finish(%{assigns: %{test_of: of, test_results: results, rows: rows}} = socket) do

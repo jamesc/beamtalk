@@ -472,37 +472,6 @@ defmodule BtAttachWeb.WorkspaceNativeModulesTest do
     end
   end
 
-  # BT-2668: the path-cleaning that keeps the absolute host path off-screen. Unit
-  # test of the relativiser directly (it runs on whatever path the runtime op
-  # returns), independent of the rendered viewer above.
-  describe "clean_native_path/1 (BT-2668)" do
-    alias BtAttachWeb.Live.SystemBrowser
-
-    test "relativises an absolute build path to a recognisable source root" do
-      assert SystemBrowser.clean_native_path(
-               "/home/james/source/proj/_build/default/deps/http/native/x.erl"
-             ) == "deps/http/native/x.erl"
-
-      assert SystemBrowser.clean_native_path("/opt/app/apps/beamtalk_stdlib/src/y.erl") ==
-               "apps/beamtalk_stdlib/src/y.erl"
-    end
-
-    test "leaves an already-relative path untouched" do
-      assert SystemBrowser.clean_native_path("deps/http/native/x.erl") ==
-               "deps/http/native/x.erl"
-    end
-
-    test "falls back to the basename for an absolute path with no known source root" do
-      assert SystemBrowser.clean_native_path("/home/james/scratch/foo.erl") == "foo.erl"
-    end
-
-    test "returns nil for the absent-path sentinels (no path leak)" do
-      assert SystemBrowser.clean_native_path(:null) == nil
-      assert SystemBrowser.clean_native_path(nil) == nil
-      assert SystemBrowser.clean_native_path("") == nil
-    end
-  end
-
   # Count non-overlapping occurrences of `needle` in `haystack` — proves a tab is
   # focused, not duplicated, when its module is re-opened.
   defp count_occurrences(haystack, needle) do

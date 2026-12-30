@@ -111,7 +111,7 @@ pub(crate) use operator_validators::{
     check_compiler_answered_methods, check_non_overridable_operator_methods,
 };
 pub(crate) use package_validators::{
-    TypeNames, check_package_qualifiers, check_superclass_packages, check_type_name_packages,
+    PackageNames, Unknown, check_package_qualifiers, check_type_name_packages,
 };
 pub(crate) use pending_call_validators::check_pending_call_receiver;
 pub(crate) use raw_message_validators::check_raw_messages;

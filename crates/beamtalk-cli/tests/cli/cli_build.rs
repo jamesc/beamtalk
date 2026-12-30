@@ -1045,18 +1045,34 @@ fn a_package_qualified_type_builds_runs_and_is_checked() {
         .success()
         .stdout(contains("1 passed"));
 
-    std::fs::write(
-        app.join("src/App.bt"),
-        "Object subclass: App\n  \
-         class sizeOf: w :: qualifier_dep@Gadget -> Integer => w size\n",
-    )
-    .unwrap();
+    // BT-7434: `beamtalk run` says that the package is wrong.
     cli_common::beamtalk()
         .current_dir(&app)
-        .arg("check")
+        .args(["run", "qualifier_dep@App", "go"])
         .assert()
-        .failure()
-        .stderr(contains("No class is called").and(contains("qualifier_dep@Gadget")));
+        .code(1)
+        .stderr(contains(
+            "No class is called `qualifier_dep@App`.\n\
+             Hint: The loaded class App is not from package 'qualifier_dep'",
+        ));
+
+    // An unknown class of a known package is an error, as a type and in an expression.
+    for method in [
+        "class sizeOf: w :: qualifier_dep@Gadget -> Integer => w size",
+        "class make => qualifier_dep@Gadget new",
+    ] {
+        std::fs::write(
+            app.join("src/App.bt"),
+            format!("Object subclass: App\n  {method}\n"),
+        )
+        .unwrap();
+        cli_common::beamtalk()
+            .current_dir(&app)
+            .arg("check")
+            .assert()
+            .failure()
+            .stderr(contains("No class is called").and(contains("qualifier_dep@Gadget")));
+    }
 }
 
 #[test]

@@ -22,7 +22,7 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
   alias BtAttachWeb.Live.MethodEditor
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.SystemBrowser
-  alias BtAttachWeb.Live.TestRunner
+  alias BtAttachWeb.Live.TestRuns
   alias BtAttachWeb.Live.WorkspaceSession
 
   @doc false
@@ -80,7 +80,7 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
       # BT-5827: on Reconnect, stop the test run still going and keep the
       # cancel chain, so the first run after it waits for every earlier one to
       # stop. A no-op on a first bind (nothing has run yet).
-      |> TestRunner.stop_for_rebind()
+      |> TestRuns.stop_for_rebind()
       |> assign(:connected, true)
       |> assign(:workspace_lost, nil)
       |> assign(:reconnect_error, nil)
@@ -132,7 +132,7 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
       # `load_tests` result) or `nil` (discovery, or nothing yet). Lets a
       # `:test_discover` fold that lands after a `:test_op` result (the tab-open
       # discovery was never cancelled and completes later — see
-      # `TestRunner.apply_test_classes/3`) tell "my own stale error/success"
+      # `TestRuns.apply_test_classes/3`) tell "my own stale error/success"
       # apart from "a fresher run/load error I must not clobber".
       |> assign(:tests_error_owner, nil)
       # BT-5849: a test load's warnings (class collisions, a protocol recheck
@@ -151,9 +151,9 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
       # sent. Kept across a re-bind (BT-5827), so it is not reset here.
       # BT-2599: a transient flag for the off-socket `:test_discover` catalogue
       # discovery — true only while a partial-load re-discovery is in flight so
-      # `TestRunner.handle_async(:test_discover, …)` keeps the partial-load
+      # `TestRuns.handle_async(:test_discover, …)` keeps the partial-load
       # `tests_error` banner across a successful re-discovery (see
-      # `TestRunner`'s `apply_test_classes/3`).
+      # `TestRuns`'s `apply_test_classes/3`).
       |> assign(:tests_discover_keep_error, false)
       # REPL tab (BT-2543): a classic TUI request→response scrollback with the
       # input pinned at the bottom. `:repl` is the scrollback stream (so long

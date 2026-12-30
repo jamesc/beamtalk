@@ -1100,12 +1100,12 @@
                   <tbody>
                     <tr :for={row <- @process_rows} class="process-row">
                       <td style={"padding-left: #{0.5 + row["depth"] * 1.25}rem"}>
-                        {BtAttachWeb.Live.Dock.Processes.label(row)}
+                        {BtAttachWeb.Live.ProcessTree.label(row)}
                       </td>
                       <td>{row["kind"]}</td>
                       <td>{row["class"]}</td>
                       <td>{if row["isSupervisor"] == true, do: row["childCount"], else: ""}</td>
-                      <td class="mono">{BtAttachWeb.Live.Dock.Processes.pid_text(row)}</td>
+                      <td class="mono">{BtAttachWeb.Live.ProcessTree.pid_text(row)}</td>
                     </tr>
                   </tbody>
                 </table>

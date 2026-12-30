@@ -5,6 +5,8 @@
 
 %%% **DDD Context:** Object System Context
 
+-include("beamtalk.hrl").
+
 -moduledoc """
 The one reader of a text that names a class (BT-7398): what a person or a tool writes for
 `Beamtalk classNamed:`, `Beamtalk help:`, `beamtalk run`, or the `class` of a REPL op, which
@@ -19,6 +21,7 @@ no "the only class with that name", so a wrong package is told and never ignored
     find/1,
     is_class_of_package/2,
     is_qualified/1,
+    not_found_error/1,
     not_from_package_hint/2
 ]).
 
@@ -66,6 +69,22 @@ find_name(Text) ->
 -spec is_qualified(binary()) -> boolean().
 is_qualified(Text) ->
     binary:match(Text, <<"@">>) =/= nomatch.
+
+-doc """
+The error for a `Text` that names no class, where there is no workspace to point at: the entry of
+`beamtalk run` or of an escript. For another package's class the hint says so.
+""".
+-spec not_found_error(binary()) -> #beamtalk_error{}.
+not_found_error(Text) ->
+    Error = beamtalk_error:with_message(
+        beamtalk_error:new(class_not_found, 'Program'), beamtalk_error:no_class_message(Text)
+    ),
+    case find(Text) of
+        {other_package, Class, Package} ->
+            beamtalk_error:with_hint(Error, not_from_package_hint(Class, Package));
+        _ ->
+            Error
+    end.
 
 -doc "The hint of an error about `Package@Name` when the loaded class `Name` is another package's.".
 -spec not_from_package_hint(atom(), binary()) -> binary().

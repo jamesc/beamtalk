@@ -1,12 +1,10 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
 
-defmodule BtAttachWeb.Live.MethodEditor.Signature do
+defmodule BtAttachWeb.Live.Signature do
   @moduledoc """
-  Reads a method's selector out of its source signature (BT-2606), for the
-  new-method tab's breadcrumb and pre-flight validation. Pure; extracted from
-  `BtAttachWeb.Live.MethodEditor` (BT-5112) with no behaviour change.
-
+  Reads a method's selector out of its source (BT-2606): what a new method will be
+  called, before it is accepted.
   """
 
   # Parse the selector from a method's source signature (BT-2606), returning

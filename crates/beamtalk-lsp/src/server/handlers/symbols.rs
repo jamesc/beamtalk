@@ -231,7 +231,7 @@ impl Backend {
     ///   are excluded so the result mirrors the MCP `list_classes`
     ///   "user" scope.
     ///
-    /// `json@Par` looks in package `json` only.
+    /// `json@Par` looks in package `json` only, and names its rows `json@Parser`.
     ///
     /// An empty query returns every user class; this matches MCP
     /// behaviour and the editor's "Ctrl-T with empty filter" UX.
@@ -271,9 +271,8 @@ impl Backend {
                         .name
                         .as_str()
                         .strip_suffix(" (class)")
-                        .unwrap_or(sym.name.as_str())
-                        .to_string();
-                    if !query_for_fallback.matches(&name, package.as_deref()) {
+                        .unwrap_or(sym.name.as_str());
+                    if !query_for_fallback.matches(name, package.as_deref()) {
                         continue;
                     }
                     let range = span_to_range(sym.span, &source);
@@ -282,7 +281,7 @@ impl Backend {
                         reason = "LSP SymbolInformation requires deprecated field"
                     )]
                     let info = SymbolInformation {
-                        name,
+                        name: query_for_fallback.label(name),
                         kind: SymbolKind::CLASS,
                         tags: None,
                         deprecated: None,

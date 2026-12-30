@@ -23,11 +23,11 @@ defmodule BtAttachWeb.NextLive do
   require Logger
 
   import BtAttachWeb.Live.Next.Components
-  import BtAttachWeb.Live.ShellComponents, only: [logout: 1]
 
   alias BtAttach.Agent.Turns
   alias BtAttach.Facade
   alias BtAttach.Workspace
+  alias BtAttachWeb.Live.EditorHelp
   alias BtAttachWeb.Live.Evaluation
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.Next.About
@@ -56,8 +56,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Texts
   alias BtAttachWeb.Live.Next.Workspace, as: Work
   alias BtAttachWeb.Live.RequestContext
-  alias BtAttachWeb.Live.SystemBrowser
-  alias BtAttachWeb.Live.TestRunner
+  alias BtAttachWeb.Live.TestRuns
   alias BtAttachWeb.Live.Warnings
   alias BtAttachWeb.Live.WorkspaceSession
 
@@ -153,7 +152,7 @@ defmodule BtAttachWeb.NextLive do
       |> assign(session_id: session_id, session_pid: pid, watched: nil)
       |> WorkspaceSession.monitor(pid)
       # A run that the lost session started must not report to this one.
-      |> TestRunner.stop_for_rebind()
+      |> TestRuns.stop_for_rebind()
       |> Tests.forget()
       |> Work.resume()
       |> Code.load_rows()
@@ -480,15 +479,10 @@ defmodule BtAttachWeb.NextLive do
   # ⌘-click in the editor: the class, or everything that has the selector.
   def handle_event("goto_definition", %{"token" => token} = params, socket)
       when is_binary(token) do
-    context =
-      for {key, name} <- [code: "code", before: "before", suffix: "suffix"], into: %{} do
-        {key, if(is_binary(params[name]), do: params[name], else: "")}
-      end
-
     if Enum.any?(socket.assigns.rows, &(&1["name"] == token)) do
       {:noreply, push_patch(socket, to: Paths.class(token))}
     else
-      case SystemBrowser.goto_selector(socket, token, context) do
+      case EditorHelp.selector(socket, token, params) do
         nil -> {:noreply, socket}
         selector -> {:noreply, push_patch(socket, to: Paths.uses(selector))}
       end
@@ -726,7 +720,7 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("run_test_class", %{"class" => class}, socket) when is_binary(class),
     do: Tests.start(socket, class)
 
-  def handle_event("tests_stop", params, socket), do: Tests.stop(socket, params)
+  def handle_event("tests_stop", _params, socket), do: Tests.stop(socket)
 
   # A message with parts missing or of another kind: ignored, not a crash.
   def handle_event(_event, _params, socket), do: {:noreply, socket}
@@ -868,7 +862,7 @@ defmodule BtAttachWeb.NextLive do
       handle_async(:run, {:ok, {:command, Commands.stopped(state)}}, socket)
     else
       ctx = RequestContext.build(socket)
-      load = TestRunner.new_run_id()
+      load = TestRuns.new_run_id()
 
       {:noreply,
        socket
@@ -920,7 +914,7 @@ defmodule BtAttachWeb.NextLive do
     do: {:noreply, ProjectApplication.started(socket, result)}
 
   def handle_async(:test_op, result, socket) do
-    {:noreply, socket} = TestRunner.handle_async(:test_op, result, socket)
+    {:noreply, socket} = TestRuns.handle_async(:test_op, result, socket)
     {:noreply, Tests.finish(socket)}
   end
 
@@ -940,7 +934,7 @@ defmodule BtAttachWeb.NextLive do
   end
 
   def handle_async(:test_discover, result, socket),
-    do: TestRunner.handle_async(:test_discover, result, socket)
+    do: TestRuns.handle_async(:test_discover, result, socket)
 
   # What ran has given `outcome`; the next statement goes on, or nothing runs.
   defp listed(socket, outcome, answer) do
@@ -1065,7 +1059,7 @@ defmodule BtAttachWeb.NextLive do
   def handle_info(:next_actors, socket), do: {:noreply, Objects.read_actors(socket)}
 
   def handle_info({:test_runs_unstopped, _runs} = message, socket),
-    do: TestRunner.handle_info(message, socket)
+    do: TestRuns.handle_info(message, socket)
 
   def handle_info({:DOWN, ref, :process, _pid, _reason}, socket) do
     if ref == socket.assigns[:session_monitor],
@@ -1120,14 +1114,20 @@ defmodule BtAttachWeb.NextLive do
     end
   end
 
-  defp editor_event(event, params, socket),
-    do:
-      SystemBrowser.handle_event(event, params, assign(socket, :tabs, edited_tab(socket.assigns)))
+  defp editor_event("complete", params, socket),
+    do: {:reply, EditorHelp.complete(socket, params), socket}
 
-  defp edited_tab(%{editing: %{key: {class, side, _}}}),
-    do: [%{id: "next", kind: :method, class: class, side: side}]
+  defp editor_event("hover", params, socket),
+    do: {:reply, EditorHelp.hover(socket, params, edited(socket.assigns, params)), socket}
 
-  defp edited_tab(_assigns), do: []
+  defp editor_event("diagnostics", params, socket),
+    do: {:reply, EditorHelp.diagnostics(socket, params), socket}
+
+  # The class of the open edit, when it is its editor that asks.
+  defp edited(%{editing: %{key: {class, side, _}}}, %{"tab_id" => "next"}),
+    do: %{class: class, side: side}
+
+  defp edited(_assigns, _params), do: %{}
 
   # ── For the template ────────────────────────────────────────────────────────
 

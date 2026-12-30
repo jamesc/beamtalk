@@ -57,4 +57,29 @@ defmodule BtAttachWeb.Live.Next.NativeTest do
     assert tokens(Native.lines("f(\"never closed")) == []
     assert text(Native.lines("f(\"never closed\n x")) == "f(\"never closed\n x"
   end
+
+  describe "clean_path/1 (BT-2668)" do
+    test "relativises an absolute build path to a recognisable source root" do
+      assert Native.clean_path("/home/james/source/proj/_build/default/deps/http/native/x.erl") ==
+               "deps/http/native/x.erl"
+
+      assert Native.clean_path("/opt/app/apps/beamtalk_stdlib/src/y.erl") ==
+               "apps/beamtalk_stdlib/src/y.erl"
+    end
+
+    test "leaves an already-relative path untouched" do
+      assert Native.clean_path("deps/http/native/x.erl") ==
+               "deps/http/native/x.erl"
+    end
+
+    test "falls back to the basename for an absolute path with no known source root" do
+      assert Native.clean_path("/home/james/scratch/foo.erl") == "foo.erl"
+    end
+
+    test "returns nil for the absent-path sentinels (no path leak)" do
+      assert Native.clean_path(:null) == nil
+      assert Native.clean_path(nil) == nil
+      assert Native.clean_path("") == nil
+    end
+  end
 end

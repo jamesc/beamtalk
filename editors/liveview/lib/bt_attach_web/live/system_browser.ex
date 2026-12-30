@@ -91,8 +91,10 @@ defmodule BtAttachWeb.Live.SystemBrowser do
   require Logger
 
   alias BtAttach.Facade
+  alias BtAttachWeb.Live.EditorHelp
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.MethodEditor
+  alias BtAttachWeb.Live.Next.Native
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.SystemBrowser.NavQuery
   alias BtAttachWeb.Live.SystemBrowser.View
@@ -138,133 +140,18 @@ defmodule BtAttachWeb.Live.SystemBrowser do
   @doc false
   def __system_browser_events__, do: @system_browser_events
 
-  # Backend-driven autocomplete (BT-2544): the CodeMirror editors' autocomplete
-  # CompletionSource round-trips the current line up to the caret; we answer with
-  # ranked candidates from the live session via the `complete` op (receiver-aware:
-  # class names, selectors for a known receiver, session bindings, pseudo-vars).
-  # `:read` capability — completion runs no user code — so the Observer role
-  # completes too. We `{:reply, …}` on the same event so CodeMirror resolves its
-  # async source; an unreachable workspace, a denied op, or a missing session all
-  # degrade to an empty list (autocomplete simply shows nothing).
-  def handle_event("complete", %{"code" => code}, %{assigns: %{session_pid: pid}} = socket)
-      when is_pid(pid) and is_binary(code) do
-    completions =
-      case Facade.dispatch(
-             :complete,
-             %{session_pid: pid, code: code},
-             RequestContext.build(socket)
-           ) do
-        {:ok, list} when is_list(list) -> list
-        _ -> []
-      end
+  def handle_event("complete", params, socket),
+    do: {:reply, EditorHelp.complete(socket, params), socket}
 
-    {:reply, %{"completions" => completions}, socket}
+  def handle_event("hover", params, socket) do
+    within = hover_self_context(socket, Map.get(params, "tab_id"))
+    {:reply, EditorHelp.hover(socket, params, within), socket}
   end
 
-  def handle_event("complete", _params, socket) do
-    {:reply, %{"completions" => []}, socket}
-  end
-
-  # Live-image hover (BT-2555): the CodeMirror editors' `hoverTooltip` source
-  # round-trips the editor line up to the hovered token; we answer with
-  # signature + doc-comment markdown from the live session via the `hover` op
-  # (a class name → its docs; a `Receiver selector` pair → that method's docs).
-  # `:read` capability — hover runs no user code — so the Observer role hovers
-  # too. We `{:reply, …}` on the same event so CodeMirror resolves its async
-  # tooltip source; an unreachable workspace, a denied op, a missing session, or
-  # nothing-to-show all degrade to an empty string (no tooltip is shown).
-  # `before` (lines above) and `suffix` (text after the hovered token) are the
-  # optional editor context that lets a hovered keyword part resolve its send's
-  # full keyword selector (BT-4343); a non-string is treated as absent.
-  #
-  # BT-4344: the op answers Markdown (the `:help` layout as an indented code
-  # block, a method's `///` doc-comment as authored), and the reply carries it
-  # rendered to HTML by `BtAttach.DocFormat` — the same escaped renderer the
-  # System Browser doc block uses — so a `## Options` section shows as a heading
-  # and bullets. DocFormat escapes all author text and emits only its own tags,
-  # which is what lets the tooltip insert the reply as HTML.
-  def handle_event("hover", %{"code" => code} = params, %{assigns: %{session_pid: pid}} = socket)
-      when is_pid(pid) and is_binary(code) do
-    hover =
-      case Facade.dispatch(
-             :hover,
-             %{
-               session_pid: pid,
-               code: code,
-               before: string_param(params, "before"),
-               suffix: string_param(params, "suffix")
-             }
-             |> Map.merge(hover_self_context(socket, Map.get(params, "tab_id"))),
-             RequestContext.build(socket)
-           ) do
-        {:ok, docs} when is_binary(docs) -> hover_html(docs)
-        _ -> ""
-      end
-
-    {:reply, %{"hover" => hover}, socket}
-  end
-
-  def handle_event("hover", _params, socket) do
-    {:reply, %{"hover" => ""}, socket}
-  end
-
-  # Live parse-only diagnostics (BT-2556): the CodeMirror editors'
-  # `@codemirror/lint` source round-trips the FULL buffer; we answer with
-  # error/warning ranges from the compiler's side-effect-free `diagnostics` path
-  # (parse + semantic check, NO codegen / install / eval / ChangeLog), so it is
-  # safe to fire as the buffer changes and is a `:read` op — the Observer role
-  # sees diagnostics too. We `{:reply, …}` on the same event so CodeMirror
-  # resolves its async lint source; an unreachable workspace, a denied op, or a
-  # bad shape, or a missing session all degrade to an empty list (no squiggles
-  # shown). The check runs in the session's context, like `complete`/`hover`, so
-  # a name the session has bound is not flagged (BT-6877); the client asks again
-  # when the bindings change (`lint_refresh`).
-  #
-  # Debounce lives on the CLIENT: the `@codemirror/lint` `linter(…, {delay})`
-  # only invokes this source after the editor has been idle, so rapid keystrokes
-  # never flood the workspace (the same pattern the LSP uses to debounce
-  # `didChange`). A server-side *drop* debounce would break the request/reply
-  # contract — a coalesced request's reply would never arrive — so the throttle
-  # is deliberately upstream of the round-trip, not in this handler.
-  def handle_event(
-        "diagnostics",
-        %{"code" => code} = params,
-        %{assigns: %{session_pid: pid}} = socket
-      )
-      when is_pid(pid) and is_binary(code) do
-    # `mode` (BT-2569) selects the parse grammar. The method-editor CmEditor sends
-    # "method" (a bare method body — `=>` is not a valid top-level token, so the
-    # default script grammar would false-positive); the Workspace + REPL editors
-    # send nothing. Forward the raw client value — the facade normalises it to a
-    # known binary ("method" | "expression"), the single boundary for every caller.
-    #
-    # `tab_id` (BT-4583) names the method-editor tab the buffer belongs to. A
-    # file-backed `:def` tab resolves to its class's source file, which rides
-    # the request as `source_path` so the check uses that file's project scope
-    # (`beamtalk.toml` `[diagnostics]` table, cross-file type aliases) — the
-    # scope `load-project` compiles it with. The path is looked up here, never
-    # taken from the client, so a crafted event can't point the compiler at an
-    # arbitrary file. The Workspace + REPL editors send no tab id → no path.
-    diagnostics =
-      case Facade.dispatch(
-             :diagnostics,
-             %{
-               session_pid: pid,
-               code: code,
-               mode: Map.get(params, "mode"),
-               source_path: diagnostics_source_path(socket, Map.get(params, "tab_id"))
-             },
-             RequestContext.build(socket)
-           ) do
-        {:ok, list} when is_list(list) -> list
-        _ -> []
-      end
-
-    {:reply, %{"diagnostics" => diagnostics}, socket}
-  end
-
-  def handle_event("diagnostics", _params, socket) do
-    {:reply, %{"diagnostics" => []}, socket}
+  # The editors ask again when the bindings change (`lint_refresh`, BT-6877).
+  def handle_event("diagnostics", params, socket) do
+    path = diagnostics_source_path(socket, Map.get(params, "tab_id"))
+    {:reply, EditorHelp.diagnostics(socket, params, path), socket}
   end
 
   # Panel visibility toggles (BT-2559): close/toggle the System Browser panel.
@@ -677,15 +564,7 @@ defmodule BtAttachWeb.Live.SystemBrowser do
   # than crashing or silently doing nothing — the graceful no-op the AC asks for.
   def handle_event("goto_definition", %{"token" => token} = params, socket)
       when is_binary(token) do
-    # `code` / `before` / `suffix` are the hover op's editor context (BT-4455);
-    # a non-string is treated as absent.
-    context = %{
-      code: string_param(params, "code"),
-      before: string_param(params, "before"),
-      suffix: string_param(params, "suffix")
-    }
-
-    {:noreply, run_goto_definition(socket, token, context)}
+    {:noreply, run_goto_definition(socket, token, params)}
   end
 
   def handle_event("goto_definition", _params, socket), do: {:noreply, socket}
@@ -1070,7 +949,7 @@ defmodule BtAttachWeb.Live.SystemBrowser do
             # stripped-source path would interpolate as ":null" (BT-2578).
             # BT-2668: clean the path to project-relative — never the absolute host
             # path.
-            source_file: clean_native_path(Map.get(r, "source_file")),
+            source_file: Native.clean_path(Map.get(r, "source_file")),
             source_origin: Map.get(r, "source_origin"),
             editable: Map.get(r, "editable") == true,
             content: nonempty_string(Map.get(r, "content")),
@@ -1141,7 +1020,7 @@ defmodule BtAttachWeb.Live.SystemBrowser do
       {:value, %{} = r} ->
         %{
           base
-          | source_file: clean_native_path(Map.get(r, "source_file")),
+          | source_file: Native.clean_path(Map.get(r, "source_file")),
             source_origin: Map.get(r, "source_origin"),
             content: nonempty_string(Map.get(r, "content"))
         }
@@ -1161,15 +1040,6 @@ defmodule BtAttachWeb.Live.SystemBrowser do
     do: shown_name == name and shown_package == package
 
   def alias_shown?(_assigns, _name, _package), do: false
-
-  # ADR 0164: the alias row's label — `Name`, or `Name(K, V)` for a parametric
-  # alias, the same head the VS Code sidebar shows (`workspaceTreeView.ts`
-  # `_typeAliasItem`). A row from an older runtime has no `params` key and
-  # reads as non-parametric. Public: the Type Aliases panel template calls it.
-  def alias_head(%{"name" => name, "params" => [_ | _] = params}),
-    do: "#{name}(#{Enum.join(params, ", ")})"
-
-  def alias_head(%{"name" => name}), do: name
 
   # ADR 0164: true when the row is in a cycle of its alias reference graph.
   def alias_recursive?(%{"recursive" => true}), do: true
@@ -1218,7 +1088,7 @@ defmodule BtAttachWeb.Live.SystemBrowser do
           | backing_module: Map.get(r, "backing_module"),
             # BT-2668: clean the path to project-relative — never the absolute host
             # path (the workspace may be remote / another user's machine).
-            source_file: clean_native_path(Map.get(r, "source_file")),
+            source_file: Native.clean_path(Map.get(r, "source_file")),
             source_origin: Map.get(r, "source_origin"),
             editable: Map.get(r, "editable") == true,
             content: nonempty_string(Map.get(r, "content")),
@@ -1312,39 +1182,13 @@ defmodule BtAttachWeb.Live.SystemBrowser do
     end
   end
 
-  # BT-2668: turn an absolute on-disk `.erl` path into a clean, project-relative
-  # one for display — never leak the host filesystem layout (the workspace may be
-  # remote / another user's machine). Strips the build/project prefix up to a
-  # recognisable source root (`apps/`, `deps/`, `src/`, `native/`, `lib/`) so a
-  # path like `/home/james/src/proj/deps/http/native/x.erl` shows as
-  # `deps/http/native/x.erl`. A path that is already relative is returned as-is; an
-  # absolute path with no recognisable root falls back to its basename so only the
-  # file name (not the directory tree) is shown. `nil`/`:null`/empty → nil (the
-  # honest "no path" state — the viewer then omits the path line).
-  @native_path_roots ~w(apps deps src native lib)
-  def clean_native_path(path) when is_binary(path) and path != "" do
-    if String.starts_with?(path, "/") do
-      segments = String.split(path, "/", trim: true)
-
-      case Enum.find_index(segments, &(&1 in @native_path_roots)) do
-        nil -> List.last(segments)
-        idx -> segments |> Enum.drop(idx) |> Enum.join("/")
-      end
-    else
-      # Already relative (no leading "/"): trust it as the project-relative form.
-      path
-    end
-  end
-
-  def clean_native_path(_), do: nil
-
   # ── go-to-definition resolution (BT-2666) ───────────────────────────────────
   #
   # Resolve a modifier-clicked symbol to a definition target and open it. The
   # class-then-selector order mirrors the LSP `definition_provider.rs`: a name
   # that is a loaded class is a class reference (→ its definition tab); anything
   # else is treated as a message send (→ its implementor(s)).
-  defp run_goto_definition(socket, token, context) do
+  defp run_goto_definition(socket, token, params) do
     cond do
       # An empty/blank token is a bare no-op (the JS never sends one — it only
       # fires on an identifier — but guard it without even a flash).
@@ -1360,7 +1204,7 @@ defmodule BtAttachWeb.Live.SystemBrowser do
         |> assign(nav_popover: nil)
 
       true ->
-        case goto_selector(socket, token, context) do
+        case EditorHelp.selector(socket, token, params) do
           nil -> goto_not_found(socket)
           selector -> open_implementor(socket, selector)
         end
@@ -1375,39 +1219,6 @@ defmodule BtAttachWeb.Live.SystemBrowser do
     socket.assigns
     |> Map.get(:browser_classes, [])
     |> Enum.any?(fn row -> Map.get(row, "name") == token end)
-  end
-
-  # The message selector the clicked token denotes:
-  #
-  #   * a KEYWORD part (the token ends in `:`, e.g. `fetch:` — the editor keeps
-  #     the colon) resolves to the send's FULL keyword selector (`fetch:options:`)
-  #     whichever part was clicked. That is the `keyword_selector` nav-query,
-  #     which runs the SAME recognizer cockpit hover uses (BT-4343), so strings,
-  #     comments, nested brackets and sends split across lines are handled in one
-  #     place. `before`/`suffix` are the editor context around the token.
-  #   * otherwise the bare token is a UNARY selector (e.g. `factorial`).
-  #
-  # An empty token, or a keyword part whose send does not resolve (inside a
-  # string/comment, an expression receiver), yields nil — "no definition", never
-  # a guess at a partial selector. The result is only ever fed to the
-  # `implementors` nav-query, whose `binary_to_existing_atom` guard turns an
-  # unknown selector into an empty result set, so a wrong guess is a graceful
-  # "no definition", never a crash.
-  @doc false
-  def goto_selector(socket, token, context) do
-    cond do
-      token == "" ->
-        nil
-
-      String.ends_with?(token, ":") ->
-        case Facade.dispatch(:keyword_selector, context, RequestContext.build(socket)) do
-          {:value, %{"selector" => selector}} when is_binary(selector) -> selector
-          _ -> nil
-        end
-
-      true ->
-        token
-    end
   end
 
   # Resolve a selector to its implementor(s) via the BT-2495 `implementors`
@@ -1453,22 +1264,5 @@ defmodule BtAttachWeb.Live.SystemBrowser do
   # lightweight status messages and self-dismisses.
   defp goto_not_found(socket) do
     put_flash(socket, :info, "No definition found.")
-  end
-
-  # Render the hover op's Markdown to an HTML string ("" when there is nothing
-  # to show, so no tooltip opens).
-  defp hover_html(docs) do
-    case BtAttach.DocFormat.to_html(docs) do
-      nil -> ""
-      safe -> Phoenix.HTML.safe_to_string(safe)
-    end
-  end
-
-  # An optional string event param; absent or non-string reads as "".
-  defp string_param(params, key) do
-    case Map.get(params, key) do
-      s when is_binary(s) -> s
-      _ -> ""
-    end
   end
 end
