@@ -2248,7 +2248,10 @@ protocol_tests(#{proto_bin := Proto}) ->
             ),
             Row = find_class_row(Value, Proto),
             ?assertNotEqual(undefined, Row),
-            ?assertEqual(true, maps:get(<<"is_protocol">>, Row))
+            ?assertEqual(true, maps:get(<<"is_protocol">>, Row)),
+            %% Of the module that defines it, not of the one that all protocols share.
+            Shared = binary:encode_hex(beamtalk_protocol_object:module_info(md5), lowercase),
+            ?assertNotEqual(Shared, maps:get(<<"code_md5">>, Row))
         end},
         {"browse-classes badges a stdlib protocol's source_origin as stdlib", fun() ->
             %% Origin resolves through the protocol's defining module, not the

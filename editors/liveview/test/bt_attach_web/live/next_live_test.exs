@@ -4081,7 +4081,8 @@ defmodule BtAttachWeb.NextLiveTest do
       row = %{
         "source_origin" => "project",
         "source_file" => "test/a.bt",
-        "superclass" => "TestCase"
+        "superclass" => "TestCase",
+        "code_md5" => "md5"
       }
 
       Stub.set_browse_classes([
@@ -4541,6 +4542,50 @@ defmodule BtAttachWeb.NextLiveTest do
       end
     end
 
+    test "a class whose code cannot be told apart is edited when it is loaded", %{conn: conn} do
+      results_by_class([{"LowerTest", "testA", "pass"}])
+
+      # Without a module, and in an older workspace.
+      for change <- [&Map.put(&1, "code_md5", :null), &Map.delete(&1, "code_md5")] do
+        Stub.set_browse_classes(Enum.map(elem(Stub.browse_classes(), 1), change))
+        view = open(conn, "/next/tests")
+        click_run(view, @all)
+        heard(view, %{}, :ChangeLogChanged)
+        assert listed?(view, "LowerTest", "passed", "good")
+        heard(view, %{className: :Counter})
+        assert listed?(view, "LowerTest", "passed, old")
+      end
+    end
+
+    test "a class that a test of `:test` makes is no edit", %{conn: conn} do
+      test = self()
+
+      Stub.set_run_tests(fn _class ->
+        send(test, {:running, self()})
+        receive do: (:go_on -> :ok)
+        tests = [%{"class" => "LowerTest", "name" => "testA", "status" => "pass"}]
+        {:ok, %{"tests" => tests}}
+      end)
+
+      view = open(conn, "/next/tests")
+      view |> form("#print-form", code: ":test") |> render_submit()
+      run = wait_for_run(view)
+      rows = elem(Stub.browse_classes(), 1)
+      Stub.set_browse_classes([%{"name" => "Scratch", "source_origin" => "project"} | rows])
+      loaded(view, "Scratch")
+      send(view.pid, :next_code)
+      render(view)
+      send(run, :go_on)
+      for _ <- 1..3, do: render_async(view)
+      assert listed?(view, "LowerTest", "passed", "good")
+    end
+
+    defp wait_for_run(view) do
+      assert_receive {:running, run}, 2_000
+      render(view)
+      run
+    end
+
     test "an edit is not missed when the classes cannot be read at first", %{conn: conn} do
       results_by_class([{"LowerTest", "testA", "pass"}])
       view = open(conn, "/next/tests")
@@ -4883,7 +4928,7 @@ defmodule BtAttachWeb.NextLiveTest do
       do: Stub.put_test_files([Stub.test_file_class("UnloadedTest", @tests_of_counter)], state)
 
     defp now_loaded(names \\ ["UnloadedTest"]) do
-      row = %{"superclass" => "TestCase", "is_test" => true}
+      row = %{"superclass" => "TestCase", "is_test" => true, "code_md5" => "md5"}
       row = Map.merge(row, %{"source_origin" => "project", "source_file" => "test/u.bt"})
       rows = for name <- names, do: Map.put(row, "name", name)
       Stub.set_browse_classes(rows ++ elem(Stub.browse_classes(), 1))

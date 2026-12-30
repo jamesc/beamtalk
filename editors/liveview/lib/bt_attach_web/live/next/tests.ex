@@ -15,7 +15,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
 
   An edit can touch any test, so it makes every earlier result an old one (BT-7473). The
   workspace announces each class and Erlang module that it loads or removes, whoever edited
-  it. `heard/3` numbers these, `settle/1` says which of them are edits, and a result is old
+  it. `heard/3` numbers these, `compare/2` says which of them are edits, and a result is old
   when its run began before the last one.
   """
 
@@ -98,7 +98,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
 
   def heard(%{assigns: %{test_heard: heard, test_news: news} = a} = socket, :class, event) do
     class = with name when name != nil <- Map.get(event, :className), do: to_string(name)
-    news = Map.put(news, class, %{at: heard + 1, running: a.tests_running})
+    news = Map.put(news, class, %{at: heard + 1, running: tests_run?(a)})
     assign(socket, test_heard: heard + 1, test_news: news)
   end
 
@@ -108,10 +108,10 @@ defmodule BtAttachWeb.Live.Next.Tests do
   announces each twice.
   """
   def compare(%{assigns: %{rows: rows, test_news: news, test_heard: heard} = a} = socket, before) do
-    unread = %{at: heard + 1, running: a.tests_running}
+    unread = %{at: heard + 1, running: tests_run?(a)}
 
     edits =
-      for {class, row} <- edited(before, rows),
+      for {class, row} <- edited(before, rows, news),
           %{at: at, running: running} = Map.get(news, class, unread),
           # A test can make a class, which has no file.
           not running or row["source_file"] not in [nil, ""],
@@ -124,10 +124,13 @@ defmodule BtAttachWeb.Live.Next.Tests do
     )
   end
 
-  # The first time there is nothing to compare with.
-  defp edited([], _rows), do: []
+  # `:test` in the Workspace panel runs as a command.
+  defp tests_run?(a), do: a.tests_running or a.work_load != nil
 
-  defp edited(before, rows) do
+  # The first time there is nothing to compare with.
+  defp edited([], _rows, _news), do: []
+
+  defp edited(before, rows, news) do
     {files, before} = Enum.split_with(before, &TestFiles.unloaded?/1)
     before = Map.new(before, &{&1["name"], &1})
     now = for row <- rows, not TestFiles.unloaded?(row), into: %{}, do: {row["name"], row}
@@ -135,10 +138,16 @@ defmodule BtAttachWeb.Live.Next.Tests do
     new = Map.drop(now, Enum.map(files, & &1["name"]))
 
     for {class, row} <- Map.merge(new, before),
-        before[class]["code_md5"] != now[class]["code_md5"] or
-          is_map_key(before, class) != is_map_key(now, class),
+        is_map_key(before, class) != is_map_key(now, class) or
+          other_code?(before[class]["code_md5"], now[class]["code_md5"], class, news),
         do: {class, row}
   end
+
+  # A class without a module has none, nor has any in an older workspace: its news has to do.
+  defp other_code?(_before, none, class, news) when none in [nil, :null],
+    do: is_map_key(news, class)
+
+  defp other_code?(before, now, _class, _news), do: before != now
 
   @doc "Fold or unfold a group of the list."
   def toggle(socket, key) do

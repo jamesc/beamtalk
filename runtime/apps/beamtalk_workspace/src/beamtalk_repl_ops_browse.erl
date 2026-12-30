@@ -262,7 +262,7 @@ class_row(Name, TestClasses) ->
             <<"origin">> => beamtalk_repl_ops_browse_origin:origin_of(SourceFile),
             <<"source_origin">> => SourceOrigin,
             <<"package">> => beamtalk_repl_ops_browse_origin:package_of(ModName, SourceOrigin),
-            <<"code_md5">> => code_md5(beamtalk_runtime_api:module_name(Name)),
+            <<"code_md5">> => code_md5(ModName),
             <<"is_test">> => sets:is_element(Name, TestClasses),
             %% Protocol class objects (ADR 0068) are sealed abstract
             %% subclasses of Protocol with no declared package, so they would
