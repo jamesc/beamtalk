@@ -169,6 +169,38 @@ defmodule BtAttachWeb.NextWorkspaceTest do
     assert {:bad, _} = run(view, "#{class}New new reply")
   end
 
+  test "the workspace accepts a new name and a removal that were confirmed for the disk", %{
+    conn: conn
+  } do
+    view = open(conn, "/next")
+    class = a_class(view)
+    new = class <> "New"
+    on_exit(fn -> BtAttach.Workspace.remove_class(new, "test") end)
+
+    render_patch(view, "/next/code/#{class}")
+    render_hook(view, "structure", %{"what" => "rename-class"})
+    view |> form("#structure-form", name: new) |> render_submit()
+    save_confirmed(view, "#{new} instance rename-class")
+    assert run(view, "#{new} new answer") == "41"
+
+    render_patch(view, "/next/code/#{new}")
+    render_hook(view, "remove", %{"what" => "class", "class" => new})
+    save_confirmed(view, "#{new} instance remove-class")
+    assert {:bad, _} = run(view, "#{new} new answer")
+  end
+
+  # The classes here have no file, so the workspace accepts it and has nothing to write.
+  defp save_confirmed(view, key) do
+    render_patch(view, "/next/changes")
+
+    view
+    |> element(~s(button[phx-click="save_confirmed"][phx-value-key="#{key}"]))
+    |> render_click()
+
+    assert has_element?(view, "#page [role=status]", "Nothing was written.")
+    refute has_element?(view, "#page [role=alert], #page .bad, #page .trouble")
+  end
+
   test "an actor shows what it holds, also after a message changed it", %{conn: conn} do
     view = open(conn, "/next")
     name = "Tally#{System.unique_integer([:positive])}"

@@ -22,8 +22,6 @@ This is the productionised successor to the BT-2394 spike
   has a session of its own in the workspace, which keeps the names given in it.
   Its parts are under `lib/bt_attach_web/live/next/` and its stylesheet is
   `assets/css/next.css`; the connection and the session are in `workspace_session.ex`.
-  `workspace_live.ex` and what it alone uses are the screens before it. Nothing leads to
-  them, and they are about to be deleted (BT-7459).
 - `lib/bt_attach/agent.ex` and `lib/bt_attach/agent/` — the coding agent (ADR 0169
   Decision 2): the switch, the Beamtalk runtime in the front's own node, the compiled code
   for it (`priv/agent/`, made by `just liveview-agent-files`, with the version of the
