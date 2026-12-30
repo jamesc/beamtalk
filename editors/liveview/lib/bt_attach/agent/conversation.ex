@@ -109,6 +109,10 @@ defmodule BtAttach.Agent.Conversation do
             # The states of the program that runs now.
             reached: %{},
             used: [],
+            # Those of `ide.toml`'s `mcp_trusted`, as it was read last.
+            trusted: [],
+            # The longest turn and the closed files that the worker was started with.
+            rules: nil,
             # The notes about them that are shown once in a conversation.
             told: MapSet.new(),
             choice: Choice.none(),
@@ -216,6 +220,10 @@ defmodule BtAttach.Agent.Conversation do
   @spec set_mode(GenServer.server(), Permission.mode()) :: :ok
   def set_mode(server \\ __MODULE__, mode) when mode in [:ask, :auto],
     do: GenServer.call(server, {:set_mode, mode})
+
+  @doc "The person has changed `ide.toml`. It is read before each question anyway; now it shows at once."
+  @spec look_at_settings(GenServer.server()) :: :ok
+  def look_at_settings(server \\ __MODULE__), do: GenServer.call(server, :look_at_settings)
 
   @doc """
   Choose the model and the effort from the next question on, also while the agent works.
@@ -417,7 +425,7 @@ defmodule BtAttach.Agent.Conversation do
 
   def handle_call(:clear, _from, %{status: :idle} = state) do
     end_worker(state.worker)
-    {:reply, :ok, publish(another(state))}
+    {:reply, :ok, publish(another(renewed(state)))}
   end
 
   def handle_call(:clear, _from, state), do: {:reply, {:error, :busy}, state}
@@ -434,7 +442,8 @@ defmodule BtAttach.Agent.Conversation do
     case Kept.load(dir(state), id) do
       {:ok, head, entries} ->
         end_worker(state.worker)
-        state = another(state)
+        # Not with the mode for a new one: nobody chose Auto for this.
+        state = %{another(state) | mode: :ask}
         state = %{state | kept: id, version: head.version, title: head.title}
         state = %{state | session: head.session, used: Kept.used_by(head)} |> marked()
         state = with_guide(state, head)
@@ -464,7 +473,9 @@ defmodule BtAttach.Agent.Conversation do
       when state.status == :running do
     # What others wrote can mislead the agent, so from then on Auto asks, too.
     state = marked(state)
-    mode = if state.mode == :auto and state.used != [], do: :wary, else: state.mode
+    # Looked up for each call: whoever takes the trust away means the next one, too.
+    state = with_trust(state)
+    mode = if state.mode == :auto and wary(state) != [], do: :wary, else: state.mode
     names = Servers.names(state.servers)
     state = reached(state, request)
 
@@ -555,6 +566,8 @@ defmodule BtAttach.Agent.Conversation do
     {:reply, Map.merge(Map.new(kept, fn {turn, %{text: text}} -> {turn, text} end), here), state}
   end
 
+  def handle_call(:look_at_settings, _from, state), do: {:reply, :ok, publish(renewed(state))}
+
   def handle_call(:look_at_guide, _from, state), do: {:reply, :ok, look_at(state)}
 
   def handle_call({:use_guide, on?}, _from, state) do
@@ -572,7 +585,7 @@ defmodule BtAttach.Agent.Conversation do
     do: {:reply, :ok, publish(%{state | mode: :ask})}
 
   def handle_call({:set_mode, :auto}, _from, state) do
-    state = marked(state)
+    state = state |> with_trust() |> marked()
 
     # First the reading of the person's servers, which Auto allows: after it the rest is
     # still a question.
@@ -584,7 +597,7 @@ defmodule BtAttach.Agent.Conversation do
       |> Enum.reduce(%{state | mode: :auto}, &use_server(&2, &1))
       |> settle(reading?, :allow)
 
-    if state.used == [] do
+    if wary(state) == [] do
       own =
         case Servers.names(configured(state)) do
           [] -> ""
@@ -749,6 +762,7 @@ defmodule BtAttach.Agent.Conversation do
   defp new(opts) do
     %__MODULE__{
       opts: opts,
+      mode: if(opts[:start] == :auto, do: :auto, else: :ask),
       default: Keyword.get(opts, :default, Choice.none()),
       servers: Servers.none(),
       choice: Choice.read(opts[:choice_file])
@@ -805,14 +819,23 @@ defmodule BtAttach.Agent.Conversation do
         state
 
       new ->
-        state = %{state | used: state.used ++ new, allowed: MapSet.new()}
-        if state.mode == :auto, do: tell_why(state), else: state
+        tell_why(%{state | used: state.used ++ new, allowed: MapSet.new()})
     end
   end
 
+  # A conversation that began in Auto: nobody switched to it, so nothing was said yet.
+  defp say_auto(%{mode: :auto, entries: []} = state) do
+    text =
+      "Auto, as your settings say: the agent can run any command as you, and nobody asks you first."
+
+    add(state, %{kind: :note, text: text})
+  end
+
+  defp say_auto(state), do: state
+
   # Start a turn. The pictures go with it, and only their number stays here.
   defp begin(state, prompt, pictures, servers) do
-    state = notes(state)
+    state = state |> notes() |> renewed() |> say_auto()
     had = state.has_guide
     {state, sent, about} = guided(state, prompt)
     sent = sent <> undone_since(state, prompt)
@@ -841,7 +864,8 @@ defmodule BtAttach.Agent.Conversation do
     # A running Claude Code keeps its model and its servers, and one that isn't signed in
     # to a server, or didn't reach it, may stay so. Another one resumes the same conversation.
     same? =
-      given == state.given and Servers.same?(servers, state.servers) and
+      given == state.given and rules(state) == state.rules and
+        Servers.same?(servers, state.servers) and
         not Enum.any?(Map.values(state.states), &(&1 in ["needs-auth", "failed"]))
 
     if not same?, do: end_worker(state.worker)
@@ -865,6 +889,7 @@ defmodule BtAttach.Agent.Conversation do
         guided?: state.guide && state.guide.on,
         worker: worker,
         given: given,
+        rules: rules(state),
         asked: state.choice,
         servers: servers,
         allowed: MapSet.new(),
@@ -975,6 +1000,27 @@ defmodule BtAttach.Agent.Conversation do
   # Read each time: a change counts from the next question on.
   defp configured(state), do: Keyword.get(state.opts, :servers, &Servers.none/0).()
 
+  # The settings of `ide.toml` as they are now. With one that can't be meant, all stay as they were.
+  defp renewed(state) do
+    case Keyword.get(state.opts, :settings, fn -> nil end).() do
+      nil ->
+        with_trust(state)
+
+      {:ok, %{default: default} = settings} ->
+        with_trust(%{
+          state
+          | opts: Keyword.merge(state.opts, Map.to_list(settings)),
+            default: default,
+            told: MapSet.delete(state.told, :settings)
+        })
+
+      {:error, why} ->
+        tell_once(with_trust(state), :settings, "Your settings stay as they were: #{why}")
+    end
+  end
+
+  defp rules(state), do: Keyword.take(state.opts, [:turn_ms, :closed])
+
   defp with_servers(opts, servers), do: Keyword.put(opts, :servers, servers)
 
   # What Claude Code says about the person's servers, at its start and when it is asked.
@@ -1012,9 +1058,7 @@ defmodule BtAttach.Agent.Conversation do
          true <- server in Servers.names(state.servers),
          false <- server in state.used do
       # Kept before the call is allowed: opened again, the conversation still has the texts.
-      state = keep(%{state | used: state.used ++ [server], allowed: MapSet.new()})
-
-      if state.mode == :auto, do: tell_why(state), else: state
+      tell_why(keep(%{state | used: state.used ++ [server], allowed: MapSet.new()}))
     else
       _ -> state
     end
@@ -1031,10 +1075,20 @@ defmodule BtAttach.Agent.Conversation do
     end
   end
 
-  defp tell_why(%{used: [first | _]} = state) do
-    text = "#{first}'s texts can mislead, so Auto asks now."
-    tell_once(state, :why, text)
+  defp tell_why(%{mode: :auto} = state) do
+    case wary(state) do
+      [] -> state
+      [first | _] -> tell_once(state, :why, "#{first}'s texts can mislead, so Auto asks now.")
+    end
   end
+
+  defp tell_why(state), do: state
+
+  # The person's servers whose texts are in the conversation, without those that they trust.
+  defp wary(state), do: state.used -- state.trusted
+
+  defp with_trust(state),
+    do: %{state | trusted: Keyword.get(state.opts, :trusted, fn -> [] end).()}
 
   defp tell_once(state, key, text) do
     if key in state.told,
@@ -1125,6 +1179,7 @@ defmodule BtAttach.Agent.Conversation do
     state.steers? != false and
       (state.status == :idle or
          (Choice.given(state.choice, state.default) == state.given and
+            rules(state) == state.rules and
             (state.guide == nil or state.guided? in [nil, state.guide.on])))
   end
 
@@ -1344,7 +1399,7 @@ defmodule BtAttach.Agent.Conversation do
       choice: state.choice,
       default: state.default,
       answered: state.answered,
-      used: state.used,
+      used: wary(state),
       guide: state.guide,
       servers: servers(state),
       questions: state.questions,

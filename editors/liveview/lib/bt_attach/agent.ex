@@ -20,6 +20,9 @@ defmodule BtAttach.Agent do
   answer is off, no process of the agent exists and no Beamtalk code is loaded.
   """
 
+  alias BtAttach.Agent.{Choice, ClosedFiles}
+  alias BtAttach.IdeConfig
+
   @type off_reason ::
           :not_configured | :oidc | :remote_bind | {:unknown_provider, String.t()}
 
@@ -64,6 +67,39 @@ defmodule BtAttach.Agent do
 
       _ ->
         {:error, "The agent's longest turn has to be 1 to 1440 minutes, not #{inspect(setting)}."}
+    end
+  end
+
+  @doc """
+  What `ide.toml` and the environment say now of the agent's work, for `BtAttach.Agent.Conversation`,
+  or a sentence for what can't be meant. Read before each question, so that a change counts from
+  the next message on, whoever wrote it. Whether there is an agent at all is decided at the start.
+
+  From then on the front, too, takes the files as closed that are closed to the agent.
+  """
+  @spec settings() ::
+          {:ok,
+           %{
+             turn_ms: pos_integer(),
+             closed: [String.t()],
+             default: Choice.t(),
+             start: :confirm | :auto
+           }}
+          | {:error, String.t()}
+  def settings do
+    with {:ok, settings} <- checked() do
+      Application.put_env(:bt_attach, :agent_deny_read, IdeConfig.agent_deny_read())
+      {:ok, settings}
+    end
+  end
+
+  @doc "As `settings/0`, only to look."
+  def checked do
+    with :ok <- IdeConfig.readable(),
+         {:ok, ms} <- turn_ms(IdeConfig.agent_turn_minutes()),
+         {:ok, closed} <- ClosedFiles.rules(IdeConfig.agent_deny_read()),
+         {:ok, default} <- Choice.default(IdeConfig.agent_model(), IdeConfig.agent_effort()) do
+      {:ok, %{turn_ms: ms, closed: closed, default: default, start: IdeConfig.agent_start()}}
     end
   end
 

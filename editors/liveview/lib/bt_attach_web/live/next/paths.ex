@@ -29,6 +29,7 @@ defmodule BtAttachWeb.Live.Next.Paths do
   def changes(turn), do: changes() <> "?" <> URI.encode_query(turn: turn)
 
   def tests, do: join(["tests"])
+  def settings, do: join(["settings"])
 
   defp join(parts),
     do:

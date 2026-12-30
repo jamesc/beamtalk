@@ -114,7 +114,23 @@ defmodule BtAttach.IdeConfig do
   """
   @spec agent_turn_minutes(String.t()) :: String.t() | nil
   def agent_turn_minutes(path \\ default_path()),
-    do: lookup("turn_minutes", "BT_IDE_AGENT_TURN_MINUTES", agent_table(path))
+    do: written(lookup("turn_minutes", "BT_IDE_AGENT_TURN_MINUTES", agent_table(path)))
+
+  # An empty text is what the settings page leaves of a value that somebody took back.
+  defp written(""), do: nil
+  defp written(value), do: value
+
+  @doc "Whether `ide.toml` can be read, or a sentence that says why not. One that isn't there can."
+  @spec readable(String.t()) :: :ok | {:error, String.t()}
+  def readable(path \\ default_path()),
+    do: with({:ok, _map} <- read_file(path), do: :ok)
+
+  @doc "The variable of the environment that wins over the key `key` of `[agent]`, if it is set."
+  @spec agent_variable(String.t()) :: String.t() | nil
+  def agent_variable(key) do
+    name = if key == "provider", do: "BT_IDE_AGENT", else: "BT_IDE_AGENT_#{String.upcase(key)}"
+    if System.get_env(name) not in [nil, ""], do: name
+  end
 
   @doc """
   The patterns of files that the agent may not read, besides those that are always closed:
@@ -131,11 +147,11 @@ defmodule BtAttach.IdeConfig do
   """
   @spec agent_model(String.t()) :: String.t() | nil
   def agent_model(path \\ default_path()),
-    do: lookup("model", "BT_IDE_AGENT_MODEL", agent_table(path))
+    do: written(lookup("model", "BT_IDE_AGENT_MODEL", agent_table(path)))
 
   @spec agent_effort(String.t()) :: String.t() | nil
   def agent_effort(path \\ default_path()),
-    do: lookup("effort", "BT_IDE_AGENT_EFFORT", agent_table(path))
+    do: written(lookup("effort", "BT_IDE_AGENT_EFFORT", agent_table(path)))
 
   @doc """
   The person's own MCP servers for the agent: `[agent]` / `mcp = ["linear"]` in `ide.toml`,
@@ -165,11 +181,12 @@ defmodule BtAttach.IdeConfig do
   @spec agent_mcp_trusted(String.t()) :: [String.t()]
   def agent_mcp_trusted(path \\ default_path()), do: names(agent_table(path)["mcp_trusted"])
 
-  @may ~w(files save commit push)
+  @may ~w(files save commit push) ++
+         ~w(beamtalk_toml running_files removals others_changes main_branch)
 
   @doc """
   What the agent may do besides code, from `[agent.may]`: `:ask`, `:allow` or `:off` for each of
-  `files`, `save`, `commit` and `push`. One that isn't there, or isn't one of these words, is
+  `files`, `save`, `commit`, `push` and the special cases (ADR 0169 Amendment 6). One that isn't there, or isn't one of these words, is
   `:ask`, and so are all of a file that can't be read: nothing is ever `:allow` by a mistake.
   """
   @spec agent_may(String.t()) :: %{String.t() => :ask | :allow | :off}
@@ -205,6 +222,26 @@ defmodule BtAttach.IdeConfig do
         )
     }
   end
+
+  @doc "What stands in `[agent.may]` and isn't understood, as it is written."
+  @spec agent_may_unclear(String.t()) :: [String.t()]
+  def agent_may_unclear(path \\ default_path()) do
+    case agent_table(path)["may"] do
+      nil ->
+        []
+
+      %{} = may ->
+        for {key, value} <- Enum.sort(may),
+            not known?(:may, key, value),
+            do: "#{key} = #{shown(value)}"
+
+      other ->
+        ["may = #{shown(other)}"]
+    end
+  end
+
+  defp shown(value) when is_binary(value), do: inspect(value)
+  defp shown(_value), do: "…"
 
   defp choice("allow"), do: :allow
   defp choice("off"), do: :off
@@ -532,8 +569,7 @@ defmodule BtAttach.IdeConfig do
 
   # ── file IO ───────────────────────────────────────────────────────────────
 
-  # A missing file is not an error (12-factor path); other IO errors and parse
-  # failures are. Never include file *contents* in an error (may carry secrets).
+  # Never include file *contents* in an error (may carry secrets).
   defp parsed(source) do
     case BtAttach.Toml.parse(source) do
       {:ok, map} ->
@@ -544,6 +580,8 @@ defmodule BtAttach.IdeConfig do
     end
   end
 
+  # A missing file is not an error (12-factor path); other IO errors and parse
+  # failures are.
   defp read_file(path) do
     case File.read(path) do
       {:ok, source} ->

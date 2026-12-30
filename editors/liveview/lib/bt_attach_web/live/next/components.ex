@@ -174,6 +174,27 @@ defmodule BtAttachWeb.Live.Next.Components do
     """
   end
 
+  @doc "A gear, for the settings."
+  def gear(assigns) do
+    ~H"""
+    <svg
+      aria-hidden="true"
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+    >
+      <circle cx="8" cy="8" r="4.1" stroke-width="1.4" />
+      <circle cx="8" cy="8" r="1.4" stroke-width="1.2" />
+      <path
+        d="M8 1.3v2.4M8 12.3v2.4M1.3 8h2.4M12.3 8h2.4M3.3 3.3L5 5M11 11l1.7 1.7M3.3 12.7L5 11M11 5l1.7-1.7"
+        stroke-width="1.6"
+      />
+    </svg>
+    """
+  end
+
   attr :letter, :string, required: true
 
   @doc "A key together with ⌘ or Ctrl, as this computer calls it: `next.css` shows one of the two."
