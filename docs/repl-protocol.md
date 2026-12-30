@@ -802,7 +802,9 @@ connection that sent the request does.
 | `total`, `passed`, `failed`, `skipped`, `tests`, `duration`, `profile` | As in the results of `test`, of the tests that have ended |
 
 While a run of the same classes goes on, no other is started: `already` is `true` and `test_run` is
-the one that goes on, with its own `run`. A class that doesn't exist is an error; what else can be
+the one that goes on, with its own `run`. If the second request has no `stop_with_connection`, that
+run goes on after its connection ends. A request for the same classes with another `profile` or
+property option is refused with the error `tests_running`, which names the run. A class that doesn't exist is an error; what else can be
 wrong with the request ends the run as `failed`.
 
 #### `test-runs` — Read the Kept Test Runs (BT-7497)

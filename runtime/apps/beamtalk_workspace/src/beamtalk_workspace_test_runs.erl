@@ -17,7 +17,9 @@ under a client's `run` id (`beamtalk_repl_test_runs`), so `cancel-tests` stops i
 other run.
 
 A run can have an owner, the process that serves a client's connection: it is stopped when that
-one goes. Classes that run already are not started a second time.
+one goes. Classes that run already are not started a second time: who asks for the same gets the run
+that goes on, and who asks for them with other options is refused. A run ends with this server too,
+as nobody could stop it or read its result then.
 """.
 
 -include_lib("kernel/include/logger.hrl").
@@ -55,6 +57,7 @@ one goes. Classes that run already are not started a second time.
     run :: binary(),
     'of' :: all | [binary()],
     plan :: plan(),
+    options :: map(),
     began :: integer(),
     state = running :: running | finished | stopped | failed,
     worker :: undefined | {pid(), reference()},
@@ -76,16 +79,23 @@ start_link() ->
 
 -doc """
 Start a run, and answer it at once. `already` with the one that is under way when it has the same
-classes. `owner` is the process it ends with.
+classes and `options`, and `refused` when it has other options. `owner` is the process it ends with;
+a run that is asked for again without one goes on without it.
 """.
 -spec start(#{
-    run := binary(), 'of' := all | [binary()], plan := plan(), work := work(), owner => pid()
-}) -> {started | already, run()}.
+    run := binary(),
+    'of' := all | [binary()],
+    plan := plan(),
+    work := work(),
+    options => map(),
+    owner => pid()
+}) -> {started | already, run()} | {refused, #beamtalk_error{}}.
 start(#{work := Work, run := Run} = Asked) ->
     Server = whereis(?MODULE),
     %% The caller's marks go with it (`beamtalk_repl_test_runs`).
     Marked = beamtalk_refactor_support:keep_save_mark(fun() ->
         Worker = self(),
+        ok = beamtalk_repl_test_runs:end_with(Server),
         Listener = fun(News) -> Server ! {news, Worker, News} end,
         Server ! {answer, Worker, beamtalk_repl_test_runs:run(Run, fun() -> Work(Listener) end)},
         ok
@@ -110,26 +120,24 @@ init([]) ->
     beamtalk_logging_config:set_domain(runtime),
     {ok, #state{}}.
 
-handle_call({start, #{plan := Plan} = Asked}, _From, #state{runs = Runs, next = Next} = State) ->
+handle_call({start, #{plan := Plan} = Asked}, _From, #state{runs = Runs} = State) ->
+    Options = maps:get(options, Asked, #{}),
     case [Run || #run{state = running, plan = P} = Run <- Runs, same_classes(P, Plan)] of
-        [Run | _] ->
-            {reply, {already, told(Run)}, State};
+        [#run{options = Options} = Run | _] ->
+            Joined = without_owner(Asked, Run),
+            {reply, {already, told(Joined)}, put_run(Joined, State)};
+        [#run{number = Number} | _] ->
+            {reply, {refused, other_options_error(Number)}, State};
         [] ->
-            #{run := Id, 'of' := Of, work := Work} = Asked,
-            Run = #run{
-                number = Next,
-                run = Id,
-                'of' = Of,
-                plan = Plan,
-                began = now_ms(),
-                worker = spawn_monitor(Work),
-                owner =
-                    case Asked of
-                        #{owner := Owner} -> monitor(process, Owner);
-                        #{} -> undefined
-                    end
-            },
-            {reply, {started, told(Run)}, State#state{next = Next + 1, runs = kept([Run | Runs])}}
+            #{work := Work} = Asked,
+            case beamtalk_late_spawn:attempt(fun() -> spawn_monitor(Work) end) of
+                {ok, Worker} ->
+                    {Run, Added} = add_run(Asked, Options, Worker, State),
+                    {reply, {started, told(Run)}, Added};
+                system_limit ->
+                    NoRoom = beamtalk_late_spawn:no_room_error('TestRunner', test),
+                    {reply, {refused, NoRoom}, State}
+            end
     end;
 handle_call({wait, Number, Ms}, From, #state{runs = Runs} = State) ->
     case lists:keyfind(Number, #run.number, Runs) of
@@ -186,6 +194,43 @@ handle_info(_Info, State) ->
 %% Internals
 %%====================================================================
 
+-spec add_run(map(), map(), {pid(), reference()}, #state{}) -> {#run{}, #state{}}.
+add_run(Asked, Options, Worker, #state{runs = Runs, next = Next} = State) ->
+    #{run := Id, 'of' := Of, plan := Plan} = Asked,
+    Run = #run{
+        number = Next,
+        run = Id,
+        'of' = Of,
+        plan = Plan,
+        options = Options,
+        began = now_ms(),
+        worker = Worker,
+        owner =
+            case Asked of
+                #{owner := Owner} -> monitor(process, Owner);
+                #{} -> undefined
+            end
+    },
+    {Run, State#state{next = Next + 1, runs = kept([Run | Runs])}}.
+
+%% Who asks without an owner wants the run to go on.
+-spec without_owner(map(), #run{}) -> #run{}.
+without_owner(#{owner := _}, Run) ->
+    Run;
+without_owner(#{}, #run{owner = Owner} = Run) ->
+    _ = Owner =/= undefined andalso demonitor(Owner, [flush]),
+    Run#run{owner = undefined}.
+
+-spec other_options_error(pos_integer()) -> #beamtalk_error{}.
+other_options_error(Number) ->
+    Text = integer_to_binary(Number),
+    beamtalk_repl_errors:make(
+        tests_running,
+        'TestRunner',
+        <<"These tests are running with other options, as run ", Text/binary>>,
+        <<"Wait for its end, or stop it.">>
+    ).
+
 -spec concerns(reference(), #run{}) -> boolean().
 concerns(Ref, #run{owner = Owner, worker = {_, Worker}}) -> Ref =:= Owner orelse Ref =:= Worker.
 
@@ -199,7 +244,9 @@ kept(Runs) ->
 put_run(#run{number = Number} = Run, #state{runs = Runs} = State) ->
     State#state{runs = lists:keyreplace(Number, #run.number, Runs, Run)}.
 
+%% Without classes there is nothing that could run twice.
 -spec same_classes(plan(), plan()) -> boolean().
+same_classes(One, _Other) when map_size(One) =:= 0 -> false;
 same_classes(One, Other) -> lists:sort(maps:keys(One)) =:= lists:sort(maps:keys(Other)).
 
 -spec heard(beamtalk_test_case:news(), #run{}) -> #run{}.

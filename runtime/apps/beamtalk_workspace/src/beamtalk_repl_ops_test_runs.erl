@@ -46,9 +46,11 @@ handle_term(<<"start-tests">>, Params, Msg, SessionPid) ->
                 beamtalk_repl_ops_dev:handle_term(<<"test">>, Test, Msg, SessionPid)
             end)
         end,
-        Asked = #{run => Run, 'of' => Of, plan => Plan, work => Work},
-        {How, Started} = beamtalk_workspace_test_runs:start(with_owner(Params, Asked)),
-        {value, #{<<"test_run">> => row(Started), <<"already">> => How =:= already}}
+        Asked = #{run => Run, 'of' => Of, plan => Plan, options => options(Test), work => Work},
+        case beamtalk_workspace_test_runs:start(with_owner(Params, Asked)) of
+            {refused, Refusal} -> {error, Refusal};
+            {How, Started} -> {value, told(How, Started)}
+        end
     else
         none -> invalid(<<"start-tests: 'run' is required">>);
         {error, _} = Error -> Error
@@ -82,6 +84,17 @@ handle_term(<<"test-runs">>, _Params, _Msg, _SessionPid) ->
 
 -spec given([{binary(), {ok, term()} | error}]) -> map().
 given(Params) -> #{Key => Value || {Key, {ok, Value}} <- Params}.
+
+%% What makes two runs of the same classes differ.
+-spec options(map()) -> map().
+options(Test) ->
+    maps:filter(
+        fun(Key, Value) -> {Key, Value} =/= {<<"profile">>, false} end,
+        maps:without([<<"class">>, <<"file">>], Test)
+    ).
+
+-spec told(started | already, beamtalk_workspace_test_runs:run()) -> map().
+told(How, Run) -> #{<<"test_run">> => row(Run), <<"already">> => How =:= already}.
 
 %% With `stop_with_connection` a run ends when the client's connection does.
 -spec with_owner(map(), map()) -> map().

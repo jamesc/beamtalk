@@ -460,8 +460,12 @@ impl BeamtalkMcp {
         if let Some(number) = params.run {
             return self.stop_test_run(number, timer).await;
         }
-        if !self.client.evaluates() && self.stop_own_test_runs().await? {
-            return timer.ok_text("Test run stopped");
+        if !self.client.evaluates() {
+            match self.stop_own_test_runs().await {
+                Ok(true) => return timer.ok_text("Test run stopped"),
+                Ok(false) => {}
+                Err(e) => return Ok(error_result(format!("ERROR: {e}"))),
+            }
         }
         let response = self.client.interrupt().await.internal_err()?;
 

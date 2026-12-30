@@ -17,6 +17,9 @@ runs_test_() ->
         {"one who waits is answered at the end", fun waiting/0},
         {"one who stops waiting doesn't stop the run", fun waiter_gone/0},
         {"the same classes don't run twice at once", fun same_classes/0},
+        {"the same classes with other options are refused", fun other_options/0},
+        {"a run that is asked for without an owner loses its own", fun joined/0},
+        {"a run ends with the server", fun server_gone/0},
         {"cancel-tests stops a run, and what it found stays", fun cancelled/0},
         {"a run ends with its owner", fun owner/0},
         {"a run that breaks says why", fun broken/0},
@@ -101,6 +104,49 @@ same_classes() ->
     {{started, #{number := Again}}, Last} = start(<<"r4">>, plan(<<"ATest">>)),
     ?assertNotEqual(Number, Again),
     finish(Last, Result).
+
+other_options() ->
+    {{started, #{number := Number}}, Worker} = start(
+        <<"r1">>, plan(<<"ATest">>), #{options => #{<<"propertySeed">> => 1}}
+    ),
+    Asked = #{
+        run => <<"r2">>, 'of' => all, plan => plan(<<"ATest">>), work => fun(_) -> error(no) end
+    },
+    {refused, #beamtalk_error{kind = tests_running}} = beamtalk_workspace_test_runs:start(Asked),
+    ?assertMatch(
+        {already, #{number := Number}},
+        beamtalk_workspace_test_runs:start(Asked#{options => #{<<"propertySeed">> => 1}})
+    ),
+    finish(Worker, {test_results, beamtalk_test_runner:result_of([], 0.0)}),
+    %% Two runs of nothing are two runs.
+    {{started, #{number := One}}, First} = start(<<"r3">>, #{}),
+    {{started, #{number := Two}}, Second} = start(<<"r4">>, #{}),
+    ?assertNotEqual(One, Two),
+    [finish(W, {error, no_tests}) || W <- [First, Second]].
+
+joined() ->
+    Owner = spawn(fun() ->
+        receive
+            stop -> ok
+        end
+    end),
+    {{started, #{number := Number}}, Worker} = start(<<"r1">>, plan(<<"ATest">>), #{
+        owner => Owner
+    }),
+    Again = #{
+        run => <<"r2">>, 'of' => all, plan => plan(<<"ATest">>), work => fun(_) -> error(no) end
+    },
+    {already, _} = beamtalk_workspace_test_runs:start(Again),
+    Owner ! stop,
+    ok = beamtalk_test_wait:dead(Owner, 4000),
+    ?assertMatch(#{state := running}, beamtalk_workspace_test_runs:wait(Number, 0)),
+    finish(Worker, {test_results, beamtalk_test_runner:result_of([], 0.0)}),
+    ?assertMatch(#{state := finished}, beamtalk_workspace_test_runs:wait(Number, 4000)).
+
+server_gone() ->
+    {{started, _}, Worker} = start(<<"r1">>, plan(<<"ATest">>)),
+    ok = beamtalk_test_proc:stop(whereis(beamtalk_workspace_test_runs)),
+    ok = beamtalk_test_wait:dead(Worker, 4000).
 
 cancelled() ->
     {{started, #{number := Number}}, Worker} = start(<<"r1">>, plan(<<"ATest">>)),

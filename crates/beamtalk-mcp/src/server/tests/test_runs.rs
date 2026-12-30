@@ -65,6 +65,10 @@ impl Workspace {
                     serde_json::json!({"id": "nobody"})
                 }
                 "test-runs" => serde_json::json!({"value": {"test_run": *row}}),
+                "cancel-tests" if row["refuse_stop"] == true => serde_json::json!({
+                    "status": ["done", "error"], "error": "not recorded",
+                    "error_kind": "stop_not_recorded"
+                }),
                 "cancel-tests" => serde_json::json!({"value": {"stopped": 1}}),
                 "interrupt" => serde_json::json!({}),
                 op => panic!("unexpected op {op}"),
@@ -214,6 +218,25 @@ async fn a_run_ends_with_the_connection_unless_the_agent_says_otherwise() {
 }
 
 #[tokio::test]
+async fn a_run_that_could_not_be_stopped_is_stopped_by_the_next_interrupt() {
+    let workspace = Workspace::with("running", results(1, 0)).await;
+    workspace.test(false).await;
+    workspace.set("refuse_stop", true);
+    let refused = workspace.interrupt(None).await;
+    assert_eq!(refused.is_error, Some(true));
+    assert_eq!(
+        call_text(&refused),
+        "ERROR: Run 7 couldn't be stopped: not recorded"
+    );
+    workspace.set("refuse_stop", false);
+    assert_eq!(
+        call_text(&workspace.interrupt(None).await),
+        "Test run stopped"
+    );
+    assert_eq!(workspace.cancelled().len(), 2);
+}
+
+#[tokio::test]
 async fn interrupt_says_when_a_run_is_over() {
     let workspace = Workspace::with("finished", results(1, 0)).await;
     let text = call_text(&workspace.interrupt(Some(7)).await);
@@ -235,10 +258,24 @@ async fn a_stopped_and_a_failed_run_say_so() {
         "{text}"
     );
     workspace.set("state", "failed");
-    workspace.set("error", "Test file not found: a.bt");
+    workspace.set("error", "Test run failed: broken");
     let failed = workspace.result(Some(7), None).await;
     assert_eq!(failed.is_error, Some(true));
+    let text = call_text(&failed);
+    assert!(text.contains("Test run failed: broken"), "{text}");
+    assert!(
+        text.contains("\nRun 7 broke off: 2 of 812 tests ended, 1 failed, 120 s.\n"),
+        "{text}"
+    );
+    assert_eq!(names(&failed), ["testFail0"]);
+
+    // One that didn't begin has only its error.
+    let none = Workspace::with("failed", results(0, 0)).await;
+    none.set("error", "Test file not found: a.bt");
+    let failed = none.result(Some(7), None).await;
+    assert_eq!(failed.is_error, Some(true));
     assert!(call_text(&failed).contains("Test file not found: a.bt"));
+    assert!(failed.structured_content.is_none());
 }
 
 #[tokio::test]

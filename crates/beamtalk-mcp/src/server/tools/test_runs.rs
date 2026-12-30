@@ -269,12 +269,10 @@ impl BeamtalkMcp {
         if run.state != TestRunState::Running {
             self.own_runs.with(|own| own.remove(&number));
         }
-        if run.state == TestRunState::Failed {
-            let why = run.error.as_deref().unwrap_or("Test execution failed");
-            return Ok(error_result(fmt::format_diagnostic(
-                &super::super::FmtDiagnostic::new(why),
-                MCP_OUTPUT_MODE,
-            )));
+        let why = run.error.as_deref().unwrap_or("Test execution failed");
+        let why = fmt::format_diagnostic(&super::super::FmtDiagnostic::new(why), MCP_OUTPUT_MODE);
+        if run.state == TestRunState::Failed && run.total == 0 {
+            return Ok(error_result(why));
         }
         let heading = match run.state {
             TestRunState::Running => Some(format!(
@@ -283,7 +281,11 @@ impl BeamtalkMcp {
                 run.progress()
             )),
             TestRunState::Stopped => Some(format!("Run {number} was stopped: {}.", run.progress())),
-            TestRunState::Finished | TestRunState::Failed => None,
+            TestRunState::Failed => Some(format!(
+                "{why}\nRun {number} broke off: {}.",
+                run.progress()
+            )),
+            TestRunState::Finished => None,
         };
         let mut results = TestRun {
             duration: run.duration,
@@ -309,6 +311,9 @@ impl BeamtalkMcp {
         }
         let left_out = shorten(&mut results.tests, run.state, class);
         let mut result = test_answer(&results, run.state == TestRunState::Finished, &mut timer)?;
+        if run.state == TestRunState::Failed {
+            result.is_error = Some(true);
+        }
         let notes = heading.into_iter().chain(left_out);
         for (at, note) in notes.enumerate() {
             result.content.insert(at, ContentBlock::text(note));
@@ -337,17 +342,50 @@ impl BeamtalkMcp {
     }
 
     /// Stop the runs that this server started and that may still go on. Whether one did.
-    pub(crate) async fn stop_own_test_runs(&self) -> Result<bool, rmcp::ErrorData> {
+    ///
+    /// # Errors
+    ///
+    /// A run couldn't be stopped. The others are, and this one is tried again the next time.
+    pub(crate) async fn stop_own_test_runs(&self) -> Result<bool, String> {
         let mut stopped = false;
-        for (number, run) in self.own_runs.with(std::mem::take) {
-            let response = self.client.kept_test_run(number).await.internal_err()?;
-            let kept: Result<KeptRun, String> = told(&response, "test_run");
-            if kept.is_ok_and(|kept| kept.state == TestRunState::Running) {
-                let response = self.client.cancel_tests(&run).await.internal_err()?;
-                stopped = stopped || !response.is_error();
+        let mut problems = Vec::new();
+        for (number, run) in self.own_runs.with(|own| own.clone()) {
+            match self.stop_own_test_run(number, &run).await {
+                Ok(ran) => {
+                    self.own_runs.with(|own| own.remove(&number));
+                    stopped = stopped || ran;
+                }
+                Err(e) => problems.push(format!("Run {number} couldn't be stopped: {e}")),
             }
         }
-        Ok(stopped)
+        if problems.is_empty() {
+            Ok(stopped)
+        } else {
+            Err(problems.join("\n"))
+        }
+    }
+
+    /// Stop one run. Whether it still went on.
+    async fn stop_own_test_run(&self, number: u64, run: &str) -> Result<bool, String> {
+        let read = self.client.kept_test_run(number).await;
+        let response = read?;
+        // A workspace that was started again doesn't know it.
+        if response.is_error() {
+            return Ok(false);
+        }
+        let kept: KeptRun = told(&response, "test_run")?;
+        if kept.state != TestRunState::Running {
+            return Ok(false);
+        }
+        let stop = self.client.cancel_tests(run).await;
+        let response = stop?;
+        if response.is_error() {
+            return Err(response
+                .error_message()
+                .unwrap_or("Failed to stop the test run")
+                .to_string());
+        }
+        Ok(true)
     }
 
     /// Run the tests of `request` on a workspace that keeps no runs.

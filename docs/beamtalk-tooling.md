@@ -1486,7 +1486,7 @@ Call 'test_result' with run 3 to wait for more, 'interrupt' with run 3 to stop i
 
 - `test_result` with this number waits for up to another 120 s and answers in the same way.
 - The workspace keeps the last 10 runs until it is stopped, so another agent, or a new session of this one, can read them. `test_result` without a number lists them.
-- While a run goes on, `test` for the same classes starts no second one. It says so and waits for the first.
+- While a run goes on, `test` for the same classes starts no second one. It says so and waits for the first. With another `profile` or property option it is refused, as the answer would be of the other run.
 - A run ends when its `test` or `test_result` call is cancelled, and when `beamtalk-mcp` ends, so with the agent that started it. With `keep_running: true` it goes on in both cases.
 - An answer lists the tests that failed or were skipped, at most 100 of them, and counts the others. A run with at most 200 tests that is over lists all. `test_result` with `run` and `tests_of` lists all tests of a class.
 
