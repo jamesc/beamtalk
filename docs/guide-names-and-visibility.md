@@ -51,8 +51,8 @@ Celsius name: 3                   // => "a number"
 stdlib@Integer == Integer         // => true
 ```
 
-- The package must be your own, `stdlib` or a declared dependency: otherwise "Unknown package 'json' in superclass reference 'json@Parser'". If the class is from another package, the error is "No class is called `json@Parser`". For a class that no package has, there is only the warning "Unknown superclass".
-- In a type, a name that the package doesn't have is an error too. `json@Parser` gives no access to a class that is `internal` in `json`.
+- The package must be your own, `stdlib` or a declared dependency: otherwise "Unknown package 'json' in superclass reference 'json@Parser'". If the class is from another package, or no package has it, the error is "No class is called `json@Parser`".
+- `json@Parser` gives no access to a class that is `internal` in `json`.
 - If the compiler can't know the package of a superclass, as for one defined at the prompt, it is checked when the subclass is loaded, or when a superclass that is still missing arrives.
 - A single file without a `beamtalk.toml` has no list of packages, so an unknown one isn't reported there.
 

@@ -43,7 +43,8 @@ use std::collections::HashMap;
 /// Walks all expressions looking for `ClassReference` nodes whose name is
 /// not found in the `ClassHierarchy` or `ProtocolRegistry`. Skips built-in
 /// names (`Erlang`, `Self`, `Nil`, `True`, `False`), type parameters of
-/// the enclosing class, and protocol names.
+/// the enclosing class, and protocol names. A `package@Name` is
+/// `check_package_qualifiers`'s.
 pub(crate) fn check_unresolved_classes(
     module: &Module,
     hierarchy: &ClassHierarchy,
@@ -171,7 +172,13 @@ fn visit_unresolved_class(
     type_param_names: &[&str],
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    if let Expression::ClassReference { name, span, .. } = expr {
+    if let Expression::ClassReference {
+        name,
+        package: None,
+        span,
+        ..
+    } = expr
+    {
         let class_name = name.name.as_str();
 
         // Skip builtins, type parameters, classes, and protocols.
@@ -236,10 +243,15 @@ pub(super) fn unresolved_class_diagnostic(
 /// above is loaded, not whether some file declares it. The workspace compiles
 /// the class again when that one arrives. `None` for a build,
 /// which knows every class of the package and its dependencies.
+///
+/// `qualified_is_error`: a superclass written `package@Name` that nothing
+/// declares is `check_package_qualifiers`'s error, so nothing is said of it
+/// here. One that is declared but not loaded is still reported.
 pub(crate) fn check_superclass_known(
     module: &Module,
     hierarchy: &ClassHierarchy,
     loaded: Option<&HashMap<String, String>>,
+    qualified_is_error: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     for class in &module.classes {
@@ -254,6 +266,13 @@ pub(crate) fn check_superclass_known(
             continue;
         };
         if loaded.is_none() && hierarchy.is_declared(&unknown) {
+            continue;
+        }
+        if qualified_is_error
+            && class.superclass_package.is_some()
+            && unknown == superclass.name
+            && !hierarchy.is_declared(&unknown)
+        {
             continue;
         }
         let (message, hint) = if loaded.is_some() {
@@ -846,7 +865,7 @@ mod tests {
                 .collect::<HashMap<String, String>>()
         });
         let mut diags = Vec::new();
-        check_superclass_known(&module, &hierarchy, loaded.as_ref(), &mut diags);
+        check_superclass_known(&module, &hierarchy, loaded.as_ref(), false, &mut diags);
         for diag in &diags {
             assert_eq!(diag.severity, Severity::Warning);
             assert_eq!(diag.category, Some(DiagnosticCategory::UnresolvedClass));

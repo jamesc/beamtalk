@@ -5,6 +5,7 @@
 //! a `pkg@Class` of another package is reported as `beamtalk build` reports it.
 
 use super::common::*;
+use beamtalk_core::source_analysis::Severity;
 
 const USER: &str = "app/src/user.bt";
 const CTR: &str = "app/src/ctr.bt";
@@ -67,14 +68,41 @@ fn the_report_follows_the_other_file() {
     let mut service = SimpleLanguageService::new();
     roots(&mut service);
     update(&mut service, CTR, ctr("Other"));
-    update(&mut service, USER, user("json@Ctr"));
-    assert_eq!(not_found(&service), Vec::<String>::new());
+    update(&mut service, USER, user("app@Ctr"));
+    assert_eq!(not_found(&service), ["No class is called `app@Ctr`."]);
 
     update(&mut service, CTR, ctr("Ctr"));
-    assert_eq!(not_found(&service), ["No class is called `json@Ctr`."]);
+    assert_eq!(not_found(&service), Vec::<String>::new());
 
     update(&mut service, CTR, ctr("Other"));
-    assert_eq!(not_found(&service), Vec::<String>::new());
+    assert_eq!(not_found(&service), ["No class is called `app@Ctr`."]);
+}
+
+// BT-7434: whether an unknown class of a known package is an error depends on
+// how much of the project the editor has read.
+#[test]
+fn an_unknown_class_is_an_error_once_the_whole_project_is_read() {
+    let mut service = SimpleLanguageService::new();
+    roots(&mut service);
+    update(&mut service, CTR, ctr("Other"));
+    update(&mut service, USER, user("json@Ctr"));
+    let severities = |service: &SimpleLanguageService| -> Vec<Severity> {
+        service
+            .diagnostics(&Utf8PathBuf::from(USER))
+            .into_iter()
+            .filter(|d| d.message == "No class is called `json@Ctr`.")
+            .map(|d| d.severity)
+            .collect()
+    };
+    assert_eq!(severities(&service), [Severity::Warning]);
+
+    let root = Utf8PathBuf::from("app");
+    service.set_project_complete(true);
+    service.set_package_roots(vec![(root.clone(), false)]);
+    assert_eq!(severities(&service), []);
+
+    service.set_package_roots(vec![(root, true)]);
+    assert_eq!(severities(&service), [Severity::Error]);
 }
 
 #[test]

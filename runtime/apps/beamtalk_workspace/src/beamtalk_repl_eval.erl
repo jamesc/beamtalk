@@ -150,6 +150,8 @@ eval(Mode, Expression, State, Subscriber) ->
             %% BT-6184: the `:help` shape — text goes out as Transcript output
             %% and the value is `nil`, exactly what evaluating it would give.
             as_mode(Mode, Expression, {ok, nil, HelpText, [], State});
+        {error, Error} ->
+            {error, Error, <<>>, [], State};
         not_found ->
             with_changelog_warnings(fun() ->
                 do_eval_expression(Mode, Expression, State, Subscriber)
@@ -362,12 +364,12 @@ The shape is pinned on both sides: `help_topic_command_evaluates_beamtalk_help`
 repl-protocol case runs `:help <Alias>` through the real CLI path.
 """.
 -spec maybe_help_for_alias(string(), beamtalk_repl_state:state()) ->
-    {ok, binary()} | {transcript, binary()} | not_found.
+    {ok, binary()} | {transcript, binary()} | {error, #beamtalk_error{}} | not_found.
 maybe_help_for_alias(Expression, State) ->
     case
         re:run(
             Expression,
-            "^(?:(Transcript show: \\()?Beamtalk help: ([A-Za-z][A-Za-z0-9_]*)(?(1)\\)\\. nil))$",
+            "^(?:(Transcript show: \\()?Beamtalk help: ((?:[a-z][a-z0-9_]*@)?[A-Za-z][A-Za-z0-9_]*)(?(1)\\)\\. nil))$",
             [{capture, all_but_first, binary}]
         )
     of
@@ -375,20 +377,48 @@ maybe_help_for_alias(Expression, State) ->
             case alias_help(Name, beamtalk_repl_state:get_alias_table(State)) of
                 {ok, Text} when Wrapper =:= <<>> -> {ok, Text};
                 {ok, Text} -> {transcript, Text};
-                error -> not_found
+                {error, Error} -> {error, Error};
+                not_found -> not_found
             end;
         _ ->
             not_found
     end.
 
--doc "The help text of the type alias `Name`, for a session with `AliasTable`.".
+-doc """
+The help text of the type alias that `Text` names, for a session with `AliasTable`. `Text` is
+its name, or that with its package (`stdlib@SupervisionStrategy`), as for a class
+(`beamtalk_class_lookup:find/1`). An error when the alias is another package's.
+""".
 -spec alias_help(binary(), #{binary() => beamtalk_repl_state:alias_entry()}) ->
-    {ok, binary()} | error.
-alias_help(Name, AliasTable) ->
+    {ok, binary()} | {error, #beamtalk_error{}} | not_found.
+alias_help(Text, AliasTable) ->
+    {Package, Name} =
+        case binary:split(Text, <<"@">>) of
+            [Bare] -> {any, Bare};
+            [Before, After] -> {Before, After}
+        end,
     case lookup_alias(Name, AliasTable) of
-        {ok, Entry} -> {ok, format_alias_help(Name, Entry)};
-        error -> error
+        {ok, Entry} ->
+            case Package =:= any orelse Package =:= alias_package(Entry) of
+                true -> {ok, format_alias_help(Name, Entry)};
+                false -> {error, alias_not_from_package_error(Text, Name, Package)}
+            end;
+        error ->
+            not_found
     end.
+
+-spec alias_not_from_package_error(binary(), binary(), binary()) -> #beamtalk_error{}.
+alias_not_from_package_error(Text, Name, Package) ->
+    beamtalk_error:with_hint(
+        beamtalk_repl_errors:class_not_found(Text, repl),
+        beamtalk_error:format_text("The type alias ~ts is not from package '~ts'", [Name, Package])
+    ).
+
+%% An alias typed at the prompt is the root package's, as a class typed there is. The project's
+%% files are the root package's too.
+-spec alias_package(beamtalk_repl_state:alias_entry()) -> binary() | undefined.
+alias_package(#{declared_in := <<"stdlib">>}) -> <<"stdlib">>;
+alias_package(_Entry) -> beamtalk_package:root_package_name().
 
 -doc """
 The alias `Name` for `:help`: the session's own table first (REPL-declared and

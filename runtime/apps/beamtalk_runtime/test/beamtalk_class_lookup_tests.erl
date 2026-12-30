@@ -41,6 +41,23 @@ find_test_() ->
         ]
     end}.
 
+not_found_error_test_() ->
+    {setup, fun() -> beamtalk_test_boot:boot_real_stdlib('Object') end, fun(_) -> ok end, fun(_) ->
+        [
+            ?_assertEqual(
+                Shown,
+                beamtalk_error:format(beamtalk_class_lookup:not_found_error(Text))
+            )
+         || {Text, Shown} <- [
+                {<<"json@Integer">>, <<
+                    "No class is called `json@Integer`.\n"
+                    "Hint: The loaded class Integer is not from package 'json'"
+                >>},
+                {<<"json@Bt7434NoSuchClass">>, <<"No class is called `json@Bt7434NoSuchClass`.">>}
+            ]
+        ]
+    end}.
+
 is_qualified_test() ->
     ?assert(beamtalk_class_lookup:is_qualified(<<"json@Parser">>)),
     ?assertNot(beamtalk_class_lookup:is_qualified(<<"Parser">>)).

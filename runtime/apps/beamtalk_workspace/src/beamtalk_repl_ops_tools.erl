@@ -166,7 +166,8 @@ known_class(Class, Help) ->
 class_help(Class, undefined, SessionPid) ->
     case beamtalk_repl_eval:alias_help(Class, session_aliases(SessionPid)) of
         {ok, Text} -> Text;
-        error -> beamtalk_interface:help(Class)
+        {error, Error} -> beamtalk_error:raise(Error);
+        not_found -> beamtalk_interface:help(Class)
     end;
 class_help(Class, Selector, _SessionPid) ->
     beamtalk_interface:help(Class, beamtalk_primitive:string_from_binary(Selector)).
