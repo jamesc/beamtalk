@@ -9,31 +9,47 @@
 //! written before the node is spawned.
 //!
 //! The node takes the permit by renaming it, writes its PID into it, and makes it the PID
-//! file (`beamtalk_boot_report:take_permit/4`). [`withdraw`] removes it. Only one of the
-//! two succeeds: the node ends itself, or its PID file is about to be there. A node that
-//! ends itself says so first, in a file too ([`has_ended`]).
+//! file (`beamtalk_boot_report:take_permit/3`). As long as a permit is there, its node has
+//! no PID on record. But its command line has the permit's name, whatever the node has got
+//! to: that finds it, and [`revoke`] ends it (BT-7478). A node without a permit ends itself.
 //!
 //! **DDD Context:** CLI
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use beamtalk_process::command_line;
+use beamtalk_workspace::pid_liveness::{
+    kill_process, proc_start_time, still_same_process, wait_until_ended,
+};
+
+use crate::commands::cookie_env;
 
 /// Extension of a permit that no node has taken.
 const FREE: &str = "permit";
 /// Extension of a permit that a node has taken, until that is its PID file.
 const TAKEN: &str = "taken";
-/// Extension of what a node leaves that found no permit and ends itself.
-const ENDED: &str = "ended";
 
-/// The permit of one node: where it is, where the node puts it when it takes it, and the
-/// file by which a node without it says that it ends. Its
-/// start keeps it until the node is there. Dropping it ends a node that has not taken it.
+/// How long a killed process may take to be gone.
+const END_LIMIT: Duration = Duration::from_secs(10);
+
+/// The permit of one node: where it is, and where the node puts it when it takes it. Its
+/// start keeps it until the node is there. Dropping it leaves a node that has not taken it
+/// to end itself.
 #[derive(Debug)]
 pub(super) struct Permit {
     pub free: PathBuf,
     pub taken: PathBuf,
-    pub ended: PathBuf,
+}
+
+impl Permit {
+    /// Note the private directory `cookie_home` that the node boots with, and removes once
+    /// it is up: [`revoke`] removes it for a node that doesn't get there.
+    pub(super) fn note_cookie_home(&self, cookie_home: &Path) -> io::Result<()> {
+        fs::write(&self.free, cookie_home.as_os_str().as_encoded_bytes())
+    }
 }
 
 impl Drop for Permit {
@@ -42,84 +58,90 @@ impl Drop for Permit {
     }
 }
 
-/// What became of the permits of a workspace.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Withdrawn {
-    /// There was none: no node boots.
-    None,
-    /// The node of a start ends itself, if there is one.
-    InTime,
-    /// A node has taken it, and is about to write its PID.
-    TooLate,
-}
-
 /// Permit one node to boot in the workspace directory `dir`.
 ///
 /// # Errors
 ///
 /// The file can't be written.
 pub(super) fn grant(dir: &Path) -> io::Result<Permit> {
-    // Of a node that nobody waited for.
-    forget(dir, ENDED);
     let file = tempfile::Builder::new()
         .prefix("node-")
         .suffix(&format!(".{FREE}"))
         .tempfile_in(dir)?;
     let (_, free) = file.keep().map_err(|e| e.error)?;
     let taken = free.with_extension(TAKEN);
-    let ended = free.with_extension(ENDED);
-    Ok(Permit { free, taken, ended })
+    Ok(Permit { free, taken })
 }
 
-/// Take back the permits in `dir`. Call it with the workspace's lock held: a start that
-/// goes on holds that, and needs its permit.
+/// End the nodes that have no PID on record yet, and take back their permits. `false` if
+/// there was no permit. Call it with the workspace's lock held: a start that goes on holds
+/// that, and so does one that is killed until its node has the command line of a node.
 ///
 /// # Errors
 ///
-/// The directory can't be read, or a permit can't be removed for another reason than that
-/// a node has taken it.
-pub(super) fn withdraw(dir: &Path) -> io::Result<Withdrawn> {
-    let mut withdrawn = Withdrawn::None;
-    for path in with_extension(dir, FREE)? {
-        match fs::remove_file(&path) {
-            Ok(()) => withdrawn = Withdrawn::InTime,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Withdrawn::TooLate),
-            Err(e) => return Err(e),
+/// A node is still there. Then its permit is too, for the next one who looks.
+pub(super) fn revoke(dir: &Path) -> io::Result<bool> {
+    let permits = permits(dir)?;
+    for permit in &permits {
+        end_node_of(&permit.with_extension(FREE))?;
+    }
+    for permit in &permits {
+        if let Ok(cookie_home) = fs::read_to_string(permit) {
+            cookie_env::remove_left_behind(Path::new(&cookie_home));
+        }
+        for file in [permit.clone(), permit.with_extension(TAKEN)] {
+            match fs::remove_file(file) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
         }
     }
-    if !with_extension(dir, TAKEN)?.is_empty() {
-        withdrawn = Withdrawn::TooLate;
+    Ok(!permits.is_empty())
+}
+
+/// End every process that was started with the permit `free`, until there is none.
+fn end_node_of(free: &Path) -> io::Result<()> {
+    let name = free.file_name().unwrap_or_default().to_string_lossy();
+    let deadline = Instant::now() + END_LIMIT;
+    // A process can be missed while it is forked, so one look that finds none isn't enough.
+    let mut looks_without = 0;
+    while looks_without < 2 {
+        let found = command_line::running_with(&name)?;
+        if found.is_empty() {
+            looks_without += 1;
+            continue;
+        }
+        looks_without = 0;
+        for pid in found {
+            let started = proc_start_time(pid);
+            kill_process(pid, None, || still_same_process(pid, started))
+                .map_err(|e| io::Error::other(format!("process {pid} can't be ended: {e}")))?;
+            let left = deadline.saturating_duration_since(Instant::now());
+            if !wait_until_ended(pid, started, left) {
+                return Err(io::Error::other(format!(
+                    "process {pid} was killed but is still there after {} s",
+                    END_LIMIT.as_secs()
+                )));
+            }
+        }
     }
-    Ok(withdrawn)
+    Ok(())
 }
 
-/// Remove what a node left that ended after it had taken its permit.
-pub(super) fn forget_taken(dir: &Path) {
-    forget(dir, TAKEN);
-}
-
-/// Whether a node whose permit was withdrawn has said that it ends itself.
-pub(super) fn has_ended(dir: &Path) -> bool {
-    with_extension(dir, ENDED).is_ok_and(|found| !found.is_empty())
-}
-
-fn forget(dir: &Path, extension: &str) {
-    for path in with_extension(dir, extension).unwrap_or_default() {
-        let _ = fs::remove_file(path);
-    }
-}
-
-/// The files in `dir` with `extension`; none if there is no such directory.
-fn with_extension(dir: &Path, extension: &str) -> io::Result<Vec<PathBuf>> {
-    let entries = match fs::read_dir(dir) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        entries => entries?,
-    };
+/// The permits in `dir`, free or taken; none if there is no such directory.
+fn permits(dir: &Path) -> io::Result<Vec<PathBuf>> {
     let mut found = Vec::new();
-    for entry in entries {
-        let path = entry?.path();
-        if path.extension().is_some_and(|ext| ext == extension) {
-            found.push(path);
+    // One after the other: a permit that is taken meanwhile is found as a taken one.
+    for extension in [FREE, TAKEN] {
+        let entries = match fs::read_dir(dir) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            entries => entries?,
+        };
+        for entry in entries {
+            let path = entry?.path();
+            if path.extension().is_some_and(|ext| ext == extension) {
+                found.push(path);
+            }
         }
     }
     Ok(found)
@@ -128,43 +150,60 @@ fn with_extension(dir: &Path, extension: &str) -> io::Result<Vec<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use beamtalk_workspace::pid_liveness::is_process_alive;
 
-    #[test]
-    fn a_permit_is_taken_or_withdrawn_but_not_both() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(withdraw(dir.path()).unwrap(), Withdrawn::None);
-
-        let permit = grant(dir.path()).unwrap();
-        assert_eq!(withdraw(dir.path()).unwrap(), Withdrawn::InTime);
-        assert!(fs::rename(&permit.free, &permit.taken).is_err());
-        assert_eq!(withdraw(dir.path()).unwrap(), Withdrawn::None);
-
-        // The permit of the next node is another one.
-        let next = grant(dir.path()).unwrap();
-        assert_ne!(next.free, permit.free);
-        fs::rename(&next.free, &next.taken).unwrap();
-        assert_eq!(withdraw(dir.path()).unwrap(), Withdrawn::TooLate);
-        forget_taken(dir.path());
-        assert_eq!(withdraw(dir.path()).unwrap(), Withdrawn::None);
+    /// A process with the permit in its command line that never gets to take it: it waits
+    /// for input that never comes.
+    fn stuck_node(permit: &Permit) -> std::process::Child {
+        let search = if cfg!(windows) { "findstr" } else { "grep" };
+        std::process::Command::new(search)
+            .arg(&permit.free)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
     }
 
     #[test]
-    fn a_node_without_a_permit_says_that_it_ends_until_the_next_one_starts() {
+    fn a_node_without_a_pid_on_record_is_ended_however_slow_it_is() {
         let dir = tempfile::tempdir().unwrap();
+        assert!(!revoke(dir.path()).unwrap(), "there is no permit");
+
+        for taken in [false, true] {
+            let permit = grant(dir.path()).unwrap();
+            let other = grant(tempfile::tempdir().unwrap().path()).unwrap();
+            let (mut node, mut others) = (stuck_node(&permit), stuck_node(&other));
+            if taken {
+                fs::rename(&permit.free, &permit.taken).unwrap();
+            }
+            assert!(revoke(dir.path()).unwrap());
+            assert!(!is_process_alive(node.id()), "taken: {taken}");
+            assert!(is_process_alive(others.id()), "it has another permit");
+            assert!(permits(dir.path()).unwrap().is_empty());
+            node.wait().unwrap();
+            others.kill().unwrap();
+            others.wait().unwrap();
+        }
+    }
+
+    /// The start was killed before it spawned its node. No time is spent waiting for one.
+    #[test]
+    fn a_permit_without_a_node_is_taken_back_with_its_cookie() {
+        let dir = tempfile::tempdir().unwrap();
+        let cookie_home = cookie_env::CookieHome::new("secret").unwrap();
         let permit = grant(dir.path()).unwrap();
-        assert!(!has_ended(dir.path()));
-        fs::write(&permit.ended, "").unwrap();
-        assert!(has_ended(dir.path()));
-        let _next = grant(dir.path()).unwrap();
-        assert!(!has_ended(dir.path()));
+        permit.note_cookie_home(cookie_home.path()).unwrap();
+        assert!(revoke(dir.path()).unwrap());
+        assert!(!permit.free.exists());
+        assert!(!cookie_home.path().exists());
+        assert!(!revoke(dir.path()).unwrap());
     }
 
     #[test]
     fn a_directory_that_cannot_be_read_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(withdraw(&dir.path().join("gone")).unwrap(), Withdrawn::None);
+        assert!(!revoke(&dir.path().join("gone")).unwrap());
         let file = dir.path().join("file");
         fs::write(&file, "").unwrap();
-        assert!(withdraw(&file).is_err());
+        assert!(revoke(&file).is_err());
     }
 }
