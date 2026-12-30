@@ -4,7 +4,7 @@ description: How to review an Architecture Decision Record and report its weakne
 ---
 # Review an ADR
 
-An ADR is what somebody reads in a year to learn why. Report only; the author mends.
+An ADR is what somebody reads in a year to learn why. Report only; the author fixes it.
 
 ## 1. Is it complete and true?
 
@@ -37,6 +37,6 @@ An ADR is what somebody reads in a year to learn why. Report only; the author me
 
 ## 4. Report
 
-For each finding: the section, what is wrong, and what would put it right. Say which **must be mended**
+For each finding: the section, what is wrong, and what would put it right. Say which **must be fixed**
 (wrong facts, a missing section, reasoning that doesn't carry the decision) and which **could be better**.
-List questions that only the owner can answer apart. If nothing must be mended, say so first.
+List questions that only the owner can answer apart. If nothing must be fixed, say so first.

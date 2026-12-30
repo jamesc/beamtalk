@@ -4,7 +4,7 @@ description: How to review the commits of a task and report mistakes. Use for ev
 ---
 # Review a change
 
-Report only. The coder mends, so say enough that they can.
+Report only. The coder fixes, so say enough that they can.
 
 ## 1. See the change
 
@@ -58,8 +58,8 @@ Check each finding against the code again before you write it down. For each one
 
 - `file:line`;
 - how it fails: this input or state, that wrong result;
-- **must be mended** (wrong behaviour, lost data, a security hole, a broken rule, a missing test for
+- **must be fixed** (wrong behaviour, lost data, a security hole, a broken rule, a missing test for
   the change itself) or **could be better**.
 
-The serious ones first. If nothing must be mended, say that in the first line. Leave out matters of
+The serious ones first. If nothing must be fixed, say that in the first line. Leave out matters of
 taste, and what can't happen. Name what you could not check.
