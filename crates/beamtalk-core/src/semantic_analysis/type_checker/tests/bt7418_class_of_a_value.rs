@@ -5,6 +5,7 @@
 //! does-not-understand nor an `internal` method was reported for it.
 
 use super::common::*;
+use crate::semantic_analysis::{AnalysisContext, analyse_full};
 
 const CLASSES: &str = "\
 typed Value subclass: Template
@@ -184,4 +185,57 @@ fn a_protected_block_has_the_type_that_it_and_its_handler_agree_on() {
     ] {
         assert_eq!(unknown_messages(body), [""; 0], "{body}");
     }
+}
+
+/// In a class method `self` is the class object: that the instances have the
+/// method says nothing about it, and a subclass may have it on the class side.
+#[test]
+fn responds_to_of_the_class_object_does_not_ask_the_instances() {
+    let guarded = |side: &str| {
+        in_class(&format!(
+            "Object subclass: Use\n  render => 1\n  \
+             {side}go => (self respondsTo: #render) ifTrue: [self render]\n"
+        ))
+    };
+    assert_eq!(guarded("class "), [""; 0]);
+    assert_eq!(guarded(""), [""; 0]);
+}
+
+/// A recursive alias in a type argument stays a name, so it must be looked
+/// through to see that it is a union, or has an `Object` member.
+#[test]
+fn a_recursive_alias_is_judged_by_what_it_stands_for() {
+    // The whole analysis, which reads the aliases.
+    let messages = |aliases: &str, body: &str| -> Vec<String> {
+        let source = format!("{aliases}\n\nObject subclass: Use\n  class {body}\n");
+        let mut context = crate::semantic_analysis::PackageContext::new();
+        context = context.with_classes(ClassHierarchy::extract_class_infos(&parse_ok(CLASSES)));
+        analyse_full(
+            &parse_ok(&source),
+            AnalysisContext::default().with_package(&context),
+        )
+        .result
+        .diagnostics
+        .iter()
+        .filter(|d| d.category == Some(DiagnosticCategory::Dnu))
+        .map(|d| d.message.to_string())
+        .collect()
+    };
+    let tree = "type Tree = Template | Plain | List(Tree)";
+    assert_eq!(
+        messages(tree, "a: l :: List(Tree) =>\n    #(a, b) := l\n    b plain"),
+        [""; 0]
+    );
+    // The alias is known here: as the element of the list it is checked.
+    assert_eq!(
+        messages(tree, "a: l :: List(Tree) => l do: [:x | x plain]").len(),
+        1
+    );
+    assert_eq!(
+        messages(
+            "type Any = Object | List(Any)",
+            "a: l :: List(Template) | List(Any) => l do: [:x | x nope]"
+        ),
+        [""; 0]
+    );
 }

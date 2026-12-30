@@ -146,8 +146,13 @@ impl TypeChecker {
         let Some(selector) = info.responded_selector.as_deref() else {
             return info;
         };
+        // In a class method `self` is bound to the instance type, but the test
+        // asks the class object.
+        let is_class_object = env.in_class_method && info.variable == EnvKey::local("self");
         let current_ty = self.narrowing_variable_type(&info.variable, env, hierarchy);
-        if let Some(answering) = Self::members_answering(&current_ty, selector, hierarchy) {
+        if !is_class_object
+            && let Some(answering) = Self::members_answering(&current_ty, selector, hierarchy)
+        {
             info.true_type = answering;
             return info;
         }

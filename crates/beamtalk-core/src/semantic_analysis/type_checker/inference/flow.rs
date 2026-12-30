@@ -287,6 +287,47 @@ impl TypeChecker {
         env.set_local(binding.name.clone(), narrowed);
     }
 
+    /// The type of the elements, if known, and of the rest of a collection
+    /// `pattern` over a value of type `position` (BT-5301, BT-7418): a `T` and
+    /// a `List(T)` over a `List(T)`. The destructuring form
+    /// ([`Pattern::Array`]) reads an `Array(T)` too, and its rest is a
+    /// collection of the same class. It names the places of a pair
+    /// (`#[name, value] := pair asArray`), where the elements of mixed type are
+    /// not all of either type: those stay unknown.
+    fn sequence_positions(
+        &self,
+        pattern: &Pattern,
+        position: &InferredType,
+        hierarchy: &ClassHierarchy,
+    ) -> Option<(Option<InferredType>, InferredType)> {
+        let destructures = matches!(pattern, Pattern::Array { .. });
+        let sequence = Self::non_nil_type(position, &self.structural_cx());
+        let InferredType::Known {
+            class_name,
+            type_args,
+            ..
+        } = &sequence
+        else {
+            return None;
+        };
+        let [element] = type_args.as_slice() else {
+            return None;
+        };
+        if !(WellKnownClass::List.is(class_name)
+            || (destructures && WellKnownClass::Array.is(class_name)))
+        {
+            return None;
+        }
+        // A recursive alias may stand for a union (ADR 0164).
+        let normal = self.cx(hierarchy).head_normal_if_alias(element);
+        let mixed = matches!(
+            normal.as_ref().unwrap_or(element),
+            InferredType::Union { .. }
+        );
+        let element = (!(destructures && mixed)).then(|| element.clone());
+        Some((element, sequence))
+    }
+
     /// Walk `pattern`, which is matched against a value of type `position`
     /// (`None` when unknown), typing its variables from the position (BT-5351):
     /// a plain variable binds the position type (`Dynamic` where the position
@@ -298,7 +339,8 @@ impl TypeChecker {
     /// The walk also emits the map-pattern key warning (BT-5361): each
     /// `Pattern::Map` with a known `position` is checked by
     /// `warn_map_pattern_keys`, so every caller must pass `Some(position)`.
-    /// Array elements have no position type and are not checked.
+    /// The elements of a pattern over a `List(T)` (or an `Array(T)`, in a
+    /// destructuring) have the position `T` ([`Self::sequence_positions`]).
     fn narrow_in_position(
         &mut self,
         pattern: &Pattern,
@@ -338,34 +380,18 @@ impl TypeChecker {
                     self.narrow_in_position(&segment.value, None, narrow_types, hierarchy, env);
                 }
             }
-            // BT-5301, BT-7418: over a `List(T)` an element is a `T` and the
-            // tail a `List(T)`. The destructuring form reads an `Array(T)` too,
-            // and its rest is a collection of the same class. It names the
-            // places of a pair (`#[name, value] := pair asArray`), where the
-            // elements of mixed type are not all of either type: those stay
-            // unknown.
             Pattern::Array {
                 elements,
                 rest: tail,
                 ..
             }
             | Pattern::List { elements, tail, .. } => {
-                let reads_arrays = matches!(pattern, Pattern::Array { .. });
-                let sequence = position
-                    .map(|p| Self::non_nil_type(p, &self.structural_cx()))
-                    .filter(|p| {
-                        matches!(p, InferredType::Known { class_name, type_args, .. }
-                        if type_args.len() == 1
-                            && (WellKnownClass::List.is(class_name)
-                                || (reads_arrays && WellKnownClass::Array.is(class_name))))
-                    });
-                let element = match &sequence {
-                    Some(InferredType::Known { type_args, .. }) => type_args.first(),
-                    _ => None,
-                }
-                .filter(|t| !(reads_arrays && matches!(t, InferredType::Union { .. })));
+                let (element, sequence) = position
+                    .and_then(|p| self.sequence_positions(pattern, p, hierarchy))
+                    .unzip();
+                let element = element.flatten();
                 for e in elements {
-                    self.narrow_in_position(e, element, narrow_types, hierarchy, env);
+                    self.narrow_in_position(e, element.as_ref(), narrow_types, hierarchy, env);
                 }
                 if let Some(t) = tail {
                     self.narrow_in_position(t, sequence.as_ref(), narrow_types, hierarchy, env);

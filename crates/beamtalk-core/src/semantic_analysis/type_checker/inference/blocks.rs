@@ -153,6 +153,7 @@ impl TypeChecker {
         type_args: &[InferredType],
         selector: Option<WellKnownSelector>,
         arg_types: &[InferredType],
+        cx: &TypeCx<'_>,
     ) -> Option<InferredType> {
         let result = type_args.last()?;
         match selector? {
@@ -175,7 +176,7 @@ impl TypeChecker {
                     (result, recovered) if result == recovered => result,
                     _ => return None,
                 };
-                (!agreed.is_open()).then(|| agreed.clone())
+                (!cx.is_open(agreed)).then(|| agreed.clone())
             }
             _ => None,
         }
@@ -1530,7 +1531,7 @@ impl TypeChecker {
         // `infer_args_with_dynamic_block_params` behaviour for that argument.
         for (i, arg) in arguments.iter().enumerate() {
             if let Expression::Block(block) = arg {
-                match Self::merge_union_block_param_types(&per_position[i]) {
+                match Self::merge_union_block_param_types(&per_position[i], &self.cx(hierarchy)) {
                     Some(param_types) => {
                         arg_types[i] = self.infer_block_with_typed_params(
                             block,
@@ -1567,6 +1568,7 @@ impl TypeChecker {
     /// or concrete types disagree next to an unknown one or an `Object`.
     pub(in crate::semantic_analysis::type_checker) fn merge_union_block_param_types(
         contributions: &[Vec<InferredType>],
+        cx: &TypeCx<'_>,
     ) -> Option<Vec<InferredType>> {
         let arity = contributions.first()?.len();
         if contributions.iter().any(|c| c.len() != arity) {
@@ -1578,7 +1580,7 @@ impl TypeChecker {
                     let mut concrete: Vec<InferredType> = Vec::new();
                     let mut unknown = false;
                     for ty in contributions.iter().map(|c| &c[slot]) {
-                        unknown |= ty.is_open();
+                        unknown |= cx.is_open(ty);
                         if !matches!(ty, InferredType::Dynamic(_)) && !concrete.contains(ty) {
                             concrete.push(ty.clone());
                         }

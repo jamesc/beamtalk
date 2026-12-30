@@ -1574,8 +1574,12 @@ impl TypeChecker {
         }
 
         if WellKnownClass::Block.is(class_name)
-            && let Some(result) =
-                Self::block_send_result(type_args, selector.well_known(), arg_types)
+            && let Some(result) = Self::block_send_result(
+                type_args,
+                selector.well_known(),
+                arg_types,
+                &self.cx(hierarchy),
+            )
         {
             return ControlFlow::Break(result);
         }
@@ -2616,6 +2620,7 @@ impl TypeChecker {
                     type_args,
                     WellKnownSelector::from_name(selector),
                     arg_types,
+                    &self.cx(hierarchy),
                 )
             {
                 ty

@@ -906,7 +906,8 @@ impl InferredType {
     /// Whether the type says nothing about which messages the value has: it is
     /// unknown or `Object`, or a union with such a member. A type found by
     /// joining it with a known one would only warn about the known one's
-    /// messages (BT-7418).
+    /// messages (BT-7418). For a type that may be a recursive alias, ask
+    /// [`TypeCx::is_open`](super::TypeCx::is_open).
     pub(in crate::semantic_analysis::type_checker) fn is_open(&self) -> bool {
         match self {
             Self::Dynamic(_) => true,
