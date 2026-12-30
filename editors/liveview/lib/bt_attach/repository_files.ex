@@ -8,6 +8,9 @@ defmodule BtAttach.RepositoryFiles do
   repository's page: at the commit that the package was built from if that is known, else at
   the newest one.
 
+  The package is taken to be at the top of its repository, since the build doesn't record
+  its directory there. For one in a directory below, such a link leads to the wrong file.
+
   Where a file is on the page is known of a few hosts. On another one such a link leads to the
   page of the repository. Without a repository it is no link.
 

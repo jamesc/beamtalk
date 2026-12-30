@@ -140,8 +140,9 @@ The start of a loaded package's `README.md`, and whether the file goes on.
 
 `beamtalk build` puts it beside the package's `.app` file, which the code path
 finds in a project, a release and on another machine alike. It is read each time.
-Bytes that aren't UTF-8 become U+FFFD. `none` for a package that has no README,
-is not loaded, or is in an escript, and for the standard library.
+Bytes that aren't UTF-8 become U+FFFD. `none` for a package that has no README or
+one that can't be read, is not loaded, or is in an escript, and for the standard
+library.
 """.
 -spec readme_start(binary() | beamtalk_string:t()) -> {ok, binary(), boolean()} | none.
 readme_start(PkgName) ->
