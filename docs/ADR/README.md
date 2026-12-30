@@ -53,7 +53,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0024](0024-static-first-live-augmented-ide-tooling.md) | Static-First, Live-Augmented IDE Tooling | Implemented (Phase 1; Phase 3 largely done, LSP rename done in BT-5007; Phase 2 dropped 2026-11-18) | 2026-02-17 |
 | [0025](0025-gradual-typing-and-protocols.md) | Gradual Typing and Protocols | Implemented (Phases 1–2); Phase 3 shipped via ADR 0068 (amended 2026-10-29: guarded static dispatch) | 2026-02-15 |
 | [0026](0026-package-definition-and-project-manifest.md) | Package Definition and Project Manifest | Implemented | 2026-02-17 |
-| [0027](0027-cross-platform-support.md) | Cross-Platform Support | Implemented | 2026-02-17 |
+| [0027](0027-cross-platform-support.md) | Cross-Platform Support | Implemented; no Windows since 0.12.0 (Amendment 1) | 2026-02-17 |
 | [0028](0028-beam-interop-strategy.md) | BEAM Interop Strategy | Implemented | 2026-02-17 |
 | [0029](0029-streaming-eval-output.md) | Streaming Eval Output | Implemented | 2026-02-18 |
 | [0030](0030-cargo-dist-evaluation.md) | cargo-dist Evaluation for Release Packaging | Rejected | 2026-02-18 |

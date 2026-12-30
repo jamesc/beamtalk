@@ -1,6 +1,6 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""platform-checks.yml's (ci-platforms.yml and nightly.yml call it) macOS and Windows platform-check shards run every test once (BT-5771, BT-6846).
+"""platform-checks.yml's (ci-platforms.yml and nightly.yml call it) macOS platform-check shards run every test once (BT-5771, BT-6846).
 
 Each leg runs `just test-rust-platform` as nextest `count:i/N` partitions
 across N jobs. These tests pin that:
@@ -17,8 +17,7 @@ across N jobs. These tests pin that:
   once, in test-integration-b;
 * `bt-ci nextest-partition` (scripts/ci/ci_tool/nextest_partition.py) rejects a gap, an overlap or a stray
   test, and scripts/ci/nextest_slowest.py reads a nextest JUnit report;
-* nightly.yml's Windows legs together run every suite once, and `publish-nightly`
-  waits for all of them.
+* no workflow has a Windows job (BT-7532).
 """
 
 import json
@@ -57,7 +56,7 @@ class Matrix(unittest.TestCase):
         include = job()["strategy"]["matrix"]["include"]
         n = ci_table.load()["other"]["platform-checks"]["shards"]
         self.assertGreaterEqual(n, 2)
-        self.assertEqual({e["os"] for e in include}, {"macos-latest", "windows-2022"})
+        self.assertEqual({e["os"] for e in include}, {"macos-latest"})
         for os_name in {e["os"] for e in include}:
             shards = [e for e in include if e["os"] == os_name]
             self.assertEqual(sorted(e["shard"] for e in shards), list(range(1, n + 1)), os_name)
@@ -269,51 +268,13 @@ class LinuxRustShards(unittest.TestCase):
         self.assertEqual(ci_ok.verdict(needs, jobs), ["test-rust: skipped"])
 
 
-class NightlyWindows(unittest.TestCase):
-    """The nightly's Windows job is a matrix: its suites run side by side, none left out."""
+class NoWindows(unittest.TestCase):
+    """Windows is no longer supported (BT-7532): no job builds, tests or publishes for it."""
 
-    SUITES = {"test-benches-smoke", "run-test-stdlib", "run-test-bunit", "run-test-runtime",
-              "run-test-integration", "run-test-mcp", "run-test-repl-protocol"}
-
-    def setUp(self):
-        self.jobs = yaml.safe_load(NIGHTLY_YML.read_text())["jobs"]
-        self.job = self.jobs["windows"]
-
-    def steps_of(self, part):
-        """The steps leg PART runs. Only the two comparisons with `matrix.part` are known here."""
-        steps = []
-        for s in self.job["steps"]:
-            found = re.search(r"matrix\.part (==|!=) '(\w+)'", s.get("if", ""))
-            if not found or (found[2] == part) == (found[1] == "=="):
-                steps.append(s)
-        return steps
-
-    def test_every_suite_runs_in_one_leg_after_its_build(self):
-        ran = []
-        for part in self.job["strategy"]["matrix"]["part"]:
-            runs = [s.get("run", "").strip() for s in self.steps_of(part)]
-            suites = [r for r in runs if r.removeprefix("just ") in self.SUITES]
-            for suite in suites:
-                self.assertLess(runs.index("just build-plain"), runs.index(suite), suite)
-            ran += [r.removeprefix("just ") for r in suites]
-        self.assertEqual(sorted(ran), sorted(self.SUITES))
-
-    def test_one_leg_packages_and_tests_the_bundle(self):
-        dist = [s.get("name") for s in self.steps_of("dist")]
-        order = ["Package zip", "Check archive share/ data", "Ctrl-C and Subprocess open:, against the bundle",
-                 "Upload artifact"]
-        self.assertEqual([n for n in dist if n in order], order)
-        for part in ("erlang", "live"):
-            self.assertFalse(set(order) & {s.get("name") for s in self.steps_of(part)}, part)
-
-    def test_a_red_leg_stops_the_publish(self):
-        publish = self.jobs["publish-nightly"]
-        self.assertIn("windows", publish["needs"])
-        # `needs` alone no longer stops it (see NightlyLinuxArm): the condition has to name the job.
-        self.assertIn("needs.windows.result == 'success'", publish["if"])
-        self.assertIs(self.job["strategy"]["fail-fast"], False)
-        for part in [self.job, *self.job["steps"]]:
-            self.assertNotIn("continue-on-error", part)
+    def test_no_workflow_runs_on_windows_or_names_a_windows_package(self):
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            code = re.sub(r"(?m)(^|\s)#.*$", "", path.read_text())
+            self.assertNotRegex(code, r"windows-(20|latest|x86_64)|runner\.os [!=]= 'Windows'", path.name)
 
 
 class NightlyLinuxArm(unittest.TestCase):
@@ -338,7 +299,7 @@ class NightlyLinuxArm(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "runs a step of a Linux job")
     def test_the_asset_list_may_lack_only_this_package(self):
         script, = (s["run"] for s in self.publish["steps"] if s.get("name") == "Assert the asset list")
-        others = ["linux-x86_64.tar.gz", "macos-arm64.tar.gz", "macos-x86_64.tar.gz", "windows-x86_64.zip"]
+        others = ["linux-x86_64.tar.gz", "macos-arm64.tar.gz", "macos-x86_64.tar.gz"]
         arm = "linux-arm64.tar.gz"
 
         def passes(packages, extra=()):

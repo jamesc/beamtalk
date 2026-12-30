@@ -628,7 +628,7 @@ EDGE_ENV=1 run_edge macos-arm64 "$P"; rc=$?
     && grep -q "/releases/download/edge/beamtalk-edge-macos-arm64.tar.gz " "$T/edge-curl.log"
 check "BEAMTALK_EDGE=1 installs the edge build on macos-arm64" $?
 
-for plat in linux-arm64 macos-x86_64 windows-x86_64; do
+for plat in linux-arm64 macos-x86_64; do
     if echo "$EDGE_TARGETS" | grep -qx "$plat"; then continue; fi
     P="$T/p13-no-$plat"
     run_edge "$plat" "$P" --edge; rc=$?
@@ -636,6 +636,16 @@ for plat in linux-arm64 macos-x86_64 windows-x86_64; do
         && grep -q "edge is not built for ${plat}" "$T/out" \
         && grep -q "covers: linux-x86_64, macos-arm64" "$T/out"
     check "--edge on ${plat} is a clear error before any download" $?
+done
+
+# Windows is no longer supported (BT-7532): said before any download, on every channel.
+for channel in --edge --nightly "--version 0.12.0"; do
+    P="$T/p13-windows"
+    # shellcheck disable=SC2086  # a channel can be two words
+    run_edge windows-x86_64 "$P" $channel; rc=$?
+    [ $rc -ne 0 ] && [ ! -e "$P/bin/beamtalk" ] && [ ! -s "$T/edge-curl.log" ] \
+        && grep -q "no longer supports Windows" "$T/out" && grep -q "WSL" "$T/out"
+    check "${channel} on Windows points to WSL before any download" $?
 done
 
 # 13b. BT-7443: nightly.yml packs a linux-arm64 archive, which the installer takes on a

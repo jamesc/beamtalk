@@ -151,17 +151,17 @@ class RealTable(unittest.TestCase):
 # Every other gate must be `false`. The values were
 # the old shell step's output for the same lists (BT-6086); they are explicit here (BT-6342).
 GATE_CASES = {
-        "actions": ([".github/actions/corpus-tier/action.yml"], {"desktop": "true", "exec": "true", "fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
+        "actions": ([".github/actions/corpus-tier/action.yml"], {"desktop": "true", "fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
         "broker": (["crates/beamtalk-desktop-broker/a.rs"], {"desktop": "true", "learn": "true", "rust": "true"}),
-        "cargo": (["Cargo.lock"], {"desktop": "true", "exec": "true", "fixture_readers": "true", "learn": "true", "rust": "true"}),
+        "cargo": (["Cargo.lock"], {"desktop": "true", "fixture_readers": "true", "learn": "true", "rust": "true"}),
         "by-path-yml": ([".github/workflows/ci-by-path.yml"], {"core_diff_modes": "true", "desktop": "true", "os_dependent": "true", "rust": "true"}),
-        "ci-yml": ([".github/workflows/ci.yml"], {"exec": "true", "fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
+        "ci-yml": ([".github/workflows/ci.yml"], {"fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
         "cli-core-diff": (["crates/beamtalk-cli/src/commands/build_stdlib/a.rs"], {"core_diff_modes": "true", "learn": "true", "rust": "true"}),
         "crates-core": (["crates/beamtalk-core/src/lib.rs"], {"fixture_readers": "true", "learn": "true", "rust": "true"}),
         "desktop": (["desktop/src-tauri/x.rs"], {"desktop": "true"}),
         "docs": (["docs/foo.md"], {}),
         "empty": ([], {}),
-        "exec": (["crates/beamtalk-exec/src/lib.rs"], {"exec": "true", "learn": "true", "rust": "true", "os_dependent": "true"}),
+        "exec": (["crates/beamtalk-exec/src/lib.rs"], {"learn": "true", "rust": "true", "os_dependent": "true"}),
         "harness": (["scripts/ci/eunit-isolation.escript"], {"rust": "true", "os_dependent": "true"}),
         "hrl": (["runtime/apps/beamtalk_runtime/include/beamtalk.hrl"], {"learn": "true", "runtime": "true", "vscode": "true"}),
         "core-diff-just": (["scripts/ci/core-diff.just"], {"core_diff_modes": "true", "rust": "true"}),
@@ -181,12 +181,12 @@ GATE_CASES = {
         "section": (["crates/beamtalk-core/tests/fixtures/section_divider_grammar_cases.json"], {"fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
         "stdlib-only": (["runtime/apps/beamtalk_stdlib/src/y.erl"], {"learn": "true", "runtime": "true"}),
         "tool-versions": ([".tool-versions"], {"otp_window": "true", "os_dependent": "true"}),
-        "toolchain": (["rust-toolchain.toml"], {"exec": "true", "rust": "true"}),
+        "toolchain": (["rust-toolchain.toml"], {"rust": "true"}),
         "vscode": (["editors/vscode/src/a.ts"], {"vscode": "true"}),
         "window": (["otp-support.toml"], {"otp_window": "true"}),
         "workspace-only": (["runtime/apps/beamtalk_workspace/src/z.erl"], {"learn": "true", "runtime": "true"}),
 }
-ALL_GATES = ["core_diff_modes", "desktop", "exec", "fixture_readers", "learn", "os_dependent", "otp_window",
+ALL_GATES = ["core_diff_modes", "desktop", "fixture_readers", "learn", "os_dependent", "otp_window",
              "runtime", "rust", "vscode"]
 
 

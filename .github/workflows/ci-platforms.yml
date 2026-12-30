@@ -1,7 +1,7 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
 
-# macOS / Windows / desktop CI, opt-in (BT-4209).
+# macOS / desktop CI, opt-in (BT-4209).
 #
 # ci.yml runs the Linux suite on every PR and push. The other platforms are off there by
 # default. This workflow runs them on workflow_dispatch and (platform-check only, to warm the
@@ -10,7 +10,7 @@
 # The checks themselves are platform-checks.yml (BT-6051), which nightly.yml
 # calls every night: this workflow had its own daily schedule until then, which
 # ran the same job a second time. nightly.yml additionally runs the stdlib, BUnit,
-# runtime, integration, MCP and REPL-protocol suites on macOS/Windows and builds
+# runtime, integration, MCP and REPL-protocol suites on macOS and builds
 # the distribution archives.
 
 name: CI (all platforms)
