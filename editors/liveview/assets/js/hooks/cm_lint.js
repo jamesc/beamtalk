@@ -147,9 +147,9 @@ function clamp(n, lo, hi) {
 // top-level token), or null/absent for the boxes that take code (the server defaults to "expression"). When set, it rides the same
 // `diagnostics` event alongside `code`.
 //
-// `tabId` (BT-4583) says that the text is the method that is edited. The server
-// resolves it to its class's source file and checks the buffer under that file's
-// project scope; the client never sends a path. The boxes that take code have none.
+// `tabId` (BT-4583) says that the text is the method that is edited. The boxes that
+// take code have none: only their text can be a command of the Workspace panel, which
+// the server does not check.
 export function lintQuery(pushEvent, mode = null, tabId = null) {
   return (code) =>
     new Promise((resolve) => {

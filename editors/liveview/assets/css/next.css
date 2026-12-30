@@ -1,9 +1,7 @@
 /* Copyright 2026 James Casey
    SPDX-License-Identifier: Apache-2.0
 
-   The stylesheet of `/next` (ADR 0169). It shares nothing with app.css: the old
-   screen's page is not loaded here, and this file is not loaded there. Built by
-   esbuild (config/config.exs). Fonts are served from priv/static/fonts, so the
+   The stylesheet of `/next` (ADR 0169). Built by esbuild (config/config.exs). Fonts are served from priv/static/fonts, so the
    page needs nothing from another host. */
 
 @font-face {

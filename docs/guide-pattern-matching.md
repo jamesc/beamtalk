@@ -216,7 +216,7 @@ answer                         // => 42
 - The value for a key of a map is a name, `_` or `x :: T`, no literal.
 - A binary pattern, `Result ok:` and a pattern as the parameter of a block aren't possible.
 
-**Types.** A name in a tuple pattern gets the type of its place in a `Tuple(A, B)`, as `t at: 1` does. If that is `Object` or unknown, or the value isn't known to be a tuple of that size, the name is `Dynamic`.
+**Types.** A name in a tuple pattern gets the type of its place in a `Tuple(A, B)`, as `t at: 1` does. If that is `Object` or unknown, or the value isn't known to be a tuple of that size, the name is `Dynamic`. A name in an array or list pattern gets the `T` of a `List(T)` or an `Array(T)`, but is `Dynamic` if `T` is a union, and `...rest` the type of the value itself.
 
 ### The Rest of the Elements
 

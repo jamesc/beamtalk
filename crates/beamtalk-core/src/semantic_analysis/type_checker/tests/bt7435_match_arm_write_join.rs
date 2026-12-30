@@ -129,6 +129,9 @@ fn a_test_of_an_exact_nil_has_one_way_through() {
     ] {
         assert_clean(&format!("    t := nil\n    {send}\n    self need: t"));
     }
+    assert_clean(
+        "    t := nil\n    u := nil\n    c := t isNil\n    c ifTrue: [u := \"a\"]\n    self need: u",
+    );
     assert_clean("    t := nil\n    u := nil\n    t ifNil: [u := \"a\"]\n    self need: u");
 }
 
@@ -141,6 +144,9 @@ fn the_other_answer_of_an_exact_nil_test_keeps_nil() {
         r#"(t isNil and: [p]) ifTrue: [t := "a"]"#,
         r#"p ifTrue: [t := "a"]"#,
         "items do: [:e | t ifNil: [p ifTrue: [t := e]]]",
+        "c := t isNil\n    c ifFalse: [t := \"a\"]",
+        // A block assigns the tested local, so `c` proves nothing of it.
+        "c := t isNil\n    c ifTrue: [t := \"a\"]",
     ] {
         assert_rejected(&format!("    t := nil\n    {send}\n    self need: t"));
     }

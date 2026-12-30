@@ -52,6 +52,13 @@
 :help SupervisionStrategy
 // => "type SupervisionStrategy = #oneForOne | #oneForAll | #restForOne__OTP supervisor restart strategy__Declared in: stdlib"
 
+// BT-7434: also with its package, and only with the right one.
+:help stdlib@SupervisionStrategy
+// => "type SupervisionStrategy = #oneForOne | #oneForAll | #restForOne__OTP supervisor restart strategy__Declared in: stdlib"
+
+:help json@SupervisionStrategy
+// => ERROR: No class is called `json@SupervisionStrategy`.
+
 sup :: SupervisionStrategy := #oneForOne
 // => #oneForOne
 

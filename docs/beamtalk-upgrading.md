@@ -11,7 +11,7 @@ The [changelog](https://github.com/jamesc/beamtalk/blob/main/CHANGELOG.md) has t
 1. **With 0.11, run `beamtalk lint`** and look for `class-method-process-resource` at a constructor. See [Constructors run in their caller](#constructors-run-in-their-caller).
 2. **Save your live edits and stop every workspace:** `Workspace flush` in each project's REPL, then `beamtalk workspace list` and `beamtalk workspace stop <id>`.
 3. **Install 0.12** ([Installation](beamtalk-installation.md)).
-4. **Run `beamtalk check` and `beamtalk test`.** They find most of what [Messages between actors](#messages-between-actors), [Internal methods of another package](#internal-methods-of-another-package) and [`nil`, `true` and `false` in patterns and names](#nil-true-and-false-in-patterns-and-names) describe.
+4. **Run `beamtalk check` and `beamtalk test`.** They find most of what [Messages between actors](#messages-between-actors), [Internal methods of another package](#internal-methods-of-another-package), [Classes written with their package](#classes-written-with-their-package) and [`nil`, `true` and `false` in patterns and names](#nil-true-and-false-in-patterns-and-names) describe.
 
 ## Constructors run in their caller
 
@@ -84,6 +84,15 @@ Loading a class again works while one of its constructors runs, also in a releas
 ## Internal methods of another package
 
 **A send to a union is refused if one of its classes has the method as an `internal` one of another package.** `client buildHeaders: r` was already an error for a `client :: HttpClient`. Now it is one for `client :: HttpClient | Nil`, too. Use a public method of the package, or ask its author for one. `beamtalk check` finds every such send. See [Visibility](guide-names-and-visibility.md#visibility).
+
+## Classes written with their package
+
+**`json@Nope new` is a compile error if the package `json` has no public class or protocol `Nope`.** It was a warning, and an error when the code ran. The same goes for `json@Nope subclass: Mine`. `beamtalk check` finds every place, and a workspace gives the error when it loads such a file of your project:
+
+- If the name is a slip, correct it. The error suggests a near one.
+- If your program makes the class when it runs, write the name without the package, with `@expect unresolved_class` before it.
+
+An `@expect unresolved_class` before a name with a package has no effect any more. See [Qualifier Validation](beamtalk-packages.md#qualifier-validation).
 
 ## `nil`, `true` and `false` in patterns and names
 

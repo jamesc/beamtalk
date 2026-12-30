@@ -636,8 +636,7 @@ fn build_script_eval_cmd(
              {{ok, EntryClass}} -> \
                  {dispatch_call}; \
              _ -> \
-                 beamtalk_script_harness:write_error(\"Error: ~ts~n\", [beamtalk_error:format(beamtalk_error:new(class_not_found, '{class_name}'))]), \
-                 halt(1) \
+                 beamtalk_script_harness:no_entry_class(<<\"{class_name}\">>) \
          end.",
         log_to_stderr = repl_startup::LOG_TO_STDERR_FRAGMENT,
     )
@@ -1357,9 +1356,10 @@ mod tests {
             ),
             "Eval should dispatch via the run harness: {cmd}"
         );
+        // It writes the error and halts with 1.
         assert!(
-            cmd.contains("halt(1)"),
-            "Eval should halt(1) on class-not-found: {cmd}"
+            cmd.contains("_ -> beamtalk_script_harness:no_entry_class(<<\"MyClass\">>)"),
+            "Eval should leave a class-not-found to the run harness: {cmd}"
         );
         assert!(cmd.ends_with("end."), "Eval should end with 'end.': {cmd}");
     }
@@ -1382,7 +1382,7 @@ mod tests {
         assert!(cmd.contains("mode => run"), "workspace mode not set: {cmd}");
         assert!(!cmd.contains("repl =>"), "removed repl key present: {cmd}");
         assert!(
-            cmd.contains("'Counter'"),
+            cmd.contains("<<\"Counter\">>"),
             "class_name not interpolated: {cmd}"
         );
         assert!(

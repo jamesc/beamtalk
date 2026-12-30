@@ -1243,8 +1243,8 @@ defmodule BtAttach.Workspace do
   # they do not read session bindings — mirroring
   # `dispatch_browse/2`. Unlike `dispatch_browse/2`, which normalises everything
   # to `{:value, _} | {:error, _}`, this returns the op-result term VERBATIM (no
-  # JSON edge): **callers own the op-specific term-shape match** (`list_tests/0`
-  # matches `{:value, _}`, `run_tests/2` matches `{:test_results, _}`). A new
+  # JSON edge): **callers own the op-specific term-shape match** (`run_tests/2`
+  # matches `{:test_results, _}`). A new
   # caller must match its op's own result tag, not assume browse-style normalising.
   # A whole test run is bounded by the suite, not a lookup (BT-5129), and a load by the
   # project (BT-7358); a run id stops either. An application starts in its own time
