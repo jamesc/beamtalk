@@ -324,25 +324,21 @@ pub(super) fn nested_tuple_needs_guard(pattern: &Pattern) -> bool {
 }
 
 /// The clause guard that a map pattern needs over `subject`, a map, so that
-/// it doesn't match a value that is a map only inside (BT-7403), or `None`
-/// when it needs none:
+/// it reads only what the value's class declares (BT-7403, BT-7449), or
+/// `None` when it needs none:
 ///
 /// - `#{}` names no key, so it matches a `Dictionary` alone: a map with
 ///   neither class key.
-/// - a pattern whose keys an `Array`, `Set` or `Bag` holds inside
-///   ([`routing::builtin_collections`]) must not match that collection. A
-///   `Value` with such a field still matches. Other keys need no guard, so
-///   nearly every map pattern has none.
+/// - a pattern with a key that the runtime keeps inside a value of a class
+///   ([`routing::private_keys`], [`routing::private_values`]) must not match
+///   that value. A `Value` with such a field still matches. Other keys need no
+///   guard.
 pub(super) fn map_pattern_guard(
     subject: &str,
     pairs: &[MapPatternPair],
 ) -> Option<Document<'static>> {
     if pairs.is_empty() {
-        let subject = || leaf::var(subject.to_string());
-        let lacks = |key: &'static str| {
-            let has_key = form::call("erlang", "is_map_key", [leaf::atom(key), subject()]);
-            form::call("erlang", "not", [has_key])
-        };
+        let lacks = |key: &'static str| form::call("erlang", "not", [has_key(subject, key)]);
         return Some(and_all(
             lacks(sentinel_tags::CLASS_TAG),
             vec![lacks(sentinel_tags::CLASS_MOD)],
@@ -351,42 +347,94 @@ pub(super) fn map_pattern_guard(
     map_keys_guard(subject, pairs.iter().map(|pair| &pair.key))
 }
 
-/// [`map_pattern_guard`] for a pattern with the given keys, at least one.
+/// `call 'erlang':'is_map_key'('key', Subject)`.
+fn has_key(subject: &str, key: &'static str) -> Document<'static> {
+    form::call(
+        "erlang",
+        "is_map_key",
+        [leaf::atom(key), leaf::var(subject.to_string())],
+    )
+}
+
+/// [`map_pattern_guard`] for a pattern with the given keys, at least one,
+/// which `subject` holds.
+///
+/// ```erlang
+/// case call 'erlang':'is_map_key'('$beamtalk_class', M) of
+///   <'true'> when 'true' -> <M is none of the classes that hold the keys as private ones>
+///   <'false'> when 'true' -> 'true'
+/// end
+/// ```
 pub(super) fn map_keys_guard<'k>(
     subject: &str,
     keys: impl IntoIterator<Item = &'k MapPatternKey>,
 ) -> Option<Document<'static>> {
-    let keys: Vec<&MapPatternKey> = keys.into_iter().collect();
-    let subject = || leaf::var(subject.to_string());
-    let not_the_collection = |class: &'static str| {
-        let tag = || leaf::atom(sentinel_tags::CLASS_TAG);
-        let other_class = form::call(
+    // A value of a class has no string keys.
+    let keys: Vec<&str> = keys
+        .into_iter()
+        .map(|key| match key {
+            MapPatternKey::Symbol(key) => Some(key.as_str()),
+            MapPatternKey::StringLit(_) => None,
+        })
+        .collect::<Option<_>>()?;
+    let value_of = |key: &'static str| {
+        form::call(
             "erlang",
-            "=/=",
-            [
-                form::call("erlang", "map_get", [tag(), subject()]),
-                leaf::atom(class),
-            ],
-        );
-        form::case_of(
-            form::call("erlang", "is_map_key", [tag(), subject()]),
-            [
-                form::clause([true_doc()], None, other_class, form::Layout::Flat),
-                form::clause([false_doc()], None, true_doc(), form::Layout::Flat),
-            ],
-            form::Layout::Flat,
+            "map_get",
+            [leaf::atom(key), leaf::var(subject.to_string())],
         )
     };
-    routing::builtin_collections()
+    let other_classes = routing::private_keys()
         .iter()
-        .filter(|collection| {
-            keys.iter().all(|key| {
-                matches!(key, MapPatternKey::Symbol(key)
-                    if collection.fields.contains(&key.as_str()))
-            })
+        .filter(|class| {
+            keys.iter().any(|key| class.private.contains(key))
+                && keys
+                    .iter()
+                    .all(|key| class.private.contains(key) || class.declared.contains(key))
         })
-        .map(|collection| not_the_collection(collection.class))
-        .reduce(|acc, doc| form::call("erlang", "and", [acc, doc]))
+        .map(|class| {
+            let tag = value_of(sentinel_tags::CLASS_TAG);
+            form::call("erlang", "=/=", [tag, leaf::atom(class.class)])
+        });
+    // The value may lack `key`, so the test of its tuple asks for the key first.
+    let other_values = routing::private_values()
+        .iter()
+        .filter(|value| keys.iter().any(|key| value.private.contains(key)))
+        .map(|value| {
+            let is_private = form::call(
+                "erlang",
+                "is_record",
+                [
+                    value_of(value.key),
+                    leaf::atom(value.tag),
+                    leaf::int_lit(value.size),
+                ],
+            );
+            true_unless(
+                has_key(subject, value.key),
+                form::call("erlang", "not", [is_private]),
+            )
+        });
+    let mut tests = other_classes.chain(other_values);
+    let first = tests.next()?;
+    let of_no_such_class = and_all(first, tests.collect());
+    Some(true_unless(
+        has_key(subject, sentinel_tags::CLASS_TAG),
+        of_no_such_class,
+    ))
+}
+
+/// `then` where `condition` holds, else `'true'`. `then` may use what
+/// `condition` proves: `and` runs both sides.
+fn true_unless(condition: Document<'static>, then: Document<'static>) -> Document<'static> {
+    form::case_of(
+        condition,
+        [
+            form::clause([true_doc()], None, then, form::Layout::Flat),
+            form::clause([false_doc()], None, true_doc(), form::Layout::Flat),
+        ],
+        form::Layout::Flat,
+    )
 }
 
 /// The guard of a pattern over `subject`, leaving out what stands inside it:

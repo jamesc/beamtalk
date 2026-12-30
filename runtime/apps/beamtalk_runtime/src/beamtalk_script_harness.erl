@@ -34,6 +34,7 @@ immediate `halt_node/1`.
     halt_unless_stopping/1,
     flush_loggers/0,
     write_error/2,
+    no_entry_class/1,
     stop_requested/0,
     mark_stop_requested/1
 ]).
@@ -320,6 +321,15 @@ write_error(Format, Args) ->
     %% `io:format/3` is this request, but raises when it fails.
     _ = io:request(standard_error, {put_chars, unicode, io_lib:format(Format, Args)}),
     ok.
+
+-doc """
+Ends a `beamtalk run` or an escript whose entry class `Text` isn't there: says so and halts with 1.
+""".
+-spec no_entry_class(binary()) -> no_return().
+no_entry_class(Text) ->
+    Error = beamtalk_class_lookup:not_found_error(Text),
+    write_error("Error: ~ts~n", [beamtalk_error:format(Error)]),
+    halt(1).
 
 -doc """
 Best-effort synchronous flush of every Logger handler that can flush: one whose

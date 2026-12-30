@@ -106,7 +106,7 @@ fn render(fixture: &Value) -> String {
          //! by `routing_table_tests.rs` (BT-4292). Do not edit: change the fixture and\n\
          //! run `ROUTING_TABLE_BLESS=1 cargo test -p beamtalk-codegen --lib routing_table`.\n\
          \n\
-         use super::{BuiltinCollection, Guard, Representation, ReservedTupleTag, RoutingRow};\n\
+         use super::{Guard, PrivateKeys, PrivateValue, Representation, ReservedTupleTag, RoutingRow};\n\
          \n\
          #[rustfmt::skip]\n\
          pub(super) static ROUTING_ROWS: &[RoutingRow] = &[\n",
@@ -150,17 +150,38 @@ fn render(fixture: &Value) -> String {
         "];\n\
          \n\
          #[rustfmt::skip]\n\
-         pub(super) static BUILTIN_COLLECTIONS: &[BuiltinCollection] = &[\n",
+         pub(super) static PRIVATE_KEYS: &[PrivateKeys] = &[\n",
     );
-    for collection in fixture["builtin_collection_fields"]
+    for class in fixture["private_keys"]
         .as_array()
-        .expect("fixture `builtin_collection_fields` list")
+        .expect("fixture `private_keys` list")
     {
         writeln!(
             out,
-            "    BuiltinCollection {{ class: {:?}, fields: {} }},",
-            str_field(collection, "class"),
-            str_slice(&str_list(collection, "fields"))
+            "    PrivateKeys {{ class: {:?}, private: {}, declared: {} }},",
+            str_field(class, "class"),
+            str_slice(&str_list(class, "private")),
+            str_slice(&str_list(class, "declared"))
+        )
+        .expect("write to String");
+    }
+    out.push_str(
+        "];\n\
+         \n\
+         #[rustfmt::skip]\n\
+         pub(super) static PRIVATE_VALUES: &[PrivateValue] = &[\n",
+    );
+    for value in fixture["private_values"]
+        .as_array()
+        .expect("fixture `private_values` list")
+    {
+        writeln!(
+            out,
+            "    PrivateValue {{ key: {:?}, tag: {:?}, size: {}, private: {} }},",
+            str_field(value, "key"),
+            str_field(value, "tag"),
+            value["size"].as_u64().expect("`size` is a number"),
+            str_slice(&str_list(value, "private"))
         )
         .expect("write to String");
     }

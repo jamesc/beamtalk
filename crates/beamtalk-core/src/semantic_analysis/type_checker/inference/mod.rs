@@ -767,30 +767,9 @@ impl TypeChecker {
                             ty
                         } else {
                             // Bare identifier might be implicit self field access
-                            // (e.g., `getValue => value` is sugar for `getValue => self.value`)
-                            if let Some(InferredType::Known { class_name, .. }) =
-                                env.get_local("self")
-                            {
-                                // Check the synthetic `self.<field>`
-                                // key first so the bare and explicit spellings narrow
-                                // consistently.
-                                if let Some(narrowed) = env.get(&EnvKey::self_field(name)) {
-                                    narrowed
-                                } else if let Some(field_type) =
-                                    hierarchy.state_field_type(&class_name, name)
-                                {
-                                    self.resolution_context(hierarchy).resolve_declared_type(
-                                        &field_type,
-                                        &type_resolver::SubstitutionMap::new(),
-                                        self.protocol_registry.as_deref(),
-                                        TypeStringContext::Declared,
-                                    )
-                                } else {
-                                    InferredType::Dynamic(DynamicReason::Unknown)
-                                }
-                            } else {
-                                InferredType::Dynamic(DynamicReason::Unknown)
-                            }
+                            // (e.g., `getValue => value` is sugar for `getValue => self.value`),
+                            // and narrows like the explicit spelling.
+                            self.narrowing_variable_type(&EnvKey::self_field(name), env, hierarchy)
                         }
                     }
                 }
@@ -833,20 +812,11 @@ impl TypeChecker {
                     // non-nil type. Assign to `result` (rather than returning
                     // early) so the shared post-processing hook still runs on
                     // narrowed reads.
-                    if let Some(narrowed) = env.get(&EnvKey::self_field(field.name.clone())) {
-                        result = narrowed;
-                    } else if let Some(InferredType::Known { class_name, .. }) =
-                        env.get_local("self")
-                        && let Some(field_type) =
-                            hierarchy.state_field_type(&class_name, &field.name)
-                    {
-                        result = self.resolution_context(hierarchy).resolve_declared_type(
-                            &field_type,
-                            &type_resolver::SubstitutionMap::new(),
-                            self.protocol_registry.as_deref(),
-                            TypeStringContext::Declared,
-                        );
-                    }
+                    result = self.narrowing_variable_type(
+                        &EnvKey::self_field(field.name.clone()),
+                        env,
+                        hierarchy,
+                    );
                 }
                 result
             }

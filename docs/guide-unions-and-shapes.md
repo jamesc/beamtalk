@@ -56,7 +56,7 @@ Sizes new weightOf: #(7, 8, 9)        // => 3
 | `x class =:= Foo`, only in this form | exactly a `Foo`, no subclass | as before |
 | `x =:= #sym`, `x == #sym` | `#sym` | the type without `#sym` |
 | `x =:= false`, `x == false`, and the same with `true` | `False` | the type without `False` |
-| `x respondsTo: #sel` | the protocol that requires `sel`, if there is exactly one. Otherwise unchecked: no message to `x` gets a hint | as before |
+| `x respondsTo: #sel` | as before, if the class of `x` has `sel` (a `nil` in the type goes away when `nil` has no `sel`). Otherwise the protocol that requires `sel`, if there is exactly one. Otherwise unchecked: no message to `x` gets a hint | as before |
 | `x isError`, `x isOk` of a local `x :: Result(T, E)` | see below | |
 
 - The operands of a test with `nil`, a symbol or a boolean may be in either order. With a symbol, `/=` and `=/=` are the opposite test, as with `nil`; with `true` or `false` they tell nothing.

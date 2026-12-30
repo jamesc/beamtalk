@@ -8,7 +8,9 @@
     "guard": "the representation test that proves a value is an instance (the type-pattern test, and the guard a typed send's direct call to target_module stands behind when the row has no dynamic_only reason and no special selectors; BT-4294 widens unreserved_tuple to reject a reserved head at every size and BT-4510 splits a binary_or_string_tag row's test in two: a bare binary goes to target_module, the String tag to the string_tag row's own route), or null when no representation test exists. kinds: bif (a guard BIF named by 'bif'), string_tag ({beamtalk_string, Bytes}), binary_or_string_tag (a binary or the String tag), unaligned_bitstring (is_bitstring and not is_binary), unreserved_tuple (a tuple whose first element is not a reserved tag of that size, see reserved_tuple_tags), symbol (an atom other than true/false/nil), exact_atom (the one atom named by 'atom'), untagged_map (a map with no '$beamtalk_class' and no '__class_mod__' key)",
     "target_module": "the module whose dispatch/3 the dynamic path calls for an instance, for every selector outside 'special_selectors', or null when there is no single such module",
     "special_selectors": "selectors the dynamic path answers without calling target_module:dispatch/3",
-    "dynamic_only": "null, or why a send to this class must stay dynamic even though it has a guard and a target module"
+    "dynamic_only": "null, or why a send to this class must stay dynamic even though it has a guard and a target module",
+    "private_keys": "every class whose value is a tagged map that the runtime builds with keys the class does not declare ('private'), with the fields it does declare ('declared'). A map pattern must not match by a private key (BT-7449). The class is the name the runtime writes, also for a subclass. Exact: the EUnit test reads the keys from the runtime's code",
+    "private_values": "the private keys ('private') of a class whose values have the name of their subclass (exceptions, Announcer). Such a value tells itself: its 'key' holds a tuple 'tag' of 'size' that no program has as a value of its own"
   },
   "rows": [
     {"class": "Integer", "representation": "raw_term", "sample": "1", "guard": {"kind": "bif", "bif": "is_integer"}, "target_module": "bt@stdlib@integer", "special_selectors": [], "dynamic_only": null},
@@ -45,10 +47,40 @@
     {"tag": "$beamtalk_metaclass", "size": 2, "sample": null, "denotes": "a metaclass object {'$beamtalk_metaclass', Name} (ADR 0158 D2, ADR 0167 section 2); the atom is sentinel_tags::METACLASS_OBJECT"},
     {"tag": "beamtalk_supervisor", "size": 4, "sample": null, "denotes": "a supervisor handle"}
   ],
-  "builtin_collection_fields": [
-    {"class": "Array", "fields": ["data"], "sample": "beamtalk_array:from_list([1])"},
-    {"class": "Set", "fields": ["elements"], "sample": "beamtalk_set:from_list([1])"},
-    {"class": "Bag", "fields": ["counts"], "sample": "beamtalk_message_dispatch:send(beamtalk_class_registry:resolve_class_object('Bag'), 'withAll:', [[1]])"}
+  "private_keys": [
+    {"class": "Array", "private": ["data"], "declared": []},
+    {"class": "Set", "private": ["elements"], "declared": []},
+    {"class": "Bag", "private": ["counts"], "declared": []},
+    {"class": "AnnouncementNavigation", "private": ["announcer"], "declared": []},
+    {"class": "Arbitrary", "private": ["description"], "declared": []},
+    {"class": "AtomicCounter", "private": ["name", "ref", "table"], "declared": []},
+    {"class": "BindingsView", "private": ["id", "pid", "scope"], "declared": []},
+    {"class": "ChangeEntry", "private": ["files", "flushed"], "declared": ["active", "authorKind", "className", "clean", "diff", "flushable", "intent", "kind", "loggedAt", "oldClass", "oldSelector", "orphan", "priorEpoch", "selector", "seq", "shadowed", "side", "sourceFile", "turn"]},
+    {"class": "CompiledMethod", "private": ["__defining_class__", "__doc__", "__method_info__", "__selector__", "__side__", "__signature__", "__source__"], "declared": []},
+    {"class": "DateTime", "private": ["day", "hour", "millisecond", "minute", "month", "offsetMinutes", "second", "year"], "declared": []},
+    {"class": "Duration", "private": ["millis"], "declared": []},
+    {"class": "ErlangModule", "private": ["module"], "declared": []},
+    {"class": "Ets", "private": ["table"], "declared": []},
+    {"class": "FileHandle", "private": ["cursor", "fd", "mode", "path", "state"], "declared": []},
+    {"class": "Inspector", "private": ["available", "kind", "node", "page", "parent", "path", "pid", "provenance", "subject"], "declared": []},
+    {"class": "PendingCall", "private": ["asked", "class", "name", "owner", "receiver", "request", "selector"], "declared": []},
+    {"class": "Queue", "private": ["queue"], "declared": []},
+    {"class": "Random", "private": ["state"], "declared": []},
+    {"class": "Regex", "private": ["compiled", "source"], "declared": []},
+    {"class": "ReplyTo", "private": ["answered", "from"], "declared": []},
+    {"class": "Session", "private": ["id", "meta", "pid"], "declared": []},
+    {"class": "StackFrame", "private": ["arity", "class_name", "file", "function", "line", "module", "package", "visible"], "declared": []},
+    {"class": "Stream", "private": ["description", "finalizer", "generator", "peek_key"], "declared": []},
+    {"class": "Subscription", "private": ["ref"], "declared": []},
+    {"class": "SupervisionNode", "private": ["parent_pid", "restartIntensity", "siblings", "strategy", "truncated"], "declared": ["behaviourClass", "childCount", "kind", "node", "pid", "registeredName"]},
+    {"class": "SystemAnnouncer", "private": ["ref"], "declared": []},
+    {"class": "TestResult", "private": ["duration", "failed", "passed", "profile", "skipped", "tests", "total"], "declared": []},
+    {"class": "Timer", "private": ["actor", "later", "pid", "tref"], "declared": []},
+    {"class": "Uuid", "private": ["bytes"], "declared": []}
+  ],
+  "private_values": [
+    {"key": "error", "tag": "beamtalk_error", "size": 7, "private": ["erlang_class", "error", "raw_stacktrace"]},
+    {"key": "ref", "tag": "beamtalk_announcer", "size": 2, "private": ["ref"]}
   ],
   "rewritten_selectors": ["perform:withArguments:timeout:"],
   "exception_root": "Exception"

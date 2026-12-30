@@ -1,0 +1,6 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A `Value` with a field that every caught exception has inside, and no `error`.
+Value subclass: Bt7449Traced
+  field: erlang_class = nil
