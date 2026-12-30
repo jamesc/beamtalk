@@ -261,8 +261,8 @@ Include:
 - All PRs require review before merging
 - Reviewers check for correctness, test coverage, and adherence to project conventions
 - Address review comments by pushing new commits (don't force-push during review)
-- `main` merges through a merge queue: enable auto-merge (squash) on the PR instead of
-  merging it directly. See [Merge queue](docs/development/testing-strategy.md#merge-queue).
+- A PR is merged by squash once its required checks are green. There is no merge queue yet.
+  See [Merge queue](docs/development/testing-strategy.md#merge-queue).
 
 ## CI & Release Workflows
 

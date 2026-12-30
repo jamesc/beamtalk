@@ -212,7 +212,7 @@ answers. If the issue that triage calls a duplicate isn't one, say in words what
 
 The permissions of step 3 have `ask: false`, so most pushes go by themselves. A push that changes a path in the list
 `askFor` waits for your yes, and the question names the files. Those that the plan named and you approved are left out. The example file has the whole list, among them `factory/`, what steers the agents (`AGENTS.md`,
-`docs/agents/`, `.claude/`), what CI runs (`Justfile`, `scripts/`, `.github/`) and what brings code of others (`Cargo.toml`, `package.json`,
+`docs/development/issues.md`, `docs/development/state-threading.md`, `.claude/`), what CI runs (`Justfile`, `scripts/`, `.github/`) and what brings code of others (`Cargo.toml`, `package.json`,
 `beamtalk.toml`, their lock files and more). The list is yours to change. With `ask: true` you are asked before every push.
 
 Before each push, with or without a question, the service also looks for its own keys in the files, names and messages of

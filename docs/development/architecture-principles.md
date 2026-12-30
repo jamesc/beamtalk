@@ -605,6 +605,13 @@ This reasoning is backwards. `class_hierarchy` sitting below `type_checker` is e
 3. Have both original sites import it and delete the duplicate.
 4. If a "mirrors"/"keep in sync" comment existed at either site, delete it — the comment's job is now done by the compiler (a single definition can't drift from itself).
 
+### Across the Rust/Erlang boundary
+
+A shared module can't serve both sides, and each side is compiled and reviewed on its own. Naming rules (camelCase and snake_case, `with*:` selectors), vocabularies (lists of builtin classes, shapes of error tuples, type strings of specs) and constants (the protocol version) that are typed in again on the other side drift, and a comment doesn't stop that. Such a rule needs one of these:
+
+- **A shared conformance fixture:** a test on each side reads the same data, or one generates it for the other, and both must agree. Examples: `beamtalk-surface-drift` (which operations CLI, REPL, MCP and LSP have), `beamtalk-parity-tests` (behaviour across processes), and the fixtures for type resolution, for class and module names and for the list of builtin classes (BT-3080, BT-3081, BT-3085).
+- **Code generation:** one side is generated from the other in the build, as `build_stdlib.rs` generates `beamtalk_stdlib.app.src`.
+
 ### Rationale
 
 1. **Drift is silent** — two implementations of the same rule will diverge under normal maintenance; nothing forces them to stay aligned except developer discipline, which does not scale across agents or contributors.
@@ -649,9 +656,9 @@ Before BT-3091, `crates/beamtalk-workspace/tests/cross_crate_consistency.rs` re-
 
 ## Cross-References
 
-- **Domain-Driven Design:** [AGENTS.md - Domain-Driven Design section](../../docs/agents/expanded.md#domain-driven-design-ddd)
-- **Rust Best Practices:** [AGENTS.md - Rust Development Best Practices](../../docs/agents/expanded.md#development-architecture-principles)
-- **Duplication & Drift Prevention (agent guidelines):** [docs/agents/expanded.md § Duplication & Drift Prevention](../../docs/agents/expanded.md#duplication--drift-prevention)
+- **Domain-Driven Design:** [DDD Model](../beamtalk-ddd-model.md)
+- **Rust Best Practices:** [Rust Guidelines](rust-guidelines.md)
+- **The rules for every change:** [AGENTS.md](../../AGENTS.md)
 
 ---
 

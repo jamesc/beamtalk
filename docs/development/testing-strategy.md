@@ -406,6 +406,17 @@ nothing, so the compiler warns about it; use `self assert: actual equals: expect
 // => 5
 ```
 
+**An expression without `// =>` isn't run.** `just test-stdlib` fails and names the line. Give every
+expression one, also those before the line that you want to check:
+```beamtalk
+x := 0
+// => _
+3 timesRepeat: [x := x + 1]
+// => nil
+x
+// => 3
+```
+
 **With fixtures** (`@load` directive, used in bootstrap tests only):
 ```beamtalk
 // @load test/fixtures/counter.bt
@@ -1779,6 +1790,7 @@ failing job (`otp-window-dialyzer (28)`).
 
 The suites' steps are in `.github/actions/beam-suite-{beam,runtime,dialyzer}`, called
 by `ci.yml` and `otp-window.yml` alike, so there is one definition of what each runs.
+Never copy the steps into a workflow.
 
 ### The Linux Rust shards (BT-6076, ADR 0159 step A)
 
@@ -2197,11 +2209,15 @@ PR wall-clock is dominated by waiting for a free runner, not by job length, so
 the most expensive informational or specialised checks run on a PR only when
 it carries their label (BT-4609). `label-checks.yml` starts them all, and `by-label.yml` says which
 label starts which workflow. Adding a label starts that label's checks, and later
-pushes to a labelled PR re-run those of all its labels. The exception is `ci:corpus`, which is an
+pushes to a labelled PR re-run those of all its labels. The exception is `ci:corpus`, which is
 the only way to see the corpus tier before a merge. There is no merge queue yet
 (§ Merge queue), so the tier runs on a push to `main` and on a PR with this label,
 and nowhere else.
-AGENTS.md (Opt-in CI labels) says when to add each label.
+The table says when to add each label; AGENTS.md (Opt-in CI labels) has one line for each.
+
+Also add `ci:uat` for a change to the `ssh://` transport (`cli_ssh.rs`, `beamtalk_process::ssh_run`).
+With a label or without, run `just test-corpus` locally for a change that `ci:corpus` is for, and
+`just test-cli-slow` for one to `cli_release.rs` or `cli_ssh.rs`.
 
 | Label | Workflow | Runs on `main` | Add it when |
 |-------|----------|----------------|-------------|

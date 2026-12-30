@@ -93,7 +93,8 @@ push:
       - "**/CLAUDE.md"
       - "**/.mcp.json"
       - .claude/
-      - docs/agents/
+      - docs/development/issues.md
+      - docs/development/state-threading.md
       - Justfile
       - "**/*.just"
       - scripts/

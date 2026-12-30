@@ -2,6 +2,19 @@
 
 Step-by-step guides for common tasks in the Beamtalk codebase.
 
+## Looking Up Beamtalk Syntax
+
+Do this before you write `.bt` code or a call into Erlang. Read at least three places that do what you want to do, and follow their pattern. If there is none, read the [language guide](../beamtalk-language-features.md). For the last word on what parses, see the parser's tests in `crates/beamtalk-core/src/source_analysis/parser/`. What stands in none of these doesn't exist: ask.
+
+```bash
+grep -r "state:.*::" stdlib/src/ --include="*.bt" | head                   # fields with types
+grep -rE "ifTrue:|whileTrue:" stdlib/test/ --include="*.bt" | head         # control structures
+grep -rE "@primitive|\(Erlang " stdlib/src/ --include="*.bt" | head        # calls into Erlang
+grep -rlE "beamtalk_http|beamtalk_file" runtime/apps/ --include="*.erl"    # the Erlang side
+```
+
+`@load` is a directive in test files. In the REPL it is `Workspace load:`.
+
 ## Adding a New AST Node
 
 1. Define type in `crates/beamtalk-core/src/ast/mod.rs`
@@ -197,6 +210,13 @@ macOS and Windows. Do not write a `[windows]` twin in PowerShell.
 - REPL-protocol tests catch integration issues that unit tests miss
 - Test fixtures can be reused across multiple test files
 - Users get working examples to learn from
+
+**A feature is done when a user can use it in the REPL,** not when its internals are finished. Check before you call it complete:
+
+- [ ] It works in the REPL, and one or two lines show it
+- [ ] Error messages are friendly and say what to do (`self`, not `Self`), and none is a raw tuple
+- [ ] An example in `examples/` or in the documentation shows real use
+- [ ] The ways it can fail are tested and give helpful output
 
 ## Using @load for Stateful Tests
 
