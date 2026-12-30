@@ -442,7 +442,7 @@ do_sync_project_clean(
     }),
     %% Compiled again once the protocol is gone: until then they are up to date.
     GoneProtocols = beamtalk_workspace_sync_removal:protocols(Gone, Tracked),
-    UsesOfGone = [Use || {_, Protocol} = Use <- OtherUses, lists:member(Protocol, GoneProtocols)],
+    {_, UsesOfGone} = protocol_uses(GoneProtocols, [], AllBtFiles, PackageName),
     %% Before compiling any native .erl, regenerate the
     %% beamtalk_classes.hrl header from the live class→module index so native
     %% modules that `-include("beamtalk_classes.hrl")` build against the current
