@@ -28,11 +28,25 @@ defmodule BtAttach.Agent do
 
   @doc "`{:on, provider}`, or `{:off, reason}`."
   @spec status() :: {:on, :claude} | {:off, off_reason()}
-  def status do
+  def status, do: status(Application.get_env(:bt_attach, :agent))
+
+  @doc """
+  Why the settings can only be looked at: this IDE has a sign-in, or other machines reach it. That
+  has nothing to do with whether an agent is configured.
+  """
+  @spec only_look() :: :oidc | :remote_bind | nil
+  def only_look do
+    case status("claude") do
+      {:on, :claude} -> nil
+      {:off, reason} -> reason
+    end
+  end
+
+  defp status(provider) do
     http = Application.get_env(:bt_attach, BtAttachWeb.Endpoint, [])[:http] || []
 
     decide(
-      Application.get_env(:bt_attach, :agent),
+      provider,
       Application.get_env(:bt_attach, :oidc),
       http[:ip]
     )

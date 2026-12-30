@@ -61,7 +61,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
 
     shown = %{
       owner?: owner?,
-      why_not: why_not(owner?, Setting.status()),
+      why_not: why_not(owner?, Setting.only_look()),
       problem: problem,
       error: error,
       sign_in: sign_in()
@@ -94,15 +94,15 @@ defmodule BtAttachWeb.Live.Next.Settings do
     }
   end
 
-  defp why_not(false, _status), do: "Only the owner of this IDE changes its settings."
+  defp why_not(false, _reason), do: "Only the owner of this IDE changes its settings."
 
-  defp why_not(true, {:off, :oidc}),
+  defp why_not(true, :oidc),
     do: "This IDE has a sign-in, so there is no agent, and its settings are changed in the file."
 
-  defp why_not(true, {:off, :remote_bind}),
+  defp why_not(true, :remote_bind),
     do: "This IDE can be reached from other machines, so its settings are changed in the file."
 
-  defp why_not(true, _status), do: nil
+  defp why_not(true, nil), do: nil
 
   # No secret is among it.
   defp sign_in do
@@ -114,7 +114,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
   def event(socket, event, params) do
     changes? =
       socket.assigns.settings != nil and
-        why_not(socket.assigns.role == :owner, Setting.status()) == nil
+        why_not(socket.assigns.role == :owner, Setting.only_look()) == nil
 
     case changes? and change(event, params) do
       {:error, why} -> assign(socket, :settings, read(socket.assigns, why))
@@ -131,7 +131,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
 
   # The table of `ide.toml` and what changes there, for what a browser sent. Each says what will
   # be, and not that it is turned over: a second click changes nothing.
-  defp change("set", %{"key" => key, "value" => value}) when is_binary(value) do
+  defp change("set", %{"key" => key, "to" => value}) when is_binary(value) do
     if value in values(key), do: put(key, value)
   end
 
@@ -142,14 +142,17 @@ defmodule BtAttachWeb.Live.Next.Settings do
          do: put("turn_minutes", minutes)
   end
 
-  defp change("may", %{"key" => key, "value" => value}) when key in @may_keys do
+  defp change("may", %{"key" => key, "to" => value}) when key in @may_keys do
     if List.keymember?(@choices, value, 0), do: {["agent", "may"], fn _ -> %{key => value} end}
   end
 
   defp change("close", %{"pattern" => pattern}) when is_binary(pattern) do
     pattern = String.trim(pattern)
 
-    with {:ok, _rules} <- ClosedFiles.rules([pattern]), do: listed("deny_read", pattern, true)
+    # Of a list that isn't one nobody knows what it was to close.
+    with {:ok, _rules} <- ClosedFiles.rules([pattern]),
+         {:ok, _rules} <- ClosedFiles.rules(IdeConfig.agent_deny_read()),
+         do: listed("deny_read", pattern, true)
   end
 
   defp change("reopen", %{"pattern" => pattern}) when is_binary(pattern),
@@ -343,7 +346,8 @@ defmodule BtAttachWeb.Live.Next.Settings do
       </.row>
     </div>
     <p class="mute small later">
-      The agent can't do these yet. What you choose counts as soon as it can.
+      The agent can't do these yet. What you choose counts as soon as it can. Beside each stands what
+      can happen with <em>Allow</em>.
     </p>
     <div class="facts">
       <.row :for={{key, title, risk} <- @cases} title={title}>
@@ -467,7 +471,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
         autocomplete="off"
         spellcheck="false"
       />
-      <button class="btn">Close</button>
+      <button class="btn">Add</button>
     </form>
     <details class="def" id="settings-fixed" phx-mounted={JS.ignore_attributes(["open"])}>
       <summary>Always closed</summary>
@@ -554,6 +558,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
   attr :values, :list, required: true
   attr :edit, :boolean, required: true
 
+  # Not `phx-value-value`: a browser sends the button's own empty `value` instead.
   # A value that somebody wrote by hand and that isn't among the buttons is one more.
   defp seg(assigns) do
     values =
@@ -574,7 +579,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
         disabled={@off}
         phx-click={@event}
         phx-value-key={@key}
-        phx-value-value={value}
+        phx-value-to={value}
       >
         {label}
       </button>

@@ -517,6 +517,29 @@ defmodule BtAttachWeb.NextBrowserTest do
     )
   end
 
+  @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
+  test "on a phone the bar has two lines, with numbers on the tabs and a long name", %{conn: conn} do
+    conn
+    |> visit("/next/tests")
+    |> assert_has(".phx-connected .tab.on", text: "Tests")
+    |> evaluate(
+      """
+      (() => {
+        document.querySelector(".project").textContent = "a_project_with_quite_a_long_name"
+        document.querySelectorAll(".tab .count").forEach((e) => e.remove())
+        for (const tab of [...document.querySelectorAll(".tab")].slice(-2))
+          tab.insertAdjacentHTML("beforeend", '<span class="count">23</span>')
+        const bar = document.querySelector(".bar")
+        const seen = [...bar.querySelectorAll(".project, .tab, .btn")].filter((e) => e.checkVisibility())
+        const lines = seen.map((e) => e.getBoundingClientRect()).map((r) => r.top + r.height / 2)
+        const apart = lines.sort((a, b) => a - b).filter((y, i) => i === 0 || y - lines[i - 1] > 9)
+        return [apart.length, bar.scrollWidth <= bar.clientWidth, window.innerWidth]
+      })()
+      """,
+      &assert(&1 == [2, true, 390])
+    )
+  end
+
   # Texts for screen readers are placed, and once made the window longer from far down in a
   # pane (BT-7458). One is put there here, as no workspace has a long list on each screen.
   for {where, width} <- [{"beside each other", 1280}, {"on a phone", 390}] do

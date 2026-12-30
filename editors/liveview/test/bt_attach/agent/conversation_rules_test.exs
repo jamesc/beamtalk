@@ -16,6 +16,8 @@ defmodule BtAttach.Agent.ConversationRulesTest do
   setup %{tmp_dir: dir} = context do
     test = self()
     servers = start_supervised!({Agent, fn -> servers(context[:servers] || []) end})
+    settings = start_supervised!(Supervisor.child_spec({Agent, fn -> nil end}, id: :settings))
+    trusted = start_supervised!(Supervisor.child_spec({Agent, fn -> [] end}, id: :trusted))
     guide = start_supervised!(Supervisor.child_spec({Agent, fn -> nil end}, id: :guide))
 
     # The first thing a worker does is to look for `claude`: here it stays, and passes on
@@ -31,6 +33,9 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       name: __MODULE__,
       claude: claude,
       servers: fn -> Agent.get(servers, & &1) end,
+      start: context[:start],
+      settings: fn -> Agent.get(settings, & &1) end,
+      trusted: fn -> Agent.get(trusted, & &1) end,
       guide: fn -> Agent.get(guide, & &1) end,
       switch_guide: fn on? ->
         Agent.get_and_update(guide, fn
@@ -56,7 +61,8 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     ]
 
     server = start_supervised!({Conversation, opts})
-    {:ok, server: server, servers: servers, guide: guide, opts: opts}
+    more = [settings: settings, trusted: trusted]
+    {:ok, [server: server, servers: servers, guide: guide, opts: opts] ++ more}
   end
 
   # The person's own servers, by name.
@@ -151,6 +157,83 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     ask(server)
     assert Conversation.clear(server) == {:error, :busy}
     assert %{status: :running, entries: [%{text: "Why?"}]} = snapshot(server)
+  end
+
+  describe "the settings of ide.toml (BT-7483)" do
+    @opus %{model: "opus", effort: nil}
+    @now %{turn_ms: 60_000, closed: ["Read(a)"], default: @opus, start: :confirm}
+
+    defp set(settings, value), do: Agent.update(settings, fn _ -> value end)
+
+    test "count from the next question on, with a new program if it was started with others",
+         %{server: server, settings: settings} do
+      set(settings, {:ok, @now})
+      first = ask(server)
+      assert snapshot(server).default == @opus
+      send(server, {:agent_turn, first, :ok})
+
+      # The same ones: the same program.
+      assert :ok = Conversation.ask(server, "Second")
+      assert_receive {:told, {:ask, _}}
+      send(server, {:agent_turn, first, :ok})
+
+      for change <- [%{closed: ["Read(b)"]}, %{turn_ms: 1_000}], reduce: first do
+        before ->
+          set(settings, {:ok, Map.merge(@now, change)})
+          worker = ask(server, "Next")
+          assert worker != before
+          send(server, {:agent_turn, worker, :ok})
+          worker
+      end
+    end
+
+    test "are shown at once after a click, and stay while they can't be read", context do
+      %{server: server, settings: settings} = context
+      set(settings, {:ok, @now})
+      assert :ok = Conversation.look_at_settings(server)
+      assert %{default: @opus, entries: []} = snapshot(server)
+
+      set(settings, {:error, "ide.toml parse error (bad) at line 3"})
+      worker = ask(server)
+      assert snapshot(server).default == @opus
+      said = "Your settings stay as they were: ide.toml parse error (bad) at line 3"
+      assert [%{kind: :note, text: ^said}, %{kind: :question}] = entries(server)
+      send(server, {:agent_turn, worker, :ok})
+      # Said once, and again after it was mended in between.
+      assert :ok = Conversation.look_at_settings(server)
+      assert Enum.count(entries(server), &(&1.kind == :note)) == 1
+      set(settings, {:ok, @now})
+      assert :ok = Conversation.look_at_settings(server)
+      set(settings, {:error, "x"})
+      assert :ok = Conversation.look_at_settings(server)
+      assert Enum.count(entries(server), &(&1.kind == :note)) == 2
+    end
+
+    test "a new conversation begins as chosen, and this one stays as it is", context do
+      %{server: server, settings: settings} = context
+      worker = ask(server)
+      set(settings, {:ok, %{@now | start: :auto}})
+      assert :ok = Conversation.look_at_settings(server)
+      assert snapshot(server).mode == :ask
+      send(server, {:agent_turn, worker, :ok})
+      :ok = Conversation.clear(server)
+      assert %{mode: :auto, entries: []} = snapshot(server)
+      ask(server, "Do it")
+
+      assert [%{kind: :note, text: "Auto, as your settings say" <> _}, %{kind: :question}] =
+               entries(server)
+    end
+
+    @tag start: :auto
+    test "an older conversation is opened in Confirm", %{server: server} do
+      assert snapshot(server).mode == :auto
+      worker = ask(server)
+      send(server, {:agent_turn, worker, :ok})
+      :ok = Conversation.clear(server)
+      assert [%{id: id} | _] = Conversation.older(server)
+      assert :ok = Conversation.open(server, id)
+      assert snapshot(server).mode == :ask
+    end
   end
 
   describe "a message written while the agent works" do
@@ -665,6 +748,34 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       assert may(server, worker, "7", @look, %{}, @reads) == :allow
       assert snapshot(server).used == ["linear", "github"]
       assert may(server, worker, "8", "evaluate", %{"code" => "1"}) == :wait
+    end
+
+    @tag servers: ["github", "linear"]
+    test "one that the person trusts changes nothing in Auto, until they take that back",
+         context do
+      %{server: server, trusted: trusted} = context
+      Agent.update(trusted, fn _ -> ["linear"] end)
+      :ok = Conversation.set_mode(server, :auto)
+      worker = ask(server)
+      assert may(server, worker, "1", @get, %{}, @reads) == :allow
+      assert may(server, worker, "2", "evaluate", %{"code" => "1"}) == :allow
+      assert snapshot(server).used == []
+      refute last(server).text =~ "can mislead"
+      # Its tools that can write still ask.
+      assert may(server, worker, "3", @comment) == :wait
+
+      # Another one was used, too.
+      assert may(server, worker, "4", @look, %{}, @reads) == :allow
+      assert last(server).text == "github's texts can mislead, so Auto asks now."
+      assert snapshot(server).used == ["github"]
+      assert may(server, worker, "5", "evaluate", %{"code" => "1"}) == :wait
+
+      Agent.update(trusted, fn _ -> ["github", "linear"] end)
+      assert may(server, worker, "6", "evaluate", %{"code" => "1"}) == :allow
+      # Looked up for each call.
+      Agent.update(trusted, fn _ -> ["github"] end)
+      assert may(server, worker, "7", "evaluate", %{"code" => "1"}) == :wait
+      assert snapshot(server).used == ["linear"]
     end
 
     @tag servers: ["linear"]

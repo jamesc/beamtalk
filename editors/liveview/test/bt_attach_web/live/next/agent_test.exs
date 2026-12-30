@@ -197,9 +197,12 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     assert has_element?(view, ".may button", "Allow once")
   end
 
-  test "the menu leads to the guide while there is no server", %{conn: conn} do
+  test "the menu leads to the settings, and to its servers while there is no server", %{
+    conn: conn
+  } do
     view = open(conn)
-    link = ~s(#agent-choice a[href$="beamtalk-ide-agent.md#your-own-servers-linear-and-github"])
+    link = ~s(#agent-choice a[href="/next/settings#connections"])
+    assert has_element?(view, ~s(#agent-choice a[href="/next/settings"]), "Settings")
     assert has_element?(view, link, "Connect Linear or GitHub…")
     linear = %{name: "linear", address: "https://mcp.linear.example", state: "connected"}
     publish(view, servers: [linear])

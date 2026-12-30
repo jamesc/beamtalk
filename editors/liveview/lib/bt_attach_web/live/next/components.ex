@@ -36,6 +36,26 @@ defmodule BtAttachWeb.Live.Next.Components do
 
   defp two(number), do: number |> to_string() |> String.pad_leading(2, "0")
 
+  attr :text, :string, required: true
+
+  @doc "Why a test failed. The lines of code in it, which have numbers, don't wrap."
+  def detail(assigns) do
+    parts =
+      (assigns.text || "")
+      |> String.split("\n")
+      |> Enum.chunk_by(&(&1 =~ ~r/^[ >]*\d+ \|/))
+      |> Enum.map(&{hd(&1) =~ ~r/^[ >]*\d+ \|/, Enum.join(&1, "\n")})
+
+    assigns = assign(assigns, parts: parts)
+
+    ~H"""
+    <%= for {code?, text} <- @parts do %>
+      <pre :if={code?} class="mono small">{text}</pre>
+      <p :if={!code?} class="mono small">{text}</p>
+    <% end %>
+    """
+  end
+
   @doc "The arrow of a part that folds."
   def chevron(assigns) do
     ~H"""

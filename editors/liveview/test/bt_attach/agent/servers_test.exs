@@ -235,4 +235,46 @@ defmodule BtAttach.Agent.ServersTest do
     assert Servers.hide(servers, "Bearer mcp true") == "Bearer mcp true"
     assert Servers.hide(Servers.none(), @key) == @key
   end
+
+  test "the settings page gets all of them, and why one can't be used", %{tmp_dir: dir} do
+    header = %{"headers" => %{"Authorization" => "Bearer " <> @key}}
+
+    settings = %{
+      "mcpServers" => %{
+        "linear" => http(header),
+        "files" => %{"type" => "stdio", "command" => "x"},
+        "here" => http(%{"url" => "https://localhost/mcp"}),
+        "a\"]\nprovider = \"x" => http(),
+        "beamtalk" => http()
+      },
+      "projects" => %{
+        "/p" => %{
+          "mcpServers" => %{"github" => http(%{"url" => "https://g.example.com/#{@key}"})}
+        },
+        "/q" => %{"mcpServers" => %{"mail" => http()}}
+      }
+    }
+
+    File.write!(Path.join(dir, ".claude.json"), Jason.encode!(settings))
+    offers = Servers.offered(["linear", "gone", "files"], "/p", %{"HOME" => dir})
+
+    shown = for one <- offers, do: {one.name, one.address, one.named?, one.why}
+
+    assert shown == [
+             {"a\"]\nprovider = \"x", nil, false,
+              ~S("a\"]\nprovider = \"x" left out: not a name to use here.)},
+             {"beamtalk", nil, false, ~s("beamtalk" left out: not a name to use here.)},
+             {"files", nil, true, "files left out: not a remote server."},
+             {"github", "https://g.example.com", false, nil},
+             {"gone", nil, true, "gone left out: add it with `claude mcp add`."},
+             {"here", nil, false, "here left out: it is on this machine."},
+             {"linear", "https://mcp.example.com", true, nil}
+           ]
+
+    refute inspect(offers) =~ @key
+
+    File.write!(Path.join(dir, ".claude.json"), "{")
+    assert Servers.offered([], "/p", %{"HOME" => dir}) == []
+    assert [%{why: "linear left out" <> _}] = Servers.offered(["linear"], "/p", %{"HOME" => dir})
+  end
 end

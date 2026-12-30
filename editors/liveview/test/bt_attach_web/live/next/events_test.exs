@@ -131,6 +131,9 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"load_tests", %{}},
     {"run_tests", %{}},
     {"run_tests_asked", %{}},
+    {"run_failed_tests", %{}},
+    {"filter_tests", %{"q" => "Dem"}},
+    {"toggle_tests", %{"key" => "project"}},
     {"keep_tests", %{}},
     {"tests_stop", %{}},
     {"run_test_class", %{"class" => "CounterTest"}}
@@ -143,7 +146,8 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"/next/objects/0.901.0", [{"name_object", %{"name" => "d"}}]},
     {"/next/processes", [{"system_processes", %{}}]},
     {"/next/changes", @changes},
-    {"/next/tests", @tests}
+    {"/next/tests", @tests},
+    {"/next/transcript", [{"settings", %{}}]}
   ]
 
   # Stop, the commands of the panel and the agent have tests of their own.

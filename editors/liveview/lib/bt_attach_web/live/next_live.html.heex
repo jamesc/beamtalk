@@ -22,15 +22,16 @@
       <.tab to={Paths.changes()} on={@view == :changes}>
         Changes<span :if={@changes != []} class="count">{length(@changes)}</span>
       </.tab>
+      <.tab to={Paths.tests()} on={@view == :testing}>Tests<Tests.tally state={assigns} /></.tab>
     </nav>
     <button
-      :if={@view not in [:changes, :settings]}
+      :if={@view not in [:changes, :setup]}
       type="button"
       class="btn phone"
       phx-click="toggle_list"
       aria-expanded={to_string(@list_open)}
     >
-      {if @list_open, do: "Close list", else: if(@view == :code, do: "Classes", else: "List")}
+      {if @list_open, do: "Close list", else: if(@view == :objects, do: "List", else: "Classes")}
     </button>
     <span :if={@role != :owner} class="mute small">Look only</span>
     <.logout current_user={assigns[:current_user]} class="link" />
@@ -55,7 +56,7 @@
       data-shortcuts={Jason.encode!(%{"mod+," => "settings"})}
       title="Settings (⌘, or Ctrl+,)"
       aria-label="Settings"
-      aria-current={@view == :settings && "page"}
+      aria-current={@view == :setup && "page"}
     >
       <.gear />
     </button>
@@ -94,7 +95,7 @@
 
   <div class={[
     "body",
-    if(@view == :settings, do: "settings-view", else: @view),
+    @view,
     @list_open && "list-open",
     shut?(assigns) && "shut"
   ]}>
@@ -143,13 +144,6 @@
           >
             New<span class="sr"> class</span>
           </button>
-          <.link
-            patch={Paths.tests()}
-            class="link"
-            aria-current={(@place == :tests and not shut?(assigns)) && "page"}
-          >
-            Tests
-          </.link>
         </span>
       </div>
       <p :if={@rows_error} class="trouble" role="alert"><.words text={@rows_error} /></p>
@@ -171,6 +165,14 @@
              }),
              do: shown_row(%{package: @package, alias: @alias, erlang: @erlang, page: @page})
         }
+      />
+    </nav>
+
+    <nav :if={@view == :testing} class="list" aria-label="Test classes">
+      <p :if={@rows_error} class="trouble" role="alert"><.words text={@rows_error} /></p>
+      <Tests.list
+        state={assigns}
+        shown={if @place == :test_class and not shut?(assigns), do: @params["class"]}
       />
     </nav>
 
@@ -232,7 +234,7 @@
 
     <%!-- Without a list in front of it, the panel would be put in anew when one comes, and
     that takes its lists back to their start. --%>
-    <nav :if={@view in [:changes, :settings]} hidden></nav>
+    <nav :if={@view in [:changes, :setup]} hidden></nav>
 
     <main class="page" id="page" tabindex="-1">
       <div :if={work?(@attached, @role)} class="shutter">
@@ -257,7 +259,7 @@
         <%!-- ── Code: a class ─────────────────────────────────────────── --%>
         <section
           :if={
-            @view == :code and @place != :tests and @page == nil and @uses == nil and
+            @view == :code and @page == nil and @uses == nil and
               @erlang == nil and @alias == nil and @package == nil and @text == nil and @attached
           }
           class="empty"
@@ -511,7 +513,7 @@
           </p>
         </section>
 
-        <Tests.page :if={@place == :tests and @attached} state={assigns} />
+        <Tests.page :if={@view == :testing and @attached} state={assigns} />
 
         <%!-- ── Code: a type alias ───────────────────────────────────── --%>
         <section :if={@view == :code and @alias}>

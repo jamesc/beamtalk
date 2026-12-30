@@ -194,6 +194,16 @@ beyond loopback (`BtAttach.Agent`). An Observer never gets it: the page, its eve
 and the conversation are refused for any role but Owner. While it is off, no process
 of it exists and no code of it is loaded.
 
+**The settings page** (`/next/settings`, `BtAttachWeb.Live.Next.Settings`, BT-7483) writes
+`ide.toml`. Only an Owner can use it, and nobody can with OIDC or beyond loopback, whether an
+agent is on or not; an Observer sees neither the values nor the path of the file. What a
+browser sends is held against a fixed list of keys and values, and a server's name against
+those in the person's Claude Code. No key is shown, asked for or written. The agent has no tool
+that reaches the page or the file. Evaluated code can write the file, as it can any other of
+the person's, and what it writes counts from the next message on. So a question that is
+switched off there is one more thing that evaluated code can switch off; it could do before
+what the question is about.
+
 **What the agent gets**
 
 | | |
@@ -301,6 +311,10 @@ the file of a kept conversation says so, too, and one that doesn't say counts as
 (`BtAttach.Agent.Permission`, `Conversation`). In *Auto* only the tools that the server
 marks as reading run without a question, and that counts as a use. What that leaves open:
 
+- A server in `mcp_trusted` doesn't make *Auto* ask. The person says so for each server, on the
+  settings page, which warns of places where strangers can write. A stranger's text there can
+  then lead to code that nobody sees first. The trust is looked up for each call, so it ends
+  with the next one, and it goes when the person stops using the server on that page.
 - The mark is the server's own word. And what is asked of a reading tool, such as the words
   of a search, goes to the service unseen; the panel shows it afterwards.
 

@@ -186,7 +186,8 @@ defmodule BtAttach.IdeConfig do
 
   @doc """
   What the agent may do besides code, from `[agent.may]`: `:ask`, `:allow` or `:off` for each of
-  `files`, `save`, `commit`, `push` and the special cases (ADR 0169 Amendment 6). One that isn't there, or isn't one of these words, is
+  `files`, `save`, `commit`, `push` and the special cases (ADR 0169 Amendment 6). One that isn't
+  there, or isn't one of these words, is
   `:ask`, and so are all of a file that can't be read: nothing is ever `:allow` by a mistake.
   """
   @spec agent_may(String.t()) :: %{String.t() => :ask | :allow | :off}

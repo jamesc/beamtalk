@@ -2105,7 +2105,7 @@ defmodule BtAttach.WorkspaceRpcTest do
 
     test "project/0 answers the project, or nil when there is none or it cannot be told" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, @info}))
-      assert Workspace.project() == @bank
+      assert Workspace.project() == Map.put(@bank, :beamtalk, "1.2.3")
 
       # A workspace that is too old to say, or cannot.
       for project <- [%{"name" => "bank"}, %{"name" => "bank", "dependencies" => nil}] do
@@ -2114,7 +2114,13 @@ defmodule BtAttach.WorkspaceRpcTest do
         )
 
         assert Workspace.project() ==
-                 %{name: "bank", dependencies: nil, supervisor: nil, texts: []}
+                 %{
+                   name: "bank",
+                   dependencies: nil,
+                   supervisor: nil,
+                   texts: [],
+                   beamtalk: "1.2.3"
+                 }
       end
 
       for reply <- [
