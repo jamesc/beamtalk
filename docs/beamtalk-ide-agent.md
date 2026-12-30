@@ -47,7 +47,8 @@ the line you click, and your comments stay.
 What you set counts from your next message on, only on and off with the next start of the IDE. A
 running turn goes on as it was. If a variable such as `BT_IDE_AGENT_MODEL` sets a value, the page
 names the variable, and you can't change it there. If the file has a mistake, the page names the
-line and changes nothing, and the agent keeps the settings it had.
+line and changes nothing. The agent then keeps the model, the time limit and the closed files it
+had, and has no server of yours and trusts none until the file is right again.
 
 The agent has no tool that changes these settings, and you are the only one who can click there.
 [Code that it runs](#this-is-no-wall) can still write to your files, this one included. With a
@@ -307,7 +308,8 @@ claude mcp login linear
   (`mcp_trusted = ["linear"]`), its texts are treated like your own, and Auto goes on without
   questions after a use. Its tools that can write still ask. Leave it off if strangers can write
   there, as in a public repository on GitHub. If you stop using a server, you take the trust
-  back, too.
+  back, too. The trust is for the name, in all your projects: if another project has a different
+  server of the same name, that one is trusted there as well.
 - **You still have to look.** Code can look harmless, and "allow all code for this turn"
   covers what comes after it. If your server has a mode that only reads, use that. GitHub's
   has one, and another that leaves out what strangers write.

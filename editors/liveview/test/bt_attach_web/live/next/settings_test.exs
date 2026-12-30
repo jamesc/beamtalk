@@ -52,7 +52,13 @@ defmodule BtAttachWeb.Live.Next.SettingsTest do
 
     {:ok, _} = Stub.start_state()
     Application.put_env(:bt_attach, :workspace_client, Stub)
-    kept = Map.new([:agent, :agent_deny_read], &{&1, Application.get_env(:bt_attach, &1)})
+
+    kept =
+      Map.new(
+        [:agent, :agent_deny_read, :agent_settings],
+        &{&1, Application.get_env(:bt_attach, &1)}
+      )
+
     endpoint = Application.get_env(:bt_attach, BtAttachWeb.Endpoint)
 
     on_exit(fn ->
@@ -147,6 +153,50 @@ defmodule BtAttachWeb.Live.Next.SettingsTest do
     assert IdeConfig.agent_mcp_trusted() == []
   end
 
+  test "trust doesn't come back with the name, and is taken away whole", context do
+    %{conn: conn, toml: file} = context
+    trusted = ~s(mcp_trusted = ["github", "linear", "linear"])
+    File.write!(file, "[agent]\nmcp = [\"linear\"]\n#{trusted}\n")
+    view = open(conn)
+    view |> tick("trust", "linear") |> render_click()
+    assert IdeConfig.agent_mcp_trusted() == ["github"]
+    view |> tick("use", "github") |> render_click()
+    assert IdeConfig.agent_mcp() == ["linear", "github"]
+    assert IdeConfig.agent_mcp_trusted() == []
+  end
+
+  test "without a project the servers of the file can still be taken out", context do
+    %{conn: conn, toml: file, tmp_dir: dir} = context
+    File.write!(file, "[agent]\nmcp = [\"linear\"]\nmcp_trusted = [\"linear\"]\n")
+    File.write!(Path.join([dir, "workspaces", "abc", "metadata.json"]), "{}")
+    view = open(conn)
+    assert has_element?(view, ".settings .amber", "can't find the project")
+    view |> tick("trust", "linear") |> render_click()
+    assert IdeConfig.agent_mcp_trusted() == []
+    view |> tick("use", "linear") |> render_click()
+    assert IdeConfig.agent_mcp() == []
+  end
+
+  test "all settings are of one state of the file, and one that is gone opens nothing", context do
+    %{toml: file} = context
+    File.write!(file, "[agent]\nstart = \"auto\"\ndeny_read = [\"secrets/**\"]\n")
+    assert {:ok, %{start: :auto, closed: closed}} = BtAttach.Agent.settings()
+    assert Enum.any?(closed, &(&1 =~ "secrets/**"))
+
+    # An editor that empties the file before it writes it, or puts it away.
+    for broken <- [fn -> File.write!(file, "") end, fn -> File.rm!(file) end] do
+      broken.()
+      assert {:error, _why} = BtAttach.Agent.settings()
+      assert Application.get_env(:bt_attach, :agent_deny_read) == ["secrets/**"]
+      assert %{start: :confirm, closed: ^closed} = BtAttach.Agent.last_settings()
+    end
+
+    # Taken out on the page or by hand, the table stays.
+    File.write!(file, "[agent]\ndeny_read = []\n")
+    assert {:ok, _} = BtAttach.Agent.settings()
+    assert Application.get_env(:bt_attach, :agent_deny_read) == []
+  end
+
   test "a pattern closes files, and only what the person added is taken out", %{conn: conn} do
     view = open(conn)
     assert render(view) =~ ".envrc"
@@ -225,9 +275,14 @@ defmodule BtAttachWeb.Live.Next.SettingsTest do
     )
 
     view = open(conn)
+    # Busy, as when it lends an object: the page doesn't wait for it.
+    :ok = :sys.suspend(Conversation)
     pick(view, "Default model", "Sonnet")
+    assert on(view, "Default model") =~ "Sonnet"
+    :ok = :sys.resume(Conversation)
     assert Conversation.snapshot().default.model == "sonnet"
     view |> form("#settings-close-0", %{pattern: "secrets/**"}) |> render_submit()
+    Conversation.snapshot()
     # The front refuses it for pictures and texts from now on, too.
     assert Application.get_env(:bt_attach, :agent_deny_read) == ["secrets/**"]
   end
@@ -242,6 +297,7 @@ defmodule BtAttachWeb.Live.Next.SettingsTest do
             {"use", %{"name" => "github", "on" => "true"}},
             {"trust", %{"name" => "linear", "on" => "true"}},
             {"close", %{"pattern" => "x"}},
+            {"reopen", %{"pattern" => "x"}},
             {"minutes", %{"minutes" => "5"}}
           ],
           do: render_hook(view, "settings_" <> event, params)
@@ -280,14 +336,7 @@ defmodule BtAttachWeb.Live.Next.SettingsTest do
       on_exit(fn -> Application.delete_env(:bt_attach, :session_ttl_secs) end)
 
       for {group, sees?} <- [{"owners", true}, {"observers", false}] do
-        view =
-          conn
-          |> Plug.Test.init_test_session(%{
-            "bt_user" => %{"sub" => "alice", "groups" => [group]},
-            "bt_logged_in_at" => System.system_time(:second),
-            "live_socket_id" => "bt_session:#{System.unique_integer([:positive])}"
-          })
-          |> open()
+        view = conn |> signed_in(group) |> open()
 
         html = render(view)
         assert html =~ "https://idp.example.com"
@@ -296,6 +345,21 @@ defmodule BtAttachWeb.Live.Next.SettingsTest do
         assert html =~ "Settings file" == sees?
         nothing_changes(view, file)
       end
+
+      # The path isn't in the sentence for a file that can't be read, either.
+      File.rm!(file)
+      File.mkdir!(file)
+      view = conn |> signed_in("observers") |> open()
+      assert has_element?(view, ".trouble", "The settings can't be read")
+      refute render(view) =~ "ide.toml"
+    end
+
+    defp signed_in(conn, group) do
+      Plug.Test.init_test_session(conn, %{
+        "bt_user" => %{"sub" => "alice", "groups" => [group]},
+        "bt_logged_in_at" => System.system_time(:second),
+        "live_socket_id" => "bt_session:#{System.unique_integer([:positive])}"
+      })
     end
   end
 end

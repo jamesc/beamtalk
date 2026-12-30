@@ -58,6 +58,8 @@ defmodule BtAttachWeb.Live.Next.Settings do
   defp read(assigns, error \\ nil) do
     owner? = assigns.role == :owner
     problem = with {:error, why} <- IdeConfig.readable(), do: why, else: (_ -> nil)
+    # The sentence has the path of the file.
+    problem = if owner? or problem == nil, do: problem, else: "The settings can't be read"
 
     shown = %{
       owner?: owner?,
@@ -87,12 +89,26 @@ defmodule BtAttachWeb.Live.Next.Settings do
       start: IdeConfig.agent_start(),
       may: IdeConfig.agent_may(),
       unclear: IdeConfig.agent_may_unclear(),
-      servers: Servers.offered(),
+      servers: servers(),
       trusted: IdeConfig.agent_mcp_trusted(),
       closed:
         with(more when is_list(more) <- IdeConfig.agent_deny_read(), do: more, else: (_ -> []))
     }
   end
+
+  # Those that the file names stay on the page when nothing is known of them, to be taken out.
+  defp servers do
+    case Servers.offered() do
+      {:ok, servers} ->
+        {nil, servers}
+
+      {:error, why} ->
+        unknown = %{address: nil, named?: true, why: nil}
+        {why, for(name <- Enum.uniq(named()), do: Map.put(unknown, :name, name))}
+    end
+  end
+
+  defp named, do: Enum.filter(listing(IdeConfig.agent_mcp()), &is_binary/1)
 
   defp why_not(false, _reason), do: "Only the owner of this IDE changes its settings."
 
@@ -158,17 +174,29 @@ defmodule BtAttachWeb.Live.Next.Settings do
   defp change("reopen", %{"pattern" => pattern}) when is_binary(pattern),
     do: listed("deny_read", pattern, false)
 
-  # Only what is on the page: a name that is there already, or one of the person's Claude Code.
-  defp change(which, %{"name" => name, "on" => on}) when which in ["use", "trust"] do
+  defp change("use", %{"name" => name, "on" => "false"}) when is_binary(name) do
+    if name in named(),
+      do: {["agent"], &Map.put(untrusted(&1, name), "mcp", without(&1, "mcp", name))}
+  end
+
+  defp change("trust", %{"name" => name, "on" => "false"}) when is_binary(name) do
+    if name in IdeConfig.agent_mcp_trusted(), do: listed("mcp_trusted", name, false)
+  end
+
+  # Only one of the person's Claude Code, and trusted only while it is used.
+  defp change(which, %{"name" => name, "on" => "true"}) when which in ["use", "trust"] do
     with {:ok, offers} <- Servers.offered(),
-         %{} = offer <- Enum.find(offers, &(&1.name == name)) do
-      cond do
-        on == "false" and which == "use" -> {["agent"], &taken_out(&1, name)}
-        on == "false" -> listed("mcp_trusted", name, false)
-        on != "true" or offer.why != nil -> nil
-        which == "use" -> listed("mcp", name, true)
-        offer.named? -> listed("mcp_trusted", name, true)
-        true -> nil
+         %{why: nil, named?: named?} <- Enum.find(offers, &(&1.name == name)) do
+      case {which, named?} do
+        # The name can still be trusted from another time.
+        {"use", false} ->
+          {["agent"], &Map.put(untrusted(&1, name), "mcp", list(&1, "mcp") ++ [name])}
+
+        {"trust", true} ->
+          listed("mcp_trusted", name, true)
+
+        _ ->
+          nil
       end
     else
       _ -> nil
@@ -187,17 +215,22 @@ defmodule BtAttachWeb.Live.Next.Settings do
   defp values(_key), do: []
 
   defp listed(key, name, true), do: {["agent"], &%{key => Enum.uniq(list(&1, key) ++ [name])}}
-  defp listed(key, name, false), do: {["agent"], &%{key => list(&1, key) -- [name]}}
+  defp listed(key, name, false), do: {["agent"], &%{key => without(&1, key, name)}}
 
-  # Who uses it again later decides anew whether to trust it.
-  defp taken_out(table, name) do
-    trusted = list(table, "mcp_trusted")
-    out = %{"mcp" => list(table, "mcp") -- [name]}
-    if name in trusted, do: Map.put(out, "mcp_trusted", trusted -- [name]), else: out
+  # Who begins or ends to use a server decides anew whether to trust it.
+  defp untrusted(table, name) do
+    if name in list(table, "mcp_trusted"),
+      do: %{"mcp_trusted" => without(table, "mcp_trusted", name)},
+      else: %{}
   end
 
-  defp list(table, key),
-    do: with(names when is_list(names) <- table[key], do: names, else: (_ -> []))
+  # Also where somebody wrote it twice.
+  defp without(table, key, name), do: Enum.reject(list(table, key), &(&1 == name))
+
+  defp list(table, key), do: listing(table[key])
+
+  defp listing(names) when is_list(names), do: names
+  defp listing(_other), do: []
 
   attr :settings, :map, required: true, doc: "as of `show/1`"
   attr :agent, :map, required: true, doc: "the conversation's snapshot, or `nil`"
@@ -316,7 +349,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
             </span>
             <.guide to="confirm-and-auto">What Auto does</.guide>
           <% else %>
-            Counts for the next new conversation.
+            For conversations that begin from now on.
           <% end %>
         </:note>
       </.row>
@@ -370,58 +403,56 @@ defmodule BtAttachWeb.Live.Next.Settings do
   attr :agent, :map, required: true
 
   defp connections(assigns) do
+    {wrong, servers} = assigns.settings.servers
+    assigns = assign(assigns, wrong: wrong, servers: servers)
+
     ~H"""
     <h2 class="part" id="connections">Connections</h2>
     <p class="mute small">
       Servers that you added to Claude Code. The agent uses those that you tick, and asks before it
       uses one. What you allowed Claude Code in the terminal doesn't count here.
     </p>
-    <%= case @settings.servers do %>
-      <% {:error, why} -> %>
-        <p class="amber">{Agent.visible(why)}</p>
-      <% {:ok, []} -> %>
-        <p>None yet.</p>
-      <% {:ok, servers} -> %>
-        <div class="facts">
-          <div
-            :for={server <- servers}
-            class="sec server"
-            id={"server-#{:erlang.phash2(server.name)}"}
+    <p :if={@wrong} class="amber">{Agent.visible(@wrong)}</p>
+    <p :if={@wrong == nil and @servers == []}>None yet.</p>
+    <div :if={@servers != []} class="facts">
+      <div
+        :for={server <- @servers}
+        class="sec server"
+        id={"server-#{:erlang.phash2(server.name)}"}
+      >
+        <h3>
+          <.tick
+            event="settings_use"
+            name={server.name}
+            on={server.named?}
+            edit={@edit and (server.named? or server.why == nil)}
           >
-            <h3>
-              <.tick
-                event="settings_use"
-                name={server.name}
-                on={server.named?}
-                edit={@edit and (server.named? or server.why == nil)}
-              >
-                {Agent.visible(server.name)}
-              </.tick>
-            </h3>
-            <div>
-              <p :if={server.why} class="amber small">{Agent.visible(server.why)}</p>
-              <p :if={server.address} class="small">
-                <span class="mono">{server.address}</span>
-                <span class="mute">{state(@agent, server)}</span>
-              </p>
-              <%= if server.named? and server.why == nil do %>
-                <.tick
-                  event="settings_trust"
-                  name={server.name}
-                  on={server.name in @settings.trusted}
-                  edit={@edit}
-                >
-                  I trust what's in here
-                </.tick>
-                <p class="mute small">
-                  Text from this server is treated like your own: Auto goes on without questions.
-                  Leave it off if strangers can write there, as in a public repository on GitHub.
-                </p>
-              <% end %>
-            </div>
-          </div>
+            {Agent.visible(server.name)}
+          </.tick>
+        </h3>
+        <div>
+          <p :if={server.why} class="amber small">{Agent.visible(server.why)}</p>
+          <p :if={server.address} class="small">
+            <span class="mono">{server.address}</span>
+            <span class="mute">{state(@agent, server)}</span>
+          </p>
+          <%= if server.named? and (server.why == nil or server.name in @settings.trusted) do %>
+            <.tick
+              event="settings_trust"
+              name={server.name}
+              on={server.name in @settings.trusted}
+              edit={@edit}
+            >
+              I trust what's in here
+            </.tick>
+            <p class="mute small">
+              Text from this server is treated like your own: Auto goes on without questions.
+              Leave it off if strangers can write there, as in a public repository on GitHub.
+            </p>
+          <% end %>
         </div>
-    <% end %>
+      </div>
+    </div>
     <p class="mute small">
       To add one, run <code>claude mcp add --transport http --scope user NAME ADDRESS</code>
       in a terminal, then <code>claude mcp login NAME</code>.

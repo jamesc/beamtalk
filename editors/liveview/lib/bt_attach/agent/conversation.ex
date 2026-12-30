@@ -113,6 +113,11 @@ defmodule BtAttach.Agent.Conversation do
             trusted: [],
             # The longest turn and the closed files that the worker was started with.
             rules: nil,
+            # The person's servers as they are now, if they were looked at since the turn began.
+            wanted: nil,
+            # Whether the mode is somebody's choice, or a question was asked in it. Until then it
+            # is the one of `ide.toml`.
+            settled?: false,
             # The notes about them that are shown once in a conversation.
             told: MapSet.new(),
             choice: Choice.none(),
@@ -223,7 +228,7 @@ defmodule BtAttach.Agent.Conversation do
 
   @doc "The person has changed `ide.toml`. It is read before each question anyway; now it shows at once."
   @spec look_at_settings(GenServer.server()) :: :ok
-  def look_at_settings(server \\ __MODULE__), do: GenServer.call(server, :look_at_settings)
+  def look_at_settings(server \\ __MODULE__), do: GenServer.cast(server, :look_at_settings)
 
   @doc """
   Choose the model and the effort from the next question on, also while the agent works.
@@ -318,7 +323,22 @@ defmodule BtAttach.Agent.Conversation do
     # So that `terminate/2` runs when the front stops.
     Process.flag(:trap_exit, true)
     # After a crash, the pages that show the lost conversation show the new one.
-    {:ok, publish(new(opts)), {:continue, :look_at_guide}}
+    {:ok, publish(new(as_now(opts))), {:continue, :look_at_guide}}
+  end
+
+  # After a crash `opts` are those of the front's start, and the file can say something else since.
+  defp as_now(opts) do
+    case Keyword.get(opts, :settings, fn -> nil end).() do
+      nil ->
+        opts
+
+      {:ok, settings} ->
+        Keyword.merge(opts, Map.to_list(settings))
+
+      {:error, _why} ->
+        last = Keyword.get(opts, :last, fn -> nil end).() || %{start: :confirm}
+        Keyword.merge(opts, Map.to_list(last))
+    end
   end
 
   # Not in `init/1`, which the start of the front waits for.
@@ -356,6 +376,8 @@ defmodule BtAttach.Agent.Conversation do
         {:reply, {:error, :too_many}, state}
 
       true ->
+        # What was changed since the turn began can't reach it any more: then it waits.
+        state = renewed(%{state | wanted: servers})
         # `now` is what the person wants, `sent` what became of it: `:giving` until the worker
         # has said how Claude Code calls it, then that key. `back` is who wants it back, and
         # `lent` the owner of the names of its objects, once it was given. `again`: the person
@@ -443,7 +465,7 @@ defmodule BtAttach.Agent.Conversation do
       {:ok, head, entries} ->
         end_worker(state.worker)
         # Not with the mode for a new one: nobody chose Auto for this.
-        state = %{another(state) | mode: :ask}
+        state = %{with_trust(another(state)) | mode: :ask, settled?: true}
         state = %{state | kept: id, version: head.version, title: head.title}
         state = %{state | session: head.session, used: Kept.used_by(head)} |> marked()
         state = with_guide(state, head)
@@ -566,8 +588,6 @@ defmodule BtAttach.Agent.Conversation do
     {:reply, Map.merge(Map.new(kept, fn {turn, %{text: text}} -> {turn, text} end), here), state}
   end
 
-  def handle_call(:look_at_settings, _from, state), do: {:reply, :ok, publish(renewed(state))}
-
   def handle_call(:look_at_guide, _from, state), do: {:reply, :ok, look_at(state)}
 
   def handle_call({:use_guide, on?}, _from, state) do
@@ -579,13 +599,14 @@ defmodule BtAttach.Agent.Conversation do
     {:reply, remembered, publish(seen(state))}
   end
 
-  def handle_call({:set_mode, mode}, _from, %{mode: mode} = state), do: {:reply, :ok, state}
+  def handle_call({:set_mode, mode}, _from, %{mode: mode, settled?: true} = state),
+    do: {:reply, :ok, state}
 
   def handle_call({:set_mode, :ask}, _from, state),
-    do: {:reply, :ok, publish(%{state | mode: :ask})}
+    do: {:reply, :ok, publish(%{state | mode: :ask, settled?: true})}
 
   def handle_call({:set_mode, :auto}, _from, state) do
-    state = state |> with_trust() |> marked()
+    state = marked(with_trust(%{state | settled?: true}))
 
     # First the reading of the person's servers, which Auto allows: after it the rest is
     # still a question.
@@ -611,6 +632,13 @@ defmodule BtAttach.Agent.Conversation do
     else
       {:reply, :ok, publish(tell_why(state))}
     end
+  end
+
+  @impl true
+  def handle_cast(:look_at_settings, state) do
+    # Only during a turn: the next question reads them anyway.
+    wanted = if state.status != :idle, do: configured(state)
+    {:noreply, publish(renewed(%{state | wanted: wanted}))}
   end
 
   @impl true
@@ -762,7 +790,7 @@ defmodule BtAttach.Agent.Conversation do
   defp new(opts) do
     %__MODULE__{
       opts: opts,
-      mode: if(opts[:start] == :auto, do: :auto, else: :ask),
+      mode: mode(Map.new(opts)),
       default: Keyword.get(opts, :default, Choice.none()),
       servers: Servers.none(),
       choice: Choice.read(opts[:choice_file])
@@ -824,7 +852,7 @@ defmodule BtAttach.Agent.Conversation do
   end
 
   # A conversation that began in Auto: nobody switched to it, so nothing was said yet.
-  defp say_auto(%{mode: :auto, entries: []} = state) do
+  defp say_auto(%{mode: :auto, settled?: false} = state) do
     text =
       "Auto, as your settings say: the agent can run any command as you, and nobody asks you first."
 
@@ -836,6 +864,7 @@ defmodule BtAttach.Agent.Conversation do
   # Start a turn. The pictures go with it, and only their number stays here.
   defp begin(state, prompt, pictures, servers) do
     state = state |> notes() |> renewed() |> say_auto()
+    state = %{state | settled?: true, wanted: nil}
     had = state.has_guide
     {state, sent, about} = guided(state, prompt)
     sent = sent <> undone_since(state, prompt)
@@ -1009,7 +1038,8 @@ defmodule BtAttach.Agent.Conversation do
       {:ok, %{default: default} = settings} ->
         with_trust(%{
           state
-          | opts: Keyword.merge(state.opts, Map.to_list(settings)),
+          | mode: if(state.settled?, do: state.mode, else: mode(settings)),
+            opts: Keyword.merge(state.opts, Map.to_list(settings)),
             default: default,
             told: MapSet.delete(state.told, :settings)
         })
@@ -1018,6 +1048,9 @@ defmodule BtAttach.Agent.Conversation do
         tell_once(with_trust(state), :settings, "Your settings stay as they were: #{why}")
     end
   end
+
+  defp mode(%{start: :auto}), do: :auto
+  defp mode(_settings), do: :ask
 
   defp rules(state), do: Keyword.take(state.opts, [:turn_ms, :closed])
 
@@ -1180,6 +1213,7 @@ defmodule BtAttach.Agent.Conversation do
       (state.status == :idle or
          (Choice.given(state.choice, state.default) == state.given and
             rules(state) == state.rules and
+            (state.wanted == nil or Servers.same?(state.wanted, state.servers)) and
             (state.guide == nil or state.guided? in [nil, state.guide.on])))
   end
 

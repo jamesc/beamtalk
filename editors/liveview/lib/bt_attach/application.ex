@@ -79,6 +79,7 @@ defmodule BtAttach.Application do
         choice_file: BtAttach.Agent.Choice.path(),
         start: BtAttach.IdeConfig.agent_start(),
         settings: &BtAttach.Agent.settings/0,
+        last: &BtAttach.Agent.last_settings/0,
         trusted: &BtAttach.IdeConfig.agent_mcp_trusted/0,
         servers: &BtAttach.Agent.Servers.configured/0,
         guide: &BtAttach.Agent.Guide.configured/0,

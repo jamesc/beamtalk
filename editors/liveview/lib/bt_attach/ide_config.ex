@@ -112,7 +112,7 @@ defmodule BtAttach.IdeConfig do
   `BT_IDE_AGENT_TURN_MINUTES`, else `[agent]` / `turn_minutes = "60"` in `ide.toml`,
   else `nil`. `BtAttach.Agent.turn_ms/1` reads it.
   """
-  @spec agent_turn_minutes(String.t()) :: String.t() | nil
+  @spec agent_turn_minutes(source()) :: String.t() | nil
   def agent_turn_minutes(path \\ default_path()),
     do: written(lookup("turn_minutes", "BT_IDE_AGENT_TURN_MINUTES", agent_table(path)))
 
@@ -122,8 +122,18 @@ defmodule BtAttach.IdeConfig do
 
   @doc "Whether `ide.toml` can be read, or a sentence that says why not. One that isn't there can."
   @spec readable(String.t()) :: :ok | {:error, String.t()}
-  def readable(path \\ default_path()),
-    do: with({:ok, _map} <- read_file(path), do: :ok)
+  def readable(path \\ default_path()), do: with({:ok, _table} <- agent_now(path), do: :ok)
+
+  @typedoc "Where a setting is read: the path of `ide.toml`, or its `[agent]` of `agent_now/1`."
+  @type source :: String.t() | map()
+
+  @doc """
+  The table `[agent]` as it is now. Given to the functions below in place of the path, all of
+  them read the same state of the file.
+  """
+  @spec agent_now(String.t()) :: {:ok, map()} | {:error, String.t()}
+  def agent_now(path \\ default_path()),
+    do: with({:ok, map} <- read_file(path), do: {:ok, table(map["agent"])})
 
   @doc "The variable of the environment that wins over the key `key` of `[agent]`, if it is set."
   @spec agent_variable(String.t()) :: String.t() | nil
@@ -137,7 +147,7 @@ defmodule BtAttach.IdeConfig do
   `[agent]` / `deny_read = ["..."]` in `ide.toml`, as it is written there, else `nil`.
   `BtAttach.Agent.ClosedFiles.rules/1` reads it.
   """
-  @spec agent_deny_read(String.t()) :: term()
+  @spec agent_deny_read(source()) :: term()
   def agent_deny_read(path \\ default_path()), do: agent_table(path)["deny_read"]
 
   @doc """
@@ -145,11 +155,11 @@ defmodule BtAttach.IdeConfig do
   `BT_IDE_AGENT_EFFORT`, else `[agent]` / `model = "..."` and `effort = "..."` in
   `ide.toml`, else `nil`. `BtAttach.Agent.Choice.default/2` reads them.
   """
-  @spec agent_model(String.t()) :: String.t() | nil
+  @spec agent_model(source()) :: String.t() | nil
   def agent_model(path \\ default_path()),
     do: written(lookup("model", "BT_IDE_AGENT_MODEL", agent_table(path)))
 
-  @spec agent_effort(String.t()) :: String.t() | nil
+  @spec agent_effort(source()) :: String.t() | nil
   def agent_effort(path \\ default_path()),
     do: written(lookup("effort", "BT_IDE_AGENT_EFFORT", agent_table(path)))
 
@@ -171,7 +181,7 @@ defmodule BtAttach.IdeConfig do
   Whether a new conversation starts in Confirm or in Auto: `[agent]` / `start = "auto"`. All else
   is `:confirm`.
   """
-  @spec agent_start(String.t()) :: :confirm | :auto
+  @spec agent_start(source()) :: :confirm | :auto
   def agent_start(path \\ default_path()),
     do: if(agent_table(path)["start"] == "auto", do: :auto, else: :confirm)
 
@@ -399,8 +409,8 @@ defmodule BtAttach.IdeConfig do
     end
   end
 
-  defp agent_table(path),
-    do: with({:ok, %{"agent" => %{} = table}} <- read_file(path), do: table, else: (_ -> %{}))
+  defp agent_table(%{} = table), do: table
+  defp agent_table(path), do: with({:ok, table} <- agent_now(path), do: table, else: (_ -> %{}))
 
   # ── resolution ──────────────────────────────────────────────────────────────
 

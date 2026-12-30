@@ -165,6 +165,12 @@ defmodule BtAttach.Agent.ConversationRulesTest do
 
     defp set(settings, value), do: Agent.update(settings, fn _ -> value end)
 
+    # It is looked at without an answer: the snapshot comes after it.
+    defp look(server) do
+      :ok = Conversation.look_at_settings(server)
+      snapshot(server)
+    end
+
     test "count from the next question on, with a new program if it was started with others",
          %{server: server, settings: settings} do
       set(settings, {:ok, @now})
@@ -190,7 +196,7 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     test "are shown at once after a click, and stay while they can't be read", context do
       %{server: server, settings: settings} = context
       set(settings, {:ok, @now})
-      assert :ok = Conversation.look_at_settings(server)
+      look(server)
       assert %{default: @opus, entries: []} = snapshot(server)
 
       set(settings, {:error, "ide.toml parse error (bad) at line 3"})
@@ -200,12 +206,12 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       assert [%{kind: :note, text: ^said}, %{kind: :question}] = entries(server)
       send(server, {:agent_turn, worker, :ok})
       # Said once, and again after it was mended in between.
-      assert :ok = Conversation.look_at_settings(server)
+      look(server)
       assert Enum.count(entries(server), &(&1.kind == :note)) == 1
       set(settings, {:ok, @now})
-      assert :ok = Conversation.look_at_settings(server)
+      look(server)
       set(settings, {:error, "x"})
-      assert :ok = Conversation.look_at_settings(server)
+      look(server)
       assert Enum.count(entries(server), &(&1.kind == :note)) == 2
     end
 
@@ -213,7 +219,7 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       %{server: server, settings: settings} = context
       worker = ask(server)
       set(settings, {:ok, %{@now | start: :auto}})
-      assert :ok = Conversation.look_at_settings(server)
+      look(server)
       assert snapshot(server).mode == :ask
       send(server, {:agent_turn, worker, :ok})
       :ok = Conversation.clear(server)
@@ -233,6 +239,86 @@ defmodule BtAttach.Agent.ConversationRulesTest do
       assert [%{id: id} | _] = Conversation.older(server)
       assert :ok = Conversation.open(server, id)
       assert snapshot(server).mode == :ask
+    end
+
+    @tag start: :auto
+    test "one that has not begun follows the file, until somebody chooses", context do
+      %{server: server, settings: settings} = context
+      set(settings, {:ok, @now})
+      # Without a look at the page, too: then the question is the first to see it.
+      worker = ask(server)
+      assert %{mode: :ask, entries: [%{kind: :question}]} = snapshot(server)
+      send(server, {:agent_turn, worker, :ok})
+
+      set(settings, {:ok, %{@now | start: :auto}})
+      look(server)
+      :ok = Conversation.clear(server)
+      assert snapshot(server).mode == :auto
+      set(settings, {:ok, @now})
+      assert look(server).mode == :ask
+      :ok = Conversation.set_mode(server, :ask)
+      set(settings, {:ok, %{@now | start: :auto}})
+      assert look(server).mode == :ask
+    end
+
+    @tag start: :auto
+    test "after a crash it has those of the file, not those of the start", context do
+      %{settings: settings, opts: opts} = context
+
+      again = fn more ->
+        name = :"#{__MODULE__}.#{System.unique_integer([:positive])}"
+
+        child =
+          Supervisor.child_spec({Conversation, Keyword.merge(opts, [name: name] ++ more)},
+            id: name
+          )
+
+        start_supervised!(child)
+      end
+
+      set(settings, {:ok, @now})
+      assert %{mode: :ask, default: @opus} = snapshot(again.([]))
+
+      set(settings, {:error, "x"})
+      last = %{@now | closed: ["Read(last)"]}
+      one = again.(last: fn -> last end)
+      assert %{mode: :ask, default: @opus} = snapshot(one)
+      assert :sys.get_state(one).opts[:closed] == ["Read(last)"]
+      # Nothing could ever be read: not Auto.
+      assert snapshot(again.([])).mode == :ask
+    end
+
+    @tag servers: ["linear"]
+    test "a message during a turn waits if the turn can't have what was changed", context do
+      %{server: server, settings: settings, servers: servers} = context
+      set(settings, {:ok, @now})
+      worker = ask(server)
+      :ok = Conversation.ask(server, "One")
+      assert_receive {:told, {:give, _, {"One", _}}}
+
+      set(settings, {:ok, %{@now | closed: ["Read(b)"]}})
+      :ok = Conversation.ask(server, "Two")
+      refute_receive {:told, {:give, _, {"Two", _}}}
+      assert snapshot(server).steers == false
+
+      set(settings, {:ok, @now})
+      Agent.update(servers, fn _ -> servers(["linear", "github"]) end)
+      assert look(server).steers == false
+      send(server, {:agent_turn, worker, :ok})
+    end
+
+    @tag servers: ["linear"]
+    test "an older conversation knows at once which servers are trusted", context do
+      %{server: server, trusted: trusted} = context
+      worker = ask(server)
+      assert may(server, worker, "1", "mcp__linear__get_issue") == :wait
+      :ok = Conversation.answer(server, "1", :once)
+      send(server, {:agent_turn, worker, :ok})
+      :ok = Conversation.clear(server)
+      Agent.update(trusted, fn _ -> ["linear"] end)
+      assert [%{id: id} | _] = Conversation.older(server)
+      :ok = Conversation.open(server, id)
+      assert snapshot(server).used == []
     end
   end
 

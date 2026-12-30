@@ -196,7 +196,8 @@ of it exists and no code of it is loaded.
 
 **The settings page** (`/next/settings`, `BtAttachWeb.Live.Next.Settings`, BT-7483) writes
 `ide.toml`. Only an Owner can use it, and nobody can with OIDC or beyond loopback, whether an
-agent is on or not; an Observer sees neither the values nor the path of the file. What a
+agent is on or not; an Observer sees neither the agent's settings nor the path of the file,
+only the address of the sign-in. What a
 browser sends is held against a fixed list of keys and values, and a server's name against
 those in the person's Claude Code. No key is shown, asked for or written. The agent has no tool
 that reaches the page or the file. Evaluated code can write the file, as it can any other of
@@ -314,7 +315,8 @@ marks as reading run without a question, and that counts as a use. What that lea
 - A server in `mcp_trusted` doesn't make *Auto* ask. The person says so for each server, on the
   settings page, which warns of places where strangers can write. A stranger's text there can
   then lead to code that nobody sees first. The trust is looked up for each call, so it ends
-  with the next one, and it goes when the person stops using the server on that page.
+  with the next one, and it goes when the person stops using the server on that page. It goes by
+  the server's name, which can stand for another server in another project.
 - The mark is the server's own word. And what is asked of a reading tool, such as the words
   of a search, goes to the service unseen; the panel shows it afterwards.
 
