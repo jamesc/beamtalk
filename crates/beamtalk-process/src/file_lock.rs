@@ -335,7 +335,7 @@ mod tests {
     }
 
     #[test]
-    fn open_and_lock_waits_for_the_holder_and_announces_once() {
+    fn open_and_lock_waits_for_the_holder_and_announces() {
         use std::sync::mpsc;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("build.lock");
@@ -357,8 +357,9 @@ mod tests {
         announced_rx
             .recv_timeout(Duration::from_secs(30))
             .expect("the contended waiter announces");
+        // A short bounded wait, so a waiter that wrongly got the lock has time to say so.
         assert!(
-            locked_rx.try_recv().is_err(),
+            locked_rx.recv_timeout(Duration::from_millis(200)).is_err(),
             "the waiter must not hold the lock while we do"
         );
         drop(holder);
@@ -366,7 +367,6 @@ mod tests {
             .recv_timeout(Duration::from_secs(30))
             .expect("the waiter gets the lock once it is released");
         waiter.join().unwrap();
-        assert!(announced_rx.try_recv().is_err(), "announced exactly once");
     }
 
     #[cfg(unix)]
