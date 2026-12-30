@@ -206,8 +206,8 @@ of it exists and no code of it is loaded.
 
 **None of this contains it.** With `change` the agent can evaluate code, and evaluated
 code can do whatever the person can: read the cookie, write and delete files, start
-programs, save. In *Confirm* a person sees that code before it runs, in *Auto* nobody
-does. Confirm is consent, not a sandbox:
+programs, save. With *Asks first* a person sees that code before it runs, in *Auto* nobody
+does. A question is consent, not a sandbox:
 
 - **What was allowed once can run again.** A method that was looked at only as an edit
   runs whenever anything sends it. *Allow for this turn* covers calls nobody has seen.
@@ -248,7 +248,7 @@ does. Confirm is consent, not a sandbox:
   `beamtalk_workspace_lent_names`).
   - *What it opens up:* all that the object holds and refers to, not only what the page shows.
     Actors were in the agent's reach before; a value that only the person's session held was
-    not. Evaluating is a question in *Confirm*, as before. What a tool answers goes to the
+    not. Evaluating is a question with *Asks first*, as before. What a tool answers goes to the
     model's provider.
   - *Secret fields* of a value, and of the values in it, are replaced in the workspace before
     it is lent, so no code gets them by the name. The page has no button at a secret field of

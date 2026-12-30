@@ -878,6 +878,42 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> assert_has(".said.step .given", text: "42")
     end
 
+    # On a phone there is one button, which names what is on. It is no answer (BT-7490).
+    @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
+    test "stays unanswered when the mode is switched, with a key and in another tab, too",
+         %{conn: conn} do
+      asks = fn conn ->
+        conn
+        |> assert_has(".may .bt-code", text: "6 * 7")
+        |> refute_has(".said.step .dot.ok")
+      end
+
+      conn =
+        conn
+        |> visit("/next")
+        |> assert_has(".phx-connected #box")
+        |> to_agent()
+        |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
+        |> press("#agent-in", "Enter")
+        |> is_asked("6 * 7")
+        |> click(".may-do-one", "Asks first")
+        |> assert_has(".may-do-one", text: "Auto")
+        |> asks.()
+        |> press(".may-do-one", "Enter")
+        |> assert_has(".may-do-one", text: "Asks first")
+        |> asks.()
+
+      # What another tab does.
+      :ok = BtAttach.Agent.Conversation.set_mode(:auto)
+
+      conn
+      |> assert_has(".may-do-one", text: "Auto")
+      |> asks.()
+      |> click(".may button", "Allow once")
+      |> assert_has(".said.step .dot.ok")
+      |> refute_has(".may")
+    end
+
     # Whether a page is wider than its window, and whether the line of a question is.
     @too_wide """
     ["html", ".said.changed"].map((name) => {

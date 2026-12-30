@@ -1096,6 +1096,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp why_waiting(%{given: true}, _agent), do: "The agent reads it at its next step"
   defp why_waiting(_message, _agent), do: "It is sent when the agent is done"
 
+  # Both say how it is. Beside a question a verb would read as an answer to it.
   defp modes(used) do
     auto =
       if used == [],
@@ -1103,7 +1104,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
         else: "The agent asks until a new conversation, as it used #{Enum.join(used, " and ")}"
 
     [
-      {:ask, "Confirm", "Before it changes something or runs code, the agent asks you"},
+      {:ask, "Asks first", "Before it changes something or runs code, the agent asks you"},
       {:auto, "Auto", auto}
     ]
   end

@@ -901,11 +901,13 @@ defmodule BtAttach.Agent.ConversationTest do
       refute Conversation.working?(server)
     end
 
-    test "reading needs no question, and Auto answers the one that is open", %{server: server} do
+    test "reading needs no question, and Auto leaves the one that is open", %{server: server} do
       read = "list_changes {}"
       :ok = Conversation.ask(server, "mcp #{read} then #{evaluate("3 + 4")}")
-      assert [%{tool: "evaluate"}] = asked()
+      assert [%{tool: "evaluate", id: id}] = asked()
       :ok = Conversation.set_mode(server, :auto)
+      assert [%{id: ^id}] = Conversation.snapshot(server).questions
+      :ok = Conversation.answer(server, id, :once)
       assert %{questions: [], entries: entries} = until(&(&1.status == :idle))
       assert [%{state: :ok}, %{state: :ok}] = Enum.filter(entries, &(&1.kind == :step))
       assert Enum.any?(entries, &(&1.kind == :note and &1.text =~ "any command as you"))
