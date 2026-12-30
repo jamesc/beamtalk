@@ -10,6 +10,8 @@
 
 use std::io::Read;
 
+use beamtalk_cli::path_util::has_symlink_in_chain;
+use beamtalk_core::build_layout::BUILD_DIR_NAME;
 use beamtalk_process::errln;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
@@ -29,33 +31,28 @@ const MAX_COPIED_BYTES: u64 = 1024 * 1024;
 /// A README that can't be copied is left out with a warning and does not fail
 /// the build.
 ///
-/// `project_root` is the project that is built, with `ebin` in its `_build/`.
-/// If a directory between the two is a link, nothing is written or removed: a
-/// project can come with one, and nearly every directory it could lead to has
-/// a `README.md` of its own.
+/// Nothing is written or removed if `ebin` [is behind a link](is_behind_a_link).
 ///
 /// # Errors
 ///
 /// Returns an error if the copy in `ebin/` cannot be written or removed: it
 /// would be the text of another version.
-pub(crate) fn update_package_readme(
-    project_root: &Utf8Path,
-    package_root: &Utf8Path,
-    ebin: &Utf8Path,
-) -> Result<()> {
+pub(crate) fn update_package_readme(package_root: &Utf8Path, ebin: &Utf8Path) -> Result<()> {
     if !ebin.is_dir() {
         return Ok(());
     }
-    if leads_elsewhere(project_root, ebin)? {
-        if package_root.join(README).symlink_metadata().is_ok() {
+    let copy = ebin.join(README);
+    if is_behind_a_link(ebin)? {
+        let exists = |path: &Utf8Path| path.symlink_metadata().is_ok();
+        if exists(&package_root.join(README)) || exists(&copy) {
             errln!(
-                "warning: '{}' is left out: '{ebin}' is a link, or is inside of one",
+                "warning: '{copy}' is left as it is: '{ebin}' is a link, or is inside of one. \
+                 `Package readme` may answer another text than '{}'",
                 package_root.join(README)
             );
         }
         return Ok(());
     }
-    let copy = ebin.join(README);
     let text = match read_readme(package_root) {
         Ok(text) => text,
         Err(reason) => {
@@ -79,20 +76,14 @@ pub(crate) fn update_package_readme(
     Ok(())
 }
 
-/// Whether `ebin` is not really where its path says, inside the project.
-fn leads_elsewhere(project_root: &Utf8Path, ebin: &Utf8Path) -> Result<bool> {
-    let Ok(inside) = ebin.strip_prefix(project_root) else {
-        return Ok(true);
-    };
-    // The project's own directory may be a link: the user chose it.
-    let mut path = project_root.to_owned();
-    for name in inside {
-        path.push(name);
-        if beamtalk_cli::path_util::is_symlink(&path)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+/// Whether `_build` or a directory in it down to `ebin` is a link. A project
+/// can come with one, and nearly every directory it could lead to has a
+/// `README.md` of its own. The project's own directory may be a link: the user
+/// chose it.
+pub(crate) fn is_behind_a_link(ebin: &Utf8Path) -> Result<bool> {
+    ebin.ancestors()
+        .find(|dir| dir.file_name() == Some(BUILD_DIR_NAME))
+        .map_or(Ok(false), |build| has_symlink_in_chain(ebin, build))
 }
 
 fn remove(copy: &Utf8Path) -> Result<()> {
@@ -176,7 +167,7 @@ mod tests {
 
         /// The copy after another build.
         fn built(&self) -> Option<Vec<u8>> {
-            update_package_readme(&self.root, &self.root, &self.ebin).unwrap();
+            update_package_readme(&self.root, &self.ebin).unwrap();
             fs::read(self.ebin.join(README)).ok()
         }
     }
@@ -319,7 +310,7 @@ mod tests {
             let link = package.root.join("../link");
             symlink(&package.root, &link).unwrap();
             let ebin = link.join("_build/dev/ebin");
-            update_package_readme(&link, &link, &ebin).unwrap();
+            update_package_readme(&link, &ebin).unwrap();
             assert_eq!(fs::read(ebin.join(README)).unwrap(), b"text");
         }
 
