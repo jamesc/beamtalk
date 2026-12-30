@@ -4111,10 +4111,36 @@ defmodule BtAttachWeb.NextLiveTest do
       render_async(view)
       assert has_element?(view, "#branch .trouble", "origin asks for a sign-in")
 
+      # Another branch with nothing to push settles nothing about this one.
+      git_branch("main", "origin", "main")
+      view |> element("#branch") |> render_hook("look_at_branch")
+      render_async(view)
+      refute has_element?(view, "#branch .trouble")
+      git_branch("fix", "origin", "main", %{unpushed: 1})
+      view |> element("#branch") |> render_hook("look_at_branch")
+      render_async(view)
+      assert has_element?(view, "#branch .trouble", "origin asks for a sign-in")
+
       git_branch("fix", "origin", "main")
       view |> element("#branch") |> render_hook("look_at_branch")
       render_async(view)
       refute has_element?(view, "#branch .trouble")
+      assert has_element?(view, "#branch", "Pushed to")
+    end
+
+    test "the question is gone once a terminal has pushed", %{conn: conn} do
+      only_here()
+      git_branch("main", "origin", "main", %{unpushed: 1})
+      view = open(conn, "/next/changes")
+      Stub.set_git_push({:ok, %{pushed: false, remote: "origin", main: "main", page: nil}})
+      view |> element("#push") |> render_click()
+      render_async(view)
+      assert has_element?(view, "#push-asks")
+
+      git_branch("main", "origin", "main")
+      view |> element("#branch") |> render_hook("look_at_branch")
+      render_async(view)
+      refute has_element?(view, "#push-asks")
       assert has_element?(view, "#branch", "Pushed to")
     end
 

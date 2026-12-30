@@ -57,9 +57,9 @@ defmodule BtAttachWeb.Live.Next.Branch do
 
   def load(socket), do: assign(socket, branch: nil, naming: nil)
 
-  # With nothing left to push, what a push failed for is settled, as in a terminal.
-  defp show(socket, %{unpushed: 0} = branch),
-    do: socket |> assign(:branch, branch) |> push_is(error: nil)
+  # With nothing left to push, a refusal or a question about this branch is settled.
+  defp show(%{assigns: %{push: %{branch: name}}} = socket, %{name: name, unpushed: 0} = branch),
+    do: socket |> assign(:branch, branch) |> push_is(error: nil) |> keep()
 
   defp show(socket, branch), do: assign(socket, :branch, branch)
 
