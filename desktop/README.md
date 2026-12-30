@@ -36,8 +36,8 @@ desktop/
       mac.rs             The round corners of the list over a project (macOS)
       menu.rs            App-wide menu (BT-3244): swaps the native ⌘/Ctrl+W
                            "Close Window" item for a plain ⇧⌘W one, freeing
-                           ⌘/Ctrl+W so the LiveView cockpit's own `mod+w`
-                           binding can close the focused editor tab instead;
+                           ⌘/Ctrl+W so the old screens of an IDE of 0.11 can
+                           close the focused editor tab with it;
                            elsewhere ⌘W closes the window, and ⌘P opens the
                            list (⇧⌘P at the old screens);
                            ⌘Q is an own item too, so that it can ask first

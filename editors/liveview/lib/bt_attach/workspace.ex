@@ -921,11 +921,7 @@ defmodule BtAttach.Workspace do
   top-level script, the Workspace + REPL editors) or `"method"` (a bare method
   body — a method that is edited, where the `=>` body separator is not
   a valid top-level token; method mode is parse-only, so semantic checks run on
-  Compile). A non-empty `source_path` (BT-4583) names the file the buffer edits:
-  the compiler checks it under that file's project scope — its `beamtalk.toml`
-  `[diagnostics]` table, cross-file type aliases and FFI registry, the scope
-  `load-project` compiles the same file with — and without session names. `""`
-  sends no path.
+  Compile).
 
   Each diagnostic is normalised to a binary-keyed map
   `%{"from" => byte_offset, "to" => byte_offset, "severity" => bin, "message" => bin}`
@@ -933,12 +929,11 @@ defmodule BtAttach.Workspace do
   CodeMirror `Diagnostic`. Returns `{:ok, [map()]}` (possibly empty), or
   `{:error, reason}` on a dispatch failure — JSON never crosses the Attach path.
   """
-  @spec diagnostics(pid(), String.t(), String.t(), String.t()) ::
+  @spec diagnostics(pid(), String.t(), String.t()) ::
           {:ok, [map()]} | {:error, term()}
-  def diagnostics(session_pid, code, mode \\ "expression", source_path \\ "")
-      when is_pid(session_pid) and is_binary(code) and is_binary(mode) and
-             is_binary(source_path) do
-    case dispatch_diagnostics(session_pid, code, mode, source_path) do
+  def diagnostics(session_pid, code, mode \\ "expression")
+      when is_pid(session_pid) and is_binary(code) and is_binary(mode) do
+    case dispatch_diagnostics(session_pid, code, mode) do
       {:diagnostics, list} when is_list(list) ->
         {:ok, Enum.map(list, &normalize_diagnostic/1)}
 
@@ -1345,16 +1340,9 @@ defmodule BtAttach.Workspace do
   # Build the `diagnostics` request as a flat map (`code` + `mode` top-level),
   # and send it with one `request/3` call, which dispatches through the term-returning op
   # layer so the `{diagnostics, _}` term arrives live (no JSON edge). `mode`
-  # (BT-2569) selects the parse grammar; a non-empty `source_path` (BT-4583)
-  # selects the file's project scope.
-  defp dispatch_diagnostics(session_pid, code, mode, source_path) do
-    params =
-      case source_path do
-        "" -> %{"code" => code, "mode" => mode}
-        path -> %{"code" => code, "mode" => mode, "source_path" => path}
-      end
-
-    request_op("diagnostics", params, session_pid, @rpc_timeout)
+  # (BT-2569) selects the parse grammar.
+  defp dispatch_diagnostics(session_pid, code, mode) do
+    request_op("diagnostics", %{"code" => code, "mode" => mode}, session_pid, @rpc_timeout)
   end
 
   @doc """

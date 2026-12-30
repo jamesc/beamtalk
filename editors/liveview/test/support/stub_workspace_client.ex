@@ -1896,13 +1896,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper: what every later `input_finished/2` answers."
   def put_input_finished(reply), do: put(:input_finished, reply)
 
-  # BT-4583: with a `source_path` the stub answers one info diagnostic naming
-  # the path, so a LiveView test can see which file the request was scoped to.
-  def diagnostics(_pid, _code, _mode, source_path),
-    do:
-      {:ok,
-       [%{"from" => 0, "to" => 0, "severity" => "info", "message" => "scope: " <> source_path}]}
-
   # ── Structural refactors (BT-5728) ───────────────────────────────────────
   #
   # Each records its structured params (so a test can prove a removal or rename
