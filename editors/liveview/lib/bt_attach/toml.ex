@@ -20,8 +20,8 @@ defmodule BtAttach.Toml do
     * `key = ["a", "b"]` — single-line array of strings
 
   Anything outside this subset (integers, floats, booleans, inline tables,
-  multiline strings, dotted keys) is **not** supported and yields
-  `{:error, {:unsupported, line_number, line}}` rather than a silent
+  multiline strings) is **not** supported and yields
+  `{:error, {:unsupported | :malformed, line_number, line}}` rather than a silent
   mis-parse — fail loud on a security config file. So do a key in quotes or with a dot, a key or
   a table that is there twice, and a control character: what is left out here without a word could
   be the line that forbids something.
