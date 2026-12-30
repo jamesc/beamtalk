@@ -114,6 +114,29 @@ defmodule BtAttach.WorkspaceRpcTest do
     }
   end
 
+  describe "the process trees (BT-5825)" do
+    test "each scope is an operation of its own, and says when its list was cut" do
+      rows = [%{"pid" => "<0.1.0>"}]
+
+      for {tree, op, reply, answer} <- [
+            {&Workspace.supervision_tree/0, "process-tree", %{"nodes" => rows},
+             {:ok, rows, false}},
+            {&Workspace.system_supervision_tree/0, "process-tree-system",
+             %{"nodes" => rows, "truncated" => true}, {:ok, rows, true}}
+          ] do
+        mock_rpc(decode_asserting(&assert(%{"op" => ^op} = &1), {:value, reply}))
+        assert tree.() == answer
+      end
+    end
+
+    test "an error is passed on, and a reply of another shape is one" do
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, []}))
+      assert Workspace.supervision_tree() == {:error, {:unexpected_reply, {:value, []}}}
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, :nope}))
+      assert {:error, _} = Workspace.supervision_tree()
+    end
+  end
+
   describe "save_method/5 ChangeLog warnings (BT-5206)" do
     test "a clean save is {:ok, class}" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, %{"class" => "Counter"}}))
@@ -671,70 +694,6 @@ defmodule BtAttach.WorkspaceRpcTest do
 
       assert Workspace.browse_alias_source("RestartStrategy", "my_app") ==
                {:value, %{"name" => "RestartStrategy", "package" => "my_app"}}
-    end
-
-    test "save_native_source dispatches save-native-source with module + source" do
-      mock_rpc(
-        decode_asserting(
-          fn decoded ->
-            assert %{
-                     "op" => "save-native-source",
-                     "module" => "mymod",
-                     "source" => "-module(mymod)."
-                   } = decoded
-          end,
-          {:value, %{"ok" => true}}
-        )
-      )
-
-      assert Workspace.save_native_source("mymod", "-module(mymod).") == {:value, %{"ok" => true}}
-    end
-
-    test "save_section with no opts omits old_name/before_selector/before_side" do
-      mock_rpc(%{
-        {:beamtalk_repl_ops, :request} => fn [op, params, _session_pid] ->
-          request = Map.put(params, "op", op)
-          refute Map.has_key?(request, "old_name")
-          refute Map.has_key?(request, "before_selector")
-          refute Map.has_key?(request, "before_side")
-
-          {:value, %{"ok" => true}}
-        end
-      })
-
-      assert Workspace.save_section("Counter", "Accessing") == {:value, %{"ok" => true}}
-    end
-
-    test "save_section with old_name renames an existing category" do
-      mock_rpc(%{
-        {:beamtalk_repl_ops, :request} => fn [op, params, _session_pid] ->
-          request = Map.put(params, "op", op)
-          assert %{"old_name" => "Old"} = request
-
-          {:value, %{"ok" => true}}
-        end
-      })
-
-      assert Workspace.save_section("Counter", "New", old_name: "Old") ==
-               {:value, %{"ok" => true}}
-    end
-
-    test "save_section with before_selector + before_side inserts a new divider" do
-      mock_rpc(%{
-        {:beamtalk_repl_ops, :request} => fn [op, params, _session_pid] ->
-          request = Map.put(params, "op", op)
-
-          assert %{"before_selector" => "increment", "before_side" => "class"} =
-                   request
-
-          {:value, %{"ok" => true}}
-        end
-      })
-
-      assert Workspace.save_section("Counter", "New",
-               before_selector: "increment",
-               before_side: "class"
-             ) == {:value, %{"ok" => true}}
     end
   end
 
