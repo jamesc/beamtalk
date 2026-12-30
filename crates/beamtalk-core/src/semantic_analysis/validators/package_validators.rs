@@ -18,6 +18,7 @@ use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::near_names::{near_names, no_class_message, with_near_names};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+use crate::semantic_analysis::removed_names::{RemovedClass, removed_class};
 use crate::semantic_analysis::trait_expansion::{known_package, missing_protocol_diagnostic};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 use ecow::{EcoString, eco_format};
@@ -284,6 +285,8 @@ impl<'a> PackageNames<'a> {
                 .with_hint(format!("Rename the type parameter `{}`", name.name)),
             );
         }
+        // Every class that a release removed was the standard library's.
+        let removed = removed_class(&name.name).filter(|_| pkg.name == "stdlib");
         let mut near = Vec::new();
         let mut severity = Unknown::Error;
         let hint = match self.declared(&name.name, module) {
@@ -309,13 +312,18 @@ impl<'a> PackageNames<'a> {
             }
             Declared::Nowhere => {
                 severity = self.unknown;
-                near = self.near_names(pkg, name, is_type, module);
+                if removed.is_none() {
+                    near = self.near_names(pkg, name, is_type, module);
+                }
                 let what = if is_type {
                     "class, protocol or type alias"
                 } else {
                     "class or protocol"
                 };
-                format!("Package '{}' has no public {what} of this name", pkg.name)
+                removed.map_or_else(
+                    || format!("Package '{}' has no public {what} of this name", pkg.name),
+                    RemovedClass::hint,
+                )
             }
         };
         let message = no_class_message(&format!("{}@{}", pkg.name, name.name));
@@ -327,7 +335,9 @@ impl<'a> PackageNames<'a> {
         let warning = Diagnostic::warning(message, span)
             .with_category(DiagnosticCategory::UnresolvedClass)
             .with_subject(DiagnosticSubject::UnresolvedClass(name.name.clone()));
-        Some(if near.is_empty() {
+        Some(if removed.is_some() {
+            warning.with_hint(hint)
+        } else if near.is_empty() {
             // With the package, `@expect` wouldn't stop the error of a build.
             warning.with_hint(format!(
                 "If it exists when the code runs, write {} without the package, \
@@ -914,6 +924,29 @@ mod tests {
                      Foo >> put: x :: json@Parser => x";
         assert_eq!(errors(other), [""; 0]);
         assert_eq!(errors("Ctr >> put: x :: json@Parser => x"), [""; 0]);
+    }
+
+    /// A class that a release removed: the hint says what to use instead.
+    #[test]
+    fn a_removed_class_of_the_standard_library_has_its_hint() {
+        let hint = removed_class("Future").expect("an entry").hint();
+        for unknown in [Unknown::Warning, Unknown::Error] {
+            for src in [
+                "Object subclass: Foo\n  bar => stdlib@Future new",
+                "Object subclass: Foo\n  bar: x :: stdlib@Future => x",
+            ] {
+                let mut diags = Vec::new();
+                with_names(unknown, |names| {
+                    check_package_qualifiers(&parse_bt(src), names, &mut diags);
+                    check_type_name_packages(&parse_bt(src), names, &mut diags);
+                });
+                let [diag] = &diags[..] else {
+                    panic!("one finding for {src}: {diags:?}");
+                };
+                assert_eq!(diag.message, "No class is called `stdlib@Future`.");
+                assert_eq!(diag.hint.as_deref(), Some(hint.as_str()), "{src}");
+            }
+        }
     }
 
     /// The whole analysis says it once: no "unknown class" or "unknown
