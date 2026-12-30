@@ -152,7 +152,7 @@
     },
     {
       "name": "not a selector",
-      "doc": "@see Actor#foo:bar\n@see Actor#\n@see Actor >> withTimeout:",
+      "doc": "@see Actor#foo:bar\n@see Actor#\n@see Actor class#foo:bar\n@see Actor class#\n@see Actor >> withTimeout:",
       "body": "",
       "see": [
         {
@@ -161,6 +161,14 @@
         },
         {
           "name": "Actor#",
+          "link": false
+        },
+        {
+          "name": "Actor class#foo:bar",
+          "link": false
+        },
+        {
+          "name": "Actor class#",
           "link": false
         },
         {

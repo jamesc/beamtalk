@@ -36,7 +36,7 @@ text; and the text after it: that in brackets (`about`), or any other (`then`).
     "(?:[A-Za-z_][A-Za-z0-9_]*+:)++(?![A-Za-z0-9_:])|"
     "[A-Za-z_][A-Za-z0-9_]*+(?!:)|"
     "[-+*/\\\\~<>=%&|?,!@^]++))?+"
-    "(?![A-Za-z0-9_/#]|[.:][A-Za-z0-9_])(.*)$"
+    "(?![A-Za-z0-9_/#]| class#|[.:][A-Za-z0-9_])(.*)$"
 >>).
 
 -doc "The comment with its `@see` lines as a list at the end.".

@@ -30,7 +30,7 @@ defmodule BtAttach.DocFormat.See do
             "(?:[A-Za-z_][A-Za-z0-9_]*+:)++(?![A-Za-z0-9_:])|" <>
             "[A-Za-z_][A-Za-z0-9_]*+(?!:)|" <>
             "[-+*/\\\\~<>=%&|?,!@^]++))?+" <>
-            "(?![A-Za-z0-9_/#]|[.:][A-Za-z0-9_])(.*)$"
+            "(?![A-Za-z0-9_/#]| class#|[.:][A-Za-z0-9_])(.*)$"
 
   @doc """
   The comment without its `@see` lines, and what they say.

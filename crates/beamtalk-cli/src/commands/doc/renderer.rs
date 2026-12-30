@@ -77,10 +77,6 @@ fn see_html(see: &See, classes: &HashMap<String, &ClassInfo>) -> String {
     let mut line = match (&see.target, address) {
         (Some(_), Some(address)) => format!("[{}]({address})", markdown_escape(&see.name)),
         (Some(_), None) => markdown_escape(&see.name),
-        // So that no block starts here.
-        (None, _) if see.name.starts_with(['#', '>', '-', '+']) || see.name.starts_with("* ") => {
-            format!("\\{}", see.name)
-        }
         (None, _) => see.name.clone(),
     };
     match &see.after {
@@ -97,9 +93,10 @@ fn see_html(see: &See, classes: &HashMap<String, &ClassInfo>) -> String {
             let _ = write!(line, " {then}");
         }
     }
-    let html = render_doc_inner(&line, false);
+    // With a word before it, the text starts no block, such as a list or a fence.
+    let html = render_doc_inner(&format!("x {line}"), false);
     let html = html.trim_end();
-    html.strip_prefix("<p>")
+    html.strip_prefix("<p>x ")
         .and_then(|html| html.strip_suffix("</p>"))
         .unwrap_or(html)
         .to_string()
