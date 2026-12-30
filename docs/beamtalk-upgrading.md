@@ -126,9 +126,9 @@ An `@expect unresolved_class` before a name with a package has no effect any mor
 
 Many errors have new words: ``Account has no `depositt:`.`` instead of `Account does not understand 'depositt:'`, and ``No class is called `Acount`.`` instead of `Class 'Acount' not found`. Classes, kinds and codes are the same. A test or a program that compares the old texts should compare the error's class or `kind` instead.
 
-## The IDE's start page
+## The IDE has new screens
 
-`/` leads to the new screens at `/next`. The old ones are at `/classic`. Change a script or a bookmark that uses the old screens at `/`.
+`/` leads to the new screens at `/next`, and those of 0.11 are gone. Change a script that uses them. [The IDE guide](deployment/remote-liveview-ide.md#the-screens) says what is where now, and what the new ones don't have: Erlang source, a class's definition and its sections are changed in the file, or a definition by evaluating it in the Workspace panel.
 
 ## Handlers for missing actors
 

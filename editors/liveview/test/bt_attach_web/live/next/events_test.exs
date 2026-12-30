@@ -141,10 +141,9 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"/next/tests", @tests}
   ]
 
-  # Stop, the commands of the panel and the agent have tests of their own, and the old
-  # screens alone write sections and Erlang files.
+  # Stop, the commands of the panel and the agent have tests of their own.
   @not_here ~w(cancel_tests forget_runs git_unstage interrupt keep_run lend load_project
-               load_tests save_native_source save_section)a
+               load_tests)a
 
   setup %{conn: conn} do
     Application.put_env(:bt_attach, :workspace_client, Watched)

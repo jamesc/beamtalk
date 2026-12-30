@@ -123,7 +123,6 @@ html:not([data-app]) .in-app, html[data-app] :is(strong.project, .in-browser) { 
 .tab:hover { background: var(--pick); }
 .tab.on { background: var(--pick); color: var(--ink); font-weight: 600; }
 .count { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--amber); color: var(--onamber); font-size: 12px; line-height: 20px; text-align: center; font-weight: 600; }
-.list > .old { margin: 12px 10px 4px; color: var(--mute); }
 .find { color: var(--mute); }
 /* How a key is called on this computer (next_root.html.heex). */
 html[data-mac] .key-ctrl, html:not([data-mac]) .key-cmd { display: none; }

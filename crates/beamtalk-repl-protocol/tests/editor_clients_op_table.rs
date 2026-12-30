@@ -470,7 +470,7 @@ fn liveview_workspace_matches_the_op_table() {
         "hover",
         "browse-classes",
         "nav-query",
-        "save-section",
+        "save-class",
         "test",
     ] {
         assert!(

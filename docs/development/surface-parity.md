@@ -55,11 +55,8 @@ not change op output:
   per-op authorization runs before any dist call, keyed to the OIDC identity
   (`surface-specific`). See [`docs/security/threat-model.md`](../security/threat-model.md).
 
-The app has two screens over that one facade: `/next` (ADR 0169: Code, Inspector and
-Changes), which `/` leads to, and the original, now at `/classic`, which gets bug fixes
-only until it is deleted. `/next` adds no op and no access rule; it dispatches a subset
-of the same `@ops`, so nothing below differs between the two. What only `/classic`
-offers is listed in [the IDE guide](../deployment/remote-liveview-ide.md#the-screens).
+The app's screens are at `/next` (ADR 0169: Code, Inspector, Changes and Tests), which `/`
+and `/classic`, the address of the screens before them, lead to.
 
 The **MCP server** adds one access control that does not change op output
 (BT-5070): the path arguments of `lint`, `diagnostic_summary`, `load_file`,
@@ -86,20 +83,6 @@ agent is the program in front of the user and connects through `beamtalk-mcp`
 itself). It adds no operation: the agent works through `beamtalk-mcp --access
 read,change`, and asking, answering and stopping it stay inside the front.
 
-The IDE's **REPL tab** (BT-2543) also carries a client-side meta-command layer,
-the GUI analogue of the CLI's `handle_repl_command()` (BT-2543 follow-up): a
-leading-colon submit is recognised in `WorkspaceLive` (`repl_meta_command/1`)
-and routed to the matching IDE surface instead of being sent to `eval` (which
-would reject `:h` as a parse error). `:help <Class>` — and a `Beamtalk help:
-<Class>` message-send — focus the **System Browser** on that class; `:bindings`,
-`:changes`/`:dirty`, `:flush` point at the Bindings pane / Changes tab; `:test`
-notes the forthcoming test-runner pane (BT-2557); `:sync`/`:s`, `:clear`,
-`:show-codegen`/`:sc`, and `:exit` get a `:point` note explaining the IDE
-equivalent (or that the op is CLI-only); unknown `:cmd`s get a friendly note.
-This is `surface-specific` UX routing — it adds no op vocabulary and
-changes no op output (the underlying capability is still the same `eval` /
-`browse_*` ops these panes already use).
-
 The **Workspace of `/next`** (BT-7357, BT-7358) has `:help`, `:test`, `:sync`,
 `:bindings` and `:clear`, with the names and arguments of the CLI's. As the CLI does, it
 asks the workspace what the line means (`command`) and sends each request of the answer
@@ -116,29 +99,6 @@ with the access of that request: an Observer gets the list of `:help`, but runni
   the answer.
 - Another command of the CLI is answered with the page that does the same, or with
   "a command of the terminal only".
-
-**BT-3083:** `repl_meta_command/1`'s `cmd in [...]` guards are a third,
-independent copy of a subset of the CLI's meta-command vocabulary (alongside
-the CLI's `commands::REPL_COMMAND_TABLE` and the Erlang REPL's own concerns)
-— `crates/beamtalk-surface-drift` was not extended to cross-check this
-Elixir file, left as documented `surface-specific` scope rather than
-"feasible": unlike the CLI's list, this one is a deliberately **curated
-subset** by design (the module doc above: "rather than re-implement the
-CLI's command DSL we recognise the leading colon and either DRIVE the
-matching pane … or POINT the user at it"), permanently missing entries whose
-capability has no IDE-pane analogue (`:unload`, `:interrupt`, `:recheck`) —
-so a drift checker comparing its command set 1:1 against the CLI table would
-need to special-case every deliberate omission, encoding the same "which
-commands map to a pane" judgment call already made in `handle_repl_meta`'s
-clauses and their comments. The safety net that matters here already
-exists structurally: `repl_meta_dispatch/2`'s catch-all clause
-(`repl_meta_dispatch(cmd, _), do: {:unknown, cmd}`) means an omitted or
-future CLI-only command degrades to a friendly "Unknown command" scrollback
-note here, never a crash or a parse-error-on-eval — the exact silent-failure
-class BT-3083 fixed on the CLI (where an unrecognised `:cmd` fell through to
-`eval` and parse-errored). `:actors`/`:kill`/`:inspect`/`:sessions` were
-never added to this file's guard list in the first place (they hit the same
-`{:unknown, cmd}` catch-all today), so this surface never had BT-3083's bug.
 
 ### LiveView direct runtime calls (BT-5201, epic BT-5200)
 
@@ -1647,6 +1607,8 @@ Every op in the REPL op table must have a sender: a `RequestBuilder` call outsid
 | REPL op | Sender | Notes |
 |---------|--------|-------|
 | `load-source` | none in the tree | Kept for WebSocket clients that send class source with no file behind it (BT-5825 decided to keep it). In the tree, `Workspace load:` through `eval` covers loading a file, and the runtime's own tests use the op. LiveView's sender was the uncalled `load_source` facade op, removed in BT-5728. |
+| `save-section` | none in the tree | An IDE of 0.11 sends it, attached to a workspace of today. The IDE of today does not (BT-7459). It stays, as an operation only goes with a new protocol number (BT-7416). |
+| `save-native-source` | none in the tree | An IDE of 0.11 sends it, attached to a workspace of today. The IDE of today does not (BT-7459). It stays, as an operation only goes with a new protocol number (BT-7416). |
 
 ## Drift Check (CI)
 
