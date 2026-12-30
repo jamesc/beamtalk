@@ -33,7 +33,8 @@ stop/kill. Every stop waits on a monitor `'DOWN'` (5 s budget), never a
     stop_registered/1,
     stop_if_bare/1,
     restart/1,
-    in_fresh_process/1
+    in_fresh_process/1,
+    table_owner/1
 ]).
 
 -doc "Spawn an unlinked process that idles until it is killed or sent `stop`.".
@@ -201,4 +202,22 @@ in_fresh_process(Fun) ->
             erlang:raise(Class, Reason, Stack);
         {'DOWN', MonRef, process, Pid, Why} ->
             erlang:error({in_fresh_process_died, Why})
+    end.
+
+-doc """
+A process that runs `Create`, which makes an ETS table, and keeps the table until it is ended
+(`kill_and_wait/1`): the owner that a supervisor is in a workspace.
+""".
+-spec table_owner(fun(() -> ok)) -> pid().
+table_owner(Create) ->
+    Test = self(),
+    Owner = spawn(fun() ->
+        ok = Create(),
+        Test ! {table_ready, self()},
+        receive
+            stop -> ok
+        end
+    end),
+    receive
+        {table_ready, Owner} -> Owner
     end.
