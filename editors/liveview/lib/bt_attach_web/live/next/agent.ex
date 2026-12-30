@@ -474,6 +474,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   # ── What a question shows ───────────────────────────────────────────────────
 
+  # The agent didn't say which version it read, so the workspace can't compare.
+  @unchecked "Replaces the comment even if somebody changes it before you answer."
+
   # All that the tool would get, in parts: `{:code | :diff | :text, title, lines}`.
   defp parts(%{tool: "save_method" = tool, input: %{"body" => body} = input}, socket)
        when is_binary(body) do
@@ -492,6 +495,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp parts(%{tool: "change_class_comment" = tool, input: %{"comment" => text} = input}, socket)
        when is_binary(text) do
     others = others(tool, Map.delete(input, "base_version"), ["comment"])
+    others = if input["base_version"], do: others, else: [{:text, nil, [@unchecked]} | others]
 
     case comment(input["class"], socket) do
       {:ok, comment} ->
@@ -637,7 +641,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   @doc false
   def difference(before, now) do
-    for {kind, lines} <- List.myers_difference(lines(before), lines(now)), line <- lines do
+    for {kind, lines} <- compared(lines(before), lines(now)), line <- lines do
       {kind, marker} =
         case kind do
           :eq -> {:context, " "}
@@ -647,6 +651,25 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
       %{kind: kind, marker: marker, text: line, indent: SourceLines.indent(line)}
     end
+  end
+
+  # The time and the memory grow with the square of what differs, and the page waits for it.
+  # So of long texts everything between the lines they begin and end with is old, then new.
+  @compared 1_000
+
+  defp compared(before, now) when length(before) + length(now) <= @compared,
+    do: List.myers_difference(before, now)
+
+  defp compared(before, now) do
+    {start, before, now} = same(before, now)
+    {finish, before, now} = same(Enum.reverse(before), Enum.reverse(now))
+    [eq: start, del: Enum.reverse(before), ins: Enum.reverse(now), eq: Enum.reverse(finish)]
+  end
+
+  # The lines that both begin with, and the rest of each.
+  defp same(before, now) do
+    count = before |> Enum.zip(now) |> Enum.take_while(fn {a, b} -> a == b end) |> length()
+    {Enum.take(before, count), Enum.drop(before, count), Enum.drop(now, count)}
   end
 
   # What doesn't show would let a question show something else than what runs.

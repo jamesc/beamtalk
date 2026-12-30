@@ -714,11 +714,41 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     publish(view, status: :running, questions: [ask.("Counter", text)])
     assert view |> element("#agent-ask-q1 .remove") |> render() =~ "A stubbed class comment."
     assert view |> element("#agent-ask-q1 .add") |> render() =~ "/// Counts."
+    unchecked = "even if somebody changes it before you answer"
+    assert view |> element("#agent-ask-q1") |> render() =~ unchecked
+
+    publish(view, status: :running, questions: [])
+    input = %{"class" => "Counter", "comment" => text, "base_version" => "v1"}
+    checked = asks("change_class_comment", input)
+    html = publish(view, status: :running, questions: [checked])
+    assert html =~ "/// Counts."
+    refute html =~ unchecked
 
     BtAttachWeb.StubWorkspaceClient.put_class_comment("Counter", nil)
     publish(view, status: :running, questions: [])
     html = publish(view, status: :running, questions: [ask.("Counter", text)])
     assert html =~ "Its first comment"
+  end
+
+  test "long texts are compared without looking for every line they share" do
+    lines = fn name, count -> Enum.map_join(1..count, "\n", &"#{name} #{&1}") end
+    before = "first\n" <> lines.("old", 20_000) <> "\nlast"
+    now = "first\n" <> lines.("new", 20_000) <> "\nlast"
+    shown = BtAttachWeb.Live.Next.Agent.difference(before, now)
+
+    assert Enum.frequencies_by(shown, & &1.kind) ==
+             %{context: 2, remove: 20_000, add: 20_000}
+
+    assert [%{text: "first", marker: " "}, %{text: "old 1", marker: "-"} | _] = shown
+
+    assert [%{text: "last", marker: " "}, %{text: "new 20000", marker: "+"} | _] =
+             Enum.reverse(shown)
+
+    # Lines that repeat are not counted twice.
+    same = lines.("a", 600)
+    assert Enum.all?(BtAttachWeb.Live.Next.Agent.difference(same, same), &(&1.kind == :context))
+    longer = BtAttachWeb.Live.Next.Agent.difference(same, same <> "\na 600")
+    assert Enum.count(longer, &(&1.kind == :add)) == 1
   end
 
   test "a question shows every input of every tool, also one it doesn't know", %{conn: conn} do

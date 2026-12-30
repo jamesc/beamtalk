@@ -47,6 +47,9 @@ they are workspace-global, like the browse ops.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
+%% A page compares the old and the new one line by line.
+-define(MAX_COMMENT_BYTES, 65536).
+
 -export([handle/4, handle_term/4, describe_ops/0]).
 %% How an op reads its params, shared with beamtalk_repl_ops_tools.
 -export([
@@ -89,7 +92,7 @@ Term-returning handler for the editing ops.
   whole new comment as plain text, without the `///`. Its header, fields and methods
   stay. `base_version` is the `comment_version` of `browse-class-definition`,
   `"none"` for a class without a comment. A class without a file and a protocol are
-  refused, and so is a blank comment.
+  refused, and so is a comment that is blank or longer than 64 KiB.
 * `revert-method` (`class`, `selector`; optional `side` = `instance` | `class`)
   → `{value, #{<<"class">> => _, <<"selector">> => _}}`.
 * `revert-entries` (`seqs`, the `seq` of each ChangeLog entry to undo) →
@@ -162,6 +165,7 @@ handle_term(<<"save-class-comment">>, Params, _Msg, _SessionPid) ->
         ],
         fun([Class, Comment]) ->
             maybe
+                ok ?= comment_size(Comment),
                 {ok, Author} ?= author(Op, Params),
                 {ok, BaseVersion} ?= base_version(Op, Params),
                 save_class_comment(Class, Comment, BaseVersion, Author)
@@ -658,7 +662,7 @@ save_from_version(BaseVersion, Class, Selector, Side, Save) ->
                 unknown when BaseVersion =/= any ->
                     {error, beamtalk_repl_errors:class_not_found(Class, repl)};
                 unreadable when BaseVersion =/= any ->
-                    {error, version_unreadable_error(Class, Selector)};
+                    {error, version_unreadable_error(<<Class/binary, ">>", Selector/binary>>)};
                 Current when BaseVersion =:= any; Current =:= BaseVersion ->
                     case Save() of
                         {ok, ClassName} ->
@@ -674,12 +678,12 @@ save_from_version(BaseVersion, Class, Selector, Side, Save) ->
         fun(Busy) -> {error, Busy} end
     ).
 
--spec version_unreadable_error(binary(), binary()) -> #beamtalk_error{}.
-version_unreadable_error(Class, Selector) ->
+-spec version_unreadable_error(binary()) -> #beamtalk_error{}.
+version_unreadable_error(What) ->
     beamtalk_repl_errors:make(
         version_unreadable,
         'Workspace',
-        <<"Could not tell whether ", Class/binary, ">>", Selector/binary, " has changed">>,
+        <<"Could not tell whether ", What/binary, " has changed">>,
         <<"Nothing was saved. Try again.">>
     ).
 
@@ -723,6 +727,17 @@ comment_text(Params) ->
         _ -> error
     end.
 
+-spec comment_size(binary()) -> ok | {error, #beamtalk_error{}}.
+comment_size(Comment) when byte_size(Comment) =< ?MAX_COMMENT_BYTES -> ok;
+comment_size(_Comment) ->
+    {error,
+        beamtalk_repl_errors:make(
+            invalid_argument,
+            'Workspace',
+            <<"The comment of a class can have at most 64 KiB">>,
+            <<"Nothing was saved. Put a long text in a file of the project.">>
+        )}.
+
 -spec save_class_comment(
     binary(), binary(), binary() | any, beamtalk_refactor_support:author()
 ) -> beamtalk_repl_ops:op_result().
@@ -740,7 +755,9 @@ save_class_comment(ClassRef, Comment, BaseVersion, Author) ->
         Texts = [beamtalk_repl_protocol:warning_text(W) || W <- Compiler],
         {value,
             beamtalk_repl_ops:with_warnings(
-                #{<<"class">> => Class, <<"version">> => Version, <<"replaced">> => Replaced},
+                maps:filter(fun(_Key, V) -> is_binary(V) end, #{
+                    <<"class">> => Class, <<"version">> => Version, <<"replaced">> => Replaced
+                }),
                 Texts ++ Warnings
             )}
     else
@@ -760,12 +777,16 @@ save_class_comment(ClassRef, Comment, BaseVersion, Author) ->
 
 %% Compare, save and read the new version as one edit, as `save_from_version/5` does.
 -spec comment_from_version(binary() | any, binary(), fun(() -> {ok, Saved} | {error, term()})) ->
-    {ok, binary() | unknown, binary() | unknown, Saved} | {error, term()}.
+    {ok, Version, Version, Saved} | {error, term()}
+when
+    Version :: binary() | unknown | unreadable.
 comment_from_version(BaseVersion, Class, Save) ->
     beamtalk_repl_loader_support:edit_module_classes(
         [Class],
         fun() ->
             case beamtalk_repl_ops_browse:comment_version(Class) of
+                unreadable when BaseVersion =/= any ->
+                    {error, version_unreadable_error(<<"the comment of ", Class/binary>>)};
                 Current when BaseVersion =:= any; Current =:= BaseVersion ->
                     maybe
                         {ok, Saved} ?= Save(),

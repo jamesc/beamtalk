@@ -3609,6 +3609,12 @@ defmodule BtAttachWeb.NextLiveTest do
 
       Stub.seed_change_row(row([class: "Other", diff: diff <> "+  state: a = 1\n"] ++ class))
       assert open(conn, "/next/changes") |> has_element?(".change", "Class redefined")
+
+      # A line of a string.
+      string = "@@ -2,2 +2,2 @@\n   state: a = \"x\n-/// one\"\n+/// two\"\n"
+      Stub.seed_change_row(row([class: "Third", diff: string] ++ class))
+      third = open(conn, "/next/changes") |> element(".change", "Third") |> render()
+      assert third =~ "redefined"
     end
 
     test "a class that only moved is not called renamed", %{conn: conn} do

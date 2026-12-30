@@ -26,6 +26,8 @@ redefine_test_() ->
             with_case("save-class-comment changes the comment only", fun comment_only/1),
             with_case("save-class-comment adds a first comment", fun first_comment/1),
             with_case("save-class-comment from an old copy", fun comment_from_an_old_copy/1),
+            with_case("save-class-comment after doc:", fun comment_of_the_source/1),
+            with_case("a comment that can't be read", fun comment_unreadable/1),
             with_case("no text of a comment becomes code", fun comment_stays_a_comment/1),
             with_case("what save-class-comment refuses", fun comment_refused/1),
             with_case("a comment of a class the flush can't write", fun comment_not_flushable/1),
@@ -289,6 +291,30 @@ comment_from_an_old_copy(#{name := N} = Ctx) ->
     ?assertMatch(#{<<"comment">> := <<"Theirs.">>}, browse(N)),
     ?assertMatch([_], pending(N)).
 
+%% `doc:` changes the running class only. A save replaces the comment of the source, so that
+%% is the one to show and to compare.
+comment_of_the_source(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["/// Old.\nValue subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    #{<<"comment_version">> := Read} = browse(N),
+    {_, _} = eval([N, " doc: \"Runs.\""]),
+    ?assertMatch(#{<<"comment">> := <<"Old.">>, <<"comment_version">> := Read}, browse(N)),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = stale_edit}}, comment(N, <<"New.">>, <<"none">>)
+    ),
+    ?assertMatch({value, #{<<"replaced">> := Read}}, comment(N, <<"New.">>, Read)).
+
+%% A failed lookup is not a class without a comment.
+comment_unreadable(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["/// Old.\nValue subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    ok = beamtalk_workspace_meta:set_class_source(N, "Value subclass: Other\n"),
+    ?assertMatch(#{<<"comment">> := <<"Old.">>, <<"comment_version">> := null}, browse(N)),
+    [
+        ?assertMatch(
+            {error, #beamtalk_error{kind = version_unreadable}}, comment(N, <<"New.">>, Version)
+        )
+     || Version <- [<<"none">>, <<"0123456789abcdef">>]
+    ].
+
 comment_stays_a_comment(#{name := N} = Ctx) ->
     Rest = ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS],
     Path = load(Ctx, Rest),
@@ -314,7 +340,7 @@ comment_refused(#{name := N} = Ctx) ->
     Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
     [
         Refused(invalid_argument, comment(N, Bad, null))
-     || Bad <- [<<>>, <<" \n\t\n">>, <<255>>, 7]
+     || Bad <- [<<>>, <<" \n\t\n">>, <<255>>, 7, binary:copy(<<"a">>, 65537)]
     ],
     Refused(invalid_argument, comment(N, <<"A.">>, <<>>)),
     Refused(class_not_found, comment(<<"NoSuchClassAtAll">>, <<"A.">>, null)),

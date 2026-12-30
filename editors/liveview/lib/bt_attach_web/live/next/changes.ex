@@ -308,10 +308,12 @@ defmodule BtAttachWeb.Live.Next.Changes do
   defp what("move-class"), do: "Moved"
   defp what(_kind), do: nil
 
-  # A redefinition that is only of the class's comment.
+  # A redefinition that is only of the class's comment: the lines before the first other one.
+  # Further down, a line that starts like this can be part of a string.
   defp comment?("class-def", lines) do
-    changed = Enum.reject(lines, &(&1.kind == :context))
-    changed != [] and Enum.all?(changed, &String.starts_with?(&1.text, "///"))
+    {comment, rest} = Enum.split_while(lines, &String.starts_with?(&1.text, "///"))
+    changed? = &(&1.kind != :context)
+    Enum.any?(comment, changed?) and not Enum.any?(rest, changed?)
   end
 
   defp comment?(_kind, _lines), do: false

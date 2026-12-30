@@ -253,6 +253,61 @@ defmodule BtAttach.Agent.ConversationTest do
     until(&(&1.status == :idle))
   end
 
+  describe "what the settings say about comments (BT-7490)" do
+    setup %{tmp_dir: dir} do
+      path = Path.join(dir, "ide.toml")
+      before = System.get_env("BT_IDE_CONFIG")
+      System.put_env("BT_IDE_CONFIG", path)
+
+      on_exit(fn ->
+        if before,
+          do: System.put_env("BT_IDE_CONFIG", before),
+          else: System.delete_env("BT_IDE_CONFIG")
+      end)
+
+      {:ok, say: &File.write!(path, ~s([agent.may]\nfiles = "#{&1}"\n))}
+    end
+
+    # No class has this name, so a call that is allowed changes nothing.
+    @comment ~s(mcp change_class_comment {"class": "NoSuchClassAtAll", "comment": "A."})
+
+    defp comment_step(snapshot),
+      do: snapshot.entries |> Enum.filter(&(&1.kind == :step)) |> List.last()
+
+    @tag servers: ["linear"]
+    test "allow needs no question, until a server of the person was used", context do
+      %{server: server, say: say} = context
+      say.("allow")
+      assert %{state: :failed, result: result} = comment_step(answer(server, @comment))
+      assert result =~ "NoSuchClassAtAll"
+
+      say.("off")
+      assert %{state: :refused} = comment_step(answer(server, @comment))
+
+      say.("allow")
+      :ok = Conversation.ask(server, "tool mcp__linear__read {}")
+      [question] = until(&(&1.questions != [])).questions
+      :ok = Conversation.answer(server, question.id, :once)
+      until(&(&1.status == :idle))
+
+      :ok = Conversation.ask(server, @comment)
+      assert [%{kind: "change_class_comment"} = question] = until(&(&1.questions != [])).questions
+      # Turned off while the question is open: no button allows it any more.
+      say.("off")
+      :ok = Conversation.answer(server, question.id, :once)
+      assert %{state: :refused} = comment_step(until(&(&1.status == :idle)))
+    end
+
+    test "Auto allows no open question about what was turned off", %{server: server, say: say} do
+      say.("ask")
+      :ok = Conversation.ask(server, @comment)
+      assert [_] = until(&(&1.questions != [])).questions
+      say.("off")
+      :ok = Conversation.set_mode(server, :auto)
+      assert %{state: :refused} = comment_step(until(&(&1.status == :idle)))
+    end
+  end
+
   describe "a live object" do
     @fixtures Path.expand("../../../../../stdlib/test/fixtures", __DIR__)
 

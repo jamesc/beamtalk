@@ -158,7 +158,7 @@ comment(ClassName, Comment, Author) ->
 -spec definition(binary(), binary()) -> {ok, binary()} | {error, {compile_error, binary()}}.
 definition(Source, ClassName) ->
     case beamtalk_compiler:class_definition_source(Source, ClassName) of
-        {ok, Definition, _Fields} -> {ok, Definition};
+        {ok, Definition, _Fields, _Comment} -> {ok, Definition};
         {error, _Reason, Message} -> {error, {compile_error, Message}}
     end.
 

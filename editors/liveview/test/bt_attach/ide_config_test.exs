@@ -358,15 +358,32 @@ defmodule BtAttach.IdeConfigTest do
 
     test "what the agent may do", %{tmp: tmp} do
       may = ~s([agent.may]\nfiles = "allow"\nsave = "off"\ncommit = "ask"\npush = "yes"\n)
-      assert IdeConfig.agent_may(write!(tmp, may)) == %{"files" => "allow", "save" => "off"}
 
-      for text <- ["", "[agent]\n", ~s([agent]\nmay = "allow"\n)],
+      assert IdeConfig.agent_may(write!(tmp, may)) ==
+               %{"files" => "allow", "save" => "off", "push" => "unknown"}
+
+      for text <- ["", "[agent]\n", "[agent.may]\n", ~s([oidc]\nissuer = "x"\n)],
           do: assert(IdeConfig.agent_may(write!(tmp, text)) == %{})
 
       assert IdeConfig.agent_may(tmp <> ".missing") == %{}
-      # What it says can't be known.
-      assert %{"files" => "unknown", "push" => "unknown"} =
-               IdeConfig.agent_may(write!(tmp, ~s([agent.may]\nfiles = off\n)))
+
+      # What it says can't be known, and could be an "off".
+      unknown = Map.new(~w(files save commit push), &{&1, "unknown"})
+
+      for text <- [
+            "[agent.may]\nfiles = off\n",
+            ~s([agent.may]\nfile = "off"\n),
+            ~s([agent.may]\n"files" = "off"\n),
+            ~s(["agent".may]\nfiles = "off"\n),
+            ~s([agent]\nmay.files = "off"\n),
+            ~s(agent.may.files = "off"\n),
+            ~s([agent]\nmay = "off"\n),
+            ~s(agent = "off"\n)
+          ],
+          do: assert(IdeConfig.agent_may(write!(tmp, text)) == unknown, text)
+
+      assert IdeConfig.agent_may(write!(tmp, ~s([agent.may]\nfiles = "Off"\n))) ==
+               %{"files" => "unknown"}
     end
 
     test "the model and the effort", %{tmp: tmp} do

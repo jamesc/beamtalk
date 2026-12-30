@@ -1313,13 +1313,17 @@ defmodule BtAttach.Agent.Conversation do
     |> update_steps(&(&1.state == :running), &%{&1 | state: :stopped})
   end
 
-  # Give `answer` to the open questions that `match?`.
+  # Give `answer` to the open questions that `match?`. What was turned off in the settings
+  # since then is not allowed any more.
   defp settle(state, match?, answer) do
     {settled, open} = Enum.split_with(state.questions, match?)
+    may = if answer == :allow and settled != [], do: IdeConfig.agent_may(), else: %{}
 
-    for question <- settled,
-        {pid, _, _} = state.worker,
-        do: Worker.answer(pid, question.id, answer)
+    for question <- settled do
+      {pid, _, _} = state.worker
+      off? = Permission.off?(question.kind, may)
+      Worker.answer(pid, question.id, if(off?, do: Permission.turned_off(), else: answer))
+    end
 
     %{state | questions: open}
   end

@@ -300,7 +300,7 @@
               class="end"
             >
               <button
-                :if={!@page.protocol? and !Code.comment_edit(@editing)}
+                :if={@page.comment_version && !@page.protocol? && !Code.comment_edit(@editing)}
                 type="button"
                 class="link"
                 phx-click="edit"

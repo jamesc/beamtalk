@@ -656,16 +656,41 @@ method_version(ClassNameBin, Side, SelectorBin) ->
     end.
 
 -doc """
-The version of the comment that `ClassName` has now, `<<"none">>` without one, or
-`unknown` when the class is not loaded. It is the `comment_version` that
+The version of the comment that `ClassName` has now, `<<"none">>` without one,
+`unknown` when the class is not loaded, or `unreadable` when the compiler did not
+answer. It is the `comment_version` that
 `browse-class-definition` answers.
 """.
--spec comment_version(binary()) -> binary() | unknown.
+-spec comment_version(binary()) -> binary() | unknown | unreadable.
 comment_version(ClassNameBin) ->
     case beamtalk_runtime_api:find_class(ClassNameBin) of
-        {ok, ClassName} -> version_of_comment(class_doc(ClassName));
-        _ -> unknown
+        {ok, ClassName} ->
+            {_Comment, Version} = comment_of(ClassName),
+            Version;
+        _ ->
+            unknown
     end.
+
+%% The comment and its version, from the text that `save-class-comment` changes. The
+%% running class can have another one (`doc:`), which no save replaces. A class without a
+%% text has no comment to save, so there the running one is as good.
+-spec comment_of(atom()) -> {binary() | null, binary() | unreadable}.
+comment_of(ClassName) ->
+    ClassNameBin = atom_to_binary(ClassName),
+    case beamtalk_workspace_class_source:find(ClassNameBin) of
+        undefined ->
+            with_version(class_doc(ClassName));
+        Source ->
+            Text = beamtalk_repl_loader_support:encode_source(Source),
+            case beamtalk_compiler:class_definition_source(Text, ClassNameBin) of
+                {ok, _Definition, _Fields, none} -> with_version(null);
+                {ok, _Definition, _Fields, Comment} -> with_version(Comment);
+                {error, _Reason, _Message} -> {class_doc(ClassName), unreadable}
+            end
+    end.
+
+-spec with_version(binary() | null) -> {binary() | null, binary()}.
+with_version(Comment) -> {Comment, version_of_comment(Comment)}.
 
 -spec version_of_comment(binary() | null) -> binary().
 version_of_comment(null) -> ?NO_METHOD_VERSION;
@@ -770,7 +795,7 @@ browse_class_definition(ClassName) ->
                 beamtalk_runtime_api:is_abstract(ClassName)
             end),
             Slots = state_slots(ClassName, Meta),
-            Comment = class_doc(ClassName),
+            {Comment, CommentVersion} = comment_of(ClassName),
             {Definition, State} =
                 case source_definition(ClassName, SourceFile, Slots) of
                     {ok, Text, SourceSlots} ->
@@ -790,8 +815,13 @@ browse_class_definition(ClassName) ->
                 <<"definition">> => Definition,
                 <<"state">> => State,
                 <<"comment">> => Comment,
-                %% What `save-class-comment` takes as its `base_version`.
-                <<"comment_version">> => version_of_comment(Comment),
+                %% What `save-class-comment` takes as its `base_version`; `null` when it
+                %% could not be read.
+                <<"comment_version">> =>
+                    case CommentVersion of
+                        unreadable -> null;
+                        _ -> CommentVersion
+                    end,
                 <<"native">> => beamtalk_repl_ops_browse_native:meta_is_native(Meta),
                 <<"backing_module">> =>
                     beamtalk_repl_ops_browse_support:atom_or_null(
@@ -841,7 +871,7 @@ source_definition(ClassName, SourceFile, Slots) ->
             Tracked -> Tracked
         end,
     case is_binary(Source) andalso beamtalk_compiler:class_definition_source(Source, ClassName) of
-        {ok, Text, Fields} ->
+        {ok, Text, Fields, _Comment} ->
             Defaults = maps:from_list(Fields),
             SlotNames = [Name || #{<<"name">> := Name} <- Slots],
             case lists:sort(SlotNames) =:= lists:sort(maps:keys(Defaults)) of

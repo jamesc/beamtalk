@@ -733,8 +733,13 @@ defmodule BtAttachWeb.Live.Next.Code do
       when side in ["instance", "class"],
       do: open_editor(socket, {class, side, nil}, @new_method, @no_method)
 
-  def edit(%{assigns: %{page: %{name: class, doc: doc} = page}} = socket, "comment"),
-    do: open_editor(socket, {class, @comment, nil}, doc || "", page.comment_version)
+  # Without a version it couldn't be read, and an edit could replace an unseen one.
+  def edit(
+        %{assigns: %{page: %{name: class, comment_version: version} = page}} = socket,
+        "comment"
+      )
+      when is_binary(version),
+      do: open_editor(socket, {class, @comment, nil}, page.doc || "", version)
 
   def edit(socket, _what), do: socket
 
@@ -788,6 +793,7 @@ defmodule BtAttachWeb.Live.Next.Code do
   def comment_instead(%{editing: %{key: {_, @comment, _} = key}, drafts: drafts, page: page})
       when is_map_key(page, :comment_version) do
     with %{version: version} when version != page.comment_version <- drafts[key],
+         true <- is_binary(page.comment_version),
          do: %{lines: SourceLines.split(page.doc || ""), version: page.comment_version},
          else: (_ -> nil)
   end

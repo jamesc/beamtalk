@@ -192,7 +192,8 @@ files = "ask"
 | `"off"` | refused | refused |
 
 After [a server of yours](#your-own-servers-linear-and-github) was used, `"allow"` asks as well.
-A change of the setting counts from the next step on. `"off"` closes the agent's tool for
+A value that the IDE doesn't know, or a file that it can't read, asks in both modes. A change
+of the setting counts from the next step on, and `"off"` also for a question that is open. `"off"` closes the agent's tool for
 comments. Code that it runs could still change one.
 
 A turn ends after 30 minutes of work; waiting for you doesn't count, and the time starts

@@ -53,6 +53,9 @@ defmodule BtAttach.IdeConfig do
           roles: %{optional(String.t()) => [String.t()]}
         }
 
+  # The names of `[agent.may]`.
+  @rights ~w(files save commit push)
+
   @doc """
   Default config-file path: `$BT_IDE_CONFIG` if set, else `ide.toml` under the Beamtalk
   root directory (`~/.beamtalk`, or `$BEAMTALK_HOME` — see `BtAttach.BeamtalkHome`).
@@ -150,23 +153,33 @@ defmodule BtAttach.IdeConfig do
 
   @doc """
   What the agent may do without a question: `[agent.may]` in `ide.toml`, a value for each of
-  `files`, `save`, `commit` and `push` that is written there. `"allow"` and `"off"` count,
-  and anything else is `"ask"` and left out. Read before each question, as `agent_mcp/1`. If
-  the file can't be read, an `"off"` in it can't either: all are `"unknown"`, and asked.
+  `files`, `save`, `commit` and `push` that is written there. `"ask"` is left out, as it is
+  what counts without a value. Read before each question, as `agent_mcp/1`.
+
+  What can't be read could be an `"off"`, so it is `"unknown"`, and asked in both modes: a
+  value that is none of the three; and all four when the file can't be read, or a name in it
+  is written in a way that `BtAttach.Toml` doesn't know (`may.files`, `"files"`) or is no
+  name of these.
   """
   @spec agent_may(String.t()) :: %{String.t() => String.t()}
   def agent_may(path \\ default_path()) do
-    case read_file(path) do
-      {:ok, %{"agent" => %{"may" => %{} = may}}} ->
-        Map.filter(may, fn {_key, value} -> value in ["allow", "off"] end)
-
-      {:ok, _} ->
-        %{}
-
-      {:error, _why} ->
-        Map.new(~w(files save commit push), &{&1, "unknown"})
+    with {:ok, file} <- read_file(path),
+         agent = Map.get(file, "agent", %{}),
+         true <- plain?(file) and plain?(agent),
+         %{} = may <- Map.get(agent, "may", %{}),
+         [] <- Map.keys(may) -- @rights do
+      for {key, value} <- may, value != "ask", into: %{} do
+        {key, if(value in ["allow", "off"], do: value, else: "unknown")}
+      end
+    else
+      _ -> Map.new(@rights, &{&1, "unknown"})
     end
   end
+
+  # Whether no name of the table is quoted or has a dot. `BtAttach.Toml` takes such a one as
+  # it stands, and then what it says is not where it is looked for.
+  defp plain?(table),
+    do: is_map(table) and Enum.all?(Map.keys(table), &(&1 =~ ~r/\A[A-Za-z0-9_-]+\z/))
 
   defp agent_table(path),
     do: with({:ok, %{"agent" => %{} = table}} <- read_file(path), do: table, else: (_ -> %{}))

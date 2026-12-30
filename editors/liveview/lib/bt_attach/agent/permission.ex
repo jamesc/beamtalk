@@ -27,8 +27,8 @@ defmodule BtAttach.Agent.Permission do
   Which tools only read says `beamtalk-mcp` itself (`Installation.reading_tools/1`).
   One of these tools changes what isn't code: `change_class_comment`. For it, `[agent.may]`
   / `files` in `ide.toml` says `"allow"` (no question in `:ask` either), `"off"` (refused in
-  both modes), or `"ask"`, which is what the table says and what any other value means. A
-  file that can't be read asks in both modes, as it could say `"off"`.
+  both modes), or `"ask"`, which is what the table says. A value or a file that can't be
+  read asks in both modes, as it could say `"off"`.
 
   This is consent and no wall: code that was allowed can do whatever the person can.
   """
@@ -113,6 +113,14 @@ defmodule BtAttach.Agent.Permission do
       _ -> {:deny, @not_offered}
     end
   end
+
+  @doc "Whether the person turned off, in `may`, what `kind` allows."
+  @spec off?(kind(), map()) :: boolean()
+  def off?(kind, may), do: may[@rights[kind]] == "off"
+
+  @doc "The answer to a question about what was turned off since it was asked."
+  @spec turned_off() :: {:deny, String.t()}
+  def turned_off, do: {:deny, @off}
 
   @doc "Whether the server of a tool says that it only reads. Without a word it doesn't."
   @spec reads?(request()) :: boolean()
