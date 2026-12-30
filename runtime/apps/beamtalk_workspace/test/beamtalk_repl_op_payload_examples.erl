@@ -278,6 +278,7 @@ examples() ->
                     <<"origin">> => <<"project">>,
                     <<"source_origin">> => <<"project">>,
                     <<"package">> => <<"proj">>,
+                    <<"code_md5">> => <<"900150983cd24fb0d6963f7d28e17f72">>,
                     <<"is_test">> => false,
                     <<"is_protocol">> => false
                 }

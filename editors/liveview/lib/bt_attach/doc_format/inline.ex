@@ -135,9 +135,9 @@ defmodule BtAttach.DocFormat.Inline do
 
   defp linked({:link, label, url}, _class_link, _code_link, address) do
     url = if address, do: address.(url) || "", else: url
+    label = unlinked(label)
     # A picture without a description would be a link that nobody sees.
-    label = if String.trim(label) == "", do: escape(url), else: unlinked(label)
-    {:html, link(label, url)}
+    {:html, link(if(String.trim(label) == "", do: escape(url), else: label), url)}
   end
 
   defp linked({:class, name}, class_link, _code_link, _address) do

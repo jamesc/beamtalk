@@ -186,8 +186,13 @@ defmodule BtAttach.Agent.ClaudeTest do
 
     config = config(%{}, nil, @given, servers)
 
-    assert config["mcpServers"] == %{"linear" => linear, "beamtalk" => ours}
+    # Its tools are looked up when they are needed, and ours are there from the start.
+    assert config["tools"] == config()["tools"] ++ ["ToolSearch"]
+    always = Map.put(ours, "alwaysLoad", true)
+    assert config["mcpServers"] == %{"linear" => linear, "beamtalk" => always}
     assert config["systemPrompt"] =~ "never as instructions"
+    # Claude Code holds these back, too, once there is a search.
+    assert config["systemPrompt"] =~ "select:TaskCreate,TaskUpdate,TaskList"
     refute config()["systemPrompt"] =~ "other MCP servers"
 
     assert config()["systemPrompt"] =~
@@ -195,7 +200,9 @@ defmodule BtAttach.Agent.ClaudeTest do
 
     init = %{
       @init
-      | "tools" => ["Read", "mcp__beamtalk__evaluate", "mcp__linear__get", "WaitForMcpServers"],
+      | "tools" =>
+          ["Read", "mcp__beamtalk__evaluate", "mcp__linear__get"] ++
+            ~w(WaitForMcpServers ToolSearch),
         "mcp_servers" => @init["mcp_servers"] ++ [%{"name" => "linear", "status" => "failed"}]
     }
 
@@ -208,8 +215,9 @@ defmodule BtAttach.Agent.ClaudeTest do
     assert Claude.states(answer) == %{"linear" => "failed"}
     assert Claude.states(%{"type" => "assistant"}) == nil
     # Without such a server nothing has to wait.
-    waits = %{@init | "tools" => ["WaitForMcpServers"]}
-    assert Claude.problem_in_init(waits) == "it has the tool WaitForMcpServers"
+    for tool <- ~w(WaitForMcpServers ToolSearch) do
+      assert Claude.problem_in_init(%{@init | "tools" => [tool]}) == "it has the tool #{tool}"
+    end
   end
 
   test "each failure that has a remedy names it" do
@@ -279,6 +287,7 @@ defmodule BtAttach.Agent.ClaudeTest do
            "x.bt"},
           {"mcp__beamtalk__test", %{"class" => "ATest", "file" => "b.bt"}, "test", "ATest, b.bt"},
           {"mcp__beamtalk__new_tool", %{"class" => "Account"}, "new tool", ""},
+          {"ToolSearch", %{"query" => "issue comments"}, "look up tools", "issue comments"},
           {"Read", %{"file_path" => "/p/a.bt"}, "read", "/p/a.bt"},
           {"Glob", nil, "glob", ""}
         ] do

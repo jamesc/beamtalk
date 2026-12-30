@@ -82,6 +82,8 @@ functions that call OTP APIs from the caller's process context.
     spec_to_otp/2,
     is_supervisor/1,
     spawn_kind/1,
+    start_root/2,
+    root_starting/0,
     register_root/1,
     get_root/0,
     ensure_root_table/0,
@@ -2131,10 +2133,110 @@ spawn_kind(ClassName) ->
     end.
 
 -doc """
+Start the OTP application's root supervisor (BT-7406): the whole body of the generated
+`beamtalk_{appname}_app:start/2`, which runs in a process of the application's master.
+
+It starts `Module:start_link/0`, as `supervise/2` does, registers the root
+(`register_root/1`) and then sends it `initialize`, once, in this process. OTP does not
+restart an application's root: when the root ends, the application ends. So `initialize`
+runs again only when the application is started again.
+
+The root stays linked to this process. An `initialize` that raises stops the root, and
+its error is the answer, so the application does not start.
+
+`App supervise` sent by another process while `initialize` runs waits for it
+(`beamtalk_supervisor_init_gate`). One sent earlier, while the children still start, is
+answered with the root before its `initialize`. There is no `supervise` start lock here: a
+child whose own `initialize` sends `App supervise` would wait for it, and the start for the
+child.
+
+A `Program exit: N` during the start (`root_starting/0`) makes it fail with a reason that
+holds `{beamtalk_script_exit, N}`. Where the program owns the node, this process then stops
+the node with N and does not return: the application controller does not stop an application
+that is still starting, so the root is stopped here first.
+""".
+-spec start_root(atom(), module()) -> {ok, pid()} | ignore | {error, term()}.
+start_root(ClassName, Module) ->
+    Result = start_and_initialize_root(ClassName, Module),
+    case
+        beamtalk_capability:exit_policy() =:= node andalso beamtalk_script_harness:stop_requested()
+    of
+        {ok, Code} ->
+            stop_started_root(Result),
+            beamtalk_script_harness:stop_node(Code);
+        _ ->
+            Result
+    end.
+
+%% A root that runs although an exit was requested: some code caught the throw.
+-spec stop_started_root({ok, pid()} | ignore | {error, term()}) -> ok.
+stop_started_root({ok, Pid}) ->
+    clear_root(),
+    try
+        gen_server:stop(Pid)
+    catch
+        exit:_ -> ok
+    end;
+stop_started_root(_NotStarted) ->
+    ok.
+
+-spec start_and_initialize_root(atom(), module()) -> {ok, pid()} | ignore | {error, term()}.
+start_and_initialize_root(ClassName, Module) ->
+    ensure_root_table(),
+    Starting = {starting, self()},
+    ets:insert(?ROOT_SUPERVISOR_TABLE, {Starting}),
+    try Module:start_link() of
+        {ok, Pid} = Started ->
+            beamtalk_supervisor_init_gate:arm_init_gate(Pid),
+            Root = {beamtalk_supervisor, ClassName, Module, Pid},
+            register_root(Root),
+            case initialize_root(Root) of
+                ok ->
+                    Started;
+                {error, _} = Failed ->
+                    clear_root(),
+                    Failed
+            end;
+        NotStarted ->
+            NotStarted
+    after
+        ets:delete(?ROOT_SUPERVISOR_TABLE, Starting)
+    end.
+
+%% `beamtalk_supervisor_init_gate:run_initialize/1` has stopped the root when this fails.
+-spec initialize_root(tuple()) -> ok | {error, term()}.
+initialize_root(Root) ->
+    try
+        beamtalk_supervisor_init_gate:run_initialize(Root)
+    catch
+        throw:{beamtalk_script_exit, _} = Exit ->
+            {error, Exit};
+        Class:Reason:Stack ->
+            {error, raised_error(Class, Reason, Stack)}
+    end.
+
+-doc """
+Whether the start of an application's root supervisor (`start_root/2`) waits for the
+calling process: this is the process that runs `start_root/2`, or one that starts below it
+(`beamtalk_start_waiters`). `Program exit:` asks this (`beamtalk_program:exit/1`), as no
+harness is on the call chain of a start.
+
+It is false for an actor that a message or a `continueWith:` step spawns meanwhile: the
+start does not wait for that one, so its failure would not end the start.
+""".
+-spec root_starting() -> boolean().
+root_starting() ->
+    ensure_root_table(),
+    lists:any(
+        fun(Pid) -> ets:member(?ROOT_SUPERVISOR_TABLE, {starting, Pid}) end,
+        beamtalk_actor_send:waiting_chain()
+    ).
+
+-doc """
 Register the OTP application root supervisor.
 
-Called from the generated `beamtalk_{appname}_app:start/2` callback after
-the root supervisor has started. SupervisorTuple must be a
+Called by `start_root/2` once the root supervisor has started, and by the application
+callbacks that an older `beamtalk build` generated. SupervisorTuple must be a
 `{beamtalk_supervisor, ClassName, Module, Pid}` value as returned by
 `startLink/1`. Creates the ETS table if it does not already exist.
 """.

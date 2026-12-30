@@ -796,6 +796,7 @@
       "value[]": "object",
       "value[].abstract": "boolean",
       "value[].category": "string",
+      "value[].code_md5": "string",
       "value[].comment": "string",
       "value[].internal": "boolean",
       "value[].is_protocol": "boolean",

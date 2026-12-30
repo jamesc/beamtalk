@@ -88,6 +88,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # stdlib-only workspace for the empty-project → "all" fallback). `nil`
               # uses the canned `base ++ defined_classes` rows.
               browse_classes_override: nil,
+              browse_classes_fails: false,
               # BT-2666: seeded `implementors_of/1` rows per selector so the
               # go-to-definition flow (single/multiple/none) can be driven. `%{}`
               # = no implementors (every selector resolves to an empty list).
@@ -965,7 +966,12 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def run_tests(class, run) do
     record({:run_tests, class})
     put(:test_run_id, run)
-    get(:run_tests_result) || {:ok, default_run_result()}
+
+    case get(:run_tests_result) do
+      answer when is_function(answer, 1) -> answer.(class)
+      nil -> {:ok, default_run_result()}
+      result -> result
+    end
   end
 
   def load_tests(run) do
@@ -1008,7 +1014,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def project_tests(params) do
     record({:project_tests, params})
     files = get(:test_files)
-    {:value, rows} = browse_classes()
+    rows = class_rows()
     loaded = for row <- rows, do: row["name"]
     unloaded = Enum.reject(files["classes"], &(&1["name"] in loaded))
 
@@ -1055,7 +1061,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   end
 
   defp in_file_only?(name) do
-    {:value, rows} = browse_classes()
+    rows = class_rows()
 
     Enum.any?(get(:test_files)["classes"], &(&1["name"] == name)) and
       not Enum.any?(rows, &(&1["name"] == name))
@@ -1141,7 +1147,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper (BT-5728): the run id the last `run_tests`/`load_tests` carried."
   def last_test_run_id, do: get(:test_run_id)
 
-  @doc "Test helper: seed the simulated `run_tests` result."
+  @doc "Test helper: seed the simulated `run_tests` result, or what gives it for a class."
   def set_run_tests(result), do: put(:run_tests_result, result)
 
   @doc "Test helper: seed the simulated `load_tests` result."
@@ -1177,15 +1183,18 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   fallback. `nil` (the default) uses the canned `base ++ defined_classes` set.
   Pass a plain list of row maps; it is wrapped in the `{:value, _}` reply shape.
   """
-  def set_browse_classes(rows) when is_list(rows) or is_nil(rows),
-    do: put(:browse_classes_override, rows)
-
-  def browse_classes do
-    case get(:browse_classes_override) do
-      nil -> {:value, default_browse_classes()}
-      rows -> {:value, rows}
-    end
+  def set_browse_classes(rows) when is_list(rows) or is_nil(rows) do
+    put(:browse_classes_fails, false)
+    put(:browse_classes_override, rows)
   end
+
+  @doc "The classes cannot be read, until `set_browse_classes/1`."
+  def fail_browse_classes, do: put(:browse_classes_fails, true)
+
+  def browse_classes,
+    do: if(get(:browse_classes_fails), do: {:error, :timeout}, else: {:value, class_rows()})
+
+  defp class_rows, do: get(:browse_classes_override) || default_browse_classes()
 
   defp default_browse_classes do
     base = [

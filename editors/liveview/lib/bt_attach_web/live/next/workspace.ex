@@ -57,6 +57,8 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       work_stopped: false,
       # What a load of the command that runs now is stopped by.
       work_load: nil,
+      # `test_heard` of `Tests` when that request was sent.
+      work_heard: 0,
       # The session has gone to another page, and had not when the row began.
       work_taken: false,
       row_kept: false

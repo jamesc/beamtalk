@@ -50,6 +50,10 @@ defmodule BtAttach.DocFormatTest do
           {"## A <!-- b -->", ~s(<h4 class="doc-h">A </h4>)},
           {"- a <!-- b -->\n- <!-- c -->\n- d",
            ~s(<ul class="doc-list"><li>a </li><li></li><li>d</li></ul>)},
+          {"[<!-- a -->](mailto:a@b.c)",
+           p.(
+             ~s(<a href="mailto:a@b.c" target="_blank" rel="noopener noreferrer">mailto:a@b.c</a>)
+           )},
           # Without an end it is none.
           {"a <!-- b", p.("a &lt;!-- b")}
         ],
