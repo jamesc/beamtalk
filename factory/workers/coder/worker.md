@@ -24,16 +24,8 @@ The repository is in `beamtalk`, on the branch of this task. Read its `AGENTS.md
 - **What runs after you:** Willow runs `just build` and `just lint`. Once it is pushed, GitHub runs the tests on a fresh
   checkout. If something fails there, you get what failed: fix it by the rules below for work that comes back. So you
   needn't run all of `just ci-changed`.
-- **These run nowhere before the merge, so you run them** if the change touches what is on the left:
-
-  | Changed | Run |
-  |---|---|
-  | what `scripts/ci/corpus-gate.sh` lists: the compiler's crates, `Cargo.toml`, `Cargo.lock`, `stdlib/`, `examples/`, fixtures of tests | `just test-corpus` |
-  | anything in `crates/`, `Cargo.toml` or `Cargo.lock`, and for the first also how a release starts or is upgraded | `just test-cli-slow` and `just check-release-build` |
-  | `runtime/`, `examples/cluster/`, or the workspace commands of the CLI | `just test-cluster` |
-  | the install scripts, `scripts/ci/package-release.sh`, `crates/beamtalk-cli/`, `runtime/` or the `Justfile` | `just test-install` |
-
-  Name each in your last message with its result, or say why the change can't break it.
+- **Slow suites:** five of them run nowhere before the merge. When your commit is ready, `just slow-suites` names those that
+  the change can break. Run each. In your last message name each with its result, or say why the change can't break it.
 - **Never** skip or weaken a test, raise a timeout or add a retry to get green.
 - **If a test fails for a reason that isn't yours,** say so, and how you know: it fails on the untouched code too,
   or there is an issue about it. That it passes when it is run again is no proof, as a race that your change brought in

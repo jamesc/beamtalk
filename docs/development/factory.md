@@ -64,7 +64,7 @@ request is a draft, and the review on GitHub leaves it alone.
 **Five slow suites are not in that pipeline**, for no pull request here: `just test-corpus`, `test-cli-slow`,
 `check-release-build`, `test-cluster` and `test-install`. They run on `main` after the merge, and `ship` looks only at
 `check-release-build` there, as the others aren't part of `ci-ok`. For these you have the coder's word: it runs those
-that the change can break, and the reviewer looks that it names their results. To have the
+that `just slow-suites` names, and the reviewer looks that it names their results. To have the
 first one run on GitHub before you merge, give the pull request the label `ci:corpus`, and `ci:uat` for the second.
 
 **If a check of the service fails**, the coder gets the end of the output, and the check runs again after it. After three

@@ -277,6 +277,17 @@ ci-group-cluster:
 [windows]
 ci: build pack-build clippy fmt-check-rust run-test-rust test-doctests run-test-stdlib run-test-bunit run-test-runtime run-test-metamorphic run-test-corpus run-check-slow-cli-tier run-test-cli-slow verify-threaded-ir run-test-integration run-test-mcp run-test-parity run-test-repl-protocol check-surface-drift
 
+# Print the slow suites that this branch can break and that no pull request's pipeline runs
+# (test-corpus, test-cli-slow, check-release-build, test-cluster, test-install). They run on
+# main after a merge, so run what this names before one.
+[unix]
+slow-suites:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    base="$(git merge-base HEAD origin/main)"
+    suites="$( { git diff --name-only "$base"; git ls-files --others --exclude-standard; } | scripts/ci/slow-suites.sh)"
+    echo "${suites:-none}"
+
 # Run local CI checks, skipping the slow suites when the diff (vs origin/main,
 # plus uncommitted changes) doesn't touch paths that could affect them. Names every
 # recipe `ci` reaches (`just check-ci-recipes` fails otherwise), runs the cheap ones
