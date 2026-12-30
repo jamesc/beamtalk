@@ -302,7 +302,12 @@ detect_platform() {
         linux-arm64)    PLATFORM="linux-arm64"; EXT="tar.gz" ;;
         macos-x86_64)   PLATFORM="macos-x86_64"; EXT="tar.gz" ;;
         macos-arm64)    PLATFORM="macos-arm64"; EXT="tar.gz" ;;
-        windows-x86_64) PLATFORM="windows-x86_64"; EXT="zip" ;;
+        windows-*)
+            echo "Error: Beamtalk no longer supports Windows. Install it in WSL (Linux inside Windows):"
+            echo "  wsl --install -d Ubuntu-24.04"
+            echo "and run this installer there. 0.11.2 was the last release with a Windows build:"
+            echo "  https://github.com/jamesc/beamtalk/releases/tag/v0.11.2"
+            exit 1 ;;
         *)  echo "Error: Unsupported platform: ${PLATFORM_OS}-${PLATFORM_ARCH}"; exit 1 ;;
     esac
 }

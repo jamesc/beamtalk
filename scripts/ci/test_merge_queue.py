@@ -58,7 +58,7 @@ NOT_REQUIRED = {
 
 # Every `changes` output a push to main sets to true. `corpus` is not here: a
 # merge_group run computes it from the entry's diff (CorpusGate).
-FULL_GATES = ["code", "core_diff_modes", "learn", "runtime", "rust", "exec", "vscode",
+FULL_GATES = ["code", "core_diff_modes", "learn", "runtime", "rust", "vscode",
               "fixture_readers"]
 
 
@@ -489,7 +489,7 @@ class PullRequestBase(unittest.TestCase):
             ["docs/ADR/0159.md"], ["crates/beamtalk-core/src/x.rs", "runtime/apps/a/src/a.erl"])
         self.assertEqual(code, 0, err)
         self.assertNotEqual(base, parent, "the scenario must have a lagging base")
-        for gate in ("code", "desktop", "core_diff_modes", "learn", "runtime", "rust", "exec",
+        for gate in ("code", "desktop", "core_diff_modes", "learn", "runtime", "rust",
                      "vscode", "fixture_readers", "os_dependent", "corpus"):
             self.assertEqual(out.get(gate), "false", gate)
 
