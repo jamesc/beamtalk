@@ -82,13 +82,19 @@ line above every page says so. Without a project it opens on the first class.
   on top, then the packages it asks for, those they need, and the standard library. In each
   are its classes, by the folders of their files if the project has folders, or else as a
   tree by superclass or from A to Z; then, folded, its type aliases, Erlang modules and
-  tests. An Erlang module shows its source and the methods that call it, and a type alias
+  tests. A click on a package's name opens a page about it: its version, description and
+  licenses, links to its source and documentation, what it needs, what needs it, and how
+  many classes it has. The arrow beside the name folds it. An Erlang module shows its source and the methods that call it, and a type alias
   the class whose file declares it and the methods, fields and aliases that use it. *Go to
   anything* (Ctrl-K or ⌘K) finds a class, a method, a type alias or an Erlang module, also by the beginnings
   of the words in its name: "fact store" finds `FactoryStore`.
 - **Inspector:** see which actors are running, whether each is busy and how many messages
   wait, and how much memory one uses; look inside actors and named objects, see which messages they understand and send
-  them; stop an actor; see the processes and the transcript.
+  them; stop an actor; see the processes and the transcript. *Ended with an error* lists
+  the last 20 actors that crashed, as long as the project runs: open one for the reason, the
+  method and line, and what it held. A red dot at Inspector says that there is a new one, and
+  a line below a result that an actor crashed while the code ran or just after. If something
+  in the project is declared secret, the text of the error is hidden.
 - **Changes:** see what runs but is not on disk yet, save or undo it, see what changed
   in each file and commit it. The changes are sorted for reading: class by class, with
   what was removed or renamed first; then an edit that several methods have in common,
@@ -106,12 +112,17 @@ line above every page says so. Without a project it opens on the first class.
 - **Tests:** ▶ beside the name of a test class runs it, and its result is shown there, with
   a link to each test that failed. *Tests* in the list of classes and in Changes leads to
   the page of all test classes, where you can run one or all of them, or load them from disk.
+  The project opens without loading them, but the list, *Go to anything* and the senders of
+  a message have them from the start, and running one loads it first. The page of a class
+  lists the tests that name it, to be run from there. Loading says how far it is, goes on
+  when you close the page, and can be stopped.
   The tests run in the system you are attached to, not in one of their own. When a
   supervisor of the project is running there, you are asked first, because a test can stop
   or replace what the application started; `beamtalk test` in a terminal runs them apart.
 - **The Workspace panel** beside every page runs code the way a chat does. Enter runs
   what is finished and makes a new line where it is not, as in the terminal. Shift-Enter
-  always makes a new line, and Ctrl-Enter always runs. Each statement shows its own result. ↑ and ↓ bring
+  always makes a new line, and Ctrl-Enter always runs. Each statement shows its own result.
+  Code that runs longer than 30 seconds is stopped. ↑ and ↓ bring
   back what you ran. On a touch keyboard Enter makes a new line; use the Run button.
   `:help Counter` shows the documentation of a class, `:help Counter increment` that of
   one method, and `:help Erlang lists` that of an Erlang module.

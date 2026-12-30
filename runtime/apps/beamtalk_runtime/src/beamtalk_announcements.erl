@@ -1565,10 +1565,17 @@ Called from `Announcer new` via `(Erlang beamtalk_announcements) newAnnouncer: s
 `Self` is the receiving class object, so a subclass that inherits `new`
 (`Announcer subclass: MyAnnouncer`, BT-4479) gets a handle tagged with its own
 class name: `MyAnnouncer new class` is `MyAnnouncer`.
+
+That name can be any, so the tuple `beamtalk_announcer` around the reference tells a
+map pattern that `ref` is no field to read (BT-7449, `private_values` in
+`tagged_map_routing_conformance.json`).
 """.
 -spec 'newAnnouncer'(beamtalk_class_object:class_object()) -> announcer().
 'newAnnouncer'(ClassSelf) when ?IS_CLASS_OBJECT(ClassSelf) ->
-    #{?BT_CLASS_TAG_KEY => beamtalk_class_object:name(ClassSelf), ref => make_ref()}.
+    #{
+        ?BT_CLASS_TAG_KEY => beamtalk_class_object:name(ClassSelf),
+        ref => {beamtalk_announcer, make_ref()}
+    }.
 
 -doc """
 Return the singleton SystemAnnouncer handle. The system bus uses the atom
@@ -2361,11 +2368,13 @@ class_object(_) ->
 -doc """
 Extract the announcer namespace ref from an announcer handle. A
 per-instance `Announcer` / `SystemAnnouncer` map carries its ref under the `ref`
-key (a `reference()`, or the `?SYSTEM_ANNOUNCER_REF` atom for the system bus).
+key (a `{beamtalk_announcer, reference()}`, or the `?SYSTEM_ANNOUNCER_REF` atom for the system bus).
 Anything else (a bare atom passed directly, or an unrecognised term) falls back
 to the shared system namespace, matching the Layer 1 default.
 """.
 -spec announcer_ref(announcer() | system_announcer() | term()) -> announcer_ref().
+announcer_ref(#{ref := {beamtalk_announcer, Ref}}) ->
+    Ref;
 announcer_ref(#{ref := Ref}) ->
     Ref;
 announcer_ref(Ref) when is_reference(Ref); is_atom(Ref) ->

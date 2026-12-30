@@ -1415,6 +1415,36 @@ maybe_help_for_alias_transcript_wrapped_test() ->
         )
     ).
 
+-doc "`:help` finds an alias written with its package, and only with that one (BT-7434).".
+help_for_alias_with_its_package_test() ->
+    Entry = fun(DeclaredIn) ->
+        #{expansion => <<"#a | #b">>, doc_comment => undefined, declared_in => DeclaredIn}
+    end,
+    Table = #{<<"Strategy">> => Entry(<<"stdlib">>), <<"Direction">> => Entry(<<"REPL">>)},
+    Help = fun(Text) -> beamtalk_repl_eval:alias_help(Text, Table) end,
+    ?assertMatch({ok, _}, Help(<<"Strategy">>)),
+    ?assertEqual(Help(<<"Strategy">>), Help(<<"stdlib@Strategy">>)),
+    ?assertMatch(
+        {error, #beamtalk_error{
+            kind = class_not_found,
+            message = {beamtalk_string, <<"No class is called `json@Strategy`.">>},
+            hint = {beamtalk_string, <<"The type alias Strategy is not from package 'json'">>}
+        }},
+        Help(<<"json@Strategy">>)
+    ),
+    ?assertMatch({error, #beamtalk_error{}}, Help(<<"stdlib@Direction">>)),
+    ?assertEqual(not_found, Help(<<"json@Nope">>)),
+    State = beamtalk_repl_state:put_alias(
+        <<"Strategy">>, Entry(<<"stdlib">>), beamtalk_repl_state:new()
+    ),
+    ?assertMatch(
+        {ok, _}, beamtalk_repl_eval:maybe_help_for_alias("Beamtalk help: stdlib@Strategy", State)
+    ),
+    ?assertEqual(
+        Help(<<"json@Strategy">>),
+        beamtalk_repl_eval:maybe_help_for_alias("Beamtalk help: json@Strategy", State)
+    ).
+
 -doc "maybe_help_for_alias/2 falls through for a name that is not a session alias.".
 maybe_help_for_alias_not_an_alias_test() ->
     State = beamtalk_repl_state:new(),

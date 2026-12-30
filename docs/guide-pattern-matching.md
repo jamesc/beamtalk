@@ -216,7 +216,7 @@ answer                         // => 42
 - The value for a key of a map is a name, `_` or `x :: T`, no literal.
 - A binary pattern, `Result ok:` and a pattern as the parameter of a block aren't possible.
 
-**Types.** A name in a tuple pattern gets the type of its place in a `Tuple(A, B)`, as `t at: 1` does. If that is `Object` or unknown, or the value isn't known to be a tuple of that size, the name is `Dynamic`.
+**Types.** A name in a tuple pattern gets the type of its place in a `Tuple(A, B)`, as `t at: 1` does. If that is `Object` or unknown, or the value isn't known to be a tuple of that size, the name is `Dynamic`. A name in an array or list pattern gets the `T` of a `List(T)` or an `Array(T)`, but is `Dynamic` if `T` is a union, and `...rest` the type of the value itself.
 
 ### The Rest of the Elements
 
@@ -264,8 +264,8 @@ pull match: [#{"head" => #{"repo" => #{"full_name" => name}}} -> name; _ -> "non
 - The arm matches only if every level does. A `nil` on the way, or anything that is no map, is a miss.
 - Put into one pattern what must be there together. Give a part that may be missing a `match:` of its own, as above.
 - Other keys are ignored at every level, so `#{"head" => #{}}` matches any `Dictionary` under `"head"`, but no `Value`.
-- An `Array`, a `Set` and a `Bag` match no map pattern.
-- Some other values that the runtime builds, such as a `Queue`, a `Stream` or an exception, still match by the names of their inner parts (BT-7449). Don't rely on it: send them messages instead.
+- A value of a class matches by the fields that its class declares, and by nothing else.
+- So an `Array`, a `Queue`, a `DateTime` or an exception matches no map pattern: how it keeps its parts is private. Send it a message instead, such as `year`, or match its class with `x :: DateTime`.
 - With `:=` take two steps: `#{"head" => head} := pull`, then `#{"sha" => sha} := head`.
 - A `Value` that was built before a [hot reload](beamtalk-tooling.md#values-built-before-a-reload) added a field has the default of that field.
 

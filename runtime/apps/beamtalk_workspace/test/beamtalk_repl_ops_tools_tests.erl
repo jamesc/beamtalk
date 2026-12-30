@@ -167,9 +167,14 @@ ops_refuse_another_package() ->
     ?assertMatch(
         {error, #beamtalk_error{
             kind = argument_error,
-            message = {beamtalk_string, <<"Unknown filter: 'json@Integer'", _/binary>>}
+            message = {beamtalk_string, <<"Unknown filter: 'json@Integer'", _/binary>>},
+            hint = {beamtalk_string, <<"The loaded class Integer is not from package 'json'">>}
         }},
         request(<<"list-classes">>, #{<<"filter">> => <<"json@Integer">>})
+    ),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = argument_error, hint = undefined}},
+        request(<<"list-classes">>, #{<<"filter">> => <<"json@ToolsOpsNoSuchClassText">>})
     ),
     Key = fun
         (<<"unload">>) -> <<"module">>;

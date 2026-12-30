@@ -9,7 +9,7 @@ The recommended way is an `ssh://` address ([ADR 0165](../ADR/0165-ssh-transport
 - the workspace cookie, which is also the Erlang distribution cookie, never leaves the host;
 - nothing new listens on the network, and no `--bind` flag is needed;
 - your `~/.ssh/config`, agent, `ProxyJump` and `known_hosts` apply as they do for git;
-- paths mean the same thing they mean locally, and the client and workspace are the same build.
+- paths mean the same thing they mean locally, and the command that talks to the workspace is the one installed on its host.
 
 The host needs Beamtalk installed and an SSH server; the client needs the OpenSSH `ssh` program. Beamtalk adds no SSH server or library.
 

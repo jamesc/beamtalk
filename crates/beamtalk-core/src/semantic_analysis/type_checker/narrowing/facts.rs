@@ -175,18 +175,31 @@ impl CondFacts {
 
 /// What a local holding a condition proves, for each kind of consumer
 /// (BT-4714): `arm` for branches and loops, `post_guard` for the statements
-/// after a diverging guard — filtered exactly as the direct test would be, so
+/// after a diverging guard, `path` for each way through a conditional send
+/// ([`FactsCtx::path`]) — filtered exactly as the direct test would be, so
 /// an alias never proves more than spelling the test inline.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct AliasFacts {
     arm: CondFacts,
     post_guard: CondFacts,
+    path: CondFacts,
 }
 
 impl AliasFacts {
+    /// The facts for the consumer `ctx` stands for.
+    fn for_consumer(&self, ctx: FactsCtx) -> &CondFacts {
+        if ctx.exact_nil {
+            &self.path
+        } else if ctx.post_guard {
+            &self.post_guard
+        } else {
+            &self.arm
+        }
+    }
+
     /// Whether the alias proves nothing for any consumer.
     pub(crate) fn is_empty(&self) -> bool {
-        [&self.arm, &self.post_guard]
+        [&self.arm, &self.post_guard, &self.path]
             .iter()
             .all(|c| c.when_true.is_empty() && c.when_false.is_empty())
     }
@@ -203,20 +216,24 @@ impl AliasFacts {
         !self.post_guard.when_true.is_empty() || !self.post_guard.when_false.is_empty()
     }
 
-    /// Whether either set of facts narrows `key`.
+    /// Whether any set of facts narrows `key`.
     pub(crate) fn mentions(&self, key: &EnvKey) -> bool {
-        self.arm.mentions(key) || self.post_guard.mentions(key)
+        self.arm.mentions(key) || self.post_guard.mentions(key) || self.path.mentions(key)
     }
 
-    /// The variables either set of facts narrows.
+    /// The variables any set of facts narrows.
     pub(crate) fn keys(&self) -> impl Iterator<Item = &EnvKey> {
-        self.arm.keys().chain(self.post_guard.keys())
+        self.arm
+            .keys()
+            .chain(self.post_guard.keys())
+            .chain(self.path.keys())
     }
 
     /// Drop `self.<field>` facts.
     fn drop_fields(&mut self) {
         self.arm.drop_fields();
         self.post_guard.drop_fields();
+        self.path.drop_fields();
     }
 }
 
@@ -337,6 +354,7 @@ impl TypeChecker {
         let mut facts = AliasFacts {
             arm: self.condition_facts(value, env, hierarchy, no_span),
             post_guard: self.condition_facts(value, env, hierarchy, FactsCtx::post_guard()),
+            path: self.condition_facts(value, env, hierarchy, FactsCtx::path()),
         };
         facts.drop_fields();
         facts
@@ -410,13 +428,7 @@ impl TypeChecker {
         if let Expression::Identifier(ident) = cond {
             return env
                 .cond_alias(&EnvKey::local(ident.name.clone()))
-                .map(|alias| {
-                    if ctx.post_guard {
-                        alias.post_guard.clone()
-                    } else {
-                        alias.arm.clone()
-                    }
-                })
+                .map(|alias| alias.for_consumer(ctx).clone())
                 .unwrap_or_default();
         }
         let Expression::MessageSend {

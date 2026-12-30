@@ -231,3 +231,40 @@ fn members_without_a_known_class_are_not_checked() {
         &[],
     );
 }
+
+/// BT-7418: values whose class got lost on the way to the send, in the forms
+/// of `bt7418_class_of_a_value`.
+#[test]
+fn a_value_that_kept_its_class_is_checked() {
+    let uses = "Object subclass: Use
+  class a: b :: Block(Template) | Nil => b value render
+  class b: l :: List(Template) | List(Plain) => l do: [:x | x render]
+  class c: l :: List(Template) =>
+    #(_, ...rest) := l
+    rest do: [:x | x render]
+  class d: t :: Template => (t respondsTo: #render) ifTrue: [t render]
+  class e: t :: Template =>
+    v := [t] ensure: [nil]
+    v render
+  class f: t :: Template =>
+    v := [t] on: Exception do: [:_e | t]
+    v render
+";
+    let one = "Method 'render' is internal to package 'lib' and cannot be called from 'app'";
+    let of_union = one.replace("'render'", "'render' of 'Template'");
+    assert_eq!(findings("lib", uses), [""; 0]);
+    assert_eq!(
+        findings("app", uses),
+        [
+            format!("2: {one}"),
+            format!("3: {of_union}"),
+            format!("6: {one}"),
+            format!("7: {one}"),
+            format!("10: {one}"),
+            format!("13: {one}"),
+        ]
+    );
+    let field = "Box(Template) subclass: Mine\n  go -> String | Nil => self.item render\n";
+    assert_eq!(findings("lib", field), [""; 0]);
+    assert_eq!(findings("app", field), [format!("2: {of_union}")]);
+}

@@ -423,6 +423,15 @@ impl<'a> TypeCx<'a> {
         Self::is_alias_headed(ty).then(|| self.head_normal(ty))
     }
 
+    /// [`InferredType::is_open`] of what `ty` stands for (ADR 0164 §4).
+    #[must_use]
+    pub(crate) fn is_open(&self, ty: &InferredType) -> bool {
+        self.head_normal_if_alias(ty)
+            .as_ref()
+            .unwrap_or(ty)
+            .is_open()
+    }
+
     /// `ty` with its top-level alias reference, and the alias references
     /// among the members of a top-level union, unfolded until none is left
     /// (ADR 0164 §4). Nested references (inside a type argument, a shape

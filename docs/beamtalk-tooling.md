@@ -867,7 +867,7 @@ The expression itself becomes the `call 'erlang':'+' (2, 3)` inside `eval/1`; th
 TestResult(2 tests, 2 passed (0.0s))
 ```
 
-`:test` first syncs the project's test files, then runs. `Workspace test` runs only the test classes already loaded, so in a fresh session it can report `TestResult(0 tests, 0 passed (0.0s))` until the tests are loaded (`Workspace load:` or `:sync`).
+`:test` first syncs the project's test files, then runs. `Workspace test` runs only the test classes already loaded, so in a fresh session it can report `TestResult(0 tests, 0 passed (0.0s))` until the tests are loaded (`:test` or `Workspace load:`).
 
 #### ChangeLog and flush (ADR 0082)
 

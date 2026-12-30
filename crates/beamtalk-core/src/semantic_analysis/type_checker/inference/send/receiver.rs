@@ -1573,16 +1573,15 @@ impl TypeChecker {
             }
         }
 
-        // Block value/value:/value:value: — return the last type arg.
-        // Block is variadic: Block(R), Block(A, R), Block(A, B, R), etc.
-        // The convention is that the last type arg is always the return type.
-        if WellKnownClass::from_str(class_name) == Some(WellKnownClass::Block)
-            && !type_args.is_empty()
-            && selector
-                .well_known()
-                .is_some_and(WellKnownSelector::is_block_value)
+        if WellKnownClass::Block.is(class_name)
+            && let Some(result) = Self::block_send_result(
+                type_args,
+                selector.well_known(),
+                arg_types,
+                &self.cx(hierarchy),
+            )
         {
-            return ControlFlow::Break(type_args.last().unwrap().clone());
+            return ControlFlow::Break(result);
         }
 
         // Fall back to return types inferred earlier in this same pass.
@@ -2614,6 +2613,16 @@ impl TypeChecker {
                 // type (by design) contributes `Boolean | R` instead
                 // of poisoning the whole union to `Dynamic` — mirrors
                 // the non-union `Known` receiver fix above.
+                ty
+            } else if let InferredType::Known { type_args, .. } = m.member
+                && WellKnownClass::Block.is(m.resolve_name)
+                && let Some(ty) = Self::block_send_result(
+                    type_args,
+                    WellKnownSelector::from_name(selector),
+                    arg_types,
+                    &self.cx(hierarchy),
+                )
+            {
                 ty
             } else {
                 InferredType::Dynamic(DynamicReason::UnannotatedReturn)

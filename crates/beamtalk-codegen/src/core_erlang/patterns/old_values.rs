@@ -113,7 +113,7 @@ impl CoreErlangGenerator {
 
     /// The value of a destructure's required `key`: the one `rhs_var` holds,
     /// else what `beamtalk_value_shape:pattern_key/2` answers or raises.
-    /// The key an `Array`, `Set` or `Bag` holds inside is not read (BT-7403).
+    /// A key that the runtime keeps inside a value is not read (BT-7403, BT-7449).
     pub(super) fn destructured_key_doc(
         &mut self,
         key: &MapPatternKey,
