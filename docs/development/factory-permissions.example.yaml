@@ -6,6 +6,11 @@
 # The service doesn't start with a file inside the definition. See docs/development/factory.md.
 #
 # No token goes in here, only the name of the variable that holds it.
+
+# The keys that the definition may name, and the repositories that it may have fetched besides those below
+# `push`. With any other name the definition is refused. Never the tokens for pushing and for issues.
+keys: [LINEAR_API_KEY]
+reads: []
 default:
   level: edit
 workers:
@@ -79,8 +84,8 @@ push:
     ask: false
     # A push that changes one of these asks all the same, and the question names the files: the factory's own
     # definition, what steers the agents, what CI runs, and what brings code of others. It is no complete
-    # guard, as a script that CI calls can lie anywhere. Needs a beamtalk-willow with #240: an older one
-    # doesn't start with this key.
+    # guard, as a script that CI calls can lie anywhere. A file that the plan names and that you approved with
+    # it is left out.
     askFor:
       - factory/
       - .github/
@@ -124,7 +129,7 @@ push:
     # also needs write access to `Actions` for the token.
     rerun: false
 # Lets the service write to the task's issue in Linear: its status, its labels, that it is a duplicate once you
-# said yes to that, and one comment with the plan. Never its title, its description or another issue. No agent
+# said yes to that, and one comment with the approved plan. Never its title, its description or another issue. No agent
 # is given this key, but as with the token above nothing stops code that the coder runs from reading it.
 issues:
   linear:
