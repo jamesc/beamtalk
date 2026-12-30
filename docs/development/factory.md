@@ -11,7 +11,7 @@ name. In a permissions file or a definition of your own, `jamesc/beamtalk-factor
 | triage | triager, then the service | Is it one clear task, and still open? Then the issue in Linear is set to In Progress and gets missing labels, or is closed as a duplicate | if it looks like a duplicate, isn't clear, is too large, or a larger issue covers it |
 | plan | planner, then the service | The cause or the design, the files, the tests. After your yes the plan becomes a comment on the issue | always: you approve the plan, or say what has to change |
 | build | the service, coder, then the service | The service runs `just check-tools`, `just build` and `just lint` on the untouched code. Then the coder writes code and tests, runs the tests of what it changed, and commits. The service runs `just build` and `just lint` on that. Then the push, and the pull request, a draft, if there is none yet | before a push that changes [certain files](#pushes-that-ask-you) that the plan didn't name, or before each if you set it so |
-| verify | reviewer, then the service | Looks for mistakes in the open pull request. Then the service waits for the pipeline, which runs all tests, marks the pull request as ready, and waits for the review on GitHub; back to build if one of them fails, or if there are mistakes. Then it waits for the merge | always: you merge the pull request, or say what has to change |
+| verify | reviewer, then the service | Looks for mistakes in the open pull request. Then the service waits for the pipeline, marks the pull request as ready, and waits for the review on GitHub; back to build if one of them fails, or if there are mistakes. Then it waits for the merge | always: you merge the pull request, or say what has to change |
 | ship | the service, reviewer if `main` is red | The service waits for the pipeline of `main` with your merge in it. If it passes, the task ends. If it fails, the reviewer finds out whether this change is the cause | only if `main` is red: start a task that fixes it, one that reverts it, or neither |
 
 **The plan is where you steer.** It begins with what you have to know or decide. *Yes*, *approved* or the button accepts it,
@@ -37,7 +37,7 @@ request.
   service resolve them, in your name.
 - **Whose comments count:** those of people who may write to the repository, and the review's in CI. Others reach
   no agent; `willow status` says how many there were.
-- **After three times in a row** without green, or 72 hours without a result, the task is held. `willow retry <task>`
+- **After three times in a row** without green, 24 hours without a result of the pipeline, or 48 more without one of the review, the task is held. `willow retry <task>`
   looks again.
 - **You can merge or close it at any time.** If you merge while the service waits, the task goes on to `ship`, and mistakes
   that were found are not fixed. If you close it, the task is held, or asks you how it goes on if it has already asked for the merge. The factory never merges.
@@ -57,9 +57,14 @@ the coder's work: the task is held at once, and no agent looks for a mistake tha
 [what to do then](#if-a-task-is-held).
 
 **Who runs the tests:** the coder runs those of what it changed, while it works, and fixes what fails. Before each
-push the service runs only `just build` and `just lint`, in the coder's working copy. All tests run in the pipeline of
-the pull request, on a fresh checkout, so nobody has to take the coder's word. If the pipeline fails, the coder gets
-the failed jobs. Until it has passed, the pull request is a draft, and the review on GitHub leaves it alone.
+push the service runs only `just build` and `just lint`, in the coder's working copy. The tests run in the pipeline of
+the pull request, on a fresh checkout. If it fails, the coder gets the failed jobs. Until it has passed, the pull
+request is a draft, and the review on GitHub leaves it alone.
+
+**Five slow suites are not in that pipeline**, for no pull request here: `just test-corpus`, `test-cli-slow`,
+`check-release-build`, `test-cluster` and `test-install`. They run on `main` after the merge. For these you have the
+coder's word: it runs those that the change can break, and the reviewer looks that it names their results. To have the
+first one run on GitHub before you merge, give the pull request the label `ci:corpus`, and `ci:uat` for the second.
 
 **If a check of the service fails**, the coder gets the end of the output, and the check runs again after it. After three
 failures in a row the task is held, and so it is at once if the check could not run, for example because it took more

@@ -158,7 +158,7 @@ blueprint:
       outputs: |
         - The address of the pull request, or that there is none and why.
         - The commit messages, in full.
-        - Each check with its result.
+        - Each check and each test suite with its result, and each failure that isn't from this change.
         - What is left open.
         - What the owner said when asked about a push, word for word.
       start:
@@ -193,9 +193,11 @@ blueprint:
               - {run: just build, timeout: 120m}
               - {run: just lint, timeout: 120m}
             # These run on what was committed, in the coder's working copy with what was built there. They only
-            # tell whether it is fit to be pushed. All tests run in the pipeline of the pull request, on a fresh
-            # checkout, and nothing is merged without it. If one fails here, the coder gets the output and goes
-            # on. After three times in a row the task waits for a person.
+            # tell whether it is fit to be pushed. The tests run in the pipeline of the pull request, on a fresh
+            # checkout, and nothing is merged without it. It leaves out five slow suites, as for every pull
+            # request here: the coder runs those that the change can break, and verify looks that it has. If one
+            # of these two fails, the coder gets the output and goes on. After three times in a row the task
+            # waits for a person.
             exitChecks:
               - {run: just build, timeout: 120m}
               - {run: just lint, timeout: 120m}
@@ -256,7 +258,7 @@ blueprint:
       x-willow:
         checkAs: findings
         # Willow waits for the pull request on GitHub, after either result, so that the coder gets the mistakes and
-        # a failed pipeline together. First the pipeline, which runs all tests. Then Willow marks the pull request
+        # a failed pipeline together. First the pipeline. Then Willow marks the pull request
         # as ready, and the review on GitHub begins. If main has moved on so that a merge is needed, and there is no
         # conflict in the files, Willow merges main in itself and runs `updateBranch`. The limits are long because
         # CI may queue, and a person may have to resolve a comment.

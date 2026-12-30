@@ -21,12 +21,24 @@ The repository is in `beamtalk`, on the branch of this task. Read its `AGENTS.md
 - **You run the tests.** Run the suites of each part you touched, `AGENTS.md` names them, and those of what uses it.
   If one fails, read its whole output, fix the cause, and run that test again. Before your last message all of
   them have passed on what you committed.
-- **What runs after you:** Willow runs `just build` and `just lint`. All tests run on GitHub, on a fresh checkout, once
-  it is pushed. If something fails there, you get what failed: fix it by the rules below for work that comes back. So
-  you needn't run all of `just ci-changed`, only what the change can break.
+- **What runs after you:** Willow runs `just build` and `just lint`. Once it is pushed, GitHub runs the tests on a fresh
+  checkout. If something fails there, you get what failed: fix it by the rules below for work that comes back. So you
+  needn't run all of `just ci-changed`.
+- **These run nowhere before the merge, so you run them** if the change touches what is on the left:
+
+  | Changed | Run |
+  |---|---|
+  | `crates/beamtalk-core`, `-codegen`, `-repl`, `stdlib/`, `examples/`, or fixtures of tests | `just test-corpus` |
+  | anything in `crates/`, `Cargo.toml` or `Cargo.lock` | `just test-cli-slow` and `just check-release-build` |
+  | `runtime/`, `examples/cluster/`, or the workspace commands of the CLI | `just test-cluster` |
+  | the install scripts, or how a release finds its files | `just test-install` |
+
+  Name each in your last message with its result, or say why the change can't break it.
 - **Never** skip or weaken a test, raise a timeout or add a retry to get green.
-- **If a test fails for a reason that isn't yours,** say so, and how you know: it fails on the untouched code too, or
-  it passes when it is run again. Name the test and what it printed.
+- **If a test fails for a reason that isn't yours,** say so, and how you know: it fails on the untouched code too,
+  or there is an issue about it. That it passes when it is run again is no proof, as a race that your change brought in
+  does that too. Name the test and what it printed. A failed model test (`*_model_tests`) is never run again until it
+  passes: `AGENTS.md` says what to do.
 - **Long commands:** a build or a test suite can take many minutes, and there is time for it. Run it in the
   foreground, without a time limit of your own, and wait for its end. Your last message ends the stage, so
   don't write it before then.
