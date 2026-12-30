@@ -1024,7 +1024,7 @@ fn assert_started_program_finds_the_installed_erl(output_dir: &std::path::Path) 
         .env("PATH", path)
         .output()
         .expect("spawn bin/<name> eval");
-    let stdout = String::from_utf8_lossy(&out.stdout).replace("\\\\", "\\");
+    let stdout = String::from_utf8_lossy(&out.stdout);
     let context = format!("{stdout}{}", String::from_utf8_lossy(&out.stderr));
     let line = |label: &str| {
         stdout
@@ -1033,8 +1033,12 @@ fn assert_started_program_finds_the_installed_erl(output_dir: &std::path::Path) 
             .unwrap_or_else(|| panic!("no `{label}` in:\n{context}"))
     };
     assert!(line("inherited: ").contains("erts-"), "{context}");
+    // From the directory's unique name on: Windows can print `RUNNER~1` in the
+    // path above it as `runneradmin`.
+    let found =
+        std::path::Path::new(installed.path().file_name().unwrap()).join(erl.file_name().unwrap());
     assert!(
-        line("original: ").contains(erl.to_str().unwrap()),
+        line("original: ").contains(found.to_str().unwrap()),
         "expected {}:\n{context}",
         erl.display()
     );
