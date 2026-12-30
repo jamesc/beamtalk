@@ -338,3 +338,44 @@ kill_and_wait_survives_linked_victim_test() ->
     end),
     ?assertEqual(ok, beamtalk_test_proc:kill_and_wait(Pid)),
     ?assertNot(is_process_alive(Pid)).
+
+%%% BT-7468: what a slow test waits for
+
+%% The process that holds the test up is named with its stack, and so is the part of the test.
+%% It is among the first of them, however many idle ones the node has.
+stall_report_names_the_part_and_the_process_test() ->
+    Idle = [
+        spawn(fun() -> beamtalk_test_wait:until(fun() -> false end, 60000) end)
+     || _ <- lists:seq(1, 100)
+    ],
+    Holder = spawn(fun() -> beamtalk_test_wait:until(fun() -> false end) end),
+    beamtalk_test_wait:until(fun() ->
+        {current_stacktrace, Stack} = erlang:process_info(Holder, current_stacktrace),
+        lists:keymember(beamtalk_test_wait, 1, Stack)
+    end),
+    Now = erlang:monotonic_time(millisecond),
+    Phases = [{clean_up, Now - 100}, {load, Now - 400}],
+    Report = lists:flatten(
+        beamtalk_test_stall:report(self(), #{phases => Phases, cpu => 7, start => Now - 400})
+    ),
+    [exit(P, kill) || P <- [Holder | Idle]],
+    [
+        ?assertNotEqual(nomatch, string:find(Report, Part), Report)
+     || Part <- [
+            "load: 300 ms",
+            "clean_up: ",
+            " 7 ms of CPU time",
+            pid_to_list(Holder),
+            "beamtalk_test_wait:"
+        ]
+    ].
+
+stall_watch_answers_what_the_test_answers_test() ->
+    ?assertEqual(
+        done,
+        beamtalk_test_stall:watch(60000, fun(Phase) ->
+            ok = Phase(load),
+            done
+        end)
+    ),
+    ?assertError(oops, beamtalk_test_stall:watch(60000, fun(_) -> error(oops) end)).

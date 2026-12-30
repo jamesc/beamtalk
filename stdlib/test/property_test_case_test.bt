@@ -10,155 +10,158 @@ TestCase subclass: PropertyTestCaseTest
 
   run: selector => Bt6452PropertyFixture run: selector
 
+  // A failure shows the whole summary, which says why the inner run ended as it did (BT-7468).
+  assert: summary includes: text =>
+    (summary includesSubstring: text)
+      ifFalse: [self fail: "expected ""{text}"" in the summary of the inner run, got:\n{summary}"]
+
   testPassingPropertyPasses =>
     summary := self run: #testPasses
-    self assert: (summary includesSubstring: "1 passed")
+    self assert: summary includes: "1 passed"
     self deny: (summary includesSubstring: "failed")
 
   testAnsweringFalseFailsAndShrinks =>
     summary := self run: #testAnswersFalse
-    self assert: (summary includesSubstring: "1 failed")
-    self assert: (summary includesSubstring: "property falsified at case")
-    self assert: (summary includesSubstring: "shrunk in")
-    self assert: (summary includesSubstring: "to:")
-    self assert: (summary includesSubstring: "failure: the block answered false")
-    self assert: (summary includesSubstring: "replay:")
-    self assert: (summary includesSubstring: "Bt6452PropertyFixture>>testAnswersFalse#1=p1.")
+    self assert: summary includes: "1 failed"
+    self assert: summary includes: "property falsified at case"
+    self assert: summary includes: "shrunk in"
+    self assert: summary includes: "to:"
+    self assert: summary includes: "failure: the block answered false"
+    self assert: summary includes: "replay:"
+    self assert: summary includes: "Bt6452PropertyFixture>>testAnswersFalse#1=p1."
 
   testShrunkValueIsTheSmallestFailure =>
     summary := self run: #testAnswersFalse
-    self assert: (summary includesSubstring: "\n    10\n")
+    self assert: summary includes: "\n    10\n"
 
   // BT-7238
   testTheHintOfARaisedErrorIsIndentedLikeTheReport =>
     summary := self run: #testRaisesWithAHint
-    self assert: (summary includesSubstring: "file not found\n    Hint: ")
-    self assert: (summary includesSubstring: "\n  replay: ")
+    self assert: summary includes: "file not found\n    Hint: "
+    self assert: summary includes: "\n  replay: "
 
   testRaisingBlockFailsWithItsMessage =>
     summary := self run: #testRaises
-    self assert: (summary includesSubstring: "1 failed")
-    self assert: (summary includesSubstring: "failure: Assertion failed")
-    self assert: (summary includesSubstring: "\n    10\n")
+    self assert: summary includes: "1 failed"
+    self assert: summary includes: "failure: Assertion failed"
+    self assert: summary includes: "\n    10\n"
 
   testTwoArgumentsShrinkBoth =>
     summary := self run: #testTwoArguments
-    self assert: (summary includesSubstring: "1 failed")
-    self assert: (summary includesSubstring: "\n    0, 50\n")
+    self assert: summary includes: "1 failed"
+    self assert: summary includes: "\n    0, 50\n"
 
   // A case that raises leaves no registered name behind.
   testRegisteredNameIsReleasedAfterARaisingCase =>
     summary := self run: #testRegisteredNameIsReleased
-    self assert: (summary includesSubstring: "boom")
+    self assert: summary includes: "boom"
     self assert: (Erlang erlang whereis: #bt6452_leaked_name) =:= #undefined
 
   testRegisteredNamePerCaseDoesNotLeakIntoTheNext =>
     summary := self run: #testRegisteredNamePasses
-    self assert: (summary includesSubstring: "1 passed")
+    self assert: summary includes: "1 passed"
 
   // A case that hangs fails at that case, with its replay token.
   testHangingCaseFailsWithItsToken =>
     summary := self run: #testHang
-    self assert: (summary includesSubstring: "1 failed")
-    self assert: (summary includesSubstring: "property falsified at case 1 of 100")
-    self assert: (summary includesSubstring: "exceeded the 100 ms case limit")
-    self assert: (summary includesSubstring: "Bt6452PropertyFixture>>testHang#1=p1.")
+    self assert: summary includes: "1 failed"
+    self assert: summary includes: "property falsified at case 1 of 100"
+    self assert: summary includes: "exceeded the 100 ms case limit"
+    self assert: summary includes: "Bt6452PropertyFixture>>testHang#1=p1."
 
   // BT-6930: named actors a case leaves behind are stopped with the case.
   testNamedActorPerCaseDoesNotLeakIntoTheNext =>
-    self assert: ((self run: #testNamedActorPerCase) includesSubstring: "1 passed")
+    self assert: (self run: #testNamedActorPerCase) includes: "1 passed"
     self assert: (Bt6452Tally named: #bt6930_named) isError
 
   testNamedActorPropertyShrinks =>
     summary := self run: #testNamedActorShrinks
-    self assert: (summary includesSubstring: "failure: the block answered false")
-    self assert: (summary includesSubstring: "\n    10\n")
+    self assert: summary includes: "failure: the block answered false"
+    self assert: summary includes: "\n    10\n"
 
   testGlobalNameIsReleasedAfterEachCase =>
-    self assert: ((self run: #testGlobalNamedActorPerCase) includesSubstring: "1 passed")
+    self assert: (self run: #testGlobalNamedActorPerCase) includes: "1 passed"
 
   testNamedSupervisorPerCaseIsStopped =>
-    self assert: ((self run: #testNamedSupervisorPerCase) includesSubstring: "1 passed")
+    self assert: (self run: #testNamedSupervisorPerCase) includes: "1 passed"
     self assert: (Bt6452Tally named: #bt6930_child) isError
 
   testNamedChildOfUnnamedSupervisorIsStopped =>
-    self assert: ((self run: #testUnnamedSupervisorWithNamedChildPerCase)
-      includesSubstring: "1 passed"
-    )
+    self assert: (self run: #testUnnamedSupervisorWithNamedChildPerCase) includes: "1 passed"
     self assert: (Bt6452Tally named: #bt6930_child) isError
 
   testEnsureMayStillStopTheNamedActor =>
-    self assert: ((self run: #testEnsureStillSeesTheNamedActor) includesSubstring: "1 passed")
+    self assert: (self run: #testEnsureStillSeesTheNamedActor) includes: "1 passed"
 
   testActorsMadeOutsideTheCaseAreNotStopped =>
-    self assert: ((self run: #testActorsMadeOutsideTheCaseSurvive) includesSubstring: "1 passed")
+    self assert: (self run: #testActorsMadeOutsideTheCaseSurvive) includes: "1 passed"
 
   testActorStartedByAnOutsideProcessIsNotStopped =>
-    self assert: ((self run: #testActorStartedOnBehalfSurvives) includesSubstring: "1 passed")
+    self assert: (self run: #testActorStartedOnBehalfSurvives) includes: "1 passed"
 
   testReplayStopsTheNamedActorToo =>
     token := self tokenOf: (self run: #testNamedActorShrinks)
     summary := Bt6452PropertyFixture run: #testNamedActorShrinks replay: token
-    self assert: (summary includesSubstring: "property replayed: the case fails again")
+    self assert: summary includes: "property replayed: the case fails again"
     self assert: (Bt6452Tally named: #bt6930_named) isError
 
   testNamedActorStartedFromParallelIsStopped =>
-    self assert: ((self run: #testNamedActorFromParallelPerCase) includesSubstring: "1 passed")
+    self assert: (self run: #testNamedActorFromParallelPerCase) includes: "1 passed"
     self assert: (Bt6452Tally named: #bt6930_parallel) isError
 
   testNamedActorStartedFromForkIsStopped =>
-    self assert: ((self run: #testNamedActorFromForkPerCase) includesSubstring: "1 passed")
+    self assert: (self run: #testNamedActorFromForkPerCase) includes: "1 passed"
     self assert: (Bt6452Tally named: #bt6930_fork) isError
 
   testCasesComeFromPropertyCases =>
-    self assert: ((self run: #testFewCases) includesSubstring: "1 passed")
-    self assert: ((self run: #testManyCases) includesSubstring: "1 passed")
-    self assert: ((self run: #testDefaultCases) includesSubstring: "1 passed")
+    self assert: (self run: #testFewCases) includes: "1 passed"
+    self assert: (self run: #testManyCases) includes: "1 passed"
+    self assert: (self run: #testDefaultCases) includes: "1 passed"
 
   testEnsureRunsAfterEveryEvaluation =>
-    self assert: ((self run: #testEnsureRunsAfterEveryCase) includesSubstring: "1 passed")
-    self assert: ((self run: #testEnsureRunsDuringShrinking) includesSubstring: "1 passed")
+    self assert: (self run: #testEnsureRunsAfterEveryCase) includes: "1 passed"
+    self assert: (self run: #testEnsureRunsDuringShrinking) includes: "1 passed"
 
   testEnsureFailureStopsShrinking =>
     summary := self run: #testEnsureFailureStopsShrinking
-    self assert: (summary includesSubstring: "1 passed")
+    self assert: summary includes: "1 passed"
 
   // The discard message names whether filter: or assume: caused it.
   testFilterDiscardMessageNamesFilter =>
     summary := self run: #testFilterDiscardsTooMany
-    self assert: (summary includesSubstring: "1 failed")
-    self assert: (summary includesSubstring: "`filter:` discarded")
+    self assert: summary includes: "1 failed"
+    self assert: summary includes: "`filter:` discarded"
     self deny: (summary includesSubstring: "`assume:` discarded")
 
   testAssumeDiscardMessageNamesAssume =>
     summary := self run: #testAssumeDiscardsTooMany
-    self assert: (summary includesSubstring: "1 failed")
-    self assert: (summary includesSubstring: "`assume:` discarded")
+    self assert: summary includes: "1 failed"
+    self assert: summary includes: "`assume:` discarded"
     self deny: (summary includesSubstring: "`filter:` discarded")
-    self assert: (summary includesSubstring: " cases")
+    self assert: summary includes: " cases"
 
   testAssumeThatKeepsSomeCasesPasses =>
     summary := self run: #testAssumeKeepsSome
-    self assert: (summary includesSubstring: "1 passed")
+    self assert: summary includes: "1 passed"
 
   testNotAnArbitraryIsATypeError =>
     summary := self run: #testNotAnArbitrary
-    self assert: (summary includesSubstring: "1 failed")
-    self assert: (summary includesSubstring: "forAll:check:")
-    self assert: (summary includesSubstring: "Arbitrary")
-    self assert: (summary includesSubstring: "Integer")
+    self assert: summary includes: "1 failed"
+    self assert: summary includes: "forAll:check:"
+    self assert: summary includes: "Arbitrary"
+    self assert: summary includes: "Integer"
 
   testWrongBlockArityRaises =>
     summary := self run: #testWrongArity
-    self assert: (summary includesSubstring: "1 failed")
-    self assert: (summary includesSubstring: "forAll:check:")
+    self assert: summary includes: "1 failed"
+    self assert: summary includes: "forAll:check:"
 
   // Two forAll: calls in one test get different streams and different tokens.
   testTwoPropertiesDrawDifferentStreams =>
-    self assert: ((self run: #testTwoPropertiesDrawDifferentStreams) includesSubstring: "1 passed")
+    self assert: (self run: #testTwoPropertiesDrawDifferentStreams) includes: "1 passed"
 
   testTwoPropertiesHaveDifferentTokens =>
-    self assert: ((self run: #testTwoPropertiesHaveDifferentTokens) includesSubstring: "1 passed")
+    self assert: (self run: #testTwoPropertiesHaveDifferentTokens) includes: "1 passed"
 
   // BT-6454 (ADR 0163 decision 3): `run:replay:` replays a failure from its token.
 
@@ -169,17 +172,17 @@ TestCase subclass: PropertyTestCaseTest
   testReplayReproducesTheFailureFromItsToken =>
     token := self tokenOf: (self run: #testAnswersFalse)
     summary := Bt6452PropertyFixture run: #testAnswersFalse replay: token
-    self assert: (summary includesSubstring: "1 failed")
-    self assert: (summary includesSubstring: "property replayed: the case fails again")
-    self assert: (summary includesSubstring: "failure: the block answered false")
-    self assert: (summary includesSubstring: "\n    10\n")
-    self assert: (summary includesSubstring: token)
+    self assert: summary includes: "1 failed"
+    self assert: summary includes: "property replayed: the case fails again"
+    self assert: summary includes: "failure: the block answered false"
+    self assert: summary includes: "\n    10\n"
+    self assert: summary includes: token
 
   testReplayOfAPassingCasePasses =>
     summary := Bt6452PropertyFixture
       run: #testAnswersFalse
       replay: "Bt6452PropertyFixture>>testAnswersFalse#1=p1.AA"
-    self assert: (summary includesSubstring: "1 passed")
+    self assert: summary includes: "1 passed"
     self deny: (summary includesSubstring: "failed")
 
   testReplayRunsOnlyThePropertyTheTokenNames =>
@@ -188,7 +191,7 @@ TestCase subclass: PropertyTestCaseTest
     summary := Bt6452PropertyFixture
       run: #testFirstFailsSecondPasses
       replay: "Bt6452PropertyFixture>>testFirstFailsSecondPasses#2=p1.AA"
-    self assert: (summary includesSubstring: "1 passed")
+    self assert: summary includes: "1 passed"
 
   testReplayWhosePropertyIsNeverReachedFails =>
     // `testTwoArguments` has one property: a token for its property 2 names a
@@ -196,24 +199,22 @@ TestCase subclass: PropertyTestCaseTest
     summary := Bt6452PropertyFixture
       run: #testTwoArguments
       replay: "Bt6452PropertyFixture>>testTwoArguments#2=p1.AA"
-    self assert: (summary includesSubstring: "1 failed")
-    self assert: (summary includesSubstring: "property not replayed")
+    self assert: summary includes: "1 failed"
+    self assert: summary includes: "property not replayed"
 
   testReplayTokenForAnotherTestIsRefused =>
     token := self tokenOf: (self run: #testAnswersFalse)
     summary := Bt6452PropertyFixture run: #testRaises replay: token
-    self assert: (summary
-      includesSubstring: "The replay token is for Bt6452PropertyFixture>>testAnswersFalse"
-    )
-    self assert: (summary includesSubstring: "not Bt6452PropertyFixture>>testRaises")
+    self assert: summary includes: "The replay token is for Bt6452PropertyFixture>>testAnswersFalse"
+    self assert: summary includes: "not Bt6452PropertyFixture>>testRaises"
 
   testReplayWithAMalformedTokenIsRefused =>
     summary := Bt6452PropertyFixture run: #testAnswersFalse replay: "not a token"
-    self assert: (summary includesSubstring: "Invalid property replay token")
+    self assert: summary includes: "Invalid property replay token"
 
   // A replay needs the test to exist, as `run:` does.
   testReplayOfAMissingTestIsRefused =>
     summary := Bt6452PropertyFixture
       run: #testNoSuchTest
       replay: "Bt6452PropertyFixture>>testNoSuchTest#1=p1.AA"
-    self assert: (summary includesSubstring: "not found")
+    self assert: summary includes: "not found"

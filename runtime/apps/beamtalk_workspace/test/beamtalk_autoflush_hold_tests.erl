@@ -44,7 +44,9 @@ autoflush_hold_test_() ->
                 {"nor turn autoflush on, but off", fun autoflush_on_is_refused/1},
                 {"an edit still holds after a restart of the log", fun survives_a_restart/1},
                 {"changes says which edits hold autoflush", fun changes_says_so/1},
-                {"an edit that a later try hides is shown and undone", fun hidden_by_a_try/1},
+                {"an edit that a later try hides is shown and undone", fun hidden_and_holds/1},
+                {"also while autoflush is off", fun hidden_while_off/1},
+                {"and one of a person", fun a_persons_hidden_edit/1},
                 {"one under a try of something else stays until that is undone",
                     fun under_somebodys_try/1},
                 {"one that a try came between is not said to be under it", fun edited_over_a_try/1},
@@ -325,10 +327,15 @@ changes_says_so(#{shell := Shell} = Ctx) ->
 
 %% Somebody tries out what the file says, which hides an edit that is not saved. It is the same
 %% whoever made the edit, and whether or not autoflush waits for it.
-hidden_by_a_try(Ctx) ->
-    hidden_by_a_try(?AGENT, true, Ctx),
+hidden_and_holds(Ctx) ->
+    hidden_by_a_try(?AGENT, true, Ctx).
+
+hidden_while_off(Ctx) ->
     ok = beamtalk_workspace_meta:set_setting(autoflush, false),
-    hidden_by_a_try(?AGENT, false, Ctx),
+    hidden_by_a_try(?AGENT, false, Ctx).
+
+a_persons_hidden_edit(Ctx) ->
+    ok = beamtalk_workspace_meta:set_setting(autoflush, false),
     hidden_by_a_try(?PERSON, false, Ctx).
 
 hidden_by_a_try(Grant, Holds, #{shell := Shell} = Ctx) ->
