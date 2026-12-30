@@ -57,7 +57,7 @@ fn d11_messages(place: &str, value: &str, expected: &str) -> Vec<String> {
 #[test]
 fn a_class_value_fits_a_metatype_as_an_argument_a_return_value_and_a_variable() {
     for (place, methods) in D11_PLACES {
-        for value in ["Class", "Behaviour", "Object"] {
+        for value in ["Class", "Behaviour", "Object", "Behaviour & Pingable"] {
             for expected in [
                 "Integer class",
                 "Pingable class",
@@ -72,6 +72,31 @@ fn a_class_value_fits_a_metatype_as_an_argument_a_return_value_and_a_variable() 
             }
         }
     }
+}
+
+/// BT-7447: a type guard that rules out another class (`Object \ Integer`)
+/// doesn't change that; a value that the guard makes an instance is refused.
+#[test]
+fn a_guarded_class_value_fits_a_metatype_in_the_same_places() {
+    let guarded = |guard: &str| {
+        D11_PLACES.map(|(place, methods)| {
+            let guard = format!("=>\n    {guard}\n    ");
+            let probe = methods.replace("=> self take: c", &format!("{guard}self take: c"));
+            let probe = probe.replace("=> c\n", &format!("{guard}c\n"));
+            let probe = probe.replace("=>\n    v ::", &format!("{guard}v ::"));
+            assert_ne!(probe, methods, "{place}: no guard");
+            (place, probe)
+        })
+    };
+    for expected in ["Integer class", "Pingable class", "Integer class | Nil"] {
+        for (place, methods) in guarded("(c isKindOf: Integer) ifTrue: [self error: \"no\"]") {
+            let msgs = d11_messages(&methods, "Object", expected);
+            assert!(msgs.is_empty(), "{place}: {expected}, got: {msgs:#?}");
+        }
+    }
+    let [_, _, (_, variable)] = guarded("(c isKindOf: Integer) ifFalse: [self error: \"no\"]");
+    let msgs = d11_messages(&variable, "Object", "Integer class");
+    assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
 }
 
 /// BT-7447: an annotated variable still refuses a value that is no class

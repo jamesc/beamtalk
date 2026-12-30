@@ -585,10 +585,18 @@ impl TypeChecker {
     }
 
     /// D11 for one member of an assigned value: whether its class is one a
-    /// class object may be an instance of ([`may_hold_class_object`]).
+    /// class object may be an instance of ([`may_hold_class_object`]). A type
+    /// guard's `Object \ Integer` is judged by its base and `Behaviour & P` by
+    /// its members, as for an argument.
     fn may_be_class_object(value: &InferredType, hierarchy: &ClassHierarchy) -> bool {
-        matches!(value, InferredType::Known { class_name, .. }
-            if may_hold_class_object(class_name, hierarchy))
+        match value {
+            InferredType::Known { class_name, .. } => may_hold_class_object(class_name, hierarchy),
+            InferredType::Negation { base, .. } => Self::may_be_class_object(base, hierarchy),
+            InferredType::Intersection { members, .. } => members
+                .iter()
+                .any(|member| Self::may_be_class_object(member, hierarchy)),
+            _ => false,
+        }
     }
 
     /// BT-4714: the alias facts for `local := value`; `None` when a block may
