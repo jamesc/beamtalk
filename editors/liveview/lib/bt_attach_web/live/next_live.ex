@@ -711,6 +711,9 @@ defmodule BtAttachWeb.NextLive do
     do: {:noreply, Changes.commit(socket, message)}
 
   def handle_event("new_branch", _params, socket), do: {:noreply, Branch.ask(socket)}
+  def handle_event("push_branch", _params, socket), do: {:noreply, Branch.push(socket)}
+  def handle_event("push_main", _params, socket), do: {:noreply, Branch.push(socket, true)}
+  def handle_event("keep_push", _params, socket), do: {:noreply, Branch.keep(socket)}
   def handle_event("keep_branch", _params, socket), do: {:noreply, Branch.cancel(socket)}
   def handle_event("look_at_branch", _params, socket), do: {:noreply, Branch.look(socket)}
 
@@ -844,6 +847,7 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_async(:count_git, result, socket), do: {:noreply, Home.counted(socket, result)}
   def handle_async(:look_at_branch, result, socket), do: {:noreply, Branch.looked(socket, result)}
+  def handle_async(:push_branch, result, socket), do: {:noreply, Branch.pushed(socket, result)}
 
   def handle_async(:find_index, result, socket) do
     {to, socket} = Find.loaded(socket, result)

@@ -555,7 +555,19 @@ examples() ->
             {value, #{
                 <<"branch">> => <<"fix/withdraw">>,
                 <<"remote">> => <<"origin">>,
-                <<"main">> => <<"main">>
+                <<"main">> => <<"main">>,
+                <<"unpushed">> => 1,
+                <<"page">> => null,
+                <<"command">> => <<"git push -u origin fix/withdraw">>
+            }}},
+        {<<"git-push">>, <<"git-push">>,
+            {value, #{
+                <<"pushed">> => true,
+                <<"branch">> => <<"fix/withdraw">>,
+                <<"remote">> => <<"origin">>,
+                <<"main">> => <<"main">>,
+                <<"page">> =>
+                    <<"https://github.com/ada/bank/compare/main...fix/withdraw?expand=1">>
             }}},
         {<<"git-new-branch">>, <<"git-new-branch">>,
             {value, #{<<"branch">> => <<"fix/withdraw">>, <<"hook">> => null}}},

@@ -56,9 +56,6 @@ Read ops parse machine formats into typed Erlang maps at this seam:
   (verbatim), and what `git_revert_file/2` takes to discard just that.
 * `git_log/1` (Count) → `[#{sha, short_sha, subject, author, ts}]`
   (parsed from `git log -n <count> --format=...`).
-* `git_branch/0` → `#{branch, remote, main}`: what is checked out, the remote it
-  goes to, and that remote's default branch as far as it is known here. It never
-  asks the remote.
 
 Mutating ops invoke system `git` so signing/credentials/config apply:
 
@@ -70,7 +67,9 @@ Mutating ops invoke system `git` so signing/credentials/config apply:
   `git_revert_file/1,2` (Path, and the version of the diff that was shown) —
   the human counterpart to the agent ChangeLog `revert:`.
 
-Only `git_commit/2` and `git_new_branch/1` run the repository's hooks. Every other
+The branch's remote and the push are in `beamtalk_git_remote`.
+
+Only a commit, a new branch and a push run the repository's hooks. Every other
 command runs without them, without a file system monitor program and without external diff
 or text conversion programs, so that looking at a project or discarding a
 change starts no program that the project names. The exception are the clean and
@@ -93,7 +92,7 @@ never crashed.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 %% Read ops (Observer-visible)
--export([git_status/0, git_diff/1, git_log/1, git_branch/0]).
+-export([git_status/0, git_diff/1, git_log/1]).
 %% Mutating ops (Owner-gated)
 -export([
     git_stage/1,
@@ -105,6 +104,22 @@ never crashed.
     git_revert_file/2
 ]).
 
+%% The pieces of an operation, for `beamtalk_git_remote`.
+-export([
+    with_project/2,
+    renewed/1,
+    current_branch/2,
+    on_branch/4,
+    check_branch_name/3,
+    symbolic_ref/3,
+    run_git_at/3,
+    run_git_in/4,
+    exit_error/3,
+    with_stderr/2,
+    printable/1
+]).
+-export_type([project/0, limits/0]).
+
 -ifdef(TEST).
 -export([
     parse_status/1,
@@ -114,7 +129,6 @@ never crashed.
     %% they drive a real git repo without the workspace_meta
     %% gen_server, exercising cwd/pathspec consistency end to end.
     run_git_in/3,
-    run_git_in/4,
     mutate/4,
     made_branch/3,
     diff/2,
@@ -134,7 +148,7 @@ never crashed.
 %% (BT-5205).
 -define(LITERAL_PATHSPECS, <<"--literal-pathspecs">>).
 
-%% `git commit` and `git switch` run the repository's hooks; every other command
+%% `git commit`, `git switch` and `git push` run the repository's hooks; every other command
 %% runs with these.
 %% `git restore` would run `post-checkout`, and `core.fsmonitor` names a program.
 -define(NO_HOOKS, [<<"-c">>, <<"core.hooksPath=/dev/null">>, <<"-c">>, <<"core.fsmonitor=false">>]).
@@ -548,31 +562,6 @@ is_one_tracked_file(Selector, Path, Project) ->
 %%% ============================================================================
 
 -doc """
-The branch that is checked out, and where it goes.
-
-* `branch`: its name, or `nil` when none is checked out.
-* `remote`: the remote a push of it goes to, by git's own settings
-  (`branch.<name>.pushRemote`, `remote.pushDefault`, `branch.<name>.remote`), else
-  `origin`, else the only one. `nil` when there is none, or none that is clear.
-* `main`: that remote's default branch, or `nil` when it is not known here. It is
-  what `refs/remotes/<remote>/HEAD` says, which `git clone` writes. Without it, as
-  after `git init` and a first push, the only branch known of the remote.
-
-The remote is not asked, so this needs no network and no sign-in.
-""".
--spec git_branch() -> {ok, map()} | {error, #beamtalk_error{}}.
-git_branch() ->
-    with_project(git_branch, fun(Project) ->
-        maybe
-            {ok, Branch} ?= current_branch(git_branch, Project),
-            {ok, Settings} ?= remote_settings(git_branch, Project),
-            Remote = remote_of(Branch, Settings),
-            {ok, Main} ?= main_branch(git_branch, Remote, Project),
-            {ok, #{branch => Branch, remote => Remote, main => Main}}
-        end
-    end).
-
--doc """
 Make the branch `Name` where the project is now, and go to it (`git switch
 --create`). What is not committed comes along. A name that is taken is refused by
 git, so this never goes to another branch that exists.
@@ -729,120 +718,6 @@ stale_branch_error(Selector, Now) ->
         end,
     beamtalk_error:with_message(beamtalk_error:new(stale_branch, 'Git', Selector), Message).
 
-%% Git's settings about remotes, as `[{Key, Value}]` in the order git reads them.
--spec remote_settings(atom(), project()) ->
-    {ok, [{binary(), binary()}]} | {error, #beamtalk_error{}}.
-remote_settings(Selector, Project) ->
-    Args = [
-        <<"config">>,
-        <<"--null">>,
-        <<"--get-regexp">>,
-        <<"^(remote\\.|branch\\..*\\.(remote|pushremote)$)">>
-    ],
-    case run_git_at(Selector, Args, Project) of
-        {ok, Stdout, 0} ->
-            {ok, [setting(Record) || Record <- split_nul(Stdout)]};
-        %% No setting matches.
-        {ok, _, 1} ->
-            {ok, []};
-        {ok, Stdout, Code} ->
-            {error, exit_error(Selector, Code, with_stderr(<<"git config failed">>, Stdout))};
-        {error, _} = Err ->
-            Err
-    end.
-
-%% `key\nvalue`; a key that is only named (`[remote "x"] mirror`) means true.
--spec setting(binary()) -> {binary(), binary()}.
-setting(Record) ->
-    case binary:split(Record, <<"\n">>) of
-        [Key, Value] -> {Key, Value};
-        [Key] -> {Key, <<"true">>}
-    end.
-
-%% The remote that a push of `Branch` goes to. A setting can also hold an address; only the
-%% name of a remote that has an address counts, and none that begins with `-`.
--spec remote_of(binary() | nil, [{binary(), binary()}]) -> binary() | nil.
-remote_of(Branch, Settings) ->
-    Remotes = lists:usort([Name || {Key, _} <- Settings, Name <- remote_with_url(Key)]),
-    Named = [
-        lists:last(Values)
-     || Key <- remote_keys(Branch),
-        [_ | _] = Values <- [
-            %% `.` is this repository: the upstream is a local branch.
-            [V || {K, V} <- Settings, K =:= Key, V =/= <<".">>]
-        ]
-    ],
-    case {Named, Remotes} of
-        {[Remote | _], _} -> known_remote(Remote, Remotes);
-        {[], [Only]} -> Only;
-        {[], _} -> known_remote(<<"origin">>, Remotes)
-    end.
-
--spec remote_keys(binary() | nil) -> [binary()].
-remote_keys(nil) ->
-    [<<"remote.pushdefault">>];
-remote_keys(Branch) ->
-    [
-        <<"branch.", Branch/binary, ".pushremote">>,
-        <<"remote.pushdefault">>,
-        <<"branch.", Branch/binary, ".remote">>
-    ].
-
--spec known_remote(binary(), [binary()]) -> binary() | nil.
-known_remote(Remote, Remotes) ->
-    case lists:member(Remote, Remotes) of
-        true -> Remote;
-        false -> nil
-    end.
-
-%% `[Name]` of the key `remote.<name>.url`.
--spec remote_with_url(binary()) -> [binary()].
-remote_with_url(<<"remote.-", _/binary>>) ->
-    [];
-remote_with_url(<<"remote.", Rest/binary>>) when byte_size(Rest) > 4 ->
-    Size = byte_size(Rest) - 4,
-    case Rest of
-        <<Name:Size/binary, ".url">> -> [Name];
-        _ -> []
-    end;
-remote_with_url(_Key) ->
-    [].
-
--spec main_branch(atom(), binary() | nil, project()) ->
-    {ok, binary() | nil} | {error, #beamtalk_error{}}.
-main_branch(_Selector, nil, _Project) ->
-    {ok, nil};
-main_branch(Selector, Remote, Project) ->
-    Below = <<"refs/remotes/", Remote/binary, "/">>,
-    case symbolic_ref(Selector, <<Below/binary, "HEAD">>, Project) of
-        {ok, nil} -> only_branch(Selector, Below, Project);
-        {ok, Ref} -> {ok, below(Below, Ref)};
-        {error, _} = Err -> Err
-    end.
-
--spec only_branch(atom(), binary(), project()) ->
-    {ok, binary() | nil} | {error, #beamtalk_error{}}.
-only_branch(Selector, Below, Project) ->
-    Args = [<<"for-each-ref">>, <<"--count=2">>, <<"--format=%(refname)">>, <<"--">>, Below],
-    case run_git_at(Selector, Args, Project) of
-        {ok, Stdout, 0} ->
-            case binary:split(Stdout, [<<"\r">>, <<"\n">>], [global, trim_all]) of
-                [Ref] -> {ok, below(Below, Ref)};
-                _ -> {ok, nil}
-            end;
-        {ok, Stdout, Code} ->
-            {error, exit_error(Selector, Code, with_stderr(<<"git for-each-ref failed">>, Stdout))};
-        {error, _} = Err ->
-            Err
-    end.
-
--spec below(binary(), binary()) -> binary() | nil.
-below(Below, Ref) ->
-    case string:prefix(Ref, Below) of
-        nomatch -> nil;
-        Name -> Name
-    end.
-
 %%% ============================================================================
 %%% Mutating helper
 %%% ============================================================================
@@ -968,6 +843,11 @@ run_mutation(Selector, Args, #{dir := Dir, deadline := Deadline}) ->
     deadline := integer(),
     max_bytes := pos_integer(),
     overflow => kill | drop,
+    %% `all`: the answer is stdout and stderr, whatever the exit status. Of a long
+    %% stderr its end is kept, not its start.
+    output => all,
+    %% Variables for git beside those of the workspace.
+    env => #{binary() => binary()},
     %% When `collect/4` started waiting (monotonic ms), for the timeout log.
     started => integer()
 }.
@@ -1129,6 +1009,11 @@ output_too_large_error(Selector) ->
         <<"Run the command with git directly.">>
     ).
 
+%% `Project` for an operation that has waited for something else meanwhile.
+-spec renewed(project()) -> project().
+renewed(Project) ->
+    Project#{deadline => deadline()}.
+
 %% The deadline (monotonic ms) of an operation starting now.
 -spec deadline() -> integer().
 deadline() ->
@@ -1216,7 +1101,9 @@ run_git_in(Selector, Args, Dir, #{deadline := Deadline} = Limits) ->
     end.
 
 -spec git_args([binary()]) -> [binary()].
-git_args([Command | _] = Args) when Command =:= <<"commit">>; Command =:= <<"switch">> ->
+git_args([Command | _] = Args) when
+    Command =:= <<"commit">>; Command =:= <<"switch">>; Command =:= <<"push">>
+->
     [?LITERAL_PATHSPECS | Args];
 git_args(Args) ->
     [?LITERAL_PATHSPECS | ?NO_HOOKS ++ Args].
@@ -1229,7 +1116,11 @@ spawn_git(Selector, Args, Dir, Limits) ->
         Port ->
             try
                 beamtalk_exec_port:spawn_child(
-                    Port, ChildId, <<"git">>, git_args(Args), #{dir => Dir}
+                    Port,
+                    ChildId,
+                    <<"git">>,
+                    git_args(Args),
+                    maps:merge(#{dir => Dir}, maps:with([env], Limits))
                 ),
                 collect(Selector, Port, ChildId, Limits)
             after
@@ -1297,7 +1188,11 @@ collect(Selector, Port, ChildId, Limits, Stdout, Stderr) ->
                         Selector, Port, ChildId, Limits, <<Stdout/binary, Data/binary>>, Stderr
                     );
                 {stderr, ChildId, Data} ->
-                    collect(Selector, Port, ChildId, Limits, Stdout, append_stderr(Stderr, Data));
+                    collect(
+                        Selector, Port, ChildId, Limits, Stdout, append_stderr(Limits, Stderr, Data)
+                    );
+                {exit, ChildId, Code} when is_integer(Code), is_map_key(output, Limits) ->
+                    {ok, <<Stdout/binary, "\n", Stderr/binary>>, Code};
                 {exit, ChildId, Code} when is_integer(Code) ->
                     finish(Selector, Code, Stdout, Stderr);
                 {error, ChildId, _Command, Reason} when is_binary(Reason) ->
@@ -1310,7 +1205,7 @@ collect(Selector, Port, ChildId, Limits, Stdout, Stderr) ->
                         ChildId,
                         Limits,
                         Stdout,
-                        append_stderr(Stderr, <<$\n, Reason/binary, $\n>>)
+                        append_stderr(Limits, Stderr, <<$\n, Reason/binary, $\n>>)
                     );
                 _Other ->
                     collect(Selector, Port, ChildId, Limits, Stdout, Stderr)
@@ -1350,8 +1245,12 @@ overflow(Selector, Port, ChildId, #{max_bytes := MaxBytes} = Limits, Stdout, Dat
     end.
 
 %% stderr past `?MAX_STDERR_BYTES` is dropped: git's message is at its start.
--spec append_stderr(binary(), binary()) -> binary().
-append_stderr(Stderr, Data) ->
+-spec append_stderr(limits(), binary(), binary()) -> binary().
+append_stderr(#{output := all}, Stderr, Data) ->
+    Whole = <<Stderr/binary, Data/binary>>,
+    Kept = min(byte_size(Whole), ?MAX_STDERR_BYTES),
+    binary:part(Whole, byte_size(Whole), -Kept);
+append_stderr(_Limits, Stderr, Data) ->
     Room = max(0, ?MAX_STDERR_BYTES - byte_size(Stderr)),
     <<Stderr/binary, (binary:part(Data, 0, min(Room, byte_size(Data))))/binary>>.
 

@@ -1277,8 +1277,9 @@ defmodule BtAttach.Workspace do
   # are workspace-global reflection), so `self()` is passed only to satisfy `request/3`'s arity. The `{:value, _}`
   # term is returned verbatim — `encode/2` (JSON) is never invoked, so the
   # wire-shaped rows arrive live over distribution (BT-2399 / ADR 0096).
-  defp dispatch_browse(op, params) when is_binary(op) and is_map(params) do
-    case request_op(op, params, self(), @rpc_long_timeout) do
+  defp dispatch_browse(op, params, timeout \\ @rpc_long_timeout)
+       when is_binary(op) and is_map(params) do
+    case request_op(op, params, self(), timeout) do
       {:value, value} -> {:value, value}
       {:error, reason} -> {:error, reason}
       {:badrpc, reason} -> {:error, {:unreachable, reason}}
@@ -2939,14 +2940,60 @@ defmodule BtAttach.Workspace do
       )
 
   @doc """
-  The branch that is checked out, the remote a push of it goes to, and that remote's
-  default branch as far as it is known without asking it: `{:ok, %{name:, remote:,
-  main:}}`, each nil if there is none, or `{:error, reason}`.
+  The branch that is checked out, the remote a push of it goes to and that remote's
+  default branch as far as it is known without asking it (`name`, `remote`, `main`), how
+  many commits are still to push (`unpushed`), the address where the pushed branch
+  becomes a pull request (`page`) and the push as a line for the terminal (`command`):
+  `{:ok, map}`, each nil if there is none, or `{:error, reason}`.
   """
   def git_branch do
     case dispatch_browse("git-branch", %{}) do
-      {:value, %{"branch" => name, "remote" => remote, "main" => main}} ->
-        {:ok, %{name: null_to_nil(name), remote: null_to_nil(remote), main: null_to_nil(main)}}
+      {:value, %{"branch" => name, "unpushed" => unpushed} = value} ->
+        {:ok,
+         %{
+           name: null_to_nil(name),
+           remote: null_to_nil(value["remote"]),
+           main: null_to_nil(value["main"]),
+           unpushed: unpushed,
+           page: null_to_nil(value["page"]),
+           command: null_to_nil(value["command"])
+         }}
+
+      other ->
+        git_result_error(other)
+    end
+  end
+
+  # The workspace gives a push 60 s for the remote's answer and 15 min for the rest, and
+  # its answer to a push that took longer has to arrive as well.
+  @rpc_push_timeout :timer.minutes(17)
+
+  @doc """
+  Push `branch`, which has to be the one that is checked out, to its remote. Returns
+  `{:ok, %{pushed:, remote:, main:, page:}}`; `pushed` is false when it is the remote's
+  default branch and `main_too` is false, and nothing was sent then.
+
+  The workspace has no ssh agent in its environment, so it gets the address of this
+  front's.
+  """
+  def git_push(branch, main_too) when is_binary(branch) and is_boolean(main_too) do
+    params = %{"branch" => branch, "main_too" => main_too}
+
+    params =
+      case System.get_env("SSH_AUTH_SOCK") do
+        socket when socket in [nil, ""] -> params
+        socket -> Map.put(params, "ssh_auth_sock", socket)
+      end
+
+    case dispatch_browse("git-push", params, @rpc_push_timeout) do
+      {:value, %{"pushed" => pushed, "remote" => remote} = value} ->
+        {:ok,
+         %{
+           pushed: pushed,
+           remote: remote,
+           main: null_to_nil(value["main"]),
+           page: null_to_nil(value["page"])
+         }}
 
       other ->
         git_result_error(other)
