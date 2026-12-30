@@ -1353,6 +1353,8 @@ fn release_foreground_program_exit_during_the_start_bt_7406() {
         // Sent while the root's `initialize` hangs, by an actor that the start doesn't wait for.
         ("step exit", 6),
         ("initialize exit", 7),
+        // An actor spawned by a message that the root's `initialize` waits for.
+        ("message exit", 6),
         ("initialize crash", 1),
     ] {
         let mut foreground = launcher_command(&output_dir, name);

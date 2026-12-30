@@ -450,9 +450,12 @@ under `beamtalk run .`. No harness is on the call chain of a start, so
 | `beamtalk run .` (`shared`) | throws, so the start fails; the boot report finds the status and ends the node with it |
 | a workspace that goes on without its application | throws; only the start fails |
 
-A message to an actor, a `continueWith:` step and an actor that one of these spawns hold up no start, so in a `shared`
-workspace they still raise `program_exit_outside_entry`. In a release they stop the node
-at once, without waiting for a start that may hang. OTP does not stop an application that
+In an actor's message handler and in a `continueWith:` step the exit does not end the start,
+nor in the `initialize` of an actor that the start does not wait for, for example one that a
+`continueWith:` step spawns. In a `shared` workspace it still raises
+`program_exit_outside_entry` there. In a release it stops the node at once, without waiting
+for a start that may hang. An actor spawned by a message that the start itself sent and waits
+for does hold up the start, so its `initialize` ends it as in the table. OTP does not stop an application that
 is still starting, so its running children then get no `terminate:`.
 
 ### Amendment to the `Console` surface (BT-6935): terminal detection

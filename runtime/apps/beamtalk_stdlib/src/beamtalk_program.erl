@@ -149,9 +149,12 @@ children in order. What follows depends on the owner of the node:
   `beamtalk run .` then ends the node with `Code`, and a workspace that goes on without its
   application notes it.
 
-In a message of an actor, a `continueWith:` step or an actor that one of these spawns, the
-exit does not wait for the start, which may hang: where the program owns the node, it stops
-the node at once, and children that already run get no `terminate:`.
+An actor's message handler and a `continueWith:` step do not end the start, nor does the
+`initialize` of an actor that the start does not wait for (one that a `continueWith:` step
+spawns, for example). There the exit does not wait for the start either, which may hang:
+where the program owns the node, it stops the node at once, and children that already run
+get no `terminate:`. If the start itself sent the message and waits for the answer, an actor
+that the message spawns does hold up the start, and its `initialize` ends it.
 
 Elsewhere no context lets `{beamtalk_script_exit, _}` escape as an uncaught throw from an
 actor or a test.

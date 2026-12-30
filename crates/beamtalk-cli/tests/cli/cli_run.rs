@@ -1655,6 +1655,7 @@ pub(crate) fn startup_failure_fixture_project() -> tempfile::TempDir {
     mode =:= "wait" ifTrue: [[File exists: "go"] whileFalse: [Timer sleep: 50]]
     mode =:= "child exit" ifTrue: [^#(BootFirst, BootQuitter)]
     mode =:= "initialize exit" ifTrue: [^#(BootFirst)]
+    mode =:= "message exit" ifTrue: [^#(BootFirst)]
     mode =:= "nested exit" ifTrue: [^#(NestedSup)]
     mode =:= "step exit" ifTrue: [^#(BootStepper)]
     #()
@@ -1662,6 +1663,7 @@ pub(crate) fn startup_failure_fixture_project() -> tempfile::TempDir {
   initialize =>
     mode := (System getEnv: "BOOT_MODE") ifNil: ["start"]
     mode =:= "initialize exit" ifTrue: [Program exit: 7]
+    mode =:= "message exit" ifTrue: [BootSpawner spawn quitter]
     mode =:= "step exit" ifTrue: [[true] whileTrue: [Timer sleep: 50]]
     mode =:= "initialize crash" ifTrue: [self error: "BOOT_WIRING is broken"]
     (File appendAll: "initialized.txt" contents: "children: {self count}\n") unwrap
@@ -1688,6 +1690,11 @@ pub(crate) fn startup_failure_fixture_project() -> tempfile::TempDir {
     );
     write_run_fixture(
         project.path(),
+        "BootSpawner",
+        "Actor subclass: BootSpawner\n\n  quitter => BootQuitter spawn\n",
+    );
+    write_run_fixture(
+        project.path(),
         "BootQuitter",
         "Actor subclass: BootQuitter\n\n  initialize => Program exit: 6\n",
     );
@@ -1707,7 +1714,7 @@ pub(crate) fn startup_failure_fixture_project() -> tempfile::TempDir {
 /// A child that ran when a `Program exit:` ended the start got its `terminate:` (BT-7406).
 pub(crate) fn assert_boot_first_terminated(project: &std::path::Path, mode: &str) {
     let log = project.join("terminated.txt");
-    let expected = if mode == "child exit" || mode == "initialize exit" {
+    let expected = if ["child exit", "initialize exit", "message exit"].contains(&mode) {
         "terminated\n"
     } else {
         ""
@@ -1768,6 +1775,8 @@ fn run_service_mode_reports_why_the_start_ended_bt_6761() {
         ("child exit", 6),
         ("nested exit", 6),
         ("initialize exit", 7),
+        // An actor spawned by a message that the root's `initialize` waits for.
+        ("message exit", 6),
     ] {
         run(mode).code(status).stderr(contains(format!(
             "exited with status {status} during startup"
