@@ -12,7 +12,7 @@ Each edit is recorded with the question to the IDE's agent that it was made for,
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include("beamtalk_ws_state.hrl").
 
--import(beamtalk_edited_project, [in_project/2, request/4, eval/3]).
+-import(beamtalk_edited_project, [in_project/2, load/2, request/4, eval/3]).
 
 -define(AGENT, [read, change]).
 -define(PERSON, [read, change, save]).
@@ -146,6 +146,7 @@ every_kind_of_edit(#{tmp := Tmp} = Ctx) ->
 
 %% Also when the question is answered by then, and another one is open.
 made_elsewhere(Ctx) ->
+    ok = load(Ctx, ["HoldEditor", "HoldTest", "HoldEvent"]),
     lists:foreach(
         fun({N, Code}) ->
             Turn = integer_to_binary(N),
