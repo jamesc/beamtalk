@@ -286,7 +286,10 @@ left_behind_users() ->
         Current =/= M
     ],
     Users = maps:values(beamtalk_workspace_module_removal:users(LeftBehind)),
-    [old_code_text(User) || User <- lists:sublist(Users, 1)].
+    [
+        <<(old_code_text(User))/binary, ". Start it again to let a sync remove what is gone">>
+     || User <- lists:sublist(Users, 1)
+    ].
 
 -spec is_run_here(module()) -> boolean().
 is_run_here(Module) ->

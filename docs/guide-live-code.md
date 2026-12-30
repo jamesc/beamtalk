@@ -27,6 +27,7 @@ There is no `:load` command. The loaded classes are there at once, and running a
 
 - If a file can't be loaded, nothing is removed. The sync's warning names what stays, and the next sync goes on from there.
 - A class also stays while something still needs it: an actor of it, an object of it that an actor has, or a method that began before the sync. The warning names the user, and each later sync tries again.
+- An actor that goes on in the old module of a class that moved can need any other class, so while it runs, nothing that is gone is removed. Start it again to have the next sync do that.
 
 Each of the three shows the warnings and hints of the files it compiles, as `beamtalk build` does, with file and line. An unchanged file isn't compiled again, so its warnings aren't repeated.
 
