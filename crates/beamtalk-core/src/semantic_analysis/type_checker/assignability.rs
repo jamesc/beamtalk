@@ -48,7 +48,7 @@
 //! | D8 | a union expected is judged in the caller's mode, member by member |
 //! | D9 | the `Class` shortcut is gone (step 4j): a class literal infers `Meta`, an instance is not a `Class` |
 //! | D10 | `Never` as actual is assignable in both modes; `Dynamic` is assignable to and from everything, `Never` included |
-//! | D11 | lenient only: a value typed `Object`, `Behaviour` or `Class` may be the class object a metatype parameter asks for (BT-6355) |
+//! | D11 | a value typed `Object`, `Behaviour` or `Class` may be the class object a metatype parameter, return type or annotated variable asks for ([`may_hold_class_object`]; BT-6355, BT-7447); [`Mode::Strict`] itself, so a state slot, refuses it |
 //! | D12 | a union in an expected type-argument slot is gradual for an extracted FFI spec ([`erase_union_type_args`]) and wherever a shape is compared with a typed `Dictionary` (exactly `Dictionary`, not a subclass); only top-level slots, the other slots and nested unions are still judged (BT-6355) |
 //! | D13 | at a call's argument check only, a `Symbol` type-argument slot is accepted where the expected slot is a symbol literal or a union of them (`List(Symbol)` for `List(#a \| #b)`), as a bare `Symbol` is for such a parameter; a declared return, a local and a shape slot judge the slots as written ([`widen_symbol_literal_slots`], BT-6350, scoped BT-6320) |
 //!
@@ -268,7 +268,7 @@ pub(super) fn assignable_in(
         (Known { class_name, .. }, Meta { .. } | ProtocolMeta { .. }) => {
             mode.is_lenient()
                 && (!instance_class_known(Instance::Class(class_name), cx.hierarchy())
-                    || cx.hierarchy().is_subclass_of("Class", class_name))
+                    || may_hold_class_object(class_name, cx.hierarchy()))
         }
         // A symbol singleton is a `Symbol`: below itself and `Symbol`'s
         // ancestors, below no other singleton, and nothing but it is below it.
@@ -301,6 +301,13 @@ pub(super) fn assignable_in(
             mode,
         ),
     }
+}
+
+/// D11: whether a value typed `class_name` may be a class object, because a
+/// class object is an instance of it: `Class` and the classes above it
+/// (`Behaviour`, `Object`, `ProtoObject`).
+pub(super) fn may_hold_class_object(class_name: &str, hierarchy: &ClassHierarchy) -> bool {
+    hierarchy.is_subclass_of("Class", class_name)
 }
 
 /// Whether `value`, itself no union, fits a union of `members` where `fits`
