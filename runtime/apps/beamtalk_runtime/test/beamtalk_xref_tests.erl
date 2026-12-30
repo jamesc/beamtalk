@@ -1275,10 +1275,12 @@ live_rows() ->
 assert_no_stale_rows(Change, Classes) ->
     ok = beamtalk_test_wait:sync(beamtalk_xref),
     {Sent, Named} = indexed(Classes),
+    Methods = lists:append(maps:values(Classes)),
     ?assertEqual(
-        {Change, length(Sent), length(Named)},
+        {Change, length(Methods), length(Sent), length(Named)},
         {
             Change,
+            ets:info(beamtalk_xref_methods, size),
             ets:info(beamtalk_xref_senders, size),
             ets:info(beamtalk_xref_references, size)
         }
@@ -1306,12 +1308,17 @@ deletes_scan_no_table_test_() ->
             Keys = [
                 Key
              || {Table, [{{Key, _}, _, _}]} <- select_deletes(Xref),
-                Table =/= beamtalk_xref_methods
+                %% Small: one row for each state variable.
+                Table =/= beamtalk_xref_state_vars
             ],
             ?assert(lists:member('+', Keys)),
-            ?assertNot(lists:member('_', Keys))
+            ?assert(lists:member({'Counter', false, 'increment'}, Keys)),
+            ?assertEqual([], [Key || Key <- Keys, has_wildcard(Key)])
         end)
     ]}.
+
+has_wildcard(Key) when is_tuple(Key) -> lists:any(fun has_wildcard/1, tuple_to_list(Key));
+has_wildcard(Key) -> Key =:= '_'.
 
 select_deletes(Xref) ->
     receive

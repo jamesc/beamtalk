@@ -57,9 +57,9 @@ Storage layout (`protected, named_table, {read_concurrency, true}` unless noted)
   toward stale-hit-over-false-miss) guarantee its insert-before-delete
   ordering actually provides against a concurrent `state_var_line/2` reader.
 - `beamtalk_xref_site_keys` (bag, private): {class, generation} → the keys of
-  its rows in `senders` and `references`. Those two tables are keyed by what is
-  sent or named, not by the class that does it, so a delete without these keys
-  would scan both tables for each class that is reloaded (BT-7464).
+  its rows in `methods`, `senders` and `references`. No table is keyed by the
+  class alone, so a delete without these keys would scan all three for each
+  class that is reloaded (BT-7464).
 
 See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
 """.
@@ -129,8 +129,8 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
 %% O(1) reads instead of two full copies of `xref_class_gen` (BT-4071).
 -define(GEN_EPOCH_TABLE, xref_gen_epoch).
 -define(STATE_VARS_TABLE, beamtalk_xref_state_vars).
-%% `{Class, Gen, Sent, Referenced}`: the keys that generation wrote to `senders`
-%% and `references`, so its rows are deleted without a scan (BT-7464).
+%% `{Class, Gen, Methods, Sent, Referenced}`: the keys that generation wrote to `methods`,
+%% `senders` and `references`, so its rows are deleted without a scan (BT-7464).
 -define(SITE_KEYS_TABLE, beamtalk_xref_site_keys).
 
 %% The generation of a class with no published one (`next_gen/1`): it has no rows yet.
@@ -345,8 +345,9 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
 
 -record(state, {}).
 
-%% A row of `?SITE_KEYS_TABLE`: class, generation, sent selectors, referenced classes.
--type site_keys() :: {class_name(), gen(), [selector()], [class_name()]}.
+-type method_key() :: {class_name(), class_side(), selector()}.
+%% A row of `?SITE_KEYS_TABLE`: class, generation, methods, sent selectors, referenced classes.
+-type site_keys() :: {class_name(), gen(), [method_key()], [selector()], [class_name()]}.
 
 %%====================================================================
 %% API — write path
@@ -1665,9 +1666,8 @@ handle_call({register_class, Class, MethodXref}, _From, State) ->
     NewGen = next_gen(Class),
     insert_method_xref_rows(Class, MethodXref, NewGen),
     publish_gen(Class, NewGen),
-    %% A first registration has no older rows to reclaim, and the sweep scans the
-    %% methods table while the next call waits: loading N classes would cost N scans
-    %% of a growing index (BT-6701).
+    %% A first registration has no older rows to reclaim, and the next call waits
+    %% for a sweep (BT-6701).
     case NewGen of
         ?FIRST_GEN -> ok;
         _ -> schedule_sweep(Class, NewGen)
@@ -1829,11 +1829,9 @@ Delete every row for `Class` whose `gen` is not `KeepGen`, across all three
 index tables. Runs inside the gen_server (the tables are `protected`), so it
 never races a concurrent write to the same class.
 
-`methods` rows are matched by their `{Class, _, _}` key with the owner gen
-inside the value map; `senders` / `references` rows are keyed by selector /
-referenced class with the owner + gen inside the value map, and are found by the
-keys the stale generations wrote (`delete_sites/4`). All three are guarded by
-`owner =:= Class andalso gen < KeepGen`.
+The rows are found by the keys that the stale generations wrote (`delete_rows/5`),
+and all three tables carry the owner and the gen inside the value map, so the
+guard is `owner =:= Class andalso gen < KeepGen`.
 
 The guard is `<` (strictly older), not `=/=`: when several writes to the
 same class enqueue several sweep casts, an earlier sweep re-reads the live
@@ -1844,19 +1842,12 @@ strictly-older generations makes every sweep idempotent and order-insensitive
 """.
 -spec sweep_stale_gens(class_name(), gen()) -> ok.
 sweep_stale_gens(Class, KeepGen) ->
-    %% Methods: key carries the class; value carries the gen.
-    _ = ets:select_delete(
-        ?METHODS_TABLE,
-        [
-            {
-                {{Class, '_', '_'}, #{gen => '$1'}},
-                [{'<', '$1', {const, KeepGen}}],
-                [true]
-            }
-        ]
+    Stale = [Keys || Keys <- site_keys(Class), element(2, Keys) < KeepGen],
+    IsStale = [{'<', '$2', {const, KeepGen}}],
+    ok = delete_rows(
+        ?METHODS_TABLE, Class, [Ms || {_, _, Ms, _, _} <- Stale], #{gen => '$2'}, IsStale
     ),
-    Stale = [Keys || {_, Gen, _, _} = Keys <- site_keys(Class), Gen < KeepGen],
-    ok = delete_sites(Class, Stale, #{gen => '$2'}, [{'<', '$2', {const, KeepGen}}]),
+    ok = delete_sites(Class, Stale, #{gen => '$2'}, IsStale),
     lists:foreach(fun(Keys) -> ets:delete_object(?SITE_KEYS_TABLE, Keys) end, Stale),
     ok.
 
@@ -1876,20 +1867,22 @@ insert equal rows. `lists:uniq/1` keeps the source order that readers return.
 """.
 -spec insert_method_xref_rows(class_name(), [method_xref_entry()], gen()) -> ok.
 insert_method_xref_rows(Class, MethodXref, Gen) ->
-    true = ets:insert(?METHODS_TABLE, [method_row(Class, Entry, Gen) || Entry <- MethodXref]),
+    MethodRows = [method_row(Class, Entry, Gen) || Entry <- MethodXref],
     SenderRows = lists:uniq([Row || Entry <- MethodXref, Row <- sender_rows(Class, Entry, Gen)]),
     ReferenceRows = lists:uniq([
         Row
      || Entry <- MethodXref, Row <- reference_rows(Class, Entry, Gen)
     ]),
     true = ets:insert(
-        ?SITE_KEYS_TABLE, {Class, Gen, row_keys(SenderRows), row_keys(ReferenceRows)}
+        ?SITE_KEYS_TABLE,
+        {Class, Gen, row_keys(MethodRows), row_keys(SenderRows), row_keys(ReferenceRows)}
     ),
+    true = ets:insert(?METHODS_TABLE, MethodRows),
     true = ets:insert(?SENDERS_TABLE, SenderRows),
     true = ets:insert(?REFERENCES_TABLE, ReferenceRows),
     ok.
 
--spec row_keys([{atom(), map()}]) -> [atom()].
+-spec row_keys([{Key, map()}]) -> [Key].
 row_keys(Rows) ->
     lists:usort([Key || {Key, _Site} <- Rows]).
 
@@ -1906,16 +1899,17 @@ class, so the owner is always compared; only the rows of these keys are visited.
 """.
 -spec delete_sites(class_name(), [site_keys()], map(), [tuple()]) -> ok.
 delete_sites(Class, Keys, Site, Guards) ->
+    ok = delete_rows(?SENDERS_TABLE, Class, [Sent || {_, _, _, Sent, _} <- Keys], Site, Guards),
+    delete_rows(?REFERENCES_TABLE, Class, [Named || {_, _, _, _, Named} <- Keys], Site, Guards).
+
+-spec delete_rows(atom(), class_name(), [[term()]], map(), [tuple()]) -> ok.
+delete_rows(Table, Class, Keys, Site, Guards) ->
     Pattern = Site#{owner => '$1'},
     Guard = [{'=:=', '$1', {const, Class}} | Guards],
-    Delete = fun(Table, TableKeys) ->
-        lists:foreach(
-            fun(Key) -> ets:select_delete(Table, [{{Key, Pattern}, Guard, [true]}]) end,
-            lists:usort(lists:append(TableKeys))
-        )
-    end,
-    Delete(?SENDERS_TABLE, [Sent || {_, _, Sent, _} <- Keys]),
-    Delete(?REFERENCES_TABLE, [Referenced || {_, _, _, Referenced} <- Keys]).
+    lists:foreach(
+        fun(Key) -> ets:select_delete(Table, [{{Key, Pattern}, Guard, [true]}]) end,
+        lists:usort(lists:append(Keys))
+    ).
 
 -spec method_row(class_name(), method_xref_entry(), gen()) ->
     {{class_name(), class_side(), selector()}, map()}.
@@ -1979,11 +1973,11 @@ do_purge_class(Class) ->
     %% with a half-purged fetch.
     ok = bump_gen_epoch(),
     true = ets:delete(?CLASS_GEN_TABLE, Class),
-    %% Methods are keyed by {Class, ClassSide, Selector} — direct key match.
-    true = ets:match_delete(?METHODS_TABLE, {{Class, '_', '_'}, '_'}),
-    ok = delete_sites(Class, site_keys(Class), #{}, []),
+    Keys = site_keys(Class),
+    [true = ets:delete(?METHODS_TABLE, Key) || {_, _, Methods, _, _} <- Keys, Key <- Methods],
+    ok = delete_sites(Class, Keys, #{}, []),
     true = ets:delete(?SITE_KEYS_TABLE, Class),
-    %% State-var rows are keyed by {Class, Name} — direct match.
+    %% State-var rows are keyed by {Class, Name}: a scan, but of a small table.
     true = ets:match_delete(?STATE_VARS_TABLE, {{Class, '_'}, '_'}),
     ok.
 
@@ -1995,7 +1989,7 @@ without rows costs one lookup.
 """.
 -spec delete_method_rows(class_name(), class_side(), selector()) -> ok.
 delete_method_rows(Class, ClassSide, Selector) ->
-    true = ets:match_delete(?METHODS_TABLE, {{Class, ClassSide, Selector}, '_'}),
+    true = ets:delete(?METHODS_TABLE, {Class, ClassSide, Selector}),
     delete_sites(
         Class,
         site_keys(Class),

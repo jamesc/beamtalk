@@ -23,6 +23,7 @@ longer has (`beamtalk_workspace_dependency_sync`).
     unload_classless/2,
     users/1,
     actors/1,
+    old_module_advice/1,
     stays_text/3
 ]).
 
@@ -257,6 +258,25 @@ actors(Modules) ->
         ],
         lists:member(M, Modules)
     }.
+
+-doc """
+The end of a warning about the old `Modules` of classes that are in other ones now, and that
+something uses. Only an actor can be started again: a block in a table, say, has to go.
+""".
+-spec old_module_advice([module()]) -> iodata().
+old_module_advice(Modules) ->
+    Actors = actors(Modules),
+    [
+        [
+            ". An actor can't change to the module its class is in now: start it again to have it"
+            " run the new code"
+         || map_size(Actors) > 0
+        ],
+        [
+            ". A sync unloads what no actor runs once nothing needs it"
+         || Modules -- maps:keys(Actors) =/= []
+        ]
+    ].
 
 %% The stack as text is the one way to see all of its frames and the terms in them, and it copies
 %% nothing of the process. In a process of its own, so that the caller is looked at too: a method

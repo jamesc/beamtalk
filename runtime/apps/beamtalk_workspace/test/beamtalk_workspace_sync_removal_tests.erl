@@ -43,6 +43,7 @@ sync_removal_test_() ->
             fun a_superclass_that_two_files_need_no_more_goes/1,
             fun an_actor_left_in_an_old_module_keeps_what_it_needs/1,
             fun a_block_left_in_a_table_is_no_actor/1,
+            fun a_block_of_a_dependency_left_in_a_table_is_no_actor/1,
             fun senders_and_references_follow_a_sync/1,
             fun a_protocol_that_moved_reaches_its_users/1,
             fun a_running_actor_keeps_its_class/1,
@@ -689,6 +690,34 @@ a_block_left_in_a_table_is_no_actor(#{project := Project, class := Class} = Ctx)
         true = ets:delete(Table),
         ?assertEqual([], sync_warnings(Project)),
         ?assertNot(exists(Class))
+    end).
+
+%% The same when the project takes the class from the dependency. An actor beside it is told to.
+a_block_of_a_dependency_left_in_a_table_is_no_actor(#{project := Project, class := Class} = Ctx) ->
+    in_dependency(Ctx, "loses the class of a block", fun() ->
+        [Maker, Runs] = [P ++ Class || P <- ["Maker", "Runs"]],
+        MakerText = fun(One) -> ["Object subclass: ", Maker, "\n\n  class one => ", One, "\n"] end,
+        write_dependency(Ctx, Maker, MakerText("[:x | x]")),
+        write_dependency(Ctx, Runs, asking(Runs, "1")),
+        sync(Project),
+        Table = ets:new(bt7464_blocks, [public]),
+        true = ets:insert(Table, {block, eval([Maker, " one"])}),
+        delete_dependency(Ctx, Maker),
+        write(Ctx, Maker, MakerText("2")),
+        [Block] = [W || W <- sync_warnings(Project), string:find(W, "stays loaded") =/= nomatch],
+        ?assertNotEqual(nomatch, string:find(Block, "bt7464_blocks")),
+        ?assertEqual(nomatch, string:find(Block, "start it again")),
+        Actor = spawn_actor(Runs),
+        try
+            delete_dependency(Ctx, Runs),
+            write(Ctx, Runs, asking(Runs, "2")),
+            Warnings = sync_warnings(Project),
+            ?assertMatch([_], [W || W <- Warnings, string:find(W, "start it again") =/= nomatch])
+        after
+            ok = beamtalk_test_proc:stop(Actor),
+            true = ets:delete(Table)
+        end,
+        ?assertEqual([], sync_warnings(Project))
     end).
 
 %% What finds the senders of a method and the references to a class (`beamtalk_xref`) after each way
