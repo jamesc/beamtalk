@@ -364,14 +364,15 @@ many_lines_at_once_are_all_there(Dir) ->
     [send(info, integer_to_binary(N), #{log => requests}) || N <- lists:seq(1, 2000)],
     ?assertEqual([integer_to_binary(N) || N <- lists:seq(1, 2000)], messages(Requests)).
 
-%% More than OTP's handler lets wait before it drops lines.
+%% More senders at once than OTP's handler lets wait before it drops lines. Two lines of
+%% each are enough: every line waits for a write, and 10 each took over 5 s on macOS.
 many_senders_at_once_lose_nothing(Dir) ->
     Requests = add(Dir, requests, #{}),
     Senders = [
         spawn_monitor(fun() ->
             [
                 send(info, integer_to_binary(S * 100 + N), #{log => requests})
-             || N <- lists:seq(0, 9)
+             || N <- [0, 1]
             ]
         end)
      || S <- lists:seq(1, 1000)
@@ -382,7 +383,7 @@ many_senders_at_once_lose_nothing(Dir) ->
         end
      || {Pid, Ref} <- Senders
     ],
-    Expected = [integer_to_binary(S * 100 + N) || S <- lists:seq(1, 1000), N <- lists:seq(0, 9)],
+    Expected = [integer_to_binary(S * 100 + N) || S <- lists:seq(1, 1000), N <- [0, 1]],
     ?assertEqual(lists:sort(Expected), lists:sort(messages(Requests))).
 
 %% `Log.0` would be overwritten when `Log` is full.

@@ -70,8 +70,18 @@ format_json(Level, Msg, Meta) ->
     [escape_controls(Json), $\n].
 
 %% `json` escapes only what the format demands. A terminal may act on DEL and C1 too.
+%% Going through every character takes as long as the rest of the formatter, so only a
+%% line with DEL or the byte that C1 characters start with is gone through.
 -spec escape_controls(binary()) -> binary().
 escape_controls(Json) ->
+    Has = fun(Byte) -> binary:match(Json, Byte) =/= nomatch end,
+    case Has(<<16#7F>>) orelse Has(<<16#C2>>) of
+        true -> escape_each(Json);
+        false -> Json
+    end.
+
+-spec escape_each(binary()) -> binary().
+escape_each(Json) ->
     <<
         <<
             (case beamtalk_log_format:is_control(Char) of
