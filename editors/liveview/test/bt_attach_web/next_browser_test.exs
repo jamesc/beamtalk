@@ -517,6 +517,69 @@ defmodule BtAttachWeb.NextBrowserTest do
     )
   end
 
+  # Texts for screen readers are placed, and once made the window longer from far down in a
+  # pane (BT-7458). One is put there here, as no workspace has a long list on each screen.
+  for {where, width} <- [{"beside each other", 1280}, {"on a phone", 390}] do
+    @tag browser_context_opts: [viewport: %{width: width, height: 800}]
+    test "only the panes scroll and never the window, #{where}", %{conn: conn} do
+      scrolled = """
+      (() => {
+        const filled = (selector) => {
+          const pane = document.querySelector(selector)
+          if (!pane?.checkVisibility()) return []
+          const long = document.createElement("div")
+          long.style.cssText = "flex: none; height: 3000px"
+          const hidden = document.createElement("span")
+          hidden.className = "sr"
+          hidden.textContent = "Hidden"
+          pane.append(long, hidden)
+          pane.scrollTop = 0
+          const start = hidden.getBoundingClientRect().top
+          pane.scrollTop = pane.scrollHeight
+          window.scrollTo(0, 5000)
+          const moved = Math.round(start - hidden.getBoundingClientRect().top)
+          return [[selector, moved > 1000 && moved === Math.round(pane.scrollTop), window.scrollY]]
+        }
+        const body = document.querySelector(".body")
+        const seen = [".page", ".work-log"].flatMap(filled)
+        // In a narrow window the list has the place of the page.
+        body.classList.add("list-open")
+        seen.push(...filled(".list"))
+        // Outside of every pane, where the next one may be forgotten.
+        const lost = document.createElement("span")
+        lost.className = "sr"
+        lost.style.top = "4000px"
+        body.append(lost)
+        window.scrollTo(0, 5000)
+        const loose = [...document.querySelectorAll("#next *")].filter((e) => {
+          const { overflowY, position } = getComputedStyle(e)
+          return /auto|scroll/.test(overflowY) && position === "static" && e.tagName !== "TEXTAREA"
+        })
+        return { seen, window: window.scrollY, loose: loose.map((e) => e.className) }
+      })()
+      """
+
+      screens = [
+        {"/next/code/Collection", [".page", ".work-log", ".list"]},
+        {"/next/objects", [".page", ".work-log", ".list"]},
+        {"/next/changes", [".page", ".work-log"]},
+        {"/next/package/stdlib", [".page", ".work-log", ".list"]},
+        {"/next/tests", [".page", ".work-log", ".list"]}
+      ]
+
+      for {path, panes} <- screens, reduce: conn do
+        conn ->
+          conn
+          |> visit(path)
+          |> assert_has(".phx-connected #work-cm .cm-content")
+          |> evaluate(scrolled, fn found ->
+            assert %{"seen" => seen, "window" => 0, "loose" => []} = found, path
+            assert seen == Enum.map(panes, &[&1, true, 0]), path
+          end)
+      end
+    end
+  end
+
   @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
   test "on a phone the Workspace takes little room until something is in it", %{conn: conn} do
     high = "document.querySelector('.work').getBoundingClientRect().height"
@@ -859,6 +922,77 @@ defmodule BtAttachWeb.NextBrowserTest do
     defp undone_turn do
       %{entries: entries} = BtAttach.Agent.Conversation.snapshot()
       Enum.find(entries, &(&1.kind == :question)).turn
+    end
+
+    @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
+    test "on a phone the box stays whole below a long to-do list and a tall banner", %{conn: conn} do
+      # Whether the box is in the panel and the panel in the window, and what stands over it scrolls.
+      whole = """
+      (() => {
+        const box = document.getElementById("agent-form").getBoundingClientRect()
+        const panel = document.querySelector(".work").getBoundingClientRect()
+        const over = document.querySelector(".over-box")
+        const bar = document.querySelector(".work-bar").getBoundingClientRect()
+        return [box.top >= bar.bottom, box.bottom <= panel.bottom, panel.bottom <= innerHeight,
+          over.clientHeight > 40, over.scrollHeight > over.clientHeight]
+      })()
+      """
+
+      conn
+      |> visit("/next/code/Collection")
+      |> assert_has(".phx-connected #box")
+      |> to_agent()
+      |> evaluate(
+        """
+        (() => {
+          // As when something is listed.
+          document.querySelector(".work").classList.remove("fresh")
+          const box = document.getElementById("agent-in")
+          box.value = "a line\\n".repeat(12)
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+          const tasks = "<li>One more thing to do</li>".repeat(20)
+          document.querySelector(".over-box").innerHTML =
+            `<details class="todo" open><summary>To do</summary><ol>${tasks}</ol></details>`
+          return #{String.trim(whole)}
+        })()
+        """,
+        &assert(&1 == [true, true, true, true, true])
+      )
+      |> evaluate(
+        """
+        (() => {
+          const banner = document.createElement("div")
+          banner.className = "banner"
+          banner.style.height = "430px"
+          document.querySelector(".body").before(banner)
+          return #{String.trim(whole)}.slice(0, 3)
+        })()
+        """,
+        &assert(&1 == [true, true, true])
+      )
+    end
+
+    @tag browser_context_opts: [viewport: %{width: 844, height: 390}, has_touch: true]
+    test "a picture and a long question leave the button in a phone on its side", %{conn: conn} do
+      conn
+      |> visit("/next/code/Collection")
+      |> assert_has(".phx-connected #box")
+      |> to_agent()
+      |> evaluate(
+        """
+        (() => {
+          document.querySelector(".work").classList.remove("fresh")
+          const box = document.getElementById("agent-in")
+          box.value = "a line\\n".repeat(12)
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+          const picture = `<li><img alt=""></li>`
+          document.getElementById("agent-form")
+            .insertAdjacentHTML("afterbegin", `<ul class="pictures">${picture}</ul>`)
+          return innerHeight - document.getElementById("agent-send").getBoundingClientRect().bottom
+        })()
+        """,
+        &assert(&1 >= 0)
+      )
     end
 
     @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
