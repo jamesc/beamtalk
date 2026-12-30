@@ -330,7 +330,7 @@ pub(super) fn nested_tuple_needs_guard(pattern: &Pattern) -> bool {
 /// - `#{}` names no key, so it matches a `Dictionary` alone: a map with
 ///   neither class key.
 /// - a pattern with a key that the runtime keeps inside a value of a class
-///   ([`routing::private_keys`], [`routing::private_value`]) must not match
+///   ([`routing::private_keys`], [`routing::private_values`]) must not match
 ///   that value. A `Value` with such a field still matches. Other keys need no
 ///   guard.
 pub(super) fn map_pattern_guard(
@@ -396,32 +396,45 @@ pub(super) fn map_keys_guard<'k>(
             let tag = value_of(sentinel_tags::CLASS_TAG);
             form::call("erlang", "=/=", [tag, leaf::atom(class.class)])
         });
-    let other_values = keys
+    // The value may lack `key`, so the test of its tuple asks for the key first.
+    let other_values = routing::private_values()
         .iter()
-        .filter_map(|key| routing::private_value(key))
-        .map(|private| {
+        .filter(|value| keys.iter().any(|key| value.private.contains(key)))
+        .map(|value| {
             let is_private = form::call(
                 "erlang",
                 "is_record",
                 [
-                    value_of(private.key),
-                    leaf::atom(private.tag),
-                    leaf::int_lit(private.size),
+                    value_of(value.key),
+                    leaf::atom(value.tag),
+                    leaf::int_lit(value.size),
                 ],
             );
-            form::call("erlang", "not", [is_private])
+            true_unless(
+                has_key(subject, value.key),
+                form::call("erlang", "not", [is_private]),
+            )
         });
     let mut tests = other_classes.chain(other_values);
     let first = tests.next()?;
     let of_no_such_class = and_all(first, tests.collect());
-    Some(form::case_of(
+    Some(true_unless(
         has_key(subject, sentinel_tags::CLASS_TAG),
+        of_no_such_class,
+    ))
+}
+
+/// `then` where `condition` holds, else `'true'`. `then` may use what
+/// `condition` proves: `and` runs both sides.
+fn true_unless(condition: Document<'static>, then: Document<'static>) -> Document<'static> {
+    form::case_of(
+        condition,
         [
-            form::clause([true_doc()], None, of_no_such_class, form::Layout::Flat),
+            form::clause([true_doc()], None, then, form::Layout::Flat),
             form::clause([false_doc()], None, true_doc(), form::Layout::Flat),
         ],
         form::Layout::Flat,
-    ))
+    )
 }
 
 /// The guard of a pattern over `subject`, leaving out what stands inside it:

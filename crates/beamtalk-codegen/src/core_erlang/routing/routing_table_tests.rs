@@ -177,10 +177,11 @@ fn render(fixture: &Value) -> String {
     {
         writeln!(
             out,
-            "    PrivateValue {{ key: {:?}, tag: {:?}, size: {} }},",
+            "    PrivateValue {{ key: {:?}, tag: {:?}, size: {}, private: {} }},",
             str_field(value, "key"),
             str_field(value, "tag"),
-            value["size"].as_u64().expect("`size` is a number")
+            value["size"].as_u64().expect("`size` is a number"),
+            str_slice(&str_list(value, "private"))
         )
         .expect("write to String");
     }

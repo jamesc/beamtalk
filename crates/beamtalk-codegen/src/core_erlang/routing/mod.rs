@@ -130,14 +130,15 @@ pub(in crate::core_erlang) struct PrivateKeys {
     pub(in crate::core_erlang) declared: &'static [&'static str],
 }
 
-/// A private key of a class whose values have the name of their subclass, so
-/// the value under the key tells it: a tuple `tag` of `size` that no program
-/// has as a value of its own (BT-7449).
+/// The private keys of a class whose values have the name of their subclass.
+/// Such a value tells itself: under `key` it holds a tuple `tag` of `size` that
+/// no program has as a value of its own (BT-7449).
 #[derive(Debug)]
 pub(in crate::core_erlang) struct PrivateValue {
     pub(in crate::core_erlang) key: &'static str,
     pub(in crate::core_erlang) tag: &'static str,
     pub(in crate::core_erlang) size: i64,
+    pub(in crate::core_erlang) private: &'static [&'static str],
 }
 
 /// Every fixture row, in fixture order.
@@ -192,9 +193,9 @@ pub(in crate::core_erlang) fn private_keys() -> &'static [PrivateKeys] {
     table::PRIVATE_KEYS
 }
 
-/// The private key `key` that its value tells, if it is one.
-pub(in crate::core_erlang) fn private_value(key: &str) -> Option<&'static PrivateValue> {
-    table::PRIVATE_VALUES.iter().find(|value| value.key == key)
+/// The kinds of value that a tuple under a key tells, in fixture order.
+pub(in crate::core_erlang) fn private_values() -> &'static [PrivateValue] {
+    table::PRIVATE_VALUES
 }
 
 /// Selectors `beamtalk_message_dispatch:send/3` rewrites before it classifies

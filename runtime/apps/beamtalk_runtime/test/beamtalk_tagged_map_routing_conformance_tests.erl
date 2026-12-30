@@ -264,37 +264,90 @@ reserved_tuples_are_not_tuples() ->
 
 %% BT-7449: a map pattern reads only the fields that a class declares. The compiler
 %% writes that test only for a pattern with a private key, so the fixture has to name
-%% each one. The keys come from the runtime's code: every map there that has a class
-%% name as a literal, and the class's own declaration.
+%% each one. The keys come from the runtime's code: the maps there that are built with
+%% a class name, and the updates in the same modules, which may add a key to one.
 private_keys_are_all_keys_that_no_class_declares() ->
-    Written = maps:groups_from_list(
+    Modules = [written(Beam) || Beam <- runtime_beams()],
+    Fixture = maps:remove('Bag', private_keys()),
+    Built = maps:groups_from_list(
         fun({Class, _}) -> Class end,
         fun({_, Keys}) -> Keys end,
-        lists:append([tagged_maps(Beam) || Beam <- runtime_beams()])
-    ),
-    {Variable, Literal} = maps_partition(fun(Class) -> Class =:= '$variable' end, Written),
-    Found = maps:filtermap(
-        fun(Class, KeyLists) ->
-            case lists:usort(lists:append(KeyLists)) -- declared(Class) of
-                [] -> false;
-                Private -> {true, Private}
-            end
-        end,
-        Literal
+        lists:append([Maps || {_, Maps, _} <- Modules])
     ),
     %% The scan sees the runtime at all.
-    ?assertMatch(#{'Queue' := [queue]}, Found),
-    Fixture = private_keys(),
-    ?assertEqual(Found, maps:map(fun(_, {Private, _}) -> Private end, maps:remove('Bag', Fixture))),
-    maps:foreach(
-        fun(Class, {_, Declared}) -> ?assertEqual({Class, declared(Class)}, {Class, Declared}) end,
-        maps:remove('Bag', Fixture)
-    ),
-    %% A map whose class is known only at run time: its value has to tell a private key.
+    ?assertMatch(#{'Queue' := [[queue]]}, Built),
+    Unnamed = [
+        {Class, Missing}
+     || {Class, KeyLists} <- maps:to_list(Built),
+        Missing <- [lists:usort(lists:append(KeyLists)) -- known_keys(Class, Fixture)],
+        Missing =/= []
+    ],
+    ?assertEqual([], Unnamed),
+    %% An update names no class, so its key has to be one of a class that the module
+    %% builds, or stand in `other_updates/0`.
     ?assertEqual(
-        lists:sort(maps:keys(private_values())),
-        lists:usort(lists:append(lists:append(maps:values(Variable))))
+        lists:sort(other_updates()),
+        lists:sort([
+            {Module, Key}
+         || {Module, Maps, Updated} <- Modules,
+            Maps =/= [],
+            Known <- [lists:append([known_keys(Class, Fixture) || {Class, _} <- Maps])],
+            Key <- Updated,
+            not lists:member(Key, Known)
+        ])
+    ),
+    %% And the fixture names no key that nothing writes.
+    maps:foreach(
+        fun(Class, {Private, Declared}) ->
+            Written = lists:append([
+                lists:append([Updated | [Keys || {C, Keys} <- Maps, C =:= Class]])
+             || {_, Maps, Updated} <- Modules, lists:keymember(Class, 1, Maps)
+            ]),
+            ?assertEqual({Class, []}, {Class, Private -- Written}),
+            ?assertEqual({Class, declared(Class)}, {Class, Declared})
+        end,
+        Fixture
     ).
+
+%% The keys that a value of `Class` may have. A map whose class is known only at run
+%% time has to tell its private keys by a value (`private_values`).
+known_keys('$variable', _Fixture) ->
+    lists:append([Private || {_, _, Private} <- maps:values(private_values())]);
+known_keys(Class, Fixture) ->
+    {Private, _} = maps:get(Class, Fixture, {[], []}),
+    Private ++ declared(Class).
+
+%% Updates in those modules of a map that is no value of a class: the details of an
+%% error, a log's metadata, a report. The proxy updates the `error` of an exception,
+%% which it doesn't build; that key is private already.
+other_updates() ->
+    [
+        {beamtalk_erlang_proxy, error},
+        {beamtalk_exception_handler, pretty_printer},
+        {beamtalk_exception_handler, reason},
+        {beamtalk_exception_handler, segment},
+        {beamtalk_exception_handler, signalled_class},
+        {beamtalk_exception_handler, stacktrace},
+        {beamtalk_file, absolute},
+        {beamtalk_file, actualMode},
+        {beamtalk_file, entries},
+        {beamtalk_file, invalidNames},
+        {beamtalk_file, offset},
+        {beamtalk_file, reason},
+        {beamtalk_file, target},
+        {beamtalk_process_navigation, waitsFor},
+        {beamtalk_property, case_mark},
+        {beamtalk_property, has_value},
+        {beamtalk_property, ms},
+        {beamtalk_property, outcome},
+        {beamtalk_session_primitives, connections},
+        {beamtalk_stack_frame, block},
+        {beamtalk_stack_frame, class},
+        {beamtalk_stack_frame, class_side},
+        {beamtalk_stack_frame, selector},
+        {beamtalk_supervisor_children, domain},
+        {beamtalk_supervisor_children, supervisor}
+    ].
 
 %% `Bag` is a compiled class that declares its `counts`. They are private all the same.
 private_keys_name_every_collection() ->
@@ -319,7 +372,7 @@ private_values_are_as_the_runtime_builds_them() ->
     ),
     lists:foreach(
         fun({Key, Value}) ->
-            {Tag, Size} = maps:get(Key, private_values()),
+            {Tag, Size, _} = maps:get(Key, private_values()),
             ?assert(is_record(maps:get(Key, Value), Tag, Size), Key)
         end,
         [{error, Exception}, {ref, Announcer}]
@@ -333,22 +386,21 @@ private_keys() ->
      || #{<<"class">> := Class, <<"private">> := Private, <<"declared">> := Declared} <- Classes
     }.
 
-%% `#{Key => {Tag, Size}}` of the fixture.
+%% `#{Key => {Tag, Size, Private}}` of the fixture.
 private_values() ->
     #{<<"private_values">> := Values} = fixture(),
     #{
-        binary_to_atom(Key, utf8) => {binary_to_atom(Tag, utf8), Size}
-     || #{<<"key">> := Key, <<"tag">> := Tag, <<"size">> := Size} <- Values
+        binary_to_atom(Key, utf8) => {binary_to_atom(Tag, utf8), Size, atoms(Private)}
+     || #{
+            <<"key">> := Key,
+            <<"tag">> := Tag,
+            <<"size">> := Size,
+            <<"private">> := Private
+        } <- Values
     }.
 
 declared(Class) ->
     lists:sort(beamtalk_class_instantiation:declared_fields(Class, #{})).
-
-maps_partition(Pred, Map) ->
-    {
-        maps:filter(fun(Key, _) -> Pred(Key) end, Map),
-        maps:filter(fun(Key, _) -> not Pred(Key) end, Map)
-    }.
 
 %% The native modules. Read from disk: `code:which/1` has no path for a module that is
 %% compiled for coverage.
@@ -358,38 +410,50 @@ runtime_beams() ->
      || App <- [beamtalk_runtime, beamtalk_stdlib, beamtalk_workspace]
     ]).
 
-%% `[{Class, Keys}]` for each map in the module that is built with a class name.
-%% A key with `$beamtalk_` in front is a mark of the runtime, not a name to read.
-tagged_maps(Beam) ->
-    {ok, {_, [{abstract_code, {raw_abstract_v1, Forms}}]}} =
+%% `{Module, [{Class, Keys}], UpdatedKeys}`: each map that the module builds with a
+%% class name, and the keys of its map updates. A key with `$` in front is a mark of
+%% the runtime, not a name to read.
+written(Beam) ->
+    {ok, {Module, [{abstract_code, {raw_abstract_v1, Forms}}]}} =
         beam_lib:chunks(Beam, [abstract_code]),
-    tagged_maps_in(Forms).
+    Maps = maps_in(Forms),
+    {
+        Module,
+        [
+            {class_in(Pairs), keys_in(Pairs)}
+         || {_, Pairs} <- Maps, lists:keymember('$beamtalk_class', 1, Pairs)
+        ],
+        lists:usort(lists:append([keys_in(Pairs) || {update, Pairs} <- Maps]))
+    }.
 
-tagged_maps_in({map, _, Fields}) ->
-    tagged_map(Fields) ++ tagged_maps_in(Fields);
-tagged_maps_in({map, _, Base, Fields}) ->
-    tagged_map(Fields) ++ tagged_maps_in(Base) ++ tagged_maps_in(Fields);
-tagged_maps_in(Tuple) when is_tuple(Tuple) ->
-    tagged_maps_in(tuple_to_list(Tuple));
-tagged_maps_in([First | Rest]) ->
-    tagged_maps_in(First) ++ tagged_maps_in(Rest);
-tagged_maps_in(_) ->
+maps_in({map, _, Fields}) ->
+    [{new, pairs(Fields)} | maps_in(Fields)];
+maps_in({map, _, Base, Fields}) ->
+    [{update, pairs(Fields)} | maps_in(Base) ++ maps_in(Fields)];
+maps_in({call, _, {remote, _, {atom, _, maps}, {atom, _, put}}, [Key, Value, Base]}) ->
+    [{update, pairs([{map_field_assoc, 0, Key, Value}])} | maps_in([Key, Value, Base])];
+maps_in(Tuple) when is_tuple(Tuple) ->
+    maps_in(tuple_to_list(Tuple));
+maps_in([First | Rest]) ->
+    maps_in(First) ++ maps_in(Rest);
+maps_in(_) ->
     [].
 
-tagged_map(Fields) ->
-    %% `=>` only: a type and a pattern have `:=`.
-    Pairs = [{Key, Value} || {map_field_assoc, _, {atom, _, Key}, Value} <- Fields],
-    Keys = [
-        Key
-     || {Key, _} <- Pairs,
-        not lists:prefix("$beamtalk_", atom_to_list(Key)),
-        Key =/= '__class_mod__'
-    ],
+%% `=>` only: a type and a pattern have `:=`, and an update with it adds no key.
+pairs(Fields) ->
+    [{Key, Value} || {map_field_assoc, _, {atom, _, Key}, Value} <- Fields].
+
+class_in(Pairs) ->
     case lists:keyfind('$beamtalk_class', 1, Pairs) of
-        {_, {atom, _, Class}} -> [{Class, Keys}];
-        {_, _} -> [{'$variable', Keys}];
-        false -> []
+        {_, {atom, _, Class}} -> Class;
+        {_, _} -> '$variable'
     end.
+
+keys_in(Pairs) ->
+    [
+        Key
+     || {Key, _} <- Pairs, hd(atom_to_list(Key)) =/= $$, Key =/= '__class_mod__'
+    ].
 
 %% BT-4473: `beamtalk_behaviour_intrinsics:isKindOfBuiltin/3` answers the
 %% compiler's representation test only for a plain value; every other reserved

@@ -103,6 +103,48 @@ TestCase subclass: Bt7449PrivateKeysTest
     ]
     self assert: found equals: {#worker, #a}
 
+  // The runtime adds these keys after it has built the value.
+  added: value =>
+    value match: [
+      #{#raw_stacktrace => _} -> #raw_stacktrace;
+      #{#erlang_class => _} -> #erlang_class;
+      #{#visible => _} -> #visible;
+      #{#finalizer => _} -> #finalizer;
+      #{#asked => _} -> #asked;
+      #{#profile => _} -> #profile;
+      #{#siblings => _} -> #siblings;
+      _ -> 0
+    ]
+
+  testKeysThatTheRuntimeAddsLater =>
+    e := self caught: [1 / 0]
+    self
+      assert: (self added: e)
+      equals: 0
+    self
+      assert: (self added: (self caught: [self error: "a"]))
+      equals: 0
+    self
+      assert: (self added: e stackTrace first)
+      equals: 0
+    self
+      assert: (self kindRaisedBy: [
+        #{#erlang_class => c} := self identity: e
+        c
+      ]
+      )
+      equals: #key_error
+    self
+      assert: (self added: #{#erlang_class => 1})
+      equals: #erlang_class
+    self
+      assert: (self added: #{#raw_stacktrace => 1})
+      equals: #raw_stacktrace
+
+  testAValueWithSuchAFieldAndNoErrorMatches =>
+    own := Bt7449Traced erlang_class: 5
+    self assert: (self added: own) equals: #erlang_class
+
   testInsideOtherPatterns =>
     probe := [:inner |
       #(

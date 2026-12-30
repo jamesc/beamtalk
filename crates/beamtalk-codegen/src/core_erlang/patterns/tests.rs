@@ -539,8 +539,10 @@ fn map_pattern_guard_only_where_a_private_key_could_match() {
         "Got: {mixed}"
     );
     // An exception has the name of its own class, so its record tells it.
-    let error = guard(&["error"]).expect("an exception holds `error`");
-    assert!(error.contains("'beamtalk_error'"), "Got: {error}");
+    for key in ["error", "raw_stacktrace", "erlang_class"] {
+        let guard = guard(&[key]).expect("an exception holds the key");
+        assert!(guard.contains("'beamtalk_error'"), "{key}: {guard}");
+    }
     let data = guard(&["data"]).expect("an Array holds `data`");
     assert!(
         data.contains("'Array'") && !data.contains("'Set'"),

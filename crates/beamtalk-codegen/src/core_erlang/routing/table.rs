@@ -64,26 +64,26 @@ pub(super) static PRIVATE_KEYS: &[PrivateKeys] = &[
     PrivateKeys { class: "Ets", private: &["table"], declared: &[] },
     PrivateKeys { class: "FileHandle", private: &["cursor", "fd", "mode", "path", "state"], declared: &[] },
     PrivateKeys { class: "Inspector", private: &["available", "kind", "node", "page", "parent", "path", "pid", "provenance", "subject"], declared: &[] },
-    PrivateKeys { class: "PendingCall", private: &["class", "name", "owner", "receiver", "request", "selector"], declared: &[] },
+    PrivateKeys { class: "PendingCall", private: &["asked", "class", "name", "owner", "receiver", "request", "selector"], declared: &[] },
     PrivateKeys { class: "Queue", private: &["queue"], declared: &[] },
     PrivateKeys { class: "Random", private: &["state"], declared: &[] },
     PrivateKeys { class: "Regex", private: &["compiled", "source"], declared: &[] },
     PrivateKeys { class: "ReplyTo", private: &["answered", "from"], declared: &[] },
     PrivateKeys { class: "Session", private: &["id", "meta", "pid"], declared: &[] },
-    PrivateKeys { class: "StackFrame", private: &["arity", "class_name", "file", "function", "line", "module", "package"], declared: &[] },
-    PrivateKeys { class: "Stream", private: &["description", "generator", "peek_key"], declared: &[] },
+    PrivateKeys { class: "StackFrame", private: &["arity", "class_name", "file", "function", "line", "module", "package", "visible"], declared: &[] },
+    PrivateKeys { class: "Stream", private: &["description", "finalizer", "generator", "peek_key"], declared: &[] },
     PrivateKeys { class: "Subscription", private: &["ref"], declared: &[] },
-    PrivateKeys { class: "SupervisionNode", private: &["parent_pid", "restartIntensity", "strategy", "truncated"], declared: &["behaviourClass", "childCount", "kind", "node", "pid", "registeredName"] },
+    PrivateKeys { class: "SupervisionNode", private: &["parent_pid", "restartIntensity", "siblings", "strategy", "truncated"], declared: &["behaviourClass", "childCount", "kind", "node", "pid", "registeredName"] },
     PrivateKeys { class: "SystemAnnouncer", private: &["ref"], declared: &[] },
-    PrivateKeys { class: "TestResult", private: &["duration", "failed", "passed", "skipped", "tests", "total"], declared: &[] },
+    PrivateKeys { class: "TestResult", private: &["duration", "failed", "passed", "profile", "skipped", "tests", "total"], declared: &[] },
     PrivateKeys { class: "Timer", private: &["actor", "later", "pid", "tref"], declared: &[] },
     PrivateKeys { class: "Uuid", private: &["bytes"], declared: &[] },
 ];
 
 #[rustfmt::skip]
 pub(super) static PRIVATE_VALUES: &[PrivateValue] = &[
-    PrivateValue { key: "error", tag: "beamtalk_error", size: 7 },
-    PrivateValue { key: "ref", tag: "beamtalk_announcer", size: 2 },
+    PrivateValue { key: "error", tag: "beamtalk_error", size: 7, private: &["erlang_class", "error", "raw_stacktrace"] },
+    PrivateValue { key: "ref", tag: "beamtalk_announcer", size: 2, private: &["ref"] },
 ];
 
 /// Selectors the dynamic entry point rewrites before classifying the receiver.
