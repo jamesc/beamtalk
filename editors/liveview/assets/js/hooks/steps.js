@@ -17,7 +17,8 @@ const push = history.pushState
 // of its own it would lead nowhere: LiveView doesn't act on a way back to the same address.
 history.pushState = function (state, title, url) {
   if (new URL(url ?? "", location.href).href === location.href) {
-    this.replaceState(state, title, url)
+    // LiveView counted a step. The page keeps its number: the one ahead may have the next.
+    this.replaceState({ ...state, position: number() }, title, url)
   } else {
     push.call(this, state, title, url)
     added = true

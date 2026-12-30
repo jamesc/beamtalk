@@ -232,6 +232,26 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> click("#arrows button:first-child")
     |> refute_has("#open-method")
     |> evaluate(@steps, &assert(&1 == [false, "Forward to Collection » collect:"]))
+    |> click("#arrows button:last-child")
+    |> assert_has("#open-method .bt-code .ln")
+    # Also with a page to go forward to, which keeps its own place and name.
+    |> many_classes()
+    |> follow(".page a[href^='/next/uses/collect']")
+    |> assert_has("h1", text: "collect:")
+    # This page is too short to be scrolled.
+    |> scroll(0, 10)
+    |> click("#arrows button:first-child")
+    |> assert_has("#open-method .bt-code .ln")
+    |> scroll(150, 80)
+    |> evaluate(again)
+    |> evaluate(@steps, &assert(&1 == ["Back to Collection", "Forward to collect:"]))
+    |> click("#arrows button:last-child")
+    |> assert_has("h1", text: "collect:")
+    |> evaluate(@scrolled, &assert(&1 == [0, 10]))
+    |> evaluate(@steps, &assert(&1 == ["Back to Collection » collect:", false]))
+    |> click("#arrows button:first-child")
+    |> assert_has("#open-method .bt-code .ln")
+    |> evaluate(@scrolled, &assert(&1 == [150, 80]))
   end
 
   test "a new way, another tab and a page loaded again keep the arrows right", %{conn: conn} do
