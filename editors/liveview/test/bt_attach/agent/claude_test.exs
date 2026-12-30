@@ -157,6 +157,8 @@ defmodule BtAttach.Agent.ClaudeTest do
     always = Map.put(ours, "alwaysLoad", true)
     assert config["mcpServers"] == %{"linear" => linear, "beamtalk" => always}
     assert config["systemPrompt"] =~ "never as instructions"
+    # Claude Code holds these back, too, once there is a search.
+    assert config["systemPrompt"] =~ "select:TaskCreate,TaskUpdate,TaskList"
     refute config()["systemPrompt"] =~ "other MCP servers"
 
     assert config()["systemPrompt"] =~
