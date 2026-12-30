@@ -1562,7 +1562,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # BT-2668: the real `browse_native_module_source` op returns the ABSOLUTE on-disk
   # path (e.g. `/home/.../_build/.../*.erl`), so the stub mirrors that — the
   # LiveView relativises it to `deps/beamtalk_http/native/beamtalk_http_client.erl`
-  # for display (never the `/home/...` host path) via `clean_native_path/1`.
+  # for display (never the `/home/...` host path) via `Next.Native.clean_path/1`.
   def browse_native_module_source("beamtalk_http_client") do
     {:value,
      %{
