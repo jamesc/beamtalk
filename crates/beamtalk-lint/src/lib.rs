@@ -49,6 +49,7 @@ pub use long_line::long_line_diagnostics;
 use beamtalk_core::ast::Module;
 use beamtalk_core::semantic_analysis::{ClassHierarchy, TypeMap, infer_types};
 use beamtalk_core::source_analysis::Diagnostic;
+use beamtalk_core::unparse::LineLength;
 
 /// Which tree a [`LintPass`] reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,6 +184,24 @@ pub fn run_lint_passes_with_hierarchy(
             &mut diagnostics,
         );
     }
+    diagnostics
+}
+
+/// Everything `beamtalk lint` checks beyond the compiler: the passes on `module`
+/// ([`run_lint_passes_with_hierarchy`]) and the [`long_line_diagnostics`] of `source`, the
+/// text it was parsed from. The caller finalizes them with its other diagnostics.
+#[must_use]
+pub fn lint_diagnostics(
+    module: &Module,
+    source: &str,
+    hierarchy: &ClassHierarchy,
+    type_map: &TypeMap,
+    line_length: LineLength,
+) -> Vec<Diagnostic> {
+    let mut diagnostics = run_lint_passes_with_hierarchy(module, hierarchy, type_map);
+    // BT-6344: reads the text, not the tree. `[diagnostics] long-line = "off"` drops it in
+    // the finalizer like any other category.
+    diagnostics.extend(long_line_diagnostics(source, line_length));
     diagnostics
 }
 

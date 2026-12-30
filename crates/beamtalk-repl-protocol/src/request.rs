@@ -62,6 +62,7 @@ pub const READ_ONLY_OPS: &[&str] = &[
     "list-tests",
     "project-tests",
     "changes",
+    "unsaved-files",
     "info",
     "git-branch",
     "git-status",
@@ -724,6 +725,13 @@ impl RequestBuilder {
     #[must_use]
     pub fn changes() -> serde_json::Value {
         Self::no_param("changes")
+    }
+
+    /// Build an `unsaved-files` request: the files that a `flush` would change, with the text
+    /// each would have.
+    #[must_use]
+    pub fn unsaved_files() -> serde_json::Value {
+        Self::no_param("unsaved-files")
     }
 
     /// Build an `info` request: version, node, workspace id and the settings
@@ -2008,6 +2016,7 @@ mod tests {
             RequestBuilder::nodes(),
             RequestBuilder::flush(FlushScope::Class("C"), true),
             RequestBuilder::changes(),
+            RequestBuilder::unsaved_files(),
             RequestBuilder::info(),
             RequestBuilder::test_class("C"),
             RequestBuilder::test_file("f"),

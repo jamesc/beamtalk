@@ -8,6 +8,18 @@
   >
   </div>
   <header class="bar">
+    <%!-- Only the desktop app shows them: a browser has its own. --%>
+    <div
+      id="arrows"
+      class="arrows in-app"
+      phx-hook="Steps"
+      phx-update="ignore"
+      data-address={@address}
+      data-title={@page_title}
+    >
+      <button type="button" disabled><.way /></button>
+      <button type="button" disabled><.way /></button>
+    </div>
     <strong class="project">{@project[:name] || "Beamtalk"}</strong>
     <%!-- In the desktop app, which opens its list of projects for this address
     (`links.rs`). The app marks the page; a browser shows only the name. --%>

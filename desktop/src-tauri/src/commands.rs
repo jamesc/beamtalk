@@ -503,7 +503,7 @@ fn open_window(
         }
     };
     let (by_navigation, by_new_window) = (list_over(label), list_over(label));
-    WebviewWindowBuilder::new(app, label, WebviewUrl::External(page))
+    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::External(page))
         .title(window_title(&discovery::workspace_name(workspace_id)))
         // Roomy for an IDE, where Tauri's own default is 800x600.
         .inner_size(1400.0, 900.0)
@@ -525,7 +525,12 @@ fn open_window(
         })
         .on_document_title_changed(|window, title| waits::title_changed(&window, &title))
         .build()
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    if let Err(e) = crate::mac::swipe_goes_back(&window) {
+        tracing::warn!(error = %e, "a swipe won't go back");
+    }
+    Ok(window)
 }
 
 /// The title of a workspace's window. The project comes first: it is what tells

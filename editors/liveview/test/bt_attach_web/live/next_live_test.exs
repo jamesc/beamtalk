@@ -1323,12 +1323,19 @@ defmodule BtAttachWeb.NextLiveTest do
     end
 
     test "the compiler's warnings stay with the method they are about", %{conn: conn} do
-      Stub.put_save_warnings(["Unused variable x.\nHint: Remove it."])
+      Stub.put_save_warnings([
+        "Unused variable x.\nHint: Remove it.",
+        %{lint: "Lint, line 2 of the method: unnecessary parentheses\nHint: Remove them"}
+      ])
+
       view = open(conn, @increment)
       view |> element("#open-method button", "Edit") |> render_click()
       view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 1"})
       note = view |> element("#open-method .amber") |> render()
-      assert note =~ "Accepted.\nWarning: Unused variable x.\nHint: Remove it."
+
+      assert note =~
+               "Accepted.\nWarning: Unused variable x.\nHint: Remove it.\n" <>
+                 "Lint, line 2 of the method: unnecessary parentheses\nHint: Remove them"
 
       view |> element(".sel", "value") |> render_click()
       assert has_element?(view, "#open-method")

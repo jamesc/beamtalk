@@ -1171,6 +1171,12 @@ impl ReplClient {
         self.send(&RequestBuilder::leave_tests(run)).await
     }
 
+    /// Send an `unsaved-files` operation: the files that a `flush` would change, with the
+    /// text each would have.
+    pub async fn unsaved_files(&self) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::unsaved_files()).await
+    }
+
     /// Send a `changes` operation: the workspace's `ChangeLog` entries.
     pub async fn changes(&self) -> Result<ReplResponse, String> {
         self.send(&RequestBuilder::changes()).await

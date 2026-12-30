@@ -460,6 +460,18 @@ ops() ->
             >>
         ),
         e(<<"changes">>, beamtalk_repl_ops_state, [], [], always, read),
+        e(
+            <<"unsaved-files">>,
+            beamtalk_repl_ops_state,
+            [],
+            [],
+            always,
+            read,
+            <<
+                "The files that a `flush` would change, each with the text it would have; `source` "
+                "is null for one that is deleted, and `error` says why a text can't be worked out."
+            >>
+        ),
         %% `admin`, so that an agent, which has `read` and `change`, can't name its own question.
         e(
             <<"agent-turn">>,

@@ -46,6 +46,14 @@ fn append_changelog_warnings(text: &mut String, value: Option<&serde_json::Value
     }
 }
 
+/// What `beamtalk lint` finds in the saved code and did not find before (BT-7491).
+fn append_lint_findings(text: &mut String, value: Option<&serde_json::Value>) {
+    for finding in beamtalk_repl_protocol::lint_findings(value) {
+        text.push('\n');
+        text.push_str(finding);
+    }
+}
+
 /// The text as it was recorded, when that is not the text that was sent (BT-7486): the
 /// agent's next edit starts from it.
 fn append_recorded_source(text: &mut String, value: Option<&serde_json::Value>) {
@@ -214,6 +222,7 @@ impl BeamtalkMcp {
             }
         }
         append_changelog_warnings(&mut text, response.value.as_ref());
+        append_lint_findings(&mut text, response.value.as_ref());
         append_recorded_source(&mut text, response.value.as_ref());
 
         timer.ok_text(text)
@@ -226,7 +235,7 @@ impl BeamtalkMcp {
     /// auto-prunes on workspace restart. Promote a successful spike by calling
     /// `save_method` with the same source.
     #[tool(
-        description = "Install a method for a trial: flush never writes it, and a restart drops it. To keep it, use save_method. It replaces whatever runs, so read the method first. Body: the whole method, header included: \"withdraw: amount => ...\".",
+        description = "Install a method for a trial: flush never writes it, and a restart drops it. To keep it, use save_method. It replaces whatever runs: read the method first. Body: the whole method, header included: \"withdraw: amount => ...\".",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn try_method(
@@ -327,6 +336,7 @@ impl BeamtalkMcp {
             .unwrap_or(&params.path);
         let mut text = format!("New class queued for {path}");
         append_changelog_warnings(&mut text, value);
+        append_lint_findings(&mut text, value);
         append_recorded_source(&mut text, value);
 
         timer.ok_text(text)
@@ -415,6 +425,7 @@ impl BeamtalkMcp {
             text.push_str(version);
         }
         append_changelog_warnings(&mut text, Some(&value));
+        append_lint_findings(&mut text, Some(&value));
 
         timer.ok_text(text)
     }
@@ -545,7 +556,7 @@ impl BeamtalkMcp {
     /// 0114 "Flush" reuses ADR 0113's tier verbatim, extended to genuinely
     /// multi-file staging).
     #[tool(
-        description = "Rename a class and the references to it in loaded code (load tests first). Files change only with a later flush with confirm_destructive.",
+        description = "Rename a class and the references to it in loaded code (load tests first). Files change only with a flush with confirm_destructive.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn rename_class(
@@ -595,7 +606,7 @@ impl BeamtalkMcp {
     /// review, never auto-rewritten. Memory-mutating only, joining
     /// `rename-class`/`remove-class` in the same Tier 2 flush gate.
     #[tool(
-        description = "Rename a method in the running system. Of its callers, only certain self and super sends change with it; change the others yourself. Files change only with a later flush with confirm_destructive. Instance side only.",
+        description = "Rename a method in the running system. Of its callers, only certain self and super sends change; change the rest yourself. Files change only with a flush with confirm_destructive. Instance side only.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn rename_method(

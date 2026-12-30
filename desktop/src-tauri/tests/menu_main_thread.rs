@@ -102,5 +102,12 @@ fn main() {
     // `build` has set the usual keys. The others parse too.
     menu::set_keys(&built, true).expect("the keys can be changed");
 
+    // On every platform, though only macOS shows them: their keys parse.
+    let steps = menu::step_items(app.handle()).expect("Back and Forward should build");
+    assert_eq!(
+        steps.map(|item| item.id().as_ref().to_string()),
+        [menu::BACK_ITEM_ID, menu::FORWARD_ITEM_ID]
+    );
+
     println!("menu_main_thread: ok");
 }

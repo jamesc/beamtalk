@@ -38,7 +38,7 @@ pub struct CompleteParams {
     /// Cursor position (byte offset into `code`). Defaults to `code.len()` if absent.
     /// The `code` string is truncated to this offset before forwarding to the REPL,
     /// enabling correct completions when the cursor is mid-expression.
-    #[schemars(description = "Byte offset into code (default: its end)")]
+    #[schemars(description = "Byte offset (default: the end)")]
     pub cursor: Option<usize>,
 }
 
@@ -192,6 +192,9 @@ pub struct LintParams {
     /// Mirror CLI `beamtalk lint --warnings-as-errors` (BT-4336).
     #[schemars(description = "Fail on warnings too")]
     pub warnings_as_errors: Option<bool>,
+    /// Check the workspace's unsaved edits too (BT-7491).
+    #[schemars(description = "Check the edits not flushed yet too")]
+    pub unsaved: Option<bool>,
 }
 
 /// Parameters for the `search_examples` MCP tool.

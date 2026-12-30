@@ -15,13 +15,19 @@ function run(platform, { pathname = "/next", root = { dataset: {} } } = {}) {
     back: () => (page.went = "back"),
     forward: () => (page.went = "forward"),
   }
-  new Function("addEventListener", "navigator", "history", "document", "location", "open", script)(
+  const names = ["addEventListener", "navigator", "history", "document", "location", "open"]
+  new Function(...names, "KeyboardEvent", script)(
     (type, listener) => page.listeners.push({ type, listener }),
     { platform },
     history,
     page.document,
     { pathname },
     (address) => (page.went = address),
+    class {
+      constructor(type, init) {
+        Object.assign(this, { type, ...init })
+      }
+    },
   )
   page.fire = (type, event) => {
     for (const each of page.listeners) if (each.type === type) each.listener(event)
@@ -49,15 +55,39 @@ function press(platform, keys, writingIn = null, pathname = "/next") {
 }
 
 test("the browser's keys go back and forward", () => {
-  assert.equal(press("MacIntel", { metaKey: true, key: "[" }), "back")
-  assert.equal(press("MacIntel", { metaKey: true, key: "]" }), "forward")
   assert.equal(press("Linux x86_64", { altKey: true, key: "ArrowLeft" }), "back")
   assert.equal(press("Linux x86_64", { altKey: true, key: "ArrowRight" }), "forward")
   assert.equal(press("Linux x86_64", { altKey: true, shiftKey: true, key: "ArrowLeft" }), null)
 })
 
+test("on macOS only the menu has the keys, so that one press is one step", () => {
+  assert.equal(press("MacIntel", { metaKey: true, key: "[" }), null)
+  assert.equal(press("MacIntel", { altKey: true, key: "ArrowLeft" }), null)
+})
+
+// What the menu says, while `writingIn` has the focus: where the window went, and what
+// key the editor got instead.
+function menu(steps, key, writingIn = null) {
+  const page = run("MacIntel")
+  let got = null
+  page.document.activeElement = {
+    closest: (selector) => (selector.includes(writingIn) ? {} : null),
+    dispatchEvent: (event) => (got = event),
+  }
+  page.fire("beamtalk:go", { detail: { steps, key } })
+  return [page.went, got && `${got.type} ${got.metaKey ? "Cmd" : ""}${got.key}`]
+}
+
+test("the menu goes back and forward, and leaves its keys to an editor", () => {
+  assert.deepEqual(menu(-1, true), ["back", null])
+  assert.deepEqual(menu(1, false), ["forward", null])
+  assert.deepEqual(menu(-1, true, ".cm-editor"), [null, "keydown Cmd["])
+  assert.deepEqual(menu(1, true, "textarea"), [null, "keydown Cmd]"])
+  // A click on the item always goes.
+  assert.deepEqual(menu(-1, false, ".cm-editor"), ["back", null])
+})
+
 test("a key pressed while writing does not leave the page", () => {
-  assert.equal(press("MacIntel", { metaKey: true, key: "[" }, ".cm-editor"), null)
   assert.equal(press("Linux x86_64", { altKey: true, key: "ArrowLeft" }, "textarea"), null)
   assert.equal(press("Linux x86_64", { altKey: true, key: "ArrowLeft" }, "input"), null)
 })

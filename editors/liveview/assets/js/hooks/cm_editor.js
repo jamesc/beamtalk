@@ -261,9 +261,16 @@ export const CmEditor = {
       this.view.focus()
     }
 
+    // LiveView sends a text once nothing was typed for a while (phx-debounce), and at once
+    // on `blur`, which the hidden field never gets. What leads away takes the focus first,
+    // except a step back or forward: it changes the address first.
+    this.sendNow = () => this.field.dispatchEvent(new Event("blur"))
+    this.host.addEventListener("focusout", this.sendNow)
+    window.addEventListener("phx:navigate", this.sendNow)
   },
 
   destroyed() {
+    if (this.sendNow) window.removeEventListener("phx:navigate", this.sendNow)
     if (this.view) this.view.destroy()
     if (this.el) delete this.el.cmView
     if (this.el?.dataset.focus === "true") focusPage()

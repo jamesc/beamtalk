@@ -53,6 +53,7 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     resolve_method_insertion/2,
     parse_errors/1,
     format_source/3,
+    lint_source/2,
     categorize_methods/2,
     leading_class_definition/1,
     replace_class_definition/3,
@@ -882,6 +883,21 @@ parse_errors(Source) ->
     {ok, binary()} | {error, atom(), binary()}.
 format_source(Source, SourceFile, Was) ->
     beamtalk_compiler_server:format_source(Source, SourceFile, Was).
+
+-doc """
+What `beamtalk lint' finds in `Source', the text of a class, and doesn't find in the text
+`was' (BT-7491): each finding as `t:beamtalk_compiler_server:lint/0', and the number of those
+that stood there before. What the compiler reports too is left out.
+
+Options, all but the first from what a compile gets: `was', absent for a new class;
+`class_name', `selector' and `is_class_method' for an edit of one method, whose findings
+then have their lines in it and are the only ones counted in `before'; `source_path';
+`stdlib_mode'; the class indexes.
+""".
+-spec lint_source(binary(), map()) ->
+    {ok, beamtalk_compiler_server:lints()} | {error, [map()]}.
+lint_source(Source, Options) ->
+    beamtalk_compiler_server:lint_source(Source, Options).
 
 -doc """
 The complete method definition for `Source' patching `Selector' (BT-4911).

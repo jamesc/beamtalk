@@ -372,7 +372,7 @@ fn join_within_limit(blocks: Vec<(&str, String)>, rest: &str) -> String {
 impl OfflineTools {
     /// Search the bundled example corpus for Beamtalk code examples.
     #[tool(
-        description = "Find Beamtalk code examples by keyword: syntax and idioms, before you write .bt code.",
+        description = "Find Beamtalk code examples by keyword, before you write .bt code.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn search_examples(

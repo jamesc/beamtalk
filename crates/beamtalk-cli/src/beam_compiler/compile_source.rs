@@ -203,8 +203,10 @@ pub fn report_alias_collisions(
         .package
         .alias_collisions(options.current_package.as_deref())
     {
-        let (path, source) =
-            beamtalk_package::lint_pipeline::alias_collision_report_target(&collision);
+        let (path, source) = beamtalk_package::lint_pipeline::alias_collision_report_target(
+            &collision,
+            &beamtalk_package::unsaved_sources::UnsavedSources::default(),
+        );
         crate::diagnostic::print_diagnostics_text(
             std::slice::from_ref(&collision.diagnostic),
             &path,

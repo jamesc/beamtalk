@@ -1371,12 +1371,14 @@ answer says so, and names what the new definition leaves out.
 """.
 -spec redefine_class(binary(), binary(), beamtalk_repl_state:state()) -> eval_result().
 redefine_class(ClassName, Definition, State) ->
+    Was = beamtalk_workspace_lint:text(ClassName),
     case beamtalk_repl_loader_redefine:redefine(ClassName, Definition) of
         {ok, #{definition := Recorded, methods := Methods} = Redefined} ->
             #{missing := Missing, warnings := Warnings} = Redefined,
-            Note = beamtalk_workspace_layout:recorded_note(
-                Definition, Recorded, beamtalk_refactor_support:current_author_context()
-            ),
+            Author = beamtalk_refactor_support:current_author_context(),
+            Note =
+                beamtalk_workspace_lint:notes(ClassName, Was, class, Author) ++
+                    beamtalk_workspace_layout:recorded_note(Definition, Recorded, Author),
             Kept =
                 case Methods of
                     1 -> <<"1 method kept">>;
@@ -1396,20 +1398,21 @@ redefine_class(ClassName, Definition, State) ->
     {ok, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}
     | {error, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}.
 handle_method_definition(MethodInfo, Warnings, Expression, State) ->
+    #{class_name := Class} = MethodInfo,
+    Was = beamtalk_workspace_lint:text(Class),
     case beamtalk_repl_loader:reload_method_definition(MethodInfo, Warnings, Expression, State) of
         {ok, Value, Output, AllWarnings, NewState} ->
-            #{class_name := Class, selector := Selector} = MethodInfo,
+            Selector = beamtalk_repl_protocol:to_binary(maps:get(selector, MethodInfo)),
             Side = beamtalk_repl_loader_changelog_entries:patch_side(
                 maps:get(is_class_method, MethodInfo, false)
             ),
-            Recorded = beamtalk_repl_ops_browse:method_source(
-                Class, Side, beamtalk_repl_protocol:to_binary(Selector)
-            ),
-            Note = beamtalk_workspace_layout:recorded_note(
-                list_to_binary(Expression),
-                Recorded,
-                beamtalk_refactor_support:current_author_context()
-            ),
+            Recorded = beamtalk_repl_ops_browse:method_source(Class, Side, Selector),
+            Author = beamtalk_refactor_support:current_author_context(),
+            Note =
+                beamtalk_workspace_lint:notes(Class, Was, {Side, Selector}, Author) ++
+                    beamtalk_workspace_layout:recorded_note(
+                        list_to_binary(Expression), Recorded, Author
+                    ),
             {ok, Value, Output, AllWarnings ++ Note, NewState};
         {error, _, _, _, _} = Error ->
             Error

@@ -118,6 +118,12 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .project { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project.in-app { margin-left: -8px; padding: 0 8px; line-height: 28px; border-radius: 7px; font-weight: 700; }
 .project.in-app:hover { background: var(--pick); }
+.arrows { flex: none; display: flex; margin-left: -8px; }
+.arrows button { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; color: var(--mute); }
+.arrows button:hover:enabled { background: var(--pick); color: var(--ink); }
+.arrows button:disabled { opacity: .4; }
+.arrows button + button svg { transform: scaleX(-1); }
+.arrows + .project + .project.in-app { margin-left: -6px; }
 html:not([data-app]) .in-app, html[data-app] :is(strong.project, .in-browser) { display: none; }
 .tabs { display: flex; gap: 4px; margin-right: auto; }
 .tab { min-height: 28px; padding: 0 10px; border-radius: 7px; color: var(--mute); display: inline-flex; align-items: center; gap: 6px; }

@@ -430,7 +430,7 @@ impl BeamtalkMcp {
 
     /// Unload a class from the workspace.
     #[tool(
-        description = "Remove a class from the workspace and stop its running actors. As with remove_class, a later flush with confirm_destructive deletes its file.",
+        description = "Remove a class from the workspace and stop its running actors. A later flush with confirm_destructive deletes its file.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn unload(
