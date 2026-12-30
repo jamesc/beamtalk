@@ -241,6 +241,10 @@ observer = ["beamtalk-observers"]                  # read-only, no eval
 # unmatched group -> DENY
 ```
 
+Of TOML the IDE reads comments, `[table]` names, and keys with a text in double quotes or a list of
+such texts on one line. It doesn't start with a file that has anything else, such as `oidc.issuer = "..."`,
+a key in quotes, or a key that is there twice, and names the line.
+
 Boot fails closed if OIDC is requested but a required key — or the role map — is
 missing (it will not start with broken auth). Roles may also be supplied by env
 (`BT_OIDC_ROLES_OWNER`, `BT_OIDC_ROLES_OBSERVER`, space/comma-separated) for a

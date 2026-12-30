@@ -12,12 +12,18 @@ defmodule BtAttachWeb.Live.Next.Tests do
   Tests run inside the system the page is attached to. When a supervisor of the
   project runs there, the application probably does, and a test that starts or stops
   something by the same name would hit it: `start/2` then asks first.
+
+  An edit can touch any test, so it makes every earlier result an old one (BT-7473). The
+  workspace announces each class and Erlang module that it loads or removes, whoever edited
+  it. `heard/3` numbers these, `compare/2` says which of them are edits, and a result is old
+  when its run began before the last one.
   """
 
   use BtAttachWeb, :html
 
   alias BtAttach.Facade
   alias BtAttachWeb.Live.Next.Changes
+  alias BtAttachWeb.Live.Next.ClassList
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Components
   alias BtAttachWeb.Live.Next.Paths
@@ -32,8 +38,19 @@ defmodule BtAttachWeb.Live.Next.Tests do
       tests_error: nil,
       tests_running: false,
       test_op_run: nil,
-      # What was run last: a class or `:all`.
+      # What was run last: a class, a list of classes, or `:all`.
       test_of: nil,
+      # How many loads of code the page has heard of, how many of them when the last run
+      # began, and which one was the last edit.
+      test_heard: 0,
+      test_at: 0,
+      test_edit: 0,
+      # The classes heard of since they were last read, with the number of the last news and
+      # whether tests ran then.
+      test_news: %{},
+      # The list of the test classes: its filter, and the groups that are folded.
+      test_filter: "",
+      test_closed: MapSet.new(),
       # The last result of each class, by name; nil for a failure of no class.
       test_runs: %{},
       # Whether to run them although the application runs: `%{of: _, running: names}`,
@@ -53,19 +70,108 @@ defmodule BtAttachWeb.Live.Next.Tests do
   run after a load doesn't run any more.
   """
   def forget(socket) do
-    kept = [:test_runs, :test_ask, :test_sure, :test_loaded, :test_warnings]
+    kept = [
+      :test_runs,
+      :test_news,
+      :test_ask,
+      :test_sure,
+      :test_loaded,
+      :test_warnings
+    ]
 
     socket
     |> assign(Map.take(init_assigns(), [:tests_error | kept]))
     |> assign(test_next: nil, test_load: nil)
   end
 
+  # ── Edits ───────────────────────────────────────────────────────────────────
+
+  @doc """
+  The workspace has loaded or removed a class (`:class`) or loaded an Erlang module
+  (`:native`), as `event` says.
+  """
+  def heard(%{assigns: %{test_heard: heard}} = socket, :native, event) do
+    if Map.get(event, :replaced, true),
+      do: assign(socket, test_heard: heard + 1, test_edit: heard + 1),
+      else: socket
+  end
+
+  def heard(%{assigns: %{test_heard: heard, test_news: news} = a} = socket, :class, event) do
+    class = with name when name != nil <- Map.get(event, :className), do: to_string(name)
+    news = Map.put(news, class, %{at: heard + 1, running: tests_run?(a)})
+    assign(socket, test_heard: heard + 1, test_news: news)
+  end
+
+  @doc """
+  The classes were read again, and were `before`: those with other code are edits. That a class
+  was loaded says little, as a load of tests loads every class of the project again, and
+  announces each twice.
+  """
+  def compare(%{assigns: %{rows: rows, test_news: news, test_heard: heard} = a} = socket, before) do
+    unread = %{at: heard + 1, running: tests_run?(a)}
+
+    edits =
+      for {class, row} <- edited(before, rows, news),
+          %{at: at, running: running} = Map.get(news, class, unread),
+          # A test can make a class, which has no file.
+          not running or row["source_file"] not in [nil, ""],
+          do: at
+
+    assign(socket,
+      test_news: %{},
+      test_edit: Enum.max([a.test_edit | edits]),
+      test_heard: Enum.max([heard | edits])
+    )
+  end
+
+  # `:test` in the Workspace panel runs as a command.
+  defp tests_run?(a), do: a.tests_running or a.work_load != nil
+
+  # The first time there is nothing to compare with.
+  defp edited([], _rows, _news), do: []
+
+  defp edited(before, rows, news) do
+    {files, before} = Enum.split_with(before, &TestFiles.unloaded?/1)
+    before = Map.new(before, &{&1["name"], &1})
+    now = for row <- rows, not TestFiles.unloaded?(row), into: %{}, do: {row["name"], row}
+    # Loaded for the first time, a class of a test file is no edit.
+    new = Map.drop(now, Enum.map(files, & &1["name"]))
+
+    for {class, row} <- Map.merge(new, before),
+        is_map_key(before, class) != is_map_key(now, class) or
+          other_code?(before[class]["code_md5"], now[class]["code_md5"], class, news),
+        do: {class, row}
+  end
+
+  # A class without a module has none, nor has any in an older workspace: its news has to do.
+  defp other_code?(_before, none, class, news) when none in [nil, :null],
+    do: is_map_key(news, class)
+
+  defp other_code?(before, now, _class, _news), do: before != now
+
+  @doc "Fold or unfold a group of the list."
+  def toggle(socket, key) do
+    update(socket, :test_closed, fn closed ->
+      if MapSet.member?(closed, key),
+        do: MapSet.delete(closed, key),
+        else: MapSet.put(closed, key)
+    end)
+  end
+
   # ── Running ─────────────────────────────────────────────────────────────────
 
   @doc """
-  Run the tests of `of`, or `:all`. Those that are not loaded are loaded first. Asks when
-  the application of the project runs in the same system, or when that is not known.
+  Run the tests of `of`: a class, `:all`, or `:failed` for the classes with a failed test.
+  Those that are not loaded are loaded first. Asks when the application of the project runs
+  in the same system, or when that is not known.
   """
+  def start(socket, :failed) do
+    case failed_classes(socket.assigns) do
+      [] -> {:noreply, socket}
+      classes -> start(socket, classes)
+    end
+  end
+
   def start(%{assigns: %{role: :owner}} = socket, of),
     do: socket |> assign(:test_sure, false) |> unless_running(of, false, &go/2)
 
@@ -134,11 +240,17 @@ defmodule BtAttachWeb.Live.Next.Tests do
   defp run(socket, of) do
     # `finish/2` can so tell a result from none. The earlier ones stay until then, also when
     # the run is stopped or fails.
-    socket = assign(socket, test_of: of, test_results: nil)
+    socket =
+      assign(socket,
+        test_of: of,
+        test_results: nil,
+        test_at: socket.assigns.test_heard,
+        test_loaded: false
+      )
 
     case of do
       :all -> {:noreply, TestRuns.run(socket, nil)}
-      class -> {:noreply, TestRuns.run(socket, class)}
+      classes -> {:noreply, TestRuns.run(socket, classes)}
     end
   end
 
@@ -206,44 +318,61 @@ defmodule BtAttachWeb.Live.Next.Tests do
   @doc "Take over what `TestRuns` was answered, once a run has ended."
   def finish(%{assigns: %{test_results: nil}} = socket), do: socket
 
-  def finish(%{assigns: %{test_of: of, test_results: results, rows: rows}} = socket) do
-    tests = results["tests"] || []
+  def finish(%{assigns: %{test_of: of, test_results: results, test_at: at}} = socket),
+    do:
+      socket
+      |> assign(:test_results, nil)
+      |> take(results["ran"] || of, results["tests"] || [], at)
+
+  @doc "Take over the `tests` of a run of `of`, before which the page had heard of `at` loads."
+  def take(%{assigns: %{rows: rows, test_runs: earlier}} = socket, of, tests, at) do
     known = loaded_classes(rows)
 
     {earlier, ran} =
-      if of == :all do
-        none = for class <- known, into: %{}, do: {class, []}
-        {%{}, Map.merge(none, Enum.group_by(tests, &class_of(&1, known)))}
+      if is_binary(of) do
+        {earlier, %{of => tests}}
       else
-        {socket.assigns.test_runs, %{of => tests}}
+        classes = if of == :all, do: known, else: of
+        none = Map.new(classes, &{&1, []})
+        earlier = if of == :all, do: %{}, else: earlier
+        {earlier, Map.merge(none, Enum.group_by(tests, &class_of(&1, known)))}
       end
 
     homes = homes(socket, ran)
-    ran = Map.new(ran, fn {class, tests} -> {class, result(class, tests, homes)} end)
-    assign(socket, test_runs: Map.merge(earlier, ran), test_results: nil)
+    ran = Map.new(ran, fn {class, tests} -> {class, result(rows, class, tests, homes, at)} end)
+    # The result is said now, and not that a load came before it.
+    assign(socket, test_runs: Map.merge(earlier, ran), test_loaded: false)
   end
 
   # A class whose tests crashed as a whole is one failure, with its name for a test's.
   defp class_of(%{"class" => class}, _known) when class not in [nil, ""], do: class
   defp class_of(%{"name" => name}, known), do: if(name in known, do: name)
 
-  defp result(class, tests, homes) do
-    count = fn status -> Enum.count(tests, &(&1["status"] == status)) end
+  defp result(rows, class, tests, homes, at) do
+    # Where the others come from isn't looked up: there can be hundreds.
+    inherits? = is_binary(class) and between(rows, class) != []
+
+    [failed, passed, skipped] =
+      for status <- ["fail", "pass", "skip"] do
+        for %{"status" => ^status, "name" => name} = test <- tests do
+          to =
+            if inherits? and status != "fail",
+              do: Paths.uses(name),
+              else: to(class, name, homes)
+
+          %{name: name, class: class, to: to, detail: test["detail"]}
+        end
+      end
 
     %{
+      at: at,
       total: length(tests),
-      passed: count.("pass"),
-      failed: count.("fail"),
-      skipped: count.("skip"),
-      failures:
-        for %{"status" => "fail", "name" => name} = test <- tests do
-          %{
-            name: name,
-            class: class,
-            to: to(class, name, homes),
-            detail: test["detail"]
-          }
-        end
+      passed: length(passed),
+      failed: length(failed),
+      skipped: length(skipped),
+      failures: failed,
+      passes: Enum.sort_by(passed, & &1.name),
+      skips: Enum.sort_by(skipped, & &1.name)
     }
   end
 
@@ -411,10 +540,18 @@ defmodule BtAttachWeb.Live.Next.Tests do
   def test_class?(rows, class),
     do: Enum.any?(rows, &(&1["name"] == class and &1["is_test"] == true))
 
-  @doc "The result of `of` (a class, or `:all` for what is known of all of them), or nil."
-  def result_of(%{test_runs: runs}, of) when is_binary(of), do: runs[of]
+  @doc "The classes that can be run and have a failed test, by name."
+  def failed_classes(%{rows: rows, test_runs: runs}),
+    do: Enum.filter(loaded_classes(rows), &match?(%{failed: failed} when failed > 0, runs[&1]))
 
-  def result_of(%{test_runs: runs, rows: rows}, :all) do
+  @doc """
+  The result of `of` (a class, or `:all` for what is known of all of them), or nil. `ran` is
+  how many classes it is of, and `old` how many of them ran before the last edit.
+  """
+  def result_of(%{test_runs: runs} = state, of) when is_binary(of),
+    do: with(%{} = run <- runs[of], do: Map.merge(run, %{ran: 1, old: old(state, run)}))
+
+  def result_of(%{test_runs: runs, rows: rows} = state, :all) do
     classes = classes(rows)
 
     case Map.take(runs, [nil | classes]) do
@@ -424,16 +561,16 @@ defmodule BtAttachWeb.Live.Next.Tests do
 
       runs ->
         for {_class, run} <- Enum.sort(runs),
-            reduce: %{total: 0, passed: 0, failed: 0, skipped: 0, failures: [], left: 0} do
+            reduce: %{total: 0, passed: 0, failed: 0, skipped: 0, ran: 0, old: 0} do
           sum ->
-            Map.merge(sum, run, fn
-              :failures, a, b -> a ++ b
-              _key, a, b -> a + b
-            end)
+            run = Map.merge(run, %{ran: 1, old: old(state, run)})
+            Map.new(sum, fn {key, n} -> {key, n + run[key]} end)
         end
         |> Map.put(:left, Enum.count(classes, &(not is_map_key(runs, &1))))
     end
   end
+
+  defp old(%{test_edit: edit}, %{at: at}), do: if(at < edit, do: 1, else: 0)
 
   @doc "What to say of the tests of `of`, as `{tone, text}`, or nil when nothing is known."
   def said(assigns, of) do
@@ -491,7 +628,8 @@ defmodule BtAttachWeb.Live.Next.Tests do
         {"mute", "No tests in it." <> besides(r)}
 
       r ->
-        {"good", "#{Changes.count(r.passed, "test")} passed." <> besides(r)}
+        {if(r.old > 0, do: "mute", else: "good"),
+         "#{Changes.count(r.passed, "test")} passed." <> besides(r)}
     end
   end
 
@@ -499,25 +637,33 @@ defmodule BtAttachWeb.Live.Next.Tests do
   defp besides(r) do
     skipped = if r.skipped > 0, do: " #{r.skipped} skipped."
     left = if (r[:left] || 0) > 0, do: " #{classes_text(r.left)} not run."
-    "#{skipped}#{left}"
+    "#{skipped}#{left}#{old_text(r)}"
   end
+
+  defp old_text(%{old: 0}), do: nil
+  defp old_text(%{old: ran, ran: ran}), do: " That was before the last edit."
+  defp old_text(%{old: old}), do: " #{classes_text(old)} ran before the last edit."
 
   defp classes_text(1), do: "1 class"
   defp classes_text(n), do: "#{n} classes"
 
   # Whether the run that is going on includes `of`, or the load that it comes after.
-  defp running?(%{tests_running: true, test_of: now}, of), do: of == :all or now in [:all, of]
+  defp running?(%{tests_running: true, test_of: now}, of), do: of == :all or covers?(now, of)
   defp running?(%{test_next: nil}, _of), do: false
 
   defp running?(%{test_next: next} = state, of),
     do: TestFiles.loading?(state) and (of == :all or next in [:all, of])
 
+  # Whether a run of `now` is one of `of` too.
+  defp covers?(now, of), do: now in [:all, of] or (is_list(now) and of in now)
+
   # One thing at a time.
   defp busy?(state), do: state.tests_running or TestFiles.loading?(state)
 
-  attr :of, :any, required: true, doc: "a class, or `:all`"
+  attr :of, :any, required: true, doc: "a class, `:all`, or `:failed` for those that failed"
   attr :id, :string, required: true
   attr :state, :map, required: true, doc: "the page's assigns"
+  attr :text, :string, default: nil, doc: "what the button says, where it is not only a sign"
 
   @doc """
   Run and, while they run, stop. One button, so that it keeps the focus; a second
@@ -526,10 +672,8 @@ defmodule BtAttachWeb.Live.Next.Tests do
   def control(assigns) do
     assigns =
       assign(assigns,
-        running: running?(assigns.state, assigns.of),
-        label:
-          if(assigns.of == :all, do: "Run all tests", else: "Run the tests of #{assigns.of}") <>
-            " in the running system"
+        running: stops?(assigns),
+        label: label(assigns) <> " in the running system"
       )
 
     ~H"""
@@ -537,15 +681,16 @@ defmodule BtAttachWeb.Live.Next.Tests do
       :if={@state.role == :owner}
       id={@id}
       type="button"
-      class="icon run"
+      class={["run", if(@text, do: "btn", else: "icon")]}
       phx-click={
         cond do
           @running -> "tests_stop"
           @of == :all -> "run_tests"
+          @of == :failed -> "run_failed_tests"
           true -> "run_test_class"
         end
       }
-      phx-value-class={@of != :all && @of}
+      phx-value-class={is_binary(@of) && @of}
       phx-throttle="400"
       disabled={(busy?(@state) and not @running) or (@of == :all and none?(@state) and not @running)}
       title={if @running, do: "Stop the tests", else: @label}
@@ -555,9 +700,26 @@ defmodule BtAttachWeb.Live.Next.Tests do
         <path :if={!@running} d="M4 2.2v9.6L12 7z" fill="currentColor" />
         <rect :if={@running} x="3" y="3" width="8" height="8" rx="1.5" fill="currentColor" />
       </svg>
+      {@text}
     </button>
     """
   end
+
+  defp label(%{of: :all}), do: "Run all tests"
+
+  defp label(%{of: :failed, state: state}),
+    do:
+      "Run the failed ones: the tests of #{state |> failed_classes() |> length() |> classes_text()}"
+
+  defp label(%{of: class}), do: "Run the tests of #{class}"
+
+  # Whether the button is there to stop what runs: with two for more than one class, the one
+  # that started it.
+  defp stops?(%{of: :failed, state: state}), do: state.tests_running and is_list(state.test_of)
+
+  defp stops?(%{of: of, text: text, state: state}),
+    do:
+      running?(state, of) and not (text != nil and state.tests_running and is_list(state.test_of))
 
   attr :of, :any, required: true
   attr :state, :map, required: true
@@ -591,6 +753,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
 
   # The id of the control that runs `of` on the page of all tests.
   defp button(class) when is_binary(class), do: "run-" <> class
+  defp button(classes) when is_list(classes), do: "run-failed"
   defp button(_all), do: "run-tests"
 
   attr :of, :any, required: true
@@ -652,13 +815,20 @@ defmodule BtAttachWeb.Live.Next.Tests do
   attr :of, :any, required: true
   attr :state, :map, required: true
 
-  @doc "Why they did not run, and each test that failed, as a link to it."
+  @doc "Why the tests of a class did not run, and each one that failed, as a link to it."
   def failures(assigns) do
+    ~H"""
+    <.troubles of={@of} state={@state} />
+    <.failed tests={if(r = result_of(@state, @of), do: r.failures, else: [])} />
+    """
+  end
+
+  # Why they did not run.
+  defp troubles(assigns) do
     assigns =
       assign(assigns,
-        failures: if(r = result_of(assigns.state, assigns.of), do: r.failures, else: []),
         error:
-          (assigns.of == :all or assigns.state.test_of in [:all, assigns.of]) &&
+          (assigns.of == :all or covers?(assigns.state.test_of, assigns.of)) &&
             assigns.state.tests_error,
         unloaded: load_trouble(assigns.state, assigns.of)
       )
@@ -666,12 +836,16 @@ defmodule BtAttachWeb.Live.Next.Tests do
     ~H"""
     <Components.trouble :if={@error}><Components.words text={@error} /></Components.trouble>
     <Components.trouble :for={line <- @unloaded}><Components.words text={line} /></Components.trouble>
-    <div :for={test <- @failures} class="failed">
-      <.link :if={test.to} patch={test.to} class="link mono">{if @of == :all and
-                                                                   test.name != test.class,
-                                                                 do: "#{test.class} » "}{test.name}</.link>
+    """
+  end
+
+  # The detail says what was expected, what came, and the line.
+  defp failed(assigns) do
+    ~H"""
+    <div :for={test <- @tests} class="failed">
+      <.link :if={test.to} patch={test.to} class="link mono">{test.name}</.link>
       <span :if={!test.to} class="mono">{test.name}</span>
-      <p class="mono small">{test.detail}</p>
+      <Components.detail text={test.detail} />
     </div>
     """
   end
@@ -733,7 +907,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
         left: Enum.count(by, &(&1 in unloaded)),
         # What was run or loaded last from here.
         last:
-          [assigns.state.test_of, assigns.state.test_load["of"]]
+          [assigns.state.test_load["of"] | List.wrap(assigns.state.test_of)]
           |> Enum.uniq()
           |> Enum.filter(&(&1 in by)),
         asked: with(%{of: asked} <- assigns.state.test_ask, true <- asked in by, do: asked),
@@ -774,21 +948,15 @@ defmodule BtAttachWeb.Live.Next.Tests do
 
   attr :classes, :list, required: true
   attr :state, :map, required: true
-  attr :mark, :boolean, default: false, doc: "whether those that are not loaded say so"
 
   # Test classes, each with its button and what came of it.
   defp runs(assigns) do
-    # Where none is loaded, the page says it once.
-    left = if assigns.mark, do: not_loaded(assigns.state.rows), else: []
-    left = if length(left) == length(assigns.classes), do: [], else: left
-    assigns = assign(assigns, left: MapSet.new(left))
-
     ~H"""
     <div class="tests">
       <div :for={class <- @classes} class="test">
         <.control of={class} id={"run-#{class}"} state={@state} />
         <.link patch={Paths.class(class)} class="link">{class}</.link>
-        <.brief of={class} state={@state} left={class in @left} />
+        <.brief of={class} state={@state} />
       </div>
     </div>
     """
@@ -796,25 +964,187 @@ defmodule BtAttachWeb.Live.Next.Tests do
 
   attr :state, :map, required: true
 
-  @doc "The page of all tests."
+  @doc "The number of failed tests, for the tab. None when nothing failed."
+  def tally(assigns) do
+    assigns = assign(assigns, r: result_of(assigns.state, :all))
+
+    ~H"""
+    <span
+      :if={@r && @r.failed > 0}
+      class={["count", "failing", @r.old == @r.ran && "old"]}
+      title={"#{Changes.count(@r.failed, "test")} failed.#{old_text(@r)}"}
+    >{@r.failed}<span class="sr"> failed</span></span>
+    """
+  end
+
+  attr :state, :map, required: true
+  attr :shown, :string, required: true, doc: "the class that is on the page, or `nil`"
+
+  @doc "The test classes for the list on the left, each with what came of its tests."
+  def list(%{state: state} = assigns) do
+    groups =
+      state.rows
+      |> Enum.filter(&(&1["is_test"] == true))
+      |> ClassList.test_groups(
+        state.places,
+        state.test_filter,
+        state.test_closed,
+        state.project,
+        failed_classes(state)
+      )
+
+    unloaded = MapSet.new(not_loaded(state.rows))
+
+    groups =
+      for group <- groups do
+        rows =
+          for row <- group.rows do
+            {tone, note, more} = short(state, row.name, row.name in unloaded)
+            to = Paths.tests(row.name)
+            %{name: row.name, depth: 0, to: to, note: note, tone: tone, more: more}
+          end
+
+        %{group | rows: rows}
+      end
+
+    assigns = assign(assigns, groups: groups, none: TestFiles.unsure(state.test_files))
+
+    ~H"""
+    <Components.filter
+      id="test-filter"
+      label="Filter test classes"
+      name="q"
+      value={@state.test_filter}
+      event="filter_tests"
+    />
+    <ClassList.drawn
+      groups={@groups}
+      shown={@shown && Paths.tests(@shown)}
+      toggle="toggle_tests"
+      none={@none || "Nothing matches."}
+    />
+    """
+  end
+
+  # The result of `class` in a word or two.
+  defp short(%{tests_running: true, test_of: now} = state, class, unloaded?) do
+    if covers?(now, class),
+      do: {nil, "running", nil},
+      else: short(%{state | tests_running: false}, class, unloaded?)
+  end
+
+  defp short(state, class, unloaded?) do
+    case result_of(state, class) do
+      nil when unloaded? -> {nil, "not loaded", nil}
+      nil -> {nil, "not run", nil}
+      %{total: 0} -> {nil, "no tests", nil}
+      %{failed: n} = r when n > 0 -> {if(r.old == 0, do: "bad"), "#{n} failed", aged(r)}
+      %{passed: 0} = r -> {nil, "skipped", aged(r)}
+      r -> {if(r.old == 0, do: "good"), "passed", aged(r)}
+    end
+  end
+
+  defp aged(%{old: 0}), do: nil
+  defp aged(_old), do: ", old"
+
+  attr :state, :map, required: true
+
+  @doc "The page of all tests, and that of the tests of one class."
+  def page(%{state: %{place: :test_class, params: %{"class" => class}}} = assigns) do
+    assigns =
+      assign(assigns,
+        class: class,
+        known: test_class?(assigns.state.rows, class),
+        r: result_of(assigns.state, class),
+        unsure: TestFiles.unsure(assigns.state.test_files)
+      )
+
+    ~H"""
+    <section>
+      <div class="title">
+        <h1>{@class}</h1>
+        <%= if @known do %>
+          <.control of={@class} id="run-class" state={@state} />
+          <.outcome of={@class} state={@state} where={false} />
+          <.link patch={Paths.class(@class)} class="link end">Open the code</.link>
+        <% end %>
+      </div>
+      <p :if={!@known} class="mute">{@unsure || "There is no test class of this name."}</p>
+      <%= if @known do %>
+        <.question of={@class} state={@state} back="#run-class" />
+        <p
+          :if={@r == nil and said(@state, @class) == nil and not running?(@state, @class)}
+          class="mute"
+        >
+          Not run on this page yet.
+        </p>
+        <.failures of={@class} state={@state} />
+        <div :if={@r && @r.passes != []} class="sec">
+          <h2>Passed</h2>
+          <div class="flow">
+            <.link :for={test <- @r.passes} patch={test.to} class="sel mono">{test.name}</.link>
+          </div>
+        </div>
+        <div :if={@r && @r.skips != []} class="sec">
+          <h2>Skipped</h2>
+          <div>
+            <div :for={test <- @r.skips}>
+              <.link patch={test.to} class="link mono">{test.name}</.link>
+              <span class="mute small">{test.detail}</span>
+            </div>
+          </div>
+        </div>
+      <% end %>
+    </section>
+    """
+  end
+
   def page(assigns) do
+    failed = failed_classes(assigns.state)
+
+    assigns =
+      assign(assigns,
+        failed: failed,
+        # Failures of no class.
+        others: if(r = assigns.state.test_runs[nil], do: r.failures, else: [])
+      )
+
     ~H"""
     <section>
       <div class="title">
         <h1>Tests</h1>
-        <.control of={:all} id="run-tests" state={@state} />
+        <span class="line">
+          <.control of={:all} id="run-tests" state={@state} text="Run all" />
+          <.control
+            :if={@failed != []}
+            of={:failed}
+            id="run-failed"
+            state={@state}
+            text="Run the failed ones"
+          />
+        </span>
         <.outcome of={:all} state={@state} where={false} />
         <.load state={@state} class="end" />
       </div>
       <p :if={@state.role == :owner} class="mute small">
-        They run in the running system, not in one of their own.
+        Tests run inside the running program.
       </p>
+      <p class="mute small">Runs started by the agent or in a terminal aren't shown here.</p>
       <.question
         of={@state.test_ask && @state.test_ask.of}
         state={@state}
         back={"#" <> button(@state.test_ask && @state.test_ask.of)}
       />
-      <.failures of={:all} state={@state} />
+      <.troubles of={:all} state={@state} />
+      <.failed tests={@others} />
+      <div :for={class <- @failed} class="failed-class">
+        <div class="test">
+          <.control of={class} id={"run-#{class}"} state={@state} />
+          <.link patch={Paths.tests(class)} class="link name">{class}</.link>
+          <.brief of={class} state={@state} />
+        </div>
+        <.failed tests={result_of(@state, class).failures} />
+      </div>
       <details
         :if={@state.test_warnings != []}
         class="def"
@@ -836,7 +1166,6 @@ defmodule BtAttachWeb.Live.Next.Tests do
         <span class="mono">{relative_path(file)}</span>
         has an error, so something in it may be missing here.
       </p>
-      <.runs classes={classes(@state.rows)} state={@state} mark />
     </section>
     """
   end
@@ -851,21 +1180,17 @@ defmodule BtAttachWeb.Live.Next.Tests do
     <span :if={@loading} class="mute small">{TestFiles.progress(@state.test_load)}</span>
     <span :if={running?(@state, @of) and @state.tests_running} class="mute small">Running…</span>
     <span
-      :if={@left and @r == nil and not running?(@state, @of) and not @loading}
-      class="mute small"
-    >not loaded</span>
-    <span
       :if={@r && !running?(@state, @of)}
       class={[
         "small",
         cond do
           @r.failed > 0 -> "bad"
-          @r.passed > 0 -> "good"
+          @r.passed > 0 and @r.old == 0 -> "good"
           true -> "mute"
         end
       ]}
     >
-      {brief_text(@r)}
+      {brief_text(@r)}{aged(@r)}
     </span>
     """
   end

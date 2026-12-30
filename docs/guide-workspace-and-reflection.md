@@ -80,6 +80,7 @@ Beamtalk codeChangedSince: mark
 | `Logger debugTargets`, `activeDebugTargets` | `List(Symbol)` | the targets that exist, and those that are on |
 | `Logger enableDebug: target`, `disableDebug: target` | `Nil` | debug output for one target; see [Debug targets](beamtalk-tooling.md) |
 | `Logger disableAllDebug` | `Nil` | turn it all off |
+| `Logger addFile: name path: path`, `removeFile: name`, `logFiles` | `Result(Nil, Error)`, `Nil`, `Dictionary(Symbol, String)` | [log files of your own](guide-observability.md#log-files-of-your-own) |
 
 The messages that set something answer `nil`.
 
