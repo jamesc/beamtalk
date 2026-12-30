@@ -880,7 +880,35 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def set_git_diff(result), do: put(:git_diff_result, result)
   def git_stage(path), do: record({:git_stage, path}) && {:ok, nil}
   def git_unstage(path), do: record({:git_unstage, path}) && {:ok, nil}
-  def git_commit(message), do: record({:git_commit, message}) && {:ok, nil}
+
+  def git_commit(message, branch) do
+    record({:git_commit, message, branch})
+    get(:git_commit_result) || {:ok, nil}
+  end
+
+  @doc "Test helper: seed the answer of `git_commit/2`."
+  def set_git_commit(result), do: put(:git_commit_result, result)
+
+  # The branch of the seeded status, without a remote, unless a test says more.
+  def git_branch do
+    record({:git_branch})
+
+    get(:git_branch) ||
+      with {:ok, status} <- get(:git_status) || {:ok, default_git_status()},
+           do: {:ok, %{name: status.branch, remote: nil, main: nil}}
+  end
+
+  @doc "Test helper: seed the branch, its remote and that remote's default branch."
+  def set_git_branch(result), do: put(:git_branch, result)
+
+  def git_new_branch(name) do
+    record({:git_new_branch, name})
+    get(:git_new_branch_result) || {:ok, %{name: name, hook: nil}}
+  end
+
+  @doc "Test helper: seed the answer of `git_new_branch/1`."
+  def set_git_new_branch(result), do: put(:git_new_branch_result, result)
+
   def git_revert_file(path), do: record({:git_revert_file, path}) && {:ok, nil}
 
   def git_revert_file(path, shown) do

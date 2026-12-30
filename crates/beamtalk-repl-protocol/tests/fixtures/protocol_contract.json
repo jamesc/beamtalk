@@ -225,12 +225,19 @@
         "selector"
       ]
     },
+    "git-branch": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
     "git-commit": {
       "access": "save",
       "required": [
         "message"
       ],
-      "optional": []
+      "optional": [
+        "branch"
+      ]
     },
     "git-diff": {
       "access": "read",
@@ -245,6 +252,13 @@
       "optional": [
         "count"
       ]
+    },
+    "git-new-branch": {
+      "access": "save",
+      "required": [
+        "name"
+      ],
+      "optional": []
     },
     "git-revert-file": {
       "access": "save",
@@ -1092,6 +1106,16 @@
       "status": "array",
       "status[]": "string"
     },
+    "git-branch": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.branch": "string",
+      "value.main": "string",
+      "value.remote": "string"
+    },
     "git-commit": {
       "id": "string",
       "session": "string",
@@ -1136,6 +1160,15 @@
       "value.commits[].subject": "string",
       "value.commits[].ts": "string",
       "value.limit": "number"
+    },
+    "git-new-branch": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.branch": "string",
+      "value.hook": "null"
     },
     "git-stage": {
       "id": "string",

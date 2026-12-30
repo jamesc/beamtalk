@@ -614,6 +614,8 @@ a.slot:hover { background: var(--side); }
 .sec > h2 .note { display: block; }
 .test { display: flex; align-items: center; gap: 0 8px; min-width: 0; margin-left: -5px; }
 .test .link { color: inherit; }
+.main-hint { font-weight: 600; }
+#branch-in { max-width: 36ch; }
 .warned { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding: 2px 0; }
 .warned .link { min-height: 0; font-size: inherit; }
 .test .small { white-space: nowrap; }
