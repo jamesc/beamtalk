@@ -506,16 +506,16 @@ defmodule BtAttachWeb.Live.Next.Agent do
       {:ok, %{text: text, version: version}} ->
         {title, now} = in_file(text, old, new)
         title = if input["base_version"] == version, do: title, else: @file_moved_on
-        lines = text |> difference(now) |> near()
+        lines = text |> difference(now, file_lines([text, now])) |> near()
         title = title || ends(text, now, lines)
         part = if lines == [], do: {:text, nil, [title]}, else: {:diff, title, lines}
         [part | others]
 
       {:new, title} ->
         passage = if old, do: [{:code, "In place of", lines(old)}], else: []
-        windows? = title == "New file" and new =~ "\r\n"
+        windows? = title == "New file" and line_ends(new) == [["\r\n"]]
         title = if windows?, do: "New file, with the line ends of Windows", else: title
-        passage ++ [{:code, title, lines(new)} | others]
+        passage ++ [{:code, title, file_lines([new]).(new)} | others]
     end
   end
 
@@ -681,23 +681,24 @@ defmodule BtAttachWeb.Live.Next.Agent do
     end
   end
 
-  # Lines are compared without their ends, and those can be all that changes, or change
-  # where nothing else does.
-  defp ends(same, same, _lines), do: "The same as now"
+  # Lines are compared without their ends when each text has one kind of them, and then a
+  # change of that is said. Otherwise a `\r` is spelled out on its line.
+  defp ends(text, now, _lines) when text == now, do: "The same as now"
   defp ends(_text, _now, []), do: "Only the ends of lines change"
 
   defp ends(text, now, _lines) do
-    whole = &String.split(&1, "\n")
-    bare = fn text -> text |> whole.() |> Enum.map(&String.trim_trailing(&1, "\r")) end
-
-    kept = fn split ->
-      for {:eq, lines} <- compared(split.(text), split.(now)), do: length(lines)
-    end
-
     last = &Regex.run(~r/[\r\n]*\z/, &1)
 
-    if Enum.sum(kept.(whole)) != Enum.sum(kept.(bare)) or last.(text) != last.(now),
+    if line_ends(text) != line_ends(now) or last.(text) != last.(now),
       do: "The ends of lines change, too"
+  end
+
+  defp line_ends(text), do: ~r/\r*\n/ |> Regex.scan(text) |> Enum.uniq()
+
+  defp file_lines(texts) do
+    if Enum.any?(texts, &(length(line_ends(&1)) > 1)),
+      do: &(&1 |> String.trim_trailing("\n") |> visible() |> String.split("\n")),
+      else: &lines/1
   end
 
   # The changed lines with three around them. A file can be long.
@@ -727,8 +728,8 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp bare(selector), do: String.replace_prefix(selector, "#", "")
 
   @doc false
-  def difference(before, now) do
-    for {kind, lines} <- compared(lines(before), lines(now)), line <- lines do
+  def difference(before, now, lines \\ &lines/1) do
+    for {kind, lines} <- compared(lines.(before), lines.(now)), line <- lines do
       {kind, marker} =
         case kind do
           :eq -> {:context, " "}

@@ -379,6 +379,8 @@ What stays open:
   sees what a search found, but not before Claude Code does.
 - **Your own changes.** You can open and change such a file in the IDE. The agent then sees
   in its list of changes that the file has one, but not its text.
+- **Beamtalk code in a closed folder.** `deny_read` is about files. The classes in them are
+  part of the running program, where the agent can read them.
 - **Copies.** A key in another file, or in the program's state, is not recognized.
 - **Capitals.** Don't count on `SERVER.PEM` being recognized.
 

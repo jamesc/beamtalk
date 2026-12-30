@@ -222,14 +222,21 @@ defmodule BtAttach.Agent.Guide do
             cut: guide.cut or cut?
         }
 
-        text
-        |> named(guide, name)
-        |> Enum.reduce(guide, &follow(&2, root, &1, steps + 1, closed))
+        if endless?(guide, text),
+          do: %{guide | far?: true},
+          else:
+            text
+            |> named(guide, name)
+            |> Enum.reduce(guide, &follow(&2, root, &1, steps + 1, closed))
 
       {:error, why} ->
         leave_out(guide, name, why)
     end
   end
+
+  # A name that long is none, and to look for all that it could be would take the memory.
+  defp endless?(guide, text),
+    do: Map.has_key?(guide, :tops) and text =~ ~r/@(?:\\\s|[^\s]){1000}/u
 
   # What stands behind an `@`, as paths. Most of the time that is a file, but it can be
   # anything.
@@ -290,6 +297,10 @@ defmodule BtAttach.Agent.Guide do
         end
 
       # A name of a person, a package or a decorator has an `@`, too.
+      {:error, :none} when is_map_key(guide, :tops) ->
+        # Nothing is there yet, and behind a link it would get another name than this one.
+        if linked?(root, name), do: %{guide | far?: true}, else: guide
+
       {:error, :none} ->
         if String.ends_with?(name, ".md"),
           do: leave_out(guide, name, "there is no such file"),
@@ -298,6 +309,13 @@ defmodule BtAttach.Agent.Guide do
       {:error, why} ->
         leave_out(guide, name, why)
     end
+  end
+
+  defp linked?(root, name) do
+    name
+    |> Path.split()
+    |> Enum.scan(root, &Path.join(&2, &1))
+    |> Enum.any?(&match?({:ok, %File.Stat{type: :symlink}}, File.lstat(&1)))
   end
 
   defp leave_out(guide, name, why),
@@ -519,6 +537,8 @@ defmodule BtAttach.Agent.Guide do
   # Everything that a program could take for such a name, also in code: it isn't known how
   # each of them reads a text. One too many only means a question more.
   defp maybe_pointed(text) do
+    quoted = for [_, name] <- Regex.scan(~r/@"([^"\n]{1,1000})"/u, text), do: name
+
     ~r/@((?:\\\s|[^\s])+)/u
     |> Regex.scan(text, capture: :all_but_first)
     |> Stream.flat_map(fn [run] ->
@@ -536,6 +556,7 @@ defmodule BtAttach.Agent.Guide do
           to != "",
           do: to
     end)
+    |> Stream.concat(quoted)
   end
 
   # ── For the agent ───────────────────────────────────────────────────────────

@@ -28,6 +28,8 @@ what is between them is all removed, then all added.
 
 %% The most entries of the table, one for each pair of an old and a new line.
 -define(MAX_CELLS, 250000).
+%% Of those for a file: a list of changes can have many, and is asked for often.
+-define(MAX_FILE_CELLS, 40000).
 %% What `changed_lines/2` shows.
 -define(CONTEXT_LINES, 3).
 -define(MAX_DIFF_LINES, 2000).
@@ -84,7 +86,7 @@ ops_between(Old, New) ->
         common(lists:reverse(OldRest), lists:reverse(NewRest), []),
     lists:append([
         [{eq, Line} || Line <- Start],
-        line_ops(lists:reverse(OldMiddle), lists:reverse(NewMiddle)),
+        line_ops(lists:reverse(OldMiddle), lists:reverse(NewMiddle), ?MAX_FILE_CELLS),
         [{eq, Line} || Line <- lists:reverse(EndReversed)]
     ]).
 
@@ -147,11 +149,11 @@ for callers that want to render the diff differently). Oldest-to-newest order.
 """.
 -spec ops(binary(), binary()) -> [op()].
 ops(Old, New) ->
-    line_ops(split_lines(Old), split_lines(New)).
+    line_ops(split_lines(Old), split_lines(New), ?MAX_CELLS).
 
--spec line_ops([binary()], [binary()]) -> [op()].
-line_ops(OldLines, NewLines) ->
-    case length(OldLines) * length(NewLines) > ?MAX_CELLS of
+-spec line_ops([binary()], [binary()], pos_integer()) -> [op()].
+line_ops(OldLines, NewLines, MaxCells) ->
+    case length(OldLines) * length(NewLines) > MaxCells of
         true ->
             coarse(OldLines, NewLines);
         false ->

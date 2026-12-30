@@ -329,7 +329,9 @@ defmodule BtAttachWeb.Live.Next.Changes do
   defp comment?(_kind, _lines), do: false
 
   # Of an empty file that got a text, it can't be told from here.
-  defp new_file?("file", [_ | _] = lines), do: Enum.all?(lines, &(&1.kind in [:add, :note]))
+  defp new_file?("file", [_ | _] = lines),
+    do: hd(lines).kind == :add and Enum.all?(lines, &(&1.kind in [:add, :note]))
+
   defp new_file?(_kind, _lines), do: false
 
   # What an undo does, and what becomes of the objects that are running.

@@ -296,6 +296,7 @@ closed_names(Ctx) ->
                 <<"src/a.BT">>,
                 <<"native/a.erl">>,
                 <<"native/a.hrl">>,
+                <<"src/New.bt/x.md">>,
                 %% The Kelvin sign is another k, and these letters are the wide ones.
                 <<"a.\x{212A}ey"/utf8>>,
                 <<".\x{FF45}nv"/utf8>>
@@ -370,7 +371,15 @@ ignored_by_git(#{folder := Folder} = Ctx) ->
 broken_repository(Ctx) ->
     write(Ctx, "private/a.md", <<"a\n">>),
     write(Ctx, ".git", <<"gitdir: /nowhere/at/all\n">>),
-    [refused(permission_denied, <<"Git can't say">>, R) || R <- both(<<"private/a.md">>)].
+    [refused(permission_denied, <<"Git can't say">>, R) || R <- both(<<"private/a.md">>)],
+    %% Git goes up from where a link leads.
+    write(Ctx, "deep/repo/.git", <<"gitdir: /nowhere\n">>),
+    write(Ctx, "deep/repo/sub/a.md", <<"a\n">>),
+    ok = file:delete(path(Ctx, ".git")),
+    case file:make_symlink(path(Ctx, "deep/repo/sub"), path(Ctx, "project")) of
+        ok -> ?assert(beamtalk_git:has_git_above(path(Ctx, "project")));
+        {error, _} -> ok
+    end.
 
 long_paths(_Ctx) ->
     Deep = iolist_to_binary([lists:duplicate(4000, <<"d/">>), <<"a.md">>]),

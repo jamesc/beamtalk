@@ -794,6 +794,13 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     ends = String.replace(text, "line 2\n", "line 2\r\n")
     more = String.replace(ends, "line 10\n", "ten\n")
     assert shown.(%{"new_text" => more}, nil) =~ "The ends of lines change, too"
+    # On a line that changes anyway, it is on that line.
+    script = String.replace(text, "line 10\n", "ten\r\n")
+    assert shown.(%{"new_text" => script}, nil) =~ "ten⟨U+000D⟩"
+    windows = String.replace(String.replace(text, "10", "ten"), "\n", "\r\n")
+    html = shown.(%{"new_text" => windows}, nil)
+    assert html =~ "The ends of lines change, too"
+    refute html =~ "U+000D" or html =~ "line 14"
     refute shown.(%{"new_text" => String.replace(text, "10", "ten")}, nil) =~ "ends of lines"
 
     # What the workspace will refuse.

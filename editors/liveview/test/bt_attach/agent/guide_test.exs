@@ -300,17 +300,31 @@ defmodule BtAttach.Agent.GuideTest do
     `@docs/f.md` @docs/g.md#part @docs\\h.md
     @../#{Path.basename(project)}/docs/i.md
     @#{Path.join(project, "docs/abs.md")}
-    @~/elsewhere.md @/etc/hosts.md
+    @~/elsewhere.md @/etc/hosts.md @"docs/two words.md"
     """)
 
     {:ok, names} = Guide.brought_in(project)
 
-    for name <- ["my rules", "r@v2", "abs", "from-abs"] ++ Enum.map(?a..?i, &<<&1>>),
+    for name <- ["my rules", "two words", "r@v2", "abs", "from-abs"] ++ Enum.map(?a..?i, &<<&1>>),
         do: assert("docs/#{name}.md" in names, name)
 
     refute Enum.any?(names, &(&1 =~ "elsewhere" or &1 =~ "hosts"))
     # What is sent along keeps to the names that are meant.
     assert Enum.map(read(project).files, & &1.name) == ["AGENTS.md"]
+  end
+
+  test "what a name leads to can stay unsure", %{project: project} do
+    File.mkdir_p!(Path.join(project, "docs"))
+
+    for {link, to, name} <- [{"short", "docs", "short/new.md"}, {"a.md", "docs/a.md", "a.md"}] do
+      File.ln_s!(to, Path.join(project, link))
+      write(project, "AGENTS.md", "@#{name}")
+      assert Guide.brought_in(project) == :unsure
+    end
+
+    write(project, "AGENTS.md", String.duplicate("@a", 900_000))
+    {time, :unsure} = :timer.tc(fn -> Guide.brought_in(project) end)
+    assert time < 1_000_000
   end
 
   test "a text for agents in a folder counts for the files in and below it", context do

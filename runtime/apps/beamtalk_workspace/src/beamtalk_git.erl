@@ -123,7 +123,8 @@ never crashed.
     whole_records/1,
     repo_prefix/2,
     project_relative/2,
-    reported_alone/4
+    reported_alone/4,
+    has_git_above/1
 ]).
 -endif.
 
@@ -340,8 +341,18 @@ git_ignored(Path) ->
             Result
     end.
 
--spec has_git_above(file:filename()) -> boolean().
+%% Git goes up from where a link leads, so both ways are looked at.
+-spec has_git_above(file:filename_all()) -> boolean().
 has_git_above(Dir) ->
+    Linked =
+        case file:read_link_all(Dir) of
+            {ok, Target} -> has_git_above(filename:absname(Target, filename:dirname(Dir)));
+            {error, _} -> false
+        end,
+    Linked orelse has_git_at_or_above(Dir).
+
+-spec has_git_at_or_above(file:filename_all()) -> boolean().
+has_git_at_or_above(Dir) ->
     case file:read_link_info(filename:join(Dir, ".git")) of
         {error, enoent} ->
             case filename:dirname(Dir) of

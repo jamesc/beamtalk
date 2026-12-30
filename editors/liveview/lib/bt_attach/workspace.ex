@@ -2113,9 +2113,14 @@ defmodule BtAttach.Workspace do
   def save_file(path, text, base_version, author)
       when is_binary(path) and is_binary(text) and is_binary(author) and
              (is_nil(base_version) or is_binary(base_version)) do
-    params = %{"path" => path, "text" => text, "author" => author, "author_kind" => "human"}
+    reply =
+      dispatch_browse(
+        "save-file",
+        %{"path" => path, "text" => text, "author" => author, "author_kind" => "human"}
+        |> maybe_put_param("base_version", base_version)
+      )
 
-    case dispatch_browse("save-file", maybe_put_param(params, "base_version", base_version)) do
+    case reply do
       {:value, %{"path" => path}} -> {:ok, path}
       other -> edit_error(other)
     end

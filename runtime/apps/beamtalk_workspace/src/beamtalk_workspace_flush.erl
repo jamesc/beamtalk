@@ -1521,6 +1521,8 @@ phase_b_loop(Replacer, [P | Rest], Shadowed, Committed, Failed, Skipped, RenameE
 -spec commit(beamtalk_file_replace:replacer(), #prepared{}) ->
     ok | {error, atom() | {old_file_kept, binary()} | {conflict, binary(), binary()}}.
 commit(Replacer, #prepared{op = write, tmp = Tmp, file = File, entries = [First | _] = Entries}) ->
+    %% What this finds is reported as a failed rename is: the files before it are written,
+    %% and those after it stay pending.
     IsText = beamtalk_workspace_changelog:entry_kind(First) =:= file,
     case IsText andalso beamtalk_workspace_text_files:check_again(Entries) of
         {conflict, _, _} = Conflict ->

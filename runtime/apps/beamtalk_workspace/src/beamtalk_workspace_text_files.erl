@@ -517,17 +517,20 @@ is_hidden(C) ->
 -spec not_closed(place(), [binary()], file:filename()) -> ok | {error, #beamtalk_error{}}.
 not_closed(#{path := Path}, Names, Abs) ->
     Folded = [fold(N) || N <- Names],
-    Extension = filename:extension(lists:last(Folded)),
+    %% Of the folders too: a text in one called `Order.bt` would stand in the way of a new
+    %% class with that file.
+    Extensions = [filename:extension(N) || N <- Folded],
+    Is = fun(Extension) -> lists:member(Extension, Extensions) end,
     Reasons = [
         {lists:member(<<".git">>, Folded), <<" belongs to Git">>},
         {lists:member(<<"_build">>, Folded), <<" is in _build, which a build writes">>},
         {is_own(Abs), <<" belongs to Beamtalk itself">>},
         {lists:any(fun holds_keys/1, Folded), <<" can hold keys">>},
-        {Extension =:= <<".bt">>, <<
+        {Is(<<".bt">>), <<
             " is Beamtalk code. Change it with the operations for classes and methods, so that "
             "the running program has the change too"
         >>},
-        {lists:member(Extension, [<<".erl">>, <<".hrl">>]), <<
+        {Is(<<".erl">>) orelse Is(<<".hrl">>), <<
             " is Erlang code, which can't be changed here"
         >>}
     ],
