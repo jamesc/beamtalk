@@ -582,7 +582,7 @@ As built, the panel had two sides, *Workspace* and *Agent*, each with a list and
 
 ### What is decided
 
-1. **One stream.** What the person ran, what they asked, and what the agent said and did stand in one list, in the order in which it happened. Steps that follow each other are folded into one line. A long answer is folded when the next question is sent, unless the person has opened it; the newest one is always shown in full.
+1. **One stream.** What the person ran, what they asked, and what the agent said and did stand in one list, in the order in which it happened. Steps that follow each other are folded into one line. An answer of the agent is always shown whole (*changed with BT-7482:* a long one was folded when the next question was sent). The output of a step stays folded until one opens it.
 2. **One box with a mode, *Run* or *Ask*.** The mode shows in the box itself, by its font, colour and placeholder, and in a small switch. One key changes it (⌘. or Ctrl+.). It stays until the person changes it, and a text that is already written moves along.
 3. **The box never guesses.** What Enter does is what the mode says. After an error, a text that reads like a question gets a link, *Ask the agent instead*; a question that reads like code gets *Run it instead*. The guess only shows the link.
 4. **What the person ran goes to the agent only on purpose:** with *Ask about this* at an entry. It then stands above the box, where it can be taken out before the message is sent. A result can hold a secret, so nothing goes along by itself. The same button is at a class, a method, an unsaved change and a selected text (BT-7346). Of the first three only the name goes along. Live objects need a name lent to the agent's session first, and are left for later.
@@ -599,7 +599,7 @@ In one stream this is easier to miss than on two sides, so the stream says it: a
 ### Consequences
 
 - What was tried and what was said about it are read together, and the box is in one place.
-- A long turn of the agent pushes the person's own results up. Folded steps and answers lessen that.
+- A long turn of the agent pushes the person's own results up. Folded steps lessen that.
 - The runs belong to a browser tab and the conversation to the front (Decision 2). So two tabs show the same conversation between different runs.
 - *Clear the list* clears the runs and *New conversation* ends the conversation. They stay two actions, because the second one also makes the agent start without a memory.
 
