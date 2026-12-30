@@ -15,8 +15,6 @@ name: How the IDE looks
 on:
   workflow_call:
   workflow_dispatch:
-  push:
-    branches: [claude/bt-7493-look-check]
 
 permissions:
   contents: read

@@ -23,8 +23,8 @@ if [ "${findings}" = "true" ]; then
     echo "${check} ([run ${GITHUB_RUN_ID}](${run})) reported the following."
     echo "This issue is updated by each run and closed by the first clean one."
     echo
-    # GitHub takes 65,536 characters.
-    python3 -Ic 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); print(t if len(t) < 60000 else t[:60000] + "\n\nThe rest is in the run.")' "${report}"
+    # GitHub takes 65,536 characters. Cut at the end of a line, so that no code in backticks is left open.
+    python3 -Ic 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); print(t if len(t) < 60000 else t[:t.rfind("\n", 0, 60000)] + "\n\nThe rest is in the run.")' "${report}"
   } > "${body}"
   if [ -n "${number}" ]; then
     gh issue edit "${number}" --repo "${GITHUB_REPOSITORY}" --body-file "${body}"

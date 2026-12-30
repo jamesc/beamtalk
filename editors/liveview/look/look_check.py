@@ -104,7 +104,7 @@ def main():
         fail("no target/debug/beamtalk. Run `just build` first.")
 
     out = args.out.resolve()
-    if out == WORK / "report":
+    if out == (WORK / "report").resolve():
         shutil.rmtree(out, ignore_errors=True)
     elif out.exists() and (not out.is_dir() or any(out.iterdir())):
         fail(f"{out} is not an empty folder")
