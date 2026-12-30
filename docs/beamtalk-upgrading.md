@@ -87,7 +87,7 @@ Loading a class again works while one of its constructors runs, also in a releas
 
 ## Classes written with their package
 
-**`json@Nope new` is a compile error if the package `json` has no public class or protocol `Nope`.** It was a warning, and an error when the code ran. The same goes for `json@Nope subclass: Mine`. `beamtalk check` finds every place:
+**`json@Nope new` is a compile error if the package `json` has no public class or protocol `Nope`.** It was a warning, and an error when the code ran. The same goes for `json@Nope subclass: Mine`. `beamtalk check` finds every place, and a workspace gives the error when it loads such a file of your project:
 
 - If the name is a slip, correct it. The error suggests a near one.
 - If your program makes the class when it runs, write the name without the package, with `@expect unresolved_class` before it.

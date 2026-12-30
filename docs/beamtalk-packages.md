@@ -840,7 +840,7 @@ error: No class is called `json@Parsr`. Did you mean `json@Parser`?
    = help: Package 'json' has no public class or protocol of this name
 ```
 
-For the name without a package this is only a warning, since the class may come from somewhere the compiler doesn't see. With the package, there is nothing left to guess: the compiler knows all its classes. If your program makes a class when it runs, with `ClassBuilder` for example, write its name without a package and put `@expect unresolved_class` before it. In a running workspace, where the class may be loaded later, the name with a package gives a warning as well.
+For the name without a package this is only a warning, since the class may come from somewhere the compiler doesn't see. With the package, there is nothing left to guess: the compiler knows all its classes. If your program makes a class when it runs, with `ClassBuilder` for example, write its name without a package and put `@expect unresolved_class` before it. A running workspace gives the error too when it loads a file of a project. At the prompt, and in a file outside a project, the class may be loaded later, so there the name with a package gives at most a warning.
 
 In a type, the errors say the same of a class, a protocol or a type alias. A type parameter hides a class of the same name: in `Object subclass: Box(T)`, `json@T` is an error that asks you to rename the parameter.
 
