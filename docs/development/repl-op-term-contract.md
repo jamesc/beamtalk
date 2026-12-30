@@ -144,8 +144,8 @@ stream is line-rate and stays bespoke on the `TranscriptStream` actor (ADR 0093
 announces `ClassLoaded` before its ChangeLog entry is written, so read the ChangeLog on
 `ChangeLogChanged`. `ApplicationChanged` (no fields) means that the project's application has
 started, or has not: ask `info` how it is (BT-7373). `NativeModuleLoaded` (`module`, and
-`replaced`: whether it was loaded before) means that an Erlang module of the project was compiled
-and loaded, for which no `ClassLoaded` comes (BT-7473). The WebSocket sends no frame for these.
+`replaced`: whether it was loaded before) means that an Erlang module of the project was loaded
+with other code than before, for which no `ClassLoaded` comes (BT-7473). The WebSocket sends no frame for these.
 
 | Stream | Announcement class(es) | Native push message |
 |--------|------------------------|---------------------|

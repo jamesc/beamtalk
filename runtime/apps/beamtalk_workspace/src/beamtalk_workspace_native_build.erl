@@ -146,17 +146,22 @@ compile_native_erl(ErlPath, Opts) ->
 
 %% Load a compiled native module the way a class is loaded (BT-6784): processes
 %% that still run its old code get a moment to finish, and the ones the load ends
-%% are named in the reply's warnings and the log. Announced, as no class says that such a module
-%% has other code now (BT-7473).
+%% are named in the reply's warnings and the log. Announced if the module has other code than
+%% before, as no class says so (BT-7473): a load of the tests compiles every module again.
 -spec load_native(atom(), string(), binary(), calendar:datetime()) -> ok | {error, map()}.
 load_native(ModName, ErlPath, Binary, ErlMtime) ->
-    Replaced = erlang:module_loaded(ModName),
+    Before = loaded_md5(ModName),
     case beamtalk_repl_loader_support:load_module_binary(ModName, ErlPath, Binary) of
         {module, ModName} ->
             ok = set_native_compile_mtime(ModName, ErlMtime),
-            beamtalk_announcements:system_announce_safe('NativeModuleLoaded', #{
-                module => ModName, replaced => Replaced
-            });
+            case loaded_md5(ModName) of
+                Before ->
+                    ok;
+                _Other ->
+                    beamtalk_announcements:system_announce_safe('NativeModuleLoaded', #{
+                        module => ModName, replaced => Before =/= none
+                    })
+            end;
         {error, LoadErr} ->
             Reason =
                 case LoadErr of
@@ -170,6 +175,13 @@ load_native(ModName, ErlPath, Binary, ErlMtime) ->
                     io_lib:format("Failed to load compiled module: ~ts", [Reason])
                 )
             }}
+    end.
+
+-spec loaded_md5(module()) -> binary() | none.
+loaded_md5(ModName) ->
+    case erlang:module_loaded(ModName) of
+        true -> erlang:get_module_info(ModName, md5);
+        false -> none
     end.
 
 -doc "Format Erlang compile errors into structured error maps.".

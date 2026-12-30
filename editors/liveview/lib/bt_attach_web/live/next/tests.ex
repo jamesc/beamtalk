@@ -212,7 +212,6 @@ defmodule BtAttachWeb.Live.Next.Tests do
         test_of: of,
         test_results: nil,
         test_at: socket.assigns.test_heard,
-        # The result is said, and not that a load came before it.
         test_loaded: false
       )
 
@@ -287,7 +286,10 @@ defmodule BtAttachWeb.Live.Next.Tests do
   def finish(%{assigns: %{test_results: nil}} = socket), do: socket
 
   def finish(%{assigns: %{test_of: of, test_results: results, test_at: at}} = socket),
-    do: socket |> assign(:test_results, nil) |> take(of, results["tests"] || [], at)
+    do:
+      socket
+      |> assign(:test_results, nil)
+      |> take(results["ran"] || of, results["tests"] || [], at)
 
   @doc "Take over the `tests` of a run of `of`, before which the page had heard of `at` loads."
   def take(%{assigns: %{rows: rows, test_runs: earlier}} = socket, of, tests, at) do
@@ -305,7 +307,8 @@ defmodule BtAttachWeb.Live.Next.Tests do
 
     homes = homes(socket, ran)
     ran = Map.new(ran, fn {class, tests} -> {class, result(rows, class, tests, homes, at)} end)
-    assign(socket, :test_runs, Map.merge(earlier, ran))
+    # The result is said now, and not that a load came before it.
+    assign(socket, test_runs: Map.merge(earlier, ran), test_loaded: false)
   end
 
   # A class whose tests crashed as a whole is one failure, with its name for a test's.
@@ -990,9 +993,14 @@ defmodule BtAttachWeb.Live.Next.Tests do
   end
 
   # The result of `class` in a word or two.
+  defp short(%{tests_running: true, test_of: now} = state, class, unloaded?) do
+    if covers?(now, class),
+      do: {nil, "running"},
+      else: short(%{state | tests_running: false}, class, unloaded?)
+  end
+
   defp short(state, class, unloaded?) do
     case result_of(state, class) do
-      _any when state.tests_running and state.test_of == class -> {nil, "running"}
       nil when unloaded? -> {nil, "not loaded"}
       nil -> {nil, "not run"}
       %{total: 0} -> {nil, "no tests"}

@@ -4331,6 +4331,21 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".trouble")
       # What was there is still true.
       assert has_element?(view, ".tab .count.failing", "2")
+
+      # The classes before it have run, and only those.
+      Stub.set_run_tests(fn
+        "LowerTest" ->
+          test = %{"class" => "LowerTest", "name" => "testA", "status" => "pass"}
+          {:ok, %{"tests" => [test]}}
+
+        "StubDemoTest" ->
+          {:error, :cancelled}
+      end)
+
+      click_run(view, "#run-failed")
+      assert has_element?(view, ".trouble")
+      assert listed?(view, "LowerTest", "passed", "good")
+      assert listed?(view, "StubDemoTest", "1 failed", "bad")
     end
 
     test "`:test` in the Workspace shows in the tab too", %{conn: conn} do
@@ -4338,9 +4353,12 @@ defmodule BtAttachWeb.NextLiveTest do
 
       results_by_class([{"CounterTest", "testA", "fail"}, {"StubDemoTest", "testB", "pass"}])
       view = open(conn, "/next/tests")
+      click_run(view, "button[phx-click=load_tests]")
+      assert has_element?(view, ".title", "test classes loaded.")
       run_code(view, ":test")
       for _ <- 1..3, do: render_async(view)
       assert has_element?(view, ".tab .count.failing", "1")
+      assert has_element?(view, ".title .bad", "1 of 2 tests failed.")
       assert listed?(view, "CounterTest", "1 failed", "bad")
 
       results_by_class([{"CounterTest", "testA", "pass"}])
@@ -4444,6 +4462,7 @@ defmodule BtAttachWeb.NextLiveTest do
           ] do
         view |> element(@all) |> render_click()
         assert_receive {:running, run}
+        assert listed?(view, "StubDemoTest", "running")
         rows = Stub.browse_classes() |> elem(1)
 
         if class == :Scratch,

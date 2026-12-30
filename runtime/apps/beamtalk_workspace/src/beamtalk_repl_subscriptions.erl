@@ -227,8 +227,8 @@ announcement_classes(actors) ->
 %% the entry of the same edit, so it is not the time to read the ChangeLog (BT-6951).
 %% 'ApplicationChanged' comes when the project's application has started, or has not
 %% (`beamtalk_workspace_application`). 'NativeModuleLoaded' comes when an Erlang module of the
-%% project was compiled and loaded (`beamtalk_workspace_native_build`). They are for the tooling
-%% only, and so have no `Announcement` class.
+%% project was loaded with other code than before (`beamtalk_workspace_native_build`). They are
+%% for the tooling only, and so have no `Announcement` class.
 announcement_classes(classes) ->
     [
         'ClassLoaded',
