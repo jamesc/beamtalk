@@ -11,7 +11,7 @@
 //! the protocol's file. The generator therefore notes the innermost expression
 //! that an error leaves, with the protocol of the method that it is in.
 
-use beamtalk_core::ast::{ClassDefinition, MethodDefinition, Module};
+use beamtalk_core::ast::MethodDefinition;
 use beamtalk_core::source_analysis::{Diagnostic, Span};
 use ecow::EcoString;
 
@@ -108,46 +108,31 @@ impl CoreErlangGenerator {
     }
 
     /// `error` with the place that it was noted for.
-    pub(in crate::core_erlang) fn refused(
-        &mut self,
-        error: CodeGenError,
-        module: &Module,
-    ) -> Box<Refused> {
+    pub(in crate::core_erlang) fn refused(&mut self, error: CodeGenError) -> Box<Refused> {
         let message = error.to_string();
         let site = self
             .refusal_site
             .take()
             .filter(|site| site.message == message)
-            .or_else(|| self.signature_site(&error, message, module.classes.first()?));
+            .or_else(|| self.signature_site(&error, message));
         Box::new(Refused { error, site })
     }
 
     /// The place of an error about a type in the signature of a method that a protocol
     /// provides. Such an error comes from the module's attributes, outside of any method.
-    fn signature_site(
-        &self,
-        error: &CodeGenError,
-        message: String,
-        class: &ClassDefinition,
-    ) -> Option<RefusalSite> {
-        let span = error.span()?;
-        let names_type_at = |method: &&MethodDefinition| {
-            method
-                .parameters
-                .iter()
-                .filter_map(|p| p.type_annotation.as_ref())
-                .chain(method.return_type.as_ref())
-                .any(|t| t.span().start() <= span.start() && span.end() <= t.span().end())
+    fn signature_site(&self, error: &CodeGenError, message: String) -> Option<RefusalSite> {
+        let CodeGenError::AliasTypeNameCollision {
+            span: Some(span),
+            method: Some(method),
+            ..
+        } = error
+        else {
+            return None;
         };
-        let provided_by = class
-            .methods
-            .iter()
-            .filter(names_type_at)
-            .find_map(|method| self.provider_of(&method.selector.name()))?;
         Some(RefusalSite {
             message,
-            span,
-            provided_by: Some(provided_by),
+            span: *span,
+            provided_by: Some(self.provider_of(method)?),
         })
     }
 

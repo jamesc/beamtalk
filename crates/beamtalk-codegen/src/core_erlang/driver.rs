@@ -380,7 +380,7 @@ fn generate_prepared(
     } else {
         generator.generate_value_type_module(module)
     }
-    .map_err(|error| generator.refused(error, module))?;
+    .map_err(|error| generator.refused(error))?;
 
     Ok(finish_generation(
         generator,

@@ -89,14 +89,37 @@ use beamtalk_core::semantic_analysis::alias_registry::{
 use beamtalk_core::source_analysis::Span;
 
 /// The aliases a module's annotations emit a `user_type` reference for, each
-/// with the span of its first reference: the `-type`s the module must define
+/// with the place of its first reference: the `-type`s the module must define
 /// ([`generate_alias_type_attrs`]), and where to report one that it cannot.
 #[derive(Debug, Default)]
-pub struct AliasUses(RefCell<BTreeMap<EcoString, Span>>);
+pub struct AliasUses {
+    uses: RefCell<BTreeMap<EcoString, AliasUse>>,
+    /// The instance method whose signature is being walked.
+    in_method: RefCell<Option<EcoString>>,
+}
+
+/// The place of a reference to an alias.
+#[derive(Debug, Clone)]
+struct AliasUse {
+    span: Span,
+    /// The instance method whose signature it is in. If a protocol provides that
+    /// method, `span` is one of the protocol's file (ADR 0127 §3).
+    method: Option<EcoString>,
+}
 
 impl AliasUses {
     fn record(&self, alias_name: &str, span: Span) {
-        self.0.borrow_mut().entry(alias_name.into()).or_insert(span);
+        let method = self.in_method.borrow().clone();
+        self.uses
+            .borrow_mut()
+            .entry(alias_name.into())
+            .or_insert(AliasUse { span, method });
+    }
+
+    /// Attributes the references recorded from here on to the instance method
+    /// `method`, or to none.
+    fn enter(&self, method: Option<EcoString>) {
+        self.in_method.replace(method);
     }
 }
 
@@ -534,6 +557,9 @@ pub fn generate_class_specs(
     // are standalone functions. Actor instance methods live inside safe_dispatch/3.
     let instance_specs: Box<dyn Iterator<Item = Document<'static>>> = if is_value_type {
         Box::new(class.methods.iter().filter_map(move |m| {
+            if let Some(uses) = referenced {
+                uses.enter(Some(m.selector.name()));
+            }
             generate_method_spec(m, is_value_type, aliases, referenced)
                 .map(|spec| docvec!["'spec' =\n        [{", spec, "}]"])
         }))
@@ -542,11 +568,18 @@ pub fn generate_class_specs(
     };
 
     let class_specs = class.class_methods.iter().filter_map(move |m| {
+        if let Some(uses) = referenced {
+            uses.enter(None);
+        }
         generate_class_method_spec(m, aliases, referenced)
             .map(|spec| docvec!["'spec' =\n        [{", spec, "}]"])
     });
 
-    instance_specs.chain(class_specs).collect()
+    let specs = instance_specs.chain(class_specs).collect();
+    if let Some(uses) = referenced {
+        uses.enter(None);
+    }
+    specs
 }
 
 /// Formats spec attributes for inclusion in the module `attributes [...]` list.
@@ -720,13 +753,15 @@ pub fn generate_alias_type_attrs(
     aliases: &AliasRegistry,
     referenced: &AliasUses,
 ) -> Result<Vec<Document<'static>>> {
-    // Each alias with the span of the annotation that brings it in: its own
+    // Each alias with the place of the annotation that brings it in: its own
     // first reference, or that of the alias it was reached through.
-    let mut closure: BTreeMap<EcoString, Span> = referenced.0.borrow().clone();
-    let mut worklist: Vec<(EcoString, Span)> =
-        closure.iter().map(|(n, s)| (n.clone(), *s)).collect();
+    let mut closure: BTreeMap<EcoString, AliasUse> = referenced.uses.borrow().clone();
+    let mut worklist: Vec<(EcoString, AliasUse)> = closure
+        .iter()
+        .map(|(name, place)| (name.clone(), place.clone()))
+        .collect();
 
-    while let Some((name, span)) = worklist.pop() {
+    while let Some((name, place)) = worklist.pop() {
         if let Some(info) = aliases.get(&name) {
             let direct_deps = AliasUses::default();
             let scope = AliasParamScope {
@@ -739,18 +774,18 @@ pub fn generate_alias_type_attrs(
                 Some(&direct_deps),
                 Some(&scope),
             );
-            for dep in direct_deps.0.into_inner().into_keys() {
+            for dep in direct_deps.uses.into_inner().into_keys() {
                 if !closure.contains_key(&dep) {
-                    closure.insert(dep.clone(), span);
-                    worklist.push((dep, span));
+                    closure.insert(dep.clone(), place.clone());
+                    worklist.push((dep, place.clone()));
                 }
             }
         }
     }
 
-    let emitted: Vec<(&AliasInfo, Span)> = closure
+    let emitted: Vec<(&AliasInfo, &AliasUse)> = closure
         .iter()
-        .filter_map(|(name, span)| aliases.get(name).map(|info| (info, *span)))
+        .filter_map(|(name, place)| aliases.get(name).map(|info| (info, place)))
         .collect();
     check_alias_type_names(&emitted)?;
 
@@ -767,24 +802,25 @@ pub fn generate_alias_type_attrs(
 
 /// Rejects two aliases of `emitted` with one Erlang `-type`, at the later of
 /// the two uses.
-fn check_alias_type_names(emitted: &[(&AliasInfo, Span)]) -> Result<()> {
-    for (i, (info, span)) in emitted.iter().enumerate() {
-        let Some((other, other_span)) = emitted[..i]
+fn check_alias_type_names(emitted: &[(&AliasInfo, &AliasUse)]) -> Result<()> {
+    for (i, (info, place)) in emitted.iter().enumerate() {
+        let Some((other, other_place)) = emitted[..i]
             .iter()
             .find(|(other, _)| other.same_erlang_type(info))
         else {
             continue;
         };
-        let (first, second, span) = if other_span.start() <= span.start() {
-            (other, info, span)
+        let (first, second, place) = if other_place.span.start() <= place.span.start() {
+            (other, info, place)
         } else {
-            (info, other, other_span)
+            (info, other, other_place)
         };
         return Err(CodeGenError::AliasTypeNameCollision {
             first: first.name_and_file(),
             second: second.name_and_file(),
             erlang_name: alias_erlang_type_name(&second.name),
-            span: Some(*span),
+            span: Some(place.span),
+            method: place.method.clone(),
         });
     }
     Ok(())

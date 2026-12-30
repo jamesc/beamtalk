@@ -806,6 +806,57 @@ mod tests {
         assert_eq!(errors[0].1, 7, "{errors:?}");
     }
 
+    /// BT-7410: two aliases with one Erlang type are refused at the later use, in the
+    /// file of the method that has it. The protocol and the class name a type at
+    /// the same offset of their files, so the offset alone doesn't tell which.
+    #[test]
+    #[serial_test::serial(diagnostic_collector)]
+    fn check_shows_an_alias_refusal_in_the_file_of_the_signature() {
+        // The place of the second alias: the class's own method, or the protocol's.
+        for (own, provided, wanted) in [
+            ("Sig_thing", "Integer | Symbol", "sig_walk.bt"),
+            ("Integer | Symbol", "Sig_thing", "sig_walker.bt"),
+        ] {
+            let class_head = "Value subclass: SigWalk\n  uses: SigWalker\n\n  \
+                 first -> SigThing => 1\n  own -> ";
+            let protocol_head = "Protocol define: SigWalker\n  provided -> ";
+            let padding = class_head.len() - protocol_head.len() - "// \n".len();
+            let (_temp, project) =
+                test_project_with("sig_walk.bt", &format!("{class_head}{own} => 2\n"));
+            let src = project.join("src");
+            for (name, text) in [
+                ("one.bt", "type SigThing = Integer\n".to_string()),
+                ("two.bt", "type Sig_thing = Integer\n".to_string()),
+                (
+                    "sig_walker.bt",
+                    format!(
+                        "// {}\n{protocol_head}{provided} => 3\n",
+                        "-".repeat(padding)
+                    ),
+                ),
+            ] {
+                std::fs::write(src.join(name), text).unwrap();
+            }
+            std::fs::write(
+                project.join("beamtalk.toml"),
+                "[package]\nname = \"sig\"\nversion = \"0.1.0\"\n",
+            )
+            .unwrap();
+            let (result, diagnostics) = check_diagnostics(&project);
+            result.expect_err("the check must fail");
+            let files: Vec<&str> = diagnostics
+                .iter()
+                .filter(|d| {
+                    d["message"]
+                        .as_str()
+                        .is_some_and(|m| m.contains("map to the same Erlang type name"))
+                })
+                .filter_map(|d| Utf8Path::new(d["file"].as_str()?).file_name())
+                .collect();
+            assert_eq!(files, [wanted], "{diagnostics:?}");
+        }
+    }
+
     /// BT-7410: the standard library passes its own check, whole and one file of it.
     #[test]
     fn check_passes_on_the_standard_library() {

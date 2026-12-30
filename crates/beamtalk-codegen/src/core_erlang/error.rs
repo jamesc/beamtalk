@@ -9,6 +9,7 @@
 //! failures, and its `Result` alias.
 
 use beamtalk_core::source_analysis::Span;
+use ecow::EcoString;
 use std::fmt;
 use thiserror::Error;
 
@@ -100,6 +101,8 @@ pub enum CodeGenError {
         erlang_name: String,
         /// The later of the two uses.
         span: Option<Span>,
+        /// The instance method whose signature that use is in.
+        method: Option<EcoString>,
     },
 
     /// A construct whose writes must reach the code after it got to a lowering
