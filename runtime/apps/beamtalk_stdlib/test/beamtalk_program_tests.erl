@@ -107,6 +107,24 @@ shared_exit_from_the_root_while_it_starts_test_() ->
         )
     ]).
 
+%% Where the program owns the node, the status is recorded too: `start_root/2` stops the node
+%% with it once the start has failed and the children have stopped (the release tests).
+owned_exit_while_the_root_starts_records_the_status_test_() ->
+    Exit = fun() -> beamtalk_program:exit(4) end,
+    InInitialize = fun() -> in_actor(initialize, Exit) end,
+    with_caps(?OWNED, [
+        fun() ->
+            ?assertEqual(none, beamtalk_script_harness:stop_requested()),
+            try
+                ?assertThrow({beamtalk_script_exit, 4}, while_root_starts(From)),
+                ?assertEqual({ok, 4}, beamtalk_script_harness:stop_requested())
+            after
+                beamtalk_script_harness:clear_stop_requested()
+            end
+        end
+     || From <- [Exit, InInitialize]
+    ]).
+
 %% Run `Fun` where a root supervisor runs its settings: this module stands in for the root's,
 %% whose `start_link/0` is `Fun`.
 while_root_starts(Fun) ->

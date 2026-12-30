@@ -87,7 +87,7 @@ failed(Class, Reason, Stacktrace) ->
 -doc false.
 -spec terminal_report(error | exit | throw, term(), list()) -> {unicode:chardata(), 0..255}.
 terminal_report(Class, Reason, Stacktrace) ->
-    case {find_exit(Reason), find_error(Reason)} of
+    case {beamtalk_script_harness:exit_status_in(Reason), find_error(Reason)} of
         {{ok, N}, _} -> {[], N};
         {none, {ok, _}} -> {[error_text(Reason), "\n"], 1};
         {none, none} -> {[error_text(Reason), "\n", trace(Class, Reason, Stacktrace)], 1}
@@ -106,7 +106,7 @@ failed(Class, Reason, Stacktrace, LogPath) ->
 -spec record_failure(error | exit | throw, term(), list(), file:filename_all()) -> 0..255.
 record_failure(Class, Reason, Stacktrace, LogPath) ->
     {Status, Code} =
-        case find_exit(Reason) of
+        case beamtalk_script_harness:exit_status_in(Reason) of
             {ok, N} -> {["exit ", integer_to_list(N)], N};
             none -> {"crash", 1}
         end,
@@ -128,7 +128,7 @@ explain(Class, Reason, Stacktrace, Since) ->
     Logged = logged(first),
     Own = logged(Since),
     {Said, Lines, Detail} =
-        case find_exit(Reason) of
+        case beamtalk_script_harness:exit_status_in(Reason) of
             {ok, N} ->
                 Exit = whole([
                     "It ended itself with status ", integer_to_list(N), " while it started."
@@ -254,14 +254,6 @@ logged(Since) ->
 indent(Text) ->
     Lines = string:split(string:trim(Text, trailing), "\n", all),
     [["  ", Line, "\n"] || Line <- Lines].
-
-%% The `Program exit:` throw, however deeply the supervisors and the
-%% application controller wrapped it.
--spec find_exit(term()) -> {ok, 0..255} | none.
-find_exit({beamtalk_script_exit, N}) when is_integer(N), N >= 0, N =< 255 ->
-    {ok, N};
-find_exit(Term) ->
-    find_first(fun find_exit/1, children(Term)).
 
 -spec find_error(term()) -> {ok, #beamtalk_error{}} | none.
 find_error(#beamtalk_error{} = Error) ->

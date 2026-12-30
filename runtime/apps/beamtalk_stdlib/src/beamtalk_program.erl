@@ -139,10 +139,15 @@ amended by BT-3634). What it does depends on who owns the node
 is on the call chain either, and it ends the start (BT-7406), from a supervisor's
 settings, from the root's `initialize` and from an actor's:
 
-* Where the program owns the node (release `foreground`), it stops the node with `Code`.
-* In a workspace it throws, which makes the start fail. `beamtalk_boot_report` finds the
-  throw in the reason: the start of `beamtalk run .` then ends the node with `Code`, and a
-  workspace that goes on without its application notes it.
+It throws, which makes the start fail, so the supervisors that run already stop their
+children in order. What follows depends on the owner of the node:
+
+* The program (release `foreground`): `Code` is recorded before the throw, and
+  `beamtalk_supervisor:start_root/2` stops the node with it, also if some code caught the
+  throw. `init:stop/1` during the start would kill the children without `terminate:`.
+* A workspace: `beamtalk_boot_report` finds the throw in the reason. The start of
+  `beamtalk run .` then ends the node with `Code`, and a workspace that goes on without its
+  application notes it.
 
 Elsewhere no context lets `{beamtalk_script_exit, _}` escape as an uncaught throw from an
 actor or a test.
@@ -175,6 +180,9 @@ exit(Code) when is_integer(Code), Code >= 0, Code =< 255 ->
             );
         stop_node ->
             beamtalk_script_harness:stop_node(Code);
+        end_start ->
+            beamtalk_script_harness:request_stop_after_start(Code),
+            throw({beamtalk_script_exit, Code});
         no_session ->
             Err0 = beamtalk_error:new(program_exit_outside_entry, 'Program', 'exit:'),
             Err1 = beamtalk_error:with_details(Err0, #{status => Code}),
@@ -212,24 +220,20 @@ exit(Code) ->
 
 %% What `Program exit:` does in the calling process: see `exit/1`.
 -spec exit_way(beamtalk_capability:exit_policy()) ->
-    no_program | stop_node | no_session | unwind.
+    no_program | stop_node | end_start | no_session | unwind.
 exit_way(none) ->
     no_program;
-exit_way(node) ->
-    case in_actor() orelse beamtalk_supervisor:root_starting() of
-        true -> stop_node;
-        false -> unwind
-    end;
-exit_way(shared) ->
-    case in_actor() of
-        false ->
-            unwind;
-        true ->
-            %% Only `initialize` holds up the start, and a throw from there ends it.
-            case beamtalk_actor:initializing() andalso beamtalk_supervisor:root_starting() of
-                true -> unwind;
-                false -> no_session
-            end
+exit_way(Policy) ->
+    InActor = in_actor(),
+    %% In an actor only `initialize` holds up the start, and a throw from there ends it.
+    EndsStart =
+        (not InActor orelse beamtalk_actor:initializing()) andalso
+            beamtalk_supervisor:root_starting(),
+    case {Policy, EndsStart, InActor} of
+        {node, true, _} -> end_start;
+        {node, false, true} -> stop_node;
+        {shared, false, true} -> no_session;
+        _ -> unwind
     end.
 
 -spec program_package_error(atom(), binary(), binary()) -> no_return().

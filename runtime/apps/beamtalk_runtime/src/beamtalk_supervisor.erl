@@ -2144,15 +2144,44 @@ runs again only when the application is started again.
 The root stays linked to this process. An `initialize` that raises stops the root, and
 its error is the answer, so the application does not start.
 
-`App supervise` sent meanwhile by another process waits for `initialize`
-(`beamtalk_supervisor_init_gate`). There is no `supervise` start lock here: a child whose
-own `initialize` sends `App supervise` would wait for it, and the start for the child.
+`App supervise` sent by another process while `initialize` runs waits for it
+(`beamtalk_supervisor_init_gate`). One sent earlier, while the children still start, is
+answered with the root before its `initialize`. There is no `supervise` start lock here: a
+child whose own `initialize` sends `App supervise` would wait for it, and the start for the
+child.
 
-A `Program exit: N` that unwinds to here is `{error, {beamtalk_script_exit, N}}`
-(`root_starting/0`).
+A `Program exit: N` during the start (`root_starting/0`) makes it fail with a reason that
+holds `{beamtalk_script_exit, N}`. Where the program owns the node, this process then stops
+the node with N and does not return: the application controller does not stop an application
+that is still starting, so the root is stopped here first.
 """.
 -spec start_root(atom(), module()) -> {ok, pid()} | ignore | {error, term()}.
 start_root(ClassName, Module) ->
+    Result = start_and_initialize_root(ClassName, Module),
+    case
+        beamtalk_capability:exit_policy() =:= node andalso beamtalk_script_harness:stop_requested()
+    of
+        {ok, Code} ->
+            stop_started_root(Result),
+            beamtalk_script_harness:stop_node(Code);
+        _ ->
+            Result
+    end.
+
+%% A root that runs although an exit was requested: some code caught the throw.
+-spec stop_started_root({ok, pid()} | ignore | {error, term()}) -> ok.
+stop_started_root({ok, Pid}) ->
+    clear_root(),
+    try
+        gen_server:stop(Pid)
+    catch
+        exit:_ -> ok
+    end;
+stop_started_root(_NotStarted) ->
+    ok.
+
+-spec start_and_initialize_root(atom(), module()) -> {ok, pid()} | ignore | {error, term()}.
+start_and_initialize_root(ClassName, Module) ->
     ensure_root_table(),
     Starting = {starting, group_leader()},
     ets:insert(?ROOT_SUPERVISOR_TABLE, {Starting}),

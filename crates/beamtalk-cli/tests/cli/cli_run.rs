@@ -1653,7 +1653,8 @@ pub(crate) fn startup_failure_fixture_project() -> tempfile::TempDir {
     mode =:= "crash" ifTrue: [self error: "BOOT_SETTING is broken"]
     mode =:= "halt" ifTrue: [Erlang erlang halt: 3]
     mode =:= "wait" ifTrue: [[File exists: "go"] whileFalse: [Timer sleep: 50]]
-    mode =:= "child exit" ifTrue: [^#(BootQuitter)]
+    mode =:= "child exit" ifTrue: [^#(BootFirst, BootQuitter)]
+    mode =:= "initialize exit" ifTrue: [^#(BootFirst)]
     mode =:= "nested exit" ifTrue: [^#(NestedSup)]
     #()
 
@@ -1671,6 +1672,15 @@ pub(crate) fn startup_failure_fixture_project() -> tempfile::TempDir {
     );
     write_run_fixture(
         project.path(),
+        "BootFirst",
+        r#"Actor subclass: BootFirst
+
+  terminate: reason =>
+    (File appendAll: "terminated.txt" contents: "terminated\n") unwrap
+"#,
+    );
+    write_run_fixture(
+        project.path(),
         "BootQuitter",
         "Actor subclass: BootQuitter\n\n  initialize => Program exit: 6\n",
     );
@@ -1685,6 +1695,22 @@ pub(crate) fn startup_failure_fixture_project() -> tempfile::TempDir {
         "Object subclass: Poke\n\n  class leave => Program exit: 4\n\n  class actor => Quitter spawn quit\n",
     );
     project
+}
+
+/// A child that ran when a `Program exit:` ended the start got its `terminate:` (BT-7406).
+pub(crate) fn assert_boot_first_terminated(project: &std::path::Path, mode: &str) {
+    let log = project.join("terminated.txt");
+    let expected = if mode == "child exit" || mode == "initialize exit" {
+        "terminated\n"
+    } else {
+        ""
+    };
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap_or_default(),
+        expected,
+        "`{mode}`"
+    );
+    let _ = std::fs::remove_file(&log);
 }
 
 /// BT-6761: `beamtalk run .` says why the node ended during startup and takes
@@ -1739,6 +1765,7 @@ fn run_service_mode_reports_why_the_start_ended_bt_6761() {
         run(mode).code(status).stderr(contains(format!(
             "exited with status {status} during startup"
         )));
+        assert_boot_first_terminated(project.path(), mode);
     }
     run("initialize crash")
         .code(1)

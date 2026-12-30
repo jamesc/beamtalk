@@ -446,7 +446,7 @@ under `beamtalk run .`. No harness is on the call chain of a start, so
 
 | The node | What `Program exit: N` does during the start |
 |---|---|
-| a release (`node`) | stops the node in order with `N` |
+| a release (`node`) | records `N` and throws, so the start fails and the running children stop in order; `start_root/2` then stops the node with `N` |
 | `beamtalk run .` (`shared`) | throws, so the start fails; the boot report finds the status and ends the node with it |
 | a workspace that goes on without its application | throws; only the start fails |
 

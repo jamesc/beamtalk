@@ -1373,8 +1373,11 @@ fn release_foreground_program_exit_during_the_start_bt_7406() {
             mode == "initialize crash",
             "`{mode}`:\n{text}"
         );
+        crate::cli_run::assert_boot_first_terminated(project.path(), mode);
+        // The program asked for its end, so nothing reports a crash.
         assert!(
-            status == 1 || !text.contains("crash dump"),
+            status == 1
+                || !(text.contains("CRASH REPORT") || text.contains("beamtalk_script_exit")),
             "`{mode}`:\n{text}"
         );
     }
