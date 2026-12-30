@@ -262,7 +262,8 @@ apply_edit(File, Text, Entry, Kind) ->
             {ok, Span, Prev} ->
                 {ok, beamtalk_workspace_span:splice(Text, Span, New)};
             {ok, Span, Found} when is_binary(Prev) ->
-                case string:trim(Found) =:= string:trim(Prev) of
+                %% The flush that wrote the rename can have laid the method out anew.
+                case is_same_text(Kind, Found, Prev) of
                     true -> {ok, splice_moved(Text, Span, Found, New)};
                     false -> {conflict, external_edit(File, Entry)}
                 end;
@@ -282,6 +283,12 @@ apply_edit(File, Text, Entry, Kind) ->
                 {conflict, external_edit(File, Entry)}
         end
     end.
+
+-spec is_same_text(atom(), binary(), binary()) -> boolean().
+is_same_text('class-def', Found, Prev) ->
+    beamtalk_workspace_layout:is_same_definition(Found, Prev);
+is_same_text(_Kind, Found, Prev) ->
+    beamtalk_workspace_layout:is_same_method(Found, Prev).
 
 %% Put `New` where `Found` is, which is what the edit replaces but for the space around it.
 %% The edit was recorded against the file as the rename left it, without the edits made

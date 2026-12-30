@@ -445,6 +445,7 @@ pub(crate) fn compile_method_ok_response(
     selector: &str,
     is_class_method: bool,
     method_source: &str,
+    kept_as_typed: bool,
     merged_class_source: &str,
     return_type: &str,
     param_types: &[String],
@@ -470,6 +471,11 @@ pub(crate) fn compile_method_ok_response(
             },
         ),
         (atom("method_source"), binary(method_source)),
+        // For the workspace's log (BT-7486): the body is not laid out.
+        (
+            atom("kept_as_typed"),
+            atom(if kept_as_typed { "true" } else { "false" }),
+        ),
         (atom("merged_class_source"), binary(merged_class_source)),
         // ADR 0105 Phase 1: see method_definition_ok_response's doc
         // comment for why this is carried (signature-generation store capture).
