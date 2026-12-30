@@ -799,6 +799,17 @@ mod tests {
     }
 
     #[test]
+    fn test_see_address_of_a_method_on_both_sides() {
+        let mut known = see_classes();
+        known[1].methods[1].selector = "spawn".to_string();
+        known[1].methods[1].signature = "spawn".to_string();
+        let classes = known.iter().map(|c| (c.name.clone(), c)).collect();
+        let html = render_doc_comment("@see Actor#spawn\n@see Actor class#spawn", &classes);
+        assert!(html.contains("\"Actor.html#instance-spawn\""), "{html}");
+        assert!(html.contains("\"Actor.html#spawn\""), "{html}");
+    }
+
+    #[test]
     fn test_render_doc_comment_see_also() {
         let known = see_classes();
         let classes = known.iter().map(|c| (c.name.clone(), c)).collect();

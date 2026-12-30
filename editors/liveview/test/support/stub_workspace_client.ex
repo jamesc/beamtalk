@@ -1261,7 +1261,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       case selector do
         "increment" ->
           {"increment => self.value := self.value + 1",
-           "Increment the counter by one.\n\n## Examples\n```beamtalk\nc increment\n```\n\n@see Ledger (what counts too)\n@see Missing",
+           "Increment the counter by one.\n\n## Examples\n```beamtalk\nc increment\n```\n\n@see Ledger (what counts too)\n@see Ledger#withValue: (to set it)\n@see Ledger#gone\n@see Missing",
            "increment -> Counter", "indexed"}
 
         "value" ->

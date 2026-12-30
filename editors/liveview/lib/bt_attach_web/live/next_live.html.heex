@@ -340,7 +340,7 @@
           <p :if={Code.note(@edit_note, @page)} class="amber lines" role="status">
             <.words text={Code.note(@edit_note, @page)} />
           </p>
-          <.doc text={@page.doc} try={work?(@attached, @role)} rows={@rows} />
+          <.doc text={@page.doc} try={work?(@attached, @role)} rows={@rows} methods={@page.see} />
           <details class="def">
             <summary>Definition</summary>
             <.code lines={@page.definition} label={"Definition of #{@page.name}"} />
@@ -506,7 +506,7 @@
                 _ -> " of the standard library"
               end}
             </p>
-            <.doc text={a.doc} try={work?(@attached, @role)} rows={@rows} />
+            <.doc text={a.doc} try={work?(@attached, @role)} rows={@rows} methods={a.see} />
             <div class="open">
               <.code lines={a.lines} label={"Definition of #{@alias.name}"} />
             </div>

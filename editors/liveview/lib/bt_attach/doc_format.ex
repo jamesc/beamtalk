@@ -33,14 +33,14 @@ defmodule BtAttach.DocFormat do
   option). It gets the example's text as written, not escaped, and answers a
   `Phoenix.HTML.Safe` value; a HEEx template escapes the text it is given.
 
-  An `@see` line starts on a line of its own. A caller can make the class it names a
-  link (the `:class_link` option). `beamtalk doc` has the same two rules, and
-  `doc_see_cases.json` has the cases both are tested with.
+  The `@see` lines are shown as one list at the end (`BtAttach.DocFormat.See`), and a
+  caller can make a link of what each names (the `:see` option).
   """
 
   import BtAttach.DocFormat.Inline, only: [escape: 1]
 
   alias BtAttach.DocFormat.Inline
+  alias BtAttach.DocFormat.See
 
   @typedoc "A `Phoenix.HTML`-safe value, or `nil` when there is nothing to render."
   @type safe :: {:safe, iodata()} | nil
@@ -63,8 +63,9 @@ defmodule BtAttach.DocFormat do
   With `:control`, a fenced block marked `beamtalk` that has any code is wrapped
   in a `doc-example` element, with what the function answers for its code after it.
 
-  With `:class_link`, the class an `@see` line names is shown as what the function
-  answers for its name, or as text when that is `nil`.
+  With `:see`, a class or a method that an `@see` line names is shown as what the function
+  answers for it (a `t:BtAttach.DocFormat.See.t/0`), or as text when that is `nil`. With
+  `see: false`, for a text that is no doc-comment, these lines are text like any other.
 
   With `:code_link`, a span of code in a paragraph, a list or a table is shown as what the
   function answers for its text, or as code when that is `nil`. `beamtalk doc` has no such
@@ -84,7 +85,7 @@ defmodule BtAttach.DocFormat do
   """
   @spec to_html(binary() | nil,
           control: (binary() -> Phoenix.HTML.Safe.t()) | nil,
-          class_link: (binary() -> Phoenix.HTML.Safe.t() | nil) | nil,
+          see: (See.t() -> Phoenix.HTML.Safe.t() | nil) | false | nil,
           code_link: (binary() -> Phoenix.HTML.Safe.t() | nil) | nil,
           comments: boolean(),
           bare_code: :beamtalk | :text
@@ -111,7 +112,38 @@ defmodule BtAttach.DocFormat do
     |> String.replace(@comment, "&lt;!--")
   end
 
-  defp lay_out(doc, opts), do: doc |> lines() |> blocks([]) |> render(opts)
+  defp lay_out(doc, %{see: false} = opts), do: doc |> lines() |> blocks([]) |> render(opts)
+
+  defp lay_out(doc, opts) do
+    {body, sees} = See.split(doc)
+    [lay_out(body, Map.put(opts, :see, false)), see_also(sees, opts)]
+  end
+
+  defp see_also([], _opts), do: []
+
+  defp see_also(sees, opts) do
+    [
+      block({:heading, 2, "See also"}, opts),
+      ["<ul class=\"doc-see\">", Enum.map(sees, &["<li>", see(&1, opts), "</li>"]), "</ul>"]
+    ]
+  end
+
+  # Any other text can have code and links in it.
+  defp see(%{class: nil, name: text}, opts), do: inline(text, opts)
+
+  defp see(see, opts) do
+    link = opts[:see] && opts[:see].(see)
+    [if(link, do: Phoenix.HTML.Safe.to_iodata(link), else: escape(see.name)), rest(see, opts)]
+  end
+
+  defp rest(%{rest: nil}, _opts), do: []
+
+  # A keyword selector has its colon.
+  defp rest(%{rest: {:about, text}, name: name}, opts),
+    do: [if(String.ends_with?(name, ":"), do: " ", else: ": "), inline(text, opts)]
+
+  defp rest(%{rest: {:then, text}}, opts),
+    do: [if(text =~ ~r/^[.,:;]/, do: "", else: " "), inline(text, opts)]
 
   @doc "The text as it is written, as safe HTML."
   @spec plain(binary()) :: {:safe, iodata()}
@@ -354,11 +386,11 @@ defmodule BtAttach.DocFormat do
 
   defp paragraph(lines), do: {:paragraph, text(lines)}
 
-  # Two spaces or a backslash at the end of a line break it, and so does an `@see`
-  # after it: the one newline in the text that `Inline` gets.
+  # Two spaces or a backslash at the end of a line break it: the one newline in the text
+  # that `Inline` gets.
   defp text([last | before]) do
     Enum.reduce(before, String.trim(last), fn line, text ->
-      if line =~ ~r/(  |\\)$/ or text =~ ~r/^@see\s/,
+      if line =~ ~r/(  |\\)$/,
         do: "#{line |> String.trim() |> String.trim_trailing("\\")}\n#{text}",
         else: "#{String.trim(line)} #{text}"
     end)
@@ -467,14 +499,14 @@ defmodule BtAttach.DocFormat do
     do: ["<blockquote class=\"doc-quote\">", render(blocks, opts), "</blockquote>"]
 
   defp block({:paragraph, text}, opts),
-    do: ["<p class=\"doc-p\">", Inline.html(text, opts[:class_link], opts[:code_link]), "</p>"]
+    do: ["<p class=\"doc-p\">", inline(text, opts), "</p>"]
 
   defp block(:rule, _opts), do: "<hr class=\"doc-rule\">"
 
   defp item([{:paragraph, text} | blocks], opts),
     do: [
       "<li>",
-      Inline.html(text, opts[:class_link], opts[:code_link]),
+      inline(text, opts),
       render(blocks, opts),
       "</li>"
     ]
@@ -485,11 +517,13 @@ defmodule BtAttach.DocFormat do
     cells =
       Enum.zip_with(cells, aligns, fn cell, align ->
         class = if align, do: " class=\"doc-#{align}\"", else: ""
-        ["<", tag, class, ">", Inline.html(cell, nil, opts[:code_link]), "</", tag, ">"]
+        ["<", tag, class, ">", inline(cell, opts), "</", tag, ">"]
       end)
 
     ["<tr>", cells, "</tr>"]
   end
+
+  defp inline(text, opts), do: Inline.html(text, opts[:code_link])
 
   # ── Lines ────────────────────────────────────────────────────────────────────
 

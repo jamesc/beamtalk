@@ -122,7 +122,11 @@ pub(super) fn see_address(
             &class.methods
         };
         if let Some(method) = methods.iter().find(|m| m.selector == *selector) {
-            let anchor = method_anchor(&method.signature);
+            let anchor = if *on_class {
+                method_anchor(&method.signature)
+            } else {
+                instance_anchor(class, method)
+            };
             return Some(format!("{}.html#{anchor}", class.name));
         }
         class = classes.get(class.superclass.as_ref()?)?;
@@ -549,7 +553,7 @@ fn write_class_toc(html: &mut String, class: &ClassInfo) {
         );
     }
     for method in &class.methods {
-        let anchor = method_anchor(&method.signature);
+        let anchor = instance_anchor(class, method);
         let _ = writeln!(
             html,
             "<li><a href=\"#{anchor}\">{sig}</a></li>",
@@ -571,14 +575,16 @@ fn write_class_methods(
     if !class.class_methods.is_empty() {
         html.push_str("<h2>Class Methods</h2>\n");
         for method in &class.class_methods {
-            write_method_html_with_source(html, method, source, root, all_classes);
+            let anchor = method_anchor(&method.signature);
+            write_method_html_with_source(html, method, &anchor, source, root, all_classes);
         }
     }
 
     if !class.methods.is_empty() {
         html.push_str("<h2>Instance Methods</h2>\n");
         for method in &class.methods {
-            write_method_html_with_source(html, method, source, root, all_classes);
+            let anchor = instance_anchor(class, method);
+            write_method_html_with_source(html, method, &anchor, source, root, all_classes);
         }
     }
 }
@@ -613,18 +619,19 @@ fn write_method_html(
     method: &MethodInfo,
     all_classes: &HashMap<String, &ClassInfo>,
 ) {
-    write_method_html_with_source(html, method, None, None, all_classes);
+    let anchor = method_anchor(&method.signature);
+    write_method_html_with_source(html, method, &anchor, None, None, all_classes);
 }
 
 /// Render a method with a source file link.
 fn write_method_html_with_source(
     html: &mut String,
     method: &MethodInfo,
+    anchor: &str,
     source_file: Option<&str>,
     source_root: Option<&str>,
     all_classes: &HashMap<String, &ClassInfo>,
 ) {
-    let anchor = method_anchor(&method.signature);
     let _ = writeln!(html, "<div class=\"method\" id=\"{anchor}\">");
     html.push_str("<div class=\"method-header\">\n");
     let _ = writeln!(
@@ -659,6 +666,18 @@ fn write_method_html_with_source(
     }
 
     html.push_str("</div>\n");
+}
+
+/// The place on its class's page of an instance method, which can have the name of
+/// one on the class side.
+pub(super) fn instance_anchor(class: &ClassInfo, method: &MethodInfo) -> String {
+    let anchor = method_anchor(&method.signature);
+    let is_same = |other: &MethodInfo| other.signature == method.signature;
+    if class.class_methods.iter().any(is_same) {
+        format!("instance-{anchor}")
+    } else {
+        anchor
+    }
 }
 
 /// Generate an HTML anchor ID from a method signature.

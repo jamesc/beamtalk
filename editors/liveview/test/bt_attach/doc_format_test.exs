@@ -270,37 +270,40 @@ defmodule BtAttach.DocFormatTest do
     end
   end
 
-  # As `beamtalk doc` shows them (BT-7213).
   describe "@see lines" do
-    @fixture Path.expand(
-               "../../../../crates/beamtalk-cli/tests/fixtures/doc_see_cases.json",
-               __DIR__
-             )
-    @external_resource @fixture
-
-    # `beamtalk doc` reads the same cases (`crates/beamtalk-cli/src/commands/doc/mod.rs`).
-    for %{"name" => name, "doc" => doc, "lines" => lines} <-
-          @fixture |> File.read!() |> :json.decode() |> Map.fetch!("cases") do
-      test "conformance: #{name}" do
-        link = &if &1 in ["Actor", "Object"], do: {:safe, ["[", &1, "]"]}
-        {:safe, html} = DocFormat.to_html(unquote(doc), class_link: link)
-
-        assert html |> IO.iodata_to_binary() |> String.split(~r/<[^>]*>/, trim: true) ==
-                 unquote(lines)
-      end
+    defp see(doc, opts \\ []) do
+      link = &if &1.class == "Actor" and &1.selector != "x", do: {:safe, ["[", &1.name, "]"]}
+      {:safe, html} = DocFormat.to_html(doc, Keyword.put_new(opts, :see, link))
+      IO.iodata_to_binary(html)
     end
 
-    test "without `:class_link` have no links" do
-      assert html("@see Actor\n@see Object") =~ "@see Actor<br>@see Object"
+    test "are one list at the end" do
+      doc = """
+      Text.
+
+      @see Actor (for `x` and <b>)
+      @see Actor#withTimeout: (for y)
+      @see Actor - z
+      @see Missing, too
+      @see Actor#x
+      @see docs/a.md
+
+      ## Examples
+      """
+
+      assert see(doc) ==
+               ~s(<p class="doc-p">Text.</p><h4 class="doc-h">Examples</h4>) <>
+                 ~s(<h4 class="doc-h">See also</h4><ul class="doc-see">) <>
+                 "<li>[Actor]: for <code>x</code> and &lt;b&gt;</li>" <>
+                 "<li>[Actor » withTimeout:] for y</li><li>[Actor] - z</li>" <>
+                 "<li>Missing, too</li><li>Actor » x</li><li>docs/a.md</li></ul>"
+
+      refute see("Text.") =~ "See also"
     end
 
-    test "are only text in code and headings" do
-      {:safe, html} =
-        DocFormat.to_html("# @see Actor\n\n```\n@see Actor\n```",
-          class_link: fn _ -> {:safe, "!"} end
-        )
-
-      refute IO.iodata_to_binary(html) =~ "!"
+    test "without `:see` have no links, and with `see: false` are text" do
+      assert html("@see <Actor>\n@see Object") =~ "<li>&lt;Actor&gt;</li><li>Object</li>"
+      assert see("a\n@see Actor", see: false) == ~s(<p class="doc-p">a @see Actor</p>)
     end
   end
 

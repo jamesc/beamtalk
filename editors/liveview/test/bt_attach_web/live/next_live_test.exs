@@ -822,6 +822,15 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ~s(.open .doc a[href="/next/code/Ledger"]), "Ledger")
       refute has_element?(view, ".open .doc a", "Missing")
 
+      assert has_element?(
+               view,
+               ~s|.open .doc a[href="/next/code/Ledger/instance/withValue%3A"]|,
+               "Ledger » withValue:"
+             )
+
+      assert has_element?(view, ".open .doc-see li", "Ledger » gone")
+      refute has_element?(view, ".open .doc a", "gone")
+
       view |> element(".sel", "increment") |> render_click()
       assert_patch(view, "/next/code/Counter")
       refute has_element?(view, "#open-method")

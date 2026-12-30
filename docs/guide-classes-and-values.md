@@ -477,8 +477,23 @@ Fetcher fetch: "a.org" options: #({#timeout, 1000})   // => "a.org 1"
 
 - **Give the option type a name** with `type`, so the signature stays short. For flags, use a union of symbols: `type RegexOption = #caseless | #multiline`, and `opts :: List(RegexOption)`.
 - **The parameter is required.** Write "pass `#()` for none", not a default. Offer a shorter selector without it if callers often pass nothing.
-- **Document the flags once** and refer to that method from the others: "See `Regex class>>from:options:` for the option list". A method-level `@see` isn't shown by the tools.
+- **Document the flags once** and refer to that method from the others: "See `Regex class>>from:options:` for the option list".
 - **Check the list at run time too.** The compiler checks each element of a list that is written in the call: `options: #(#bogus)` gives a warning. A list from a variable or built at run time isn't checked by element. If Erlang code reads the flags, test that it accepts the same set as the type.
+
+### See Also
+
+A line of a doc comment that starts with `@see` names a class, a method or any other text to look at. `beamtalk doc`, the IDE and `:help` show these lines as one list, *See also*, at the end of the comment:
+
+```beamtalk
+/// @see Value (for immutable data)
+/// @see Actor#withTimeout: (for a slow answer)
+/// @see Actor class#spawn
+Actor subclass: Mailer
+```
+
+- `Class#selector` is a method, and `Class class#selector` one on the class side. An inherited method can be named too.
+- In `beamtalk doc` and the IDE the class or method is a link. If there is none with this name, it is text.
+- Text in brackets after it is shown without the brackets: *Value: for immutable data*.
 
 ### Method Categories
 

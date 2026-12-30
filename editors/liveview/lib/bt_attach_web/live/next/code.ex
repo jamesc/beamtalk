@@ -17,6 +17,7 @@ defmodule BtAttachWeb.Live.Next.Code do
   import Phoenix.Component, only: [assign: 2, assign: 3, update: 3]
 
   alias BtAttach.ClassDefinition
+  alias BtAttach.DocFormat.See
   alias BtAttach.Drafts
   alias BtAttach.Facade
   alias BtAttachWeb.Live.FacadeError
@@ -303,6 +304,7 @@ defmodule BtAttachWeb.Live.Next.Code do
         |> Enum.map(&name/1)
         |> Enum.sort(),
       doc: text(definition, "comment"),
+      see: see(text(definition, "comment"), rows, ctx),
       definition: SourceLines.split(text(definition, "definition") || ""),
       definition_note: ClassDefinition.note(definition),
       # The Erlang module that does the work of a `native:` class.
@@ -337,6 +339,30 @@ defmodule BtAttachWeb.Live.Next.Code do
     places = ClassList.places(rows)
     ours? = &match?(%{package: :project, test?: false}, places[&1])
     names |> Enum.filter(ours?) |> Enum.sort()
+  end
+
+  @doc """
+  The addresses of the methods that the `@see` lines of a doc comment name, by the name they
+  are shown with. An inherited one leads to the class that has it.
+  """
+  def see(nil, _rows, _ctx), do: %{}
+
+  def see(doc, rows, ctx) do
+    {_body, sees} = See.split(doc)
+
+    for %{selector: selector, side: side} = see when selector != nil <- sees,
+        Enum.any?(rows, &(name(&1) == see.class)),
+        from = with_method([see.class | Enum.reverse(ancestors(rows, see.class))], see, ctx),
+        into: %{},
+        do: {see.name, Paths.method(from, side, selector)}
+  end
+
+  defp with_method(classes, %{side: side, selector: selector}, ctx) do
+    Enum.find(classes, fn class ->
+      class
+      |> protocol_sections(side, ctx)
+      |> Enum.any?(&(%{selector: selector, side: side} in &1.methods))
+    end)
   end
 
   # The classes that have every method the protocol asks for, the project's first.
@@ -521,6 +547,7 @@ defmodule BtAttachWeb.Live.Next.Code do
       socket,
       :method,
       Map.merge(method, %{
+        see: see(method.doc, rows, ctx),
         senders: refs(senders(selector, ctx)),
         implementors: refs(implementors(rows, selector, ctx))
       })
