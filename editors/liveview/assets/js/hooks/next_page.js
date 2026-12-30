@@ -91,7 +91,9 @@ export const NextPage = {
     // Kept at what may lead away, not on scrolling: a patch that shortens the page
     // scrolls it too, before the address changes.
     this.keep = () => {
-      this.seen.set(this.step, { page: scroller().scrollTop, list: list()?.scrollTop ?? 0 })
+      // Not before the page of a step has come: what is shown is still the one before it.
+      if (isShown(new URL(this.at)))
+        this.seen.set(this.step, { page: scroller().scrollTop, list: list()?.scrollTop ?? 0 })
       this.back = null
     }
     for (const type of LEAVING) window.addEventListener(type, this.keep, true)
@@ -139,8 +141,8 @@ function scroller() {
 }
 
 // Whether the page is that of the address: the address of a step back changes first.
-export function isShown() {
-  return document.getElementById("arrows").dataset.address === location.pathname + location.search
+export function isShown({ pathname, search } = location) {
+  return document.getElementById("arrows").dataset.address === pathname + search
 }
 
 // The list beside the page: of classes, of tests or of objects.

@@ -13,9 +13,15 @@ const KEPT = "next:steps"
 // `phx:navigate` comes for a new address and for one that takes the place of another.
 let added = false
 const push = history.pushState
-history.pushState = function (...args) {
-  push.apply(this, args)
-  added = true
+// The server also sends the address that is there already, for example after an edit. As a step
+// of its own it would lead nowhere: LiveView doesn't act on a way back to the same address.
+history.pushState = function (state, title, url) {
+  if (new URL(url ?? "", location.href).href === location.href) {
+    this.replaceState(state, title, url)
+  } else {
+    push.call(this, state, title, url)
+    added = true
+  }
 }
 
 export const Steps = {
