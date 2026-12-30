@@ -394,7 +394,7 @@ defmodule BtAttach.IdeConfigTest do
     test "a file that can't be changed cleanly stays as it is", %{tmp: tmp} do
       for {source, why} <- [
             {~s([agent]\nmcp = [\n  "linear",\n]\n), "parse error"},
-            {~s([agent]\nmcp = ["a"]\nmcp = ["b"]\n), "without touching the rest"}
+            {~s([agent]\nmcp = ["a"]\nmcp = ["b"]\n), "parse error"}
           ] do
         path = write!(tmp, source)
         assert {:error, sentence} = add("github", path)
@@ -462,6 +462,9 @@ defmodule BtAttach.IdeConfigTest do
             {["agent"], "mcp", "linear"},
             {["agent"], "x\n[oidc]\nissuer", "x"},
             {["agent", "may"], "force", "allow"},
+            {["agent", "may"], "commit", "banana"},
+            {["agent"], "start", "banana"},
+            {["agent", "tools"], "others", "allow"},
             {["agent", "tools", "a]\n[oidc"], "others", "allow"},
             {["agent", "tools", "a.b"], "others", "allow"}
           ] do
@@ -517,6 +520,35 @@ defmodule BtAttach.IdeConfigTest do
                %{others: :allow, tools: %{"a" => :allow, "b" => :ask, "c" => :off}}
 
       assert IdeConfig.agent_tools("github", path) == %{others: :ask, tools: %{}}
+    end
+
+    test "a mistake among a server's tools allows nothing", %{tmp: tmp} do
+      for wrong <- [
+            ~s(off = "delete"),
+            ~s(ask = "delete"),
+            ~s(Off = ["delete"]),
+            ~s("off" = ["delete"]),
+            ~s(off = ["del\\x65te"]),
+            ~s(off = ["delete"]\noff = ["other"]),
+            ~s([agent.tools.linear.off]\ndelete = "x")
+          ] do
+        path =
+          write!(tmp, ~s([agent.tools.linear]\nothers = "allow"\nallow = ["get"]\n#{wrong}\n))
+
+        tools = IdeConfig.agent_tools("linear", path)
+        assert tools.others == :ask
+        refute :allow in Map.values(tools.tools)
+      end
+    end
+
+    test "nothing in the file makes the start fall over", %{tmp: tmp} do
+      for source <- [
+            ~s(oidc = "x"\n),
+            ~s(oidc = ["x"]\n),
+            String.replace(@full, "ACME_SECRET", "A=B"),
+            String.replace(@full, "ACME_SECRET", ~S(A\u0000B))
+          ],
+          do: assert({:error, <<_, _::binary>>} = IdeConfig.load(write!(tmp, source)))
     end
 
     test "pages that write at the same time lose nothing", %{tmp: tmp} do

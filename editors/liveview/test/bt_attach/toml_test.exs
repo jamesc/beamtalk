@@ -108,24 +108,32 @@ defmodule BtAttach.TomlTest do
   describe "parser divergence from the Rust `toml` crate (BT-3005)" do
     # The desktop broker's `oidc_guard.rs` parses the same `ide.toml` file
     # with the full `toml` crate to decide whether to refuse spawning a
-    # front. These two constructs are standard TOML that the `toml` crate
-    # resolves into a populated `[oidc]` table, but this restricted reader
-    # doesn't expand — so the broker sees "configured" (over-refuses) in
-    # cases this side misses. See oidc_guard.rs's module doc comment for the
-    # full safety argument; this locks in the two divergence examples it
-    # documents from the Elixir side.
-    test "a top-level dotted-key oidc.* pair is NOT recognized as an [oidc] table" do
-      assert {:ok, map} = Toml.parse(~s(oidc.issuer = "https://idp.example.com"\n))
-
-      refute Map.has_key?(map, "oidc")
-      assert map["oidc.issuer"] == "https://idp.example.com"
+    # front. These are standard TOML for a populated `[oidc]` table. This
+    # reader doesn't expand them, so it has to refuse the file: a front that
+    # reads past them would run without the sign-in that the person wrote.
+    test "a dotted key and a key in quotes are refused, not read past" do
+      assert {:error, {:malformed, 1, _}} = Toml.parse(~s(oidc.issuer = "https://idp"\n))
+      assert {:error, {:malformed, 1, _}} = Toml.parse(~s(["oidc"]\nissuer = "https://idp"\n))
+      assert {:error, {:malformed, 2, _}} = Toml.parse(~s([oidc]\n"issuer" = "https://idp"\n))
     end
 
-    test "a quoted table-header key is NOT recognized as the bare [oidc] table" do
-      assert {:ok, map} = Toml.parse(~s(["oidc"]\nissuer = "https://idp.example.com"\n))
+    test "a key or a table that is there twice is refused" do
+      for {source, line} <- [
+            {~s([a]\nb = "off"\nb = "allow"\n), 3},
+            {~s([a]\nb = "off"\n[a]\nc = "x"\n), 3},
+            {~s([a.b]\nc = "off"\n[a]\nb = "x"\n), 4}
+          ],
+          do: assert({:error, {:malformed, ^line, _}} = Toml.parse(source))
 
-      refute Map.has_key?(map, "oidc")
-      assert map["\"oidc\""]["issuer"] == "https://idp.example.com"
+      # In any order, a table and the one above it are two.
+      assert Toml.parse("[a.b]\n[a]\nc = \"x\"\n") == {:ok, %{"a" => %{"b" => %{}, "c" => "x"}}}
+    end
+
+    test "escapes are those of TOML, and control characters are none" do
+      assert Toml.parse(~S(a = "\r\b\f\u0065\U0001F600")) == {:ok, %{"a" => "\r\b\fe😀"}}
+
+      for text <- [~S(\x), ~S(\u12), ~S(\uD800), ~S(\U00110000), ~S(\u+123), "\r", "\e", <<0>>],
+          do: assert({:error, {:malformed, 1, _}} = Toml.parse(~s(a = "#{text}")))
     end
   end
 
@@ -237,6 +245,15 @@ defmodule BtAttach.TomlTest do
       assert Toml.parse(new) == {:ok, %{"agent" => %{"provider" => "claude", "mcp" => odd}}}
     end
 
+    test "what can't be seen is written as its number" do
+      odd = ["a\rb", "\e[2J", <<0>>, "a\u202Eb", "\u2028", "é 😀"]
+      assert {:ok, new} = put("", odd)
+      assert Toml.parse(new) == {:ok, %{"agent" => %{"mcp" => odd}}}
+      assert new =~ ~S("a\U0000000Db") and new =~ "é 😀"
+      refute String.trim_trailing(new) =~ ~r/[\r\e\0\x{202E}\x{2028}]/u
+      assert put("", [<<0xFF>>]) == :error
+    end
+
     test "leaves a file alone that it doesn't understand, or that says it twice" do
       for source <- [
             "[agent]\nmcp = [\n  \"linear\",\n]\n",
@@ -245,6 +262,9 @@ defmodule BtAttach.TomlTest do
             "[agent]\nmcp = [\"a\"]\n[agent]\nprovider = \"claude\"\n",
             "[agent.mcp]\nx = \"1\"\n[agent]\n[agent]\n",
             "agent = \"x\"\n",
+            "[agent]\n\"mcp\" = [\"a\"]\n",
+            "[\"agent\"]\nmcp = [\"a\"]\n",
+            "agent.mcp = [\"a\"]\n",
             <<"[agent]\n# ", 0xFF, "\n">>
           ],
           do: assert(put(source) == :error)

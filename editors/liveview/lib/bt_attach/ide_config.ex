@@ -73,12 +73,15 @@ defmodule BtAttach.IdeConfig do
   @spec load(String.t()) :: {:ok, t() | nil} | {:error, String.t()}
   def load(path \\ default_path()) do
     with {:ok, file_map} <- read_file(path),
-         oidc_file = Map.get(file_map, "oidc", %{}) do
+         %{} = oidc_file <- Map.get(file_map, "oidc", %{}) do
       if requested?(oidc_file) do
         resolve(oidc_file)
       else
         {:ok, nil}
       end
+    else
+      {:error, why} -> {:error, why}
+      _ -> {:error, "`oidc` in ide.toml has to be a table, [oidc]"}
     end
   end
 
@@ -167,7 +170,7 @@ defmodule BtAttach.IdeConfig do
   @doc """
   What the agent may do besides code, from `[agent.may]`: `:ask`, `:allow` or `:off` for each of
   `files`, `save`, `commit` and `push`. One that isn't there, or isn't one of these words, is
-  `:ask`, and so are all of a file that can't be read.
+  `:ask`, and so are all of a file that can't be read: nothing is ever `:allow` by a mistake.
   """
   @spec agent_may(String.t()) :: %{String.t() => :ask | :allow | :off}
   def agent_may(path \\ default_path()) do
@@ -178,7 +181,8 @@ defmodule BtAttach.IdeConfig do
   @doc """
   What the person chose for the tools of the server `name`, from `[agent.tools.NAME]`: the
   `choice` of each tool in one of the lists, and `others` for the rest. A tool in two lists has
-  the stricter choice. All else is `:ask`.
+  the stricter choice. All else is `:ask`. A table with a mistake in it allows nothing, as the
+  mistake can be in the line that forbids something.
   """
   @spec agent_tools(String.t(), String.t()) :: %{
           others: :ask | :allow | :off,
@@ -186,16 +190,18 @@ defmodule BtAttach.IdeConfig do
         }
   def agent_tools(name, path \\ default_path()) do
     chosen = path |> agent_table() |> Map.get("tools") |> table() |> Map.get(name) |> table()
+    clear? = Enum.all?(chosen, fn {key, value} -> known?(:tools, key, value) end)
+    limit = &if(clear? or &1 != :allow, do: &1, else: :ask)
 
     %{
-      others: choice(chosen["others"]),
+      others: limit.(choice(chosen["others"])),
       # The later one wins.
       tools:
         for(
           choice <- [:allow, :ask, :off],
           tool <- names(chosen[to_string(choice)]),
           into: %{},
-          do: {tool, choice}
+          do: {tool, limit.(choice)}
         )
     }
   end
@@ -211,16 +217,21 @@ defmodule BtAttach.IdeConfig do
   defp names(names) when is_list(names), do: names
   defp names(_), do: []
 
-  @texts %{
-    ["agent"] => ~w(provider start model effort turn_minutes),
-    ["agent", "may"] => @may,
-    ["agent", "tools"] => ~w(others)
-  }
-  @lists %{
-    ["agent"] => ~w(mcp mcp_trusted deny_read),
-    ["agent", "may"] => [],
-    ["agent", "tools"] => ~w(ask allow off)
-  }
+  @choices ~w(ask allow off)
+
+  # What the IDE writes. Nothing about the sign-in is among it.
+  defp known?(:agent, "start", value), do: value in ~w(confirm auto)
+
+  defp known?(:agent, key, value) when key in ~w(provider model effort turn_minutes),
+    do: is_binary(value)
+
+  defp known?(:agent, key, value) when key in ~w(mcp mcp_trusted deny_read), do: texts?(value)
+  defp known?(:may, key, value) when key in @may, do: value in @choices
+  defp known?(:tools, "others", value), do: value in @choices
+  defp known?(:tools, key, value) when key in @choices, do: texts?(value)
+  defp known?(_table, _key, _value), do: false
+
+  defp texts?(value), do: is_list(value) and Enum.all?(value, &is_binary/1)
 
   @doc """
   Change values of the table at `path` in `ide.toml` (BT-7483): `["agent"]`, `["agent", "may"]` or
@@ -228,7 +239,9 @@ defmodule BtAttach.IdeConfig do
   another one. All of them are written, or none, and nothing else in the file changes.
 
   `{:error, sentence}` if that can't be done, and then the file is as it was. Only the page calls
-  this, for a click of the person. Nothing about the sign-in (`[oidc]`) can be written.
+  this, for a click of the person. Nothing about the sign-in (`[oidc]`) can be written. The file is
+  replaced by a new one with the same rights, without what else the system may keep beside it
+  (extended attributes, access lists).
   """
   @spec change(
           [String.t(), ...],
@@ -263,20 +276,15 @@ defmodule BtAttach.IdeConfig do
   defp known(table, new) do
     kind =
       case table do
-        ["agent", "tools", name] ->
-          if name =~ ~r/\A[A-Za-z0-9_-]+\z/, do: ["agent", "tools"]
-
-        other ->
-          other
+        ["agent"] -> :agent
+        ["agent", "may"] -> :may
+        ["agent", "tools", name] -> if name =~ ~r/\A[A-Za-z0-9_-]+\z/, do: :tools
+        _ -> nil
       end
 
-    if Enum.all?(new, fn {key, value} ->
-         (is_binary(value) and key in Map.get(@texts, kind, [])) or
-           (is_list(value) and Enum.all?(value, &is_binary/1) and
-              key in Map.get(@lists, kind, []))
-       end),
-       do: :ok,
-       else: {:error, "The IDE doesn't write this into ide.toml"}
+    if Enum.all?(new, fn {key, value} -> known?(kind, key, value) end),
+      do: :ok,
+      else: {:error, "The IDE doesn't write this into ide.toml"}
   end
 
   defp put_all(source, table, new) do
@@ -433,7 +441,8 @@ defmodule BtAttach.IdeConfig do
     secret_env =
       optional("client_secret_env", "BT_OIDC_CLIENT_SECRET_ENV", oidc_file, @default_secret_env)
 
-    case System.get_env(secret_env) do
+    # Asked for another name, the system raises.
+    case if(secret_env =~ ~r/[=\0]/, do: nil, else: System.get_env(secret_env)) do
       value when is_binary(value) and value != "" ->
         {:ok, value}
 
