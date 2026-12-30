@@ -262,7 +262,13 @@ remote_to_push(Branch, Settings) ->
                 )};
         Remote ->
             Mirror = <<"remote.", Remote/binary, ".mirror">>,
+            Url = <<"remote.", Remote/binary, ".url">>,
+            %% An empty address clears those before it, and git from 2.46 on then takes the
+            %% remote's name for one.
+            Cleared = lists:last([V || {K, V} <- Settings, K =:= Url]) =:= <<>>,
             case [V || {K, V} <- Settings, K =:= Mirror, not is_false(V)] of
+                [] when Cleared ->
+                    {error, no_address(Remote)};
                 [] ->
                     {ok, Remote};
                 [_ | _] ->
@@ -276,6 +282,10 @@ remote_to_push(Branch, Settings) ->
                         )}
             end
     end.
+
+-spec no_address(binary()) -> #beamtalk_error{}.
+no_address(Remote) ->
+    refused(<<(shown(Remote))/binary, " has no address to push to">>).
 
 -spec is_false(binary()) -> boolean().
 is_false(Value) ->
@@ -291,7 +301,7 @@ address_to_push(Remote, Project) ->
         {ok, Fetch} ?= addresses(git_push, [], Remote, Project),
         case Push of
             [] ->
-                {error, refused(<<(shown(Remote))/binary, " has no address to push to">>)};
+                {error, no_address(Remote)};
             [Address | _] when Push =:= Fetch ->
                 {ok, Address, Remote};
             [Address] ->
