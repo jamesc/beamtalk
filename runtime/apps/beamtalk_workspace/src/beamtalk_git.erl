@@ -170,6 +170,9 @@ never crashed.
 %% under the 60 s tier LiveView waits on (`@rpc_long_timeout`), so a client
 %% always gets this structured timeout rather than an RPC cut-off.
 -define(GIT_MUTATE_EXTRA_MS, 25000).
+%% What `git_new_branch/1` may take after that to see which branch it is on. It ends
+%% within 58 s, still under those 60 s.
+-define(GIT_LAST_LOOK_MS, 3000).
 
 %% Most bytes of output kept from one git invocation (BT-5728). Past it the
 %% child is killed and the call is cut, so a huge output is never buffered:
@@ -611,7 +614,7 @@ made_branch(Name, {ok, _Output, 0}, _Project) ->
     {ok, #{branch => Name, hook => nil}};
 made_branch(Name, {error, #beamtalk_error{kind = timeout}} = Err, Project) ->
     %% A `post-checkout` hook that takes too long is stopped after the switch.
-    case current_branch(git_new_branch, Project#{deadline => deadline()}) of
+    case current_branch(git_new_branch, last_look(Project)) of
         {ok, Name} ->
             {ok, #{branch => Name, hook => <<"It took too long, so it was stopped.">>}};
         _ ->
@@ -622,12 +625,17 @@ made_branch(_Name, {error, _} = Err, _Project) ->
 made_branch(Name, {ok, Output, Code}, Project) ->
     %% `git switch` answers 1 when only its `post-checkout` hook failed, after the
     %% switch, and 128 when it refused, as for a name that is taken.
-    case current_branch(git_new_branch, Project#{deadline => deadline()}) of
+    case current_branch(git_new_branch, last_look(Project)) of
         {ok, Name} when Code =:= 1 ->
             {ok, #{branch => Name, hook => printable(string:trim(Output))}};
         _ ->
             {error, exit_error(git_new_branch, Code, with_stderr(<<"git switch failed">>, Output))}
     end.
+
+%% The time of the calls before is over by then.
+-spec last_look(project()) -> project().
+last_look(Project) ->
+    Project#{deadline => erlang:monotonic_time(millisecond) + ?GIT_LAST_LOOK_MS}.
 
 %% A name that git takes for a branch, and that no command can take for an option or
 %% for another way to say a commit (`-f`, `@`, `@{-1}`).
@@ -1520,8 +1528,11 @@ not_a_repo_error(Selector) ->
 -spec exit_error(atom(), integer(), binary()) -> #beamtalk_error{}.
 exit_error(Selector, Code, Message) ->
     beamtalk_error:with_details(
-        %% `new/4`'s fourth argument is a hint; what git said is the message.
-        beamtalk_error:with_message(beamtalk_error:new(runtime_error, 'Git', Selector), Message),
+        %% `new/4`'s fourth argument is a hint; what git said is the message. A hook can
+        %% print bytes that are no text.
+        beamtalk_error:with_message(
+            beamtalk_error:new(runtime_error, 'Git', Selector), printable(Message)
+        ),
         #{exit_code => Code}
     ).
 

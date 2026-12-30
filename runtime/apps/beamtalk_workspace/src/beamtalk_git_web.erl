@@ -248,9 +248,16 @@ made(Scheme, Host0, Port, Path0) ->
 
 %% The hosts that take ssh on the port of https have a name of their own.
 -spec web_host(binary()) -> binary().
-web_host(<<"ssh.github.com">>) -> <<"github.com">>;
-web_host(<<"altssh.gitlab.com">>) -> <<"gitlab.com">>;
-web_host(Host) -> Host.
+web_host(<<"ssh.github.com">>) ->
+    <<"github.com">>;
+web_host(<<"altssh.gitlab.com">>) ->
+    <<"gitlab.com">>;
+web_host(Host) ->
+    %% `github.com-work` is a name from `~/.ssh/config`, for a second account.
+    case re:run(Host, <<"^(git(?:hub|lab)\\.com)-[^.]+$">>, [{capture, all_but_first, binary}]) of
+        {match, [Real]} -> Real;
+        nomatch -> Host
+    end.
 
 -spec without_ending(binary()) -> binary().
 without_ending(Path) ->

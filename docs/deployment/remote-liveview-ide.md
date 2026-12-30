@@ -181,6 +181,8 @@ repository's `pre-push` hook, for at most 15 minutes, and shows what a failed on
   nothing is sent; get them in a terminal first.
 - A push to the main branch of the remote asks once more. So does one to a remote that
   doesn't say which branch that is, as an empty one.
+- In a clone of a single branch (`--single-branch` or `--depth`) *Push* stays on the page
+  after a push of another branch, because Git keeps no note of that one there.
 - A remote that is set up as a mirror, or that pushes to several addresses, is refused.
 - Git can't ask you anything there. If it needs a password, a passphrase or a yes to an
   unknown host, the push fails and shows the command for a terminal. Run it there once.

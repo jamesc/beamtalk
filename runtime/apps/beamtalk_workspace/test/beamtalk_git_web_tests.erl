@@ -27,6 +27,7 @@ github_in_every_form_test_() ->
             <<"ssh://git@github.com/ada/bank.git">>,
             <<"ssh://git@github.com:22/ada/bank.git">>,
             <<"ssh://git@ssh.github.com:443/ada/bank.git">>,
+            <<"git@github.com-work:ada/bank.git">>,
             <<"https://github.com/ada/bank.git">>,
             <<"https://github.com/ada/bank/">>,
             <<"https://GitHub.com/ada/bank">>,
@@ -45,6 +46,9 @@ gitlab_test() ->
     ?assertEqual(
         <<"https://gitlab.com/group/sub/bank", New/binary>>,
         page(<<"git@gitlab.com:group/sub/bank.git">>)
+    ),
+    ?assertEqual(
+        page(<<"git@gitlab.com:group/bank.git">>), page(<<"git@gitlab.com-my-work:group/bank.git">>)
     ),
     ?assertEqual(
         <<"http://gitlab.example.com:8080/group/bank", New/binary>>,

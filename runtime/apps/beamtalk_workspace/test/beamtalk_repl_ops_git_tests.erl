@@ -802,9 +802,9 @@ push_refused_by_remote(#{top := Top}) ->
 
 push_refused_by_hook(#{top := Top}) ->
     with_branch(Top, "fix"),
-    hook(filename:join(Top, ".git"), "pre-push", ["echo the tests fail", "exit 1"]),
+    hook(filename:join(Top, ".git"), "pre-push", ["printf 'the tests fail: \\351'", "exit 1"]),
     {error, Error} = push(<<"fix">>),
-    assert_says(<<"the tests fail">>, Error),
+    assert_says(<<"the tests fail: é"/utf8>>, Error),
     ?assertEqual("", commit_of(bare(Top), "refs/heads/fix")).
 
 push_refuses(#{top := Top}) ->

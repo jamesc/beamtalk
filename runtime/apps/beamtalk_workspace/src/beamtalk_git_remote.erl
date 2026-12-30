@@ -31,6 +31,10 @@ refuses, since the push isn't forced.
 A remote that doesn't say which branch is its default is asked about the same way: only the
 person can tell then.
 
+Afterwards `git_branch/0` knows the push by git's own note of the remote's branch. In a
+clone of a single branch (`--single-branch`, `--depth`) git keeps none for the others, so
+it goes on counting their commits as unpushed. A second push then sends nothing.
+
 == No questions ==
 
 There is no terminal here to answer one, so git and ssh are told not to ask: a missing
