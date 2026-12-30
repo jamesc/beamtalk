@@ -31,7 +31,7 @@ defmodule BtAttachWeb.Live.Next.SettingsTest do
   push = "off"
   """
 
-  setup %{conn: conn, tmp_dir: dir} do
+  setup %{conn: conn, tmp_dir: dir} = context do
     directory = workspace_directory(dir)
     File.write!(Path.join(directory, "metadata.json"), Jason.encode!(%{project_path: dir}))
     names = ~w(BT_IDE_CONFIG CLAUDE_CONFIG_DIR BT_IDE_AGENT_MODEL)
@@ -65,9 +65,16 @@ defmodule BtAttachWeb.Live.Next.SettingsTest do
       System.put_env(before)
       Application.put_all_env(bt_attach: Map.to_list(kept))
       Application.put_env(:bt_attach, BtAttachWeb.Endpoint, endpoint)
-      for key <- [:workspace_client, :oidc], do: Application.delete_env(:bt_attach, key)
+
+      for key <- [:workspace_client, :oidc, :settings_shown],
+          do: Application.delete_env(:bt_attach, key)
+
       Stub.stop_state(2_000)
     end)
+
+    # All of the cases, as if the agent could do each of them.
+    unless context[:as_shipped],
+      do: Application.put_env(:bt_attach, :settings_shown, Map.keys(IdeConfig.agent_may()))
 
     {:ok, conn: conn, toml: file}
   end
@@ -125,6 +132,22 @@ defmodule BtAttachWeb.Live.Next.SettingsTest do
       view |> element(~s(#{button}[phx-value-to="#{value}"])) |> render_click()
       assert to_string(IdeConfig.agent_may()[key]) == value
     end
+  end
+
+  @tag :as_shipped
+  test "only what the agent can do has a row, and the other values stay", context do
+    %{conn: conn, toml: file} = context
+    File.write!(file, @written <> "save = \"allow\"\ncommit = \"Allow\"\n")
+    view = open(conn)
+    assert has_element?(view, ".settings", "After a server of yours was used")
+    # Whoever builds one of the cases adds its key here and in `@shown`.
+    refute has_element?(view, ~s([phx-click="settings_may"]))
+    refute has_element?(view, ".settings", "means nothing here")
+
+    render_hook(view, "settings_may", %{"key" => "push", "to" => "allow"})
+    pick(view, "Default model", "Opus")
+    assert %{"push" => :off, "save" => :allow, "commit" => :ask} = IdeConfig.agent_may()
+    assert File.read!(file) =~ ~s(commit = "Allow")
   end
 
   test "servers are taken and left by name, and each shows why it can't be used", context do

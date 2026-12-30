@@ -37,9 +37,7 @@ the line you click, and your comments stay.
 - **Agent:** on or off, the model and the effort that *Default* stands for, the longest turn, and
   whether a new conversation starts in Asks first or in Auto. An older conversation always opens in
   Asks first.
-- **When the agent asks:** *Ask*, *Allow* or *Off* for each thing it could do besides code: change
-  files, save, commit, push, and a few cases that deserve a second look. **The agent can't do these
-  yet.** What you choose there counts as soon as it can.
+- **When the agent asks:** what it asks you before it does it.
 - **Connections:** [your own servers](#your-own-servers-linear-and-github).
 - **Closed files:** [files that the agent may not read](#files-that-hold-keys).
 - **Look:** light or dark, and the size of the text. That is kept in your browser, not in the file.

@@ -27,9 +27,10 @@ defmodule BtAttachWeb.Live.Next.Settings do
   @guide "https://www.beamtalk.dev/docs/beamtalk-ide-agent.html"
 
   # Each case in which the agent asks, besides those of code and of the person's servers: its key
-  # in `[agent.may]`, its name, and what can happen with *Allow* (ADR 0169 Amendment 6).
+  # in `[agent.may]`, its name, and what can happen with *Allow* (ADR 0169 Amendment 6). Only the
+  # rows of `@shown` are on the page.
   @cases [
-    {"files", "Change files and class comments", "They wait in Changes until they are saved."},
+    {"files", "Change class comments", "They wait in Changes until they are saved."},
     {"save", "Save", "All that waits in Changes is written to the files."},
     {"commit", "Make a branch, commit", "Nobody looks at the commit before it is made."},
     {"push", "Push, prepare a pull request", "What is committed leaves this machine."},
@@ -45,7 +46,16 @@ defmodule BtAttachWeb.Live.Next.Settings do
   ]
 
   @choices [{"ask", "Ask"}, {"allow", "Allow"}, {"off", "Off"}]
-  @may_keys Enum.map(@cases, &elem(&1, 0))
+
+  # The keys of what the agent can do today. Whoever builds one of the cases adds its key here:
+  # a switch without effect only confuses.
+  @shown []
+
+  # The tests show all of them.
+  defp shown do
+    keys = Application.get_env(:bt_attach, :settings_shown, @shown)
+    Enum.filter(@cases, &(elem(&1, 0) in keys))
+  end
 
   def init_assigns, do: %{settings: nil}
 
@@ -160,8 +170,9 @@ defmodule BtAttachWeb.Live.Next.Settings do
          do: put("turn_minutes", minutes)
   end
 
-  defp change("may", %{"key" => key, "to" => value}) when key in @may_keys do
-    if List.keymember?(@choices, value, 0), do: {["agent", "may"], fn _ -> %{key => value} end}
+  defp change("may", %{"key" => key, "to" => value}) do
+    if List.keymember?(shown(), key, 0) and List.keymember?(@choices, value, 0),
+      do: {["agent", "may"], fn _ -> %{key => value} end}
   end
 
   defp change("close", %{"pattern" => pattern}) when is_binary(pattern) do
@@ -365,11 +376,11 @@ defmodule BtAttachWeb.Live.Next.Settings do
   attr :edit, :boolean, required: true
 
   defp asks(assigns) do
-    assigns = assign(assigns, cases: @cases, choices: @choices)
+    assigns = assign(assigns, cases: shown(), choices: @choices)
 
     ~H"""
     <h2 class="part" id="asks">When the agent asks</h2>
-    <p :for={unclear <- @settings.unclear} class="amber small">
+    <p :for={unclear <- @settings.unclear} :if={@cases != []} class="amber small">
       The file has <code>{Agent.visible(unclear)}</code>, which means nothing here. So the agent asks.
     </p>
     <div class="facts">
@@ -381,12 +392,6 @@ defmodule BtAttachWeb.Live.Next.Settings do
         Auto asks, too, unless you trust the server.
         <:note><a class="link" href="#connections">Connections</a></:note>
       </.row>
-    </div>
-    <p class="mute small later">
-      The agent can't do these yet. What you choose counts as soon as it can. Beside each stands what
-      can happen with <em>Allow</em>.
-    </p>
-    <div class="facts">
       <.row :for={{key, title, risk} <- @cases} title={title}>
         <.seg
           label={title}
