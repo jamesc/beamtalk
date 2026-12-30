@@ -112,6 +112,50 @@ fn a_method_whose_comment_has_no_place_is_saved_as_typed() {
     }
 }
 
+/// What another save finds in the class keeps its comments: each definition is compared with
+/// its own text, so an equal comment elsewhere in the class hides nothing (BT-7486).
+#[test]
+fn another_save_keeps_every_comment_that_has_no_place() {
+    let save = |class: &str, method: &str| {
+        let response = handle_request(&Term::from(Map::from([
+            (atom("command"), atom("compile_method")),
+            (atom("class_source"), binary(class)),
+            (atom("method_source"), binary(method)),
+            (atom("is_class_method"), atom("false")),
+        ])));
+        response_field_str(&response, "merged_class_source").unwrap()
+    };
+    let header = "Value subclass: C\n";
+    let field = "  field: a = \"a{1 // why\n  }b\"\n";
+    let one = "\n  one => \"a{1 // why\n    }b\"\n";
+    let two = "\n  two => \"a{2 // why\n    }b\"\n";
+    let placed = "\n  // why\n  placed => 3  // why\n";
+    let both = "\n  // why\n  both => \"a{4 // why\n    }b\"\n";
+    let outside = "\nC >> outside => \"a{5 // why\n  }b\"\n";
+    let new = "\n  new => 9\n";
+    for members in [
+        vec![one, two],
+        vec![placed, one],
+        vec![both],
+        vec![field, "\n  one => 1\n"],
+        vec![field, one, two, placed],
+    ] {
+        let class = format!("{header}{}", members.concat());
+        assert_eq!(save(&class, "new=>9"), format!("{class}{new}"));
+    }
+    // A method outside the class body goes into it, with its comment.
+    let inside = "\n  outside => \"a{5 // why\n    }b\"\n";
+    assert_eq!(
+        save(&format!("{header}{one}{outside}"), "new=>9"),
+        format!("{header}{one}{inside}{new}")
+    );
+    // The saved method brings the comment that is equal.
+    assert_eq!(
+        save(&format!("{header}{one}"), "placed=>3 // why"),
+        format!("{header}{one}\n  placed => 3  // why\n")
+    );
+}
+
 /// A comment the parser attaches to nothing is named whatever position it is in.
 #[test]
 fn a_comment_the_rewrite_cannot_place_is_named() {

@@ -482,6 +482,22 @@ refused_texts(Ctx) ->
             flush(),
             ?assertEqual(header(Class, [One, "\n  two => 22\n\n  three => 3\n"]), read(Path))
         end},
+        {"another save keeps equal comments in the live class", fun() ->
+            Refused = [
+                ["\n  ", Name, " => \"a{1 // why\n    }b\"\n"]
+             || Name <- ["one", "two"]
+            ],
+            {Class, Path} = file(Ctx, "RefusedTwice", Refused),
+            save(Class, "three", "three=>3"),
+            [
+                ?assert(
+                    eval(["(", Class, " >> #", Name, ") source includesSubstring: \"// why\""])
+                )
+             || Name <- ["one", "two"]
+            ],
+            flush(),
+            ?assertEqual(header(Class, [Refused, "\n  three => 3\n"]), read(Path))
+        end},
         {"a definition is saved as it was typed", fun() ->
             {Class, Path} = file(Ctx, "RefusedDefinition", ["\n  one => 1\n"]),
             Typed = ["Value   subclass: ", Class, "\nfield: a=\"a{1 // why\n}b\""],

@@ -25,8 +25,8 @@ use crate::respond::{
 use beamtalk_core::ast::{Comment, CommentAttachment, CommentKind, MethodDefinition, Module};
 use beamtalk_core::semantic_analysis::ProtocolSourceMap;
 use beamtalk_core::source_analysis::{
-    Diagnostic, MethodSide, Span, Token, TokenKind, is_binary_selector, lex_with_eof, parse_method,
-    resolve_method_span,
+    Diagnostic, MethodSide, Span, Token, TokenKind, class_definition_source, is_binary_selector,
+    lex_with_eof, parse_method, replace_class_definition, resolve_method_span,
 };
 use beamtalk_core::unparse::{
     reshape_method_source, unparse_method_of, unparse_method_with_leading_comments,
@@ -245,57 +245,76 @@ fn kept_as_typed_warning(selector: &str, comment: &str) -> Warning {
     }
 }
 
-/// `merged`, the laid out text of `module`, with those methods as typed that have a comment
-/// the layout has no place for (BT-7486). `saved` names the method that was saved with the
-/// text `recorded`; the others have theirs in `class_source`.
-fn with_methods_as_typed(
+/// `merged`, the laid out text of `module`, with those definitions as typed that have a
+/// comment the layout has no place for (BT-7486). `saved` names the method that was saved
+/// with the text `recorded`; everything else has its text in `class_source`.
+///
+/// Each definition is compared with its own place in `merged` only: an equal comment
+/// elsewhere in the class must not count for it.
+fn with_definitions_as_typed(
     mut merged: String,
     class_source: &str,
     module: &Module,
     saved: (&str, &str, bool),
     recorded: &str,
 ) -> String {
-    let lost = |text: &str, merged: &str| !unwritten_comments(text, merged).is_empty();
-    if !lost(recorded, &merged) && !lost(class_source, &merged) {
-        return merged;
-    }
-    for class in &module.classes {
-        let sides = [(&class.methods, false), (&class.class_methods, true)];
-        for (methods, is_class_method) in sides {
-            for method in methods {
-                let name = class.name.name.as_str();
-                let selector = method.selector.name();
-                let side = if is_class_method {
-                    MethodSide::Class
-                } else {
-                    MethodSide::Instance
-                };
-                let text = if (name, selector.as_str(), is_class_method) == saved {
-                    recorded.to_string()
-                } else {
-                    let own = method.span.start() as usize..method.span.end() as usize;
-                    if !class_source.get(own).is_some_and(|own| lost(own, &merged)) {
-                        continue;
-                    }
-                    let (span, _) = resolve_method_span(class_source, name, &selector, side);
-                    let Ok(span) = span else { continue };
-                    class_source[span.start() as usize..span.end() as usize].to_string()
-                };
-                let (span, _) = resolve_method_span(&merged, name, &selector, side);
-                let Ok(span) = span else { continue };
-                let place = span.start() as usize..span.end() as usize;
-                if lost(&text, &merged[place.clone()]) {
-                    let newline = if merged[place.clone()].ends_with('\n') {
-                        "\n"
-                    } else {
-                        ""
-                    };
-                    let Some(text) = reshape_method_source("  ", text.trim_end()) else {
-                        continue;
-                    };
-                    merged.replace_range(place, &format!("{text}{newline}"));
-                }
+    let lost = |text: &str, written: &str| {
+        text.contains("//") && !unwritten_comments(text, written).is_empty()
+    };
+    if class_source.contains("//") {
+        for class in &module.classes {
+            let name = class.name.name.as_str();
+            let (Ok(typed), Ok(written)) = (
+                class_definition_source(class_source, name),
+                class_definition_source(&merged, name),
+            ) else {
+                continue;
+            };
+            if lost(&typed.definition, &written.definition)
+                && let Ok(replaced) = replace_class_definition(&merged, name, &typed.definition)
+            {
+                merged = replaced.merged;
             }
+        }
+    }
+    let in_classes = module.classes.iter().flat_map(|class| {
+        let name = class.name.name.as_str();
+        let instance = class.methods.iter().map(move |m| (name, m, false));
+        instance.chain(class.class_methods.iter().map(move |m| (name, m, true)))
+    });
+    let outside = module
+        .method_definitions
+        .iter()
+        .map(|m| (m.class_name.name.as_str(), &m.method, m.is_class_method));
+    for (name, method, is_class_method) in in_classes.chain(outside) {
+        let selector = method.selector.name();
+        let side = if is_class_method {
+            MethodSide::Class
+        } else {
+            MethodSide::Instance
+        };
+        let text = if (name, selector.as_str(), is_class_method) == saved {
+            recorded
+        } else {
+            let own = method.span.start() as usize..method.span.end() as usize;
+            if !class_source.get(own).is_some_and(|own| own.contains("//")) {
+                continue;
+            }
+            let (span, _) = resolve_method_span(class_source, name, &selector, side);
+            let Ok(span) = span else { continue };
+            &class_source[span.start() as usize..span.end() as usize]
+        };
+        let (span, _) = resolve_method_span(&merged, name, &selector, side);
+        let Ok(span) = span else { continue };
+        let place = span.start() as usize..span.end() as usize;
+        let written = &merged[place.clone()];
+        if lost(text, written)
+            && let Some(mut text) = reshape_method_source(written, text.trim_end())
+        {
+            if written.ends_with('\n') {
+                text.push('\n');
+            }
+            merged.replace_range(place, &text);
         }
     }
     merged
@@ -598,9 +617,9 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     // matching the textual accumulation path it replaces — so the stored source
     // stays a clean inline definition with no `Class >>` extension accumulation.
     //
-    // A method with a comment that has no place in the layout stands there as it was typed
-    // (BT-7486): the saved one, and those that had one before.
-    let merged_class_source = with_methods_as_typed(
+    // A definition with a comment that has no place in the layout stands there as it was
+    // typed (BT-7486): the saved method, and what had one before.
+    let merged_class_source = with_definitions_as_typed(
         beamtalk_core::unparse::unparse_module(&module),
         &class_source,
         &module,
