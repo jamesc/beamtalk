@@ -1,0 +1,38 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7410: messages for mistakes that had a misleading one or none.
+
+// @load-error tests/repl-protocol/fixtures/bt7410error_value.bt => `error:` cannot be defined
+// @load-error tests/repl-protocol/fixtures/bt7410field_block.bt => Cannot assign to field `n` inside this block
+
+// A `^` whose method has ended.
+Object subclass: Bt7410Late class mk => [:x | ^x]
+// => _
+
+Bt7410Late mk value: 3
+// => ERROR: The method that this `^` returns from has ended
+
+// An instance-side `error:`, however it gets into the class.
+Bt7410Late >> error: m => m
+// => ERROR: `error:` cannot be defined
+
+// A class may answer it.
+Bt7410Late class >> error: m => m
+// => _
+
+Bt7410Late error: 7
+// => 7
+
+// A character that is written in an interpolation is text; in a variable it is a number.
+"{$a}{$b uppercase}"
+// => "aB"
+
+$a displayString
+// => "a"
+
+c := $a
+// => _
+
+"{c}"
+// => "97"

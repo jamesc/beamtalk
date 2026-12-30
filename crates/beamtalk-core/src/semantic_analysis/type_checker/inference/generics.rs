@@ -20,7 +20,8 @@ use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::type_checker::TypeCx;
 use crate::semantic_analysis::type_checker::type_resolver;
 use crate::semantic_analysis::type_checker::{
-    DynamicReason, InferredType, TypeChecker, TypeProvenance, TypeStringContext,
+    CollectedReturn, CollectedReturnKind, DynamicReason, InferredType, TypeChecker, TypeProvenance,
+    TypeStringContext,
 };
 use crate::source_analysis::Span;
 use ecow::EcoString;
@@ -736,6 +737,41 @@ impl TypeChecker {
             return InferredType::Dynamic(DynamicReason::DynamicBranch);
         }
         InferredType::union_of(arms)
+    }
+
+    /// What a method without a declared return type answers (BT-7404): what its
+    /// last expression does (`tail`) or one of its `^`s. An error passed on
+    /// (`r isError ifTrue: [^r]`) has no success value, so it gets the success
+    /// type of the other answers, if those have only one.
+    pub(in crate::semantic_analysis::type_checker) fn join_answers(
+        tail: InferredType,
+        returns: &[CollectedReturn],
+    ) -> InferredType {
+        let mut answers = vec![tail];
+        let mut errors = Vec::new();
+        for returned in returns {
+            match &returned.kind {
+                CollectedReturnKind::Value(ty) => answers.push(ty.clone()),
+                CollectedReturnKind::ResultErrorVariant(ty) => errors.push(ty),
+            }
+        }
+        let success = {
+            let mut successes: Vec<&InferredType> = Vec::new();
+            for (success, _) in answers.iter().filter_map(Self::result_type_args) {
+                if !successes.contains(&success) {
+                    successes.push(success);
+                }
+            }
+            match successes.as_slice() {
+                [only] => Some((*only).clone()),
+                _ => None,
+            }
+        };
+        answers.extend(errors.into_iter().map(|error| match &success {
+            Some(success) => Self::with_result_success(error, success.clone()),
+            None => error.clone(),
+        }));
+        Self::join_branch_arms(&answers)
     }
 
     /// Whether `ty` is a binding a method-local type parameter keeps against a

@@ -265,7 +265,11 @@ assert_hash_refused(State) ->
 %% BT-6845: the list is the fixture that `actor_reference_selectors_drift.rs`
 %% checks against what the compiler inlines.
 builder_refuses_what_the_compiler_answers() ->
-    #{<<"answered">> := Answered, <<"not_answered">> := NotAnswered} =
+    #{
+        <<"answered">> := Answered,
+        <<"not_answered">> := NotAnswered,
+        <<"answered_for_instances">> := ForInstances
+    } =
         beamtalk_test_corpus:load_json_fixture([
             "runtime",
             "apps",
@@ -276,6 +280,21 @@ builder_refuses_what_the_compiler_answers() ->
         ]),
     Listed = [binary_to_atom(Name) || #{<<"selector">> := Name} <- Answered ++ NotAnswered],
     ?assertEqual(lists:sort(Listed), lists:sort(beamtalk_sealed_methods:compiler_answered())),
+    InstanceOnly = [binary_to_atom(Name) || Name <- ForInstances],
+    ?assertEqual([], beamtalk_sealed_methods:compiler_answered(class) -- Listed),
+    ?assertEqual(InstanceOnly, beamtalk_sealed_methods:compiler_answered(instance) -- Listed),
+    [
+        begin
+            Method = #{Selector => fun(_Self, _) -> 1 end},
+            ?assertMatch(
+                {error, #beamtalk_error{
+                    kind = instantiation_error, details = #{class := ?SUB, selector := Selector}
+                }},
+                beamtalk_class_builder:register(builder('ProtoObject', Method, #{}))
+            )
+        end
+     || Selector <- InstanceOnly
+    ],
     [
         ?assertMatch(
             {error, #beamtalk_error{

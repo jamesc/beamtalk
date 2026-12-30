@@ -23,7 +23,7 @@ pub(crate) fn generate_character_bif(
     match selector {
         // Conversion
         "asInteger" => Some(Document::Str("Self")),
-        "asString" => Some(wrap_string_result(Document::Str(
+        "asString" | "displayString" => Some(wrap_string_result(Document::Str(
             "call 'beamtalk_character':'as_string'(Self)",
         ))),
         // Display

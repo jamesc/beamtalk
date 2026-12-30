@@ -2215,15 +2215,17 @@ fn stdlib_list(case: &str, core: &Core) {
         "indexOf: folds over the list",
     );
     let attrs = attributes(core);
-    for selector in ["indexOf:", "eachWithIndex:"] {
-        assert_has(
-            attrs,
-            &format!(
-                "[{{{{'__method_{selector}', 2}}, [{{'type', 0, 'fun', [{{'type', 0, 'product', [{{'type', 0, 'map', 'any'}}, {{'type', 0, 'any', []}}]}}, {{'atom', 0, 'nil'}}]}}]}}]"
-            ),
-            "a method returning nil by fallthrough has a nil spec",
-        );
-    }
+    assert_has(
+        attrs,
+        "[{{'__method_eachWithIndex:', 2}, [{'type', 0, 'fun', [{'type', 0, 'product', [{'type', 0, 'map', 'any'}, {'type', 0, 'any', []}]}, {'atom', 0, 'nil'}]}]}]",
+        "a method returning nil by fallthrough has a nil spec",
+    );
+    // BT-7404: its `^newI` answers an index, so a `nil` spec would be wrong.
+    assert_lacks(
+        attrs,
+        "{'__method_indexOf:', 2}",
+        "a method with an early `^` has no spec for its last expression alone",
+    );
     snapshot_function(
         case,
         "methods",

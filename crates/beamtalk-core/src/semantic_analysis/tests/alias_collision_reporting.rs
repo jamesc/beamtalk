@@ -227,3 +227,90 @@ fn a_session_alias_clash_is_marked_at_the_typed_class_name() {
         );
     }
 }
+
+/// How often `diagnostics` reports a recursive alias.
+fn cycles_in(diagnostics: &[crate::source_analysis::Diagnostic]) -> usize {
+    diagnostics
+        .iter()
+        .filter(|d| d.message.contains("type alias cycle"))
+        .count()
+}
+
+/// The diagnostics of `src`, a file of package `app` that declares no class.
+fn analyse_in(package: &PackageContext, src: &str) -> Vec<crate::source_analysis::Diagnostic> {
+    let ctx = AnalysisContext::default()
+        .with_package(package)
+        .with_current_package("app")
+        .excluding_own_classes();
+    analyse_full(&parse_bt(src), ctx).diagnostics.clone()
+}
+
+/// BT-7404: a cycle is a fact about the package too. It is reported once, at
+/// the declaration it starts from, and by no file: not by one that declares
+/// nothing, not by one with an alias of its own, not by the declaring one.
+#[test]
+fn a_cycle_is_reported_once_at_its_declaration() {
+    for (files, declared_in, message) in [
+        (
+            vec![("src/a.bt", "\n\ntype Loop = Loop | Integer\n")],
+            "src/a.bt",
+            "`Loop` \u{2192} `Loop`",
+        ),
+        // Among two files: at the first alias of the cycle, wherever that is.
+        (
+            vec![
+                ("src/a.bt", "type Bc = Ab | Nil\n"),
+                ("src/b.bt", "\n\ntype Ab = Bc | Integer\n"),
+            ],
+            "src/b.bt",
+            "`Ab` \u{2192} `Bc` \u{2192} `Ab`",
+        ),
+    ] {
+        let mut aliases = Vec::new();
+        for (file, src) in &files {
+            aliases.extend(aliases_in(file, src));
+        }
+        let default = PackageContext::new().with_aliases(aliases);
+        assert_eq!(
+            cycles_in(&analyse_in(&default, "1 + 1\n")),
+            1,
+            "a caller that does not report it itself still sees it"
+        );
+
+        let package = default.with_alias_collisions_reported_by_caller();
+        let reported = package.alias_collisions(Some("app"));
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert_eq!(reported[0].file.as_deref(), Some(declared_in));
+        assert!(
+            reported[0].diagnostic.message.contains(message),
+            "{reported:?}"
+        );
+        let (_, declaring) = files.iter().find(|(file, _)| *file == declared_in).unwrap();
+        assert_eq!(
+            reported[0].diagnostic.span.start() as usize,
+            declaring.find("type ").unwrap(),
+            "the span lies in the declaring file"
+        );
+
+        for src in ["1 + 1\n", "type Mine = Integer\n"]
+            .into_iter()
+            .chain(files.iter().map(|(_, src)| *src))
+        {
+            assert_eq!(cycles_in(&analyse_in(&package, src)), 0, "{src}");
+        }
+    }
+}
+
+/// A cycle the caller's package does not have (the text under analysis closes
+/// it) is still reported by the file: nothing else would.
+#[test]
+fn a_cycle_the_package_does_not_have_is_reported_by_the_file() {
+    let package = PackageContext::new()
+        .with_aliases(aliases_in("src/a.bt", "type Bc = Ab | Nil\n"))
+        .with_alias_collisions_reported_by_caller();
+    assert_eq!(package.alias_collisions(Some("app")), Vec::new());
+    assert_eq!(
+        cycles_in(&analyse_in(&package, "type Ab = Bc | Integer\n")),
+        1
+    );
+}

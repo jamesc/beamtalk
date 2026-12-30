@@ -444,22 +444,12 @@ impl TypeChecker {
         };
         let body_type =
             self.resolve_self_delegate_return_type(method, body_type, class_name, hierarchy);
-        // BT-6660: a tail that never answers (`[... ^x] repeat`, `self
-        // error:`) says nothing about a method that leaves by `^`. With no
-        // declared type, the method answers what its `^`s answer: `Never`
-        // only when there are none.
-        let body_type = if method.return_type.is_none()
-            && matches!(body_type, InferredType::Never)
-            && !collected_returns.is_empty()
-        {
-            let returned = collected_returns
-                .iter()
-                .map(|returned| match &returned.kind {
-                    CollectedReturnKind::Value(ty)
-                    | CollectedReturnKind::ResultErrorVariant(ty) => ty.clone(),
-                })
-                .collect::<Vec<_>>();
-            Self::join_branch_arms(&returned)
+        // BT-7404: with no declared type, the method answers what its `^`s
+        // answer as well as what its last expression does. BT-6660: a tail that
+        // never answers (`[... ^x] repeat`, `self error:`) adds nothing, so the
+        // method is `Never` only when there is no `^`.
+        let body_type = if method.return_type.is_none() && !collected_returns.is_empty() {
+            Self::join_answers(body_type, &collected_returns)
         } else {
             body_type
         };
@@ -471,8 +461,9 @@ impl TypeChecker {
         // against the declared return type on its own — not unioned into the
         // tail type, which would route the tail through the typed-class-only
         // union check and hide a mismatch it reports today. `Dynamic` is
-        // skipped (an untyped `^x` says nothing); only a declared return type
-        // is checked, so an undeclared method's inferred type is unchanged.
+        // skipped (an untyped `^x` says nothing). Only a declared return type
+        // is checked: the `^`s of an undeclared method are joined into its
+        // type above.
         if method.return_type.is_some() {
             let mut seen: Vec<InferredType> = tail_returned;
             // A body that ends in `^expr` is already checked as the body type.
@@ -553,6 +544,7 @@ impl TypeChecker {
                 | InferredType::Negation { .. }
                 | InferredType::Meta { .. }
                 | InferredType::ProtocolMeta { .. }
+                | InferredType::Union { .. }
                 | InferredType::Never => {
                     self.method_return_types.insert(
                         (class_name.clone(), method.selector.name(), is_class_method),

@@ -831,6 +831,19 @@ ensure_wrapped_3_throw_wraps_as_throw_error_test() ->
     #{error := Inner} = Result,
     ?assertEqual(erlang_throw, Inner#beamtalk_error.kind).
 
+%% BT-7410: a `^` that no method took says so, and `pass` still sends it on.
+ensure_wrapped_3_stray_return_says_so_test() ->
+    Nlr = ?NLR(make_ref(), 3, nil),
+    Ex = beamtalk_exception_handler:ensure_wrapped(throw, Nlr, []),
+    ?assertMatch(#{'$beamtalk_class' := 'RuntimeError'}, Ex),
+    #{error := Inner} = Ex,
+    ?assertMatch(#beamtalk_error{kind = runtime_error, details = #{reason := Nlr}}, Inner),
+    Text = beamtalk_error:format_safe(Nlr),
+    ?assertMatch({_, _}, binary:match(Text, <<"has ended">>)),
+    ?assertEqual(nomatch, binary:match(Text, <<"bt_nlr">>)),
+    ?assertEqual(Text, beamtalk_error:format_safe(Nlr, [])),
+    ?assertThrow(Nlr, beamtalk_exception_handler:dispatch('pass', [], Ex)).
+
 %%% ===================================================================
 %%% wrap_raw/1 — badarity wrapping
 %%% ===================================================================
