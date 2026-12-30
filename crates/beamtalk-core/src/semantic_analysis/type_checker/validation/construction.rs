@@ -868,7 +868,15 @@ impl TypeChecker {
             if supplied.contains(field_name.as_str()) || already_assigned(&field_name) {
                 continue;
             }
-            let Some(ty) = hierarchy.inherited_field_type(class_name, &field_name) else {
+            // An actor checks its slots when it starts, by the type that the
+            // declaring class wrote: `item :: T` must be set in a
+            // `Slot(Template | Nil) subclass: Box` too (BT-7462).
+            let ty = if hierarchy.is_value_subclass(class_name) {
+                hierarchy.inherited_field_type(class_name, &field_name)
+            } else {
+                hierarchy.state_field_type(class_name, &field_name)
+            };
+            let Some(ty) = ty else {
                 continue; // Untyped — defaults to `nil`, no check (ADR 0124 §6).
             };
             let has_default = hierarchy.state_field_has_default(class_name, &field_name);

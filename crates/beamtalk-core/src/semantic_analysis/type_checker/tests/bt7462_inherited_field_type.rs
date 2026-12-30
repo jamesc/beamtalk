@@ -91,3 +91,25 @@ fn a_literal_constructor_map_is_checked_against_it() {
         [""; 0]
     );
 }
+
+#[test]
+fn a_slot_without_a_default_is_missing_where_the_runtime_says_so() {
+    let missing = |class: &str, send: &str| {
+        let source = format!(
+            "typed Actor subclass: Full(T)\n  state: item :: T\n\n\
+             typed Value subclass: One(T)\n  field: item :: T\n\n\
+             typed {class} subclass: Sub\n\n\
+             Object subclass: Use\n  class go => Sub {send}\n"
+        );
+        diags_parse_ok_with_expect(&source)
+            .iter()
+            .filter(|d| d.category == Some(DiagnosticCategory::DefiniteAssignment))
+            .count()
+    };
+    // An actor is checked at its start, by the type its class declares.
+    assert_eq!(missing("Full(Integer)", "spawn"), 1);
+    assert_eq!(missing("Full(Integer | Nil)", "spawn"), 1);
+    // Nothing checks a Value, and `nil` is an `Integer | Nil`.
+    assert_eq!(missing("One(Integer)", "new"), 1);
+    assert_eq!(missing("One(Integer | Nil)", "new"), 0);
+}
