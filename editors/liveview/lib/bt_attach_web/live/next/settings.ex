@@ -370,9 +370,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
     </p>
     <div class="facts">
       <.row title="Run and change code">
-        In <em>Asks first</em>
-        it asks, in <em>Auto</em>
-        it doesn't.
+        <span>In <em>Asks first</em> it asks, in <em>Auto</em> it doesn't.</span>
         <:note>You switch between them in the box, and above for the start.</:note>
       </.row>
       <.row title="After a server of yours was used">
