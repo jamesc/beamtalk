@@ -356,9 +356,12 @@ defmodule BtAttach.IdeConfig do
   defp read_file(path) do
     case File.read(path) do
       {:ok, source} ->
-        case BtAttach.Toml.parse(source) do
-          {:ok, map} ->
-            {:ok, map}
+        # `BtAttach.Toml` goes through the characters, and raises at a byte that is none.
+        with true <- String.valid?(source), {:ok, map} <- BtAttach.Toml.parse(source) do
+          {:ok, map}
+        else
+          false ->
+            {:error, "ide.toml is not UTF-8 text"}
 
           {:error, {kind, lineno, _raw}} ->
             {:error, "ide.toml parse error (#{kind}) at line #{lineno}"}

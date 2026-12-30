@@ -384,6 +384,11 @@ defmodule BtAttach.IdeConfigTest do
 
       assert IdeConfig.agent_may(write!(tmp, ~s([agent.may]\nfiles = "Off"\n))) ==
                %{"files" => "unknown"}
+
+      # Saved as Latin-1.
+      path = write!(tmp, <<"[agent.may]\nfiles = \"off\" # caf", 0xE9, "\n">>)
+      assert IdeConfig.agent_may(path) == unknown
+      assert IdeConfig.agent_mcp(path) == {:error, "ide.toml is not UTF-8 text"}
     end
 
     test "the model and the effort", %{tmp: tmp} do
