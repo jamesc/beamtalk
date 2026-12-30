@@ -495,12 +495,12 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
     case comment(input["class"], socket) do
       {:ok, comment} ->
-        lines = difference(comment, text)
+        lines = difference(as_comment(comment), as_comment(text))
         same? = Enum.all?(lines, &(&1.kind == :context))
         [{:diff, if(same?, do: "The same as now"), lines} | others]
 
       {:new, title} ->
-        [{:text, title, lines(text)} | others]
+        [{:code, title, lines(as_comment(text))} | others]
     end
   end
 
@@ -611,6 +611,13 @@ defmodule BtAttachWeb.Live.Next.Agent do
   end
 
   defp running(_input, _socket), do: {:new, nil}
+
+  # As it stands in the file, so that it doesn't look like code.
+  defp as_comment(text) do
+    text
+    |> String.split(["\r\n", "\n", "\r"])
+    |> Enum.map_join("\n", &String.trim_trailing("/// " <> &1))
+  end
 
   defp comment(class, socket) when is_binary(class) do
     # `beamtalk-mcp` also takes the name with its package, `json@Parser`.

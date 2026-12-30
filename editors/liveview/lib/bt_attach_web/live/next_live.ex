@@ -1404,9 +1404,9 @@ defmodule BtAttachWeb.NextLive do
       <textarea
         id={"edit-src-#{@editing.rev}"}
         name="source"
-        class="field prose"
+        class="field"
         aria-label={"Comment of #{elem(@editing.key, 0)}"}
-        rows="8"
+        rows="5"
         phx-debounce="300"
         phx-update="ignore"
         phx-mounted={JS.focus()}

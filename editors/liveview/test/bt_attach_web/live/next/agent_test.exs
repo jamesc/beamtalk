@@ -713,7 +713,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     text = "The Counter class.\n\n## Overview\nCounts."
     publish(view, status: :running, questions: [ask.("Counter", text)])
     assert view |> element("#agent-ask-q1 .remove") |> render() =~ "A stubbed class comment."
-    assert view |> element("#agent-ask-q1 .add") |> render() =~ "Counts."
+    assert view |> element("#agent-ask-q1 .add") |> render() =~ "/// Counts."
 
     BtAttachWeb.StubWorkspaceClient.put_class_comment("Counter", nil)
     publish(view, status: :running, questions: [])
