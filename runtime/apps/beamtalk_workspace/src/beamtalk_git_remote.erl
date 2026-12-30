@@ -487,7 +487,9 @@ remote_ahead(Branch, Remote) ->
 
 -spec failed(binary(), binary(), target()) -> #beamtalk_error{}.
 failed(What, Output0, #{branch := Branch, remote := Remote, hidden := Hidden}) ->
-    Output = beamtalk_git_web:without_sign_in(Output0, Hidden),
+    %% `--porcelain` ends its lines with "Done", also when the remote refused the branch.
+    Told = re:replace(Output0, <<"(^!\\t.*\\R)Done\\R">>, <<"\\1">>, [multiline, {return, binary}]),
+    Output = beamtalk_git_web:without_sign_in(Told, Hidden),
     case wants_sign_in(Output) of
         true ->
             in_terminal(

@@ -793,6 +793,7 @@ push_refused_by_remote(#{top := Top}) ->
     hook(bare(Top), "pre-receive", ["echo branch names need a ticket", "exit 1"]),
     {error, Error} = push(<<"fix">>),
     assert_says(<<"branch names need a ticket">>, Error),
+    ?assertEqual(nomatch, binary:match(message(Error), <<"Done">>)),
     ?assertEqual(
         <<"In a terminal: git push -u origin refs/heads/fix:refs/heads/fix">>, hint(Error)
     ),
