@@ -188,6 +188,12 @@ macOS and Windows. Do not write a `[windows]` twin in PowerShell.
 - A PR that touches test recipes: dispatch `ci-platforms.yml` on the branch and wait for
   macOS and Windows.
 
+## Changing an Agent Skill
+
+Most agent skills live in a repository of their own, [`jamesc/skills`](https://github.com/jamesc/skills), because they serve other projects too. `scripts/setup-cloud.sh` clones it to `.claude/skills-repo` and links the skills (both ignored by git); `/sync-skills` sends changes back to it.
+
+A skill that is about Beamtalk only is in this repository, in `.claude/skills/<name>/SKILL.md`, and is changed by a pull request here: `walk-through` (use the IDE and Willow as somebody who built neither, and file what is wrong or unclear).
+
 ## Debugging Compilation
 
 1. Use `BEAMTALK_CODEGEN_DIAGNOSTICS=1` to print codegen decisions (see `debugging.md` § Codegen Diagnostics)

@@ -74,6 +74,8 @@ start(_StartType, _StartArgs) ->
     %% BT-5022: the `Logger enableDebug:` target table, owned here (and re-heired
     %% below) rather than by whichever short-lived process enables debug first.
     ok = beamtalk_logging_config:ensure_table(),
+    %% The files of `Logger addFile:path:`, for the same reason.
+    ok = beamtalk_log_files:ensure_table(),
 
     %% BT-6934: OTP's stock default handler drops Beamtalk's events.
     ok = beamtalk_logging_config:admit_beamtalk_events(),

@@ -10,6 +10,8 @@ use crate::cli_mcp_start::McpClient;
 
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_process::file_lock::{LockedFile, open_and_lock};
+#[cfg(unix)]
+use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -20,6 +22,8 @@ const LIMIT: Duration = Duration::from_mins(1);
 struct Project {
     dir: tempfile::TempDir,
     home: tempfile::TempDir,
+    /// `PATH` for its commands, if not that of the tests.
+    path: Option<std::ffi::OsString>,
 }
 
 impl Project {
@@ -28,6 +32,7 @@ impl Project {
         Self {
             dir: cli_common::fixture_project(),
             home: tempfile::tempdir().unwrap(),
+            path: None,
         }
     }
 
@@ -49,6 +54,9 @@ impl Project {
             .env("BEAMTALK_HOME", self.home.path())
             .current_dir(self.path())
             .args(args);
+        if let Some(path) = &self.path {
+            command.env("PATH", path);
+        }
         command
     }
 
@@ -221,6 +229,145 @@ fn a_start_right_after_one_that_was_killed_at_its_node_works() {
         assert!(out.status.success(), "stopped before: {stop}: {out:?}");
         assert_eq!(project.statuses(), ["running"]);
     }
+}
+
+/// An `erl` for which the node of a workspace gets stuck where a test wants it, as on a
+/// machine that is busy enough, for as long as the file `hold` is there.
+#[cfg(unix)]
+struct SlowErl {
+    dir: tempfile::TempDir,
+}
+
+#[cfg(unix)]
+impl SlowErl {
+    /// Before the node looks for its permit, but with its name.
+    const BEFORE_ITS_PERMIT: &str = "Wait()";
+    /// When it has written its PID and starts its applications.
+    const WHILE_IT_BOOTS: &str = "sys:suspend(application_controller), \
+         spawn(fun() -> Wait(), sys:resume(application_controller) end)";
+
+    fn new(project: &mut Project, stuck: &str) -> Self {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let slow = Self { dir };
+        let (hold, reached) = (slow.hold(), slow.reached());
+        std::fs::write(&hold, "").unwrap();
+        // As in an installation, or the CLI looks for the `erl` behind it.
+        let bin = slow.dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(slow.dir.path().join("releases")).unwrap();
+        let real = beamtalk_process::erl::erl_program(&beamtalk_env::Env::from_process());
+        let erl = bin.join("erl");
+        let script = format!(
+            "#!/bin/sh\n\
+             case \"$*\" in *take_permit*) if [ -e '{hold}' ]; then exec '{real}' -eval '\
+             Wait = fun Wait() -> case filelib:is_file(\"{hold}\") of \
+             true -> timer:sleep(20), Wait(); false -> ok end end, \
+             file:write_file(\"{reached}\", os:getpid()), {stuck}.' \"$@\"; fi;; esac\n\
+             exec '{real}' \"$@\"\n",
+            hold = hold.display(),
+            reached = reached.display(),
+            real = real.display(),
+        );
+        std::fs::write(&erl, script).unwrap();
+        std::fs::set_permissions(&erl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let dirs = std::iter::once(bin).chain(std::env::split_paths(&path));
+        project.path = Some(std::env::join_paths(dirs).unwrap());
+        slow
+    }
+
+    fn hold(&self) -> PathBuf {
+        self.dir.path().join("hold")
+    }
+
+    fn reached(&self) -> PathBuf {
+        self.dir.path().join("reached")
+    }
+
+    /// Start the workspace, and kill that when its node is stuck and `there`. Returns the
+    /// node's PID.
+    fn kill_a_start(&self, project: &Project, there: impl Fn() -> bool) -> u32 {
+        let mut killed = project.start();
+        let deadline = Instant::now() + LIMIT;
+        let node = loop {
+            assert!(Instant::now() < deadline, "the node never got there");
+            let pid = std::fs::read_to_string(self.reached()).unwrap_or_default();
+            if let Ok(pid) = pid.parse()
+                && there()
+            {
+                break pid;
+            }
+            std::thread::sleep(Duration::from_millis(10)); // sleep: poll
+        };
+        killed.kill().unwrap();
+        killed.wait().unwrap();
+        node
+    }
+
+    /// The next node isn't slow, nor is the one that is stuck from now on.
+    fn let_go(&self) {
+        std::fs::remove_file(self.hold()).unwrap();
+    }
+}
+
+/// However long the node of the killed start would take to look for its permit: it is
+/// ended, and doesn't come up when it can go on (BT-7478).
+#[cfg(unix)]
+#[test]
+fn a_start_after_a_killed_one_does_not_wait_for_a_slow_node() {
+    for stop in [true, false] {
+        let mut project = Project::new();
+        let slow = SlowErl::new(&mut project, SlowErl::BEFORE_ITS_PERMIT);
+        let node = slow.kill_a_start(&project, || true);
+        assert!(!project.has_file("pid"));
+        assert!(beamtalk_workspace::pid_liveness::is_process_alive(node));
+        if stop {
+            project.stop();
+            assert!(!beamtalk_workspace::pid_liveness::is_process_alive(node));
+        }
+        // So that only the next node isn't stuck.
+        let path = project.path.take();
+        let out = project.run(&["workspace", "start"]);
+        assert!(out.status.success(), "stopped before: {stop}: {out:?}");
+        assert_eq!(project.statuses(), ["running"]);
+        assert!(!beamtalk_workspace::pid_liveness::is_process_alive(node));
+        project.path = path;
+        slow.let_go();
+    }
+}
+
+/// The node of the killed start has its PID on record and goes on. The next start waits
+/// for it and uses it (BT-7478).
+#[cfg(unix)]
+#[test]
+fn a_start_after_a_killed_one_waits_for_its_node_that_boots() {
+    let mut project = Project::new();
+    let slow = SlowErl::new(&mut project, SlowErl::WHILE_IT_BOOTS);
+    let node = slow.kill_a_start(&project, || project.has_file("pid"));
+    assert_eq!(project.statuses(), ["starting"]);
+
+    let mut command = project.command(&["workspace", "start"]);
+    let mut next = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The node is stuck until the start has met it. A start that doesn't wait ends.
+    let mut said = String::new();
+    for line in BufReader::new(next.stderr.take().unwrap()).lines() {
+        said.push_str(&line.unwrap());
+        if said.contains("Waiting until it has started") && slow.hold().exists() {
+            slow.let_go();
+        }
+    }
+    assert!(next.wait().unwrap().success(), "{said}");
+    assert!(!slow.hold().exists(), "it did not wait: {said}");
+    assert_eq!(project.statuses(), ["running"]);
+    assert!(beamtalk_workspace::pid_liveness::is_process_alive(node));
+    project.stop();
 }
 
 /// The CLI is killed between the spawn of the node and the moment the node writes its PID,

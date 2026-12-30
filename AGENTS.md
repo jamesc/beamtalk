@@ -106,5 +106,6 @@ Each of these is a rule that no tool checks completely. What a lint reports is u
 | look for the cause of a crash or a wrong result | `docs/development/debugging.md` |
 | add a crate, a module or a dependency | `docs/development/architecture-principles.md`, `docs/beamtalk-ddd-model.md` |
 | decide something about the language, the architecture, interoperability or behaviour that users see | `docs/ADR/README.md`, `docs/ADR/TEMPLATE.md` |
+| change an agent skill | `docs/development/common-tasks.md` § Changing an Agent Skill |
 | write or label an issue | `docs/development/issues.md` |
 | prepare a release | `docs/development/releasing.md` |

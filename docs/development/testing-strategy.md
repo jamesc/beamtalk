@@ -2213,7 +2213,7 @@ pushes to a labelled PR re-run those of all its labels. The exception is `ci:cor
 the only way to see the corpus tier before a merge. There is no merge queue yet
 (§ Merge queue), so the tier runs on a push to `main` and on a PR with this label,
 and nowhere else.
-The table says when to add each label; AGENTS.md (Opt-in CI labels) has one line for each.
+The table says when to add each label; AGENTS.md (Opt-in CI labels) has a short form.
 
 Also add `ci:uat` for a change to the `ssh://` transport (`cli_ssh.rs`, `beamtalk_process::ssh_run`).
 With a label or without, run `just test-corpus` locally for a change that `ci:corpus` is for, and

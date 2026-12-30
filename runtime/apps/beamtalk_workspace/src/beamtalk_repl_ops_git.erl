@@ -7,7 +7,8 @@
 
 -moduledoc """
 Op handlers for the git working tree: `git-status`, `git-diff`, `git-log`,
-`git-stage`, `git-unstage`, `git-commit` and `git-revert-file` (BT-5205).
+`git-stage`, `git-unstage`, `git-commit` and `git-revert-file` (BT-5205), and
+`git-branch` and `git-new-branch` (BT-7484).
 
 Each is the one implementation of a capability the LiveView Git panel used to
 reach by calling `beamtalk_git` directly. `beamtalk_git` is the chokepoint: a
@@ -66,7 +67,12 @@ are read as Latin-1. A commit message is at most 64 KiB.
 | `git-log` | optional `count` (default 20) | `commits` (`sha`, `short_sha`, `subject`, `author`, `ts`), `limit` |
 | `git-stage`, `git-unstage` | `path` | `path` |
 | `git-revert-file` | `path`, optional `shown` | `path` |
-| `git-commit` | `message` | `committed` (`true`) |
+| `git-commit` | `message`, optional `branch` | `committed` (`true`) |
+| `git-branch` | none | `branch`, `remote`, `main` (the remote's default branch), each `null` if unknown |
+| `git-new-branch` | `name` | `branch`, `hook` (what a failed `post-checkout` hook printed, else `null`) |
+
+`git-commit` takes the `branch` that the person saw (`""` for none): when another
+one is checked out by now, nothing is committed and the error is `stale_branch`.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
@@ -139,6 +145,10 @@ handle_term(<<"git-stage">>, Params, _Msg, _SessionPid) ->
     mutate_path(<<"git-stage">>, Params, fun beamtalk_git:git_stage/1);
 handle_term(<<"git-unstage">>, Params, _Msg, _SessionPid) ->
     mutate_path(<<"git-unstage">>, Params, fun beamtalk_git:git_unstage/1);
+handle_term(<<"git-branch">>, _Params, _Msg, _SessionPid) ->
+    projected(beamtalk_git:git_branch());
+handle_term(<<"git-new-branch">>, Params, _Msg, _SessionPid) ->
+    projected(beamtalk_git:git_new_branch(maps:get(<<"name">>, Params, undefined)));
 handle_term(<<"git-revert-file">>, Params, _Msg, _SessionPid) ->
     case maps:get(<<"shown">>, Params, any) of
         Shown when Shown =:= any; is_binary(Shown), Shown =/= <<>> ->
@@ -157,10 +167,7 @@ handle_term(<<"git-commit">>, Params, _Msg, _SessionPid) ->
         Message when is_binary(Message), byte_size(Message) =< ?MAX_MESSAGE_BYTES ->
             case binary:match(Message, <<0>>) of
                 nomatch ->
-                    case beamtalk_git:git_commit(Message) of
-                        {ok, _} -> {value, #{<<"committed">> => true}};
-                        {error, Reason} -> {error, structured(Reason)}
-                    end;
+                    commit(Message, maps:get(<<"branch">>, Params, any));
                 _ ->
                     {error,
                         invalid(
@@ -181,6 +188,23 @@ handle_term(<<"git-commit">>, Params, _Msg, _SessionPid) ->
                     <<"Pass the commit message as the `message` param.">>
                 )}
     end.
+
+-spec commit(binary(), term()) -> beamtalk_repl_ops:op_result().
+commit(Message, Branch) when Branch =:= any; is_binary(Branch) ->
+    case beamtalk_git:git_commit(Message, Branch) of
+        {ok, _} -> {value, #{<<"committed">> => true}};
+        {error, Reason} -> {error, structured(Reason)}
+    end;
+commit(_Message, _Branch) ->
+    {error,
+        invalid(
+            <<"git-commit: branch must be a String">>,
+            <<"Pass the branch that git-branch answered, or omit it.">>
+        )}.
+
+-spec projected({ok, map()} | {error, #beamtalk_error{}}) -> beamtalk_repl_ops:op_result().
+projected({ok, Map}) -> {value, beamtalk_repl_wire:project(Map)};
+projected({error, Reason}) -> {error, structured(Reason)}.
 
 %%====================================================================
 %% Params
