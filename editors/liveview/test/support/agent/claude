@@ -179,6 +179,31 @@ def keep_task(name, given, result):
     say({"type": "user", "message": {"content": [done]}, "tool_use_result": result})
 
 
+def recorded(question):
+    """The answer to this very question from `recorded.json` beside this file, or None. It is a
+    list of `{"text": ...}` and `{"tool": NAME, "input": {...}, "result": TEXT}`; with
+    `"error": true` the tool failed, and with `"ask": true` the person is asked before it runs."""
+    path = os.path.join(HERE, "recorded.json")
+    if not os.path.exists(path):
+        return None
+    with open(path) as file:
+        return json.load(file).get(question)
+
+
+def play(parts, model):
+    for part in parts:
+        if "text" in part:
+            text = [{"type": "text", "text": part["text"]}]
+            say({"type": "assistant", "message": {"model": model, "content": text}})
+        elif part.get("ask"):
+            step(part["tool"], part["input"], lambda part=part: {"content": part["result"]})
+        else:
+            use = {"type": "tool_use", "id": f"use-{time.time_ns()}", "name": part["tool"], "input": part["input"]}
+            say({"type": "assistant", "message": {"content": [use]}})
+            done = {"type": "tool_result", "tool_use_id": use["id"], "content": part["result"], "is_error": part.get("error", False)}
+            say({"type": "user", "message": {"content": [done]}})
+
+
 def refused(model):
     """The models that the account can't use are in a file beside this one."""
     path = os.path.join(HERE, "refused")
@@ -291,6 +316,9 @@ def answer(content, session, config, model):
         return result(session, is_error=True, result=said)
 
     name = model if model.startswith("claude-") else f"claude-{model}-9-20990101"
+    if parts := recorded(question):
+        play(parts, name)
+        return result(session, result="done")
     text = [{"type": "text", "text": " ".join([f"You said: {question}"] + seen)}]
     text += [{"type": "text", "text": f"You also said: {each['message']['content']}"} for each in READ]
     said = {"model": name, "content": text}

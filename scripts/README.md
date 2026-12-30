@@ -20,6 +20,12 @@ root. CI-only checks live in [`ci/`](ci/); most are run through `just` recipes
 | `bench-compilation.sh` | Compilation latency benchmark (file builds and REPL expressions) |
 | `check-package-repos.sh` | Build the ten `jamesc/beamtalk-*` package repos with a given compiler and list their diagnostics; the package gate of the ADR 0161 warning-change table (BT-6355) |
 
+## How pages look
+
+| Script | Description |
+|--------|-------------|
+| `look/` | Opens the pages of a web program in Chromium and WebKit and reports by rules what looks broken (`just look-check` for the IDE, BT-7493; [README](look/README.md)) |
+
 ## Install and packaging
 
 | Script | Description |

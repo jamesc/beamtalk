@@ -1,0 +1,98 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+name: How the IDE looks
+
+# Opens the pages of the IDE with a real project (beamtalk-willow, its application not
+# started) and a recorded conversation with the agent, in Chromium and WebKit, at 1280 and
+# 390 pixels, light and dark, and reports by rules what looks broken (BT-7493,
+# scripts/look/README.md).
+#
+# nightly.yml calls it; it never runs on a pull request. A finding opens or updates one
+# issue, and the first run without one closes it. A finding doesn't make the run red: only
+# a check that couldn't do its work does. To try a branch, dispatch this workflow on it:
+# the report and the pictures are the run's artifact, and the issue stays as it is.
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: [claude/bt-7493-look-check]
+
+permissions:
+  contents: read
+
+env:
+  # No incremental compilation in CI: it only grows the Rust cache (set for every job since the dtolnay action did).
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  look:
+    name: Look at the IDE
+    # The image that builds the `linux-plain` Rust cache (test_rust_cache_rule.py).
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          # Restores the entry of ci.yml's `build` job, which builds the same.
+          rust-cache-shared-key: linux-plain
+          rust-cache-save-if: 'false'
+
+      - name: Install Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
+        with:
+          node-version-file: .tool-versions
+
+      - name: Build Beamtalk
+        run: just build-plain
+
+      - name: Install the browsers
+        working-directory: editors/liveview
+        run: |
+          npm --prefix assets ci --no-audit --no-fund
+          npx --prefix assets playwright install chromium webkit --with-deps
+
+      - name: Test the rules
+        run: just test-look-rules
+
+      - name: Look at every page
+        id: look
+        run: |
+          code=0
+          just look-check || code=$?
+          # `just` passes the program's own exit code on.
+          echo "code=${code}" >> "$GITHUB_OUTPUT"
+          [ "${code}" -le 2 ] || exit "${code}"
+          cat target/look/report/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the report and the pictures
+        if: ${{ !cancelled() && steps.look.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: look-check
+          path: |
+            target/look/report
+            target/look/ide.log
+          retention-days: 14
+
+      - name: Open, update or close the findings issue
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FINDINGS: ${{ steps.look.outputs.code != '0' }}
+        run: |
+          scripts/ci/findings-issue.sh "How the IDE looks: findings" "The nightly look at the IDE" "${FINDINGS}" target/look/report/report.md
+
+      - name: Fail if a page could not be looked at
+        if: steps.look.outputs.code == '2'
+        run: |
+          echo "::error::Some pages could not be looked at. The report says which."
+          exit 1

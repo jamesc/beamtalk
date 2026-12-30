@@ -1485,6 +1485,16 @@ BT_WORKSPACE_COOKIE_FILE=~/.beamtalk/workspaces/NAME/cookie mix test --only
 workspace $(../../scripts/ci/liveview-workspace-test-files.sh)` from
 `editors/liveview`.
 
+**How the pages look (BT-7493).** `just look-check [PAGE...]` opens the IDE's pages with a clone
+of beamtalk-willow and a recorded conversation, in Chromium and WebKit, at 1280 and 390 pixels,
+light and dark, and reports by rules what looks broken, with pictures in `target/look/report`.
+The nightly's `look-check` job (`look-check.yml`) runs `just test-look-rules` and then every page.
+What it finds stands in one GitHub issue, "How the IDE looks: findings", which the first run
+without a finding closes. It doesn't run on pull requests, isn't in the `needs` of
+`publish-nightly`, and is red only when a page can't be opened. A new page of the IDE gets a line
+in `editors/liveview/look/pages.js`; what is right in spite of a rule gets an exception there, with
+its reason. See [`scripts/look/README.md`](../../scripts/look/README.md).
+
 **Known coverage note — doc-comment rendering (BT-2558):** a method's
 documentation on the IDE's pages is covered at two seams —
 `beamtalk_repl_ops_browse_tests` asserts `browse-method-source` carries
