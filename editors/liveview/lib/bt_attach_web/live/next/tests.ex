@@ -47,6 +47,8 @@ defmodule BtAttachWeb.Live.Next.Tests do
       test_edit: 0,
       # Those of which it isn't known yet whether they are edits, as of `heard/3`.
       test_news: [],
+      # The classes that were not loaded when the page last heard of them.
+      test_unloaded: MapSet.new(),
       # The list of the test classes: its filter, and the groups that are folded.
       test_filter: "",
       test_closed: MapSet.new(),
@@ -69,7 +71,15 @@ defmodule BtAttachWeb.Live.Next.Tests do
   run after a load doesn't run any more.
   """
   def forget(socket) do
-    kept = [:test_runs, :test_news, :test_ask, :test_sure, :test_loaded, :test_warnings]
+    kept = [
+      :test_runs,
+      :test_news,
+      :test_unloaded,
+      :test_ask,
+      :test_sure,
+      :test_loaded,
+      :test_warnings
+    ]
 
     socket
     |> assign(Map.take(init_assigns(), [:tests_error | kept]))
@@ -83,16 +93,26 @@ defmodule BtAttachWeb.Live.Next.Tests do
   (`:native`), as `event` says.
   """
   def heard(socket, :native, event) do
-    if Map.get(event, :replaced, true), do: note(socket, nil, nil), else: socket
+    if Map.get(event, :replaced, true), do: note(socket, nil, nil, false), else: socket
   end
 
   def heard(%{assigns: %{rows: rows}} = socket, :class, event) do
     class = with name when name != nil <- Map.get(event, :className), do: to_string(name)
-    note(socket, class, Enum.find(rows, &(&1["name"] == class)))
+
+    # In a load of many classes, `rows` can have one as loaded before its news is read here.
+    unloaded =
+      for row <- rows,
+          TestFiles.unloaded?(row),
+          into: socket.assigns.test_unloaded,
+          do: row["name"]
+
+    socket
+    |> assign(:test_unloaded, MapSet.delete(unloaded, class))
+    |> note(class, Enum.find(rows, &(&1["name"] == class)), class in unloaded)
   end
 
-  defp note(%{assigns: %{test_heard: heard, test_news: news} = a} = socket, class, row) do
-    new = %{at: heard + 1, class: class, row: row, running: a.tests_running}
+  defp note(%{assigns: %{test_heard: heard, test_news: news} = a} = socket, class, row, first) do
+    new = %{at: heard + 1, class: class, row: row, first: first, running: a.tests_running}
     assign(socket, test_heard: heard + 1, test_news: [new | news])
   end
 
@@ -114,12 +134,13 @@ defmodule BtAttachWeb.Live.Next.Tests do
   # Not known what it was.
   defp edit?(%{class: nil}, _rows), do: true
 
+  # A class of a test file that is loaded for the first time.
+  defp edit?(%{first: true}, _rows), do: false
+
   defp edit?(%{class: class, row: before, running: running}, rows) do
     case before || Enum.find(rows, &(&1["name"] == class)) do
       # It came and went, as one does that a test makes.
       nil -> false
-      # A class of a test file that is loaded for the first time.
-      %{"unloaded" => true} -> false
       # A test made it, and it stayed.
       row -> not running or row["source_file"] not in [nil, ""]
     end

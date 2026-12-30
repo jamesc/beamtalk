@@ -103,6 +103,7 @@ defmodule BtAttachWeb.Live.TestRuns do
 
   # One class after the other under one run id. A Stop between two of them is recorded for
   # that id, so the workspace refuses the next one, and the first error ends the row.
+  # Stop keeps the results from before the run, for all of its classes, as with any other run.
   defp row(classes, run, ctx) do
     Enum.reduce_while(classes, {:row, [], [], nil}, fn class, {:row, ran, before, _last} ->
       case dispatch(class, run, ctx) do

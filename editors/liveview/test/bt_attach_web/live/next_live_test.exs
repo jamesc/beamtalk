@@ -4495,6 +4495,23 @@ defmodule BtAttachWeb.NextLiveTest do
       assert listed?(view, "LowerTest", "passed", "good")
     end
 
+    test "nor is it when the classes are read again before the page hears of it", %{conn: conn} do
+      results_by_class([{"LowerTest", "testA", "pass"}])
+      not_loaded()
+      view = open(conn, "/next/tests/LowerTest")
+      click_run(view, @one)
+      render_patch(view, "/next/tests")
+      # A load of many: another class of it is heard of first.
+      now_loaded()
+      heard(view, %{className: :MadeByTest})
+      assert listed?(view, "UnloadedTest", "not run")
+      heard(view, %{className: :UnloadedTest})
+      assert listed?(view, "LowerTest", "passed", "good")
+      # The next one is an edit.
+      heard(view, %{className: :UnloadedTest})
+      assert listed?(view, "LowerTest", "passed, old")
+    end
+
     test "what was not run is not said to have passed", %{conn: conn} do
       results([{"StubDemoTest", "testA", "pass"}])
       view = open(conn, "/next/tests/StubDemoTest")
