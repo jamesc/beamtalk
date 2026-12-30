@@ -105,6 +105,12 @@ line above every page says so. Without a project it opens on the first class.
   A file that you save there is ticked for the next commit, unless it already had changes
   that were not ticked. If that is so for the old file of a renamed class, neither its old
   nor its new file is ticked. A file that is alone needs no tick.
+  *New branch…* beside the name of the branch makes a Git branch and goes to it; what is
+  not committed comes along. When you commit to the main branch of the remote, a line above
+  the commit says so. A branch that you check out in a terminal shows on the page too, and
+  nothing is committed to a branch that the page didn't show yet. The page doesn't go to
+  another branch that exists already, because that changes files under the running program:
+  stop the project, switch in the terminal and start it again.
   *Fold all* leaves a line for each class and each such edit.
   *Callers to check* lists the methods that no longer fit what they call, because that
   changed since; the method itself says so too. The page also says when an accepted edit goes to its
