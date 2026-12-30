@@ -17,6 +17,7 @@ defmodule BtAttachWeb.Live.Next.Commands do
   alias BtAttach.Workspace
   alias BtAttachWeb.Live.Evaluation
   alias BtAttachWeb.Live.FacadeError
+  alias BtAttachWeb.Live.Next.Components
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Warnings
 
@@ -433,7 +434,7 @@ defmodule BtAttachWeb.Live.Next.Commands do
     <div :for={test <- @failed} class="failed">
       <.link :if={to(test)} patch={to(test)} class="link mono">{test_name(test)}</.link>
       <span :if={!to(test)} class="mono">{test_name(test)}</span>
-      <p class="mono small">{test["detail"]}</p>
+      <Components.detail text={test["detail"]} />
     </div>
     """
   end

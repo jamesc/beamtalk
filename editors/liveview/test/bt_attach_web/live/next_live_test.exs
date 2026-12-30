@@ -4181,7 +4181,7 @@ defmodule BtAttachWeb.NextLiveTest do
       assert {:run_tests, nil} in Stub.calls()
       assert has_element?(view, ".title .bad", "1 of 2 tests failed.")
       assert has_element?(view, ".failed a[href='/next/code/StubDemoTest/instance/testTwo']")
-      assert has_element?(view, ".failed", "boom")
+      assert has_element?(view, ".failed p", "boom")
       assert has_element?(view, ".test .bad", "1 failed, 1 passed")
       assert listed?(view, "StubDemoTest", "1 failed", "bad")
       # It ran, and there was nothing in it.
@@ -4446,6 +4446,8 @@ defmodule BtAttachWeb.NextLiveTest do
       assert listed?(view, "LowerTest", "passed, old")
       refute listed?(view, "LowerTest", "passed, old", "good")
       assert listed?(view, "StubDemoTest", "1 failed, old")
+      # The word is for screen readers, as the colour is gone.
+      assert has_element?(view, ".list .note .sr", ", old")
 
       # It says so wherever the result is.
       render_patch(view, "/next/code/LowerTest")
@@ -4550,6 +4552,24 @@ defmodule BtAttachWeb.NextLiveTest do
       Stub.set_browse_classes(rows)
       edited(view, "Counter")
       assert listed?(view, "LowerTest", "passed, old")
+    end
+
+    test "the lines of code of a failure don't wrap, what it says does", %{conn: conn} do
+      detail = "Expected 5, got 4\n  at A>>testB (a.bt:12)\n     11 | \n   > 12 |   testB => 1"
+
+      Stub.set_run_tests(fn _class ->
+        test = %{"class" => "LowerTest", "name" => "testB", "status" => "fail"}
+        {:ok, %{"tests" => [Map.put(test, "detail", detail)]}}
+      end)
+
+      view = open(conn, "/next/tests")
+      click_run(view, @all)
+
+      assert view |> element(".failed p") |> render() =~
+               ">Expected 5, got 4\n  at A&gt;&gt;testB (a.bt:12)<"
+
+      assert view |> element(".failed pre") |> render() =~
+               ">     11 | \n   &gt; 12 |   testB =&gt; 1<"
     end
 
     test "what was not run is not said to have passed", %{conn: conn} do
@@ -4684,7 +4704,13 @@ defmodule BtAttachWeb.NextLiveTest do
              )
 
       assert has_element?(open(conn, "/next/changes"), ".title", "in the running system")
-      assert has_element?(open(conn, "/next/tests"), ".page", "They run in the running system")
+
+      assert has_element?(
+               open(conn, "/next/tests"),
+               ".page",
+               "Tests run inside the running program."
+             )
+
       refute page_text(open(observer, "/next/code/StubDemoTest")) =~ "running system"
     end
 

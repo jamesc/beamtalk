@@ -836,7 +836,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
     <div :for={test <- @tests} class="failed">
       <.link :if={test.to} patch={test.to} class="link mono">{test.name}</.link>
       <span :if={!test.to} class="mono">{test.name}</span>
-      <p class="mono small">{test.detail}</p>
+      <Components.detail text={test.detail} />
     </div>
     """
   end
@@ -990,8 +990,9 @@ defmodule BtAttachWeb.Live.Next.Tests do
       for group <- groups do
         rows =
           for row <- group.rows do
-            {tone, note} = short(state, row.name, row.name in unloaded)
-            %{name: row.name, depth: 0, to: Paths.tests(row.name), note: note, tone: tone}
+            {tone, note, more} = short(state, row.name, row.name in unloaded)
+            to = Paths.tests(row.name)
+            %{name: row.name, depth: 0, to: to, note: note, tone: tone, more: more}
           end
 
         %{group | rows: rows}
@@ -1019,18 +1020,18 @@ defmodule BtAttachWeb.Live.Next.Tests do
   # The result of `class` in a word or two.
   defp short(%{tests_running: true, test_of: now} = state, class, unloaded?) do
     if covers?(now, class),
-      do: {nil, "running"},
+      do: {nil, "running", nil},
       else: short(%{state | tests_running: false}, class, unloaded?)
   end
 
   defp short(state, class, unloaded?) do
     case result_of(state, class) do
-      nil when unloaded? -> {nil, "not loaded"}
-      nil -> {nil, "not run"}
-      %{total: 0} -> {nil, "no tests"}
-      %{failed: n} = r when n > 0 -> {if(r.old == 0, do: "bad"), "#{n} failed#{aged(r)}"}
-      %{passed: 0} = r -> {nil, "skipped#{aged(r)}"}
-      r -> {if(r.old == 0, do: "good"), "passed#{aged(r)}"}
+      nil when unloaded? -> {nil, "not loaded", nil}
+      nil -> {nil, "not run", nil}
+      %{total: 0} -> {nil, "no tests", nil}
+      %{failed: n} = r when n > 0 -> {if(r.old == 0, do: "bad"), "#{n} failed", aged(r)}
+      %{passed: 0} = r -> {nil, "skipped", aged(r)}
+      r -> {if(r.old == 0, do: "good"), "passed", aged(r)}
     end
   end
 
@@ -1117,9 +1118,9 @@ defmodule BtAttachWeb.Live.Next.Tests do
         <.load state={@state} class="end" />
       </div>
       <p :if={@state.role == :owner} class="mute small">
-        They run in the running system, not in one of their own.
+        Tests run inside the running program.
       </p>
-      <p class="mute small">Runs that the agent or a terminal started don't show here.</p>
+      <p class="mute small">Runs started by the agent or in a terminal aren't shown here.</p>
       <.question
         of={@state.test_ask && @state.test_ask.of}
         state={@state}

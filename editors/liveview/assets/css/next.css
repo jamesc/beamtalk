@@ -106,7 +106,7 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
    far down in it does not move along, and makes what is around it longer (BT-7458). */
 :where(
   .list, .page, .work-log, .older, .over-box, .dialog, .given, .quoted, .guide-text, .todo ol, .next-up, .outcome,
-  .banner pre, .running .bt-code, .cm-hover-doc, .doc-table, .short
+  .banner pre, .running .bt-code, .cm-hover-doc, .doc-table, .short, .failed pre
 ) { position: relative; }
 .bar {
   flex: none; min-height: 40px; padding: 0 12px 0 18px; display: flex; align-items: center; gap: 12px;
@@ -418,6 +418,7 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .item.on { background: var(--pick); font-weight: 600; }
 /* One line: the note gives way first, and the name only when nothing is left of the note. */
 .item :is(.cut, .why) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
 .item .why { flex-shrink: 1000000; }
 .item .note { margin-left: auto; color: var(--mute); font-size: 12.5px; font-weight: 400; white-space: nowrap; }
 .item .note.bad { color: var(--bad); }
@@ -605,6 +606,7 @@ a.slot:hover { background: var(--side); }
 #commit-form { padding-top: 6px; }
 .failed { padding-top: 6px; }
 .failed p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.failed pre { margin: 0; overflow-x: auto; }
 
 /* Tests */
 .run { align-self: center; color: var(--amberink); }
@@ -612,6 +614,7 @@ a.slot:hover { background: var(--side); }
 .title > .run { margin: 0 -4px; }
 .btn.run { gap: 5px; }
 .failed-class { padding-top: 8px; }
+.failed-class > .test > :is(.link, .small) { align-self: baseline; }
 .failed-class > .failed { padding: 2px 0 0 24px; }
 /* A finger needs more room than it shows. */
 .run { position: relative; }

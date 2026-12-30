@@ -441,7 +441,8 @@ defmodule BtAttachWeb.Live.Next.ClassList do
   attr :toggle, :string, required: true, doc: "the event that folds a group"
   attr :none, :any, required: true, doc: "what to say when the filter finds nothing"
 
-  @doc "Groups, one below the other. A row can have a `tone` for its note."
+  @doc "Groups, one below the other. A row can have a `tone` for its note, and `more` of it
+  for screen readers."
   def drawn(assigns) do
     ~H"""
     <div
@@ -494,8 +495,12 @@ defmodule BtAttachWeb.Live.Next.ClassList do
         class={["item", row.to == @shown && "on"]}
         style={"--d:#{row.depth}"}
       >
-        <span class="cut">{row.name}</span>
-        <span :if={row.note} class={["note", row[:tone]]}>{row.note}</span>
+        <span class="row-text">
+          <span class="cut">{row.name}</span>
+          <span :if={row.note} class={["note", row[:tone]]}>
+            {row.note}<span :if={row[:more]} class="sr">{row.more}</span>
+          </span>
+        </span>
       </.link>
       <p :if={group.key == "found" and group.rows == [] and @none} class="mute pad">{@none}</p>
     </div>
