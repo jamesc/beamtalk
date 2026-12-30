@@ -196,29 +196,6 @@ group_by_class_sorted_output_test() ->
     ?assertEqual([{'A', [a]}, {'B', [m, z]}], Result).
 
 %%====================================================================
-%% extract_see_also tests
-%%====================================================================
-
-extract_see_also_none_test() ->
-    ?assertEqual([], beamtalk_repl_docs:extract_see_also(none)).
-
-extract_see_also_no_tags_test() ->
-    ?assertEqual([], beamtalk_repl_docs:extract_see_also(<<"Just a plain doc string.">>)).
-
-extract_see_also_single_tag_test() ->
-    Result = beamtalk_repl_docs:extract_see_also(<<"Some doc.\n@see Object">>),
-    ?assertEqual([{'Object', <<>>}], Result).
-
-extract_see_also_with_description_test() ->
-    Result = beamtalk_repl_docs:extract_see_also(<<"@see Object (the base class)">>),
-    ?assertEqual([{'Object', <<"the base class">>}], Result).
-
-extract_see_also_multiple_tags_test() ->
-    Doc = <<"Docs here.\n@see Value (immutable)\n@see Actor (concurrent)">>,
-    Result = beamtalk_repl_docs:extract_see_also(Doc),
-    ?assertEqual([{'Value', <<"immutable">>}, {'Actor', <<"concurrent">>}], Result).
-
-%%====================================================================
 %% alternative_classes tests
 %%====================================================================
 
@@ -240,12 +217,12 @@ format_see_also_empty_test() ->
     ?assertEqual(<<>>, beamtalk_repl_docs:format_see_also([])).
 
 format_see_also_single_no_desc_test() ->
-    Result = beamtalk_repl_docs:format_see_also([{'Object', <<>>}]),
+    Result = beamtalk_repl_docs:format_see_also([{<<"Object">>, none}]),
     ?assert(binary:match(Result, <<"See also:">>) =/= nomatch),
     ?assert(binary:match(Result, <<"Object">>) =/= nomatch).
 
 format_see_also_with_desc_test() ->
-    Result = beamtalk_repl_docs:format_see_also([{'Value', <<"immutable data">>}]),
+    Result = beamtalk_repl_docs:format_see_also([{<<"Value">>, {about, <<"immutable data">>}}]),
     ?assert(binary:match(Result, <<"See also:">>) =/= nomatch),
     %% Should contain the ASCII separator (no non-ASCII in binary literals)
     ?assert(binary:match(Result, <<" - ">>) =/= nomatch),
@@ -257,17 +234,19 @@ format_see_also_with_desc_test() ->
 
 build_see_also_deduplicates_test() ->
     %% Object has both alternatives and potentially @see tags — should deduplicate
-    Result = beamtalk_repl_docs:build_see_also('Object', none, <<"@see Value (from doc)">>),
+    Result = beamtalk_repl_docs:build_see_also('Object', none, [
+        {<<"Value">>, {about, <<"from doc">>}}
+    ]),
     Names = [N || {N, _} <- Result],
     %% Value should appear only once
-    ?assertEqual(1, length([N || N <- Names, N =:= 'Value'])),
+    ?assertEqual(1, length([N || N <- Names, N =:= <<"Value">>])),
     %% @see tag description takes priority (first wins)
-    {_, Desc} = lists:keyfind('Value', 1, Result),
-    ?assertEqual(<<"from doc">>, Desc).
+    {_, Desc} = lists:keyfind(<<"Value">>, 1, Result),
+    ?assertEqual({about, <<"from doc">>}, Desc).
 
 build_see_also_no_sources_test() ->
     %% Random class with no doc, no superclass, no alternatives
-    Result = beamtalk_repl_docs:build_see_also('SomeRandomClass', none, none),
+    Result = beamtalk_repl_docs:build_see_also('SomeRandomClass', none, []),
     ?assertEqual([], Result).
 
 %%====================================================================
@@ -423,7 +402,10 @@ format_class_output_sealed_method_test() ->
     ?assertEqual(nomatch, binary:match(Result, <<"- other [sealed]">>)).
 
 format_class_output_with_see_also_test() ->
-    SeeAlso = [{'Value', <<"immutable data">>}, {'Actor', <<"concurrent processes">>}],
+    SeeAlso = [
+        {<<"Value">>, {about, <<"immutable data">>}},
+        {<<"Actor">>, {about, <<"concurrent processes">>}}
+    ],
     Result = beamtalk_repl_docs:format_class_output(
         'Object',
         none,

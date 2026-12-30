@@ -392,6 +392,7 @@ tbody tr:hover { background: var(--sidebar-bg); }
 }
 .class-doc li, .method-doc li, .readme li,
 .prose-content li { margin-bottom: 0.3rem; }
+ul.see-also { list-style: none; padding-left: 0; }
 
 /* --- Breadcrumb --- */
 .breadcrumb {
