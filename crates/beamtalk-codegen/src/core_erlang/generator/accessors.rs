@@ -809,11 +809,11 @@ impl CoreErlangGenerator {
     /// Uses `self.source_text` to count newlines before the span's start offset.
     /// Returns `None` if source text is unavailable or the span is out of range.
     pub(in crate::core_erlang) fn span_to_line(&self, span: Span) -> Option<u32> {
-        let source = self.source_text.as_deref()?;
+        let source = self.source_text.as_ref()?;
         if span.start() as usize > source.len() {
             return None;
         }
-        Some(span.line_number(source))
+        Some(source.line_number(span))
     }
 
     /// Human-readable source location for a `CodeGenError`'s `location` field.

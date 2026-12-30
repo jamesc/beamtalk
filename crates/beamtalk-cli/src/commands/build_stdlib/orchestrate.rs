@@ -22,7 +22,8 @@ use super::metadata::{
 use crate::beam_compiler::{BeamCompiler, ClassHierarchyContext, CompileContext};
 use crate::commands::build::build_alias_metadata;
 use crate::commands::build::compile_loop::{
-    CompileSession, UnitScope, compile_unit, module_stem, reject_module_collisions,
+    CompileSession, SourceUnit, UnitScope, compile_unit, derive_units, module_stem,
+    reject_module_collisions,
 };
 use beamtalk_cli::env::Env;
 use beamtalk_package::native_type_specs::extract_stdlib_type_specs;
@@ -122,51 +123,14 @@ pub fn build_stdlib(env: &Env, quiet: bool, warnings: crate::commands::WarningFl
         outln!("Compiling {} stdlib module(s)...", source_files.len());
     }
 
-    // Compiler options: stdlib mode enabled
-    let mut options = stdlib_compiler_options(warnings.warnings_as_errors);
+    let StdlibCompile {
+        mut options,
+        bindings,
+        ctx: compile_ctx,
+        alias_sources,
+        protocol_file_names,
+    } = StdlibCompile::new(&lib_dir, &source_files, warnings.warnings_as_errors)?;
     options.suppress_warnings = warnings.no_warnings;
-
-    // ADR 0007 Phase 3: Build primitive binding table from ALL stdlib sources.
-    // This is used during compilation so that @primitive expressions in method bodies
-    // can reference the runtime dispatch modules.
-    info!("Building primitive binding table from stdlib sources");
-    let bindings = beamtalk_codegen::core_erlang::primitive_bindings::load_from_directory(
-        lib_dir.as_std_path(),
-    );
-    info!(
-        binding_count = bindings.len(),
-        "Loaded primitive bindings from stdlib"
-    );
-    // ADR 0137 §4: a `no_user_code` mark is a promise the compiler relies on to
-    // skip the actor-state cell bracket, so a mark that cannot hold fails the build.
-    let mark_problems = bindings.check_no_user_code_marks();
-    if !mark_problems.is_empty() {
-        miette::bail!(
-            "invalid `no_user_code` primitive marks:\n  {}",
-            mark_problems.join("\n  ")
-        );
-    }
-
-    // Extract native type specs from runtime .beam files so FFI calls in stdlib
-    // get proper type inference instead of Dynamic (ADR 0075).
-    let extracted = extract_stdlib_type_specs();
-    crate::commands::build::warn_missing_types(&extracted)?;
-    let native_type_registry = extracted.registry;
-
-    // Live same-run alias pre-pass — see its doc for why.
-    let alias_sources = collect_stdlib_alias_sources(&source_files)?;
-    // Live same-run protocol pre-pass, mirroring the alias pre-pass
-    // immediately above — see `collect_stdlib_protocol_infos`'s doc for why.
-    let (protocol_infos, protocol_defs, proto_sources, protocol_file_names) =
-        collect_stdlib_protocol_infos(&source_files);
-    let compile_ctx = CompileContext {
-        native_type_registry: native_type_registry.map(std::sync::Arc::new),
-        hierarchy: ClassHierarchyContext {
-            package: stdlib_package(protocol_infos, protocol_defs, proto_sources, &alias_sources),
-            ..ClassHierarchyContext::default()
-        },
-        ..CompileContext::default()
-    };
 
     // Compile each .bt file to .core (files are independent, no ordering required)
     let (core_files, class_metadata, protocol_modules) = compile_all_stdlib_files(
@@ -214,6 +178,110 @@ pub fn build_stdlib(env: &Env, quiet: bool, warnings: crate::commands::WarningFl
     outln!("Built {} stdlib modules", source_files.len());
 
     Ok(())
+}
+
+/// What the standard library's sources are compiled and checked with.
+pub(crate) struct StdlibCompile {
+    pub(crate) options: beamtalk_core::CompilerOptions,
+    pub(crate) bindings: beamtalk_codegen::core_erlang::primitive_bindings::PrimitiveBindingTable,
+    pub(crate) ctx: CompileContext<'static>,
+    alias_sources: Vec<AliasSource>,
+    /// The names of the files that declare a protocol.
+    protocol_file_names: Vec<String>,
+}
+
+impl StdlibCompile {
+    /// For `source_files`, all the sources in `lib_dir`.
+    ///
+    /// # Errors
+    ///
+    /// A `no_user_code` mark cannot hold, a source file cannot be read, or the
+    /// runtime is of another build than this program.
+    fn new(
+        lib_dir: &Utf8Path,
+        source_files: &[Utf8PathBuf],
+        warnings_as_errors: bool,
+    ) -> Result<Self> {
+        // Compiler options: stdlib mode enabled
+        let options = stdlib_compiler_options(warnings_as_errors);
+
+        // ADR 0007 Phase 3: Build primitive binding table from ALL stdlib sources.
+        // This is used during compilation so that @primitive expressions in method bodies
+        // can reference the runtime dispatch modules.
+        info!("Building primitive binding table from stdlib sources");
+        let bindings = beamtalk_codegen::core_erlang::primitive_bindings::load_from_directory(
+            lib_dir.as_std_path(),
+        );
+        info!(
+            binding_count = bindings.len(),
+            "Loaded primitive bindings from stdlib"
+        );
+        // ADR 0137 §4: a `no_user_code` mark is a promise the compiler relies on to
+        // skip the actor-state cell bracket, so a mark that cannot hold fails the build.
+        let mark_problems = bindings.check_no_user_code_marks();
+        if !mark_problems.is_empty() {
+            miette::bail!(
+                "invalid `no_user_code` primitive marks:\n  {}",
+                mark_problems.join("\n  ")
+            );
+        }
+
+        // Extract native type specs from runtime .beam files so FFI calls in stdlib
+        // get proper type inference instead of Dynamic (ADR 0075).
+        let extracted = extract_stdlib_type_specs();
+        crate::commands::build::warn_missing_types(&extracted)?;
+        let native_type_registry = extracted.registry;
+
+        // Live same-run alias pre-pass — see its doc for why.
+        let alias_sources = collect_stdlib_alias_sources(source_files)?;
+        // Live same-run protocol pre-pass, mirroring the alias pre-pass
+        // immediately above — see `collect_stdlib_protocol_infos`'s doc for why.
+        let (protocol_infos, protocol_defs, proto_sources, protocol_file_names) =
+            collect_stdlib_protocol_infos(source_files);
+        let ctx = CompileContext {
+            native_type_registry: native_type_registry.map(std::sync::Arc::new),
+            hierarchy: ClassHierarchyContext {
+                package: stdlib_package(
+                    protocol_infos,
+                    protocol_defs,
+                    proto_sources,
+                    &alias_sources,
+                ),
+                ..ClassHierarchyContext::default()
+            },
+            ..CompileContext::default()
+        };
+
+        Ok(Self {
+            options,
+            bindings,
+            ctx,
+            alias_sources,
+            protocol_file_names,
+        })
+    }
+}
+
+/// The standard library in `lib_dir` for `beamtalk check`: every source file as
+/// a unit, and what the build of the library compiles them with, so that both
+/// find the same (BT-7410).
+///
+/// # Errors
+///
+/// As [`build_stdlib`], before it compiles the first file.
+pub(crate) fn stdlib_for_check(
+    lib_dir: &Utf8Path,
+    warnings_as_errors: bool,
+) -> Result<(Vec<SourceUnit>, StdlibCompile)> {
+    let source_files = find_stdlib_files(lib_dir)?;
+    let units = derive_units(
+        &source_files,
+        Utf8Path::new(""),
+        UnitScope::Stdlib,
+        |file, _| module_name_from_path(file),
+    )?;
+    let compile = StdlibCompile::new(lib_dir, &source_files, warnings_as_errors)?;
+    Ok((units, compile))
 }
 
 /// Everything `build_stdlib` writes *after* the `.beam` compile: the

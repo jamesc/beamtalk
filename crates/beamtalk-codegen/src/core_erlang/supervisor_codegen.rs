@@ -220,7 +220,10 @@ impl CoreErlangGenerator {
 
         let mut docs: Vec<Document<'static>> = Vec::new();
         for method in &class.methods {
-            docs.push(self.generate_value_type_method(method, class)?);
+            let function = self
+                .generate_value_type_method(method, class)
+                .map_err(|error| self.refused_in_method(method, error))?;
+            docs.push(function);
             docs.push(Document::Str("\n"));
         }
 

@@ -447,7 +447,7 @@ beamtalk check path/to/dir  # Check a specific directory
 beamtalk check path/to/file.bt  # Check a single file
 ```
 
-**What it runs:** Pass 1 indexing plus the full semantic-analysis pipeline and code generation over every source file. It checks all files instead of stopping at the first failure.
+**What it runs:** Pass 1 indexing plus the full semantic-analysis pipeline and code generation over every source file. It checks all files instead of stopping at the first failure, several at a time (one per core), and reports them in the order of their names.
 
 **A path in a package:** For `src`, `test`, a directory below them or one file there, `check` reads the whole package, so it knows its other classes, and reports only on the files you named. If another file has syntax errors, a note names it. Without a path, `check` leaves out `test/`, as `build` does.
 

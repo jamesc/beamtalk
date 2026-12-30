@@ -1,9 +1,10 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! The one per-file compile loop (BT-6045): `build`, `check`, dependency
-//! compile and `beamtalk test`'s fixtures and test files all compile their
-//! sources through [`compile_package_sources`].
+//! The one per-file compile loop (BT-6045): `build`, dependency compile and
+//! `beamtalk test`'s fixtures and test files all compile their sources through
+//! [`compile_package_sources`]. `check`, which writes nothing, has a loop of its
+//! own over the same units and sinks ([`check_package_sources`]).
 //!
 //! What differs between them is policy, not mechanism, and each caller supplies
 //! it through a [`UnitSink`]:
@@ -21,17 +22,18 @@
 //! BT-5074).
 
 use camino::{Utf8Path, Utf8PathBuf};
-use miette::Result;
+use miette::{IntoDiagnostic, Result, WrapErr};
 use std::collections::HashMap;
+use std::sync::{Mutex, mpsc};
 use tracing::{debug, trace};
 
+use beamtalk_codegen::core_erlang::primitive_bindings::PrimitiveBindingTable;
 use beamtalk_core::semantic_analysis::consulted::{ConsultedScope, ConsultedSurface};
 use beamtalk_core::source_analysis::Diagnostic;
 
 use super::class_index::CachedAst;
 use crate::beam_compiler::{
-    CompileContext, analyse_source_with_bindings, codegen_refusal, compile_source_with_bindings,
-    diagnostics_are_errors,
+    CheckedSource, CompileContext, check_source, compile_source_with_bindings, report_findings,
 };
 
 /// One source file to compile: `(source, module name, .core output)`.
@@ -140,24 +142,12 @@ pub(crate) fn derive_units(
     Ok(units)
 }
 
-/// How a unit is compiled.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Emit {
-    /// Analyse and write Core Erlang.
-    Core,
-    /// Analyse only (`beamtalk check`): the code is generated for what that
-    /// refuses, and no `.core` is written.
-    AnalyseOnly,
-}
-
 /// What the units of one run are compiled against.
 pub(crate) struct CompileSession<'a, 'c> {
     pub(crate) options: &'a beamtalk_core::CompilerOptions,
     pub(crate) ctx: &'a CompileContext<'c>,
-    pub(crate) emit: Emit,
     /// Primitive bindings for stdlib builds; `None` compiles with none.
-    pub(crate) bindings:
-        Option<&'a beamtalk_codegen::core_erlang::primitive_bindings::PrimitiveBindingTable>,
+    pub(crate) bindings: Option<&'a PrimitiveBindingTable>,
 }
 
 impl<'a, 'c> CompileSession<'a, 'c> {
@@ -169,15 +159,8 @@ impl<'a, 'c> CompileSession<'a, 'c> {
         Self {
             options,
             ctx,
-            emit: Emit::Core,
             bindings: None,
         }
-    }
-
-    /// The same session, analysing without emitting (`beamtalk check`).
-    pub(crate) fn analyse_only(mut self) -> Self {
-        self.emit = Emit::AnalyseOnly;
-        self
     }
 }
 
@@ -223,65 +206,116 @@ pub(crate) fn compile_unit(
 ) -> Result<UnitCompiled> {
     let (file, module, core_file) = unit;
     debug!("Compiling {file}");
-    match session.emit {
-        Emit::AnalyseOnly => {
-            let (source, _module, mut diagnostics, analysis) =
-                analyse_source_with_bindings(file, session.options, session.ctx, cached)?;
-            if !diagnostics_are_errors(
-                &diagnostics,
-                session.options,
-                &session.ctx.diagnostics_overrides,
-            ) {
-                diagnostics.extend(codegen_refusal(
-                    file,
-                    module,
-                    &source,
-                    analysis,
-                    session.options,
-                    session.ctx,
-                ));
-            }
-            Ok(UnitCompiled {
-                diagnostics,
-                surface: None,
-            })
+    // A recorder scope is installed for the whole per-file compile, so
+    // every class / protocol / alias lookup and whole-store scan is
+    // captured (BT-4586).
+    let scope = ConsultedScope::begin();
+    let no_bindings = PrimitiveBindingTable::new();
+    let bindings = session.bindings.unwrap_or(&no_bindings);
+    let result = compile_source_with_bindings(
+        file,
+        module,
+        core_file,
+        session.options,
+        bindings,
+        session.ctx,
+        cached,
+    );
+    let surface = scope.finish();
+    let diagnostics = result?;
+    trace!(
+        file = %file,
+        scanned_classes = surface.scanned_classes,
+        scanned_protocols = surface.scanned_protocols,
+        scanned_aliases = surface.scanned_aliases,
+        alias_seeding = surface.alias_seeding,
+        consulted = surface.names.len(),
+        names = ?surface.names,
+        "Consulted analysis surface"
+    );
+    trace!("Generated Core Erlang: {core_file}");
+    Ok(UnitCompiled {
+        diagnostics,
+        surface: Some(surface),
+    })
+}
+
+/// Checks `units` for `beamtalk check`, on every core: files don't depend on each
+/// other, and what they share is only read. The findings are printed here and
+/// handed to `sink` in the order of `units`, as each file's turn comes, so the
+/// output is the same however the work was divided.
+///
+/// # Errors
+///
+/// Returns the first error `sink` returns.
+pub(crate) fn check_package_sources<'u>(
+    session: &CompileSession<'_, '_>,
+    units: &'u [SourceUnit],
+    cached_asts: &mut HashMap<Utf8PathBuf, CachedAst>,
+    sink: &mut impl UnitSink<'u>,
+) -> Result<()> {
+    let workers = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .min(units.len());
+    let no_bindings = PrimitiveBindingTable::new();
+    let bindings = session.bindings.unwrap_or(&no_bindings);
+    let (options, ctx) = (session.options, session.ctx);
+    let waiting = Mutex::new(
+        units
+            .iter()
+            .map(|unit| (unit, cached_asts.remove(&unit.0)))
+            .enumerate(),
+    );
+    std::thread::scope(|scope| {
+        let (results, checked) = mpsc::channel();
+        for _ in 0..workers {
+            let (results, waiting) = (results.clone(), &waiting);
+            std::thread::Builder::new()
+                .stack_size(crate::STACK_SIZE)
+                .spawn_scoped(scope, move || {
+                    loop {
+                        let next = waiting
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .next();
+                        let Some((index, ((file, module, _), cached))) = next else {
+                            return;
+                        };
+                        debug!("Checking {file}");
+                        let result = check_source(file, module, options, bindings, ctx, cached);
+                        // Nobody listens any more after an error of the sink.
+                        if results.send((index, result)).is_err() {
+                            return;
+                        }
+                    }
+                })
+                .into_diagnostic()
+                .wrap_err("Failed to start a thread for the check")?;
         }
-        Emit::Core => {
-            // A recorder scope is installed for the whole per-file compile, so
-            // every class / protocol / alias lookup and whole-store scan is
-            // captured (BT-4586).
-            let scope = ConsultedScope::begin();
-            let no_bindings =
-                beamtalk_codegen::core_erlang::primitive_bindings::PrimitiveBindingTable::new();
-            let bindings = session.bindings.unwrap_or(&no_bindings);
-            let result = compile_source_with_bindings(
-                file,
-                module,
-                core_file,
-                session.options,
-                bindings,
-                session.ctx,
-                cached,
-            );
-            let surface = scope.finish();
-            let diagnostics = result?;
-            trace!(
-                file = %file,
-                scanned_classes = surface.scanned_classes,
-                scanned_protocols = surface.scanned_protocols,
-                scanned_aliases = surface.scanned_aliases,
-                alias_seeding = surface.alias_seeding,
-                consulted = surface.names.len(),
-                names = ?surface.names,
-                "Consulted analysis surface"
-            );
-            trace!("Generated Core Erlang: {core_file}");
-            Ok(UnitCompiled {
-                diagnostics,
-                surface: Some(surface),
-            })
+        drop(results);
+        let mut early: HashMap<usize, Result<CheckedSource>> = HashMap::new();
+        for (index, unit) in units.iter().enumerate() {
+            let result = loop {
+                if let Some(result) = early.remove(&index) {
+                    break result;
+                }
+                let Ok((other, result)) = checked.recv() else {
+                    // A thread panicked, and the scope passes that on.
+                    return Ok(());
+                };
+                early.insert(other, result);
+            };
+            let outcome = result.map(|found| {
+                report_findings(&unit.0, &found.source, &found.diagnostics, options, ctx);
+                UnitCompiled {
+                    diagnostics: found.diagnostics,
+                    surface: None,
+                }
+            });
+            sink.finished(unit, outcome)?;
         }
-    }
+        Ok(())
+    })
 }
 
 /// Compiles `units` in order through `session`, taking each unit's pre-parsed

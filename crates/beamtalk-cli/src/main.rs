@@ -298,8 +298,10 @@ enum Command {
     ///
     /// Runs lexing, parsing, and the full semantic checker — type inference,
     /// annotation and `@expect` handling, cross-file alias/protocol
-    /// resolution, and visibility checks — and fails on the same error
-    /// diagnostics `beamtalk build` emits for those phases.
+    /// resolution, and visibility checks — and then lowers the code of each
+    /// file in memory, for the mistakes that only code generation refuses. It
+    /// fails on the same errors `beamtalk build` reports for those phases,
+    /// and it checks files at the same time, on every core.
     ///
     /// Runs build's setup (environment, dependency resolution, analysis).
     /// Does not emit bytecode: no `.core`/`.beam` files are written for
