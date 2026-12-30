@@ -71,11 +71,12 @@ def build_ide(env):
         run("mix", *task, cwd=IDE, env=env)
 
     mix("deps.get")
-    run("npm", "--prefix", "assets", "ci", "--no-audit", "--no-fund", cwd=IDE, env=env)
     mix("assets.setup")
     mix("assets.build")
     mix("compile")
     if "LOOK_PLAYWRIGHT" not in env:
+        # After the assets: for them a release leaves out what only tests need, as Playwright.
+        run("npm", "--prefix", "assets", "ci", "--no-audit", "--no-fund", cwd=IDE, env=env)
         run("npx", "--prefix", "assets", "playwright", "install", "chromium", "webkit", cwd=IDE, env=env)
     run("python3", "-I", ROOT / "scripts/ci/just_recipes.py", "liveview-agent-files", env=env)
 
