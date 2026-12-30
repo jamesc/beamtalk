@@ -1659,8 +1659,10 @@ the project.
 -spec entry_name(entry()) -> binary().
 entry_name(#entry{kind = file, source_file = File}) ->
     beamtalk_repl_paths:in_project(File);
-entry_name(#entry{class = Class, selector = undefined}) -> Class;
-entry_name(#entry{class = Class, selector = Selector}) -> <<Class/binary, ">>", Selector/binary>>.
+entry_name(#entry{class = Class, selector = undefined}) ->
+    Class;
+entry_name(#entry{class = Class, selector = Selector}) ->
+    <<Class/binary, ">>", Selector/binary>>.
 
 -spec entry_flushable(entry()) -> boolean().
 entry_flushable(#entry{flushable = V}) -> V.

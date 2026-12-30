@@ -43,6 +43,13 @@ defmodule BtAttach.Agent.Guide do
   @most_links 40
   @most_way 200
   @most_time 1_500
+  @limits %{names: @most_names, files: @most_files, steps: @most_steps}
+
+  # Where an agent looks for such a text by itself, whichever program it is. And the limits
+  # for finding every file that one of them brings in: more, as nothing of it is sent.
+  @starts ~w(AGENTS.md CLAUDE.md CLAUDE.local.md GEMINI.md .claude/CLAUDE.md)
+  @far %{names: 2_000, files: 300, steps: 50}
+  @far_bytes 2_000_000
 
   @typedoc """
   `files` are those that go along, the guide itself first. `left_out` has a sentence for each
@@ -113,10 +120,10 @@ defmodule BtAttach.Agent.Guide do
       case file(root, name, closed) do
         {:ok, path} ->
           guide
-          |> Map.merge(%{problem: nil, room: @most, seen: MapSet.new([path])})
-          |> Map.put(:names, MapSet.new([name]))
+          |> Map.merge(walk(@most, @limits))
+          |> Map.merge(%{seen: MapSet.new([path]), names: MapSet.new([name])})
           |> take(root, name, path, 0, closed)
-          |> Map.drop([:room, :seen, :names])
+          |> Map.drop([:room, :seen, :names, :limits, :far?])
           |> Map.update!(:files, &Enum.reverse/1)
           |> Map.update!(:left_out, &(&1 |> Enum.reverse() |> Enum.uniq()))
           |> checked()
@@ -128,6 +135,50 @@ defmodule BtAttach.Agent.Guide do
       _ -> nil
     end
   end
+
+  # What a walk from one file to the next keeps. `far?` is whether it met a limit.
+  defp walk(room, limits) do
+    empty = MapSet.new()
+    %{problem: nil, room: room, seen: empty, names: empty, limits: limits, far?: false}
+  end
+
+  @doc """
+  The files that the project's texts for agents bring in with an `@`, and those texts
+  themselves, as paths of the project. A name that has no file yet is among them: who makes
+  one writes into the text. `:unsure` when that can't be said in full, as when a text is
+  very long.
+  """
+  @spec brought_in(Path.t()) :: {:ok, [String.t()]} | :unsure
+  def brought_in(project) do
+    with {:ok, root} <- real(project) do
+      none = ClosedFiles.patterns([])
+      start = Map.merge(%{files: [], left_out: [], cut: false}, walk(@far_bytes, @far))
+
+      walked =
+        for name <- @starts, there?(Path.join(root, name)), reduce: start do
+          walked ->
+            case file(root, name, none) do
+              {:ok, path} ->
+                walked = %{walked | names: MapSet.put(walked.names, name)}
+                walked = %{walked | seen: MapSet.put(walked.seen, path)}
+                take(walked, root, name, path, 0, none)
+
+              {:error, _} ->
+                %{walked | far?: true}
+            end
+        end
+
+      places = for path <- walked.seen, {:ok, name} <- [below(root, path)], do: name
+      names = Enum.map(walked.names, &in_project(root, &1))
+      if walked.cut or walked.far?, do: :unsure, else: {:ok, Enum.uniq(places ++ names)}
+    else
+      _ -> :unsure
+    end
+  end
+
+  # Also when the text has the whole path of the file.
+  defp in_project(root, name),
+    do: with({:error, :outside} <- below(root, name), do: name, else: ({:ok, name} -> name))
 
   # The guide itself couldn't be taken, and its reason is the only one there is.
   defp checked(%{files: [], left_out: [why | _]} = guide),
@@ -158,7 +209,7 @@ defmodule BtAttach.Agent.Guide do
         }
 
         text
-        |> pointed()
+        |> pointed(guide.limits.names + 1)
         |> Enum.reduce(guide, &follow(&2, root, name, &1, steps + 1, closed))
 
       {:error, why} ->
@@ -174,9 +225,9 @@ defmodule BtAttach.Agent.Guide do
       name in guide.names ->
         guide
 
-      MapSet.size(guide.names) > @most_names ->
+      MapSet.size(guide.names) > guide.limits.names ->
         more = "Other files that it names are left out: there are too many"
-        %{guide | left_out: [more | guide.left_out]}
+        %{guide | left_out: [more | guide.left_out], far?: true}
 
       true ->
         follow_new(%{guide | names: MapSet.put(guide.names, name)}, root, name, steps, closed)
@@ -190,8 +241,8 @@ defmodule BtAttach.Agent.Guide do
           path in guide.seen ->
             guide
 
-          steps > @most_steps or MapSet.size(guide.seen) >= @most_files ->
-            leave_out(guide, name, "too many files point to others")
+          steps > guide.limits.steps or MapSet.size(guide.seen) >= guide.limits.files ->
+            leave_out(%{guide | far?: true}, name, "too many files point to others")
 
           true ->
             guide = %{guide | seen: MapSet.put(guide.seen, path)}
@@ -410,7 +461,7 @@ defmodule BtAttach.Agent.Guide do
   defp sent(text), do: text |> Quoted.lines() |> Enum.map(&(byte_size(&1) + 5)) |> Enum.sum()
 
   # What stands behind an `@` at the start of a word, outside of code.
-  defp pointed(text) do
+  defp pointed(text, most) do
     text = Regex.replace(~r/^ {0,3}(`{3,}|~{3,}).*?(^ {0,3}\1|\z)/msu, text, "")
     text = Regex.replace(~r/`[^`]*`/u, text, "")
 
@@ -422,7 +473,7 @@ defmodule BtAttach.Agent.Guide do
       Regex.run(~r/\A.*[^.,;:!?)\]]/su, to) || []
     end)
     |> Enum.uniq()
-    |> Enum.take(@most_names + 1)
+    |> Enum.take(most)
   end
 
   # ── For the agent ───────────────────────────────────────────────────────────

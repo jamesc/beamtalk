@@ -497,6 +497,31 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     end
   end
 
+  def read_file(path) do
+    case get({:file, path}) do
+      {text, unsaved} ->
+        {:ok, %{path: path, text: text, version: version(text), unsaved: unsaved}}
+
+      nil ->
+        {:error, {:beamtalk_error, :file_not_found, :Workspace, "There is no such file"}}
+    end
+  end
+
+  def save_file(path, text, base_version, _author) do
+    now = with {:ok, %{version: version}} <- read_file(path), do: version, else: (_ -> nil)
+
+    if base_version == now do
+      record({:save_file, path, text})
+      put({:file, path}, {text, true})
+      {:ok, path}
+    else
+      {:error, stale_edit()}
+    end
+  end
+
+  @doc "Test helper: a file of the project that isn't code."
+  def put_file(path, text), do: put({:file, path}, {text, false})
+
   @doc "Test helper: the comment that a class has from now on; `nil` for none."
   def put_class_comment(class, comment), do: put({:comment, class}, {:is, comment})
 

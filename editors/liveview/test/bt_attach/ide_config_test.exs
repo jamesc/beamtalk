@@ -368,7 +368,16 @@ defmodule BtAttach.IdeConfigTest do
       assert IdeConfig.agent_may(tmp <> ".missing") == %{}
 
       # What it says can't be known, and could be an "off".
-      unknown = Map.new(~w(files save commit push), &{&1, "unknown"})
+      all =
+        ~w(files save commit push) ++
+          ~w(beamtalk_toml running_files removals others_changes main_branch)
+
+      each = Enum.map_join(all, &"#{&1} = \"off\"\n")
+
+      assert IdeConfig.agent_may(write!(tmp, "[agent.may]\n" <> each)) ==
+               Map.new(all, &{&1, "off"})
+
+      unknown = Map.new(all, &{&1, "unknown"})
 
       for text <- [
             "[agent.may]\nfiles = off\n",

@@ -476,7 +476,9 @@ browse_method_source(ClassName, ClassSide, Selector) ->
                 case provision_source(ClassName, ClassSide, Selector) of
                     {ok, Provision} ->
                         %% The xref index has no row for it (BT-6993).
-                        {indexed, protocol, {Provision, null, null, beamtalk_workspace_diff:text_version(Provision)}};
+                        {indexed, protocol,
+                            {Provision, null, null,
+                                beamtalk_workspace_diff:text_version(Provision)}};
                     unreadable ->
                         {indexed, protocol, {null, null, null, null}};
                     none ->

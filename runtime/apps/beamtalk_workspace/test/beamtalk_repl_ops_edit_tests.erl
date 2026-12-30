@@ -562,15 +562,20 @@ save_op_class(Prefix, Op) ->
     <<Prefix/binary, Suffix/binary>>.
 
 %% The authors of the entries recorded against `Class` (or, for a class
-%% rename, its new name, which starts with `Class`).
+%% rename, its new name, which starts with `Class`; for a file, its path).
 recorded_authors(Class) ->
     Size = byte_size(Class),
     [
         beamtalk_workspace_changelog:entry_author(E)
      || E <- beamtalk_workspace_changelog:entries(),
-        binary:longest_common_prefix([beamtalk_workspace_changelog:entry_class(E), Class]) =:=
-            Size
+        binary:longest_common_prefix([recorded_name(E), Class]) =:= Size
     ].
+
+recorded_name(Entry) ->
+    case beamtalk_workspace_changelog:entry_kind(Entry) of
+        file -> beamtalk_workspace_changelog:entry_name(Entry);
+        _ -> beamtalk_workspace_changelog:entry_class(Entry)
+    end.
 
 every_save_op_caps_author() ->
     Long = binary:copy(<<"a">>, 1000),

@@ -265,6 +265,25 @@ defmodule BtAttach.Agent.GuideTest do
     assert %{files: [%{text: "one\n\n@two" <> _}]} = read(project)
   end
 
+  test "the files that the texts for agents bring in are known", %{project: project} do
+    assert Guide.brought_in(project) == {:ok, []}
+
+    write(project, "CLAUDE.md", "See @AGENTS.md\n")
+    write(project, "AGENTS.md", "@docs/style.md and @docs/later.md\n")
+    write(project, "docs/style.md", "@deep.md\n")
+    write(project, "docs/deep.md", "Deep.\n")
+    write(project, "other.md", "@docs/unused.md\n")
+
+    {:ok, names} = Guide.brought_in(project)
+
+    assert Enum.sort(names) ==
+             ~w(AGENTS.md CLAUDE.md docs/deep.md docs/later.md docs/style.md)
+
+    # What isn't read to the end can name more.
+    write(project, "docs/deep.md", String.duplicate("x\n", 2_000_000))
+    assert Guide.brought_in(project) == :unsure
+  end
+
   test "whether it is used is remembered for the project alone", context do
     %{project: project, tmp_dir: dir, choices: choices} = context
     write(project, "AGENTS.md", "Agents")

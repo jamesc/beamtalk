@@ -483,6 +483,7 @@ defmodule BtAttach.Agent.Conversation do
           |> Map.merge(%{
             id: request["request_id"],
             kind: kind,
+            file: request[:file],
             input: request["tool_input"]
           })
 
@@ -511,7 +512,10 @@ defmodule BtAttach.Agent.Conversation do
   def handle_call({:retire, _pid}, _from, state), do: {:reply, :busy, state}
 
   def handle_call({:answer, id, answer}, _from, state) do
-    case {Enum.find(state.questions, &(&1.id == id)), answer} do
+    question = Enum.find(state.questions, &(&1.id == id))
+    once? = answer == :kind and question != nil and Permission.once?(question.kind)
+
+    case {question, if(once?, do: :once, else: answer)} do
       {nil, _} ->
         {:reply, {:error, :gone}, state}
 
@@ -1310,7 +1314,7 @@ defmodule BtAttach.Agent.Conversation do
 
     for question <- settled do
       {pid, _, _} = state.worker
-      off? = Permission.off?(question.kind, may)
+      off? = Permission.off?(question.tool, question.file, may)
       Worker.answer(pid, question.id, if(off?, do: Permission.turned_off(), else: answer))
     end
 

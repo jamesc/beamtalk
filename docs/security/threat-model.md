@@ -215,11 +215,23 @@ does. A question is consent, not a sandbox:
   text on the Transcript can instruct the model, and the code it then proposes can look
   harmless. The question shows all the code before it can be allowed, and spells out
   characters that do not show or that turn text around. It can't judge the code.
-- **`[agent.may]` is a setting for the agent's own tool,** no more. `files = "off"` refuses
-  `change_class_comment`; evaluated code can still redefine a class. The front reads the
+- **`[agent.may]` is a setting for the agent's own tools,** no more. `files = "off"` refuses
+  `change_class_comment` and `change_file`; evaluated code can still redefine a class or write
+  a file. The front reads the
   setting before each call, and asks in both modes if `ide.toml` can't be read. The text of a
   comment can't become code: every line of it is made a comment line in the workspace, whoever
   sends it.
+- **A changed file can run something later.** `change_file` writes nothing: the text waits in
+  the ChangeLog until a person saves. But a saved script, workflow or `beamtalk.toml` runs, and
+  an `AGENTS.md` steers the next agent. So everything that isn't on a short list of plain texts
+  asks in *Auto* too, each time (`BtAttach.Agent.ProjectFile`; `running_files` and
+  `beamtalk_toml` in `[agent.may]`). The front tells by the name, and by what the texts for
+  agents bring in with an `@`. What isn't on the list counts as able to run something.
+- **The workspace decides which files there are,** for every client
+  (`beamtalk_workspace_text_files`): none outside the project, behind a link, in `.git` or
+  `_build`, ignored by Git, or with a name of a file with keys, and no code. It looks again when
+  the file is saved. The person's own `deny_read` is known only to the front, so it binds the
+  agent's tools and not a client that calls `read-file` itself.
 - **Files with keys are closed by name only.** Claude Code reads files of the project
   without asking the front. So the front starts it with deny rules for `.env` files,
   private keys and files with sign-ins, and with the person's own (`deny_read`), and

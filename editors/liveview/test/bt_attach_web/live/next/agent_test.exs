@@ -761,6 +761,50 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     assert html =~ "Its first comment"
   end
 
+  test "a change of a file is shown as a difference", %{conn: conn} do
+    alias BtAttachWeb.StubWorkspaceClient, as: Stub
+    view = open(conn)
+    text = Enum.map_join(1..20, "\n", &"line #{&1}") <> "\n"
+    Stub.put_file("docs/a.md", text)
+    {:ok, %{version: version}} = Stub.read_file("docs/a.md")
+
+    shown = fn input, kind ->
+      input = Map.merge(%{"path" => "docs/a.md", "base_version" => version}, input)
+      publish(view, status: :running, questions: [asks("change_file", input, kind)])
+      html = view |> element("#agent-ask-q1") |> render()
+      publish(view, status: :running, questions: [])
+      html
+    end
+
+    # Three lines around it, and no version.
+    html = shown.(%{"old_text" => "line 10\n", "new_text" => "ten\n"}, nil)
+    assert html =~ "docs/a.md"
+    assert html =~ "ten"
+    assert html =~ "line 13"
+    refute html =~ "line 14"
+    refute html =~ version
+    assert html =~ "for this turn"
+    refute html =~ "refused"
+
+    assert shown.(%{"new_text" => text}, nil) =~ "The same as now"
+    assert shown.(%{"new_text" => String.trim(text)}, nil) =~ "Only the ends of lines change"
+
+    # What the workspace will refuse.
+    assert shown.(%{"old_text" => "line 1", "new_text" => "x"}, nil) =~ "exactly once"
+    assert shown.(%{"old_text" => "no line", "new_text" => "x"}, nil) =~ "exactly once"
+    assert shown.(%{"new_text" => "x", "base_version" => "v0"}, nil) =~ "is not as it was"
+
+    assert shown.(%{"path" => "new.md", "new_text" => "Hello."}, nil) =~ "New file"
+
+    # One yes is for one of these.
+    for {kind, says} <- [{"running_files", "can run commands"}, {"beamtalk_toml", "next build"}] do
+      html = shown.(%{"new_text" => text <> "x"}, kind)
+      assert html =~ says
+      assert html =~ "Allow once"
+      refute html =~ "for this turn"
+    end
+  end
+
   test "long texts are compared without looking for every line they share" do
     lines = fn name, count -> Enum.map_join(1..count, "\n", &"#{name} #{&1}") end
     before = "first\n" <> lines.("old", 20_000) <> "\nlast"

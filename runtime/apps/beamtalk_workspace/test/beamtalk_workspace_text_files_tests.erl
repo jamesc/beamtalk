@@ -62,6 +62,7 @@ waits_for_the_save(Ctx) ->
     ?assertMatch(
         #{
             <<"kind">> := <<"file">>,
+            <<"file">> := <<"README.md">>,
             <<"className">> := null,
             <<"selector">> := null,
             <<"clean">> := false,
@@ -421,8 +422,10 @@ save(Grant, Path, Text) ->
             {value, #{<<"version">> := Version}} -> Params#{base_version => Version};
             {error, #beamtalk_error{kind = file_not_found}} -> Params
         end,
-    {value, #{<<"path">> := Path, <<"unsaved">> := true}} =
-        beamtalk_edited_project:request(Grant, self(), <<"save-file">>, Based).
+    {value, #{<<"path">> := Path, <<"unsaved">> := Waits}} =
+        beamtalk_edited_project:request(Grant, self(), <<"save-file">>, Based),
+    %% Only autoflush has written it already.
+    ?assert(Waits orelse beamtalk_workspace_meta:get_setting(autoflush, false)).
 
 %% What reading and changing the file answer.
 both(Path) ->

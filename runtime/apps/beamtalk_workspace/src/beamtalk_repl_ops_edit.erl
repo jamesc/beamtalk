@@ -793,11 +793,16 @@ file_text(#{path := Path, text := Text, version := Version, waiting := Waiting})
 -spec file_change(map()) ->
     {ok, beamtalk_workspace_text_files:change()} | {error, #beamtalk_error{}}.
 file_change(Params) ->
-    Given = [maps:get(K, Params, null) || K <- [<<"text">>, <<"old_text">>, <<"new_text">>]],
-    case Given of
-        [Text, null, null] when is_binary(Text) ->
+    case
+        {
+            maps:get(<<"text">>, Params, null),
+            maps:get(<<"old_text">>, Params, null),
+            maps:get(<<"new_text">>, Params, null)
+        }
+    of
+        {Text, null, null} when is_binary(Text) ->
             {ok, {text, Text}};
-        [null, Old, New] when is_binary(Old), Old =/= <<>>, is_binary(New) ->
+        {null, Old, New} when is_binary(Old), Old =/= <<>>, is_binary(New) ->
             {ok, {replace, Old, New}};
         _ ->
             {error,

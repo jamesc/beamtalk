@@ -47,6 +47,11 @@ defmodule BtAttach.FacadeTest do
     def save_class_comment(c, text, base, author),
       do: record({:save_class_comment, c, text, base, author}) && {:ok, c}
 
+    def read_file(path), do: record({:read_file, path}) && {:ok, %{path: path}}
+
+    def save_file(path, text, base, author),
+      do: record({:save_file, path, text, base, author}) && {:ok, path}
+
     def revert(c, s, side), do: record({:revert, c, s, side}) && {:ok, c}
     def revert_entries(seqs), do: record({:revert_entries, seqs}) && {:ok, length(seqs), []}
     # BT-5728: the structural refactors. Each records its ChangeLog author
@@ -986,6 +991,7 @@ defmodule BtAttach.FacadeTest do
       "save-method",
       "save-class",
       "save-class-comment",
+      "save-file",
       "remove-method",
       "remove-class",
       "rename-class",
@@ -1004,6 +1010,7 @@ defmodule BtAttach.FacadeTest do
     defp save_params(:save), do: %{class: "C", selector: "m", source: "m => 1"}
     defp save_params(:new_class), do: %{source: "Object subclass: G", path: "src/g.bt"}
     defp save_params(:save_class_comment), do: %{class: "C", comment: "Counts."}
+    defp save_params(:save_file), do: %{path: "README.md", text: "Shop."}
     defp save_params(:remove_method), do: %{class: "C", selector: "m"}
     defp save_params(:remove_class), do: %{class: "C"}
     defp save_params(:rename_class), do: %{class: "C", new_name: "D"}
@@ -1023,7 +1030,8 @@ defmodule BtAttach.FacadeTest do
                  :rename_class,
                  :rename_method,
                  :save,
-                 :save_class_comment
+                 :save_class_comment,
+                 :save_file
                ]
     end
 

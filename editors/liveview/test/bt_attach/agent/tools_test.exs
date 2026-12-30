@@ -28,6 +28,8 @@ defmodule BtAttach.Agent.ToolsTest do
       assert reason =~ ~s(`#{tool}` has no input "surprise")
 
       known = Map.put(request, "tool_input", Map.delete(input, "surprise"))
+      # What the front finds out about the file (`ProjectFile.mark/2`).
+      known = Map.put(known, :file, :harmless)
       refute match?({:deny, _}, Permission.decide(known, mode, MapSet.new(), []))
     end
   end

@@ -121,6 +121,27 @@ defmodule BtAttach.WorkspaceTest do
       }
     end
 
+    test "a changed file takes all of its unsaved edits with it" do
+      file = fn seq, path, opts ->
+        Map.merge(entry(seq, nil, opts), %{className: path, kind: "file", side: nil})
+      end
+
+      entries = [
+        file.(1, "LICENSE", shadowed: true),
+        file.(2, "a.md", []),
+        Map.put(file.(3, "LICENSE", []), :authorKind, "agent"),
+        # A class can have that name, too.
+        Map.merge(entry(4, nil, []), %{className: "LICENSE", kind: "class-def"}),
+        file.(0, "LICENSE", active: false)
+      ]
+
+      assert [%{class: "LICENSE", kind: "class-def", file_seqs: [], agent_seqs: []}, license, a] =
+               Workspace.pending_rows(entries)
+
+      assert %{file_seqs: [1, 3], agent_seqs: [3]} = license
+      assert %{class: "a.md", file_seqs: [2]} = a
+    end
+
     test "a class rename that keeps the name is a move" do
       rename = fn old -> Map.merge(entry(0, nil, []), %{kind: "rename-class", oldClass: old}) end
 

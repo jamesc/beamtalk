@@ -3,8 +3,10 @@
 
 defmodule BtAttachWeb.Live.Next.Texts do
   @moduledoc """
-  The page of the project's `README.md` or `AGENTS.md` in `/next` (BT-7376). The workspace
-  reads it, and no other file.
+  The page of a file of the project that isn't code in `/next`. `show/2` is for its
+  `README.md` or `AGENTS.md` as it is on disk (BT-7376), which everybody may read.
+  `show_file/2` is for any that the workspace doesn't keep closed, with its unsaved change,
+  and only for the Owner, who can edit it here (BT-7490).
 
   The project can come from anywhere, and an agent reads these texts as well. So the page
   shows what a reader would otherwise not see of them: HTML comments, and characters that
@@ -20,6 +22,7 @@ defmodule BtAttachWeb.Live.Next.Texts do
   alias BtAttach.DocFormat
   alias BtAttach.Facade
   alias BtAttachWeb.Live.Next.Code
+  alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.RequestContext
 
   @doc "Show the text `name`."
@@ -32,6 +35,42 @@ defmodule BtAttachWeb.Live.Next.Texts do
 
     assign(socket, text: text, page: nil, method: nil, uses: nil)
   end
+
+  # The version of a file that isn't there.
+  @none "none"
+  def none, do: @none
+
+  @doc """
+  Show the file `path` of the project, or that there is none yet. `source` is what the editor
+  starts from; `version` is nil when the file can't be edited here.
+  """
+  def show_file(socket, path) do
+    file = %{name: path, path: path, text: "", source: "", crlf: false, version: nil}
+    file = Map.merge(file, %{truncated: false, unsaved: false, error: nil})
+
+    text =
+      case Facade.dispatch(:read_file, %{path: path}, RequestContext.build(socket)) do
+        {:ok, %{text: text} = read} ->
+          crlf = String.contains?(text, "\r\n")
+          source = String.replace(text, "\r\n", "\n")
+          known = %{text: visible(text), source: source, crlf: crlf}
+          file |> Map.merge(known) |> Map.merge(Map.take(read, [:path, :version, :unsaved]))
+
+        {:error, reason} when elem(reason, 1) == :file_not_found ->
+          %{file | version: @none}
+
+        other ->
+          %{file | error: Code.error_text(other)}
+      end
+
+    assign(socket, text: text, page: nil, method: nil, uses: nil)
+  end
+
+  @doc "What was typed in the browser, with the ends of line that the file has."
+  def written(%{crlf: true}, typed),
+    do: typed |> String.replace("\r\n", "\n") |> String.replace("\n", "\r\n")
+
+  def written(_text, typed), do: String.replace(typed, "\r\n", "\n")
 
   # The mark a file can begin with, and a line's end in a file from Windows, say nothing.
   defp visible(text) do
@@ -47,29 +86,66 @@ defmodule BtAttachWeb.Live.Next.Texts do
     |> Enum.map_join(&if(&1 in ["\uFE0F", "\u200D"], do: &1, else: Quoted.visible(&1)))
   end
 
-  attr :text, :map, required: true, doc: "as of `show/2`"
+  attr :text, :map, required: true, doc: "as of `show/2` or `show_file/2`"
   attr :try, :boolean, required: true, doc: "as of `Components.doc/1`"
   attr :rows, :list, required: true, doc: "as of `Components.doc/1`"
+  attr :owner, :boolean, required: true
+  attr :draft, :boolean, required: true, doc: "whether something typed for it isn't accepted"
+  attr :editing, :boolean, required: true
+  slot :inner_block, required: true, doc: "the editor, while it is open"
 
   def page(assigns) do
     ~H"""
     <section class="project-text">
       <div class="title">
-        <h1>{@text.name}</h1>
+        <h1 class={@text[:path] && "mono"}>{@text.name}</h1>
+        <span :if={@text[:unsaved]} class="amber small">Not saved yet</span>
+        <span :if={@owner and not @editing} class="end">
+          <.link :if={@text[:path] == nil} patch={Paths.file(@text.name)} class="link">
+            Edit<span class="sr">{@text.name}</span>
+          </.link>
+          <button
+            :if={@text[:version]}
+            type="button"
+            class="link"
+            phx-click="edit"
+            phx-value-what="file"
+          >
+            {edit_word(@text, @draft)}
+          </button>
+        </span>
       </div>
       <.trouble :if={@text.error}><.words text={@text.error} /></.trouble>
-      <.doc text={@text.text} try={@try} rows={@rows} named all />
-      <details
-        :if={@text.text != ""}
-        id="text-written"
-        class="written"
-        phx-mounted={JS.ignore_attributes(["open"])}
-      >
-        <summary>As written</summary>
-        {DocFormat.plain(@text.text)}
-      </details>
+      <p :if={@text[:version] == none()} class="mute">There is no such file yet.</p>
+      <p :if={@draft and not @editing} class="amber small">
+        You typed something here and did not accept it.
+      </p>
+      <%= cond do %>
+        <% @editing -> %>
+          {render_slot(@inner_block)}
+        <% markdown?(@text) -> %>
+          <.doc text={@text.text} try={@try} rows={@rows} named all />
+          <details
+            :if={@text.text != ""}
+            id="text-written"
+            class="written"
+            phx-mounted={JS.ignore_attributes(["open"])}
+          >
+            <summary>As written</summary>
+            {DocFormat.plain(@text.text)}
+          </details>
+        <% @text.text != "" -> %>
+          <div class="written">{DocFormat.plain(@text.text)}</div>
+        <% true -> %>
+      <% end %>
       <p :if={@text.truncated} class="mute">The file goes on, but only its start is shown.</p>
     </section>
     """
   end
+
+  defp edit_word(_text, true), do: "Go on editing"
+  defp edit_word(%{version: @none}, _draft), do: "Write it"
+  defp edit_word(_text, _draft), do: "Edit"
+
+  defp markdown?(%{name: name}), do: String.downcase(Path.extname(name)) == ".md"
 end

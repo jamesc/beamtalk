@@ -136,7 +136,10 @@ class with the placeholder selector `#'new-class'`, mirroring the ADR REPL examp
 -spec dirtyMethods() -> #{atom() => map()}.
 dirtyMethods() ->
     %% A changed file belongs to no class.
-    Active = [E || #entry{kind = K} = E <- beamtalk_workspace_changelog:active_entries(), K =/= file],
+    Active = [
+        E
+     || #entry{kind = K} = E <- beamtalk_workspace_changelog:active_entries(), K =/= file
+    ],
     Grouped = lists:foldl(
         fun(E, Acc) ->
             ClassSym = binary_to_atom(E#entry.class, utf8),

@@ -230,8 +230,21 @@
       <div class="in">
         <p :if={not @attached and not @lost and @attach_error == nil} class="mute">Connecting…</p>
 
-        <div :if={@view == :code and match?(%{kind: :new_class}, @form)} class="open new">
-          <h2>New class</h2>
+        <div
+          :if={@view == :code and is_map(@form) and @form.kind in [:new_class, :file]}
+          class="open new"
+        >
+          <h2>
+            {if @form.kind == :file, do: "File", else: "New class"}
+            <button
+              type="button"
+              class="link small"
+              phx-click="structure"
+              phx-value-what={if @form.kind == :file, do: "new-class", else: "file"}
+            >
+              {if @form.kind == :file, do: "New class", else: "Open a file"}
+            </button>
+          </h2>
           <.structure_form form={@form} error={Structure.error(@structure_error, :form)} />
         </div>
 
@@ -352,10 +365,11 @@
             <.words text={Code.note(@edit_note, @page)} />
           </p>
           <%= if Code.comment_edit(@editing) do %>
-            <.comment_editor
+            <.text_editor
               editing={@editing}
               error={@edit_error}
               running={Code.comment_instead(assigns)}
+              of="comment"
             />
           <% else %>
             <.doc text={@page.doc} try={work?(@attached, @role)} rows={@rows} />
@@ -607,7 +621,17 @@
           text={@text}
           try={work?(@attached, @role)}
           rows={@rows}
-        />
+          owner={@role == :owner}
+          draft={@text[:path] != nil and Code.file_draft?(@drafts, @text.path)}
+          editing={Code.file_edit(@editing, @text) != nil}
+        >
+          <.text_editor
+            editing={@editing}
+            error={@edit_error}
+            running={Code.file_instead(assigns)}
+            of="file"
+          />
+        </Texts.page>
 
         <%!-- ── Code: an Erlang file ─────────────────────────────────── --%>
         <section :if={@view == :code and @erlang}>

@@ -53,8 +53,10 @@ defmodule BtAttach.IdeConfig do
           roles: %{optional(String.t()) => [String.t()]}
         }
 
-  # The names of `[agent.may]`.
-  @rights ~w(files save commit push)
+  # The names of `[agent.may]`: what the agent may do, and the special cases that ask
+  # although that is allowed.
+  @rights ~w(files save commit push) ++
+            ~w(beamtalk_toml running_files removals others_changes main_branch)
 
   @doc """
   Default config-file path: `$BT_IDE_CONFIG` if set, else `ide.toml` under the Beamtalk
@@ -153,11 +155,12 @@ defmodule BtAttach.IdeConfig do
 
   @doc """
   What the agent may do without a question: `[agent.may]` in `ide.toml`, a value for each of
-  `files`, `save`, `commit` and `push` that is written there. `"ask"` is left out, as it is
-  what counts without a value. Read before each question, as `agent_mcp/1`.
+  `files`, `save`, `commit` and `push` that is written there, and for each special case of
+  them: `beamtalk_toml`, `running_files`, `removals`, `others_changes` and `main_branch`.
+  `"ask"` is left out, as it is what counts without a value. Read before each question, as `agent_mcp/1`.
 
   What can't be read could be an `"off"`, so it is `"unknown"`, and asked in both modes: a
-  value that is none of the three; and all four when the file can't be read, or a name in it
+  value that is none of the three; and all of them when the file can't be read, or a name in it
   is written in a way that `BtAttach.Toml` doesn't know (`may.files`, `"files"`) or is no
   name of these.
   """

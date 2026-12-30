@@ -61,7 +61,8 @@ whether any were left out, and only the kept entries are built.
 an entry that is not pending was kept, every pending one was (BT-5791). Entry keys are `seq`, `className`, `selector`, `kind`, `side`,
 `intent`, `flushable`, `authorKind`, `turn`, `loggedAt`, `sourceFile`, `orphan`, `priorEpoch`,
 `flushed`, `active`, `shadowed`, `clean`, `diff`, `oldClass`, `oldSelector`, `files`,
-`holdsAutoflush`, `hiddenByTries`.
+`holdsAutoflush`, `hiddenByTries`. An entry of kind `file` has no `className`, and its path in
+the project as `file`.
 `turn` names the question of the IDE's agent that the entry was made for (ADR 0169 Decision 4),
 or is `null` when that is not known for certain. `loggedAt` is when the entry was made, in
 milliseconds since 1970.
@@ -134,7 +135,10 @@ handle_term(<<"changes">>, _Params, _Msg, _SessionPid) ->
     Hidden = hidden_by_tries(),
     Wire = [
         with_hidden(
-            (wire(E))#{<<"holdsAutoflush">> => lists:member(maps:get(seq, E), Holding)}, Hidden
+            (with_file(wire(E)))#{
+                <<"holdsAutoflush">> => lists:member(maps:get(seq, E), Holding)
+            },
+            Hidden
         )
      || E <- Entries
     ],
@@ -207,6 +211,13 @@ hidden_by_tries() ->
             {Tries, wire(beamtalk_workspace_changelog_views:diff(E))}
      || {E, Tries} <- beamtalk_workspace_changelog:hidden_by_tries()
     }.
+
+%% What a client calls a changed file, as `read-file` takes it.
+-spec with_file(map()) -> map().
+with_file(#{<<"kind">> := <<"file">>, <<"sourceFile">> := File} = Entry) when is_binary(File) ->
+    Entry#{<<"file">> => beamtalk_repl_paths:in_project(File)};
+with_file(Entry) ->
+    Entry.
 
 -spec with_hidden(map(), #{non_neg_integer() => {[non_neg_integer()], binary() | null}}) -> map().
 with_hidden(#{<<"seq">> := Seq} = Entry, Hidden) ->

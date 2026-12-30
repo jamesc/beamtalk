@@ -1225,6 +1225,43 @@ defmodule BtAttach.WorkspaceRpcTest do
                {:ok, "Counter"}
     end
 
+    test "save_file/4 sends the text, and a version only when there is one" do
+      for {version, sent} <- [{"v1", %{"base_version" => "v1"}}, {nil, %{}}] do
+        mock_rpc(
+          decode_asserting(
+            fn request ->
+              assert request ==
+                       Map.merge(sent, %{
+                         "op" => "save-file",
+                         "path" => "README.md",
+                         "text" => "Shop.",
+                         "author" => "liveview",
+                         "author_kind" => "human"
+                       })
+            end,
+            {:value, %{"path" => "README.md", "version" => "v2", "unsaved" => true}}
+          )
+        )
+
+        assert Workspace.save_file("README.md", "Shop.", version, "liveview") ==
+                 {:ok, "README.md"}
+      end
+    end
+
+    test "read_file/1 answers the text with its version" do
+      reply = %{"path" => "README.md", "text" => "Shop.", "version" => "v1", "unsaved" => true}
+
+      mock_rpc(
+        decode_asserting(
+          &assert(&1 == %{"op" => "read-file", "path" => "README.md"}),
+          {:value, reply}
+        )
+      )
+
+      assert Workspace.read_file("README.md") ==
+               {:ok, %{path: "README.md", text: "Shop.", version: "v1", unsaved: true}}
+    end
+
     test "save_method/5 and new_class/3 send the author they are given (BT-5728)" do
       mock_rpc(
         decode_asserting(

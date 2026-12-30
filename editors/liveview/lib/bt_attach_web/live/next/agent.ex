@@ -36,6 +36,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   alias BtAttach.Agent.ClosedFiles
   alias BtAttach.Agent.Conversation
   alias BtAttach.Agent.Guide
+  alias BtAttach.Agent.Permission
   alias BtAttach.Agent.Quoted
   alias BtAttach.Agent.Sent
   alias BtAttach.Agent.Picture
@@ -463,6 +464,8 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   # ── What a question shows ───────────────────────────────────────────────────
 
+  @file_moved_on "The file is not as it was when the agent read it, so this will be refused"
+
   # All that the tool would get, in parts: `{:code | :diff | :text, title, lines}`.
   defp parts(%{tool: "save_method" = tool, input: %{"body" => body} = input}, socket)
        when is_binary(body) do
@@ -490,6 +493,27 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
       {:new, title} ->
         [{:code, title, lines(as_comment(text))} | others]
+    end
+  end
+
+  defp parts(%{tool: "change_file" = tool, input: %{"new_text" => new} = input}, socket)
+       when is_binary(new) do
+    others = others(tool, Map.delete(input, "base_version"), ~w(old_text new_text))
+    # Without it the whole text is the new one, and with an empty one the workspace refuses.
+    old = if is_binary(input["old_text"]), do: input["old_text"]
+
+    case file(input["path"], socket) do
+      {:ok, %{text: text, version: version}} ->
+        {title, now} = in_file(text, old, new)
+        title = if input["base_version"] == version, do: title, else: @file_moved_on
+        lines = text |> difference(now) |> near()
+        title = title || only_ends(text, now, lines)
+        part = if lines == [], do: {:text, nil, [title]}, else: {:diff, title, lines}
+        [part | others]
+
+      {:new, title} ->
+        passage = if old, do: [{:code, "In place of", lines(old)}], else: []
+        passage ++ [{:code, title, lines(new)} | others]
     end
   end
 
@@ -630,6 +654,55 @@ defmodule BtAttachWeb.Live.Next.Agent do
   end
 
   defp comment(_class, _socket), do: {:new, nil}
+
+  defp file(path, socket) when is_binary(path) do
+    case Facade.dispatch(:read_file, %{path: path}, RequestContext.build(socket)) do
+      {:ok, file} -> {:ok, file}
+      {:error, reason} when elem(reason, 1) == :file_not_found -> {:new, "New file"}
+      _ -> {:new, "The file as it is now can't be read, so this is not compared with it"}
+    end
+  end
+
+  defp file(_path, _socket), do: {:new, nil}
+
+  # The text after the change, which the workspace makes in the same way: a passage has to be
+  # there once.
+  defp in_file(_text, nil, new), do: {nil, new}
+
+  defp in_file(text, old, new) do
+    case old != "" && String.split(text, old, parts: 3) do
+      [start, rest] ->
+        {nil, start <> new <> rest}
+
+      _ ->
+        {"The file doesn't have the text to replace exactly once, so this will be refused", new}
+    end
+  end
+
+  # Lines are compared without their ends, and those can be all that changes.
+  defp only_ends(same, same, _lines), do: "The same as now"
+  defp only_ends(_text, _now, []), do: "Only the ends of lines change"
+  defp only_ends(_text, _now, _lines), do: nil
+
+  # The changed lines with three around them. A file can be long.
+  @around 3
+
+  defp near(lines) do
+    changed = for {%{kind: kind}, at} <- Enum.with_index(lines), kind != :context, do: at
+
+    shown =
+      for at <- changed, near <- (at - @around)..(at + @around), into: MapSet.new(), do: near
+
+    lines
+    |> Enum.with_index()
+    |> Enum.chunk_by(fn {_line, at} -> at in shown end)
+    |> Enum.flat_map(fn [{_line, at} | _] = run ->
+      if at in shown,
+        do: Enum.map(run, &elem(&1, 0)),
+        else: [%{kind: :hunk, marker: "", text: "", indent: 0}]
+    end)
+    |> then(&if(changed == [], do: [], else: &1))
+  end
 
   # `beamtalk-mcp` takes a selector with or without a leading `#`.
   defp bare(selector), do: String.replace_prefix(selector, "#", "")
@@ -1598,6 +1671,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
         <span :if={subject = subject(@question)} class="mono">{subject}</span>
         <span :if={@more > 0} class="mute small">{@more} more after this</span>
       </p>
+      <p :if={says = special(@question.kind)} class="amber small">{says}</p>
       <p :if={@before != []} class="mute small">
         {Enum.join(@before, " and ")} {if length(@before) == 1, do: "was", else: "were"} used here{if @auto and
                                                                                                         not server?(
@@ -1634,6 +1708,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
           Allow once
         </button>
         <button
+          :if={not Permission.once?(@question.kind)}
           type="button"
           class="btn"
           phx-click="agent_allow"
@@ -1664,6 +1739,15 @@ defmodule BtAttachWeb.Live.Next.Agent do
     """
   end
 
+  # Why a file asks although others may not (`BtAttach.Agent.ProjectFile`).
+  defp special("running_files"),
+    do: "This file can run commands, or tell an agent what to do."
+
+  defp special("beamtalk_toml"),
+    do: "With another dependency, the next build runs code from it."
+
+  defp special(_kind), do: nil
+
   # The servers whose texts may be behind a question. Its own is in its heading.
   defp before(%{used: used, question: question}) do
     case Servers.tool(question.kind) do
@@ -1681,10 +1765,17 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp subject(%{tool: tool, input: input}) when is_map(input) do
     named = heading(tool, input)
 
-    if "class" in named do
-      side = if "side" in named, do: " class"
-      selector = if "selector" in named, do: " » #{bare(input["selector"])}"
-      visible("#{input["class"]}#{side}#{selector}")
+    cond do
+      "class" in named ->
+        side = if "side" in named, do: " class"
+        selector = if "selector" in named, do: " » #{bare(input["selector"])}"
+        visible("#{input["class"]}#{side}#{selector}")
+
+      "path" in named ->
+        visible(input["path"])
+
+      true ->
+        nil
     end
   end
 
@@ -1695,6 +1786,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
     names = Tools.heading(tool) -- ["side"]
 
     cond do
+      names == ["path"] -> texts(names, input)
       "class" not in texts(names, input) -> []
       Claude.class_side?(tool, input) -> ["side" | texts(names, input)]
       true -> texts(names, input)

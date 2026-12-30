@@ -41,6 +41,7 @@ defmodule BtAttach.Agent.Worker do
     Claude,
     ClosedFiles,
     Installation,
+    ProjectFile,
     Runtime,
     Servers,
     Target
@@ -69,6 +70,7 @@ defmodule BtAttach.Agent.Worker do
     :key,
     open?: false,
     reading: [],
+    project: nil,
     # When to ask for the state of the person's servers again, and how long to wait then.
     look_at: nil,
     look_after: nil,
@@ -192,7 +194,7 @@ defmodule BtAttach.Agent.Worker do
       case unless_stopped(state, fn ->
              Backend.start_session(backend, Claude.start_timeout_ms() + 5_000)
            end) do
-        :ok -> {:ok, %{state | backend: backend, reading: reading}}
+        :ok -> {:ok, %{state | backend: backend, reading: reading, project: target.project}}
         {:error, error} -> {:error, explain(state, error, last_said(nil))}
       end
     else
@@ -447,6 +449,8 @@ defmodule BtAttach.Agent.Worker do
 
       # Never logged: the input can hold anything.
       {:said, %{"type" => "permission_request", "request_id" => id} = request} ->
+        # What the file is takes a look at the disk, for which the conversation doesn't wait.
+        request = ProjectFile.mark(request, state.project)
         # The conversation can be busy with lending, and never waits for this process.
         may = {:may, self(), request, state.reading}
 

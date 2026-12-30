@@ -34,6 +34,23 @@ defmodule BtAttach.Agent.ClosedFilesTest do
         do: refute(closed?.(path), path)
   end
 
+  # The workspace refuses the same files for everybody (`beamtalk_workspace_text_files`).
+  @conformance Path.expand(
+                 "../../../../../tests/conformance/closed_files_conformance.json",
+                 __DIR__
+               )
+  @external_resource @conformance
+
+  test "the same files as in the workspace" do
+    shared = @conformance |> File.read!() |> Jason.decode!()
+    assert ClosedFiles.rules([]) == {:ok, Enum.map(shared["patterns"], &"Read(#{&1})")}
+
+    patterns = ClosedFiles.patterns([])
+    closed? = &ClosedFiles.closed_path?("/project", &1, patterns)
+    assert Enum.reject(shared["closed"], closed?) == []
+    assert Enum.filter(shared["open"], closed?) == []
+  end
+
   test "a person can close more, and nothing else" do
     {:ok, always} = ClosedFiles.rules(nil)
     assert ClosedFiles.rules([]) == {:ok, always}

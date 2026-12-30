@@ -48,7 +48,10 @@ defmodule BtAttach.Agent.Claude do
   You are working inside the Beamtalk IDE, on a running system. Your tools for it are \
   those of the `beamtalk` MCP server. Change code with them; the change takes effect \
   in the running system at once and stays in memory. You can't save to disk: the \
-  person reviews your changes in the IDE and saves or undoes them there. Don't try to \
+  person reviews your changes in the IDE and saves or undoes them there. Files that \
+  aren't code, such as `README.md`, you change with `change_file`. Programs and tests read a \
+  file as it was until the person has saved it, and so does your own `Read`: use `read_file` \
+  for one that you have changed. Don't try to \
   write files, save or commit in another way. The person may be asked before a \
   change or before code runs, and may say no. Lines at the start of a message that begin with `>` go along \
   with the question. `About` names a class, a method or an unsaved change: look it up with \
@@ -477,8 +480,10 @@ defmodule BtAttach.Agent.Claude do
   def subject("show_codegen"), do: ["class", "selector", "code"]
   def subject(tool) when tool in ~w(evaluate profile complete), do: ["code"]
 
-  def subject(tool) when tool in ~w(load_file load_project save_class lint diagnostic_summary),
-    do: ["path"]
+  def subject(tool)
+      when tool in ~w(load_file load_project save_class lint diagnostic_summary read_file
+                      change_file),
+      do: ["path"]
 
   def subject(tool) when tool in ~w(search_classes search_examples), do: ["query"]
   def subject("list_classes"), do: ["filter"]
