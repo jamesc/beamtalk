@@ -13,12 +13,18 @@ const KEPT = "next:steps"
 // `phx:navigate` comes for a new address and for one that takes the place of another.
 let added = false
 const push = history.pushState
+const replace = history.replaceState
+// LiveView counts a step also when no page is added. The page keeps its number: the one ahead may
+// have the next.
+history.replaceState = function (state, title, url) {
+  const position = this.state?.position
+  replace.call(this, position == null ? state : { ...state, position }, title, url)
+}
 // The server also sends the address that is there already, for example after an edit. As a step
 // of its own it would lead nowhere: LiveView doesn't act on a way back to the same address.
 history.pushState = function (state, title, url) {
   if (new URL(url ?? "", location.href).href === location.href) {
-    // LiveView counted a step. The page keeps its number: the one ahead may have the next.
-    this.replaceState({ ...state, position: number() }, title, url)
+    this.replaceState(state, title, url)
   } else {
     push.call(this, state, title, url)
     added = true
@@ -49,10 +55,18 @@ export const Steps = {
       this.show()
     }
     window.addEventListener("phx:navigate", this.onNavigate)
+    // A key goes to a page with the same address too, and LiveView says nothing of it.
+    this.onPop = () => {
+      const at = this.pages.findIndex((page) => page.number === number())
+      if (at < 0 || this.pages[at].path !== this.pages[this.at].path) return
+      this.at = at
+      this.show()
+    }
+    window.addEventListener("popstate", this.onPop)
 
     const [back, forward] = this.el.children
-    back.addEventListener("click", () => history.back())
-    forward.addEventListener("click", () => history.forward())
+    back.addEventListener("click", () => history.go(this.next(-1) - this.at))
+    forward.addEventListener("click", () => history.go(this.next(1) - this.at))
   },
 
   updated() {
@@ -61,6 +75,15 @@ export const Steps = {
 
   destroyed() {
     window.removeEventListener("phx:navigate", this.onNavigate)
+    window.removeEventListener("popstate", this.onPop)
+  },
+
+  // Where an arrow leads: the next page with another address. An actor that got a name has the
+  // same one twice, if it was open by its pid before.
+  next(way) {
+    let to = this.at + way
+    while (this.pages[to]?.path === this.pages[this.at].path) to += way
+    return to
   },
 
   show() {
@@ -71,8 +94,8 @@ export const Steps = {
     const [back, forward] = this.el.children
     // A browser forgets the first ones of a long way.
     const after = this.pages.length - 1 - this.at
-    label(back, "Back", history.length - 1 > after && this.pages[this.at - 1], mac ? "⌘[" : "Alt+←")
-    label(forward, "Forward", this.pages[this.at + 1], mac ? "⌘]" : "Alt+→")
+    label(back, "Back", history.length - 1 - after >= this.at - this.next(-1) && this.pages[this.next(-1)], mac ? "⌘[" : "Alt+←")
+    label(forward, "Forward", this.pages[this.next(1)], mac ? "⌘]" : "Alt+→")
   },
 }
 

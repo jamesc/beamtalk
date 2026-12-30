@@ -349,6 +349,65 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> evaluate(@steps, &assert(&1 == ["Back to Collection", false]))
   end
 
+  test "an actor that gets a name keeps the arrows right", %{conn: conn} do
+    n = System.unique_integer([:positive])
+    class = "NextArrows#{n}"
+    by_pid = ".list a[href^='/next/objects/0.']"
+
+    run = fn conn, code, shown ->
+      conn
+      |> type("#work-cm .cm-content", code)
+      |> press("#work-cm .cm-content", "Enter")
+      |> assert_has(".entry:last-child .value", text: shown)
+    end
+
+    # The page of an actor by its pid, from the Inspector.
+    actor = fn conn ->
+      conn
+      |> run.("#{class} spawn one", "1")
+      |> click(by_pid, class)
+      |> assert_has("h1", text: "0.")
+    end
+
+    # From then on its page has another address, and that takes the place of the old one.
+    named = fn conn, name ->
+      run.(conn, "#{name} := (Node current actorsOf: #{class}) unwrap last", class)
+    end
+
+    conn
+    |> visit("/next/objects")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> evaluate(@in_app)
+    |> type("#work-cm .cm-content", "Actor subclass: #{class}")
+    |> press("#work-cm .cm-content", "Shift+Enter")
+    |> run.("  one => 1", class)
+    |> actor.()
+    # Named while another page is shown, which lies ahead then.
+    |> click(".tab[href='/next/changes']")
+    |> assert_has(".tab.on", text: "Changes")
+    |> named.("arrow#{n}")
+    |> click("#arrows button:first-child")
+    |> assert_has("h1", text: "arrow#{n}")
+    |> evaluate(@steps, &assert(&1 == ["Back to Inspector", "Forward to Changes"]))
+    |> click("#arrows button:last-child")
+    |> assert_has(".tab.on", text: "Changes")
+    |> evaluate(@steps, &assert(&1 == ["Back to arrow#{n}", false]))
+    # Two pages beside each other get the same address: the arrows go past them at once.
+    |> click(".tab[href='/next/tests']")
+    |> assert_has(".tab.on", text: "Tests")
+    |> evaluate("""
+    liveSocket.main.onLivePatch({ to: "/next/changes?turn=1", kind: "push" })
+    liveSocket.main.onLivePatch({ to: "/next/tests", kind: "replace" })
+    """)
+    |> evaluate(@steps, &assert(&1 == ["Back to Changes", false]))
+    |> evaluate("new Promise((r) => { onpopstate = () => setTimeout(r, 50); history.back() })")
+    |> evaluate(@steps, &assert(&1 == ["Back to Changes", false]))
+    |> evaluate("new Promise((r) => { onpopstate = () => setTimeout(r, 50); history.forward() })")
+    |> click("#arrows button:first-child")
+    |> assert_has(".tab.on", text: "Changes")
+    |> evaluate(@steps, &assert(&1 == ["Back to arrow#{n}", "Forward to Tests"]))
+  end
+
   test "the box colours, explains and checks what is written", %{conn: conn} do
     conn
     |> visit("/next")

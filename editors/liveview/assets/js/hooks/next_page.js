@@ -110,12 +110,18 @@ export const NextPage = {
       if (!detail.pop && pageOf(from) !== pageOf(this.at)) requestAnimationFrame(start)
     }
     window.addEventListener("phx:navigate", this.onNavigate)
+    // LiveView says nothing of a step to a page with the same address.
+    this.onPop = () => {
+      if (location.href === this.at) this.step = history.state?.position
+    }
+    window.addEventListener("popstate", this.onPop)
   },
 
   destroyed() {
     this.observer?.disconnect()
     for (const type of LEAVING) window.removeEventListener(type, this.keep, true)
     window.removeEventListener("phx:navigate", this.onNavigate)
+    window.removeEventListener("popstate", this.onPop)
   },
 }
 
