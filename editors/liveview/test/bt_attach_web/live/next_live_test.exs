@@ -3973,7 +3973,7 @@ defmodule BtAttachWeb.NextLiveTest do
 
     test "before a commit to the remote's default branch there is a hint", %{conn: conn} do
       hint = fn ->
-        has_element?(open(conn, "/next/changes"), "#branch .amber", "main branch of")
+        has_element?(open(conn, "/next/changes"), "#branch .main-hint", "main branch of")
       end
 
       git_file("src/counter.bt", :unmodified, :modified)
