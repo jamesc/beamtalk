@@ -339,7 +339,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
           label="Start in"
           key="start"
           now={to_string(@settings.start)}
-          values={[{"confirm", "Confirm"}, {"auto", "Auto"}]}
+          values={[{"confirm", "Asks first"}, {"auto", "Auto"}]}
           edit={@edit}
         />
         <:note>
@@ -347,7 +347,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
             <span class="amber">
               Each new conversation can run any command as you, and nobody asks you first.
             </span>
-            <.guide to="confirm-and-auto">What Auto does</.guide>
+            <.guide to="asks-first-and-auto">What Auto does</.guide>
           <% else %>
             For conversations that begin from now on.
           <% end %>
@@ -370,7 +370,9 @@ defmodule BtAttachWeb.Live.Next.Settings do
     </p>
     <div class="facts">
       <.row title="Run and change code">
-        Confirm asks, Auto doesn't.
+        In <em>Asks first</em>
+        it asks, in <em>Auto</em>
+        it doesn't.
         <:note>You switch between them in the box, and above for the start.</:note>
       </.row>
       <.row title="After a server of yours was used">

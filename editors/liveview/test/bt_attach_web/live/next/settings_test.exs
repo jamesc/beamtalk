@@ -89,7 +89,7 @@ defmodule BtAttachWeb.Live.Next.SettingsTest do
   test "each choice is written into the file, whose rest stays", %{conn: conn, toml: file} do
     view = open(conn)
     assert on(view, "Agent") =~ "On"
-    assert on(view, "Start in") =~ "Confirm"
+    assert on(view, "Start in") =~ "Asks first"
     assert on(view, "Push, prepare a pull request") =~ "Off"
     assert on(view, "Save") =~ "Ask"
 

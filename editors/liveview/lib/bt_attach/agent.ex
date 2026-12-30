@@ -110,7 +110,7 @@ defmodule BtAttach.Agent do
 
   @doc """
   The last settings that could be read, for a conversation that starts again while the file can't
-  be. It starts in Confirm: what the file says now of Auto isn't known.
+  be. It starts in Asks first: what the file says now of Auto isn't known.
   """
   def last_settings do
     with %{} = settings <- Application.get_env(:bt_attach, :agent_settings),

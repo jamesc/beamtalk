@@ -178,7 +178,7 @@ defmodule BtAttach.IdeConfig do
   end
 
   @doc """
-  Whether a new conversation starts in Confirm or in Auto: `[agent]` / `start = "auto"`. All else
+  Whether a new conversation starts in Asks first or in Auto: `[agent]` / `start = "auto"`. All else
   is `:confirm`.
   """
   @spec agent_start(source()) :: :confirm | :auto
