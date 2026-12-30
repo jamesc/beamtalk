@@ -948,11 +948,11 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
 
   test "the mode, and a new conversation", %{conn: conn} do
     view = open(conn, %{@idle | entries: [%{id: 1, kind: :note, text: "Hello"}]})
-    assert view |> element(".may-do .on") |> render() =~ "Confirm"
+    assert view |> element(".may-do .on") |> render() =~ "Asks first"
     view |> element(".may-do button", "Auto") |> render_click()
     assert_receive {:asked, {:set_mode, :auto}}
     # Where there is no room for both, the one that is on switches.
-    view |> element(".may-do-one", "Confirm") |> render_click()
+    view |> element(".may-do-one", "Asks first") |> render_click()
     assert_receive {:asked, {:set_mode, :auto}}
     publish(view, mode: :auto, entries: [%{id: 1, kind: :note, text: "Hello"}])
     view |> element(".may-do-one", "Auto") |> render_click()

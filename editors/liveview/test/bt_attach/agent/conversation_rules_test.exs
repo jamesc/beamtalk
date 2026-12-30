@@ -668,17 +668,19 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     end
 
     @tag servers: ["linear"]
-    test "a change to Auto lets an open reading go first, so code stays a question", context do
+    test "a change to Auto leaves an open reading open, and its use still counts", context do
       %{server: server} = context
       worker = ask(server)
       assert may(server, worker, "1", "evaluate", %{"code" => "1"}) == :wait
       assert may(server, worker, "2", @get, %{}, @reads) == :wait
       assert Conversation.set_mode(server, :auto) == :ok
-      assert_receive {:told, {:answer, "2", :allow}}
+      assert ids(server) == ["1", "2"]
+      assert snapshot(server).used == []
+      assert Conversation.answer(server, "2", :once) == :ok
       assert ids(server) == ["1"]
       assert snapshot(server).used == ["linear"]
-      texts = for %{kind: :note, text: text} <- entries(server), do: text
-      assert texts == ["linear's texts can mislead, so Auto asks now."]
+      assert last(server).text == "linear's texts can mislead, so Auto asks now."
+      assert may(server, worker, "3", "evaluate", %{"code" => "1"}) == :wait
     end
 
     @tag servers: ["linear"]
@@ -692,13 +694,9 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     end
 
     @tag servers: ["linear"]
-    test "a change to Auto answers only what Auto would not ask", %{server: server} do
+    test "a change to Auto says once in a conversation why it asks", %{server: server} do
       worker = ask(server)
       assert may(server, worker, "1", @get) == :wait
-      assert may(server, worker, "2", "evaluate", %{"code" => "1"}) == :wait
-      assert Conversation.set_mode(server, :auto) == :ok
-      assert_receive {:told, {:answer, "2", :allow}}
-      assert ids(server) == ["1"]
 
       assert Conversation.answer(server, "1", :once) == :ok
       assert Conversation.set_mode(server, :ask) == :ok
@@ -1586,14 +1584,26 @@ defmodule BtAttach.Agent.ConversationRulesTest do
     assert may(server, worker, "e", "evaluate") == :wait
   end
 
-  test "Auto allows what is open and says what it means; Ask holds again", %{server: server} do
+  test "a change of the mode answers nothing, and counts from the next call on",
+       %{server: server} do
     worker = ask(server)
     assert may(server, worker, "a", "evaluate") == :wait
 
     assert Conversation.set_mode(server, :auto) == :ok
-    assert_receive {:told, {:answer, "a", :allow}}
-    assert %{kind: :note, text: "Auto: " <> _} = last(server)
+    assert %{kind: :note, text: "Auto: " <> said} = last(server)
+    assert said =~ "What it asks now still needs your answer."
     assert may(server, worker, "b", "evaluate") == :allow
+    assert Conversation.set_mode(server, :ask) == :ok
+    assert Conversation.set_mode(server, :auto) == :ok
+    assert ids(server) == ["a"]
+    refute_received {:told, {:answer, "a", _}}
+
+    assert Conversation.answer(server, "a", {:no, nil}) == :ok
+    assert_receive {:told, {:answer, "a", {:deny, _}}}
+    assert ids(server) == []
+    assert Conversation.set_mode(server, :ask) == :ok
+    assert Conversation.set_mode(server, :auto) == :ok
+    refute last(server).text =~ "still needs your answer"
 
     assert Conversation.set_mode(server, :ask) == :ok
     assert may(server, worker, "c", "evaluate") == :wait
