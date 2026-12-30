@@ -55,7 +55,10 @@ module.exports = {
 ```
 
 An exception names the rule and an element, a pattern for the text, or both, and says why it is
-right as it is. The report of a full run lists the exceptions that nothing needs any more.
+right as it is. A full run reports the exceptions that nothing needs any more like a finding.
+
+`open` also waits for what only the right page shows, such as its heading. Otherwise a page that
+says "not found" is looked at in its place, and nobody notices.
 
 ## A new rule
 

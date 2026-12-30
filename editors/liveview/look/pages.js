@@ -13,6 +13,20 @@ const press = (selector, shows) => async (tab) => {
   await tab.locator(shows).first().waitFor()
 }
 
+// A page of something the project or the library has. If that has another name now, the page
+// is told as one that couldn't be looked at, and not looked at as a page that says "not found".
+const about = (name, path, heading, more = {}) =>
+  page(name, path, {
+    ...more,
+    async open(tab) {
+      await tab.locator(".page h1", { hasText: heading }).first().waitFor()
+      // A name that is gone still has a heading, and below it what is wrong.
+      const trouble = tab.locator(".page .trouble, .page .bad")
+      if (await trouble.count()) throw new Error(await trouble.first().innerText())
+      await more.open?.(tab)
+    },
+  })
+
 // Each question of the recording. The last one waits for an answer.
 const [QUESTION, TRY, ISSUE, LONGER] = Object.keys(recorded)
 
@@ -95,15 +109,19 @@ module.exports = {
           },
           scroll: ".dialog",
         }),
-        page("package", "/next/package/agents"),
-        page("text", "/next/text/README.md"),
-        page("class", "/next/code/Task"),
-        page("class-of-the-library", "/next/code/Actor"),
-        page("protocol", "/next/code/Programs"),
-        page("test-class", "/next/code/TaskTest"),
+        about("package", "/next/package/agents", "agents"),
+        about("text", "/next/text/README.md", "README.md"),
+        about("class", "/next/code/Task", "Task"),
+        about("class-of-the-library", "/next/code/Actor", "Actor"),
+        about("protocol", "/next/code/Programs", "Programs"),
+        about("test-class", "/next/code/TaskTest", "TaskTest"),
         page("no-class", "/next/code/NoSuchClass"),
-        page("method", "/next/code/Collection/instance/inject%3Ainto%3A"),
-        page("method-edit", "/next/code/LookProbe/instance/answer", { open: press("#open-method button:has-text('Edit')", "#open-method .cm-content") }),
+        about("method", "/next/code/Collection/instance/inject%3Ainto%3A", "Collection", {
+          open: (tab) => tab.locator("#open-method").waitFor(),
+        }),
+        about("method-edit", "/next/code/LookProbe/instance/answer", "LookProbe", {
+          open: press("#open-method button:has-text('Edit')", "#open-method .cm-content"),
+        }),
         page("new-class", "/next", {
           async open(tab) {
             if (await tab.locator("button.phone").isVisible()) await tab.locator("button.phone").click()
@@ -111,9 +129,11 @@ module.exports = {
             await tab.getByRole("heading", { name: "New class" }).waitFor({ state: "attached" })
           },
         }),
-        page("alias", "/next/alias/TaskPhase"),
-        page("uses", "/next/uses/ended%3A"),
-        page("erlang", "/next/erlang/Subprocess"),
+        about("alias", "/next/alias/TaskPhase", "TaskPhase"),
+        about("uses", "/next/uses/ended%3A", "ended:", {
+          open: (tab) => tab.locator(".page a", { hasText: "LocalPrograms" }).first().waitFor(),
+        }),
+        about("erlang", "/next/erlang/Subprocess", "beamtalk_subprocess"),
         page("objects", "/next/objects"),
         page("processes", "/next/processes"),
         page("transcript", "/next/transcript"),

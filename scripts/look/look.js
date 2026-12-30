@@ -9,7 +9,8 @@
 //   node look.js --pages FILE --url URL --out DIR
 //        [--only NAME,NAME] [--browser NAME] [--width N] [--scheme light|dark] [--jobs N]
 //
-// Ends with 0 if nothing was found, 1 if something was, and 2 if a page couldn't be looked at.
+// Ends with 0 if nothing was found, 1 if something was or an exception is needed no more,
+// and 2 if a page couldn't be looked at.
 
 const fs = require("node:fs")
 const path = require("node:path")
@@ -279,7 +280,7 @@ async function main() {
   const seconds = Math.round((Date.now() - began) / 1000)
   console.log(`Looked ${count} times in ${seconds} s: ${result.findings.length} findings, ${result.failed.length} not opened.`)
   console.log(`Pictures: ${path.join(out, "pictures")}`)
-  return result.failed.length ? 2 : result.findings.length ? 1 : 0
+  return result.failed.length ? 2 : result.findings.length + result.unused.length ? 1 : 0
 }
 
 module.exports = { lookAtAll, report }

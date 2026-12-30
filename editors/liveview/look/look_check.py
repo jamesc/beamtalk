@@ -179,7 +179,8 @@ def main():
         env.setdefault("LOOK_PLAYWRIGHT", str(IDE / "assets"))
         found = subprocess.run([str(c) for c in look], env=env).returncode
         if args.keep:
-            input(f"The IDE is at {url}. Enter ends it. ")
+            print(f"The IDE is at {url}. Enter ends it.", flush=True)
+            sys.stdin.readline()
         return found
     finally:
         if front and front.poll() is None:
