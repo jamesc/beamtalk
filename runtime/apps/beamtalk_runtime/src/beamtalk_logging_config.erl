@@ -192,10 +192,10 @@ log(Level, Message, Meta) ->
     Send =
         case logger:compare_levels(Level, Primary) =/= lt orelse is_target_send(Meta) of
             true ->
-                {true, beamtalk_log_files:not_files_only(Meta)};
+                {true, beamtalk_log_files:not_files_only(program_meta(Meta))};
             false ->
                 Primary =/= none andalso beamtalk_log_files:wants(Level, Meta) andalso
-                    {true, beamtalk_log_files:files_only(Meta)}
+                    {true, beamtalk_log_files:files_only(program_meta(Meta))}
         end,
     case Send of
         {true, SendMeta} ->
@@ -205,11 +205,35 @@ log(Level, Message, Meta) ->
                     true -> "~ts";
                     false -> "~tp"
                 end,
-            log_allowed(Level, Format, [Msg], beamtalk_primitive:deep_unwrap_strings(SendMeta));
+            log_allowed(Level, Format, [Msg], SendMeta);
         false ->
             ok
     end,
     nil.
+
+%% BT-7500: OTP and the formatters read these keys of the metadata as their own, so a
+%% program that sets one gets another. The compiler's `domain`, `beamtalk_class` and
+%% `beamtalk_selector` replace the program's already. Strings are unwrapped here too.
+-spec program_meta(map()) -> map().
+program_meta(Meta0) ->
+    lists:foldl(
+        fun(Key, Acc) ->
+            case Acc of
+                #{Key := Value} ->
+                    %% A binary, as a String key is by now. The JSON formatter tells
+                    %% it from a Symbol key of the same name.
+                    Name = beamtalk_log_format:free_name(
+                        <<"meta_", (atom_to_binary(Key))/binary>>,
+                        fun(Taken) -> is_map_key(Taken, Acc) end
+                    ),
+                    (maps:remove(Key, Acc))#{Name => Value};
+                #{} ->
+                    Acc
+            end
+        end,
+        beamtalk_primitive:deep_unwrap_strings(Meta0),
+        beamtalk_log_format:logger_keys()
+    ).
 
 %% Log without a second look at the primary level. OTP's contract asks for the
 %% call's Erlang location, which a `Logger` send does not have; the code merges
@@ -361,6 +385,8 @@ event of a process that a caller on another node started (`bin/<name> rpc`),
 which OTP sends to that caller's node instead; a node's log must hold what
 happens on the node, as the workspace's log file does, so that filter goes. A
 handler with other filters (a `sys.config` that chose its own) is left as it is.
+The lines look as before, but with control characters escaped and every line after an
+event's first indented (`beamtalk_text_formatter`).
 """.
 -spec admit_beamtalk_events() -> ok.
 admit_beamtalk_events() ->
@@ -374,7 +400,15 @@ admit_beamtalk_events() ->
                         ?BEAMTALK_DEFAULT_FILTER,
                         {fun logger_filters:domain/2, {log, sub, [beamtalk]}}
                     ),
-                    ok;
+                    case Config of
+                        #{formatter := {logger_formatter, Options}} ->
+                            _ = logger:update_handler_config(
+                                default, formatter, {beamtalk_text_formatter, Options}
+                            ),
+                            ok;
+                        _ ->
+                            ok
+                    end;
                 false ->
                     ok
             end;
@@ -543,7 +577,7 @@ logFormat() ->
 Switch the format of the node's log: the workspace's log file, or the stderr
 of a foreground program (`log_to_stderr/0`).
 
-`text` configures `logger_formatter`.
+`text` configures `beamtalk_text_formatter`.
 `json` configures `beamtalk_json_formatter` for structured JSON output.
 Returns `nil` on success or a `#beamtalk_error{}` for an invalid format.
 """.
@@ -786,15 +820,15 @@ formatter(_Id, json) ->
 formatter(default, text) ->
     stderr_text_formatter();
 formatter(_Id, text) ->
-    {logger_formatter, #{
+    {beamtalk_text_formatter, #{
         template => [time, " [", level, "] ", mfa, " ", msg, "\n"],
         single_line => true
     }}.
 
-%% For a person at a terminal: a crash report keeps its lines.
+%% For a person at a terminal: a crash report keeps its lines, which are indented.
 -spec stderr_text_formatter() -> {module(), map()}.
 stderr_text_formatter() ->
-    {logger_formatter, #{
+    {beamtalk_text_formatter, #{
         template => [time, " [", level, "] ", msg, "\n"],
         single_line => false
     }}.
