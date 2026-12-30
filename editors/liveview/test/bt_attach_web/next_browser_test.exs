@@ -109,6 +109,71 @@ defmodule BtAttachWeb.NextBrowserTest do
     )
   end
 
+  test "the box colours, explains and checks what is written", %{conn: conn} do
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> evaluate(set_text("Integer"))
+    |> hover("Integer")
+    |> assert_has(".cm-hover-doc", text: "Integer")
+    # A later part of a message that goes over two lines means the whole message.
+    |> evaluate(set_text("5 between: 1\n  and: 10"))
+    |> assert_has("#work-cm .tok-number", text: "10")
+    |> hover("and:")
+    |> assert_has(".cm-hover-doc", text: "between:and:")
+    |> evaluate(set_text("x := :="))
+    |> assert_has("#work-cm .cm-lintRange-error")
+    |> evaluate(set_text("x := 42"))
+    |> refute_has("#work-cm .cm-lintRange-error")
+  end
+
+  # Move the mouse over the first `text` in the box.
+  defp hover(conn, text) do
+    evaluate(conn, """
+    (() => {
+      const view = document.querySelector("#work-cm").cmView
+      const at = view.coordsAtPos(view.state.doc.toString().indexOf(#{Jason.encode!(text)}) + 1)
+      const place = { clientX: at.left + 1, clientY: (at.top + at.bottom) / 2, bubbles: true }
+      const under = document.elementFromPoint(place.clientX, place.clientY)
+      under.dispatchEvent(new MouseEvent("mousemove", place))
+    })()
+    """)
+  end
+
+  test "a method is checked as a method, and accepted with the keyboard", %{conn: conn} do
+    write = fn source ->
+      """
+      (() => {
+        const view = document.querySelector("form.edit .cm-wrap").cmView
+        const changes = { from: 0, to: view.state.doc.length, insert: #{Jason.encode!(source)} }
+        view.dispatch({ changes })
+      })()
+      """
+    end
+
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> evaluate(set_text("Value subclass: AcceptProbe\n  answer => 41"))
+    |> press("#work-cm .cm-content", "Control+Enter")
+    |> assert_has(".entry .value", text: "AcceptProbe")
+    |> visit("/next/code/AcceptProbe/instance/answer")
+    |> assert_has(".phx-connected #open-method button", text: "Edit")
+    |> click("#open-method button", "Edit")
+    |> assert_has("form.edit .cm-content", text: "answer => 41")
+    |> evaluate(write.("answer => x :="))
+    |> assert_has("form.edit .cm-lintRange-error")
+    # As a text of its own, `=>` would be the mistake.
+    |> evaluate(write.("answer => 6 * 7"))
+    |> refute_has("form.edit .cm-lintRange-error")
+    |> press("form.edit .cm-content", "ControlOrMeta+s")
+    |> refute_has("form.edit")
+    |> assert_has("#open-method .bt-code", text: "answer => 6 * 7")
+    |> evaluate(set_text("AcceptProbe new answer"))
+    |> press("#work-cm .cm-content", "Control+Enter")
+    |> assert_has(".entry:last-child .value", text: "42")
+  end
+
   test "a filter that hides the open editor does not lose what was typed", %{conn: conn} do
     conn
     |> visit(@method)
@@ -450,6 +515,69 @@ defmodule BtAttachWeb.NextBrowserTest do
       "#{box.(".title .end")}.right <= #{box.(".shutter .icon")}.left",
       &assert(&1 == true)
     )
+  end
+
+  # Texts for screen readers are placed, and once made the window longer from far down in a
+  # pane (BT-7458). One is put there here, as no workspace has a long list on each screen.
+  for {where, width} <- [{"beside each other", 1280}, {"on a phone", 390}] do
+    @tag browser_context_opts: [viewport: %{width: width, height: 800}]
+    test "only the panes scroll and never the window, #{where}", %{conn: conn} do
+      scrolled = """
+      (() => {
+        const filled = (selector) => {
+          const pane = document.querySelector(selector)
+          if (!pane?.checkVisibility()) return []
+          const long = document.createElement("div")
+          long.style.cssText = "flex: none; height: 3000px"
+          const hidden = document.createElement("span")
+          hidden.className = "sr"
+          hidden.textContent = "Hidden"
+          pane.append(long, hidden)
+          pane.scrollTop = 0
+          const start = hidden.getBoundingClientRect().top
+          pane.scrollTop = pane.scrollHeight
+          window.scrollTo(0, 5000)
+          const moved = Math.round(start - hidden.getBoundingClientRect().top)
+          return [[selector, moved > 1000 && moved === Math.round(pane.scrollTop), window.scrollY]]
+        }
+        const body = document.querySelector(".body")
+        const seen = [".page", ".work-log"].flatMap(filled)
+        // In a narrow window the list has the place of the page.
+        body.classList.add("list-open")
+        seen.push(...filled(".list"))
+        // Outside of every pane, where the next one may be forgotten.
+        const lost = document.createElement("span")
+        lost.className = "sr"
+        lost.style.top = "4000px"
+        body.append(lost)
+        window.scrollTo(0, 5000)
+        const loose = [...document.querySelectorAll("#next *")].filter((e) => {
+          const { overflowY, position } = getComputedStyle(e)
+          return /auto|scroll/.test(overflowY) && position === "static" && e.tagName !== "TEXTAREA"
+        })
+        return { seen, window: window.scrollY, loose: loose.map((e) => e.className) }
+      })()
+      """
+
+      screens = [
+        {"/next/code/Collection", [".page", ".work-log", ".list"]},
+        {"/next/objects", [".page", ".work-log", ".list"]},
+        {"/next/changes", [".page", ".work-log"]},
+        {"/next/package/stdlib", [".page", ".work-log", ".list"]},
+        {"/next/tests", [".page", ".work-log", ".list"]}
+      ]
+
+      for {path, panes} <- screens, reduce: conn do
+        conn ->
+          conn
+          |> visit(path)
+          |> assert_has(".phx-connected #work-cm .cm-content")
+          |> evaluate(scrolled, fn found ->
+            assert %{"seen" => seen, "window" => 0, "loose" => []} = found, path
+            assert seen == Enum.map(panes, &[&1, true, 0]), path
+          end)
+      end
+    end
   end
 
   @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
@@ -794,6 +922,77 @@ defmodule BtAttachWeb.NextBrowserTest do
     defp undone_turn do
       %{entries: entries} = BtAttach.Agent.Conversation.snapshot()
       Enum.find(entries, &(&1.kind == :question)).turn
+    end
+
+    @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
+    test "on a phone the box stays whole below a long to-do list and a tall banner", %{conn: conn} do
+      # Whether the box is in the panel and the panel in the window, and what stands over it scrolls.
+      whole = """
+      (() => {
+        const box = document.getElementById("agent-form").getBoundingClientRect()
+        const panel = document.querySelector(".work").getBoundingClientRect()
+        const over = document.querySelector(".over-box")
+        const bar = document.querySelector(".work-bar").getBoundingClientRect()
+        return [box.top >= bar.bottom, box.bottom <= panel.bottom, panel.bottom <= innerHeight,
+          over.clientHeight > 40, over.scrollHeight > over.clientHeight]
+      })()
+      """
+
+      conn
+      |> visit("/next/code/Collection")
+      |> assert_has(".phx-connected #box")
+      |> to_agent()
+      |> evaluate(
+        """
+        (() => {
+          // As when something is listed.
+          document.querySelector(".work").classList.remove("fresh")
+          const box = document.getElementById("agent-in")
+          box.value = "a line\\n".repeat(12)
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+          const tasks = "<li>One more thing to do</li>".repeat(20)
+          document.querySelector(".over-box").innerHTML =
+            `<details class="todo" open><summary>To do</summary><ol>${tasks}</ol></details>`
+          return #{String.trim(whole)}
+        })()
+        """,
+        &assert(&1 == [true, true, true, true, true])
+      )
+      |> evaluate(
+        """
+        (() => {
+          const banner = document.createElement("div")
+          banner.className = "banner"
+          banner.style.height = "430px"
+          document.querySelector(".body").before(banner)
+          return #{String.trim(whole)}.slice(0, 3)
+        })()
+        """,
+        &assert(&1 == [true, true, true])
+      )
+    end
+
+    @tag browser_context_opts: [viewport: %{width: 844, height: 390}, has_touch: true]
+    test "a picture and a long question leave the button in a phone on its side", %{conn: conn} do
+      conn
+      |> visit("/next/code/Collection")
+      |> assert_has(".phx-connected #box")
+      |> to_agent()
+      |> evaluate(
+        """
+        (() => {
+          document.querySelector(".work").classList.remove("fresh")
+          const box = document.getElementById("agent-in")
+          box.value = "a line\\n".repeat(12)
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+          const picture = `<li><img alt=""></li>`
+          document.getElementById("agent-form")
+            .insertAdjacentHTML("afterbegin", `<ul class="pictures">${picture}</ul>`)
+          return innerHeight - document.getElementById("agent-send").getBoundingClientRect().bottom
+        })()
+        """,
+        &assert(&1 >= 0)
+      )
     end
 
     @tag browser_context_opts: [viewport: %{width: 390, height: 800}]

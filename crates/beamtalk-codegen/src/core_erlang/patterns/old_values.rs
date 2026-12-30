@@ -113,21 +113,15 @@ impl CoreErlangGenerator {
 
     /// The value of a destructure's required `key`: the one `rhs_var` holds,
     /// else what `beamtalk_value_shape:pattern_key/2` answers or raises.
+    /// The key an `Array`, `Set` or `Bag` holds inside is not read (BT-7403).
     pub(super) fn destructured_key_doc(
         &mut self,
         key: &MapPatternKey,
         rhs_var: &str,
     ) -> Document<'static> {
+        let held_guard = super::type_tests::map_keys_guard(rhs_var, [key]);
         let key_doc = super::map_pattern_key_doc(key);
         let rhs = || leaf::var(rhs_var.to_string());
-        if matches!(key, MapPatternKey::StringLit(_)) {
-            // BT-7064: nothing may read the name.
-            return self.compiler_generated_at_send(form::call(
-                "erlang",
-                "map_get",
-                [key_doc, rhs()],
-            ));
-        }
         let held = self.fresh_temp_var("Held");
         let read_or_raise = self.annotate_current_send_call(form::call(
             VALUE_SHAPE_MODULE,
@@ -142,7 +136,7 @@ impl CoreErlangGenerator {
                         key_doc.clone(),
                         leaf::var(held.clone()),
                     )])],
-                    None,
+                    held_guard,
                     leaf::var(held),
                     Layout::Flat,
                 ),
@@ -150,5 +144,15 @@ impl CoreErlangGenerator {
             ],
             Layout::Flat,
         )
+    }
+
+    /// The check of `#{} := value`, which names no key: `value` must be a
+    /// `Dictionary`, as for an arm `#{}`.
+    pub(super) fn required_dictionary_doc(&mut self, rhs_var: &str) -> Document<'static> {
+        self.annotate_current_send_call(form::call(
+            VALUE_SHAPE_MODULE,
+            "require_dictionary",
+            [leaf::var(rhs_var.to_string())],
+        ))
     }
 }

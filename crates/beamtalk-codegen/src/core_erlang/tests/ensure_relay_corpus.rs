@@ -289,7 +289,7 @@ fn relay_needed(scope: Scope, cleanup: Cleanup) -> bool {
 /// (a stored block, or the cleanup of an `ensure:` whose receiver is one):
 /// codegen rejects it, so it is no program and proves nothing.
 fn rejected_value_type_closure(cell: &Cell, why: &str) -> bool {
-    cell.scope == Scope::ValueTypeMethod && why.contains("Cannot assign to field 'k'")
+    cell.scope == Scope::ValueTypeMethod && why.contains("Cannot assign to field `k`")
 }
 
 struct Cell {

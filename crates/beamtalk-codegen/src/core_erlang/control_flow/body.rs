@@ -562,6 +562,7 @@ impl CoreErlangGenerator {
                 return Err(CodeGenError::ValueSelfMutationLostAcrossNestedLoop {
                     mutation,
                     location,
+                    span: expr.span(),
                 });
             }
 
@@ -807,6 +808,7 @@ impl CoreErlangGenerator {
                 return Err(CodeGenError::ValueSelfMutationLostAcrossNestedLoop {
                     mutation,
                     location,
+                    span: expr.span(),
                 });
             }
 

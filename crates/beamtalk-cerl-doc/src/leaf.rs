@@ -506,32 +506,6 @@ pub fn compiler_generated(expr: Document<'static>) -> Document<'static> {
     ]))
 }
 
-/// [`compiler_generated`] for a call that can raise, with its position as [`annotated`]
-/// writes it: a node takes one annotation only.
-///
-/// ```text
-/// compiler_generated_at(call("erlang", "map_get", …), Some("foo.bt"), 42) =>
-///   ( call 'erlang':'map_get'(…) -| [42, {'file', "foo.bt"}, 'compiler_generated'] )
-/// ```
-#[must_use]
-pub fn compiler_generated_at(
-    expr: Document<'static>,
-    file: Option<&str>,
-    line: u32,
-) -> Document<'static> {
-    let file = file.map_or(Document::Nil, |file| {
-        docvec![", {'file', ", string_lit(file), "}"]
-    });
-    Document::Annotated(Box::new(docvec![
-        "( ",
-        expr,
-        " -| [",
-        int_lit(i64::from(line)),
-        file,
-        ", 'compiler_generated'] )"
-    ]))
-}
-
 /// `count` literal space characters — a run of pretty-printer indentation.
 ///
 /// No escaping is meaningful: spaces are always safe Core Erlang text. The
@@ -757,20 +731,6 @@ mod tests {
         assert!(!lookalike.is_annotated());
         // A sequence led by an annotation is not itself an annotation.
         assert!(!docvec![inner, " in "].is_annotated());
-    }
-
-    #[test]
-    fn compiler_generated_at_has_the_position_first() {
-        let doc = compiler_generated_at(var("X"), Some("foo.bt"), 7);
-        assert!(doc.is_annotated());
-        assert_eq!(
-            doc.to_pretty_string(),
-            "( X -| [7, {'file', \"foo.bt\"}, 'compiler_generated'] )"
-        );
-        assert_eq!(
-            compiler_generated_at(var("X"), None, 7).to_pretty_string(),
-            "( X -| [7, 'compiler_generated'] )"
-        );
     }
 
     #[test]

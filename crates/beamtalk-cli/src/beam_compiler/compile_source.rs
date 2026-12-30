@@ -258,11 +258,38 @@ pub fn write_core_erlang_with_bindings(
 ) -> Result<Vec<beamtalk_core::source_analysis::Diagnostic>> {
     validate_module_name(module_name)?;
 
+    let codegen_options = codegen_options(
+        module_name,
+        options,
+        bindings,
+        hierarchy,
+        source,
+        package_root,
+        native_type_registry,
+    );
+    // When the caller ran `analyse_full` itself (via
+    // `compute_project_diagnostics_with_analysis`), codegen compiles the
+    // analysed module's prepared tree and consumes its class hierarchy,
+    // semantic facts and inferred method return types instead of re-deriving
+    // all of them, including a second full type-checking pass.
+    write_core_erlang_with_options(input, codegen_options, output_path)
+}
+
+/// The options a file is generated with.
+fn codegen_options(
+    module_name: &str,
+    options: &beamtalk_core::CompilerOptions,
+    bindings: &beamtalk_codegen::core_erlang::primitive_bindings::PrimitiveBindingTable,
+    hierarchy: &ClassHierarchyContext,
+    source: Option<(&str, Option<&str>)>,
+    package_root: Option<std::path::PathBuf>,
+    native_type_registry: Option<std::sync::Arc<NativeTypeRegistry>>,
+) -> beamtalk_codegen::core_erlang::CodegenOptions {
     let (source_text, source_path) = match source {
         Some((text, path)) => (Some(text), path),
         None => (None, None),
     };
-    let codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(module_name)
+    beamtalk_codegen::core_erlang::CodegenOptions::new(module_name)
         .with_bindings(bindings.clone())
         .with_source_opt(source_text)
         .with_stdlib_mode(options.stdlib_mode)
@@ -286,13 +313,48 @@ pub fn write_core_erlang_with_bindings(
         .with_provenance(
             env!("BEAMTALK_VERSION"),
             crate::commands::build_stamp::current_otp_version(),
-        );
-    // When the caller ran `analyse_full` itself (via
-    // `compute_project_diagnostics_with_analysis`), codegen compiles the
-    // analysed module's prepared tree and consumes its class hierarchy,
-    // semantic facts and inferred method return types instead of re-deriving
-    // all of them, including a second full type-checking pass.
-    write_core_erlang_with_options(input, codegen_options, output_path)
+        )
+}
+
+/// What code generation refuses in a file that analysis has passed, such as a
+/// field that a `TestCase` assigns in a block (BT-7410). Generates the module as
+/// [`compile_source_with_bindings`] does and drops the code, so `beamtalk check`
+/// reports what `beamtalk build` and `beamtalk test` stop at.
+pub(crate) fn codegen_refusal(
+    source_path: &Utf8Path,
+    module_name: &str,
+    source: &str,
+    mut analysed: beamtalk_core::semantic_analysis::AnalysedModule,
+    options: &beamtalk_core::CompilerOptions,
+    ctx: &CompileContext<'_>,
+) -> Option<beamtalk_core::source_analysis::Diagnostic> {
+    beamtalk_core::semantic_analysis::lower_analysed_module_for_codegen(&mut analysed);
+    let embedded = beamtalk_project::package::embedded_source_path(source_path.as_std_path());
+    let codegen_options = codegen_options(
+        module_name,
+        options,
+        &beamtalk_codegen::core_erlang::primitive_bindings::PrimitiveBindingTable::new(),
+        &ctx.hierarchy,
+        Some((source, Some(embedded.as_str()))),
+        beamtalk_project::package::find_package_root(source_path.as_std_path()),
+        ctx.native_type_registry.clone(),
+    );
+    let error = beamtalk_codegen::core_erlang::generate_analysed_module_surfacing_verifier(
+        analysed,
+        codegen_options,
+    )
+    .err()?;
+    let refusal = beamtalk_core::source_analysis::Diagnostic::error(
+        error.to_string(),
+        error.span().unwrap_or_default(),
+    );
+    crate::diagnostic::print_diagnostics_text(
+        std::slice::from_ref(&refusal),
+        source_path.as_str(),
+        source,
+        options,
+    );
+    Some(refusal)
 }
 
 /// Generates Core Erlang with fully prepared `codegen_options` and writes it,

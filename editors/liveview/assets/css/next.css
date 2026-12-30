@@ -43,6 +43,8 @@
 
 * { box-sizing: border-box; }
 html, body { height: 100%; }
+/* Beyond the end of a pane a trackpad moves nothing. A finger can still pull to load again. */
+@media (pointer: fine) { html { overscroll-behavior-y: none; } }
 body {
   margin: 0; background: var(--bg); color: var(--ink);
   font: 14px/1.5 system-ui, sans-serif;
@@ -100,7 +102,14 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 @media (prefers-reduced-motion: reduce) { .chev { transition: none; } }
 
 /* The frame */
-.next { height: 100dvh; display: flex; flex-direction: column; }
+/* The window never scrolls, only what is in it: what is placed in here ends at its edge. */
+.next { position: relative; height: 100dvh; display: flex; flex-direction: column; overflow: clip; }
+/* What scrolls or is cut off is the reference for what is placed in it. Without that, an `.sr`
+   far down in it does not move along, and makes what is around it longer (BT-7458). */
+:where(
+  .list, .page, .work-log, .older, .over-box, .dialog, .given, .quoted, .guide-text, .todo ol, .next-up, .outcome,
+  .banner pre, .running .bt-code, .cm-hover-doc, .doc-table, .short
+) { position: relative; }
 .bar {
   flex: none; min-height: 40px; padding: 0 12px 0 18px; display: flex; align-items: center; gap: 12px;
   background: var(--side); border-bottom: 1px solid var(--line);
@@ -278,7 +287,10 @@ span.step .mono { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; 
 .may .field { min-height: 26px; }
 .may .line .link { margin-left: auto; }
 /* The one box. Its mode shows in the font, the colour and the switch. */
-.one { flex: none; padding: 0 10px 10px; container-type: inline-size; }
+.one { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0 10px 10px; container-type: inline-size; }
+.one[hidden] { display: none; }
+/* Where there is not room for all, what stands over the box gives way, and the box is whole. */
+.over-box { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin: -4px -4px 0; padding: 4px 4px 0; }
 .work-form[hidden] { display: none; }
 .one .work-form { padding: 0; border: 1px solid var(--edge); border-radius: 10px; background: var(--lift); }
 .one .run-box .cm-wrap { border: 0; background: none; }
@@ -644,8 +656,10 @@ a.slot:hover { background: var(--side); }
   .find kbd, .on-wide { display: none; }
   .on-narrow { display: revert; }
   .banner { padding: 6px 12px; }
-  .body, .body.changes, .body.shut, .body.changes.shut { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
-  .work { --work: 100vw; grid-column: 1 / -1; height: 45dvh; border-left: 0; border-top: 1px solid var(--edge); }
+  .body, .body.changes, .body.shut, .body.changes.shut { grid-template: minmax(0, 1fr) minmax(0, auto) / minmax(0, 1fr); }
+  .work { --work: 100vw; grid-column: 1 / -1; height: 45dvh; max-height: 100%; border-left: 0; border-top: 1px solid var(--edge); }
+  /* In a low window, too, a question with pictures has its button. */
+  .work:has(.pictures) { height: max(45dvh, 250px); }
   .work.folded { height: auto; }
   /* What is asked is to be read before it is answered. */
   .body:not(.shut:not(.list-open)) .work:not(.folded):has(.ask.may) { height: 70dvh; }

@@ -1,0 +1,216 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7403: a class as the value matches a type pattern as `isKindOf:` answers;
+// a map pattern matches no `Array`, `Set` or `Bag`, whose maps are their own;
+// a map destructure checks the keys whose value is `_`.
+//
+// The values go through untyped helpers, so the compiler does not see them.
+TestCase subclass: Bt7403PatternKindsTest
+
+  // === A class as the value ===
+  kindOf: value =>
+    value match: [
+      _ :: Integer -> #integer;
+      _ :: Class -> #class;
+      _ :: Object -> #object
+    ]
+
+  testClassValueMatchesClass =>
+    #(Integer, Object, Class, Bt4319Shape, Bt4319Dog)
+      do: [:each | self assert: (self kindOf: each) equals: #class]
+
+  testInstanceDoesNotMatchClass =>
+    self assert: (self kindOf: 1) equals: #integer
+    self assert: (self kindOf: "Integer") equals: #object
+    self assert: (self kindOf: Bt4319Circle new) equals: #object
+
+  testClassValueAgreesWithIsKindOf =>
+    #(Integer, Bt4319Dog, Integer class, 1, "a", #a, nil, #(1), #[1], Bt4319Circle new)
+      do: [:each |
+        asObject := each match: [
+          _ :: Object -> true;
+          _ -> false
+        ]
+        asBehaviour := each match: [
+          _ :: Behaviour -> true;
+          _ -> false
+        ]
+        asClass := each match: [
+          _ :: Class -> true;
+          _ -> false
+        ]
+        asMetaclass := each match: [
+          _ :: Metaclass -> true;
+          _ -> false
+        ]
+        self assert: asObject equals: (each isKindOf: Object)
+        self assert: asBehaviour equals: (each isKindOf: Behaviour)
+        self assert: asClass equals: (each isKindOf: Class)
+        self assert: asMetaclass equals: (each isKindOf: Metaclass)
+      ]
+
+  testClassValueIsNoInstanceOfItself =>
+    result := (self identity: Bt4319Shape) match: [
+      _ :: Bt4319Shape -> #instance;
+      _ -> #other
+    ]
+    self assert: result equals: #other
+
+  testClassValueInsideOtherPatterns =>
+    inTuple := (self identity: {#ok, Integer}) match: [
+      {#ok, c :: Class} -> c;
+      _ -> nil
+    ]
+    self assert: inTuple equals: Integer
+    inMap := (self identity: #{"c" => Integer}) match: [
+      #{"c" => c :: Class} -> c;
+      _ -> nil
+    ]
+    self assert: inMap equals: Integer
+    inArray := (self identity: #[Integer]) match: [
+      #[c :: Class] -> c;
+      _ -> nil
+    ]
+    self assert: inArray equals: Integer
+    inList := (self identity: #(Integer)) match: [
+      #(c :: Class | _) -> c;
+      _ -> nil
+    ]
+    self assert: inList equals: Integer
+    optional := (self identity: #{"c" => Integer}) match: [
+      #{?"c" => c :: Class} -> c;
+      _ -> nil
+    ]
+    self assert: optional equals: Integer
+
+  // === A map pattern and the values that are maps inside ===
+  identity: value => value
+
+  isMap: value =>
+    value match: [
+      #{} -> #m;
+      _ -> 0
+    ]
+
+  testEmptyMapPatternMatchesADictionaryOnly =>
+    self assert: (self isMap: #{}) equals: #m
+    self assert: (self isMap: #{#a => 1}) equals: #m
+    #(#[1], #[], (Set withAll: #(1)), (Bag withAll: #(1)), 5, nil, "a", {1}, Integer)
+      do: [:each | self assert: (self isMap: each) equals: 0]
+    self assert: (self isMap: Bt4319Circle new) equals: 0
+
+  testMapPatternDoesNotReadTheInsideOfACollection =>
+    inside := [:value |
+      value match: [
+        #{#data => _} -> #data;
+        #{#elements => _} -> #elements;
+        #{#counts => _} -> #counts;
+        _ -> 0
+      ]
+    ]
+    #(#[1], (Set withAll: #(1)), (Bag withAll: #(1)))
+      do: [:each | self assert: (inside value: each) equals: 0]
+    self assert: (inside value: #{#data => 1}) equals: #data
+    self assert: (inside value: #{#elements => 1}) equals: #elements
+    self assert: (inside value: #{#counts => 1}) equals: #counts
+
+  testMapPatternInsideOtherPatterns =>
+    probe := [:value |
+      value match: [
+        #{"head" => #{}} -> #inMap;
+        {#ok, #{}} -> #inTuple;
+        #(#{} | _) -> #inList;
+        Result ok: #{} -> #inResult;
+        #{"typed" => #{}, "n" => _ :: Integer} -> #besideAType;
+        _ -> 0
+      ]
+    ]
+    wrap := [:inner |
+      #(
+        #{"head" => inner},
+        {#ok, inner},
+        #(inner, 2),
+        Result ok: inner,
+        #{"typed" => inner, "n" => 1}
+      ) collect: probe
+    ]
+    self
+      assert: (wrap value: #{#a => 1})
+      equals: #(#inMap, #inTuple, #inList, #inResult, #besideAType)
+    #(#[1], (Set withAll: #(1)), Bt4319Circle new)
+      do: [:inner | self assert: (wrap value: inner) equals: #(0, 0, 0, 0, 0)]
+
+  testMapPatternBesideAnOptionalKey =>
+    probe := [:value |
+      value match: [
+        #{"head" => #{}, ?"n" => n} -> n;
+        _ -> 0
+      ]
+    ]
+    self assert: (probe value: #{"head" => #{}}) equals: nil
+    self assert: (probe value: #{"head" => #[1]}) equals: 0
+
+  // === `_` as the value of a key in a destructure ===
+  kindRaisedBy: block =>
+    [
+      block value
+      #none
+    ] on: Error do: [:e | e kind]
+
+  testWildcardKeyIsCheckedInADestructure =>
+    self
+      assert: (self kindRaisedBy: [#{#a => _} := self identity: 5])
+      equals: #type_error
+    self
+      assert: (self kindRaisedBy: [#{"a" => _} := self identity: 5])
+      equals: #type_error
+    self
+      assert: (self kindRaisedBy: [#{#a => _} := self identity: #{#b => 1}])
+      equals: #key_error
+    self
+      assert: (self kindRaisedBy: [#{"a" => _} := self identity: #{#b => 1}])
+      equals: #key_error
+    self
+      assert: (self kindRaisedBy: [#{#a => _ :: Integer} := self identity: #{}])
+      equals: #key_error
+    self
+      assert: (self kindRaisedBy: [#{#a => _} := self identity: #{#a => 1}])
+      equals: #none
+
+  testWildcardKeyIsCheckedBesideAName =>
+    d := self identity: #{#b => 1}
+    kind := self kindRaisedBy: [
+      #{#a => _, #b => q} := d
+      q
+    ]
+    self assert: kind equals: #key_error
+
+  testWildcardKeyBesideAnOptionalKey =>
+    kind := self kindRaisedBy: [
+      #{#a => _, ?#b => b} := self identity: #{#b => 1}
+      b
+    ]
+    self assert: kind equals: #key_error
+
+  testEmptyMapDestructureWantsADictionary =>
+    #{} := self identity: #{#a => 1}
+    self assert: (self kindRaisedBy: [#{} := self identity: 5]) equals: #type_error
+    self assert: (self kindRaisedBy: [#{} := self identity: #[1]]) equals: #type_error
+
+  testDestructureDoesNotReadTheInsideOfACollection =>
+    kind := self kindRaisedBy: [
+      #{#data => d} := self identity: #[1]
+      d
+    ]
+    self assert: kind equals: #type_error
+    other := self kindRaisedBy: [
+      #{"a" => a} := self identity: #[1]
+      a
+    ]
+    self
+      assert: other
+      equals: #type_error
+    self
+      assert: (self kindRaisedBy: [#{#elements => _} := self identity: (Set withAll: #(1))])
+      equals: #type_error

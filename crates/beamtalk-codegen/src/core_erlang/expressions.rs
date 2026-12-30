@@ -20,6 +20,7 @@
 
 use super::control_flow::{Closure, FieldWriteSite};
 use super::dispatch_codegen::{runtime_send_doc, send_arg_list_doc};
+use super::expr_shape::is_character_typed_receiver;
 use super::threaded_ir::{self, ThreadedStmt, ValueRef};
 use super::{CodeGenError, CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::Document;
@@ -214,7 +215,9 @@ impl CoreErlangGenerator {
     /// user-written `expr displayString` ([`Self::typed_send_target`]): a
     /// segment whose static type has a guarded direct route (`String`,
     /// `Integer`, a tagged Value class, …) calls that class's `dispatch/3`
-    /// behind its guard; any other segment sends dynamically.
+    /// behind its guard; any other segment sends dynamically. A segment that is
+    /// statically a `Character` goes to that class (BT-7410): its value is a plain
+    /// integer, so a send would show the code point.
     fn interpolation_segment_chain(
         &mut self,
         value_doc: Document<'static>,
@@ -225,8 +228,9 @@ impl CoreErlangGenerator {
         let str_var = self.fresh_temp_var("interpStr");
 
         let display_string = MessageSelector::Unary("displayString".into());
-        let display_string_call = if let Ok(target) = self.typed_send_target(expr, &display_string)
-        {
+        let display_string_call = if is_character_typed_receiver(expr) {
+            Self::character_dispatch_on_var(&interp_var, "displayString")
+        } else if let Ok(target) = self.typed_send_target(expr, &display_string) {
             self.guarded_send_on_vars(&target, "displayString", &interp_var, &[])
         } else {
             // BT-4596: the segment's `displayString` is a dynamic site.

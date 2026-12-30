@@ -59,5 +59,8 @@
       "selector": "ifNotNil:ifNil:",
       "reason": "the block is run by whoever answers"
     }
+  ],
+  "answered_for_instances": [
+    "error:"
   ]
 }

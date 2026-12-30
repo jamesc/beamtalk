@@ -210,9 +210,11 @@ defmodule BtAttachWeb.Live.Next.Panel do
           class={["one", if(@ask?, do: "asks", else: "runs")]}
           hidden={@older != nil}
         >
-          <.trouble :if={@error}><.words text={@error} /></.trouble>
-          <Agent.over_box agent={@agent} />
-          <About.marks :if={@ask? and @about != []} about={@about} />
+          <div class="over-box">
+            <.trouble :if={@error}><.words text={@error} /></.trouble>
+            <Agent.over_box agent={@agent} />
+            <About.marks :if={@ask? and @about != []} about={@about} />
+          </div>
           <Work.box running={@running} owner={@owner} placeholder="Run Beamtalk" hidden={@ask?}>
             <.modes ask={false} />
           </Work.box>

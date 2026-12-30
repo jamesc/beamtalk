@@ -11,8 +11,7 @@
 //! * `build` skips unchanged files and replays their cached diagnostics, stops
 //!   at the first failing file and re-keys each compiled file on the surface it
 //!   consulted (BT-4690);
-//! * `check` analyses without emitting Core Erlang and carries on past a
-//!   failing file;
+//! * `check` writes no Core Erlang and carries on past a failing file;
 //! * a dependency compile and a fixture/test file collect the `.core` files for
 //!   one batched `erlc` run and stop at the first error.
 //!
@@ -31,7 +30,8 @@ use beamtalk_core::source_analysis::Diagnostic;
 
 use super::class_index::CachedAst;
 use crate::beam_compiler::{
-    CompileContext, analyse_source_with_bindings, compile_source_with_bindings,
+    CompileContext, analyse_source_with_bindings, codegen_refusal, compile_source_with_bindings,
+    diagnostics_are_errors,
 };
 
 /// One source file to compile: `(source, module name, .core output)`.
@@ -145,7 +145,8 @@ pub(crate) fn derive_units(
 pub(crate) enum Emit {
     /// Analyse and write Core Erlang.
     Core,
-    /// Analyse only (`beamtalk check`): no `.core` is written.
+    /// Analyse only (`beamtalk check`): the code is generated for what that
+    /// refuses, and no `.core` is written.
     AnalyseOnly,
 }
 
@@ -224,8 +225,22 @@ pub(crate) fn compile_unit(
     debug!("Compiling {file}");
     match session.emit {
         Emit::AnalyseOnly => {
-            let (_source, _module, diagnostics, _analysis) =
+            let (source, _module, mut diagnostics, analysis) =
                 analyse_source_with_bindings(file, session.options, session.ctx, cached)?;
+            if !diagnostics_are_errors(
+                &diagnostics,
+                session.options,
+                &session.ctx.diagnostics_overrides,
+            ) {
+                diagnostics.extend(codegen_refusal(
+                    file,
+                    module,
+                    &source,
+                    analysis,
+                    session.options,
+                    session.ctx,
+                ));
+            }
             Ok(UnitCompiled {
                 diagnostics,
                 surface: None,
