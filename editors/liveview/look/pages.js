@@ -63,6 +63,9 @@ module.exports = {
   async ready(tab) {
     await tab.locator("#next.phx-connected").or(tab.locator(".phx-connected #next")).first().waitFor()
     await tab.getByText("Connecting…").waitFor({ state: "detached" })
+    // The IDE reads the project's tests after the page has come (next/test_files.ex).
+    const reading = /The project.s tests (aren.t (read|counted) yet|are being read)/
+    await tab.waitForFunction((r) => !new RegExp(r).test(document.body.innerText), reading.source)
   },
 
   // What the rules report and what is right all the same.
@@ -141,7 +144,7 @@ module.exports = {
         page("transcript", "/next/transcript"),
         page("changes", "/next/changes"),
         about("tests", "/next/tests", "Tests", {
-          open: (tab) => tab.locator(".page button", { hasText: "Load from disk" }).waitFor(),
+          open: (tab) => tab.locator(".page [role=status]", { hasText: /\d+ test class/ }).first().waitFor(),
         }),
         about("tests-of-a-class", "/next/tests/TaskTest", "TaskTest", {
           open: (tab) => tab.locator(".page a", { hasText: "Open the code" }).waitFor(),
