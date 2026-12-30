@@ -19,6 +19,7 @@ import signal
 import subprocess
 import sys
 import time
+import traceback
 import urllib.request
 from pathlib import Path
 
@@ -45,9 +46,11 @@ def fetch_project():
     if not folder.is_dir():
         run("git", "clone", "--quiet", "--depth", "1", PROJECT, folder)
     else:
-        run("git", "-C", folder, "fetch", "--quiet", "--depth", "1", "origin", "HEAD")
-        run("git", "-C", folder, "reset", "--quiet", "--hard", "FETCH_HEAD")
-    commit = subprocess.check_output(["git", "-C", folder, "rev-parse", "HEAD"], text=True).strip()
+        # Named, as git would otherwise look for a damaged repository's next one above: this one.
+        git = ["git", "--git-dir", folder / ".git", "--work-tree", folder]
+        run(*git, "fetch", "--quiet", "--depth", "1", "origin", "HEAD")
+        run(*git, "reset", "--quiet", "--hard", "FETCH_HEAD")
+    commit = subprocess.check_output(["git", "--git-dir", folder / ".git", "rev-parse", "HEAD"], text=True).strip()
     print(f"The project is beamtalk-willow at {commit}", flush=True)
     return folder
 
@@ -99,6 +102,12 @@ def main():
     args = parser.parse_args()
     if not BEAMTALK.is_file():
         fail("no target/debug/beamtalk. Run `just build` first.")
+
+    out = args.out.resolve()
+    if out == WORK / "report":
+        shutil.rmtree(out, ignore_errors=True)
+    elif out.exists() and (not out.is_dir() or any(out.iterdir())):
+        fail(f"{out} is not an empty folder")
 
     WORK.mkdir(parents=True, exist_ok=True)
     home = WORK / "home"
@@ -159,8 +168,7 @@ def main():
                 return None
 
         url = wait_for("the IDE", 90, answers)
-        shutil.rmtree(args.out, ignore_errors=True)
-        look = ["node", ROOT / "scripts/look/look.js", "--pages", HERE / "pages.js", "--url", url, "--out", args.out.resolve()]
+        look = ["node", ROOT / "scripts/look/look.js", "--pages", HERE / "pages.js", "--url", url, "--out", out]
         if args.pages:
             look += ["--only", ",".join(args.pages)]
         for name in for_look:
@@ -175,7 +183,11 @@ def main():
     finally:
         if front and front.poll() is None:
             os.killpg(front.pid, signal.SIGTERM)
-            front.wait(30)
+            try:
+                front.wait(30)
+            except subprocess.TimeoutExpired:
+                os.killpg(front.pid, signal.SIGKILL)
+                front.wait()
         subprocess.run([BEAMTALK, *stop], cwd=project, env=env, capture_output=True)
 
 
@@ -187,3 +199,6 @@ if __name__ == "__main__":
         sys.exit(main())
     except subprocess.CalledProcessError as error:
         fail(f"{' '.join(map(str, error.cmd))} failed")
+    except Exception:  # Python's own exit code for it, 1, would say that something was found.
+        traceback.print_exc()
+        fail("it broke off")

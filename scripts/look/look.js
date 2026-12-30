@@ -27,7 +27,13 @@ async function lookAtAll({ pages, url, out, only, browsers, widths, schemes, job
   const findings = new Map()
   const failed = []
   const used = new Set()
-  const started = await Promise.all(browsers.map((kind) => load()[kind].launch()))
+  // All that start are closed again, also when another doesn't: an open one keeps node running.
+  const launched = await Promise.allSettled(browsers.map(async (kind) => load()[kind].launch()))
+  const started = launched.filter((one) => one.value).map((one) => one.value)
+  if (started.length < browsers.length) {
+    await Promise.all(started.map((browser) => browser.close()))
+    throw launched.find((one) => one.reason).reason
+  }
   const views = browsers.flatMap((kind, n) =>
     widths.flatMap((width) => schemes.map((scheme) => ({ kind, browser: started[n], width, scheme }))),
   )
@@ -208,7 +214,7 @@ function report({ findings, failed, unused }) {
     lines.push(
       `### ${RULES[f.rule]}`,
       "",
-      `- What: ${f.element ? code(f.element) + ", " : ""}${f.why}`,
+      `- What: ${f.element ? code(f.element) + ": " : ""}${code(f.why)}`,
       `- Text: ${f.texts.map(code).join(", ")}`,
       `- Pages: ${pages.slice(0, 8).join(", ")}${pages.length > 8 ? ` and ${pages.length - 8} more` : ""}`,
       `- In: ${of(f.where, "browser").join(", ")}, at ${of(f.where, "width").join(" and ")} pixels, ${of(f.where, "scheme").join(" and ")}`,
@@ -241,6 +247,8 @@ async function main() {
   const only = list(values.only, null)
   const unknown = (only ?? []).filter((name) => !names.includes(name))
   if (unknown.length) throw new Error(`no page ${unknown.join(", ")}. There are: ${names.join(", ")}`)
+  const jobs = Number(values.jobs ?? 4)
+  if (!Number.isInteger(jobs) || jobs < 1) throw new Error("--jobs is a number from 1")
   const out = path.resolve(values.out)
   const began = Date.now()
   let count = 0
@@ -252,7 +260,7 @@ async function main() {
     browsers: list(values.browser, ["chromium", "webkit"]),
     widths: list(values.width, ["1280", "390"]).map(Number),
     schemes: list(values.scheme, ["light", "dark"]),
-    jobs: Number(values.jobs ?? 4),
+    jobs,
     log: () => (count += 1),
   })
   fs.writeFileSync(path.join(out, "findings.json"), JSON.stringify(result, null, 2))

@@ -5,6 +5,7 @@
 // exceptions, and one finding for the same fault on several pages.
 
 const assert = require("node:assert/strict")
+const { spawnSync } = require("node:child_process")
 const fs = require("node:fs")
 const http = require("node:http")
 const os = require("node:os")
@@ -92,4 +93,22 @@ test("a page that can't be opened is told and doesn't end the rest", async () =>
   const { findings, failed } = await lookAt([], { phases: [{ pages }] }, { widths: [390], schemes: ["dark"] })
   assert.equal(findings.length, 1)
   assert.deepEqual(failed.map((f) => [f.page, f.why]), [["never", "no such button"], ["never", "no such button"]])
+})
+
+test("a browser that doesn't start ends the run, and the other one with it", () => {
+  const pages = path.join(out, "pages.js")
+  fs.writeFileSync(pages, `module.exports = { phases: [{ pages: [{ name: "fine", path: "/fine" }] }] }`)
+  const run = (...more) =>
+    spawnSync(process.execPath, [path.join(__dirname, "look.js"), "--pages", pages, "--url", url, "--out", out, ...more], {
+      timeout: 30_000,
+      encoding: "utf8",
+    })
+  assert.equal(run("--browser", "chromium,nosuch").status, 2)
+  assert.match(run("--jobs", "none").stderr, /--jobs is a number/)
+})
+
+test("what a page says can't mention anybody in the report", () => {
+  const where = [{ page: "one", browser: "webkit", width: 390, scheme: "dark" }]
+  const finding = { rule: "overlap", element: "p", why: "lies on “@see”", texts: ["@param"], where, picture: null }
+  assert.doesNotMatch(report({ findings: [finding], failed: [], unused: [] }).replace(/`[^`]*`/g, ""), /@/)
 })
