@@ -50,6 +50,7 @@ See also: docs/ADR/0070-package-namespaces-and-dependencies.md Section 8
     dependencies_if_loaded/1,
     fetched_from/1,
     fetched_commit/1,
+    repository_directory/1,
     find_app_for_package/1,
     declared_native_modules/0,
     native_modules_of_app/1,
@@ -595,7 +596,7 @@ Unlike `repository` it is not what the package says about itself.
 """.
 -spec fetched_from(binary()) -> binary() | undefined.
 fetched_from(PkgName) ->
-    fetched(fetched_from, PkgName).
+    origin(fetched_from, PkgName).
 
 -doc """
 The commit of that repository that the package was last compiled from. If a dependency
@@ -605,10 +606,20 @@ did not write it yet.
 """.
 -spec fetched_commit(binary()) -> binary() | undefined.
 fetched_commit(PkgName) ->
-    fetched(fetched_commit, PkgName).
+    origin(fetched_commit, PkgName).
 
--spec fetched(fetched_from | fetched_commit, binary()) -> binary() | undefined.
-fetched(Key, PkgName) ->
+-doc """
+The directory of a package within its `repository`, such as `libs/http`. `undefined` for a
+package at the top of it, for one that was built outside a Git checkout of that repository, and
+for one built by a Beamtalk that did not write it yet.
+""".
+-spec repository_directory(binary()) -> binary() | undefined.
+repository_directory(PkgName) ->
+    origin(repository_directory, PkgName).
+
+-spec origin(fetched_from | fetched_commit | repository_directory, binary()) ->
+    binary() | undefined.
+origin(Key, PkgName) ->
     case find_app_for_package(PkgName) of
         {ok, AppName} -> maps:get(Key, package_metadata(AppName), undefined);
         error -> undefined
@@ -617,8 +628,8 @@ fetched(Key, PkgName) ->
 -doc """
 What the `[package]` section of a package's `beamtalk.toml` says about it for
 people: the `{package_metadata, #{...}}` env key that `beamtalk build` writes,
-with only the keys the package declares, and those of `fetched_from/1` and
-`fetched_commit/1`. `#{}` when it declares none, or was built by a Beamtalk that did not write the key yet.
+with only the keys the package declares, and those of `fetched_from/1`,
+`fetched_commit/1` and `repository_directory/1`. `#{}` when it declares none, or was built by a Beamtalk that did not write the key yet.
 """.
 -spec package_metadata(atom()) -> map().
 package_metadata(AppName) ->

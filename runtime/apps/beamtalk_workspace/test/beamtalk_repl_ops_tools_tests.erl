@@ -235,7 +235,8 @@ packages_answers_details() ->
             <<"repository">> := <<"https://", _/binary>>,
             <<"documentation">> := <<"https://", _/binary>>,
             <<"fetched_from">> := null,
-            <<"fetched_commit">> := null
+            <<"fetched_commit">> := null,
+            <<"repository_directory">> := null
         },
         Stdlib
     ),

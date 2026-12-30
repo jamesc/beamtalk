@@ -12,6 +12,7 @@ use camino::Utf8Path;
 use miette::{Context, IntoDiagnostic, Result};
 
 use crate::beam_compiler::escape_erlang_string;
+use crate::commands::package_origin::PackageOrigin;
 use crate::commands::util::format_sorted_atom_list;
 use beamtalk_package::manifest::PackageManifest;
 
@@ -98,7 +99,7 @@ pub struct AliasMetadata {
 /// - `{env, [{classes, [...]}]}` class→module mapping, plus `{supervisor, 'X'}`
 ///   when `supervisor_class` is `Some` (the `[application] supervisor` class),
 ///   and `{package_metadata, #{...}}` ([`format_package_metadata_entry`], also
-///   for `fetched_from`)
+///   for `origin`)
 #[allow(clippy::too_many_arguments)]
 pub fn generate_app_file(
     build_dir: &Utf8Path,
@@ -111,7 +112,7 @@ pub fn generate_app_file(
     hex_dep_names: &[String],
     alias_metadata: &[AliasMetadata],
     supervisor_class: Option<&str>,
-    fetched_from: Option<&FetchedFrom>,
+    origin: Option<&PackageOrigin>,
 ) -> Result<()> {
     let app_content = format_app_file(
         manifest,
@@ -123,7 +124,7 @@ pub fn generate_app_file(
         hex_dep_names,
         alias_metadata,
         supervisor_class,
-        fetched_from,
+        origin,
     );
     let app_path = build_dir.join(format!("{}.app", manifest.name));
 
@@ -146,7 +147,7 @@ fn format_app_file(
     hex_dep_names: &[String],
     alias_metadata: &[AliasMetadata],
     supervisor_class: Option<&str>,
-    fetched_from: Option<&FetchedFrom>,
+    origin: Option<&PackageOrigin>,
 ) -> String {
     let description = escape_erlang_string(
         manifest
@@ -177,7 +178,7 @@ fn format_app_file(
         manifest.licenses.as_deref().unwrap_or_default(),
         manifest.repository.as_deref(),
         manifest.documentation.as_deref(),
-        fetched_from,
+        origin,
     );
 
     let mod_entry = match app_callback_module {
@@ -224,24 +225,14 @@ fn format_supervisor_entry(supervisor_class: Option<&str>) -> String {
     })
 }
 
-/// Where `beamtalk.lock` says that a dependency came from: for a reader who
-/// wants to see the source of a package without a `repository`, and for the
-/// links in a README, which lead to the files of this commit.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FetchedFrom {
-    /// The page of the Git repository.
-    pub(crate) page: String,
-    pub(crate) commit: String,
-}
-
 /// Format the `{package_metadata, #{...}}` entry for the `.app` `env` section
 /// (BT-7367): what `[package]` says about the package for people, with only the
 /// keys it declares. `(Package named: "http") repository` and its siblings read
 /// it back. It is in `env` because OTP drops unknown keys of the application
 /// itself (such as `licenses`) when it loads one.
 ///
-/// `fetched_from` and `fetched_commit` are not the package's word: see
-/// [`FetchedFrom`].
+/// `fetched_from`, `fetched_commit` and `repository_directory` are not the
+/// package's word: see [`PackageOrigin`].
 ///
 /// Returns an empty string when there is none of them.
 ///
@@ -251,7 +242,7 @@ pub(crate) fn format_package_metadata_entry(
     licenses: &[String],
     repository: Option<&str>,
     documentation: Option<&str>,
-    fetched_from: Option<&FetchedFrom>,
+    origin: Option<&PackageOrigin>,
 ) -> String {
     let binary = |text: &str| format!("<<\"{}\"/utf8>>", escape_erlang_string(text));
     let mut entries: Vec<String> = Vec::new();
@@ -268,12 +259,15 @@ pub(crate) fn format_package_metadata_entry(
     if let Some(documentation) = documentation {
         entries.push(format!("documentation => {}", binary(documentation)));
     }
-    if let Some(fetched_from) = fetched_from {
+    if let Some(fetched_from) = origin.and_then(|origin| origin.fetched_from.as_ref()) {
         entries.push(format!("fetched_from => {}", binary(&fetched_from.page)));
         entries.push(format!(
             "fetched_commit => {}",
             binary(&fetched_from.commit)
         ));
+    }
+    if let Some(directory) = origin.and_then(|origin| origin.directory.as_ref()) {
+        entries.push(format!("repository_directory => {}", binary(directory)));
     }
     if entries.is_empty() {
         return String::new();
@@ -454,6 +448,7 @@ fn format_classes_list(class_metadata: &[ClassMetadata]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::package_origin::FetchedFrom;
     use tempfile::TempDir;
 
     fn test_manifest(name: &str, version: &str, description: Option<&str>) -> PackageManifest {
@@ -497,16 +492,20 @@ mod tests {
     #[test]
     fn test_format_app_file_writes_where_a_dependency_was_fetched_from() {
         let manifest = test_manifest("http", "0.1.0", None);
-        let fetched = FetchedFrom {
-            page: "https://example.test/http".to_string(),
-            commit: "4f2a".to_string(),
+        let origin = PackageOrigin {
+            fetched_from: Some(FetchedFrom {
+                page: "https://example.test/http".to_string(),
+                commit: "4f2a".to_string(),
+            }),
+            directory: Some("libs/http".to_string()),
         };
-        let page = Some(&fetched);
-        let result = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &[], None, page);
+        let origin = Some(&origin);
+        let result = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &[], None, origin);
         assert!(
             result.contains(
                 "{package_metadata, #{fetched_from => <<\"https://example.test/http\"/utf8>>, \
-                 fetched_commit => <<\"4f2a\"/utf8>>}}"
+                 fetched_commit => <<\"4f2a\"/utf8>>, \
+                 repository_directory => <<\"libs/http\"/utf8>>}}"
             ),
             "{result}"
         );

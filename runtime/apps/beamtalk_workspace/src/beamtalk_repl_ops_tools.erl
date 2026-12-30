@@ -267,7 +267,9 @@ packages() ->
                         <<"repository">> => text_or_null(Repository),
                         <<"documentation">> => text_or_null(Documentation),
                         <<"fetched_from">> => or_null(beamtalk_package:fetched_from(Name)),
-                        <<"fetched_commit">> => or_null(beamtalk_package:fetched_commit(Name))
+                        <<"fetched_commit">> => or_null(beamtalk_package:fetched_commit(Name)),
+                        <<"repository_directory">> =>
+                            or_null(beamtalk_package:repository_directory(Name))
                     }}
             catch
                 error:#{error := #beamtalk_error{kind = package_not_found}} -> false

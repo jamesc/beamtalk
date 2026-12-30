@@ -74,7 +74,8 @@ defmodule BtAttachWeb.Live.Next.Packages do
         RepositoryFiles.resolver(%{
           address: text(row["repository"]),
           fetched_from: text(row["fetched_from"]),
-          commit: text(row["fetched_commit"])
+          commit: text(row["fetched_commit"]),
+          directory: text(row["repository_directory"])
         }),
       readme: nil,
       readme_error: nil,

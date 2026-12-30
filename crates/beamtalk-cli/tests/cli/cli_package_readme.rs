@@ -204,3 +204,33 @@ fn a_readme_that_links_out_of_its_package_is_not_copied() {
     assert!(!app.join(COPY).exists());
     assert!(!app.join(LIB_COPY).exists());
 }
+
+/// The links in a README count from the package's directory in its repository.
+#[test]
+fn a_package_below_the_top_of_its_repository_knows_its_directory() {
+    let dir = projects();
+    let git = |args: &[&str]| crate::cli_common::git(dir.path(), args);
+    git(&["init", "--quiet"]);
+    git(&["remote", "add", "origin", "git@example.test:me/mono.git"]);
+    let repository = "repository = \"https://example.test/me/mono\"\n";
+    let dependencies = "[dependencies]\nlib = { path = \"../lib\" }\n";
+    write_files(
+        dir.path(),
+        &[
+            ("lib/beamtalk.toml", &manifest("lib", repository)),
+            (
+                "app/beamtalk.toml",
+                &manifest("app", &format!("{repository}{dependencies}")),
+            ),
+        ],
+    );
+    let app = dir.path().join("app");
+    run(&app, &["build"]);
+    for (file, directory) in [
+        ("_build/dev/ebin/app.app", "app"),
+        ("_build/deps/lib/ebin/lib.app", "lib"),
+    ] {
+        let entry = format!("repository_directory => <<\"{directory}\"/utf8>>");
+        assert!(read(&app, file).contains(&entry), "{file}");
+    }
+}

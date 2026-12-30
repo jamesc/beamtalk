@@ -12,7 +12,8 @@ defmodule BtAttach.RepositoryFilesTest do
     RepositoryFiles.resolver(%{
       address: facts[:address],
       fetched_from: facts[:fetched_from],
-      commit: facts[:commit]
+      commit: facts[:commit],
+      directory: facts[:directory]
     }).(link)
   end
 
@@ -71,6 +72,27 @@ defmodule BtAttach.RepositoryFilesTest do
           "a%0d%0ab"
         ],
         do: assert(github(out) == nil, out)
+  end
+
+  test "in a package below the top a path counts from its directory" do
+    facts = [address: "https://github.com/me/mono", directory: "libs/http"]
+    files = "https://github.com/me/mono/blob/HEAD/"
+    assert resolve("docs/guide.md", facts) == files <> "libs/http/docs/guide.md"
+    assert resolve("../other/README.md#a", facts) == files <> "libs/other/README.md#a"
+    assert resolve("../../LICENSE", facts) == files <> "LICENSE"
+    assert resolve("/docs/guide.md", facts) == files <> "docs/guide.md"
+    assert resolve("#usage", facts) == files <> "libs/http/README.md#usage"
+    assert resolve("../../../x", facts) == nil
+    assert resolve("/../x", facts) == nil
+
+    # A directory can be called anything, and is no address yet.
+    odd = Keyword.put(facts, :directory, "a b/%2e%2e/c#?")
+    assert resolve("x.md", odd) == files <> "a%20b/%252e%252e/c%23%3F/x.md"
+
+    # The build makes none of these.
+    for none <- ["", "/", "../x", "a/../../b", "a//b", String.duplicate("a", 501)] do
+      assert resolve("x.md", Keyword.put(facts, :directory, none)) == files <> "x.md"
+    end
   end
 
   test "a whole address stays as it is" do

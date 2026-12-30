@@ -6085,7 +6085,13 @@ defmodule BtAttachWeb.NextLiveTest do
         Enum.map(rows, fn
           %{"name" => "HTTP"} = row ->
             page = "https://github.com/me/http"
-            %{row | "repository" => page, "fetched_from" => page, "fetched_commit" => commit}
+
+            Map.merge(row, %{
+              "repository" => page,
+              "fetched_from" => page,
+              "fetched_commit" => commit,
+              "repository_directory" => "libs/HTTP"
+            })
 
           row ->
             row
@@ -6110,7 +6116,7 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".readme details .doc-plain", ~s|(docs/guide.md "hm")|)
       refute has_element?(view, ".readme p.mute")
 
-      files = "https://github.com/me/http/blob/#{commit}"
+      files = "https://github.com/me/http/blob/#{commit}/libs/HTTP"
       link = &~s(.readme .doc a[href="#{files}/#{&1}"][target="_blank"][rel~="noopener"])
       assert has_element?(view, link.("docs/guide.md"), "the guide")
       # It would tell somebody else that it was opened.

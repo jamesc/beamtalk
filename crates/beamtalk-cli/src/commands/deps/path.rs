@@ -21,11 +21,11 @@ use tracing::info;
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_package::manifest;
 
-use crate::commands::app_file::FetchedFrom;
 use crate::commands::build::PackageSurface;
 use crate::commands::build::compile_loop::{
     CollectCore, CompileSession, UnitScope, compile_package_sources, derive_units,
 };
+use crate::commands::package_origin::{FetchedFrom, PackageOrigin};
 
 /// A resolved dependency with its compiled ebin path and class index.
 #[derive(Debug)]
@@ -838,7 +838,11 @@ fn generate_dependency_app_file(
             .application
             .as_ref()
             .map(|a| a.supervisor.as_str()),
-        fetched_from,
+        Some(&PackageOrigin::of(
+            dep_root,
+            full_manifest.package.repository.as_deref(),
+            fetched_from,
+        )),
     )?;
 
     // Generate per-package corpus files for MCP discovery.
