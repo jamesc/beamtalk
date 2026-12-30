@@ -150,17 +150,21 @@ defmodule BtAttachWeb.Live.Next.Branch do
     do: push_is(socket, state: :asks, main: main)
 
   def pushed(socket, {:ok, {:ok, %{pushed: true, page: page}}}),
-    do: socket |> push_is(state: nil, page: page) |> load()
+    do: socket |> push_is(state: nil, page: page) |> look_now()
 
   def pushed(socket, {:ok, {:error, :push_not_here}}),
     do:
       push_is(socket, state: nil, error: "This IDE can be reached by others, so it doesn't push.")
 
   def pushed(socket, {:ok, other}),
-    do: socket |> push_is(state: nil, error: Code.error_text(other)) |> load()
+    do: socket |> push_is(state: nil, error: Code.error_text(other)) |> look_now()
 
   def pushed(socket, {:exit, _reason}),
     do: push_is(socket, state: nil, error: "The push stopped before it had an answer.")
+
+  # With the files, if the branch was switched during the push.
+  defp look_now(socket),
+    do: looked(socket, {:ok, Facade.dispatch(:git_branch, %{}, RequestContext.build(socket))})
 
   defp push_is(socket, changed),
     do: assign(socket, :push, Map.merge(socket.assigns.push, Map.new(changed)))

@@ -4035,6 +4035,20 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "#push-asks")
     end
 
+    test "a branch switched during the push comes with its files", %{conn: conn} do
+      only_here()
+      git_branch("fix", "origin", "main", %{unpushed: 1})
+      view = open(conn, "/next/changes")
+      Stub.set_git_push({:ok, %{pushed: true, remote: "origin", main: "main", page: nil}})
+      git_branch("other", "origin", "main")
+      git_file("src/other.bt", :modified, :unmodified)
+      view |> element("#push") |> render_click()
+      render_async(view)
+      assert has_element?(view, "#branch .mono", "other")
+      assert has_element?(view, ".file", "src/other.bt")
+      refute has_element?(view, "#branch", "Pushed to")
+    end
+
     test "a yes counts only for the branch that was asked about", %{conn: conn} do
       only_here()
       git_branch("fix", "origin", "main", %{unpushed: 1})
