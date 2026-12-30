@@ -413,14 +413,6 @@ do_sync_project_clean(
     %% protocol.
     Pending = beamtalk_workspace_meta:stale_uses(),
     {FileUses, OtherUses} = protocol_uses(Protocols, Pending, AllBtFiles, PackageName),
-    %% Those are found not to compile once the protocol is gone.
-    Declared = [N || #{defined := Defined} <- ChangedInfos, {protocol, N} <- Defined],
-    UsesOfGone = [
-        Use
-     || {_, Protocol} = Use <- OtherUses,
-        lists:any(fun(P) -> lists:member(Protocol, maps:get(P, Tracked, [])) end, DeletedBt),
-        not lists:member(Protocol, Declared)
-    ],
     Recompiled =
         case RecompileAll of
             false -> [P || P <- UnchangedBt, is_map_key(P, FileUses)];
@@ -448,6 +440,9 @@ do_sync_project_clean(
         defined => [now_named(N) || N <- AllDefined, is_binary(N)],
         needs => [N || #{needs := Needs} <- BatchInfos, N <- Needs, is_binary(N)]
     }),
+    %% Compiled again once the protocol is gone: until then they are up to date.
+    GoneProtocols = beamtalk_workspace_sync_removal:protocols(Gone, Tracked),
+    UsesOfGone = [Use || {_, Protocol} = Use <- OtherUses, lists:member(Protocol, GoneProtocols)],
     %% Before compiling any native .erl, regenerate the
     %% beamtalk_classes.hrl header from the live class→module index so native
     %% modules that `-include("beamtalk_classes.hrl")` build against the current
@@ -521,7 +516,12 @@ do_sync_project_clean(
             Others = reload_other_users(OtherUses -- UsesOfGone, LoadWait),
             {Loaded, Others, recompile_subclasses(LoadWait)}
         end),
-    #{files := Removed, dependencies := LessDependencies, warnings := RemovalWarnings} =
+    #{
+        files := Removed,
+        dependencies := LessDependencies,
+        warnings := RemovalWarnings,
+        kept := Kept
+    } =
         case {Stopped, NativeErrors ++ FileErrors ++ LoadedOtherErrors ++ SubclassErrors} of
             {[], []} ->
                 beamtalk_workspace_sync_removal:remove(Gone, LoadWait);
@@ -536,10 +536,11 @@ do_sync_project_clean(
     DeletedCount = length(Removed),
     {{GoneErrors, GoneStale}, GoneWarnings} =
         beamtalk_refactor_support:collect_changelog_warnings(fun() ->
-            reload_other_users(
-                [Use || {_, Protocol} = Use <- UsesOfGone, not is_loaded({protocol, Protocol})],
-                LoadWait
-            )
+            case Kept of
+                %% For the sync that removes them.
+                true -> {[], UsesOfGone};
+                false -> reload_other_users(UsesOfGone, LoadWait)
+            end
         end),
     OtherErrors = LoadedOtherErrors ++ GoneErrors,
     OtherStale = LoadedOtherStale ++ GoneStale,

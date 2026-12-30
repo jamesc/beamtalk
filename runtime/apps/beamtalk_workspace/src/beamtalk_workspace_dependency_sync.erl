@@ -117,6 +117,7 @@ the whole sync is refused instead, before anything is loaded.
     rows := [#code{}],
     modules := [module()],
     classes := [binary()],
+    protocols := [binary()],
     sources := [file:filename()]
 }.
 %% Of `code:prepare_loading/1`; `none` for no modules.
@@ -1435,6 +1436,7 @@ gone(BuildDir, Rows) ->
             {Class, _} <- superclasses(Binary),
             beamtalk_class_metadata:lookup_module(Class) =:= {ok, Module}
         ],
+        protocols => lists:append([Ps || #code{protocols = Ps} <- Rows]),
         sources => [Source || #code{source = Source} <- Rows, Source =/= undefined]
     }.
 
@@ -1444,11 +1446,19 @@ such as a file that could not be loaded, only a module goes whose class is in an
 Answers the dependencies that something was removed of, and warnings about what stays.
 """.
 -spec remove_gone(gone(), [binary()]) -> #{removed := [binary()], warnings := [binary()]}.
+remove_gone(#{rows := []}, _Reasons) ->
+    #{removed => [], warnings => []};
 remove_gone(#{build_dir := BuildDir, rows := Gone}, Reasons) ->
+    Protocols = registered_protocols(),
+    Edits = live_edits([], Protocols),
     {Removed, Warnings, Dropped} = remove_all(Gone, Reasons),
+    ok = bring_back(still_tracked(Protocols)),
     Owners = lists:usort(owners(Removed)),
     ok = refresh_metadata(BuildDir, Owners),
-    #{removed => Owners, warnings => retire_changes(changed(Dropped)) ++ Warnings}.
+    #{
+        removed => Owners,
+        warnings => retire(Edits, Dropped) ++ retire_changes(changed(Dropped)) ++ Warnings
+    }.
 
 %% `kept`: its code stays until the workspace ends, as a hidden block could need it.
 -type removal() ::

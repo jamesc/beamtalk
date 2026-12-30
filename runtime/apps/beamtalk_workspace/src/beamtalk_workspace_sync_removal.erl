@@ -26,7 +26,7 @@ so the next sync finds them deleted again and tries again.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
--export([new/1, compile_options/1, class_names/1, modules/1, remove/2, keep/2]).
+-export([new/1, compile_options/1, class_names/1, modules/1, protocols/2, remove/2, keep/2]).
 
 -export_type([gone/0]).
 
@@ -45,8 +45,10 @@ so the next sync finds them deleted again and tries again.
 }.
 
 %% What is over once a sync has removed what it could: the files that need no more care, and the
-%% dependencies that lost something.
--type removed() :: #{files := [string()], dependencies := [binary()], warnings := [binary()]}.
+%% dependencies that lost something. `kept` tells that a protocol that goes can still be there.
+-type removed() :: #{
+    files := [string()], dependencies := [binary()], warnings := [binary()], kept := boolean()
+}.
 
 -doc """
 What is gone: the project's deleted `files` and `natives`, and what `load_changed/3` found gone in
@@ -106,6 +108,14 @@ class_names(#{hidden := Hidden}) -> Hidden.
 -spec modules(gone()) -> [module()].
 modules(#{modules := Modules}) -> Modules.
 
+-doc """
+The names of the protocols that go. `Tracked` are those of the project's files. One can also be in
+another file or package.
+""".
+-spec protocols(gone(), #{string() => [binary()]}) -> [binary()].
+protocols(#{files := Files, dependencies := #{protocols := OfDependencies}}, Tracked) ->
+    OfDependencies ++ [P || File <- Files, P <- maps:get(File, Tracked, [])].
+
 -doc "The options of the compiles of the sync (`beamtalk_compiler_server:compile/2`).".
 -spec compile_options(gone()) ->
     #{
@@ -122,7 +132,7 @@ Remove what is gone and nothing uses. Every file of the sync is loaded.
 """.
 -spec remove(gone(), beamtalk_repl_loader_support:load_wait()) -> removed().
 remove(#{files := [], natives := [], dependencies := #{rows := []}}, _LoadWait) ->
-    #{files => [], dependencies => [], warnings => []};
+    #{files => [], dependencies => [], warnings => [], kept => false};
 remove(#{native_modules := Natives} = Gone, LoadWait) ->
     remove_unless(Gone, fun() ->
         case old_code_users(Natives, LoadWait) of
@@ -137,7 +147,7 @@ Only the module that a class was in goes, when another module has the class now.
 """.
 -spec keep(gone(), binary()) -> removed().
 keep(#{files := [], natives := [], dependencies := #{rows := []}}, _Reason) ->
-    #{files => [], dependencies => [], warnings => []};
+    #{files => [], dependencies => [], warnings => [], kept => false};
 keep(Gone, Reason) ->
     remove_unless(Gone, fun() -> [Reason] end).
 
@@ -206,6 +216,7 @@ remove_unless(
     #{
         files => (Files ++ Natives) -- [File || {File, _, _} <- Refused ++ Stay],
         dependencies => Owners,
+        kept => Blocked =/= [],
         warnings => MovedWarnings ++
             [stays_text([Text], Reason) || {_, Text, Reason} <- Refused] ++
             [
