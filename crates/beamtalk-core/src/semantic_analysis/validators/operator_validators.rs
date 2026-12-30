@@ -70,7 +70,8 @@ pub(crate) fn check_non_overridable_operator_methods(
     }
 }
 
-/// Reject a method that the compiler answers itself, instance or class side: in
+/// Reject a method that the compiler answers itself, instance or class side
+/// (`error:` on the instance side only: a class may define its own): in
 /// a class body, a standalone `Foo >> isNil` (also an extension), a protocol's
 /// provided method, or what the fields of a value class define. The equality
 /// operators have their own error,
@@ -96,14 +97,21 @@ pub(crate) fn check_compiler_answered_methods(
     };
     let refused =
         |method: &&MethodDefinition| refused_name(&method.selector) && !method.is_primitive_body();
+    let refused_in_instances = |method: &&MethodDefinition| {
+        refused(method) || (method.selector.is_answered_by_compiler_for_instances() && !stdlib_mode)
+    };
     for protocol in &module.protocols {
-        for method in protocol.provided_methods.iter().filter(refused) {
+        for method in protocol
+            .provided_methods
+            .iter()
+            .filter(refused_in_instances)
+        {
             let by = DefinedBy::Protocol(&protocol.name.name);
             diagnostics.push(answered_error(&method.selector, method.head_span(), by));
         }
     }
     for class in &module.classes {
-        for method in class.methods.iter().filter(refused) {
+        for method in class.methods.iter().filter(refused_in_instances) {
             let Some(origin) = trait_origin(class, method, hierarchy) else {
                 diagnostics.push(answered_error(
                     &method.selector,
@@ -141,8 +149,14 @@ pub(crate) fn check_compiler_answered_methods(
             }
         }
     }
-    for method in module.method_definitions.iter().map(|m| &m.method) {
-        if refused(&method) {
+    for definition in &module.method_definitions {
+        let method = &definition.method;
+        let is_refused = if definition.is_class_method {
+            refused(&method)
+        } else {
+            refused_in_instances(&method)
+        };
+        if is_refused {
             diagnostics.push(answered_error(
                 &method.selector,
                 method.head_span(),
@@ -251,6 +265,14 @@ fn answered_error(selector: &MessageSelector, span: Span, by: DefinedBy) -> Diag
             format!(
                 "Give the {rename} a name of its own, such as `cacheKey`, or store the class's \
                  data in one normal form so that equal values are built the same way."
+            ),
+        )
+    } else if selector.is_answered_by_compiler_for_instances() {
+        (
+            format!("`{name}` sent to an object always raises, without asking the object"),
+            format!(
+                "Give the {rename} a name of its own, and send that one instead. Only a class \
+                 can answer it: `class {name} …`."
             ),
         )
     } else {

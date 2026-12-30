@@ -1,0 +1,35 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7410: a `^` after its method has ended says so, and an interpolation shows
+// a character that is written there as text.
+
+TestCase subclass: Bt7410MessagesTest
+
+  // --- `^` after the method has ended ---------------------------------------
+  testLateReturnIsARuntimeError =>
+    self should: [Bt7410BlockKeeper returning value: 3] raise: #runtime_error
+    self should: [Bt7410BlockKeeper runLate] raise: #runtime_error
+
+  testReturnInTimeStillAnswers =>
+    self assert: Bt7410BlockKeeper inTime equals: 2
+
+  // --- Characters in an interpolation ---------------------------------------
+  testCharacterInInterpolation =>
+    self assert: "{$a}" equals: "a"
+    self assert: "<{$a}{$b uppercase}{Character value: 67}>" equals: "<aBC>"
+    small := 1 < 2
+    self assert: "{small ifTrue: [$x] ifFalse: [$y]}" equals: "x"
+    self assert: "{"{$é}"}" equals: "é"
+
+  testCharacterInInterpolationInABlock =>
+    self assert: (#(1, 2) collect: [:i | "{i}{$a}"]) equals: #("1a", "2a")
+
+  testDisplayStringOfACharacter =>
+    self assert: $a displayString equals: "a"
+    self assert: $a printString equals: "$a"
+
+  testCharacterInAVariableIsStillAnInteger =>
+    x := $a
+    self assert: "{x}" equals: "97"
+    self assert: "{Bt7410BlockKeeper conditionally: true}" equals: "97"

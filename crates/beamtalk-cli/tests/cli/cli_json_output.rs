@@ -595,6 +595,37 @@ fn check_json_reports_an_alias_collision_once_in_the_declaring_file() {
     );
 }
 
+/// BT-7404: a cycle among a package's aliases is reported once, at the
+/// declaration, not in every file at a line of another one.
+#[test]
+fn check_json_reports_an_alias_cycle_once_in_the_declaring_file() {
+    let project = cli_common::fixture_project();
+    let src = project.path().join("src");
+    std::fs::write(
+        src.join("Aliases.bt"),
+        "// a cycle\n\ntype Loop = Loop | Integer\n",
+    )
+    .unwrap();
+    std::fs::write(src.join("Mine.bt"), "type Mine = Integer\n").unwrap();
+    std::fs::write(src.join("Plain.bt"), "Object subclass: Plain\n  foo => 1\n").unwrap();
+    let (code, json, _) = run_json(project.path(), &["check", "--format", "json"]);
+    assert_eq!(code, 1, "{json}");
+    let cycles: Vec<(&str, u64)> = json["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| {
+            d["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("type alias cycle"))
+        })
+        .map(|d| (d["file"].as_str().unwrap(), d["line"].as_u64().unwrap()))
+        .collect();
+    assert_eq!(cycles.len(), 1, "reported once: {json}");
+    assert!(cycles[0].0.ends_with("Aliases.bt"), "{cycles:?}");
+    assert_eq!(cycles[0].1, 3, "{cycles:?}");
+}
+
 #[test]
 fn check_rejects_unknown_format() {
     let project = cli_common::fixture_project();

@@ -100,6 +100,8 @@ routing_conformance_test_() ->
             fun guards_agree_with_is_kind_of/0},
         {"a deliberately broken guard is caught by the agreement check",
             fun broken_guard_is_caught/0},
+        {"a map pattern's guard knows the inside of every builtin collection",
+            fun builtin_collection_fields/0},
         {"rewritten selectors are rewritten before classification",
             fun rewritten_selectors_are_rewritten/0}
     ]}.
@@ -254,6 +256,34 @@ reserved_tuples_are_not_tuples() ->
             ?assertNotEqual('Tuple', beamtalk_primitive:class_of(Sample), TagBin)
         end,
         Tags
+    ).
+
+%% BT-7403: a map pattern matches no `Array`, `Set` or `Bag`. The compiler writes
+%% that test only for a pattern whose keys the collection holds, so the fixture has
+%% to name every key, and every collection that `is_builtin_collection/1` knows.
+builtin_collection_fields() ->
+    #{<<"builtin_collection_fields">> := Collections} = fixture(),
+    lists:foreach(
+        fun(#{<<"class">> := ClassBin, <<"fields">> := Fields, <<"sample">> := Sample}) ->
+            Value = eval(binary_to_list(Sample)),
+            ?assertEqual(binary_to_atom(ClassBin, utf8), beamtalk_tagged_map:class_of(Value)),
+            ?assert(beamtalk_tagged_map:is_builtin_collection(Value), ClassBin),
+            ?assertEqual(
+                lists:sort(['$beamtalk_class' | atoms(Fields)]), lists:sort(maps:keys(Value))
+            )
+        end,
+        Collections
+    ),
+    Named = [binary_to_atom(C, utf8) || #{<<"class">> := C} <- Collections],
+    ?assertEqual(
+        [],
+        [
+            Class
+         || Class <- beamtalk_class_registry:all_class_names(),
+            beamtalk_tagged_map:is_builtin_collection(#{'$beamtalk_class' => Class}),
+            Class =/= 'Dictionary',
+            not lists:member(Class, Named)
+        ]
     ).
 
 %% BT-4473: `beamtalk_behaviour_intrinsics:isKindOfBuiltin/3` answers the

@@ -1175,6 +1175,41 @@ fn an_alias_collision_goes_away_when_its_declaring_file_is_fixed() {
     );
 }
 
+/// BT-7404: a cycle is a fact about the package too, also one among two files:
+/// it is reported once, where it starts, and goes away when it is broken.
+#[test]
+fn an_alias_cycle_is_reported_once_in_the_declaring_file() {
+    let mut service = SimpleLanguageService::new();
+    let a = Utf8PathBuf::from("a_alias.bt");
+    let b = Utf8PathBuf::from("b_alias.bt");
+    let plain = Utf8PathBuf::from("plain.bt");
+    let mine = Utf8PathBuf::from("mine.bt");
+    service.update_file(a.clone(), "type Bc = Ab | Nil\n".to_string());
+    service.update_file(b.clone(), "\n\ntype Ab = Bc | Integer\n".to_string());
+    service.update_file(
+        plain.clone(),
+        "Object subclass: Plain\n  foo => 1\n".to_string(),
+    );
+    service.update_file(mine.clone(), "type Mine = Integer\n".to_string());
+    let cycles = |service: &SimpleLanguageService| -> Vec<(Utf8PathBuf, u32)> {
+        [&a, &b, &plain, &mine]
+            .into_iter()
+            .flat_map(|file| {
+                service
+                    .diagnostics(file)
+                    .into_iter()
+                    .filter(|d| d.message.contains("type alias cycle"))
+                    .map(|d| (file.clone(), d.span.start()))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    assert_eq!(cycles(&service), vec![(b.clone(), 2)]);
+
+    service.update_file(a.clone(), "type Bc = Nil\n".to_string());
+    assert_eq!(cycles(&service), Vec::new());
+}
+
 /// The `Shared` collision diagnostics in `file`, as `(message, line)`.
 fn shared_collisions_in(service: &SimpleLanguageService, file: &Utf8PathBuf) -> Vec<String> {
     service

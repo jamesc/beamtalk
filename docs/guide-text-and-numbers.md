@@ -97,13 +97,14 @@ Character value: 65       // => $A
 (true ifTrue: [Character value: (48 + 6)] ifFalse: [0]) asString  // => "6"
 ```
 
-**At run time a Character is an Integer.** Nothing tells `$a` from `97`. The value acts as a `Character` only where the compiler sees one written: a literal, `Character value:`, `uppercase` and `lowercase` sent to these, and a conditional whose two branches both answer one, or whose condition is a literal `true` or `false`. Everywhere else it acts as an `Integer`: `class` answers `Integer` and `printString` the number. That is so for:
+**At run time a Character is an Integer.** Nothing tells `$a` from `97`. The value acts as a `Character` only where the compiler sees one written: a literal, `Character value:`, `uppercase` and `lowercase` sent to these, an interpolation of one of these (`"{$a}"` is `"a"`), and a conditional whose two branches both answer one, or whose condition is a literal `true` or `false`. Everywhere else it acts as an `Integer`: `class` answers `Integer` and `printString` the number. That is so for:
 
 - a variable (`x := $a`), a parameter or a field, also if declared `:: Character`;
 - an element of a collection, or a block parameter;
 - the answer of a method of your own, also with `-> Character`;
-- a conditional with one block and a condition that isn't a literal, `c ifTrue: [$A]`;
-- a character in an interpolation: `"{$a}"` is `"97"`, so write `{$a asString}`.
+- a conditional with one block and a condition that isn't a literal, `c ifTrue: [$A]`.
+
+An interpolation is no exception: with `x := $a`, `"{x}"` is `"97"`.
 
 `Character value:` gives the character back:
 
@@ -111,6 +112,7 @@ Character value: 65       // => $A
 x := $a
 x class                          // => Integer
 x printString                    // => "97"
+"{$a}{$b uppercase}{x}"           // => "aB97"
 (Character value: x) printString // => "$a"
 #($a) first printString          // => "97"
 (Character value: #($a) first) printString // => "$a"

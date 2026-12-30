@@ -161,3 +161,36 @@ fn only_the_root_classes_and_nil_define_them_in_the_standard_library() {
         }
     }
 }
+
+/// BT-7410: `error:` sent to an instance raises at the send, so only a class
+/// may define it.
+#[test]
+fn error_is_refused_on_the_instance_side_only() {
+    for src in [
+        "Value subclass: Tag\n  error: m => m\n",
+        "Actor subclass: Tag\n  error: m => m\n",
+        "Object subclass: Tag\n\nTag >> error: m => m\n",
+        "Integer >> error: m => m\n",
+        "Protocol define: Tagged\n  error: m -> Object => m\n",
+    ] {
+        let found = errors(src, false);
+        assert!(
+            found.len() == 1
+                && found[0].starts_with("`error:` cannot be defined")
+                && found[0].contains("always raises"),
+            "{src}: {found:#?}"
+        );
+        assert!(errors(src, true).is_empty(), "{src}");
+    }
+    for src in [
+        "Object subclass: Tag\n  class error: m => m\n",
+        "Object subclass: Tag\n\nTag class >> error: m => m\n",
+        // The constructor `Tag error: 2` is on the class side.
+        "Value subclass: Tag\n  field: error = 1\n",
+        "Protocol define: Tagged\n  error: m -> Object\n",
+        "Object subclass: Tag\n  error: m code: c => m\n",
+    ] {
+        let found = errors(src, false);
+        assert!(found.is_empty(), "{src}: {found:#?}");
+    }
+}

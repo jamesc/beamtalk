@@ -95,3 +95,40 @@ fn inlined_selectors_match_the_runtime_fixture() {
          answer a new one in `from_reference/3`, or list it under `not_answered`"
     );
 }
+
+/// BT-7410: `error:` raises where it is sent to an instance, and is a send to
+/// what may be a class.
+#[test]
+fn selectors_answered_for_instances_match_the_runtime_fixture() {
+    let path = beamtalk_workspace::cargo_workspace_root!().join(FIXTURE);
+    let text = std::fs::read_to_string(&path).expect("read fixture");
+    let fixture: serde_json::Value = serde_json::from_str(&text).expect("parse fixture");
+    let listed: Vec<&str> = fixture["answered_for_instances"]
+        .as_array()
+        .expect("list")
+        .iter()
+        .map(|s| s.as_str().expect("selector"))
+        .collect();
+    assert_eq!(listed, ["error:"]);
+    for selector in listed {
+        let message = send_of(selector).split_off(2);
+        let core = |receiver: &str| {
+            let source = format!("Object subclass: Probe\n  probe: x => {receiver} {message}\n");
+            generate_module(&parse_source(&source), CodegenOptions::new("probe"))
+                .unwrap_or_else(|e| panic!("`{selector}` does not compile: {e}"))
+        };
+        let sends = |core: &str| core.contains("'beamtalk_message_dispatch':'send'");
+        assert!(!sends(&core("self")), "`self {message}` is a send");
+        assert!(sends(&core("x")), "`x {message}` can't reach a class");
+
+        let module = probe(selector);
+        let Expression::MessageSend {
+            selector: parsed, ..
+        } = &module.classes[0].methods[0].body[0].expression
+        else {
+            panic!("`{selector}` is not a send");
+        };
+        assert!(parsed.is_answered_by_compiler_for_instances());
+        assert!(!parsed.is_answered_by_compiler());
+    }
+}

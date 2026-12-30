@@ -6,7 +6,7 @@
 //! by `routing_table_tests.rs` (BT-4292). Do not edit: change the fixture and
 //! run `ROUTING_TABLE_BLESS=1 cargo test -p beamtalk-codegen --lib routing_table`.
 
-use super::{Guard, Representation, ReservedTupleTag, RoutingRow};
+use super::{BuiltinCollection, Guard, Representation, ReservedTupleTag, RoutingRow};
 
 #[rustfmt::skip]
 pub(super) static ROUTING_ROWS: &[RoutingRow] = &[
@@ -45,6 +45,13 @@ pub(super) static RESERVED_TUPLE_TAGS: &[ReservedTupleTag] = &[
     ReservedTupleTag { tag: "$beamtalk_class", size: 2 },
     ReservedTupleTag { tag: "$beamtalk_metaclass", size: 2 },
     ReservedTupleTag { tag: "beamtalk_supervisor", size: 4 },
+];
+
+#[rustfmt::skip]
+pub(super) static BUILTIN_COLLECTIONS: &[BuiltinCollection] = &[
+    BuiltinCollection { class: "Array", fields: &["data"] },
+    BuiltinCollection { class: "Set", fields: &["elements"] },
+    BuiltinCollection { class: "Bag", fields: &["counts"] },
 ];
 
 /// Selectors the dynamic entry point rewrites before classifying the receiver.

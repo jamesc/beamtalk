@@ -371,6 +371,7 @@ impl CoreErlangGenerator {
                 return Err(CodeGenError::ValueSelfMutationLostAcrossNestedLoop {
                     mutation,
                     location: self.location_label(expr.span()),
+                    span: expr.span(),
                 });
             }
             self.reject_unthreadable_value_self_field_write(expr, self.is_field_assignment(expr))?;
@@ -461,6 +462,7 @@ impl CoreErlangGenerator {
         Err(CodeGenError::field_assignment_in_unsupported_block(
             field,
             self.location_label(write.span()),
+            write.span(),
         ))
     }
 
@@ -616,6 +618,7 @@ impl CoreErlangGenerator {
         Err(CodeGenError::field_assignment_in_unsupported_block(
             &field,
             self.location_label(expr.span()),
+            expr.span(),
         ))
     }
 

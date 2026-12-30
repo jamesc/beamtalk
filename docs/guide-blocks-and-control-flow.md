@@ -55,7 +55,7 @@ Finder new validate: ""                 // => "empty"
 
 - **The type of every `^`** is checked against the declared return type of the method, also in a block that the method stores or returns: `[:x | ^x]` answers the method, not the block's caller.
 - **A block that isn't run where it is written keeps the old values.** So a `^` in it that reads a local which the method assigns later, or in the loop that makes the block, is a compile error, even if the block in fact runs before the assignment. In the REPL that holds for every workspace variable. Pass the value in, `[:v | ^v] value: t`, or write the block where it runs.
-- **After the method has ended,** a `^` in a block that it stored or answered raises an error when the block runs.
+- **After the method has ended,** a `^` in a block that it stored or answered raises a `RuntimeError` when the block runs: "The method that this `^` returns from has ended, or runs in another process." End such a block with the value, without `^`.
 - **Deep recursion:** in an instance method of a value, or in a class method, a send that is the last thing the method does runs in constant stack, a million levels deep too: `n == 0 ifTrue: [0] ifFalse: [self again: n - 1]`.
   - `^self again: n - 1` does so as well in a guard with one block, such as `n == 0 ifFalse: [^self again: n - 1]`. Every other `^` in a block of the method must stand in such a guard too.
   - The conditions must be known to be a `Boolean`: an `==` or `=:=` comparison, a comparison of typed numbers, or a send to a method with a declared `-> Boolean`. A guard that only answers a literal, a variable or a field may have any condition.
@@ -265,7 +265,8 @@ TestCase subclass: SumTest
 
 - **A field write is allowed** directly in the block of `ifTrue:`, `ifFalse:` (also with two blocks), a loop, `do:`, `collect:`, `inject:into:`, `on:do:`, `ensure:` and `[…] value`. A `do:`, `collect:` or `inject:into:` with the write may also be a statement in the block of an `ifTrue:` or `ifFalse:`.
 - **It is a compile error** in `ifNil:`, `and:`, `select:` and the other collection messages, `Result tryDo:`, a `match:` arm, a stored or passed block, and in a conditional or loop inside the block of a `do:` or a loop.
-- **Don't move the write into a helper method,** although the compiler's hint suggests it. `self addToSum: 1` changes a copy, and the caller's field keeps its value, without an error.
+- **`beamtalk check` reports it too,** with the fix from the example: collect in a local, then assign the field.
+- **Don't move the write into a helper method.** `self addToSum: 1` changes a copy, and the caller's field keeps its value, without an error.
 
 ### Blocks in an Actor
 

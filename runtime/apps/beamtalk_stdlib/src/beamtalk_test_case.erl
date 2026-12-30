@@ -926,6 +926,8 @@ format_test_error(Class, Reason, Stacktrace) ->
 -spec error_head(atom(), term()) -> binary().
 error_head(error, Reason) ->
     decode_beam_error(Reason);
+error_head(throw, Nlr) when ?IS_NLR(Nlr) ->
+    beamtalk_error:format_safe(Nlr);
 error_head(throw, Reason) ->
     iolist_to_binary([<<"throw: ">>, decode_beam_error(Reason)]);
 error_head(exit, Reason) ->
