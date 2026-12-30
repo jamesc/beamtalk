@@ -1549,7 +1549,7 @@ with_stderr(Base, Extra) ->
     %% Made text first: `string:trim/1` crashes on other bytes.
     case string:trim(printable(Extra)) of
         <<>> -> Base;
-        Trimmed -> <<Base/binary, ": ", Trimmed/binary>>
+        Trimmed -> <<(printable(Base))/binary, ": ", Trimmed/binary>>
     end.
 
 %% Split NUL-terminated records, dropping empty records.
