@@ -316,7 +316,8 @@ fn pending_change(entry: &serde_json::Value) -> serde_json::Value {
     ];
     let is_file = entry["kind"] == "file";
     KEYS.iter()
-        .filter(|key| !entry[**key].is_null() && !(is_file && **key == "diff"))
+        .filter(|key| !(is_file && **key == "diff"))
+        .filter(|key| !entry[**key].is_null())
         .map(|key| ((*key).to_string(), entry[*key].clone()))
         .collect::<serde_json::Map<_, _>>()
         .into()
