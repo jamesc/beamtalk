@@ -17,10 +17,12 @@ every_module_in_use_is_named_test() ->
     Modules = [module(N) || N <- lists:seq(1, ?MODULES)],
     [First | _] = Modules,
     Last = lists:last(Modules),
+    Compiled = [compile(M) || M <- Modules],
+    Load = fun() -> [ok = beamtalk_test_module:load_binary(M, B) || {M, B} <- Compiled] end,
     try
-        lists:foreach(fun load/1, Modules),
+        Load(),
         Holders = [hold(M) || M <- [First, Last]],
-        lists:foreach(fun load/1, Modules),
+        Load(),
         {in_use, InUse} = beamtalk_repl_loader_support:await_old_code_unused(Modules),
         ?assertEqual([First, Last], [M || {M, _} <- InUse]),
         [
@@ -39,8 +41,8 @@ no_modules_are_unused_test() ->
 module(N) ->
     list_to_atom("bt7470_old_code_" ++ integer_to_list(N)).
 
-load(Module) ->
-    ok = beamtalk_test_module:load(Module, [
+compile(Module) ->
+    {Module, _} = beamtalk_test_module:compile([
         ["-module(", atom_to_list(Module), ").\n"],
         "-export([wait/1]).\n",
         "wait(Test) -> Test ! {waits, self()}, receive stop -> ok end.\n"

@@ -19,9 +19,10 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
 -define(OLD_CODE_WAIT_MS, 500).
 -define(NOT_PURGED_RETRIES, 25).
 -define(NOT_PURGED_RETRY_MS, 20).
-%% How many modules the processes are asked about at once: more cost memory for the answers, and
-%% save little.
+%% How many modules the processes are asked about at once, and how many answers may be under way: in
+%% a node with many processes, fewer modules.
 -define(OLD_CODE_BATCH, 64).
+-define(OLD_CODE_ANSWERS, 20000).
 %% How many processes a message about old code names.
 -define(SHOWN_HOLDERS, 5).
 
@@ -686,7 +687,8 @@ await_old_code_unused(Modules) ->
 in_use([]) ->
     [];
 in_use(Modules) ->
-    {Batch, Rest} = lists:split(min(?OLD_CODE_BATCH, length(Modules)), Modules),
+    Most = max(1, ?OLD_CODE_ANSWERS div erlang:system_info(process_count)),
+    {Batch, Rest} = lists:split(lists:min([?OLD_CODE_BATCH, Most, length(Modules)]), Modules),
     Held = [M || {_Pid, M} <- holders([M || M <- Batch, erlang:check_old_code(M)])],
     [M || M <- Batch, lists:member(M, Held)] ++ in_use(Rest).
 
@@ -821,28 +823,27 @@ old_code_holders(ModuleName) ->
 
 %% The processes still running old code of one of `Modules`, each with the module. Each process
 %% answers for itself, once it is scheduled. So all are asked before the first answer is awaited: one
-%% after the other, a busy machine takes a turn of its scheduler for each process (BT-7470).
+%% after the other, a busy machine takes a turn of its scheduler for each process (BT-7470). The
+%% answers are taken as they come: to look for a certain one passes over all that came before it.
 -spec holders([atom()]) -> [{pid(), atom()}].
 holders([]) ->
     [];
 holders(Modules) ->
+    Tag = make_ref(),
     Asked = [
-        {P, M, ask_for_old_code(P, M)}
+        async = erlang:check_process_code(P, M, [{async, {Tag, P, M}}])
      || P <- processes(), P =/= self(), M <- Modules
     ],
-    [
-        {P, M}
-     || {P, M, Ref} <- Asked,
-        receive
-            {check_process_code, Ref, Holds} -> Holds =:= true
-        end
-    ].
+    lists:sort(collect_holders(Tag, length(Asked), [])).
 
--spec ask_for_old_code(pid(), atom()) -> reference().
-ask_for_old_code(Pid, ModuleName) ->
-    Ref = make_ref(),
-    async = erlang:check_process_code(Pid, ModuleName, [{async, Ref}]),
-    Ref.
+-spec collect_holders(reference(), non_neg_integer(), [{pid(), atom()}]) -> [{pid(), atom()}].
+collect_holders(_Tag, 0, Held) ->
+    Held;
+collect_holders(Tag, Left, Held) ->
+    receive
+        {check_process_code, {Tag, P, M}, true} -> collect_holders(Tag, Left - 1, [{P, M} | Held]);
+        {check_process_code, {Tag, _, _}, _} -> collect_holders(Tag, Left - 1, Held)
+    end.
 
 -doc """
 The error for a load that kept finding old code of `ModuleName` (BT-5724): it
