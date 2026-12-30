@@ -151,7 +151,7 @@ for (const kind of ["chromium", "webkit"]) {
       assert.deepEqual(await painted(text + orange), ["I looked at the class"])
       assert.deepEqual(await painted(text), [])
       assert.deepEqual(await painted(`<div style="background:#15171a;color:#eceef0">${text}</div>`), [])
-      const bar = `<div style="position:fixed;top:0;left:0;right:0;height:25px;background:#1c2a45"></div>`
+      const bar = `<div style="position:fixed;top:0;left:0;right:0;height:22px;background:#1c2a45"></div>`
       const under = `<body style="margin:14px;background:#15171a;color:#eceef0">${text}${bar}`
       assert.deepEqual(await painted(under), [])
     })
