@@ -198,7 +198,14 @@ defmodule BtAttach.FacadeTest do
 
     def git_stage(path), do: record({:git_stage, path}) && {:ok, nil}
     def git_unstage(path), do: record({:git_unstage, path}) && {:ok, nil}
-    def git_commit(message), do: record({:git_commit, message}) && {:ok, nil}
+    def git_commit(message, branch), do: record({:git_commit, message, branch}) && {:ok, nil}
+
+    def git_branch,
+      do: record({:git_branch}) && {:ok, %{name: "main", remote: "origin", main: "main"}}
+
+    def git_new_branch(name),
+      do: record({:git_new_branch, name}) && {:ok, %{name: name, hook: nil}}
+
     def git_revert_file(path), do: record({:git_revert_file, path}) && {:ok, nil}
 
     # BT-2590: the autoflush flag read returns a bare boolean (not a tuple).
@@ -243,13 +250,13 @@ defmodule BtAttach.FacadeTest do
                      project_tests
                      senders implementors conforming_classes type_users
                      callers_of_native_module keyword_selector symbols
-                     git_status git_diff git_log
+                     git_status git_diff git_log git_branch
                      autoflush project project_text packages)a do
         assert Facade.capability(read) == :read, "#{read} should be :read"
       end
 
       # BT-2586: the mutating git ops alter the index/working tree/history → :save.
-      for save <- ~w(git_stage git_unstage git_commit git_revert_file)a do
+      for save <- ~w(git_stage git_unstage git_commit git_new_branch git_revert_file)a do
         assert Facade.capability(save) == :save, "#{save} should be :save"
       end
 
@@ -662,19 +669,25 @@ defmodule BtAttach.FacadeTest do
     test "mutating ops route to the client and pass their arg through" do
       assert Facade.dispatch(:git_stage, %{path: "a.bt"}) == {:ok, nil}
       assert Facade.dispatch(:git_unstage, %{path: "a.bt"}) == {:ok, nil}
-      assert Facade.dispatch(:git_commit, %{message: "wip"}) == {:ok, nil}
+      assert Facade.dispatch(:git_commit, %{message: "wip", branch: "main"}) == {:ok, nil}
+      assert {:ok, %{name: "fix"}} = Facade.dispatch(:git_new_branch, %{name: "fix"})
       assert Facade.dispatch(:git_revert_file, %{path: "a.bt"}) == {:ok, nil}
 
       assert {:git_stage, "a.bt"} in RecordingClient.calls()
       assert {:git_unstage, "a.bt"} in RecordingClient.calls()
-      assert {:git_commit, "wip"} in RecordingClient.calls()
+      assert {:git_commit, "wip", "main"} in RecordingClient.calls()
+      assert {:git_new_branch, "fix"} in RecordingClient.calls()
       assert {:git_revert_file, "a.bt"} in RecordingClient.calls()
     end
 
     test "a bad shape is invalid params, with no dist call" do
       assert Facade.dispatch(:git_diff, %{path: 42}) == {:error, :invalid_params}
       assert Facade.dispatch(:git_log, %{count: 0}) == {:error, :invalid_params}
-      assert Facade.dispatch(:git_commit, %{message: :nope}) == {:error, :invalid_params}
+      commit = %{message: :nope, branch: "main"}
+      assert Facade.dispatch(:git_commit, commit) == {:error, :invalid_params}
+      commit = %{message: "wip", branch: nil}
+      assert Facade.dispatch(:git_commit, commit) == {:error, :invalid_params}
+      assert Facade.dispatch(:git_new_branch, %{name: nil}) == {:error, :invalid_params}
       assert Facade.dispatch(:git_stage, %{path: nil}) == {:error, :invalid_params}
       assert RecordingClient.calls() == []
     end
@@ -692,14 +705,18 @@ defmodule BtAttach.FacadeTest do
       # Mutating ops are denied, with no dist call.
       assert Facade.dispatch(:git_stage, %{path: "a.bt"}, observer) == {:error, :unauthorized}
       assert Facade.dispatch(:git_unstage, %{path: "a.bt"}, observer) == {:error, :unauthorized}
-      assert Facade.dispatch(:git_commit, %{message: "wip"}, observer) == {:error, :unauthorized}
+      commit = %{message: "wip", branch: "main"}
+      assert Facade.dispatch(:git_commit, commit, observer) == {:error, :unauthorized}
+      assert Facade.dispatch(:git_new_branch, %{name: "x"}, observer) == {:error, :unauthorized}
+      assert {:ok, %{name: "main"}} = Facade.dispatch(:git_branch, %{}, observer)
 
       assert Facade.dispatch(:git_revert_file, %{path: "a.bt"}, observer) ==
                {:error, :unauthorized}
 
       refute Enum.any?(
                RecordingClient.calls(),
-               &(elem(&1, 0) in [:git_stage, :git_unstage, :git_commit, :git_revert_file])
+               &(elem(&1, 0) in ~w(git_stage git_unstage git_commit git_new_branch
+                                   git_revert_file)a)
              )
     end
   end

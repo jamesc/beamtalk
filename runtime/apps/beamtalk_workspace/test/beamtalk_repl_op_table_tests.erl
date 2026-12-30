@@ -90,6 +90,7 @@ mutating_ops_are_not_read_test() ->
             <<"cancel-tests">>,
             <<"git-stage">>,
             <<"git-commit">>,
+            <<"git-new-branch">>,
             <<"kill">>,
             <<"shutdown">>
         ]

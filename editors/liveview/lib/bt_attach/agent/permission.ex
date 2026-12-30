@@ -15,6 +15,7 @@ defmodule BtAttach.Agent.Permission do
   | a tool of a server that the person named (`BtAttach.Agent.Servers`), marked as reading | the person decides | yes | yes |
   | any other tool of such a server | the person decides | the person decides | the person decides |
   | the tools for the agent's own to-do list | yes | yes | yes |
+  | `ToolSearch`, if the person named a server: it only reads descriptions of tools | yes | yes | yes |
   | everything else, which it should not have | no | no | no |
 
   Such a server brings in what others wrote, and that can mislead the agent. Once one was
@@ -43,7 +44,7 @@ defmodule BtAttach.Agent.Permission do
   This is consent and no wall: code that was allowed can do whatever the person can.
   """
 
-  alias BtAttach.Agent.{Servers, Todo, Tools}
+  alias BtAttach.Agent.{Claude, Servers, Todo, Tools}
 
   @prefix "mcp__beamtalk__"
 
@@ -66,6 +67,7 @@ defmodule BtAttach.Agent.Permission do
 
   # They write a list of Claude Code's own, and nothing of the project.
   @list_tools Todo.tools()
+  @tool_search Claude.tool_search()
 
   @type mode :: :ask | :auto
   @type rule :: mode() | :wary
@@ -85,7 +87,7 @@ defmodule BtAttach.Agent.Permission do
   @doc """
   The answer, or `{:ask, kind}`: the person has to decide. `reading` are the tools of
   `beamtalk-mcp` that only read, `servers` the names of the person's own servers, and `may`
-  the values of `[agent.may]` (`BtAttach.IdeConfig.agent_may/1`).
+  the values of `[agent.may]` (`BtAttach.IdeConfig.agent_rights/1`).
   """
   @spec decide(request(), rule(), MapSet.t(kind()), [String.t()], [String.t()], map()) ::
           :allow | {:deny, String.t()} | {:ask, kind()}
@@ -96,7 +98,7 @@ defmodule BtAttach.Agent.Permission do
     input = request["tool_input"] || %{}
     # When it isn't known what the file is, it is the strictest.
     file = Map.get(request, :file, if(tool == "read_file", do: :closed, else: :running_files))
-    asks? = file in @special and may[to_string(file)] != "allow"
+    asks? = file in @special and may[to_string(file)] != :allow
     kind = if asks?, do: to_string(file), else: tool
 
     cond do
@@ -107,8 +109,8 @@ defmodule BtAttach.Agent.Permission do
       off?(tool, file, may) -> {:deny, @off}
       asks? -> {:ask, kind}
       MapSet.member?(allowed, kind) -> :allow
-      may["files"] == "unknown" -> {:ask, kind}
-      mode == :auto or may["files"] == "allow" -> :allow
+      may["files"] == :unknown -> {:ask, kind}
+      mode == :auto or may["files"] == :allow -> :allow
       true -> {:ask, kind}
     end
   end
@@ -121,10 +123,10 @@ defmodule BtAttach.Agent.Permission do
       tool in reading -> :allow
       not is_map(input) -> {:deny, "The input of `#{tool}` has to be an object."}
       (unknown = Tools.unknown(tool, input)) != [] -> {:deny, no_input(tool, unknown)}
-      may[@rights[tool]] == "off" -> {:deny, @off}
+      may[@rights[tool]] == :off -> {:deny, @off}
       MapSet.member?(allowed, kind) -> :allow
-      may[@rights[tool]] == "unknown" -> {:ask, kind}
-      mode == :auto or may[@rights[tool]] == "allow" -> :allow
+      may[@rights[tool]] == :unknown -> {:ask, kind}
+      mode == :auto or may[@rights[tool]] == :allow -> :allow
       true -> {:ask, kind}
     end
   end
@@ -137,6 +139,9 @@ defmodule BtAttach.Agent.Permission do
   def decide(%{"tool_name" => tool}, _mode, _allowed, _reading, _servers, _may)
       when tool in @list_tools,
       do: :allow
+
+  def decide(%{"tool_name" => @tool_search}, _mode, _allowed, _reading, [_ | _], _may),
+    do: :allow
 
   def decide(%{"tool_name" => name} = request, mode, allowed, _reading, servers, _may) do
     with {server, _tool} <- Servers.tool(name),
@@ -155,7 +160,7 @@ defmodule BtAttach.Agent.Permission do
   @doc "Whether the person turned off, in `may`, this tool or this kind of `file`."
   @spec off?(String.t(), atom(), map()) :: boolean()
   def off?(tool, file, may),
-    do: "off" in [may[@rights[tool]], file in @special && may[to_string(file)]]
+    do: :off in [may[@rights[tool]], file in @special && may[to_string(file)]]
 
   @doc "Whether this kind is only ever allowed once: a yes to one file says nothing of others."
   @spec once?(kind()) :: boolean()

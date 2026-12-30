@@ -102,6 +102,7 @@ defmodule BtAttachWeb.Router do
       live "/next/transcript", NextLive, :transcript
       live "/next/changes", NextLive, :changes
       live "/next/tests", NextLive, :tests
+      live "/next/tests/:class", NextLive, :test_class
     end
   end
 end

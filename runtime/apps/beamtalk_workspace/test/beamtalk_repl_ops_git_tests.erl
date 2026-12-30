@@ -8,7 +8,8 @@
 
 -moduledoc """
 The git ops (BT-5205): `git-status`, `git-diff`, `git-log`, `git-stage`,
-`git-unstage`, `git-commit` and `git-revert-file`.
+`git-unstage`, `git-commit` and `git-revert-file`; and `git-branch` and
+`git-new-branch` (BT-7484).
 
 Driven through `beamtalk_repl_ops:request/3`, against a real repository the
 workspace's project path points at. The path-refusal tests assert that git did
@@ -34,6 +35,32 @@ git_ops_test_() ->
             end}
         end,
         fun(Ctx) -> {"git-commit refuses a bad message", fun() -> commit_bad_message(Ctx) end} end,
+        fun(Ctx) ->
+            {"git-commit refuses a branch that is not checked out any more", fun() ->
+                commit_on_branch(Ctx)
+            end}
+        end,
+        fun(Ctx) ->
+            {"git-new-branch takes the changes along", fun() -> new_branch_changes(Ctx) end}
+        end,
+        fun(Ctx) ->
+            {"git-new-branch refuses a bad or taken name", fun() -> refuses_bad_names(Ctx) end}
+        end,
+        fun(Ctx) ->
+            {"a branch that git takes from settings is no upstream", fun() ->
+                new_branch_has_no_upstream(Ctx)
+            end}
+        end,
+        fun(Ctx) ->
+            {"a hook that fails after the switch is told", fun() -> hook_after_switch(Ctx) end}
+        end,
+        fun(Ctx) -> {"git-branch without a remote", fun() -> branch_alone(Ctx) end} end,
+        fun(Ctx) ->
+            {"git-branch knows the remote's default branch, whatever its name", fun() ->
+                branch_main(Ctx)
+            end}
+        end,
+        fun(Ctx) -> {"git-branch goes by git's settings", fun() -> branch_remote(Ctx) end} end,
         fun(Ctx) ->
             {"every path op refuses a bad path without running git", fun() ->
                 refuses_bad_paths(Ctx)
@@ -433,6 +460,151 @@ bounded_text_reports_every_cut_test() ->
         {<<"caf", 195, 169, "\n">>, false},
         beamtalk_repl_ops_git:bounded_text(<<"caf", 233, "\n">>)
     ).
+
+%%% branches
+
+branch() ->
+    {value, Branch} = request(<<"git-branch">>, #{}),
+    Branch.
+
+new_branch(Name) ->
+    request(<<"git-new-branch">>, #{<<"name">> => Name}).
+
+commit_on_branch(#{top := Top}) ->
+    #{<<"branch">> := Was} = branch(),
+    modify(Top),
+    {value, _} = request(<<"git-stage">>, #{<<"path">> => <<"src/counter.bt">>}),
+    git(Top, ["switch", "-q", "-c", "other"]),
+    Commit = fun(Branch) ->
+        request(<<"git-commit">>, #{<<"message">> => <<"m">>, <<"branch">> => Branch})
+    end,
+    {error, #beamtalk_error{kind = stale_branch} = Stale} = Commit(Was),
+    ?assertEqual(<<"the branch is other now">>, message(Stale)),
+    ?assertMatch({error, #beamtalk_error{kind = stale_branch}}, Commit(<<>>)),
+    ?assertMatch({error, #beamtalk_error{kind = invalid_argument}}, Commit(3)),
+    ?assertMatch([_], status_files()),
+    ?assertEqual({value, #{<<"committed">> => true}}, Commit(<<"other">>)),
+    git(Top, ["checkout", "-q", "--detach"]),
+    {error, Detached} = Commit(<<"other">>),
+    ?assertEqual(<<"no branch is checked out any more">>, message(Detached)).
+
+message(#beamtalk_error{message = {beamtalk_string, Message}}) -> Message.
+
+new_branch(#{top := Top}, Name) ->
+    modify(Top),
+    ?assertEqual({value, #{<<"branch">> => Name, <<"hook">> => null}}, new_branch(Name)),
+    ?assertMatch(#{<<"branch">> := Name}, branch()),
+    ?assertEqual(<<"modified\n">>, read(Top)),
+    ?assertMatch([#{<<"path">> := <<"src/counter.bt">>}], status_files()).
+
+new_branch_changes(Ctx) ->
+    new_branch(Ctx, <<"fix/withdraw">>),
+    %% A name is one argument, never shell text.
+    new_branch(Ctx, <<"a;touch$(b)">>).
+
+refuses_bad_names(#{top := Top}) ->
+    #{<<"branch">> := Was} = branch(),
+    git(Top, ["branch", "taken"]),
+    lists:foreach(
+        fun(Name) ->
+            ?assertMatch({error, #beamtalk_error{kind = invalid_argument}}, new_branch(Name), Name)
+        end,
+        [
+            <<>>,
+            <<"-f">>,
+            <<"--orphan=x">>,
+            <<"@">>,
+            <<"HEAD">>,
+            <<"@{-1}">>,
+            <<"two words">>,
+            <<"x.lock">>,
+            <<"a..b">>,
+            <<"a", 0, "b">>,
+            <<"a\nb">>,
+            binary:copy(<<"a">>, 201)
+        ]
+    ),
+    ?assertMatch({error, #beamtalk_error{}}, new_branch(7)),
+    {error, Taken} = new_branch(<<"taken">>),
+    ?assertEqual(<<"there is a branch \"taken\" already">>, message(Taken)),
+    ?assertMatch({error, _}, new_branch(Was)),
+    ?assertMatch(#{<<"branch">> := Was}, branch()).
+
+new_branch_has_no_upstream(#{top := Top}) ->
+    git(Top, ["config", "branch.autoSetupMerge", "always"]),
+    {value, _} = new_branch(<<"x">>),
+    {value, Status} = request(<<"git-status">>, #{}),
+    ?assertEqual(null, maps:get(<<"upstream">>, Status)).
+
+hook_after_switch(#{top := Top}) ->
+    Hook = filename:join(Top, ".git/hooks/post-checkout"),
+    ok = filelib:ensure_dir(Hook),
+    ok = file:write_file(Hook, <<"#!/bin/sh\necho the hook minds >&2\nexit 3\n">>),
+    ok = file:change_mode(Hook, 8#755),
+    {value, #{<<"branch">> := <<"x">>, <<"hook">> := Said}} = new_branch(<<"x">>),
+    ?assertNotEqual(nomatch, binary:match(Said, <<"the hook minds">>)),
+    %% Refused before the switch, with the hook still there.
+    ?assertMatch({error, _}, new_branch(<<"x">>)),
+    %% Stopped when its time was up: git had made the branch, or it hadn't.
+    Late = {error, beamtalk_error:new(timeout, 'Git', git_new_branch)},
+    Project = #{
+        dir => list_to_binary(Top), prefix => <<>>, deadline => erlang:monotonic_time(millisecond)
+    },
+    ?assertMatch(
+        {ok, #{branch := <<"x">>, hook := <<"It took too long", _/binary>>}},
+        beamtalk_git:made_branch(<<"x">>, Late, Project)
+    ),
+    ?assertEqual(Late, beamtalk_git:made_branch(<<"y">>, Late, Project)),
+    %% It failed when the time for the calls before it was over.
+    ?assertMatch(
+        {ok, #{branch := <<"x">>, hook := <<"no">>}},
+        beamtalk_git:made_branch(<<"x">>, {ok, <<"no">>, 1}, Project)
+    ).
+
+branch_alone(#{top := Top}) ->
+    ?assertMatch(#{<<"remote">> := null, <<"main">> := null}, branch()),
+    git(Top, ["checkout", "-q", "--detach"]),
+    ?assertEqual(
+        #{<<"branch">> => null, <<"remote">> => null, <<"main">> => null}, branch()
+    ).
+
+%% A bare repository beside `Top`, as its remote `Name`, with the branches `Branches`.
+add_remote(Top, Name, Branches) ->
+    Bare = filename:join(Top, ".git/" ++ Name ++ ".test"),
+    git(Top, ["init", "-q", "--bare", Bare]),
+    git(Top, ["remote", "add", Name, Bare]),
+    [git(Top, ["push", "-q", Name, "HEAD:refs/heads/" ++ B]) || B <- Branches],
+    ok.
+
+branch_main(#{top := Top}) ->
+    add_remote(Top, "origin", []),
+    ?assertMatch(#{<<"remote">> := <<"origin">>, <<"main">> := null}, branch()),
+    %% The first push writes no `origin/HEAD`, and there is only this one.
+    git(Top, ["push", "-q", "origin", "HEAD:refs/heads/trunk"]),
+    ?assertMatch(#{<<"main">> := <<"trunk">>}, branch()),
+    git(Top, ["push", "-q", "origin", "HEAD:refs/heads/main"]),
+    ?assertMatch(#{<<"main">> := null}, branch()),
+    git(Top, ["remote", "set-head", "origin", "trunk"]),
+    ?assertMatch(#{<<"main">> := <<"trunk">>}, branch()).
+
+branch_remote(#{top := Top}) ->
+    #{<<"branch">> := Branch} = branch(),
+    Name = binary_to_list(Branch),
+    add_remote(Top, "one", ["a"]),
+    ?assertMatch(#{<<"remote">> := <<"one">>, <<"main">> := <<"a">>}, branch()),
+    add_remote(Top, "two", ["b"]),
+    ?assertMatch(#{<<"remote">> := null}, branch()),
+    git(Top, ["config", "branch." ++ Name ++ ".remote", "."]),
+    ?assertMatch(#{<<"remote">> := null}, branch()),
+    git(Top, ["config", "branch." ++ Name ++ ".remote", "one"]),
+    ?assertMatch(#{<<"remote">> := <<"one">>}, branch()),
+    git(Top, ["config", "remote.pushDefault", "two"]),
+    ?assertMatch(#{<<"remote">> := <<"two">>, <<"main">> := <<"b">>}, branch()),
+    git(Top, ["config", "branch." ++ Name ++ ".pushRemote", "https://example.com/x"]),
+    ?assertMatch(#{<<"remote">> := null, <<"main">> := null}, branch()),
+    git(Top, ["config", "remote.-x.url", "https://example.com/x"]),
+    git(Top, ["config", "branch." ++ Name ++ ".pushRemote", "-x"]),
+    ?assertMatch(#{<<"remote">> := null}, branch()).
 
 %%% Fixtures
 

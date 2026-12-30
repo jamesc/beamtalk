@@ -1918,13 +1918,67 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.git_revert_file("a.bt", "v1") == {:ok, nil}
     end
 
+    test "git_commit/2 sends the message as it is, with the branch that was shown" do
+      message = "wip; $(rm -rf /)"
+
+      mock_rpc(
+        decode_asserting(
+          fn req ->
+            assert req == %{"op" => "git-commit", "message" => message, "branch" => "main"}
+          end,
+          {:value, %{"committed" => true}}
+        )
+      )
+
+      assert Workspace.git_commit(message, "main") == {:ok, nil}
+
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, :nothing_staged}))
+      assert Workspace.git_commit("wip", "main") == {:error, :nothing_staged}
+
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, :odd))
+      assert Workspace.git_commit("wip", "main") == {:error, {:unexpected_reply, :odd}}
+
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:badrpc, :mock_scripted}))
+      assert Workspace.git_commit("wip", "main") == {:error, {:unreachable, :mock_scripted}}
+    end
+
+    test "git_branch/0 reads what is checked out, with nil for what there is not" do
+      mock_rpc(
+        decode_asserting(
+          fn req -> assert req == %{"op" => "git-branch"} end,
+          {:value, %{"branch" => "x", "remote" => "origin", "main" => :null}}
+        )
+      )
+
+      assert Workspace.git_branch() == {:ok, %{name: "x", remote: "origin", main: nil}}
+
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, :not_a_repo}))
+      assert Workspace.git_branch() == {:error, :not_a_repo}
+
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, :odd))
+      assert Workspace.git_branch() == {:error, {:unexpected_reply, :odd}}
+    end
+
+    test "git_new_branch/1 sends the name as it is, and reads what a hook said" do
+      mock_rpc(
+        decode_asserting(
+          fn req -> assert req == %{"op" => "git-new-branch", "name" => "a;b"} end,
+          {:value, %{"branch" => "a;b", "hook" => "no"}}
+        )
+      )
+
+      assert Workspace.git_new_branch("a;b") == {:ok, %{name: "a;b", hook: "no"}}
+
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, :taken}))
+      assert Workspace.git_new_branch("x") == {:error, :taken}
+    end
+
     # Each wrapper sends ITS OWN op and params: a copy/paste routing mistake
     # (unstage calling `git-stage`) fails the request assertion.
     for {fun, op, arg, param} <- [
           {:git_stage, "git-stage", "a.bt", "path"},
           {:git_unstage, "git-unstage", "a.bt", "path"},
-          {:git_revert_file, "git-revert-file", "a.bt", "path"},
-          {:git_commit, "git-commit", "wip; $(rm -rf /)", "message"}
+          {:git_revert_file, "git-revert-file", "a.bt", "path"}
         ] do
       test "#{fun}/1 sends `#{op}` with `#{param}` and answers {:ok, nil}" do
         arg = unquote(arg)

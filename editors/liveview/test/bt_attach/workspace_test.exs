@@ -421,14 +421,16 @@ defmodule BtAttach.WorkspaceTest do
     test "the mutating git wrappers degrade to an unreachable error" do
       assert {:error, {:unreachable, _}} = Workspace.git_stage("a.bt")
       assert {:error, {:unreachable, _}} = Workspace.git_unstage("a.bt")
-      assert {:error, {:unreachable, _}} = Workspace.git_commit("wip")
+      assert {:error, {:unreachable, _}} = Workspace.git_commit("wip", "main")
+      assert {:error, {:unreachable, _}} = Workspace.git_branch()
+      assert {:error, {:unreachable, _}} = Workspace.git_new_branch("x")
       assert {:error, {:unreachable, _}} = Workspace.git_revert_file("a.bt")
     end
 
     test "the git wrappers reject non-binary / non-positive arguments (guard contract)" do
       assert_raise FunctionClauseError, fn -> apply(Workspace, :git_diff, [:src]) end
       assert_raise FunctionClauseError, fn -> apply(Workspace, :git_log, [0]) end
-      assert_raise FunctionClauseError, fn -> apply(Workspace, :git_commit, [:wip]) end
+      assert_raise FunctionClauseError, fn -> apply(Workspace, :git_commit, [:wip, "main"]) end
       assert_raise FunctionClauseError, fn -> apply(Workspace, :git_stage, [42]) end
     end
 

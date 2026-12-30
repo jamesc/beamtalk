@@ -56,6 +56,7 @@
           {
             "abstract": false,
             "category": "proj",
+            "code_md5": "900150983cd24fb0d6963f7d28e17f72",
             "comment": "A counter.",
             "internal": false,
             "is_protocol": false,
@@ -1160,6 +1161,21 @@
         }
       }
     },
+    "git-branch": {
+      "op": "git-branch",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "branch": "fix/withdraw",
+          "remote": "origin",
+          "main": "main"
+        }
+      }
+    },
     "git-commit": {
       "op": "git-commit",
       "response": {
@@ -1224,6 +1240,20 @@
             }
           ],
           "limit": 20
+        }
+      }
+    },
+    "git-new-branch": {
+      "op": "git-new-branch",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "branch": "fix/withdraw",
+          "hook": null
         }
       }
     },

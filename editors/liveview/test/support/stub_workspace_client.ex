@@ -87,6 +87,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # stdlib-only workspace for the empty-project → "all" fallback). `nil`
               # uses the canned `base ++ defined_classes` rows.
               browse_classes_override: nil,
+              browse_classes_fails: false,
               # BT-2666: seeded `implementors_of/1` rows per selector so the
               # go-to-definition flow (single/multiple/none) can be driven. `%{}`
               # = no implementors (every selector resolves to an empty list).
@@ -926,9 +927,45 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   @doc "Test helper: seed the `git_diff/1` result (e.g. a unified-diff string)."
   def set_git_diff(result), do: put(:git_diff_result, result)
-  def git_stage(path), do: record({:git_stage, path}) && {:ok, nil}
+
+  def git_stage(path) do
+    record({:git_stage, path})
+    if staged = get(:git_staged), do: put(:git_status, staged)
+    {:ok, nil}
+  end
+
+  @doc "Test helper: seed the status that Git has once a file is staged."
+  def set_git_staged(status), do: put(:git_staged, status)
   def git_unstage(path), do: record({:git_unstage, path}) && {:ok, nil}
-  def git_commit(message), do: record({:git_commit, message}) && {:ok, nil}
+
+  def git_commit(message, branch) do
+    record({:git_commit, message, branch})
+    get(:git_commit_result) || {:ok, nil}
+  end
+
+  @doc "Test helper: seed the answer of `git_commit/2`."
+  def set_git_commit(result), do: put(:git_commit_result, result)
+
+  # The branch of the seeded status, without a remote, unless a test says more.
+  def git_branch do
+    record({:git_branch})
+
+    get(:git_branch) ||
+      with {:ok, status} <- get(:git_status) || {:ok, default_git_status()},
+           do: {:ok, %{name: status.branch, remote: nil, main: nil}}
+  end
+
+  @doc "Test helper: seed the branch, its remote and that remote's default branch."
+  def set_git_branch(result), do: put(:git_branch, result)
+
+  def git_new_branch(name) do
+    record({:git_new_branch, name})
+    get(:git_new_branch_result) || {:ok, %{name: name, hook: nil}}
+  end
+
+  @doc "Test helper: seed the answer of `git_new_branch/1`."
+  def set_git_new_branch(result), do: put(:git_new_branch_result, result)
+
   def git_revert_file(path), do: record({:git_revert_file, path}) && {:ok, nil}
 
   def git_revert_file(path, shown) do
@@ -963,7 +1000,12 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def run_tests(class, run) do
     record({:run_tests, class})
     put(:test_run_id, run)
-    get(:run_tests_result) || {:ok, default_run_result()}
+
+    case get(:run_tests_result) do
+      answer when is_function(answer, 1) -> answer.(class)
+      nil -> {:ok, default_run_result()}
+      result -> result
+    end
   end
 
   def load_tests(run) do
@@ -1006,7 +1048,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def project_tests(params) do
     record({:project_tests, params})
     files = get(:test_files)
-    {:value, rows} = browse_classes()
+    rows = class_rows()
     loaded = for row <- rows, do: row["name"]
     unloaded = Enum.reject(files["classes"], &(&1["name"] in loaded))
 
@@ -1053,7 +1095,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   end
 
   defp in_file_only?(name) do
-    {:value, rows} = browse_classes()
+    rows = class_rows()
 
     Enum.any?(get(:test_files)["classes"], &(&1["name"] == name)) and
       not Enum.any?(rows, &(&1["name"] == name))
@@ -1139,7 +1181,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper (BT-5728): the run id the last `run_tests`/`load_tests` carried."
   def last_test_run_id, do: get(:test_run_id)
 
-  @doc "Test helper: seed the simulated `run_tests` result."
+  @doc "Test helper: seed the simulated `run_tests` result, or what gives it for a class."
   def set_run_tests(result), do: put(:run_tests_result, result)
 
   @doc "Test helper: seed the simulated `load_tests` result."
@@ -1175,15 +1217,18 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   fallback. `nil` (the default) uses the canned `base ++ defined_classes` set.
   Pass a plain list of row maps; it is wrapped in the `{:value, _}` reply shape.
   """
-  def set_browse_classes(rows) when is_list(rows) or is_nil(rows),
-    do: put(:browse_classes_override, rows)
-
-  def browse_classes do
-    case get(:browse_classes_override) do
-      nil -> {:value, default_browse_classes()}
-      rows -> {:value, rows}
-    end
+  def set_browse_classes(rows) when is_list(rows) or is_nil(rows) do
+    put(:browse_classes_fails, false)
+    put(:browse_classes_override, rows)
   end
+
+  @doc "The classes cannot be read, until `set_browse_classes/1`."
+  def fail_browse_classes, do: put(:browse_classes_fails, true)
+
+  def browse_classes,
+    do: if(get(:browse_classes_fails), do: {:error, :timeout}, else: {:value, class_rows()})
+
+  defp class_rows, do: get(:browse_classes_override) || default_browse_classes()
 
   defp default_browse_classes do
     base = [
