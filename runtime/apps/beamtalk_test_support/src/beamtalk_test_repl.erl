@@ -99,6 +99,7 @@ clear_xref() ->
                     ets:delete_all_objects(beamtalk_xref_senders),
                     ets:delete_all_objects(beamtalk_xref_references),
                     ets:delete_all_objects(xref_class_gen),
+                    ets:delete_all_objects(beamtalk_xref_site_keys),
                     S
                 end)
             catch

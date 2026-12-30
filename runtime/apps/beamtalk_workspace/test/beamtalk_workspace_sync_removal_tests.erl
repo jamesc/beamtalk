@@ -42,6 +42,9 @@ sync_removal_test_() ->
             fun an_actor_of_an_old_method_stays/1,
             fun a_superclass_that_two_files_need_no_more_goes/1,
             fun an_actor_left_in_an_old_module_keeps_what_it_needs/1,
+            fun a_block_left_in_a_table_is_no_actor/1,
+            fun a_block_of_a_dependency_left_in_a_table_is_no_actor/1,
+            fun senders_and_references_follow_a_sync/1,
             fun a_protocol_that_moved_reaches_its_users/1,
             fun a_running_actor_keeps_its_class/1,
             fun a_value_in_an_actor_keeps_its_class/1,
@@ -667,6 +670,105 @@ an_actor_left_in_an_old_module_keeps_what_it_needs(#{project := Project, class :
         end,
         ?assertEqual([], sync_warnings(Project)),
         ?assertNot(exists(Class))
+    end).
+
+%% It can't be started again, so the warnings don't say so.
+a_block_left_in_a_table_is_no_actor(#{project := Project, class := Class} = Ctx) ->
+    in_dependency(Ctx, "takes the class of a block", fun() ->
+        Maker = "Maker" ++ Class,
+        write(Ctx, Maker, ["Object subclass: ", Maker, "\n\n  class one => [:x | x]\n"]),
+        sync(Project),
+        Table = ets:new(bt7464_blocks, [public]),
+        true = ets:insert(Table, {block, eval([Maker, " one"])}),
+        [ok = file:delete(path(Ctx, Name)) || Name <- [Maker, Class]],
+        write_dependency(Ctx, Maker, ["Object subclass: ", Maker, "\n\n  class one => 2\n"]),
+        Warnings = sync_warnings(Project),
+        Told = [W || W <- Warnings, string:find(W, "bt7464_blocks") =/= nomatch],
+        ?assertMatch([_, _], Told),
+        ?assertEqual([], [W || W <- Told, string:find(W, "tart it again") =/= nomatch]),
+        ?assert(exists(Class)),
+        true = ets:delete(Table),
+        ?assertEqual([], sync_warnings(Project)),
+        ?assertNot(exists(Class))
+    end).
+
+%% The same when the project takes the class from the dependency. An actor beside it is told to.
+a_block_of_a_dependency_left_in_a_table_is_no_actor(#{project := Project, class := Class} = Ctx) ->
+    in_dependency(Ctx, "loses the class of a block", fun() ->
+        [Maker, Runs] = [P ++ Class || P <- ["Maker", "Runs"]],
+        MakerText = fun(One) -> ["Object subclass: ", Maker, "\n\n  class one => ", One, "\n"] end,
+        write_dependency(Ctx, Maker, MakerText("[:x | x]")),
+        write_dependency(Ctx, Runs, asking(Runs, "1")),
+        sync(Project),
+        Table = ets:new(bt7464_blocks, [public]),
+        true = ets:insert(Table, {block, eval([Maker, " one"])}),
+        delete_dependency(Ctx, Maker),
+        write(Ctx, Maker, MakerText("2")),
+        [Block] = [W || W <- sync_warnings(Project), string:find(W, "stays loaded") =/= nomatch],
+        ?assertNotEqual(nomatch, string:find(Block, "bt7464_blocks")),
+        ?assertEqual(nomatch, string:find(Block, "start it again")),
+        Actor = spawn_actor(Runs),
+        try
+            delete_dependency(Ctx, Runs),
+            write(Ctx, Runs, asking(Runs, "2")),
+            Warnings = sync_warnings(Project),
+            ?assertMatch([_], [W || W <- Warnings, string:find(W, "start it again") =/= nomatch])
+        after
+            ok = beamtalk_test_proc:stop(Actor),
+            true = ets:delete(Table)
+        end,
+        ?assertEqual([], sync_warnings(Project))
+    end).
+
+%% What finds the senders of a method and the references to a class (`beamtalk_xref`) after each way
+%% that a sync changes a class.
+senders_and_references_follow_a_sync(#{project := Project, class := Class} = Ctx) ->
+    in_dependency(Ctx, "changes hands, and its senders are looked for", fun() ->
+        [User, Other, New] = [P ++ Class || P <- ["User", "Other", "New"]],
+        Sent = list_to_atom("sent" ++ Class),
+        Ask = fun(Name, Of) ->
+            asking(Name, [Of, " ", atom_to_list(Sent)])
+        end,
+        Target = fun(Name) ->
+            ["Object subclass: ", Name, "\n\n  class ", atom_to_list(Sent), " => 1\n"]
+        end,
+        Found = fun(Sites) -> lists:sort([atom_to_list(O) || #{owner := O} <- Sites]) end,
+        Senders = fun() -> Found(beamtalk_xref:senders_of(Sent)) end,
+        References = fun(Name) -> Found(beamtalk_xref:references_to(list_to_atom(Name))) end,
+        write(Ctx, Class, Target(Class)),
+        write(Ctx, User, Ask(User, Class)),
+        write(Ctx, Other, Ask(Other, Class)),
+        sync(Project),
+        Both = [Other, User],
+        ?assertEqual({Both, Both}, {Senders(), References(Class)}),
+        %% The one that is sent to is reloaded, then renamed for one of the two.
+        write(Ctx, Class, [Target(Class), "\n  class more => 1\n"]),
+        sync(Project),
+        ?assertEqual({Both, Both}, {Senders(), References(Class)}),
+        write(Ctx, New, Target(New)),
+        write(Ctx, User, Ask(User, New)),
+        sync(Project),
+        ?assertEqual({Both, [Other], [User]}, {Senders(), References(Class), References(New)}),
+        %% A sender loses the method that sends.
+        write(Ctx, User, asking(User, "1")),
+        sync(Project),
+        ?assertEqual({[Other], [Other], []}, {Senders(), References(Class), References(New)}),
+        %% A class moves to another package, first as the one sent to, then as the sender.
+        ok = file:delete(path(Ctx, Class)),
+        write_dependency(Ctx, Class, [Target(Class), "\n  class more => 1\n"]),
+        _ = sync_warnings(Project),
+        ?assertEqual(<<"dep">>, package(Class)),
+        ?assertEqual({[Other], [Other]}, {Senders(), References(Class)}),
+        ok = file:delete(path(Ctx, Other)),
+        write_dependency(Ctx, Other, Ask(Other, Class)),
+        _ = sync_warnings(Project),
+        ?assertEqual(<<"dep">>, package(Other)),
+        ?assertEqual({[Other], [Other]}, {Senders(), References(Class)}),
+        %% The sender goes.
+        delete_dependency(Ctx, Other),
+        _ = sync_warnings(Project),
+        ?assertNot(exists(Other)),
+        ?assertEqual({[], []}, {Senders(), References(Class)})
     end).
 
 %% Called by the methods of the cases above.

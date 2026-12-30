@@ -1619,8 +1619,10 @@ used_warnings(Used) ->
             Name,
             "' stays loaded while it is used: ",
             lists:join(", ", [[defined_text(Row), " by ", User] || {Row, User} <- Rows]),
-            ". An actor can't change to the module its class is in now: start it again to have it"
-            " run the new code"
+            beamtalk_workspace_module_removal:old_module_advice([
+                M
+             || {#code{module = M}, _} <- Rows
+            ])
         ])
      || Name := Rows <- ByName
     ].
