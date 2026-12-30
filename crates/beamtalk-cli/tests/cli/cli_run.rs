@@ -1656,11 +1656,13 @@ pub(crate) fn startup_failure_fixture_project() -> tempfile::TempDir {
     mode =:= "child exit" ifTrue: [^#(BootFirst, BootQuitter)]
     mode =:= "initialize exit" ifTrue: [^#(BootFirst)]
     mode =:= "nested exit" ifTrue: [^#(NestedSup)]
+    mode =:= "step exit" ifTrue: [^#(BootStepper)]
     #()
 
   initialize =>
     mode := (System getEnv: "BOOT_MODE") ifNil: ["start"]
     mode =:= "initialize exit" ifTrue: [Program exit: 7]
+    mode =:= "step exit" ifTrue: [[true] whileTrue: [Timer sleep: 50]]
     mode =:= "initialize crash" ifTrue: [self error: "BOOT_WIRING is broken"]
     (File appendAll: "initialized.txt" contents: "children: {self count}\n") unwrap
 "#,
@@ -1678,6 +1680,11 @@ pub(crate) fn startup_failure_fixture_project() -> tempfile::TempDir {
   terminate: reason =>
     (File appendAll: "terminated.txt" contents: "terminated\n") unwrap
 "#,
+    );
+    write_run_fixture(
+        project.path(),
+        "BootStepper",
+        "Actor subclass: BootStepper\n\n  initialize => self continueWith: #go\n\n  go => BootQuitter spawn\n",
     );
     write_run_fixture(
         project.path(),

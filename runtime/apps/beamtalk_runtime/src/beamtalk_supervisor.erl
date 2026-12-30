@@ -2183,7 +2183,7 @@ stop_started_root(_NotStarted) ->
 -spec start_and_initialize_root(atom(), module()) -> {ok, pid()} | ignore | {error, term()}.
 start_and_initialize_root(ClassName, Module) ->
     ensure_root_table(),
-    Starting = {starting, group_leader()},
+    Starting = {starting, self()},
     ets:insert(?ROOT_SUPERVISOR_TABLE, {Starting}),
     try Module:start_link() of
         {ok, Pid} = Started ->
@@ -2216,18 +2216,21 @@ initialize_root(Root) ->
     end.
 
 -doc """
-Whether the calling process belongs to an application whose root supervisor is starting
-(`start_root/2`): the root, a process below it, or the process that starts them. They
-share the application's master as their group leader. `Program exit:` asks this
-(`beamtalk_program:exit/1`), as no harness is on the call chain of a start.
+Whether the start of an application's root supervisor (`start_root/2`) waits for the
+calling process: this is the process that runs `start_root/2`, or one that starts below it
+(`beamtalk_start_waiters`). `Program exit:` asks this (`beamtalk_program:exit/1`), as no
+harness is on the call chain of a start.
 
-The entry of a start whose process was killed stays, but names a group leader that no
-process has any more.
+It is false for an actor that a message or a `continueWith:` step spawns meanwhile: the
+start does not wait for that one, so its failure would not end the start.
 """.
 -spec root_starting() -> boolean().
 root_starting() ->
     ensure_root_table(),
-    ets:member(?ROOT_SUPERVISOR_TABLE, {starting, group_leader()}).
+    lists:any(
+        fun(Pid) -> ets:member(?ROOT_SUPERVISOR_TABLE, {starting, Pid}) end,
+        beamtalk_actor_send:waiting_chain()
+    ).
 
 -doc """
 Register the OTP application root supervisor.

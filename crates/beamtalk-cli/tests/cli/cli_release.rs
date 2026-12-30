@@ -1350,6 +1350,8 @@ fn release_foreground_program_exit_during_the_start_bt_7406() {
         ("exit0", 0),
         ("child exit", 6),
         ("nested exit", 6),
+        // Sent while the root's `initialize` hangs, by an actor that the start doesn't wait for.
+        ("step exit", 6),
         ("initialize exit", 7),
         ("initialize crash", 1),
     ] {

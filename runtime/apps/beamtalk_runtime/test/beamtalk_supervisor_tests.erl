@@ -2813,8 +2813,8 @@ start_root_whose_start_fails_registers_no_root_test() ->
         ?assertNot(beamtalk_supervisor:root_starting())
     end).
 
-%% It holds in the root and in `initialize`, and not in a process of another application,
-%% which has another group leader.
+%% It holds in the root and in `initialize`, and not in a process that the start does not
+%% wait for.
 root_starting_is_true_only_for_the_processes_of_the_start_test() ->
     Test = self(),
     Report = fun(Where) ->
@@ -2828,7 +2828,6 @@ root_starting_is_true_only_for_the_processes_of_the_start_test() ->
         initialize => fun(_) ->
             Report(initialize),
             {_, Ref} = spawn_monitor(fun() ->
-                group_leader(Test, self()),
                 Report(elsewhere)
             end),
             ?awaitMessage({'DOWN', Ref, process, _, normal}, 2000),

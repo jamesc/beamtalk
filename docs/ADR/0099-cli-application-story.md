@@ -442,7 +442,7 @@ The policy of the running service is unchanged.
 four places: the settings of the supervisors that start (`childSpecs`), the root
 supervisor's `initialize`, an actor's `initialize`, and all of these in a release as
 under `beamtalk run .`. No harness is on the call chain of a start, so
-`beamtalk_supervisor:root_starting/0` says that the calling process belongs to one:
+`beamtalk_supervisor:root_starting/0` says that one waits for the calling process:
 
 | The node | What `Program exit: N` does during the start |
 |---|---|
@@ -450,7 +450,7 @@ under `beamtalk run .`. No harness is on the call chain of a start, so
 | `beamtalk run .` (`shared`) | throws, so the start fails; the boot report finds the status and ends the node with it |
 | a workspace that goes on without its application | throws; only the start fails |
 
-A message to an actor and a `continueWith:` step hold up no start, so in a `shared`
+A message to an actor, a `continueWith:` step and an actor that one of these spawns hold up no start, so in a `shared`
 workspace they still raise `program_exit_outside_entry`. In a release they stop the node
 at once, without waiting for a start that may hang. OTP does not stop an application that
 is still starting, so its running children then get no `terminate:`.

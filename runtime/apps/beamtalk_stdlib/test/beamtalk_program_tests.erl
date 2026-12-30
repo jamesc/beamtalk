@@ -125,25 +125,29 @@ owned_exit_while_the_root_starts_records_the_status_test_() ->
      || From <- [Exit, InInitialize]
     ]).
 
-%% An actor that a `continueWith:` step spawns may exit just as the start ends. If the start
-%% has ended once the status is recorded, `start_root/2` may have missed it, so the exit
-%% stops the node itself.
-owned_exit_as_the_start_ends_stops_the_node_test_() ->
-    with_caps(?OWNED, [
+%% The start does not wait for an actor that a message or a `continueWith:` step spawns
+%% meanwhile, so its `initialize` ends no start.
+shared_exit_from_an_actor_the_start_does_not_wait_for_test_() ->
+    with_caps(?SHARED, [
         fun() ->
-            meck:new([beamtalk_supervisor, beamtalk_script_harness], [passthrough]),
-            try
-                meck:expect(beamtalk_supervisor, root_starting, [], meck:seq([true, false])),
-                meck:expect(beamtalk_script_harness, stop_node, fun(Code) ->
-                    throw({stopped, Code})
+            Unrelated = fun() ->
+                {Pid, Ref} = spawn_monitor(fun() ->
+                    exit(
+                        try in_actor(initialize, fun() -> beamtalk_program:exit(4) end) of
+                            _ -> returned
+                        catch
+                            Class:Reason -> {Class, Reason}
+                        end
+                    )
                 end),
-                ?assertThrow(
-                    {stopped, 4}, in_actor(initialize, fun() -> beamtalk_program:exit(4) end)
-                )
-            after
-                meck:unload(),
-                beamtalk_script_harness:clear_stop_requested()
-            end
+                ?awaitMessage({'DOWN', Ref, process, Pid, Raised}, 2000),
+                throw({unrelated, Raised})
+            end,
+            ?assertThrow(
+                {unrelated,
+                    {error, #{error := #beamtalk_error{kind = program_exit_outside_entry}}}},
+                while_root_starts(Unrelated)
+            )
         end
     ]).
 
