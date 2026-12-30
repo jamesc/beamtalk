@@ -59,6 +59,7 @@ compiler_ops() ->
         <<"input-finished">>,
         <<"save-method">>,
         <<"save-class">>,
+        <<"save-class-comment">>,
         <<"reload-file">>,
         <<"try-method">>,
         <<"precheck-method">>,

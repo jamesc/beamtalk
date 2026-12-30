@@ -72,6 +72,8 @@ defmodule BtAttach.Agent.Conversation do
     Worker
   }
 
+  alias BtAttach.IdeConfig
+
   require Logger
 
   @topic "agent:conversation"
@@ -468,7 +470,11 @@ defmodule BtAttach.Agent.Conversation do
     names = Servers.names(state.servers)
     state = reached(state, request)
 
-    case Permission.decide(request, mode, state.allowed, reading, names) do
+    # What others wrote may be behind a change, so then a person looks at it.
+    may = IdeConfig.agent_may()
+    may = if state.used == [], do: may, else: Map.reject(may, &(elem(&1, 1) == "allow"))
+
+    case Permission.decide(request, mode, state.allowed, reading, names, may) do
       {:ask, kind} ->
         question =
           request["tool_name"]

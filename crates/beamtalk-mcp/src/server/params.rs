@@ -361,7 +361,7 @@ pub struct SaveMethodParams {
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct ReadMethodParams {
     /// Name of the class that defines the method.
-    #[schemars(description = "The class that defines it, not one that inherits it")]
+    #[schemars(description = "Not one that only inherits it")]
     pub class: String,
     /// Method selector — accepted with or without a leading `#`.
     #[schemars(description = "")]
@@ -370,6 +370,29 @@ pub struct ReadMethodParams {
     #[serde(default)]
     #[schemars(description = "Default \"instance\"")]
     pub side: Option<MethodSide>,
+}
+
+/// Parameters for the `read_class` MCP tool.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct ReadClassParams {
+    /// Name of the class.
+    #[schemars(description = "")]
+    pub class: String,
+}
+
+/// Parameters for the `change_class_comment` MCP tool (BT-7490).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct ChangeClassCommentParams {
+    /// Name of the class.
+    #[schemars(description = "")]
+    pub class: String,
+    /// The new comment, plain text.
+    #[schemars(description = "The whole comment, without \"///\"")]
+    pub comment: String,
+    /// The version of the comment that the edit started from.
+    #[serde(default)]
+    #[schemars(description = "From read_class or the last change; \"none\" without a comment")]
+    pub base_version: Option<String>,
 }
 
 /// Parameters for the `try_method` MCP tool (ADR 0082 Phase 3).

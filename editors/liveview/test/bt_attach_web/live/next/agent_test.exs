@@ -703,6 +703,24 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     end
   end
 
+  test "a change of a comment is shown as a difference", %{conn: conn} do
+    view = open(conn)
+
+    ask = fn class, text ->
+      asks("change_class_comment", %{"class" => class, "comment" => text})
+    end
+
+    text = "The Counter class.\n\n## Overview\nCounts."
+    publish(view, status: :running, questions: [ask.("Counter", text)])
+    assert view |> element("#agent-ask-q1 .remove") |> render() =~ "A stubbed class comment."
+    assert view |> element("#agent-ask-q1 .add") |> render() =~ "Counts."
+
+    BtAttachWeb.StubWorkspaceClient.put_class_comment("Counter", nil)
+    publish(view, status: :running, questions: [])
+    html = publish(view, status: :running, questions: [ask.("Counter", text)])
+    assert html =~ "Its first comment"
+  end
+
   test "a question shows every input of every tool, also one it doesn't know", %{conn: conn} do
     view = open(conn)
     tools = "test/fixtures/agent_tools.json" |> File.read!() |> Jason.decode!()

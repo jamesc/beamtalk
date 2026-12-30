@@ -99,6 +99,9 @@ compiler_ops_refused_without_compiler_test_() ->
             {<<"save-class">>, #{
                 <<"source">> => <<"Object subclass: Foo">>, <<"path">> => <<"src/Foo.bt">>
             }},
+            {<<"save-class-comment">>, #{
+                <<"class">> => <<"Counter">>, <<"comment">> => <<"Counts.">>
+            }},
             {<<"reload-file">>, #{<<"path">> => <<"src/Foo.bt">>}},
             {<<"try-method">>, #{
                 <<"class">> => <<"Counter">>,

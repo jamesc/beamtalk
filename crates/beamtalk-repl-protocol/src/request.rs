@@ -538,6 +538,36 @@ impl RequestBuilder {
         })
     }
 
+    /// Build a `browse-class-definition` request: a class's definition and comment, and the
+    /// `comment_version` that [`from_version`](Self::from_version) takes for a comment.
+    #[must_use]
+    pub fn browse_class_definition(class: &str) -> serde_json::Value {
+        serde_json::json!({
+            "op": "browse-class-definition",
+            "id": next_msg_id(),
+            "class": class
+        })
+    }
+
+    /// Build a `save-class-comment` request: give `class` the comment `comment`, plain
+    /// text without the `///`, recorded in the `ChangeLog` as `author` (BT-7490).
+    #[must_use]
+    pub fn save_class_comment_by(
+        class: &str,
+        comment: &str,
+        author: Author<'_>,
+    ) -> serde_json::Value {
+        Self::with_author(
+            serde_json::json!({
+                "op": "save-class-comment",
+                "id": next_msg_id(),
+                "class": class,
+                "comment": comment
+            }),
+            author,
+        )
+    }
+
     /// [`save_class`](Self::save_class), recorded in the `ChangeLog` as
     /// `author`.
     #[must_use]
@@ -1871,6 +1901,11 @@ mod tests {
                 "v",
             ),
             RequestBuilder::browse_method_source("C", "s", true),
+            RequestBuilder::browse_class_definition("C"),
+            RequestBuilder::from_version(
+                RequestBuilder::save_class_comment_by("C", "A comment.", agent),
+                "v",
+            ),
             RequestBuilder::class_help("C", None),
             RequestBuilder::module_help("lists", Some("map")),
             RequestBuilder::packages(),

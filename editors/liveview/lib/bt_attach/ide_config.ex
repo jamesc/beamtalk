@@ -148,6 +148,26 @@ defmodule BtAttach.IdeConfig do
     end
   end
 
+  @doc """
+  What the agent may do without a question: `[agent.may]` in `ide.toml`, a value for each of
+  `files`, `save`, `commit` and `push` that is written there. `"allow"` and `"off"` count,
+  and anything else is `"ask"` and left out. Read before each question, as `agent_mcp/1`. If
+  the file can't be read, an `"off"` in it can't either: all are `"unknown"`, and asked.
+  """
+  @spec agent_may(String.t()) :: %{String.t() => String.t()}
+  def agent_may(path \\ default_path()) do
+    case read_file(path) do
+      {:ok, %{"agent" => %{"may" => %{} = may}}} ->
+        Map.filter(may, fn {_key, value} -> value in ["allow", "off"] end)
+
+      {:ok, _} ->
+        %{}
+
+      {:error, _why} ->
+        Map.new(~w(files save commit push), &{&1, "unknown"})
+    end
+  end
+
   defp agent_table(path),
     do: with({:ok, %{"agent" => %{} = table}} <- read_file(path), do: table, else: (_ -> %{}))
 

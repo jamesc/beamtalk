@@ -79,7 +79,7 @@ See `docs/ADR/0096-system-browser-data-source.md`.
 
 -export([handle/4, handle_term/4, describe_ops/0]).
 %% For `save-method`'s check that an edit started from what runs now.
--export([method_version/3]).
+-export([method_version/3, comment_version/1]).
 
 %% `info_fields/1` (method_info() -> {Line, SourceStatus, Provenance}),
 %% `row_doc_signature/5` (the synthetic-only doc/signature
@@ -655,6 +655,22 @@ method_version(ClassNameBin, Side, SelectorBin) ->
             unknown
     end.
 
+-doc """
+The version of the comment that `ClassName` has now, `<<"none">>` without one, or
+`unknown` when the class is not loaded. It is the `comment_version` that
+`browse-class-definition` answers.
+""".
+-spec comment_version(binary()) -> binary() | unknown.
+comment_version(ClassNameBin) ->
+    case beamtalk_runtime_api:find_class(ClassNameBin) of
+        {ok, ClassName} -> version_of_comment(class_doc(ClassName));
+        _ -> unknown
+    end.
+
+-spec version_of_comment(binary() | null) -> binary().
+version_of_comment(null) -> ?NO_METHOD_VERSION;
+version_of_comment(Comment) -> version_of_source(Comment).
+
 %% The class-side read walks the superclasses, so an inherited method can come
 %% back; a save makes a new method here, not a new version of that one.
 -spec version_of(atom(), term()) -> binary().
@@ -754,6 +770,7 @@ browse_class_definition(ClassName) ->
                 beamtalk_runtime_api:is_abstract(ClassName)
             end),
             Slots = state_slots(ClassName, Meta),
+            Comment = class_doc(ClassName),
             {Definition, State} =
                 case source_definition(ClassName, SourceFile, Slots) of
                     {ok, Text, SourceSlots} ->
@@ -772,7 +789,9 @@ browse_class_definition(ClassName) ->
                 <<"category">> => category_of(ModName),
                 <<"definition">> => Definition,
                 <<"state">> => State,
-                <<"comment">> => class_doc(ClassName),
+                <<"comment">> => Comment,
+                %% What `save-class-comment` takes as its `base_version`.
+                <<"comment_version">> => version_of_comment(Comment),
                 <<"native">> => beamtalk_repl_ops_browse_native:meta_is_native(Meta),
                 <<"backing_module">> =>
                     beamtalk_repl_ops_browse_support:atom_or_null(

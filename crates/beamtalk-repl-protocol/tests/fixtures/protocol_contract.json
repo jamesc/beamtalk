@@ -600,6 +600,18 @@
         "author_kind"
       ]
     },
+    "save-class-comment": {
+      "access": "change",
+      "required": [
+        "class",
+        "comment"
+      ],
+      "optional": [
+        "author",
+        "author_kind",
+        "base_version"
+      ]
+    },
     "save-method": {
       "access": "change",
       "required": [
@@ -1540,6 +1552,16 @@
       "status[]": "string",
       "value": "object",
       "value.path": "string"
+    },
+    "save-class-comment": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.class": "string",
+      "value.replaced": "string",
+      "value.version": "string"
     },
     "save-method": {
       "id": "string",

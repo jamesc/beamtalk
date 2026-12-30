@@ -487,6 +487,26 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   defp version(source) when source in [nil, "stub => nil"], do: "none"
   defp version(source), do: "v#{:erlang.phash2(source)}"
 
+  def save_class_comment(class, comment, base_version, _author) do
+    if base_version in [nil, version(class_comment(class))] do
+      record({:save_class_comment, class, comment})
+      put_class_comment(class, comment)
+      {:ok, class}
+    else
+      {:error, stale_edit()}
+    end
+  end
+
+  @doc "Test helper: the comment that a class has from now on; `nil` for none."
+  def put_class_comment(class, comment), do: put({:comment, class}, {:is, comment})
+
+  defp class_comment(class) do
+    case get({:comment, class}) do
+      {:is, comment} -> comment
+      nil -> "The #{class} class.\n\n## Overview\nA stubbed class comment."
+    end
+  end
+
   @doc "Test helper: the reply of every later `save_method/4` (nil = success)."
   def put_save_result(reply), do: put(:save_result, reply)
 
@@ -1339,7 +1359,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
          %{"name" => "limit", "default" => "10", "has_default" => true},
          %{"name" => "probe", "default" => :null, "has_default" => class == "Sampled"}
        ],
-       "comment" => "The #{class} class.\n\n## Overview\nA stubbed class comment.",
+       "comment" => class_comment(class) || :null,
+       "comment_version" => version(class_comment(class)),
        # BT-2578: `Subprocess` / `Headless` stand in for native: classes (ADR
        # 0056) so the "Erlang backend" badge + native pane can be
        # exercised (`Subprocess` has shipped source, `Headless` does not); every

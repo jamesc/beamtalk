@@ -25,6 +25,11 @@ defmodule BtAttach.Agent.Permission do
   ignore it, and a question could show something else than what is done.
 
   Which tools only read says `beamtalk-mcp` itself (`Installation.reading_tools/1`).
+  One of these tools changes what isn't code: `change_class_comment`. For it, `[agent.may]`
+  / `files` in `ide.toml` says `"allow"` (no question in `:ask` either), `"off"` (refused in
+  both modes), or `"ask"`, which is what the table says and what any other value means. A
+  file that can't be read asks in both modes, as it could say `"off"`.
+
   This is consent and no wall: code that was allowed can do whatever the person can.
   """
 
@@ -36,7 +41,12 @@ defmodule BtAttach.Agent.Permission do
   # change or test can run code later. A tool that is not here counts as running code.
   @known ~w(save_method try_method save_class remove_method remove_class rename_class
             rename_method reload_class load_file load_project unload test interrupt
-            enable_tracing disable_tracing enable_stats disable_stats supervision_tree)
+            enable_tracing disable_tracing enable_stats disable_stats supervision_tree
+            change_class_comment)
+
+  # The tools that a key of `[agent.may]` is about.
+  @rights %{"change_class_comment" => "files"}
+  @off "The person turned this off in the settings. Go on without it."
 
   @outside "Only files of this project can be read here. Go on without this one."
   @not_offered "The IDE doesn't offer this tool. Use those of the `beamtalk` server."
@@ -58,13 +68,14 @@ defmodule BtAttach.Agent.Permission do
 
   @doc """
   The answer, or `{:ask, kind}`: the person has to decide. `reading` are the tools of
-  `beamtalk-mcp` that only read, `servers` the names of the person's own servers.
+  `beamtalk-mcp` that only read, `servers` the names of the person's own servers, and `may`
+  the values of `[agent.may]` (`BtAttach.IdeConfig.agent_may/1`).
   """
-  @spec decide(request(), rule(), MapSet.t(kind()), [String.t()], [String.t()]) ::
+  @spec decide(request(), rule(), MapSet.t(kind()), [String.t()], [String.t()], map()) ::
           :allow | {:deny, String.t()} | {:ask, kind()}
-  def decide(request, mode, allowed, reading, servers \\ [])
+  def decide(request, mode, allowed, reading, servers \\ [], may \\ %{})
 
-  def decide(%{"tool_name" => @prefix <> tool} = request, mode, allowed, reading, _servers) do
+  def decide(%{"tool_name" => @prefix <> tool} = request, mode, allowed, reading, _servers, may) do
     input = request["tool_input"] || %{}
     kind = kind(tool, input)
 
@@ -72,21 +83,24 @@ defmodule BtAttach.Agent.Permission do
       tool in reading -> :allow
       not is_map(input) -> {:deny, "The input of `#{tool}` has to be an object."}
       (unknown = Tools.unknown(tool, input)) != [] -> {:deny, no_input(tool, unknown)}
-      mode == :auto or MapSet.member?(allowed, kind) -> :allow
+      may[@rights[tool]] == "off" -> {:deny, @off}
+      MapSet.member?(allowed, kind) -> :allow
+      may[@rights[tool]] == "unknown" -> {:ask, kind}
+      mode == :auto or may[@rights[tool]] == "allow" -> :allow
       true -> {:ask, kind}
     end
   end
 
-  def decide(%{"tool_name" => tool}, _mode, _allowed, _reading, _servers)
+  def decide(%{"tool_name" => tool}, _mode, _allowed, _reading, _servers, _may)
       when tool in ~w(Read Grep Glob) do
     {:deny, @outside}
   end
 
-  def decide(%{"tool_name" => tool}, _mode, _allowed, _reading, _servers)
+  def decide(%{"tool_name" => tool}, _mode, _allowed, _reading, _servers, _may)
       when tool in @list_tools,
       do: :allow
 
-  def decide(%{"tool_name" => name} = request, mode, allowed, _reading, servers) do
+  def decide(%{"tool_name" => name} = request, mode, allowed, _reading, servers, _may) do
     with {server, _tool} <- Servers.tool(name),
          true <- server in servers do
       cond do
@@ -123,7 +137,7 @@ defmodule BtAttach.Agent.Permission do
   input is not among them: that is the agent's mistake, which it can put right.
   """
   @spec refused?(String.t()) :: boolean()
-  def refused?(result), do: String.starts_with?(result, [@no, @outside, @not_offered])
+  def refused?(result), do: String.starts_with?(result, [@no, @outside, @not_offered, @off])
 
   @doc "What the agent reads when the person said no, with their sentence if there is one."
   @spec refusal(String.t() | nil) :: String.t()

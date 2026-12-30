@@ -822,6 +822,21 @@
         }
       }
     },
+    "save-class-comment": {
+      "op": "save-class-comment",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "class": "Counter",
+          "replaced": "none",
+          "version": "0f1e2d3c4b5a6978"
+        }
+      }
+    },
     "save-method": {
       "op": "save-method",
       "response": {

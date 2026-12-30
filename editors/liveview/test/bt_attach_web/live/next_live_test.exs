@@ -955,6 +955,63 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "#open-method", "did not accept")
     end
 
+    test "the comment of a class is changed in place", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      view |> element("button", "Edit comment") |> render_click()
+      assert has_element?(view, "form.edit textarea[name=source]", "The Counter class.")
+      refute has_element?(view, "button", "Edit comment")
+      refute has_element?(view, "form.edit .cm-wrap")
+
+      view |> form("form.edit") |> render_submit(%{source: "  "})
+      assert has_element?(view, "form.edit", "Write something first.")
+
+      view |> form("form.edit") |> render_submit(%{source: "Counts *up*."})
+      assert {:save_class_comment, "Counter", "Counts *up*."} in Stub.calls()
+      refute has_element?(view, "form.edit")
+      assert has_element?(view, ".doc", "Counts up.")
+    end
+
+    test "a class without a comment gets its first one", %{conn: conn} do
+      Stub.put_class_comment("Counter", nil)
+      view = open(conn, "/next/code/Counter")
+      view |> element("button", "Add comment") |> render_click()
+      view |> form("form.edit") |> render_submit(%{source: "Counts."})
+      assert has_element?(view, ".doc", "Counts.")
+      assert has_element?(view, "button", "Edit comment")
+    end
+
+    test "a comment that changed meanwhile is replaced only when told", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      view |> element("button", "Edit comment") |> render_click()
+      Stub.put_class_comment("Counter", "Theirs.")
+
+      for _ <- 1..2 do
+        view |> form("form.edit") |> render_submit(%{source: "Mine."})
+        assert has_element?(view, "form.edit .running", "Theirs.")
+      end
+
+      refute Enum.any?(Stub.calls(), &match?({:save_class_comment, _, _}, &1))
+
+      view
+      |> form("form.edit", %{source: "Mine."})
+      |> put_submitter("button[name=over]")
+      |> render_submit()
+
+      assert has_element?(view, ".doc", "Mine.")
+    end
+
+    test "a typed comment is kept, and is no new method", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      view |> element("button", "Edit comment") |> render_click()
+      refute has_element?(view, "h2", "New method")
+      view |> form("form.edit") |> render_change(%{source: "Half a sen"})
+      view |> element(".tab", "Changes") |> render_click()
+      view |> element(".block a", "Comment of Counter") |> render_click()
+      assert has_element?(view, "textarea[name=source]", "Half a sen")
+      view |> element("form.edit button", "Cancel") |> render_click()
+      refute has_element?(view, "form.edit")
+    end
+
     test "code that changed under an open edit is said so", %{conn: conn} do
       view = open(conn, @increment)
       view |> element("#open-method button", "Edit") |> render_click()
@@ -3539,6 +3596,19 @@ defmodule BtAttachWeb.NextLiveTest do
       end
 
       assert question.("Counter") =~ "Objects keep what is in them"
+    end
+
+    test "a class that only got another comment is not called redefined", %{conn: conn} do
+      class = [selector: "(class)", side: nil, kind: "class-def"]
+      diff = "@@ -1,2 +1,2 @@\n-/// Counts.\n+/// Counts up.\n Actor subclass: Counter\n"
+      Stub.seed_change_row(row([diff: diff] ++ class))
+      change = open(conn, "/next/changes") |> element(".change", "Counter") |> render()
+      assert change =~ "Comment"
+      assert change =~ "Its earlier comment comes back."
+      refute change =~ "redefined"
+
+      Stub.seed_change_row(row([class: "Other", diff: diff <> "+  state: a = 1\n"] ++ class))
+      assert open(conn, "/next/changes") |> has_element?(".change", "Class redefined")
     end
 
     test "a class that only moved is not called renamed", %{conn: conn} do

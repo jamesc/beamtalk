@@ -23,6 +23,12 @@ redefine_test_() ->
             with_case("the op's text changes nothing when sent back", fun op_text_round_trips/1),
             with_case("the op names defaults without a source", fun skeleton_has_default/1),
             with_case("a doc comment is kept or replaced", fun doc_comment/1),
+            with_case("save-class-comment changes the comment only", fun comment_only/1),
+            with_case("save-class-comment adds a first comment", fun first_comment/1),
+            with_case("save-class-comment from an old copy", fun comment_from_an_old_copy/1),
+            with_case("no text of a comment becomes code", fun comment_stays_a_comment/1),
+            with_case("what save-class-comment refuses", fun comment_refused/1),
+            with_case("a comment of a class the flush can't write", fun comment_not_flushable/1),
             with_case("left out parts are named", fun left_out_parts_are_named/1),
             with_case("two redefinitions before one flush", fun two_before_a_flush/1),
             with_case("a compile error changes nothing", fun compile_error_changes_nothing/1),
@@ -234,6 +240,99 @@ doc_comment(#{name := N} = Ctx) ->
     ?assertEqual(
         bin(["/// New.\nValue subclass: ", N, "\n  field: x = 4\n" ?METHODS]), read(Path)
     ).
+
+%% The header, the fields, the methods and the other comments stay as they are.
+comment_only(#{name := N} = Ctx) ->
+    Rest = ["internal Value subclass: ", N, "\n  // why\n  field: x = 21\n" ?METHODS],
+    Path = load(Ctx, ["// Licence.\n\n/// Old.\n/// Gone.\n", Rest]),
+    #{<<"comment">> := <<"Old.\nGone.">>, <<"comment_version">> := Read} = browse(N),
+    {value, #{<<"class">> := N, <<"replaced">> := Read, <<"version">> := Now} = Reply} =
+        comment(N, <<"\nNew.\r\n\r\n    indented  \n\n">>, Read),
+    ?assertNot(is_map_key(<<"warnings">>, Reply)),
+    New = <<"New.\n\n    indented">>,
+    ?assertMatch(#{<<"comment">> := New, <<"comment_version">> := Now}, browse(N)),
+    ?assertMatch({42, _}, eval([N, " new double"])),
+    [Entry] = pending(N),
+    ?assertEqual(<<"bot">>, beamtalk_workspace_changelog:entry_author(Entry)),
+    ?assertEqual(1, flushed()),
+    ?assertEqual(
+        bin(["// Licence.\n\n/// New.\n///\n///     indented\n", Rest]), read(Path)
+    ).
+
+first_comment(#{name := N} = Ctx) ->
+    Source = ["// A note.\nValue subclass: ", N, "\n  field: x = 21\n" ?METHODS],
+    Path = load(Ctx, Source),
+    ?assertMatch(#{<<"comment">> := null, <<"comment_version">> := <<"none">>}, browse(N)),
+    {value, #{<<"replaced">> := <<"none">>}} = comment(N, <<"First.">>, <<"none">>),
+    ?assertMatch(#{<<"comment">> := <<"First.">>}, browse(N)),
+    {ok, _} = revert(N),
+    ?assertMatch(#{<<"comment">> := null}, browse(N)),
+    ?assertEqual([], pending(N)),
+    ?assertEqual(bin(Source), bin(beamtalk_workspace_meta:get_class_source(N))),
+    {value, _} = comment(N, <<"First.">>, null),
+    ?assertEqual(1, flushed()),
+    ?assertEqual(
+        bin(["// A note.\n/// First.\nValue subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+        read(Path)
+    ).
+
+comment_from_an_old_copy(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["/// Old.\nValue subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    #{<<"comment_version">> := Read} = browse(N),
+    {value, _} = comment(N, <<"Theirs.">>, Read),
+    [
+        ?assertMatch(
+            {error, #beamtalk_error{kind = stale_edit}}, comment(N, <<"Mine.">>, Version)
+        )
+     || Version <- [Read, <<"none">>]
+    ],
+    ?assertMatch(#{<<"comment">> := <<"Theirs.">>}, browse(N)),
+    ?assertMatch([_], pending(N)).
+
+comment_stays_a_comment(#{name := N} = Ctx) ->
+    Rest = ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS],
+    Path = load(Ctx, Rest),
+    lists:foreach(
+        fun(Break) ->
+            Text = bin(["One.", Break, "Object subclass: ", N, "Evil", Break, "  class one => 1"]),
+            {value, _} = comment(N, Text, null),
+            ?assertMatch({error, _}, eval([N, "Evil one"])),
+            ?assertEqual(1, flushed()),
+            Lines = binary:split(read(Path), <<"\n">>, [global]),
+            Written = lists:takewhile(fun(L) -> L =/= bin(["Value subclass: ", N]) end, Lines),
+            [?assertMatch(<<"/// ", _/binary>>, L) || L <- Written]
+        end,
+        ["\n", "\r\n", "\r", [16#2028], [16#85], "\f", "\v"]
+    ).
+
+comment_refused(#{name := N} = Ctx) ->
+    Refused = fun(Kind, Result) ->
+        ?assertMatch({error, #beamtalk_error{}}, Result),
+        {error, #beamtalk_error{kind = Got}} = Result,
+        ?assertEqual(Kind, Got)
+    end,
+    Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    [
+        Refused(invalid_argument, comment(N, Bad, null))
+     || Bad <- [<<>>, <<" \n\t\n">>, <<255>>, 7]
+    ],
+    Refused(invalid_argument, comment(N, <<"A.">>, <<>>)),
+    Refused(class_not_found, comment(<<"NoSuchClassAtAll">>, <<"A.">>, null)),
+    {_, _} = eval(["Value subclass: ", N, "Bare\n  one => 1"]),
+    Refused(compile_error, comment(<<N/binary, "Bare">>, <<"A.">>, null)),
+    Refused(compile_error, comment(<<"Object">>, <<"A.">>, null)),
+    {_, _} = eval(["Protocol define: ", N, "Named\n  name -> String"]),
+    Refused(invalid_argument, comment(<<N/binary, "Named">>, <<"A.">>, null)),
+    ?assertEqual([], pending(N)),
+    ?assertEqual(bin(["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]), read(Path)).
+
+%% As for any other new definition, the answer says that the file doesn't get it.
+comment_not_flushable(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["Value subclass: ", N, "\n  one => 1\n\n  field: b = 2\n\n  b => self.b\n"]),
+    {value, #{<<"warnings">> := [Warning]}} = comment(N, <<"New.">>, null),
+    ?assertMatch({_, _}, binary:match(Warning, <<"a flush does not write it">>)),
+    ?assertMatch({2, _}, eval([N, " new b"])),
+    ?assertMatch(#{<<"comment">> := <<"New.">>}, browse(N)).
 
 left_out_parts_are_named(#{name := N} = Ctx) ->
     Path = load(Ctx, ["internal Value subclass: ", N, "\n  field: x = 1\n" ?METHODS]),
@@ -837,6 +936,20 @@ browse(Name) ->
         <<"browse-class-definition">>, #{<<"class">> => Name}, undefined, self()
     ),
     Value.
+
+comment(Name, Comment, Version) ->
+    beamtalk_repl_ops_edit:handle_term(
+        <<"save-class-comment">>,
+        #{
+            <<"class">> => Name,
+            <<"comment">> => Comment,
+            <<"base_version">> => Version,
+            <<"author">> => <<"bot">>,
+            <<"author_kind">> => <<"agent">>
+        },
+        undefined,
+        self()
+    ).
 
 revert(Name) ->
     beamtalk_workspace_interface_primitives:revert_method(Name, <<"class-def">>).

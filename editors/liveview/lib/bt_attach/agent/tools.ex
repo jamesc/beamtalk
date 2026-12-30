@@ -25,6 +25,7 @@ defmodule BtAttach.Agent.Tools do
     "remove_method" => {@method, ~w(if_absent), []},
     "rename_method" => {@method, [], ~w(new_selector)},
     "save_class" => {[], ~w(source), ~w(path)},
+    "change_class_comment" => {~w(class), ~w(comment), ~w(base_version)},
     "remove_class" => {~w(class), [], []},
     "rename_class" => {~w(class), [], ~w(new_name)},
     "reload_class" => {~w(class), [], []},

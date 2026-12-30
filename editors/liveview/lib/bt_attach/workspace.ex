@@ -2007,17 +2007,16 @@ defmodule BtAttach.Workspace do
       "author_kind" => "human"
     }
 
-    case dispatch_browse("save-method", maybe_put_param(params, "base_version", base_version)) do
-      {:value, %{"class" => class_bin, "warnings" => [_ | _] = warnings}} ->
-        {:ok, to_string(class_bin), Enum.map(warnings, &to_string/1)}
-
-      {:value, %{"class" => class_bin}} ->
-        {:ok, to_string(class_bin)}
-
-      other ->
-        edit_error(other)
-    end
+    params = maybe_put_param(params, "base_version", base_version)
+    edited(dispatch_browse("save-method", params))
   end
+
+  # What an edit of a class answers: its name, and what there is to say about it.
+  defp edited({:value, %{"class" => class, "warnings" => [_ | _] = warnings}}),
+    do: {:ok, to_string(class), Enum.map(warnings, &to_string/1)}
+
+  defp edited({:value, %{"class" => class}}), do: {:ok, to_string(class)}
+  defp edited(other), do: edit_error(other)
 
   @doc """
   Create a brand-new class from a source String at a target path (ADR 0082
@@ -2061,6 +2060,28 @@ defmodule BtAttach.Workspace do
       other ->
         edit_error(other)
     end
+  end
+
+  @doc """
+  Give `class` the comment `comment`, plain text without the `///` (BT-7490,
+  `save-class-comment`). It runs at once, and `flush/0` writes it to the file.
+
+  `base_version` is the `"comment_version"` that `browse_class_definition/1` answered for
+  the comment the edit started from; with another one there now it is refused as
+  `stale_edit`. With `nil` it replaces whatever there is. Answers as `save_method/6` does.
+  """
+  def save_class_comment(class, comment, base_version, author)
+      when is_binary(class) and is_binary(comment) and is_binary(author) and
+             (is_nil(base_version) or is_binary(base_version)) do
+    params = %{
+      "class" => class,
+      "comment" => comment,
+      "author" => author,
+      "author_kind" => "human"
+    }
+
+    params = maybe_put_param(params, "base_version", base_version)
+    edited(dispatch_browse("save-class-comment", params))
   end
 
   @doc """

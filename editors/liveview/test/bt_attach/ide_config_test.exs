@@ -356,6 +356,19 @@ defmodule BtAttach.IdeConfigTest do
                IdeConfig.agent_mcp(write!(tmp, ~s([agent]\nmcp = [\n  "linear",\n]\n)))
     end
 
+    test "what the agent may do", %{tmp: tmp} do
+      may = ~s([agent.may]\nfiles = "allow"\nsave = "off"\ncommit = "ask"\npush = "yes"\n)
+      assert IdeConfig.agent_may(write!(tmp, may)) == %{"files" => "allow", "save" => "off"}
+
+      for text <- ["", "[agent]\n", ~s([agent]\nmay = "allow"\n)],
+          do: assert(IdeConfig.agent_may(write!(tmp, text)) == %{})
+
+      assert IdeConfig.agent_may(tmp <> ".missing") == %{}
+      # What it says can't be known.
+      assert %{"files" => "unknown", "push" => "unknown"} =
+               IdeConfig.agent_may(write!(tmp, ~s([agent.may]\nfiles = off\n)))
+    end
+
     test "the model and the effort", %{tmp: tmp} do
       on_exit(fn -> for n <- ~w(MODEL EFFORT), do: System.delete_env("BT_IDE_AGENT_#{n}") end)
       path = write!(tmp, ~s([agent]\nmodel = "sonnet"\neffort = "low"\n))
