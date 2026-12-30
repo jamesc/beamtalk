@@ -32,7 +32,7 @@ a conflict as everywhere else in a flush.
     apply_entries/3,
     last_rename/4,
     moves/2,
-    pending_files/0,
+    newest/1,
     pending_text/1,
     renames_after/2,
     renames_before/2,
@@ -138,35 +138,6 @@ pending_text(File) ->
     end.
 
 -doc """
-Every file that has something a flush can write, new files too: the text it would
-get, `deleted` for the file of a removed class, or why it can't be worked out.
-""".
--spec pending_files() -> [{binary(), {ok, binary()} | deleted | {error, binary()}}].
-pending_files() ->
-    Pending = newest(?LOG:flushable_pending()),
-    Deleted = [?LOG:entry_source_file(E) || E <- Pending, ?LOG:entry_kind(E) =:= 'remove-class'],
-    Files = lists:usort([File || E <- Pending, File <- files(E), is_binary(File)]),
-    [{File, pending_file(File, lists:member(File, Deleted))} || File <- Files].
-
--spec files(entry()) -> [binary() | undefined].
-files(Entry) ->
-    case kind(Entry) of
-        none -> [?LOG:entry_source_file(Entry)];
-        _ -> [?LOG:entry_old_path(Entry) | [F || #{source_file := F} <- sites(Entry)]]
-    end.
-
--spec pending_file(binary(), boolean()) -> {ok, binary()} | deleted | {error, binary()}.
-pending_file(_File, true) ->
-    deleted;
-pending_file(File, false) ->
-    case pending_text(File) of
-        {ok, Text} -> {ok, beamtalk_workspace_layout:planned_text(File, Text)};
-        {conflict, _} -> {error, <<"The file was changed outside the workspace.">>};
-        {error, #beamtalk_error{message = Message}} -> {error, Message};
-        {error, Reason} -> {error, unicode:characters_to_binary(file:format_error(Reason))}
-    end.
-
--doc """
 The renames among `Entries` made after `Edit`, an edit of a method or of the header of a
 class, that took that method away or rewrote something in it, oldest first.
 """.
@@ -224,7 +195,7 @@ all_sites(Rename) ->
         Sites -> Sites
     end.
 
-%% The newest entry of each target: the one a flush writes.
+-doc "The newest entry of each target: the one a flush writes.".
 -spec newest([entry()]) -> [entry()].
 newest(Entries) ->
     maps:values(maps:from_list(?LOG:with_shadow_keys(by_seq(Entries)))).

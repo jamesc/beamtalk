@@ -595,6 +595,24 @@ lint_findings(Ctx) ->
             ?assertMatch({0, _}, binary:match(Finding, Parens(<<"3 of the class">>))),
             flush()
         end},
+        {"a renamed class is in its new file", fun() ->
+            {Old, OldPath} = file(Ctx, "Moves", ["\n  one => 1\n"]),
+            New = Old ++ "Now",
+            rename_class(Old, New),
+            save(New, "two", "two => 2"),
+            NewPath = path(Ctx, New),
+            Files = fun() ->
+                {value, #{<<"files">> := Files}} = op(<<"unsaved-files">>, #{}),
+                #{P => maps:remove(<<"path">>, F) || #{<<"path">> := P} = F <- Files}
+            end,
+            #{} = Planned = Files(),
+            ?assertEqual(#{<<"source">> => null}, maps:get(bin(OldPath), Planned)),
+            #{<<"source">> := Text} = maps:get(bin(NewPath), Planned),
+            ?assertEqual([bin(OldPath), bin(NewPath)], maps:keys(Planned)),
+            flush(),
+            ?assertEqual({error, enoent}, file:read_file(OldPath)),
+            ?assertEqual(Text, read(NewPath))
+        end},
         {"the files as they would be written", fun() ->
             {Class, Path} = file(Ctx, "Unsaved", ["\n  one => 1\n"]),
             Text = fun() ->
@@ -610,7 +628,16 @@ lint_findings(Ctx) ->
             ?assertEqual(Pending, read(Path)),
             save(Class, "one", "one => 3"),
             ok = file:write_file(Path, [Before, "// By hand.\n"]),
-            ?assertMatch([#{<<"error">> := _}], Text())
+            ?assertMatch([#{<<"error">> := _}], Text()),
+
+            %% Nor does a flush delete a file that has other edits.
+            {Gone, GonePath} = file(Ctx, "Gone", ["\n  one => 1\n"]),
+            save(Gone, "one", "one => 2"),
+            {value, _} = op(<<"remove-class">>, #{<<"class">> => bin(Gone)}),
+            {value, #{<<"files">> := All}} = op(<<"unsaved-files">>, #{}),
+            ?assertMatch(
+                [_], [E || #{<<"path">> := P, <<"error">> := E} <- All, P =:= bin(GonePath)]
+            )
         end},
         %% Last: a try stays in the list of changes.
         {"an agent that evaluates or tries a method gets them, a person doesn't", fun() ->

@@ -135,7 +135,22 @@ async fn lint_sees_unsaved_edits(project: &Project) {
         .await;
     assert_eq!(one.matches("unnecessary parentheses").count(), 1, "{one}");
 
-    // What the workspace said is what `beamtalk lint` says of the files.
+    // What the workspace said is what `beamtalk lint` says of the files, also of one that
+    // moves with its class.
+    project
+        .call("flush", json!({"confirm_destructive": true}))
+        .await;
+    project
+        .call(
+            "rename_class",
+            json!({"class": "SampleToo", "new_name": "Moved"}),
+        )
+        .await;
+    let unsaved = project
+        .call("lint", json!({"path": "src", "unsaved": true}))
+        .await;
+    assert!(unsaved.contains("moved.bt"), "{unsaved}");
+    assert!(!unsaved.contains("sample_too.bt"), "{unsaved}");
     project
         .call("flush", json!({"confirm_destructive": true}))
         .await;

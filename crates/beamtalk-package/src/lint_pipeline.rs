@@ -329,6 +329,8 @@ pub struct PackageSources {
     pub trait_users: TraitUserCollector,
     /// The lint targets, in extraction order.
     pub targets: Vec<ParsedFile>,
+    /// The texts that were read in the place of the files on disk.
+    pub unsaved: UnsavedSources,
 }
 
 impl PackageSources {
@@ -398,6 +400,12 @@ pub fn parse_unsaved_package_sources(
         .flatten()
         .map(Utf8PathBuf::into_std_path_buf)
         .filter(|file| !wanted.contains(&canonical(file)));
+    let mut files = extraction_files;
+    files.extend(new_files);
+    if files.iter().any(|file| !file.exists()) {
+        // Where they will be once they are written.
+        files.sort();
+    }
 
     let mut class_infos = Vec::new();
     let mut protocol_infos = Vec::new();
@@ -406,7 +414,7 @@ pub fn parse_unsaved_package_sources(
     let mut trait_users = TraitUserCollector::default();
     let mut parsed_targets = Vec::new();
 
-    for file in extraction_files.into_iter().chain(new_files) {
+    for file in files {
         let file = Utf8PathBuf::from_path_buf(file)
             .unwrap_or_else(|p| Utf8PathBuf::from(p.to_string_lossy().into_owned()));
         let is_target = target_set.contains(&package::try_canonicalize(file.as_std_path()));
@@ -468,6 +476,7 @@ pub fn parse_unsaved_package_sources(
         alias_infos,
         trait_users,
         targets: parsed_targets,
+        unsaved: unsaved.clone(),
     }
 }
 
@@ -539,17 +548,18 @@ pub fn analyse_file_with_types(
 }
 
 /// The file an alias collision is reported against and that file's text (the
-/// collision's span is an offset into it): the declaring file, read from disk,
-/// or `<type alias>` with no text when the declaring file is unknown or
+/// collision's span is an offset into it): the declaring file, as `unsaved` or the disk
+/// has it, or `<type alias>` with no text when the declaring file is unknown or
 /// unreadable. The one place every surface that prints collisions resolves it.
 #[must_use]
 pub fn alias_collision_report_target(
     collision: &beamtalk_core::semantic_analysis::AliasCollision,
+    unsaved: &UnsavedSources,
 ) -> (String, String) {
     match collision.file.as_deref() {
         Some(file) => (
             file.to_string(),
-            std::fs::read_to_string(file).unwrap_or_default(),
+            unsaved.read(Utf8Path::new(file)).unwrap_or_default(),
         ),
         None => ("<type alias>".to_string(), String::new()),
     }
@@ -611,6 +621,7 @@ pub fn analyse_package(
         mut alias_infos,
         trait_users,
         targets,
+        unsaved,
     } = sources;
     // A name declared by a dependency nobody read is not an unknown name.
     let knowledge_scope = if dependencies.missing_dependencies {
@@ -762,9 +773,9 @@ pub fn analyse_package(
         })
         .collect();
     // A collision declared in a file that is not a lint target (a
-    // dependency's) is reported against that file, read from disk.
+    // dependency's) is reported against that file.
     routed.extend(alias_collisions.into_iter().map(|collision| {
-        let (path, source) = alias_collision_report_target(&collision);
+        let (path, source) = alias_collision_report_target(&collision, &unsaved);
         ProvisionDiagnostic {
             path,
             source,
@@ -1261,6 +1272,23 @@ mod tests {
         );
         // The class that isn't on disk is known to the file that uses it.
         assert!(findings(&src.join("clean.bt")).is_empty());
+    }
+
+    /// The span of a collision counts in the text that was parsed.
+    #[test]
+    fn an_alias_collision_is_shown_in_the_unsaved_text() {
+        let (_temp, root) = package_with(&[("size.bt", "on disk")]);
+        let file = root.join("src").join("size.bt");
+        let collision = beamtalk_core::semantic_analysis::AliasCollision {
+            file: Some(file.as_str().into()),
+            alias: "Size".into(),
+            diagnostic: Diagnostic::warning("twice", beamtalk_core::span::Span::new(0, 1)),
+        };
+        let mut unsaved = UnsavedSources::default();
+        let text = |unsaved: &UnsavedSources| alias_collision_report_target(&collision, unsaved).1;
+        assert_eq!(text(&unsaved), "on disk");
+        unsaved.insert(file.as_std_path(), Some("unsaved".to_string()));
+        assert_eq!(text(&unsaved), "unsaved");
     }
 
     // --- the `long-line` lint (BT-6344) ---

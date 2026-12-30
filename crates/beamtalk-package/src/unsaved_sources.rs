@@ -11,7 +11,7 @@ use beamtalk_project::package::try_canonicalize;
 use camino::{Utf8Path, Utf8PathBuf};
 
 /// The texts of unsaved files. The default has none: every file is as on disk.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct UnsavedSources {
     /// By canonical path; `None` for a file that is to be deleted.
     texts: BTreeMap<PathBuf, Option<String>>,
