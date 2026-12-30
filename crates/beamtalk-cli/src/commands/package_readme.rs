@@ -29,12 +29,30 @@ const MAX_COPIED_BYTES: u64 = 1024 * 1024;
 /// A README that can't be copied is left out with a warning and does not fail
 /// the build.
 ///
+/// `project_root` is the project that is built, with `ebin` in its `_build/`.
+/// If a directory between the two is a link, nothing is written or removed: a
+/// project can come with one, and nearly every directory it could lead to has
+/// a `README.md` of its own.
+///
 /// # Errors
 ///
 /// Returns an error if the copy in `ebin/` cannot be written or removed: it
 /// would be the text of another version.
-pub(crate) fn update_package_readme(package_root: &Utf8Path, ebin: &Utf8Path) -> Result<()> {
+pub(crate) fn update_package_readme(
+    project_root: &Utf8Path,
+    package_root: &Utf8Path,
+    ebin: &Utf8Path,
+) -> Result<()> {
     if !ebin.is_dir() {
+        return Ok(());
+    }
+    if leads_elsewhere(project_root, ebin)? {
+        if package_root.join(README).symlink_metadata().is_ok() {
+            errln!(
+                "warning: '{}' is left out: '{ebin}' is a link, or is inside of one",
+                package_root.join(README)
+            );
+        }
         return Ok(());
     }
     let copy = ebin.join(README);
@@ -59,6 +77,22 @@ pub(crate) fn update_package_readme(package_root: &Utf8Path, ebin: &Utf8Path) ->
             .wrap_err_with(|| format!("Failed to write '{copy}'"))?;
     }
     Ok(())
+}
+
+/// Whether `ebin` is not really where its path says, inside the project.
+fn leads_elsewhere(project_root: &Utf8Path, ebin: &Utf8Path) -> Result<bool> {
+    let Ok(inside) = ebin.strip_prefix(project_root) else {
+        return Ok(true);
+    };
+    // The project's own directory may be a link: the user chose it.
+    let mut path = project_root.to_owned();
+    for name in inside {
+        path.push(name);
+        if beamtalk_cli::path_util::is_symlink(&path)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn remove(copy: &Utf8Path) -> Result<()> {
@@ -142,7 +176,7 @@ mod tests {
 
         /// The copy after another build.
         fn built(&self) -> Option<Vec<u8>> {
-            update_package_readme(&self.root, &self.ebin).unwrap();
+            update_package_readme(&self.root, &self.root, &self.ebin).unwrap();
             fs::read(self.ebin.join(README)).ok()
         }
     }
@@ -259,6 +293,34 @@ mod tests {
             symlink(package.root.join("source.bt"), package.ebin.join(README)).unwrap();
             assert_eq!(package.built().unwrap(), b"text");
             assert_eq!(fs::read(package.root.join("source.bt")).unwrap(), b"code");
+        }
+
+        /// The project came with a link in the place of one of its directories.
+        #[test]
+        fn a_readme_behind_a_linked_directory_is_neither_written_nor_removed() {
+            for linked in ["_build", "_build/dev", "_build/dev/ebin"] {
+                let package = Package::new();
+                let other = package.root.join("../other");
+                fs::create_dir_all(other.join("dev/ebin")).unwrap();
+                fs::create_dir_all(other.join("ebin")).unwrap();
+                fs::remove_dir_all(package.root.join(linked)).unwrap();
+                symlink(&other, package.root.join(linked)).unwrap();
+                fs::write(package.ebin.join(README), "theirs").unwrap();
+                assert_eq!(package.built().unwrap(), b"theirs", "{linked}");
+                package.write(README, "text");
+                assert_eq!(package.built().unwrap(), b"theirs", "{linked}");
+            }
+        }
+
+        #[test]
+        fn the_project_itself_may_be_behind_a_link() {
+            let package = Package::new();
+            package.write(README, "text");
+            let link = package.root.join("../link");
+            symlink(&package.root, &link).unwrap();
+            let ebin = link.join("_build/dev/ebin");
+            update_package_readme(&link, &link, &ebin).unwrap();
+            assert_eq!(fs::read(ebin.join(README)).unwrap(), b"text");
         }
 
         #[test]
