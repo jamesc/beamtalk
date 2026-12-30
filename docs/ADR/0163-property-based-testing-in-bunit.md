@@ -10,6 +10,8 @@ The first draft had two stdlib classes: `Gen`, a sealed class-side factory (`Gen
 
 Each case's worker now has a group leader of its own, which forwards I/O and which every process the case starts inherits, however it is spawned (`Parallel`, `fork`, `spawn`). After each evaluation, and after its `ensure:`, the runner stops every Beamtalk actor and supervisor with that group leader that holds a registered name (local or `global`, on this node). A process that was already running keeps its own group leader, so it never matches. (OTP `$ancestors` would not do: a plain spawn does not record them.) A supervisor the case started is stopped in place of its named children, which it would otherwise restart. Unnamed actors are still left to `ensure:`.
 
+Since 2026-12-30 (BT-7468) the cases of a property share this group leader. It has to be taken back from the processes that are left, which scans all processes of the node, and that cost far more than the cases when it was done after each. It is now done once, when the property ends. The named actors are still stopped after each evaluation.
+
 ## Status
 Accepted (2026-12-19). Amended 2026-12-19 after phase 0 (BT-6449, [evidence](0163-property-tests-evidence.md)), by the maintainer's decisions recorded on BT-6450:
 

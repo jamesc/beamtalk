@@ -53,7 +53,6 @@ defmodule BtAttachWeb.Live.Next.Panel do
   attr :about, :list, required: true, doc: "what goes along with the next question"
   attr :parts, :map, required: true, doc: "what each open question shows"
   attr :whole, :any, required: true, doc: "the questions shown in full"
-  attr :unfolded, :any, required: true, doc: "the long answers shown in full"
   attr :error, :string, required: true
   attr :older, :list, required: true, doc: "the older conversations, while they are listed"
   attr :pictures, :list, required: true, doc: "what goes with the next question"
@@ -73,7 +72,6 @@ defmodule BtAttachWeb.Live.Next.Panel do
       assign(assigns,
         blocks: blocks,
         last: List.last(blocks),
-        asked: asked(assigns.agent),
         ask?: assigns.agent != nil and assigns.box == :ask,
         run_instead: run_instead(assigns, List.last(blocks)),
         ask_instead: ask_instead(assigns, List.last(blocks))
@@ -164,8 +162,6 @@ defmodule BtAttachWeb.Live.Next.Panel do
               agent={@agent}
               turns={@turns}
               cut={@cut}
-              unfolded={@unfolded}
-              asked={@asked}
               working={block == @last and @agent != nil and @agent.status != :idle}
               ask_instead={@ask_instead}
               run_instead={@run_instead}
@@ -186,7 +182,6 @@ defmodule BtAttachWeb.Live.Next.Panel do
             :if={@agent && @agent.status != :idle && @agent.questions == []}
             id="agent-now"
             class="note mute"
-            data-end
           >
             {now(@agent)}
           </p>
@@ -274,8 +269,6 @@ defmodule BtAttachWeb.Live.Next.Panel do
   attr :agent, :map, required: true
   attr :turns, :map, required: true
   attr :cut, :boolean, required: true
-  attr :unfolded, :any, required: true
-  attr :asked, :integer, required: true, doc: "when the latest question was sent"
   attr :working, :boolean, required: true, doc: "whether the agent is at this block now"
   attr :ask_instead, :any, required: true
   attr :run_instead, :any, required: true
@@ -330,13 +323,7 @@ defmodule BtAttachWeb.Live.Next.Panel do
     assigns = assign(assigns, :entry, entry)
 
     ~H"""
-    <Agent.said
-      entry={@entry}
-      rows={@rows}
-      idle={@idle}
-      unfolded={@entry.id in @unfolded}
-      foldable={@entry.at < @asked}
-    />
+    <Agent.said entry={@entry} rows={@rows} idle={@idle} />
     <button
       :if={@entry.id == @run_instead}
       type="button"
@@ -349,12 +336,6 @@ defmodule BtAttachWeb.Live.Next.Panel do
     </button>
     """
   end
-
-  # What came after it is being read, so it is not folded.
-  defp asked(nil), do: 0
-
-  defp asked(%{entries: said}),
-    do: said |> Enum.filter(&(&1.kind == :question)) |> Enum.map(& &1.at) |> Enum.max(fn -> 0 end)
 
   # The line of the question says it already.
   defp said?({:said, %{kind: :changed}}), do: false

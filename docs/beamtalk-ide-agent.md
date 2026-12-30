@@ -110,8 +110,8 @@ instead*. Nothing happens until you click.
   on a side at most, as PNG, JPEG, GIF or WebP. They leave the IDE when the question is
   sent, and the list then says how many there were. Claude Code keeps them in its own record.
 - **Each step is one line,** and steps that follow each other become one line when the agent
-  goes on. Click it to see them, and a step to see what came back. A long answer is
-  folded when you send your next question.
+  goes on. Click it to see them, and a step to see what came back. An answer is always
+  shown whole.
 - **A class the agent names as code is a link** that opens it on the page, if it is loaded.
 - **For longer work the agent keeps a to-do list.** It is one line above the box, with what
   it does now and how many are done. Click it for all of them. The list is the agent's: it
@@ -262,8 +262,11 @@ claude mcp add --transport http --scope user linear https://mcp.linear.app/mcp
 claude mcp login linear
 ```
 
+- **If you ask for an issue and no such server is there,** the agent says how to connect one.
+  *Connect Linear or GitHub…* in the menu below the box, where you choose the model, leads here.
 - **Each use is a question,** unless you allowed that tool for the turn. It names the server
-  and the tool and shows all that is sent. Each step shows it, too; open it where it is long.
+  and the tool and shows all that is sent, the text of an issue as it is written. Each step shows
+  it, too; open it where it is long.
 - **In Auto, a tool that only reads runs without a question.** Which ones those are, the
   server says itself, and nobody checks it. A tool that says nothing about it asks.
 - **After the first use, reading included, the agent asks in Auto, too,** before it runs code

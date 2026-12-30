@@ -366,7 +366,9 @@ stall_report_names_the_part_and_the_process_test() ->
             "clean_up: ",
             " 7 ms of CPU time",
             pid_to_list(Holder),
-            "beamtalk_test_wait:"
+            "beamtalk_test_wait:",
+            %% 40 are listed, and there are 100 idle ones.
+            "... and "
         ]
     ].
 
