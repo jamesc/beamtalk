@@ -306,6 +306,7 @@ defmodule BtAttachWeb.Live.Next.Code do
         |> Enum.sort(),
       doc: text(definition, "comment"),
       see: see(text(definition, "comment"), rows, ctx),
+      comment_version: text(definition, "comment_version"),
       definition: SourceLines.split(text(definition, "definition") || ""),
       definition_note: ClassDefinition.note(definition),
       # The Erlang module that does the work of a `native:` class.
@@ -752,6 +753,9 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   @new_method "newMethod =>\n  self"
 
+  # Where a key has the side of a method, for the comment of the class.
+  @comment "comment"
+
   # The version the workspace gives a method that the class does not have.
   @no_method "none"
 
@@ -778,6 +782,14 @@ defmodule BtAttachWeb.Live.Next.Code do
   def edit(%{assigns: %{page: %{name: class, sections: _}}} = socket, "new-" <> side)
       when side in ["instance", "class"],
       do: open_editor(socket, {class, side, nil}, @new_method, @no_method)
+
+  # Without a version it couldn't be read, and an edit could replace an unseen one.
+  def edit(
+        %{assigns: %{page: %{name: class, comment_version: version} = page}} = socket,
+        "comment"
+      )
+      when is_binary(version),
+      do: open_editor(socket, {class, @comment, nil}, page.doc || "", version)
 
   def edit(socket, _what), do: socket
 
@@ -817,6 +829,27 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   def method_edit(_editing), do: nil
 
+  @doc "The open edit when it is of the class's comment, else `nil`."
+  def comment_edit(%{key: {_class, @comment, _}} = editing), do: editing
+  def comment_edit(_editing), do: nil
+
+  @doc "Whether something was typed for the comment of `class` and not accepted."
+  def comment_draft?(drafts, class), do: typed?(drafts[{class, @comment, nil}])
+
+  @doc """
+  The comment that is there now, as `%{lines, version}`, when it is no longer the one that
+  the open edit started from; else nil.
+  """
+  def comment_instead(%{editing: %{key: {_, @comment, _} = key}, drafts: drafts, page: page})
+      when is_map_key(page, :comment_version) do
+    with %{version: version} when version != page.comment_version <- drafts[key],
+         true <- is_binary(page.comment_version),
+         do: %{lines: SourceLines.split(page.doc || ""), version: page.comment_version},
+         else: (_ -> nil)
+  end
+
+  def comment_instead(_assigns), do: nil
+
   def cancel_edit(%{assigns: %{editing: %{key: key}}} = socket) do
     socket |> assign(editing: nil, edit_error: nil) |> change_drafts(&Map.delete(&1, key))
   end
@@ -847,7 +880,14 @@ defmodule BtAttachWeb.Live.Next.Code do
   def open_drafts(drafts) do
     for {{class, side, selector}, %{base: base, text: text}} <- Enum.sort(drafts), base != text do
       name = selector || "a new method"
-      label = if side == "class", do: "#{class} class » #{name}", else: "#{class} » #{name}"
+
+      label =
+        case side do
+          @comment -> "Comment of #{class}"
+          "class" -> "#{class} class » #{name}"
+          _instance -> "#{class} » #{name}"
+        end
+
       to = if selector, do: Paths.method(class, side, selector), else: Paths.class(class)
       key = draft_key({class, side, selector})
       %{key: key, class: class, label: label, to: to, text: text}
@@ -943,6 +983,38 @@ defmodule BtAttachWeb.Live.Next.Code do
   when it is not the one the edit started from (`running_instead/1`).
   """
   def accept(socket, source, over \\ nil)
+
+  def accept(%{assigns: %{editing: %{key: {class, @comment, nil} = key}}} = socket, text, over)
+      when is_binary(text) do
+    socket = keep_draft(socket, text)
+    base_version = over || socket.assigns.drafts[key].version
+    params = %{class: class, comment: text, base_version: base_version}
+
+    cond do
+      String.trim(text) == "" ->
+        {:refused, assign(socket, :edit_error, "Write something first.")}
+
+      true ->
+        case Facade.dispatch(:save_class_comment, params, RequestContext.build(socket)) do
+          {:ok, _class} ->
+            {:saved, class, @comment, nil, accepted(socket, key)}
+
+          {:ok, _class, warnings} ->
+            note = %{key: {class, nil, nil}, text: Warnings.below("Accepted.", warnings)}
+            {:saved, class, @comment, nil, socket |> accepted(key) |> assign(:edit_note, note)}
+
+          {:error, reason} when elem(reason, 1) == :stale_edit ->
+            # The page then has the other comment, and `comment_instead/1` offers to replace it.
+            # Where it can't be read, the refusal says why.
+            socket = socket |> assign(:edit_error, nil) |> show_class(class)
+            why = if comment_instead(socket.assigns), do: nil, else: error_text({:error, reason})
+            {:refused, assign(socket, :edit_error, why)}
+
+          other ->
+            {:refused, assign(socket, :edit_error, error_text(other))}
+        end
+    end
+  end
 
   def accept(
         %{assigns: %{editing: %{key: {class, side, selector} = key}}} = socket,

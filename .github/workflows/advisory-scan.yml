@@ -75,26 +75,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           FINDINGS: ${{ steps.scan.outputs.findings }}
-        run: |
-          set -euo pipefail
-          title="Advisory scan findings"
-          number="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --search "\"${title}\" in:title" --json number,title \
-            --jq "map(select(.title == \"${title}\")) | .[0].number // empty")"
-          if [ "${FINDINGS}" = "true" ]; then
-            {
-              echo "The weekly advisory scan ([run ${GITHUB_RUN_ID}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})) reported the following."
-              echo "This issue is updated by each run and closed by the first clean one."
-              echo
-              cat advisory-report.md
-            } > issue-body.md
-            if [ -n "${number}" ]; then
-              gh issue edit "${number}" --body-file issue-body.md
-            else
-              gh issue create --title "${title}" --body-file issue-body.md
-            fi
-          elif [ -n "${number}" ]; then
-            gh issue close "${number}" --comment "Clean advisory scan: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          fi
+        run: scripts/ci/findings-issue.sh "Advisory scan findings" "The weekly advisory scan" "${FINDINGS}" advisory-report.md
 
       # A setup step (cargo-audit, Erlang, Node, LiveView deps) failing leaves the scan
       # unrun and the job red, which nobody watches on a schedule. Say so in an issue

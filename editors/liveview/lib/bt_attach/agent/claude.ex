@@ -484,7 +484,11 @@ defmodule BtAttach.Agent.Claude do
 
   def subject("docs"), do: ["class", "erlang_module", "selector"]
 
-  def subject(tool) when tool in ~w(remove_class rename_class reload_class unload), do: ["class"]
+  def subject(tool)
+      when tool in ~w(remove_class rename_class reload_class unload read_class
+                      change_class_comment),
+      do: ["class"]
+
   def subject("test"), do: ["class", "file"]
   def subject("show_codegen"), do: ["class", "selector", "code"]
   def subject(tool) when tool in ~w(evaluate profile complete), do: ["code"]

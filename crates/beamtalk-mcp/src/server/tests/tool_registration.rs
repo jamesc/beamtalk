@@ -263,6 +263,21 @@ async fn the_tool_list_stays_small() {
     assert!(total <= TOTAL, "all tools: {total} bytes, limit {TOTAL}");
 }
 
+/// An optional input is left out, so its schema says nothing of `null` (BT-7490). A client
+/// that sends one is still understood.
+#[test]
+fn an_optional_input_is_described_without_null_but_takes_it() {
+    for tool in BeamtalkMcp::tool_router().list_all() {
+        let schema = serde_json::to_string(&tool.input_schema).unwrap();
+        assert!(!schema.contains("null"), "{}: {schema}", tool.name);
+    }
+    let params: ReadMethodParams = serde_json::from_value(serde_json::json!({
+        "class": "C", "selector": "s", "side": null
+    }))
+    .unwrap();
+    assert!(params.side.is_none());
+}
+
 /// The marks for reading and changing don't reach every model, so the words must say it.
 #[test]
 fn descriptions_say_what_runs_code_or_changes_files() {
@@ -281,6 +296,11 @@ fn descriptions_say_what_runs_code_or_changes_files() {
         ("test", "runs the project's code"),
         ("remove_method", "Beamtalk code to run"),
         ("read_method", "Runs no code"),
+        ("read_class", "Runs no code"),
+        (
+            "change_class_comment",
+            "Refused if the comment is no longer",
+        ),
         ("precheck_method", "Runs no code"),
         ("flush", "DESTRUCTIVE with confirm_destructive"),
         ("flush", "deletes the .bt file"),

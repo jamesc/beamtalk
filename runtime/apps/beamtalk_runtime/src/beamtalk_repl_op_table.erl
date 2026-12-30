@@ -336,6 +336,16 @@ ops() ->
             change,
             <<"Queue a new class at `path`; `author_kind` is `human` | `agent` (ChangeLog audit).">>
         ),
+        %% The comment of a class that is there (BT-7490).
+        e(
+            <<"save-class-comment">>,
+            beamtalk_repl_ops_edit,
+            [<<"class">>, <<"comment">>],
+            [<<"author">>, <<"author_kind">>, <<"base_version">>],
+            compiler,
+            change,
+            <<"Replace a class's comment; `comment` is plain text without the `///`.">>
+        ),
         e(
             <<"revert-method">>,
             beamtalk_repl_ops_edit,

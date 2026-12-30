@@ -302,6 +302,17 @@
               class="end"
             >
               <button
+                :if={@page.comment_version && !@page.protocol? && !Code.comment_edit(@editing)}
+                type="button"
+                class="link"
+                phx-click="edit"
+                phx-value-what="comment"
+              >
+                {if @page.doc || Code.comment_draft?(@drafts, @page.name),
+                  do: "Edit comment",
+                  else: "Add comment"}
+              </button>
+              <button
                 type="button"
                 class="link"
                 phx-click="structure"
@@ -342,7 +353,15 @@
           <p :if={Code.note(@edit_note, @page)} class="amber lines" role="status">
             <.words text={Code.note(@edit_note, @page)} />
           </p>
-          <.doc text={@page.doc} try={work?(@attached, @role)} rows={@rows} methods={@page.see} />
+          <%= if Code.comment_edit(@editing) do %>
+            <.comment_editor
+              editing={@editing}
+              error={@edit_error}
+              running={Code.comment_instead(assigns)}
+            />
+          <% else %>
+            <.doc text={@page.doc} try={work?(@attached, @role)} rows={@rows} methods={@page.see} />
+          <% end %>
           <details class="def">
             <summary>Definition</summary>
             <.code lines={@page.definition} label={"Definition of #{@page.name}"} />
@@ -379,7 +398,10 @@
             </span>
           </div>
 
-          <div :if={match?(%{key: {_, _, nil}}, @editing)} class="open new">
+          <div
+            :if={match?(%{key: {_, _, nil}}, @editing) and !Code.comment_edit(@editing)}
+            class="open new"
+          >
             <h2>
               {if elem(@editing.key, 1) == "class", do: "New class method", else: "New method"}
             </h2>

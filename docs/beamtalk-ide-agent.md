@@ -178,6 +178,24 @@ If the code is long, you have to open all of it before you can allow it. A quest
 waits as long as you like. The switch never answers it: the other mode counts from the
 next thing the agent wants to do.
 
+**Comments of classes** can be set on their own, in `~/.beamtalk/ide.toml`:
+
+```toml
+[agent.may]
+files = "ask"
+```
+
+| `files` | With *Asks first* | In *Auto* |
+|---|---|---|
+| `"ask"` (normal) | you decide each time | changed without a question |
+| `"allow"` | changed without a question | changed without a question |
+| `"off"` | refused | refused |
+
+After [a server of yours](#your-own-servers-linear-and-github) was used, `"allow"` asks as well.
+A value that the IDE doesn't know, or a file that it can't read, asks in both modes. A change
+of the setting counts from the next step on, and `"off"` also for a question that is open. `"off"` closes the agent's tool for
+comments. Code that it runs could still change one.
+
 A turn ends after 30 minutes of work; waiting for you doesn't count, and the time starts
 over when the agent reads a message of yours. Set another limit
 with `turn_minutes = "60"` under `[agent]`, or with `BT_IDE_AGENT_TURN_MINUTES`.

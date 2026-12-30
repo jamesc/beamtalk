@@ -43,6 +43,10 @@ defmodule BtAttach.FacadeTest do
     # ADR 0082 Phase 5 (BT-2293): the New File + ChangeLog revert affordances.
     # `side` (ADR 0112, BT-3187): the entry's disambiguating side, or nil.
     def new_class(src, path, author), do: record({:new_class, src, path, author}) && {:ok, path}
+
+    def save_class_comment(c, text, base, author),
+      do: record({:save_class_comment, c, text, base, author}) && {:ok, c}
+
     def revert(c, s, side), do: record({:revert, c, s, side}) && {:ok, c}
     def revert_entries(seqs), do: record({:revert_entries, seqs}) && {:ok, length(seqs), []}
     # BT-5728: the structural refactors. Each records its ChangeLog author
@@ -1041,6 +1045,7 @@ defmodule BtAttach.FacadeTest do
     @save_wire_ops [
       "save-method",
       "save-class",
+      "save-class-comment",
       "remove-method",
       "remove-class",
       "rename-class",
@@ -1058,6 +1063,7 @@ defmodule BtAttach.FacadeTest do
 
     defp save_params(:save), do: %{class: "C", selector: "m", source: "m => 1"}
     defp save_params(:new_class), do: %{source: "Object subclass: G", path: "src/g.bt"}
+    defp save_params(:save_class_comment), do: %{class: "C", comment: "Counts."}
     defp save_params(:remove_method), do: %{class: "C", selector: "m"}
     defp save_params(:remove_class), do: %{class: "C"}
     defp save_params(:rename_class), do: %{class: "C", new_name: "D"}
@@ -1070,7 +1076,15 @@ defmodule BtAttach.FacadeTest do
 
     test "the authored ops are exactly the saves, removals and renames" do
       assert Enum.sort(save_ops()) ==
-               [:new_class, :remove_class, :remove_method, :rename_class, :rename_method, :save]
+               [
+                 :new_class,
+                 :remove_class,
+                 :remove_method,
+                 :rename_class,
+                 :rename_method,
+                 :save,
+                 :save_class_comment
+               ]
     end
 
     test "every authored op records the signed-in user, never an author from the browser" do

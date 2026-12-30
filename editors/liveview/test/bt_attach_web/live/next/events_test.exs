@@ -77,7 +77,10 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"back_seen", %{}}
   ]
 
+  # The page of a class, and the panel beside it.
   @panel [
+    {"edit", %{"what" => "comment"}},
+    {"accept", %{"source" => "Counts."}},
     {"print", %{"code" => "3 + 4"}},
     {"stop", %{}},
     {"work_try", %{"code" => "3 + 4"}},

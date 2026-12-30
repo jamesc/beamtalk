@@ -1,5 +1,6 @@
 {
   "more": {
+    "change_class_comment": ["base_version", "class", "comment"],
     "disable_stats": [],
     "disable_tracing": [],
     "enable_stats": [],
@@ -40,6 +41,7 @@
     "nodes": [],
     "package_classes": ["package"],
     "precheck_method": ["body", "class", "selector"],
+    "read_class": ["class"],
     "read_method": ["class", "selector", "side"],
     "recheck_image": [],
     "search_classes": ["limit", "query"],

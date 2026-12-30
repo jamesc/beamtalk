@@ -1220,6 +1220,27 @@ defmodule BtAttach.WorkspaceRpcTest do
                {:ok, "src/greeter.bt"}
     end
 
+    test "save_class_comment/4 sends the text and the version it started from" do
+      mock_rpc(
+        decode_asserting(
+          fn request ->
+            assert request == %{
+                     "op" => "save-class-comment",
+                     "class" => "Counter",
+                     "comment" => "Counts.",
+                     "base_version" => "v1",
+                     "author" => "liveview",
+                     "author_kind" => "human"
+                   }
+          end,
+          {:value, %{"class" => "Counter", "version" => "v2"}}
+        )
+      )
+
+      assert Workspace.save_class_comment("Counter", "Counts.", "v1", "liveview") ==
+               {:ok, "Counter"}
+    end
+
     test "save_method/5 and new_class/3 send the author they are given (BT-5728)" do
       mock_rpc(
         decode_asserting(

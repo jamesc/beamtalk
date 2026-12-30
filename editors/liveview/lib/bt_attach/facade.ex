@@ -49,6 +49,7 @@ defmodule BtAttach.Facade do
     # patch (`Workspace changes revert:`). Both install/run code (compile +
     # ChangeLog mutation), so they are `:change` — Owner-only, like `save`.
     new_class: :change,
+    save_class_comment: :change,
     revert: :change,
     revert_entries: :change,
     # BT-5728: the editor's Remove Method / Remove Class / Rename actions, each
@@ -277,6 +278,7 @@ defmodule BtAttach.Facade do
     interrupt: ["interrupt"],
     save: ["save-method"],
     new_class: ["save-class"],
+    save_class_comment: ["save-class-comment"],
     revert: ["revert-method"],
     revert_entries: ["revert-entries"],
     remove_method: ["remove-method"],
@@ -801,6 +803,16 @@ defmodule BtAttach.Facade do
     if is_binary(source) and is_binary(path),
       do: client().new_class(source, path, audit_author(ctx)),
       else: {:error, :invalid_params}
+  end
+
+  # The comment of a class (BT-7490). `base_version` as for `:save`.
+  defp invoke(:save_class_comment, %{class: class, comment: comment} = params, ctx) do
+    base_version = Map.get(params, :base_version)
+
+    if is_binary(class) and is_binary(comment) and
+         (is_nil(base_version) or is_binary(base_version)),
+       do: client().save_class_comment(class, comment, base_version, audit_author(ctx)),
+       else: {:error, :invalid_params}
   end
 
   # ADR 0082 Phase 5 (BT-2293): revert one pending in-memory method patch by its
