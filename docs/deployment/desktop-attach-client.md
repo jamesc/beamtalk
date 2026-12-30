@@ -40,7 +40,7 @@ There are four ways to get the app:
 
    ```bash
    # from the repo root
-   cargo install tauri-cli --version "=2.11.5" --locked
+   cargo install tauri-cli --version "=2.12.6" --locked
    just dist-liveview                # builds editors/liveview into dist-liveview/ at the repo root
    just dist-desktop-platform appimage,deb   # Linux — see Justfile for the macOS bundle-target names
    ```

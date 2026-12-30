@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! App-wide menu (BT-3244): identical in shape to Tauri v2's own
-//! `Menu::default()` (`tauri-2.11.5/src/menu/menu.rs`), except every native
+//! `Menu::default()` (`tauri-2.12.7/src/menu/menu.rs`), except every native
 //! "Close Window" item is replaced with [`close_window_item`], a plain menu
 //! item bound to ⇧⌘W instead of ⌘W.
 //!
@@ -41,7 +41,7 @@
 //! desktop (see `../README.md`'s "What was and wasn't verified").
 //!
 //! Drift risk: this is a hand-copied replica of `Menu::default()`'s exact
-//! shape as of `tauri 2.11.5` (`Cargo.lock`-pinned; `Cargo.toml` itself only
+//! shape as of `tauri 2.12.7` (`Cargo.lock`-pinned; `Cargo.toml` itself only
 //! requires `"2"`). A `cargo update` that bumps `tauri` and changes
 //! `Menu::default()`'s own shape (a new submenu, a reordered item, a new
 //! predefined item) won't fail any build or test here — this file will just

@@ -274,7 +274,7 @@ jobs:
       # what runs in the signing job. Keep the minor in step with the `tauri`
       # version in desktop/src-tauri/Cargo.lock when bumping.
       - name: Install cargo-tauri CLI
-        run: cargo install tauri-cli --version "=2.11.5" --locked
+        run: cargo install tauri-cli --version "=2.12.6" --locked
 
       # ─── macOS signing setup (no-op without secrets) ─────────────────────
       - name: Import Apple signing certificate

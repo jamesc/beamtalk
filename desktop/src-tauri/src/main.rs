@@ -51,6 +51,10 @@ use logging::LoggingGuard;
 use state::AppState;
 
 fn main() {
+    // First: nothing else may run while the environment changes.
+    #[cfg(target_os = "linux")]
+    keep_appimage_on_x11();
+
     // Must run before any other `tracing::` call this process makes,
     // including the reap sweep and `resolve_launcher` calls in
     // `.setup()` just below — see `logging::init_logging`'s doc comment.
@@ -63,10 +67,7 @@ fn main() {
     // comment for why).
     let logging_guard = logging::init_logging();
 
-    let wanted = projects::Wanted::default();
-    if !wanted.by(&std::env::args().collect::<Vec<_>>()) {
-        wanted.want_the_last();
-    }
+    let wanted = wanted_at_start();
     let mut builder = tauri::Builder::default()
         // Before the plugin: a second launch may ask while this one sets up.
         .manage(wanted)
@@ -213,6 +214,37 @@ fn main() {
             }
         }
     });
+}
+
+/// What the command line asks for, else the last project.
+fn wanted_at_start() -> projects::Wanted {
+    let wanted = projects::Wanted::default();
+    if !wanted.by(&std::env::args().collect::<Vec<_>>()) {
+        wanted.want_the_last();
+    }
+    wanted
+}
+
+/// Runs the `AppImage` through X11, on a Wayland desktop too. Wayland lets no app place
+/// its windows, and the list of projects opens below the project's name
+/// (`list_window::place_over`). The start script of the `AppImage` did this until
+/// tauri-cli 2.12 (BT-7540): as there, also for an extracted one, and whatever
+/// `GDK_BACKEND` the session has.
+#[cfg(target_os = "linux")]
+fn keep_appimage_on_x11() {
+    // The start script exports `APPDIR`. An app that another `AppImage` starts inherits
+    // that one's, so this program has to be in it.
+    let Some(dir) = std::env::var_os("APPDIR").filter(|dir| !dir.is_empty()) else {
+        return;
+    };
+    let (Ok(dir), Ok(exe)) = (std::fs::canonicalize(dir), std::env::current_exe()) else {
+        return;
+    };
+    if exe.starts_with(dir) {
+        // SAFETY: `main` calls this before it starts a thread, so no other thread
+        // reads the environment.
+        unsafe { std::env::set_var("GDK_BACKEND", "x11") };
+    }
 }
 
 /// The menu is there only on macOS (see [`main`]).
