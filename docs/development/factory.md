@@ -10,8 +10,8 @@ name. In a permissions file or a definition of your own, `jamesc/beamtalk-factor
 |---|---|---|---|
 | triage | triager, then the service | Is it one clear task, and still open? Then the issue in Linear is set to In Progress and gets missing labels, or is closed as a duplicate | if it looks like a duplicate, isn't clear, is too large, or a larger issue covers it |
 | plan | planner, then the service | The cause or the design, the files, the tests. After your yes the plan becomes a comment on the issue | always: you approve the plan, or say what has to change |
-| build | the service, coder, then the service | The service runs `just check-tools`, `just build` and `just lint` on the untouched code. Then code and tests, a commit. Then the service runs `just ci-changed`, and the coder fixes what fails. Then the push, and the pull request if there is none yet | before a push that changes [certain files](#pushes-that-ask-you) that the plan didn't name, or before each if you set it so |
-| verify | reviewer, then the service | Looks for mistakes in the open pull request. Then the service waits until it is green; back to build if it isn't, or if there are mistakes. Then it waits for the merge | always: you merge the pull request, or say what has to change |
+| build | the service, coder, then the service | The service runs `just check-tools`, `just build` and `just lint` on the untouched code. Then the coder writes code and tests, runs the tests of what it changed, and commits. The service runs `just build` and `just lint` on that. Then the push, and the pull request, a draft, if there is none yet | before a push that changes [certain files](#pushes-that-ask-you) that the plan didn't name, or before each if you set it so |
+| verify | reviewer, then the service | Looks for mistakes in the open pull request. Then the service waits for the pipeline, which runs all tests, marks the pull request as ready, and waits for the review on GitHub; back to build if one of them fails, or if there are mistakes. Then it waits for the merge | always: you merge the pull request, or say what has to change |
 | ship | the service, reviewer if `main` is red | The service waits for the pipeline of `main` with your merge in it. If it passes, the task ends. If it fails, the reviewer finds out whether this change is the cause | only if `main` is red: start a task that fixes it, one that reverts it, or neither |
 
 **The plan is where you steer.** It begins with what you have to know or decide. *Yes*, *approved* or the button accepts it,
@@ -56,11 +56,19 @@ once for each task, on code that nobody has changed yet. If one fails, this mach
 the coder's work: the task is held at once, and no agent looks for a mistake that isn't its own. See
 [what to do then](#if-a-task-is-held).
 
-**`just ci-changed` is run by the service**, not by an agent, before each push. If it fails, the coder gets
-the end of the output and fixes it, and it runs again. After three failures in a row the task is held, and so
-it is at once if the check could not run, for example because it took more than two hours. `willow status` then
-says what to do, and `willow retry <task>` runs the check again. If a push asks you, the question says whether it
-passed on just the commit that is shown.
+**Who runs the tests:** the coder runs those of what it changed, while it works, and fixes what fails. Before each
+push the service runs only `just build` and `just lint`, in the coder's working copy. All tests run in the pipeline of
+the pull request, on a fresh checkout, so nobody has to take the coder's word. If the pipeline fails, the coder gets
+the failed jobs. Until it has passed, the pull request is a draft, and the review on GitHub leaves it alone.
+
+**If a check of the service fails**, the coder gets the end of the output, and the check runs again after it. After three
+failures in a row the task is held, and so it is at once if the check could not run, for example because it took more
+than two hours. `willow status` then says what to do, and `willow retry <task>` runs the check again. If a push asks
+you, the question says whether the checks passed on just the commit that is shown.
+
+**If `main` has moved on** so that the pull request can't be merged as it is, the service merges `main` in itself, runs
+`just build` and pushes, and the pipeline runs again. The coder is only needed if both changed the same lines, or if
+the build fails. With `ask: true` the coder does it, as it would be a push without your yes.
 
 **The foreman compares each result with the issue and the changes** before it counts, and the agent gets its objections. The
 service checks first what needs no agent: that there is a commit, or that the files of the plan exist. Your answers go to
@@ -120,13 +128,13 @@ If you delete the comment, the task doesn't write it again.
 
 1. **Set up the factory** as "Try it" and "The command `willow`" in
    [its README](https://github.com/jamesc/beamtalk-willow#try-it) say, up to a finished task. It
-   has to include [#302](https://github.com/jamesc/beamtalk-willow/pull/302). An older one refuses this definition and starts no new task. The machine
-   also needs what `just ci-changed` needs here, see
+   has to include [#343](https://github.com/jamesc/beamtalk-willow/pull/343). An older one refuses this definition and starts no new task. The machine
+   also needs what the build and the tests need here, see
    [CONTRIBUTING.md](../../CONTRIBUTING.md#without-devcontainer). **Before the first task, run
    `just check-tools`** in a checkout of this repository: it names each missing tool with the command
    that installs it. The service runs it in every task before the coder starts, and holds the task without them. If you use
    `mise`, each new workspace is trusted when it is made (`scripts/setup-workspace.sh`). One from
-   before that needs `mise trust <workspace>/beamtalk/mise.toml` once, or its `just ci-changed` fails at once.
+   before that needs `mise trust <workspace>/beamtalk/mise.toml` once, or its `just build` fails at once.
 
 2. **Clone this repository once more**, only for the definition. The service follows the files, so a
    branch switch in the clone you work in would change the running factory.
@@ -144,9 +152,9 @@ If you delete the comment, the task doesn't write it again.
    chmod 600 ~/.config/factory/permissions.yaml
    ```
 
-   The definition loads only if they let the service run `just check-tools`, `just build`, `just lint` and
-   `just ci-changed` for the coder. In the example `just *` does. If you want to allow the coder less, keep an entry for
-   each of the four.
+   The definition loads only if they let the service run `just check-tools`, `just build` and `just lint` for the
+   coder. In the example `just *` does. If you want to allow the coder less, keep an entry for each of the three, and
+   those for the tests that it has to run.
 
 4. **Make three keys.** None goes in a file.
    - Linear, for reading: a personal API key with only the permission `Read`. Triager and planner get it.
@@ -215,7 +223,7 @@ the commits, and doesn't push if it finds one. It can't recognise anything else 
 - **`the agent had not all its MCP servers`:** Linear can't be reached or refused the key, so the agent was
   stopped in its first turn. Triager and planner use `LINEAR_API_KEY`. If the key is right, `willow retry <task>` once Linear answers again. If it is wrong, stop the
   service and start it with the right one; the task then goes on by itself.
-- **`the agent says that it can't mend the cause`:** `just ci-changed` failed, and the coder wrote `CANNOT MEND:` with what
+- **`the agent says that it can't mend the cause`:** `just build` or `just lint` failed, and the coder wrote `CANNOT MEND:` with what
   you have to do, such as to install a tool. If it is right, do that, then `willow retry <task>`, which runs the
   check first.
 - **The fix is in `main`.** The workspace of a task stays at the `main` that it began with. Merge the new one
