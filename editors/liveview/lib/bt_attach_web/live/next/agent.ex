@@ -22,7 +22,6 @@ defmodule BtAttachWeb.Live.Next.Agent do
       cross: 1,
       diff: 1,
       doc: 1,
-      folding: 1,
       pencil: 1,
       trouble: 1,
       words: 1
@@ -38,6 +37,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   alias BtAttach.Agent.Conversation
   alias BtAttach.Agent.Guide
   alias BtAttach.Agent.Quoted
+  alias BtAttach.Agent.Sent
   alias BtAttach.Agent.Picture
   alias BtAttach.Agent.PictureUpload
   alias BtAttach.Agent.Servers
@@ -50,7 +50,6 @@ defmodule BtAttachWeb.Live.Next.Agent do
   alias BtAttachWeb.Live.Next.Panel
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
-  alias BtAttachWeb.Live.Next.Stream
   alias BtAttachWeb.Live.RequestContext
 
   # What a question shows before *Show all*: lines as wide as the panel.
@@ -70,8 +69,6 @@ defmodule BtAttachWeb.Live.Next.Agent do
       agent_pictures: [],
       # The older conversations while they are listed, else `nil`.
       agent_older: nil,
-      # The long answers shown in full, by their id.
-      agent_unfolded: MapSet.new(),
       # What goes along with the next question (`About`), oldest first.
       agent_about: [],
       # The live objects that a text put back into the box names.
@@ -273,14 +270,6 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   defp handle(socket, "alone", %{"id" => id}),
     do: update(socket, :agent_about, &Enum.reject(&1, fn e -> e.id == number(id) end))
-
-  defp handle(socket, "unfold", %{"id" => id}) do
-    id = number(id)
-
-    update(socket, :agent_unfolded, fn open ->
-      if id in open, do: MapSet.delete(open, id), else: MapSet.put(open, id)
-    end)
-  end
 
   # Back into the box of this page, to change it. Another page may have been faster.
   defp handle(socket, "edit", %{"id" => id}) do
@@ -487,6 +476,16 @@ defmodule BtAttachWeb.Live.Next.Agent do
       {:new, title} ->
         [{:code, title, lines(body)} | others]
     end
+  end
+
+  # A tool of one of the person's servers: what is sent there is for people to read.
+  defp parts(%{kind: "mcp__" <> _, input: input}, _socket) when is_map(input) do
+    fields =
+      for {name, text} <- Sent.fields(input),
+          do: {if(Sent.long?(text), do: :written, else: :field), visible(name), lines(text)}
+
+    {short, long} = Enum.split_with(fields, &(elem(&1, 0) == :field))
+    short ++ long
   end
 
   defp parts(%{tool: tool, input: input}, _socket) when is_map(input) do
@@ -1087,6 +1086,15 @@ defmodule BtAttachWeb.Live.Next.Agent do
         <p :for={server <- @agent.servers} class="mute" title={server.address}>
           {server.name}: {server_state(server.state)}
         </p>
+        <a
+          :if={@agent.servers == []}
+          class="link"
+          href={Claude.servers_guide()}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Connect Linear or GitHub…
+        </a>
       </div>
     </details>
     """
@@ -1370,8 +1378,6 @@ defmodule BtAttachWeb.Live.Next.Agent do
   attr :entry, :map, required: true
   attr :rows, :list, required: true
   attr :idle, :boolean, required: true, doc: "whether something can be run now"
-  attr :unfolded, :boolean, default: false
-  attr :foldable, :boolean, default: false, doc: "not for the answer to the latest question"
 
   @doc "One thing of the conversation: what was asked, said or done."
   def said(assigns) do
@@ -1379,9 +1385,11 @@ defmodule BtAttachWeb.Live.Next.Agent do
     <div
       id={"agent-#{@entry.id}"}
       class={["said", @entry.kind]}
+      role="group"
+      aria-label={if @entry.kind == :question, do: "You asked", else: "The agent"}
       data-from={if @entry.kind == :question, do: "an earlier question", else: "the agent’s answer"}
     >
-      <.entry entry={@entry} rows={@rows} idle={@idle} unfolded={@unfolded} foldable={@foldable} />
+      <.entry entry={@entry} rows={@rows} idle={@idle} />
     </div>
     """
   end
@@ -1389,8 +1397,6 @@ defmodule BtAttachWeb.Live.Next.Agent do
   attr :entry, :map, required: true
   attr :rows, :list, required: true
   attr :idle, :boolean, required: true
-  attr :unfolded, :boolean, required: true
-  attr :foldable, :boolean, required: true
 
   defp entry(%{entry: %{kind: :step}} = assigns) do
     ~H"""
@@ -1428,22 +1434,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
     """
   end
 
-  defp entry(%{entry: %{kind: :text}} = assigns) do
-    assigns = assign(assigns, :long?, assigns.foldable and Stream.long?(assigns.entry.text))
-
-    ~H"""
-    <.folding
-      id={"text-#{@entry.id}"}
-      long={@long?}
-      open={@unfolded}
-      click="agent_unfold"
-      value={@entry.id}
-      more="Show all"
-    >
-      <.doc text={@entry.text} try={true} rows={@rows} named />
-    </.folding>
-    """
-  end
+  # Always all of it, however long it is and whatever comes after it.
+  defp entry(%{entry: %{kind: :text}} = assigns),
+    do: ~H"<.doc text={@entry.text} try={true} rows={@rows} named />"
 
   defp entry(%{entry: %{kind: :question}} = assigns) do
     {quoted, text} = About.quoted(assigns.entry.text, Map.get(assigns.entry, :pictures, 0))
@@ -1559,10 +1552,15 @@ defmodule BtAttachWeb.Live.Next.Agent do
                                                                                                         ", so Auto asks"}.
       </p>
       <div :for={{kind, title, lines} <- @shown}>
-        <p :if={title} class="mute small">{title}</p>
+        <p :if={title && kind != :field} class="mute small">{title}</p>
+        <p :if={kind == :field} class="sent">
+          <span class="mute small">{title}</span>
+          <span class="lines" phx-no-format>{Enum.join(lines, "\n")}</span>
+        </p>
         <.diff :if={kind == :diff} lines={lines} label="What would change" />
         <.code :if={kind == :code} lines={SourceLines.split(Enum.join(lines, "\n"))} />
         <p :if={kind == :text} class="mono lines" phx-no-format>{Enum.join(lines, "\n")}</p>
+        <p :if={kind == :written} class="lines written" phx-no-format>{Enum.join(lines, "\n")}</p>
       </div>
       <p :if={@hidden} class="line">
         <span class="amber">{@hidden}</span>

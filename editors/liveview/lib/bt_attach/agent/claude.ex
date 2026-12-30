@@ -20,6 +20,7 @@ defmodule BtAttach.Agent.Claude do
     Environment,
     Installation,
     Memory,
+    Sent,
     Servers,
     Target,
     Todo
@@ -77,12 +78,16 @@ defmodule BtAttach.Agent.Claude do
   @guide "https://github.com/jamesc/beamtalk/blob/main/docs/beamtalk-ide-agent.md" <>
            "#your-own-servers-linear-and-github"
 
+  @doc "Where the guide says how to connect a server."
+  def servers_guide, do: @guide
+
   @about_issues """
    If you are asked to read or file an issue and have no tool for it, say how to connect an \
   issue tracker such as Linear or GitHub, in two lines: add its server to Claude Code in a \
-  terminal with `claude mcp add`, then name it in `~/.beamtalk/ide.toml`, under `[agent]`, \
-  as in `mcp = ["linear"]`. Add the link [how to connect one](#{@guide}). It counts from \
-  the next question on. When you have filed an issue, give the link to it.\
+  terminal with `claude mcp add --transport http --scope user NAME ADDRESS`, and sign in with \
+  `claude mcp login NAME` if it asks for that; then name it in `~/.beamtalk/ide.toml`, under \
+  `[agent]`, as in `mcp = ["linear"]`. Add the link [how to connect one](#{@guide}). It counts \
+  from the next question on. When you have filed an issue, give the link to it.\
   """
 
   # Only waits until a server is connected.
@@ -417,9 +422,7 @@ defmodule BtAttach.Agent.Claude do
     # The full name stays, so that it can't be taken for a tool of the workspace.
     case Servers.tool(tool) do
       {server, short} ->
-        lines =
-          for {name, value} <- Enum.sort(input),
-              do: "#{name}: #{if is_binary(value), do: value, else: Jason.encode!(value)}"
+        lines = for {name, text} <- Sent.fields(input), do: "#{name}: #{text}"
 
         %{
           tool: tool,

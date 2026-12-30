@@ -351,7 +351,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   @doc "One thing that was run, and what it gave."
   def entry(assigns) do
     ~H"""
-    <div id={"entry-#{@entry.id}"} class="entry">
+    <div id={"entry-#{@entry.id}"} class="entry" role="group" aria-label="You ran">
       <div :if={@entry.code != ""} class="entry-code">
         <.source text={@entry.code} />
         <button

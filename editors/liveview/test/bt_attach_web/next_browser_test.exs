@@ -1066,6 +1066,62 @@ defmodule BtAttachWeb.NextBrowserTest do
       )
     end
 
+    # WebKit paints the colours of closed steps over the text below them (BT-7482).
+    test "the code of a step has its colours only while the step is open", %{conn: conn} do
+      painted = """
+      new Promise((resolve) => setTimeout(() => {
+        const ranges = [...CSS.highlights.values()].flatMap((set) => [...set])
+        const code = document.querySelector(".said.step .bt-code")
+        resolve(ranges.filter((range) => code.contains(range.startContainer)).length)
+      }, 300))
+      """
+
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected #box")
+      |> to_agent()
+      |> type("#agent-in", ~s(mcp evaluate {"code": "Integer printString"}))
+      |> press("#agent-in", "Enter")
+      |> is_asked("Integer printString")
+      |> click(".may button", "Allow once")
+      |> assert_has(".said.step .dot.ok", timeout: 40_000)
+      |> evaluate(painted, &assert(&1 == 0))
+      |> click(".said.step summary", "evaluate")
+      |> assert_has(".said.step details[open]")
+      |> evaluate(painted, &assert(&1 > 0))
+      |> click(".said.step summary", "evaluate")
+      |> assert_has(".said.step details:not([open])")
+      |> evaluate(painted, &assert(&1 == 0))
+    end
+
+    test "the next question leaves a reader where they are", %{conn: conn} do
+      top = "document.getElementById('work-log').scrollTop"
+      long = "say" <> Enum.map_join(1..60, &"\n\nLine #{&1}.")
+
+      send = """
+      (() => {
+        const box = document.getElementById("agent-in")
+        box.value = #{Jason.encode!(long)}
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })()
+      """
+
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected #box")
+      |> to_agent()
+      |> evaluate(send)
+      |> press("#agent-in", "Enter")
+      |> assert_has(".said.text", text: "Line 60.", timeout: 40_000)
+      |> refute_has("#agent-stop")
+      |> evaluate("document.getElementById('work-log').scrollTop = 300")
+      |> evaluate(top, &assert(&1 == 300))
+      |> type("#agent-in", "say Next")
+      |> press("#agent-in", "Enter")
+      |> assert_has(".said.text", text: "You said: say Next", timeout: 40_000)
+      |> evaluate(top, &assert(&1 == 300))
+    end
+
     test "a message written while it works waits, and comes back to be changed", %{conn: conn} do
       conn
       |> visit("/next")

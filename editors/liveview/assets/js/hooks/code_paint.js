@@ -60,10 +60,16 @@ function paintLines(lines, add) {
   }
 }
 
+// What is in closed steps is not on the page. WebKit moves a range there to the next text
+// that is, so the first line of an answer took the colour of a class (BT-7482).
+const CLOSED = "details:not([open]) > :not(summary)"
+
+// Code in something closed is left out, so this has to run again when it opens.
 export function paint(root) {
   if (!globalThis.CSS?.highlights || typeof Highlight === "undefined") return
   const sets = new Map(CLASSES.map((cls) => [cls, new Highlight()]))
   for (const block of root.querySelectorAll(BLOCKS)) {
+    if (block.closest(CLOSED)) continue
     const [first, second] = sides(block)
     const add = (cls, node, from, to) => {
       if (to <= from || !sets.has(cls)) return

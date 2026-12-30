@@ -149,6 +149,8 @@ defmodule BtAttach.Agent.ClaudeTest do
   test "the agent can say how to connect an issue tracker, and what became of a named one" do
     prompt = config()["systemPrompt"]
     assert prompt =~ "no tool for it, say how to connect"
+    # Without these two the server is one that can't be used here.
+    assert prompt =~ "claude mcp add --transport http --scope user NAME ADDRESS"
     assert prompt =~ "under `[agent]`, as in `mcp = [\"linear\"]`"
     assert prompt =~ "docs/beamtalk-ide-agent.md#your-own-servers-linear-and-github)"
     refute prompt =~ "They named"
