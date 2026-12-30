@@ -173,10 +173,15 @@ async fn every_tool_that_takes_code_records_it_laid_out() {
         assert_recorded(&answer, recorded);
         project.saved_and_formatted().await;
     }
-    let answer = project
-        .call("evaluate", json!({"code": "LaidOut >> three => 33"}))
-        .await;
-    assert!(!answer.contains(LAID_OUT), "{answer}");
+    for laid_out in [
+        "LaidOut >> three => 33",
+        "LaidOut >> three => \"é → 3\"",
+        "/// Größe.\nValue subclass: LaidOut\n  field: size :: Integer = 2",
+        "LaidOut compile: #four source: \"four => 4  // é\"",
+    ] {
+        let answer = project.call("evaluate", json!({"code": laid_out})).await;
+        assert!(!answer.contains(LAID_OUT), "{answer}");
+    }
 
     // rename_method and rename_class: a longer name moves the line breaks.
     let sum = json!({

@@ -1406,7 +1406,7 @@ handle_method_definition(MethodInfo, Warnings, Expression, State) ->
                 Class, Side, beamtalk_repl_protocol:to_binary(Selector)
             ),
             Note = beamtalk_workspace_layout:recorded_note(
-                unicode:characters_to_binary(Expression),
+                list_to_binary(Expression),
                 Recorded,
                 beamtalk_refactor_support:current_author_context()
             ),
