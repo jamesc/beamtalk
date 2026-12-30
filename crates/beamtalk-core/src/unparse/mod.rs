@@ -146,10 +146,9 @@ pub fn unparse_method_of(method: &MethodDefinition, source: &str) -> String {
     )
 }
 
-/// The method that `at` names in `file`, as [`unparse_method_of`] gives it, when its body has
-/// a comment that the layout has no place for. `None` for any other method (BT-7486).
-///
-/// `method` is the method as it was parsed in `file`, and `laid_out` its text.
+/// `method`, which was parsed in `file` in the given class and side, as [`unparse_method_of`]
+/// gives it, when its body has a comment that the layout has no place for. `None` for any
+/// other method (BT-7486). `laid_out` is its text without that comment.
 #[must_use]
 pub fn method_source_as_typed(
     file: &str,
