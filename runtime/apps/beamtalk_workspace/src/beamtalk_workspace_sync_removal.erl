@@ -45,7 +45,8 @@ so the next sync finds them deleted again and tries again.
 }.
 
 %% What is over once a sync has removed what it could: the files that need no more care, and the
-%% dependencies that lost something. `kept` tells that nothing was to be removed.
+%% dependencies that lost something. `kept` is true when something or a failed load held everything
+%% back, so that nothing that is gone was removed. It is false when nothing was gone.
 -type removed() :: #{
     files := [string()], dependencies := [binary()], warnings := [binary()], kept := boolean()
 }.
@@ -271,8 +272,8 @@ old_code_users(Natives, LoadWait) ->
         {in_use, Holders} -> [old_code_text(Text) || {_, Text} <- lists:sublist(Holders, 1)]
     end.
 
-%% A module whose class is in another one now, and that an actor from before runs. That is no old code
-%% for the VM.
+%% A module whose class is in another one now, and that an actor from before runs or a block needs.
+%% That is no old code for the VM.
 -spec left_behind_users() -> [binary()].
 left_behind_users() ->
     LeftBehind = [
@@ -285,11 +286,22 @@ left_behind_users() ->
         {ok, Current} <- [beamtalk_class_metadata:lookup_module(Class)],
         Current =/= M
     ],
-    Users = maps:values(beamtalk_workspace_module_removal:users(LeftBehind)),
+    Users = maps:to_list(beamtalk_workspace_module_removal:users(LeftBehind)),
     [
-        <<(old_code_text(User))/binary, ". Start it again to let a sync remove what is gone">>
-     || User <- lists:sublist(Users, 1)
+        iolist_to_binary([
+            old_code_text(User),
+            case is_run_by_actor(Module) of
+                true -> ". Start it again to let a sync remove what is gone";
+                false -> ". A sync removes what is gone once that needs it no more"
+            end
+        ])
+     || {Module, User} <- lists:sublist(Users, 1)
     ].
+
+%% Only an actor can be started again: a block in a table, say, has to go.
+-spec is_run_by_actor(module()) -> boolean().
+is_run_by_actor(Module) ->
+    is_map_key(Module, beamtalk_workspace_module_removal:actors([Module])).
 
 -spec is_run_here(module()) -> boolean().
 is_run_here(Module) ->
@@ -346,8 +358,13 @@ unload_moved({_File, Module, undefined}, Users) ->
                     atom_to_binary(Module),
                     " of a class that is in another one now stays loaded: it is still used by ",
                     User,
-                    ". An actor can't change to the new module: start it again to have it run the"
-                    " new code"
+                    case is_run_by_actor(Module) of
+                        true ->
+                            ". An actor can't change to the new module: start it again to have it"
+                            " run the new code";
+                        false ->
+                            ". A sync unloads it once that needs it no more"
+                    end
                 ])
             ];
         #{} ->

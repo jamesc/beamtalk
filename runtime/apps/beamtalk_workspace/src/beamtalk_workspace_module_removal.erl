@@ -22,6 +22,7 @@ longer has (`beamtalk_workspace_dependency_sync`).
     unload/1,
     unload_classless/2,
     users/1,
+    actors/1,
     stays_text/3
 ]).
 
@@ -225,16 +226,7 @@ class up (`beamtalk_class_assumptions`).
 -spec users([module()]) -> #{module() => binary()}.
 users(Modules) ->
     Loaded = [M || M <- Modules, erlang:module_loaded(M)],
-    Callbacks =
-        #{
-            M => process_text(Pid)
-         || Loaded =/= [],
-            Pid <- processes(),
-            {{dictionary, '$initial_call'}, {M, _, _}} <- [
-                erlang:process_info(Pid, {dictionary, '$initial_call'})
-            ],
-            lists:member(M, Loaded)
-        },
+    Callbacks = actors(Loaded),
     Children =
         #{
             M => iolist_to_binary(["a child of the supervisor ", atom_to_binary(Supervisor)])
@@ -249,6 +241,22 @@ users(Modules) ->
         maps:merge(Known, Running),
         in_tables(Loaded -- maps:keys(maps:merge(Known, Running)))
     ).
+
+-doc """
+Those of `users/1` that a process has as its behaviour callbacks, such as an actor. That one goes on
+with the module until it is started again.
+""".
+-spec actors([module()]) -> #{module() => binary()}.
+actors(Modules) ->
+    #{
+        M => process_text(Pid)
+     || Modules =/= [],
+        Pid <- processes(),
+        {{dictionary, '$initial_call'}, {M, _, _}} <- [
+            erlang:process_info(Pid, {dictionary, '$initial_call'})
+        ],
+        lists:member(M, Modules)
+    }.
 
 %% The stack as text is the one way to see all of its frames and the terms in them, and it copies
 %% nothing of the process. In a process of its own, so that the caller is looked at too: a method

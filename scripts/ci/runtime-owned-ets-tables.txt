@@ -55,6 +55,7 @@ beamtalk_ws_log_subscribers
 beamtalk_xref_methods
 beamtalk_xref_references
 beamtalk_xref_senders
+beamtalk_xref_site_keys
 beamtalk_xref_state_vars
 ssl_dist_opts
 xref_class_gen
