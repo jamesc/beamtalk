@@ -152,6 +152,9 @@ TestCase subclass: SystemTest
     @expect type
     self should: [System findExecutable: 42] raise: #type_error
 
+  testOriginalPathOutsideARelease =>
+    self assert: System originalPath equals: (System getEnv: "PATH")
+
   testUptimeIsADurationThatGrows =>
     first := System uptime
     self assert: first class equals: Duration

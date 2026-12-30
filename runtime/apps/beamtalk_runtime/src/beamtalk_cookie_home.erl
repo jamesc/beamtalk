@@ -39,7 +39,13 @@ started before `restore/0` inherit the private `HOME`.
 """.
 
 -export([
-    restore/0, booted_with_cookie/0, home_env/0, orig_prefix/0, cookie_dir_prefix/0, home_vars/0
+    restore/0,
+    take_original/1,
+    booted_with_cookie/0,
+    home_env/0,
+    orig_prefix/0,
+    cookie_dir_prefix/0,
+    home_vars/0
 ]).
 
 -define(HOME_ENV, "BEAMTALK_COOKIE_HOME").
@@ -108,14 +114,23 @@ remove_cookie_home(Dir) ->
     end.
 
 restore_var(Var) ->
+    case take_original(Var) of
+        none -> ok;
+        {set, Value} -> true = os:putenv(Var, Value);
+        unset -> true = os:unsetenv(Var)
+    end.
+
+-doc """
+What the launcher recorded for `Var` in `BEAMTALK_ORIG_<Var>`, or `none`. Clears
+the record, so that no program this node starts inherits it.
+""".
+-spec take_original(string()) -> {set, string()} | unset | none.
+take_original(Var) ->
     Key = ?ORIG_PREFIX ++ Var,
-    case os:getenv(Key) of
-        false ->
-            ok;
-        "set:" ++ Value ->
-            true = os:putenv(Var, Value),
-            true = os:unsetenv(Key);
-        _Unset ->
-            true = os:unsetenv(Var),
-            true = os:unsetenv(Key)
+    Recorded = os:getenv(Key),
+    true = os:unsetenv(Key),
+    case Recorded of
+        false -> none;
+        "set:" ++ Value -> {set, Value};
+        _Unset -> unset
     end.

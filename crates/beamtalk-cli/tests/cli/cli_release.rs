@@ -910,6 +910,7 @@ fn release_launcher_eval_adopts_program_exit_code_test() {
     add_exiter_class(project.path());
     cli_common::add_log_main_class(project.path());
     cli_common::add_many_lines_class(project.path());
+    add_path_class(project.path());
     cli_common::beamtalk()
         .current_dir(project.path())
         .args(["release", "--output"])
@@ -967,6 +968,81 @@ fn release_launcher_eval_adopts_program_exit_code_test() {
         .output()
         .expect("spawn bin/<name> eval");
     cli_common::assert_log_main_traced(&traced);
+
+    assert_started_program_finds_the_installed_erl(&output_dir);
+}
+
+/// Add a `PathMain` class whose `go` starts a program that looks up `erl`, first
+/// with the inherited `PATH` and then with `System originalPath`.
+fn add_path_class(project: &std::path::Path) {
+    std::fs::write(
+        project.join("src/PathMain.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         /// Which `erl` a started program finds (BT-7460).\n\
+         Object subclass: PathMain\n\
+         \x20\x20/// Print it for both, and the variable the start script used.\n\
+         \x20\x20class go =>\n\
+         \x20\x20\x20\x20Console printLine: \"inherited: \" ++ (self erlWith: #{})\n\
+         \x20\x20\x20\x20Console printLine: \"original: \" ++ (self erlWith: #{\"PATH\" => System originalPath})\n\
+         \x20\x20\x20\x20Console printLine: \"variable: \" ++ (System getEnv: \"BEAMTALK_ORIG_PATH\") printString\n\
+         \n\
+         \x20\x20/// The first `erl` a program with this environment finds.\n\
+         \x20\x20class erlWith: env :: Dictionary -> String =>\n\
+         \x20\x20\x20\x20windows := System osFamily =:= \"win32\"\n\
+         \x20\x20\x20\x20program := windows ifTrue: [\"where.exe\"] ifFalse: [\"sh\"]\n\
+         \x20\x20\x20\x20args := windows ifTrue: [#(\"erl.exe\")] ifFalse: [#(\"-c\", \"command -v erl\")]\n\
+         \x20\x20\x20\x20lookup := (Subprocess open: program args: args env: env dir: \".\") unwrap\n\
+         \x20\x20\x20\x20lookup readLine ifNil: [\"none\"]\n",
+    )
+    .expect("write src/PathMain.bt");
+}
+
+/// BT-7460: a program that a release starts finds the release's own `erl` first,
+/// and with `System originalPath` the one that was first on `PATH` before. The
+/// start script's variable does not reach the program.
+fn assert_started_program_finds_the_installed_erl(output_dir: &std::path::Path) {
+    let installed = tempfile::tempdir().expect("tempdir");
+    let erl = installed
+        .path()
+        .join(if cfg!(windows) { "erl.exe" } else { "erl" });
+    std::fs::write(&erl, "").expect("write a stand-in erl");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&erl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let inherited = std::env::var_os("PATH").expect("PATH");
+    let path = std::env::join_paths(
+        std::iter::once(installed.path().to_path_buf()).chain(std::env::split_paths(&inherited)),
+    )
+    .unwrap();
+
+    let out = isolated_launcher(output_dir, "cli_subprocess_fixture", "l1path")
+        .args(["eval", "PathMain go"])
+        .env("PATH", path)
+        .output()
+        .expect("spawn bin/<name> eval");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let context = format!("{stdout}{}", String::from_utf8_lossy(&out.stderr));
+    let line = |label: &str| {
+        stdout
+            .lines()
+            .find_map(|l| l.strip_prefix(label))
+            .unwrap_or_else(|| panic!("no `{label}` in:\n{context}"))
+    };
+    assert!(line("inherited: ").contains("erts-"), "{context}");
+    // From the directory's unique name on: Windows can print `RUNNER~1` in the
+    // path above it as `runneradmin`.
+    let found =
+        std::path::Path::new(installed.path().file_name().unwrap()).join(erl.file_name().unwrap());
+    assert!(
+        line("original: ").contains(found.to_str().unwrap()),
+        "expected {}:\n{context}",
+        erl.display()
+    );
+    assert_eq!(line("variable: "), "nil", "{context}");
 }
 
 /// BT-5783: the tarball is the same release as the directory. An operator
