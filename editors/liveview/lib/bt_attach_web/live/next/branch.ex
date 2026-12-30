@@ -35,7 +35,14 @@ defmodule BtAttachWeb.Live.Next.Branch do
       branch: nil,
       naming: nil,
       looking_at_branch: false,
-      push: %{here: Reach.beyond() == nil, state: nil, branch: nil, page: nil, error: nil}
+      push: %{
+        here: Reach.beyond() == nil,
+        state: nil,
+        branch: nil,
+        main: nil,
+        page: nil,
+        error: nil
+      }
     }
   end
 
@@ -112,13 +119,17 @@ defmodule BtAttachWeb.Live.Next.Branch do
 
   def make(socket, _name), do: socket
 
-  @doc "Push the branch that the page shows; `main_too` once the person said so."
+  @doc """
+  Push the branch that the page shows. `main_too` is what the person answered, and counts
+  only for the branch that the question was about.
+  """
   def push(socket, main_too \\ false)
 
   def push(%{assigns: %{branch: %{name: name}, push: %{state: state}}} = socket, main_too)
       when is_binary(name) and state != :busy do
     ctx = RequestContext.build(socket)
-    params = %{branch: name, main_too: main_too}
+    asked = match?(%{state: :asks, branch: ^name}, socket.assigns.push)
+    params = %{branch: name, main_too: main_too and asked}
 
     socket
     |> push_is(state: :busy, branch: name, page: nil, error: nil)
@@ -132,7 +143,8 @@ defmodule BtAttachWeb.Live.Next.Branch do
   def keep(socket), do: socket
 
   @doc "What became of a push."
-  def pushed(socket, {:ok, {:ok, %{pushed: false}}}), do: push_is(socket, state: :asks)
+  def pushed(socket, {:ok, {:ok, %{pushed: false, main: main}}}),
+    do: push_is(socket, state: :asks, main: main)
 
   def pushed(socket, {:ok, {:ok, %{pushed: true, page: page}}}),
     do: socket |> push_is(state: nil, page: page) |> load()
@@ -218,9 +230,13 @@ defmodule BtAttachWeb.Live.Next.Branch do
         </span>
       </div>
       <div :if={@role == :owner and @state == :asks} id="push-asks" class="line">
-        <span>
+        <span :if={@push.main}>
           <span class="mono">{@branch.name}</span>
           is the main branch of <span class="mono">{@branch.remote}</span>.
+        </span>
+        <span :if={@push.main == nil}>
+          <span class="mono">{@branch.remote}</span>
+          doesn't say which branch is its main one. It may be <span class="mono">{@branch.name}</span>.
         </span>
         <button type="button" class="btn" phx-click="push_main">Push to it</button>
         <button type="button" class="link" phx-click="keep_push">Cancel</button>

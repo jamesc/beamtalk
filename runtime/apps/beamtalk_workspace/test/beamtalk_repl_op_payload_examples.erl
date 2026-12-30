@@ -558,7 +558,8 @@ examples() ->
                 <<"main">> => <<"main">>,
                 <<"unpushed">> => 1,
                 <<"page">> => null,
-                <<"command">> => <<"git push -u origin fix/withdraw">>
+                <<"command">> =>
+                    <<"git push -u origin refs/heads/fix/withdraw:refs/heads/fix/withdraw">>
             }}},
         {<<"git-push">>, <<"git-push">>,
             {value, #{

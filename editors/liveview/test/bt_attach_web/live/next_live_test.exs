@@ -4035,6 +4035,25 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "#push-asks")
     end
 
+    test "a yes counts only for the branch that was asked about", %{conn: conn} do
+      only_here()
+      git_branch("fix", "origin", "main", %{unpushed: 1})
+      view = open(conn, "/next/changes")
+      Stub.set_git_push({:ok, %{pushed: false, remote: "origin", main: nil, page: nil}})
+      view |> element("#push") |> render_click()
+      render_async(view)
+      assert has_element?(view, "#push-asks", "doesn't say which branch is its main one")
+
+      git_branch("main", "origin", "main", %{unpushed: 1})
+      view |> element("#branch") |> render_hook("look_at_branch")
+      render_async(view)
+      refute has_element?(view, "#push-asks")
+      render_hook(view, "push_main")
+      render_async(view)
+      assert {:git_push, "main", false} in Stub.calls()
+      refute {:git_push, "main", true} in Stub.calls()
+    end
+
     test "a refused push says why and can be tried again", %{conn: conn} do
       only_here()
       git_branch("fix", "origin", "main", %{unpushed: 1})

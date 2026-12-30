@@ -629,6 +629,11 @@ git_push_test_() ->
         {"what a failing hook says is told", fun push_refused_by_hook/1},
         {"it refuses what it can't push safely", fun push_refuses/1},
         {"a branch's name is data", fun push_odd_name/1},
+        {"it asks when the remote doesn't say its main branch", fun push_main_unknown/1},
+        {"the line for a terminal pushes only the branch", fun push_command_is_plain/1},
+        {"a partial clone fetches nothing on the way", fun push_partial_clone/1},
+        {"an address that is rewritten twice is refused", fun push_rewritten_address/1},
+        {"no message shows the sign-in", fun push_hides_the_sign_in/1},
         {"a missing sign-in is an error, not a question", fun push_wants_sign_in/1},
         {"a remote that doesn't answer is given up", fun push_no_answer/1},
         {"ssh gets the agent and may not ask", fun push_ssh_agent/1},
@@ -788,7 +793,9 @@ push_refused_by_remote(#{top := Top}) ->
     hook(bare(Top), "pre-receive", ["echo branch names need a ticket", "exit 1"]),
     {error, Error} = push(<<"fix">>),
     assert_says(<<"branch names need a ticket">>, Error),
-    ?assertEqual(<<"In a terminal: git push -u origin fix">>, hint(Error)),
+    ?assertEqual(
+        <<"In a terminal: git push -u origin refs/heads/fix:refs/heads/fix">>, hint(Error)
+    ),
     ?assertEqual("", commit_of(bare(Top), "refs/heads/fix")).
 
 push_refused_by_hook(#{top := Top}) ->
@@ -828,13 +835,78 @@ push_refuses(#{top := Top}) ->
     git(Top, ["update-ref", "refs/heads/-f", "HEAD"]),
     git(Top, ["symbolic-ref", "HEAD", "refs/heads/-f"]),
     {error, #beamtalk_error{kind = invalid_argument}} = push(<<"-f">>),
-    ?assertEqual(["refs/heads/trunk"], heads(bare(Top))).
+    ?assertEqual(["refs/heads/trunk"], heads(bare(Top))),
+    git(Top, ["remote", "set-url", "--delete", "--push", "origin", ".*"]),
+    ?assertMatch(
+        #{<<"branch">> := <<"-f">>, <<"unpushed">> := 0, <<"command">> := null}, branch()
+    ).
+
+%% The remote says which branch is its default, or the person does.
+push_main_unknown(#{top := Top}) ->
+    with_branch(Top, "fix"),
+    git(bare(Top), ["symbolic-ref", "HEAD", "refs/heads/none"]),
+    ?assertMatch({value, #{<<"pushed">> := false, <<"main">> := null}}, push(<<"fix">>)),
+    ?assertEqual(["refs/heads/trunk"], heads(bare(Top))),
+    ?assertMatch({value, #{<<"pushed">> := true}}, push(<<"fix">>, #{<<"main_too">> => true})).
+
+%% The line for a terminal, run as it is: `+trunk` alone would force a push of `trunk`.
+push_command_is_plain(#{top := Top}) ->
+    with_branch(Top, "+trunk"),
+    Before = commit_of(bare(Top), "refs/heads/trunk"),
+    git(Top, ["branch", "-f", "trunk", "HEAD"]),
+    #{<<"command">> := <<"git push", Rest/binary>>} = branch(),
+    _ = os:cmd("git -C " ++ quote(Top) ++ " push" ++ binary_to_list(Rest)),
+    ?assertEqual(Before, commit_of(bare(Top), "refs/heads/trunk")),
+    ?assertEqual(commit_of(Top, "HEAD"), commit_of(bare(Top), "refs/heads/+trunk")).
+
+%% In a partial clone git fetches a missing commit by itself. Here it must not.
+push_partial_clone(#{top := Top, meta := Meta}) ->
+    with_branch(Top, "fix"),
+    git(Top, ["push", "-q", "origin", "fix"]),
+    git(bare(Top), ["config", "uploadpack.allowFilter", "true"]),
+    git(bare(Top), ["config", "uploadpack.allowAnySHA1InWant", "true"]),
+    Clone = filename:join(Top, ".git/clone"),
+    git(Top, ["clone", "-q", "-b", "fix", "--filter=blob:none", "file://" ++ bare(Top), Clone]),
+    commit_file(Top, "two"),
+    git(Top, ["push", "-q", "origin", "fix"]),
+    beamtalk_test_proc:stop(Meta),
+    {ok, Other} = start_meta(Clone),
+    Objects = fun() -> filelib:wildcard(filename:join(Clone, ".git/objects/**/*")) end,
+    Before = Objects(),
+    ?assertMatch({error, #beamtalk_error{kind = remote_ahead}}, push(<<"fix">>)),
+    ?assertEqual(Before, Objects()),
+    beamtalk_test_proc:stop(Other).
+
+%% Settings that rewrite the push's address again would ask another repository.
+push_rewritten_address(#{top := Top}) ->
+    with_branch(Top, "fix"),
+    git(Top, ["remote", "set-url", "--push", "origin", "short:x"]),
+    git(Top, ["config", "url." ++ bare(Top) ++ "2.insteadOf", "short:x"]),
+    git(Top, ["config", "url." ++ bare(Top) ++ "3.insteadOf", bare(Top) ++ "2"]),
+    {error, Error} = push(<<"fix">>),
+    assert_says(<<"rewrite once more">>, Error).
+
+%% A hook gets the whole address, and git names it when a server fails.
+push_hides_the_sign_in(#{top := Top}) ->
+    with_branch(Top, "fix"),
+    with_server(<<"HTTP/1.1 500 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n">>, fun(Port) ->
+        web_remote(Top, Port),
+        git(Top, [
+            "remote", "set-url", "origin", "http://ada:s3c'r/et@127.0.0.1:" ++ Port ++ "/a/b"
+        ]),
+        {error, Error} = push(<<"fix">>),
+        ?assertEqual(nomatch, binary:match(message(Error), <<"s3c">>))
+    end).
 
 push_odd_name(#{top := Top}) ->
     Name = "+a;touch${IFS}x'b",
     with_branch(Top, Name),
     ?assertMatch(
-        #{<<"command">> := <<"git push -u origin '+a;touch${IFS}x'\\''b'">>}, branch()
+        #{
+            <<"command">> :=
+                <<"git push -u origin 'refs/heads/+a;touch${IFS}x'\\''b:refs/heads/+a;touch${IFS}x'\\''b'">>
+        },
+        branch()
     ),
     ?assertMatch({value, #{<<"pushed">> := true}}, push(list_to_binary(Name))),
     ?assertEqual(["refs/heads/" ++ Name, "refs/heads/trunk"], heads(bare(Top))).
@@ -881,7 +953,9 @@ push_wants_sign_in(#{top := Top}) ->
         {error, #beamtalk_error{kind = sign_in_needed} = Error} = push(<<"fix">>),
         assert_says(<<"origin wants a sign-in">>, Error),
         ?assertEqual(nomatch, binary:match(message(Error), <<"s3cret">>)),
-        ?assertEqual(<<"In a terminal: git push -u origin fix">>, hint(Error))
+        ?assertEqual(
+            <<"In a terminal: git push -u origin refs/heads/fix:refs/heads/fix">>, hint(Error)
+        )
     end).
 
 push_no_answer(#{top := Top}) ->
@@ -928,18 +1002,19 @@ push_ssh_agent(#{top := Top}) ->
 
 branch_unpushed(#{top := Top}) ->
     add_remote(Top, "origin", ["trunk"]),
+    git(bare(Top), ["symbolic-ref", "HEAD", "refs/heads/trunk"]),
     git(Top, ["checkout", "-q", "-b", "fix"]),
     ?assertMatch(
         #{
             <<"unpushed">> := 0,
             <<"page">> := null,
-            <<"command">> := <<"git push -u origin fix">>
+            <<"command">> := <<"git push -u origin refs/heads/fix:refs/heads/fix">>
         },
         branch()
     ),
     commit_file(Top, "one"),
     ?assertMatch(#{<<"unpushed">> := 1, <<"page">> := null}, branch()),
-    {value, _} = push(<<"fix">>),
+    {value, #{<<"pushed">> := true}} = push(<<"fix">>),
     git(Top, ["remote", "set-head", "origin", "trunk"]),
     git(Top, ["remote", "set-url", "origin", "https://ada:s3cret@github.com/ada/bank.git"]),
     Page = <<"https://github.com/ada/bank/compare/trunk...fix?expand=1">>,

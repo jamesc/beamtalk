@@ -833,7 +833,13 @@ run_mutation(Selector, Args, #{dir := Dir, deadline := Deadline}) ->
 %% The project root (absolute, the cwd of every git command) and its path
 %% below the repository toplevel (`<<>>` at the root, else `<<"a/b/">>`).
 %% `deadline` (monotonic ms) bounds every git call of the operation.
--type project() :: #{dir := binary(), prefix := binary(), deadline := integer()}.
+%% `env` holds variables for each of the operation's calls.
+-type project() :: #{
+    dir := binary(),
+    prefix := binary(),
+    deadline := integer(),
+    env => #{binary() => binary()}
+}.
 
 %% The bounds of one git call: an absolute deadline (monotonic ms) and the most
 %% stdout bytes kept. Past `max_bytes` git is killed and the call answers
@@ -997,8 +1003,9 @@ run_git_at(Selector, Args, Project) ->
 %% and the call answers `{truncated, FirstMaxBytes}`.
 -spec run_git_at(atom(), [binary()], project(), pos_integer()) ->
     {ok, binary(), non_neg_integer()} | {truncated, binary()} | {error, #beamtalk_error{}}.
-run_git_at(Selector, Args, #{dir := Dir, deadline := Deadline}, MaxBytes) ->
-    run_git_in(Selector, Args, Dir, #{deadline => Deadline, max_bytes => MaxBytes}).
+run_git_at(Selector, Args, #{dir := Dir, deadline := Deadline} = Project, MaxBytes) ->
+    Env = maps:with([env], Project),
+    run_git_in(Selector, Args, Dir, Env#{deadline => Deadline, max_bytes => MaxBytes}).
 
 -spec output_too_large_error(atom()) -> #beamtalk_error{}.
 output_too_large_error(Selector) ->

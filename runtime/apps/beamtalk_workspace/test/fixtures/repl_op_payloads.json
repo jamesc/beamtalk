@@ -1124,7 +1124,7 @@
         ],
         "value": {
           "branch": "fix/withdraw",
-          "command": "git push -u origin fix/withdraw",
+          "command": "git push -u origin refs/heads/fix/withdraw:refs/heads/fix/withdraw",
           "main": "main",
           "page": null,
           "remote": "origin",

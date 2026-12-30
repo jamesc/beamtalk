@@ -28,6 +28,9 @@ as a mirror is refused. Before anything is sent the remote is asked for two thin
 Between that question and the push somebody else can push. Then the remote itself
 refuses, since the push isn't forced.
 
+A remote that doesn't say which branch is its default is asked about the same way: only the
+person can tell then.
+
 == No questions ==
 
 There is no terminal here to answer one, so git and ssh are told not to ask: a missing
@@ -60,6 +63,22 @@ address of the ssh agent, which the caller passes as `ssh_auth_sock`.
     push_ms => pos_integer()
 }.
 
+%% Everything but the two calls to the remote stays on this machine. In a partial clone git
+%% would otherwise fetch a commit that is missing, and ask for a sign-in on the way.
+-spec with_project(
+    atom(), fun((beamtalk_git:project()) -> {ok, T} | {error, #beamtalk_error{}})
+) -> {ok, T} | {error, #beamtalk_error{}}.
+with_project(Selector, Fun) ->
+    beamtalk_git:with_project(Selector, fun(Project) ->
+        Fun(Project#{
+            env => (no_questions())#{
+                %% The first one is for git 2.45 and later. No protocol is named by "".
+                <<"GIT_NO_LAZY_FETCH">> => <<"1">>,
+                <<"GIT_ALLOW_PROTOCOL">> => <<>>
+            }
+        })
+    end).
+
 %%% ============================================================================
 %%% The branch
 %%% ============================================================================
@@ -77,10 +96,12 @@ Which branch is checked out, where a push of it goes, and what is still to push:
   no branch of the remote while there is none of that name. At most 1000.
 * `page`: where the branch becomes a pull request, or `nil` before it is pushed.
 * `command`: the push as a line for the terminal, or `nil` without a remote.
+
+A branch whose name can't be pushed from here (`-f`) has nothing to push.
 """.
 -spec git_branch() -> {ok, map()} | {error, #beamtalk_error{}}.
 git_branch() ->
-    beamtalk_git:with_project(git_branch, fun(Project) ->
+    with_project(git_branch, fun(Project) ->
         maybe
             {ok, Branch} ?= beamtalk_git:current_branch(git_branch, Project),
             {ok, Settings} ?= remote_settings(git_branch, Project),
@@ -96,6 +117,15 @@ git_branch() ->
 standing(Branch, Remote, _Main, _Project) when Branch =:= nil; Remote =:= nil ->
     {ok, #{unpushed => 0, page => nil, command => nil}};
 standing(Branch, Remote, Main, Project) ->
+    case beamtalk_git:check_branch_name(git_branch, Branch, Project) of
+        ok -> standing_of(Branch, Remote, Main, Project);
+        {error, #beamtalk_error{kind = invalid_argument}} -> standing(nil, Remote, Main, Project);
+        {error, _} = Err -> Err
+    end.
+
+-spec standing_of(binary(), binary(), binary() | nil, beamtalk_git:project()) ->
+    {ok, map()} | {error, #beamtalk_error{}}.
+standing_of(Branch, Remote, Main, Project) ->
     Theirs = <<"refs/remotes/", Remote/binary, "/", Branch/binary>>,
     Known = [<<"show-ref">>, <<"--verify">>, <<"--quiet">>, <<"--">>, Theirs],
     maybe
@@ -133,6 +163,17 @@ page(true, Branch, Remote, Main, Project) ->
         {error, _} = Err -> Err
     end.
 
+%% A push that is under way: `address` is where it goes, `asked` is what git is asked about
+%% before that, and `hidden` are the addresses whose sign-in no message may show.
+-type target() :: #{
+    branch := binary(),
+    remote := binary(),
+    address := binary(),
+    asked := binary(),
+    hidden := [binary()],
+    env := #{binary() => binary()}
+}.
+
 %%% ============================================================================
 %%% The push
 %%% ============================================================================
@@ -141,7 +182,8 @@ page(true, Branch, Remote, Main, Project) ->
 Push `Branch`, which has to be the one that is checked out, to its remote.
 
 Returns `{ok, #{pushed, branch, remote, main, page}}`. `pushed` is `false` when `Branch`
-is the remote's default branch and `main_too` wasn't given: nothing was sent then.
+is the remote's default branch, or the remote didn't say which that is (`main` is `nil`, as
+for an empty one), and `main_too` wasn't given: nothing was sent then.
 `page` is where the branch becomes a pull request, or the one that is open, or `nil`.
 
 `{error, _}` when git refuses, when the remote has commits that aren't here
@@ -150,7 +192,7 @@ passes (`timeout`).
 """.
 -spec git_push(binary(), push_options()) -> {ok, map()} | {error, #beamtalk_error{}}.
 git_push(Branch, Options) when is_binary(Branch), is_map(Options) ->
-    beamtalk_git:with_project(git_push, fun(Project) ->
+    with_project(git_push, fun(Project) ->
         beamtalk_git:on_branch(git_push, Branch, Project, fun() ->
             push(Branch, Options, Project)
         end)
@@ -166,37 +208,43 @@ push(Branch, Options, Project) ->
         {ok, Settings} ?= remote_settings(git_push, Project),
         {ok, Remote} ?= remote_to_push(Branch, Settings),
         {ok, Address, Asked} ?= address_to_push(Remote, Project),
-        Env = environment(maps:get(ssh_auth_sock, Options, undefined)),
-        Limits = fun(Ms) ->
-            #{
-                deadline => erlang:monotonic_time(millisecond) + Ms,
-                max_bytes => ?MAX_OUTPUT_BYTES,
-                overflow => drop,
-                output => all,
-                env => Env
-            }
-        end,
-        {ok, Theirs} ?=
-            ask_remote(Branch, Remote, Asked, Limits(maps:get(ask_ms, Options, ?ASK_MS)), Project),
-        %% The answer may have taken longer than the calls here have in all.
-        Now = beamtalk_git:renewed(Project),
-        {ok, Known} ?= main_branch(git_push, Remote, Now),
-        Main = maps:get(main, Theirs, Known),
+        Target = #{
+            branch => Branch,
+            remote => Remote,
+            address => Address,
+            asked => Asked,
+            hidden => [Address | [V || {<<"remote.", _/binary>>, V} <- Settings]],
+            env => environment(maps:get(ssh_auth_sock, Options, undefined))
+        },
+        {ok, Theirs} ?= ask_remote(Target, maps:get(ask_ms, Options, ?ASK_MS), Project),
+        %% The remote's own word: what is noted here can be old, or a guess.
+        Main = maps:get(main, Theirs, nil),
         Answer = #{branch => Branch, remote => Remote, main => Main},
-        case Main =:= Branch andalso not maps:get(main_too, Options, false) of
+        case (Main =:= nil orelse Main =:= Branch) andalso not maps:get(main_too, Options, false) of
             true ->
                 {ok, Answer#{pushed => false, page => nil}};
             false ->
                 maybe
-                    ok ?= nothing_lost(maps:get(commit, Theirs, nil), Branch, Remote, Now),
-                    Push = Limits(maps:get(push_ms, Options, ?PUSH_MS)),
-                    {ok, Output} ?= send(Branch, Remote, Push, Project),
+                    %% The answer may have taken longer than the calls here have in all.
+                    Now = beamtalk_git:renewed(Project),
+                    ok ?= nothing_lost(maps:get(commit, Theirs, nil), Target, Now),
+                    {ok, Output} ?= send(Target, maps:get(push_ms, Options, ?PUSH_MS), Project),
                     {ok, Answer#{
                         pushed => true, page => page_after(Address, Branch, Main, Output)
                     }}
                 end
         end
     end.
+
+-spec limits(target(), pos_integer()) -> beamtalk_git:limits().
+limits(#{env := Env}, Ms) ->
+    #{
+        deadline => erlang:monotonic_time(millisecond) + Ms,
+        max_bytes => ?MAX_OUTPUT_BYTES,
+        overflow => drop,
+        output => all,
+        env => Env
+    }.
 
 -spec remote_to_push(binary(), [{binary(), binary()}]) ->
     {ok, binary()} | {error, #beamtalk_error{}}.
@@ -241,13 +289,37 @@ address_to_push(Remote, Project) ->
             Fetch ->
                 {ok, hd(Push), Remote};
             [Address] ->
-                {ok, Address, Address};
+                same_place(Address, Remote, Project);
             _ ->
                 {error,
                     refused(
                         <<(shown(Remote))/binary, " has more than one address to push to">>
                     )}
         end
+    end.
+
+%% Git reads an address through `url.*.insteadOf`, and as the name of a remote if there is
+%% one. The question before the push has to go to where the push goes.
+-spec same_place(binary(), binary(), beamtalk_git:project()) ->
+    {ok, binary(), binary()} | {error, #beamtalk_error{}}.
+same_place(Address, Remote, Project) ->
+    Args = [<<"ls-remote">>, <<"--get-url">>, <<"--">>, Address],
+    case beamtalk_git:run_git_at(git_push, Args, Project) of
+        {ok, <<Address:(byte_size(Address))/binary, End/binary>>, 0} when
+            End =:= <<"\n">>; End =:= <<"\r\n">>
+        ->
+            {ok, Address, Address};
+        {ok, _, _} ->
+            {error,
+                refused(
+                    <<
+                        "git's settings send a push to ",
+                        (shown(Remote))/binary,
+                        " to an address that they rewrite once more, so it can't be checked first"
+                    >>
+                )};
+        {error, _} = Err ->
+            Err
     end.
 
 -spec addresses(atom(), [binary()], binary(), beamtalk_git:project()) ->
@@ -263,25 +335,28 @@ addresses(Selector, Options, Remote, Project) ->
             Err
     end.
 
+-spec environment(binary() | undefined) -> #{binary() => binary()}.
+environment(Socket) ->
+    case is_socket(Socket) of
+        true -> (no_questions())#{<<"SSH_AUTH_SOCK">> => Socket};
+        false -> no_questions()
+    end.
+
 %% Git and ssh must fail where they would ask: nobody could answer.
 %%
 %% * `GIT_TERMINAL_PROMPT=0`, and no program that asks (`GIT_ASKPASS`, which also stands
 %%   before `core.askPass`, and `SSH_ASKPASS_REQUIRE` for ssh itself).
 %% * `GCM_INTERACTIVE=never` for Git Credential Manager.
 %% * `LANGUAGE=C`, since the reason of a refusal is read from git's own words.
--spec environment(binary() | undefined) -> #{binary() => binary()}.
-environment(Socket) ->
-    Quiet = #{
+-spec no_questions() -> #{binary() => binary()}.
+no_questions() ->
+    #{
         <<"GIT_TERMINAL_PROMPT">> => <<"0">>,
         <<"GIT_ASKPASS">> => <<>>,
         <<"SSH_ASKPASS_REQUIRE">> => <<"never">>,
         <<"GCM_INTERACTIVE">> => <<"never">>,
         <<"LANGUAGE">> => <<"C">>
-    },
-    case is_socket(Socket) of
-        true -> Quiet#{<<"SSH_AUTH_SOCK">> => Socket};
-        false -> Quiet
-    end.
+    }.
 
 %% An agent that is gone, or on another machine than the workspace, is left out.
 -spec is_socket(binary() | undefined) -> boolean().
@@ -296,19 +371,19 @@ is_socket(_) ->
 
 %% The remote's default branch (`main`) and the commit of its branch `Branch`
 %% (`commit`), each left out when the remote doesn't say.
--spec ask_remote(binary(), binary(), binary(), beamtalk_git:limits(), beamtalk_git:project()) ->
+-spec ask_remote(target(), pos_integer(), beamtalk_git:project()) ->
     {ok, #{main => binary(), commit => binary()}} | {error, #beamtalk_error{}}.
-ask_remote(Branch, Remote, Asked, Limits, #{dir := Dir}) ->
+ask_remote(#{branch := Branch, remote := Remote, asked := Asked} = Target, Ms, #{dir := Dir}) ->
     Ref = <<"refs/heads/", Branch/binary>>,
     Args = [<<"ls-remote">>, <<"--symref">>, <<"--">>, Asked, <<"HEAD">>, Ref],
-    case beamtalk_git:run_git_in(git_push, Args, Dir, Limits) of
+    case beamtalk_git:run_git_in(git_push, Args, Dir, limits(Target, Ms)) of
         {ok, Output, 0} ->
             Lines = binary:split(Output, [<<"\r">>, <<"\n">>], [global, trim_all]),
             {ok, lists:foldl(fun(Line, Acc) -> told(Line, Ref, Acc) end, #{}, Lines)};
         {ok, Output, _} ->
-            {error, failed(<<"git can't reach ", (shown(Remote))/binary>>, Output, Branch, Remote)};
+            {error, failed(<<"git can't reach ", (shown(Remote))/binary>>, Output, Target)};
         {error, Error} ->
-            {error, stopped(Error, <<(shown(Remote))/binary, " didn't answer">>, Branch, Remote)}
+            {error, stopped(Error, <<(shown(Remote))/binary, " didn't answer">>, Target)}
     end.
 
 -spec told(binary(), binary(), map()) -> map().
@@ -327,11 +402,11 @@ told(Line, Ref, Acc) ->
 
 %% Whether everything the remote's branch has is below the branch here. A commit that
 %% was never fetched is unknown to git, which is an answer too.
--spec nothing_lost(binary() | nil, binary(), binary(), beamtalk_git:project()) ->
+-spec nothing_lost(binary() | nil, target(), beamtalk_git:project()) ->
     ok | {error, #beamtalk_error{}}.
-nothing_lost(nil, _Branch, _Remote, _Project) ->
+nothing_lost(nil, _Target, _Project) ->
     ok;
-nothing_lost(Commit, Branch, Remote, Project) ->
+nothing_lost(Commit, #{branch := Branch, remote := Remote}, Project) ->
     Args = [<<"merge-base">>, <<"--is-ancestor">>, Commit, <<"refs/heads/", Branch/binary>>],
     case beamtalk_git:run_git_at(git_push, Args, Project) of
         {ok, _, 0} -> ok;
@@ -339,9 +414,9 @@ nothing_lost(Commit, Branch, Remote, Project) ->
         {error, _} = Err -> Err
     end.
 
--spec send(binary(), binary(), beamtalk_git:limits(), beamtalk_git:project()) ->
+-spec send(target(), pos_integer(), beamtalk_git:project()) ->
     {ok, binary()} | {error, #beamtalk_error{}}.
-send(Branch, Remote, Limits, #{dir := Dir}) ->
+send(#{branch := Branch, remote := Remote} = Target, Ms, #{dir := Dir}) ->
     Ref = <<"refs/heads/", Branch/binary>>,
     Args = [
         <<"push">>,
@@ -354,7 +429,7 @@ send(Branch, Remote, Limits, #{dir := Dir}) ->
         Remote,
         <<Ref/binary, ":", Ref/binary>>
     ],
-    case beamtalk_git:run_git_in(git_push, Args, Dir, Limits) of
+    case beamtalk_git:run_git_in(git_push, Args, Dir, limits(Target, Ms)) of
         {ok, Output, 0} ->
             {ok, Output};
         {ok, Output, _} ->
@@ -363,10 +438,10 @@ send(Branch, Remote, Limits, #{dir := Dir}) ->
                 re:run(Output, <<"^!\\t[^\\t\\n]*\\t\\[rejected\\]">>, [multiline, {capture, none}])
             of
                 match -> {error, remote_ahead(Branch, Remote)};
-                nomatch -> {error, failed(<<"git didn't push">>, Output, Branch, Remote)}
+                nomatch -> {error, failed(<<"git didn't push">>, Output, Target)}
             end;
         {error, Error} ->
-            {error, stopped(Error, <<"the push took too long">>, Branch, Remote)}
+            {error, stopped(Error, <<"the push took too long">>, Target)}
     end.
 
 %% GitHub's comparison also shows a pull request that is open. GitLab, and servers that
@@ -406,13 +481,13 @@ remote_ahead(Branch, Remote) ->
             "Get them in a terminal: git pull ",
             (word(Remote))/binary,
             " ",
-            (word(Branch))/binary
+            (word(<<"refs/heads/", Branch/binary>>))/binary
         >>
     ).
 
--spec failed(binary(), binary(), binary(), binary()) -> #beamtalk_error{}.
-failed(What, Output0, Branch, Remote) ->
-    Output = beamtalk_git_web:without_sign_in(Output0),
+-spec failed(binary(), binary(), target()) -> #beamtalk_error{}.
+failed(What, Output0, #{branch := Branch, remote := Remote, hidden := Hidden}) ->
+    Output = beamtalk_git_web:without_sign_in(Output0, Hidden),
     case wants_sign_in(Output) of
         true ->
             in_terminal(
@@ -431,10 +506,10 @@ failed(What, Output0, Branch, Remote) ->
             )
     end.
 
--spec stopped(#beamtalk_error{}, binary(), binary(), binary()) -> #beamtalk_error{}.
-stopped(#beamtalk_error{kind = timeout}, What, Branch, Remote) ->
+-spec stopped(#beamtalk_error{}, binary(), target()) -> #beamtalk_error{}.
+stopped(#beamtalk_error{kind = timeout}, What, #{branch := Branch, remote := Remote}) ->
     in_terminal(timeout, <<What/binary, ", so git was stopped">>, Branch, Remote);
-stopped(Error, _What, _Branch, _Remote) ->
+stopped(Error, _What, _Target) ->
     Error.
 
 -spec in_terminal(atom(), binary(), binary(), binary()) -> #beamtalk_error{}.
@@ -473,10 +548,12 @@ ending(Output0) ->
 -spec shown(binary()) -> binary().
 shown(Text) -> beamtalk_git:printable(Text).
 
-%% The push for a terminal.
+%% The push for a terminal. The whole refspec, as here: git would read `+x` alone as a
+%% forced push of `x`, and `tag` or `heads/x` as something else than that branch.
 -spec command(binary(), binary()) -> binary().
 command(Branch, Remote) ->
-    <<"git push -u ", (word(Remote))/binary, " ", (word(Branch))/binary>>.
+    Ref = <<"refs/heads/", Branch/binary>>,
+    <<"git push -u ", (word(Remote))/binary, " ", (word(<<Ref/binary, ":", Ref/binary>>))/binary>>.
 
 %% One word of a shell: git allows `;`, `$` and quotes in the name of a branch.
 -spec word(binary()) -> binary().

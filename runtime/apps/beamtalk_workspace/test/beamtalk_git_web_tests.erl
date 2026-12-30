@@ -116,6 +116,8 @@ only_links_of_the_remote_itself_test_() ->
             <<"remote: javascript://git.example.com/ada/bank/pull/7">>,
             <<"remote: https://git.example.com/eve/bank/pull/7">>,
             <<"remote: https://git.example.com/ada/bank/settings/">>,
+            <<"remote: https://git.example.com/ada/bank/pull/../../../eve/bank/pull/1">>,
+            <<"remote: https://git.example.com/ada/bank/pull/%2E./.%2e/eve/bank/pull/1">>,
             %% Not the server's line: a hook here printed it.
             <<"https://git.example.com/ada/bank/pull/7">>,
             <<"remote: ", 16#ff, "https://git.example.com/ada/bank/pull/7">>
@@ -125,7 +127,64 @@ only_links_of_the_remote_itself_test_() ->
 without_sign_in_test() ->
     ?assertEqual(
         <<"fatal: unable to access 'https://host/a/b.git/': no ssh://host2/x git@c:d">>,
-        beamtalk_git_web:without_sign_in(<<
-            "fatal: unable to access 'https://ada:p@ss@host/a/b.git/': no ssh://git@host2/x git@c:d"
-        >>)
+        beamtalk_git_web:without_sign_in(
+            <<
+                "fatal: unable to access 'https://ada:p@ss@host/a/b.git/': no ssh://git@host2/x git@c:d"
+            >>,
+            []
+        )
+    ),
+    %% What only the project's own addresses tell.
+    Address = <<"https://ada:s3c'r/\"et@host/a/b?private_token=t0ken">>,
+    [
+        ?assertEqual(
+            nomatch,
+            binary:match(
+                beamtalk_git_web:without_sign_in(<<"the hook got ", Text/binary>>, [Address]),
+                [<<"s3c">>, <<"et@">>, <<"t0ken">>]
+            )
+        )
+     || Text <- [Address, <<"s3c'r/\"et">>, <<"ada:s3c'r/\"et">>, <<"private_token=t0ken">>]
+    ],
+    ?assertEqual(
+        <<"git ssh://host/x">>,
+        beamtalk_git_web:without_sign_in(<<"git ssh://git@host/x">>, [<<"ssh://git@host/x">>])
     ).
+
+%% Whatever an address holds, there is a link or none, and no crash after a push.
+any_address_test() ->
+    Parts = [
+        <<"https://">>,
+        <<"ssh://">>,
+        <<"git@">>,
+        <<"github.com">>,
+        <<"gitlab.x">>,
+        <<":">>,
+        <<"/">>,
+        <<"a">>,
+        <<"%ff">>,
+        <<"%">>,
+        <<16#e9>>,
+        <<"é"/utf8>>,
+        <<"?">>,
+        <<"#">>,
+        <<" ">>,
+        <<0>>,
+        <<"[::1]">>,
+        <<"@">>,
+        <<"..">>,
+        <<".git">>
+    ],
+    _ = rand:seed(exsss, {7, 4, 84}),
+    [
+        begin
+            Address = iolist_to_binary([
+                lists:nth(rand:uniform(length(Parts)), Parts)
+             || _ <- lists:seq(1, rand:uniform(8))
+            ]),
+            Page = beamtalk_git_web:new_pull_request(Address, <<"fix">>, <<"main">>),
+            Link = beamtalk_git_web:printed_link(Address, <<"remote: ", Address/binary>>),
+            [?assertMatch(<<"http", _/binary>>, L) || L <- [Page, Link], L =/= nil]
+        end
+     || _ <- lists:seq(1, 5000)
+    ].

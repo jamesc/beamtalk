@@ -17,7 +17,7 @@ A server can print anything, so of its links only one on the remote's own host i
 taken, and only with `https` (or the scheme the remote itself uses).
 """.
 
--export([new_pull_request/3, printed_link/2, without_sign_in/1]).
+-export([new_pull_request/3, printed_link/2, without_sign_in/2]).
 
 -type place() :: #{
     scheme := binary(), host := binary(), port := inet:port_number() | undefined, path := binary()
@@ -100,6 +100,8 @@ is_page_of(#{scheme := Scheme, host := Host, port := Port, path := Path}, Link) 
         true ?= maps:get(port, Uri, undefined) =:= Port,
         Rest = string:prefix(LinkPath, <<"/", (quoted(Path))/binary, "/">>),
         true ?= is_binary(Rest),
+        %% A browser would follow `..` out of the repository.
+        nomatch ?= re:run(LinkPath, <<"(^|/)(\\.|%2e){1,2}(/|$)">>, [caseless]),
         re:run(Rest, <<"^(-/merge_requests|merge_requests|pull|pulls|pull-requests|compare)/">>, [
             {capture, none}
         ]) =:= match
@@ -109,17 +111,62 @@ is_page_of(#{scheme := Scheme, host := Host, port := Port, path := Path}, Link) 
 
 -doc """
 `Text` with the sign-in taken out of every address in it (`https://name:token@host`
-becomes `https://host`).
+becomes `https://host`), and with nothing of the sign-ins in `Addresses`, which are the
+project's own remotes: a password there can hold a `/` or a quote, and a hook that gets
+the address can print any part of it.
 """.
--spec without_sign_in(binary()) -> binary().
-without_sign_in(Text) ->
-    re:replace(Text, <<"(://)[^/\\s'\"<>]*@">>, <<"\\1">>, [global, {return, binary}]).
+-spec without_sign_in(binary(), [binary()]) -> binary().
+without_sign_in(Text0, Addresses) ->
+    Secrets = lists:usort(lists:append([secrets(Address) || Address <- Addresses])),
+    %% The longest first, since one can be a part of another.
+    Text = lists:foldl(
+        fun(Secret, Acc) -> binary:replace(Acc, Secret, <<"***">>, [global]) end,
+        Text0,
+        lists:sort(fun(A, B) -> byte_size(A) >= byte_size(B) end, Secrets)
+    ),
+    re:replace(Text, <<"(://)[^/\\s]*@">>, <<"\\1">>, [global, {return, binary}]).
+
+%% What must not be shown of an address: its `name:password`, the password alone, and
+%% what stands after a `?`. The name alone is no secret, unless it is all there is.
+-spec secrets(binary()) -> [binary()].
+secrets(Address) ->
+    case binary:split(Address, <<"://">>) of
+        [_Scheme, Rest] ->
+            Query =
+                case binary:split(Rest, <<"?">>) of
+                    [_, After] -> [After];
+                    [_] -> []
+                end,
+            SignIn =
+                case re:run(Rest, <<"^(.*)@">>, [dotall, {capture, all_but_first, binary}]) of
+                    {match, [All]} ->
+                        case binary:split(All, <<":">>) of
+                            [_Name, Password] -> [All, Password];
+                            %% The name in `ssh://git@host`.
+                            [<<"git">>] -> [];
+                            [_] -> [All]
+                        end;
+                    nomatch ->
+                        []
+                end,
+            [Secret || Secret <- Query ++ SignIn, Secret =/= <<>>];
+        [_] ->
+            []
+    end.
 
 %% What the browser needs of a remote's address, in each of the forms git takes:
 %% `https://host/path`, `ssh://git@host/path` and `git@host:path`. `nil` for a path on
 %% this machine and for anything else.
 -spec place(binary()) -> place() | nil.
 place(Address) ->
+    %% A path on a server can be bytes that are no text. There is no link then.
+    case unicode:characters_to_binary(Address) of
+        Address -> text_place(Address);
+        _ -> nil
+    end.
+
+-spec text_place(binary()) -> place() | nil.
+text_place(Address) ->
     case parsed(Address) of
         #{scheme := Scheme0, host := Host, path := <<"/", Path0/binary>>} = Uri ->
             Path = decoded(Path0),
