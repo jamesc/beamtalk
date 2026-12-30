@@ -209,12 +209,11 @@ newClass(Source, Path) ->
             case beamtalk_repl_loader_newclass:new_class(SourceBin, PathBin) of
                 {ok, [ClassObject | _] = ClassObjects} ->
                     Name = atom_to_binary(beamtalk_class_object:name(ClassObject)),
+                    Author = beamtalk_refactor_support:current_author_context(),
+                    Recorded = beamtalk_workspace_class_source:text(Name),
                     beamtalk_refactor_support:note_warnings(
-                        beamtalk_workspace_layout:recorded_note(
-                            SourceBin,
-                            beamtalk_workspace_class_source:text(Name),
-                            beamtalk_refactor_support:current_author_context()
-                        )
+                        beamtalk_workspace_lint:notes(Name, undefined, class, Author) ++
+                            beamtalk_workspace_layout:recorded_note(SourceBin, Recorded, Author)
                     ),
                     ClassObjects;
                 {error, Err} ->

@@ -32,6 +32,7 @@ a conflict as everywhere else in a flush.
     apply_entries/3,
     last_rename/4,
     moves/2,
+    newest/1,
     pending_text/1,
     renames_after/2,
     renames_before/2,
@@ -194,7 +195,7 @@ all_sites(Rename) ->
         Sites -> Sites
     end.
 
-%% The newest entry of each target: the one a flush writes.
+-doc "The newest entry of each target: the one a flush writes.".
 -spec newest([entry()]) -> [entry()].
 newest(Entries) ->
     maps:values(maps:from_list(?LOG:with_shadow_keys(by_seq(Entries)))).

@@ -1018,8 +1018,10 @@ fn command_warnings(
     response: &beamtalk_repl_protocol::ReplResponse,
 ) -> Vec<String> {
     if call.warns_in_value() {
-        return beamtalk_repl_protocol::changelog_warnings(response.value.as_ref())
+        let value = response.value.as_ref();
+        return beamtalk_repl_protocol::changelog_warnings(value)
             .into_iter()
+            .chain(beamtalk_repl_protocol::lint_findings(value))
             .map(str::to_string)
             .collect();
     }

@@ -768,6 +768,11 @@
       ],
       "optional": []
     },
+    "unsaved-files": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
     "unsubscribe-logs": {
       "access": "read",
       "required": [],
@@ -1648,6 +1653,8 @@
       "status[]": "string",
       "value": "object",
       "value.class": "string",
+      "value.lints": "array",
+      "value.lints[]": "string",
       "value.selector": "string",
       "value.source": "string",
       "value.version": "string"
@@ -1710,6 +1717,18 @@
       "session": "string",
       "status": "array",
       "status[]": "string"
+    },
+    "unsaved-files": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.files": "array",
+      "value.files[]": "object",
+      "value.files[].error": "string",
+      "value.files[].path": "string",
+      "value.files[].source": "null|string"
     }
   }
 }

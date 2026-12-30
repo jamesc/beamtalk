@@ -157,6 +157,28 @@ defmodule BtAttach.WorkspaceRpcTest do
                {:ok, "Counter", ["ChangeLog append failed"]}
     end
 
+    test "what lint finds comes after the warnings, marked as lint (BT-7491)" do
+      reply = %{"class" => "Counter", "path" => "src/c.bt", "lints" => ["Lint, line 2: x"]}
+
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, reply}))
+
+      assert Workspace.save_method("Counter", "inc", "1", "instance", "liveview") ==
+               {:ok, "Counter", [%{lint: "Lint, line 2: x"}]}
+
+      assert Workspace.new_class("Object subclass: C", "src/c.bt", "liveview") ==
+               {:ok, "src/c.bt", [%{lint: "Lint, line 2: x"}]}
+
+      assert Workspace.save_class_comment("Counter", "Counts.", nil, "liveview") ==
+               {:ok, "Counter", [%{lint: "Lint, line 2: x"}]}
+
+      mock_rpc(
+        decode_ok({:beamtalk_repl_ops, :request}, {:value, Map.put(reply, "warnings", ["w"])})
+      )
+
+      assert Workspace.save_method("Counter", "inc", "1", "instance", "liveview") ==
+               {:ok, "Counter", ["w", %{lint: "Lint, line 2: x"}]}
+    end
+
     test "an empty warnings list is a clean save" do
       mock_rpc(
         decode_ok(

@@ -22,6 +22,19 @@ to avoid temp files on disk.
 -type compiled_ahead() :: {ok, atom(), binary(), list()}.
 -export_type([compiled_ahead/0]).
 
+%% A finding of `beamtalk lint' in a class (BT-7491). `rule' is its category, when it has one
+%% of its own. `line' counts from the start of the changed method when `in_method' is true, else
+%% from the start of the text of the class.
+-type lint() :: #{
+    message := binary(),
+    line := pos_integer(),
+    in_method := boolean(),
+    rule => binary(),
+    hint => binary()
+}.
+-type lints() :: #{lints := [lint()], before := non_neg_integer()}.
+-export_type([lint/0, lints/0]).
+
 -include_lib("kernel/include/logger.hrl").
 
 %% Default `gen_server:call' budget for requests that reach the compiler port.
@@ -72,6 +85,7 @@ to avoid temp files on disk.
     resolve_method_insertion/2,
     parse_errors/1,
     format_source/3,
+    lint_source/2,
     categorize_methods/2,
     leading_class_definition/1,
     replace_class_definition/3,
@@ -1078,6 +1092,16 @@ parse_errors(Source) ->
         ?SPAN_TIMEOUT
     ).
 
+-doc "See `beamtalk_compiler:lint_source/2'.".
+-spec lint_source(binary(), map()) -> {ok, lints()} | {error, [map()]}.
+lint_source(Source, Options) ->
+    safe_call(
+        {lint_source, Source, Options},
+        ?CALL_TIMEOUT_MS,
+        {error, [#{message => <<"The compiler is not running">>}]},
+        {error, [#{message => <<"The compiler did not answer in time">>}]}
+    ).
+
 -doc """
 `Source' as `beamtalk fmt' lays it out for `SourceFile' (BT-7486). See
 `beamtalk_compiler_port:format_source/4'.
@@ -1476,6 +1500,11 @@ do_handle_call({compile_method, ClassSource, MethodSource, Options}, _From, Stat
     %% See `handle_call({compile, ...})`'s identical comment above.
     Options1 = inject_ambient(Options, Classes, State),
     Result = do_compile_method(State#state.port, ClassSource, MethodSource, Options1),
+    {reply, Result, kept_after(Result, State)};
+do_handle_call({lint_source, Source, Options}, _From, State0) ->
+    {Classes, State} = with_kept_classes(State0),
+    Options1 = inject_ambient(Options, Classes, State),
+    Result = do_lint_source(State#state.port, Source, Options1),
     {reply, Result, kept_after(Result, State)};
 do_handle_call({resolve_completion_type, Expression}, _From, State0) ->
     {Classes, State} = with_kept_classes(State0),
@@ -1895,6 +1924,28 @@ do_compile_method(Port, ClassSource, MethodSource, Options) ->
         fun handle_compile_method_response/1,
         diag
     ).
+
+do_lint_source(Port, Source, Options) ->
+    Request0 = #{
+        command => lint_source,
+        source => Source,
+        is_class_method => maps:get(is_class_method, Options, false),
+        stdlib_mode => maps:get(stdlib_mode, Options, false)
+    },
+    Request = beamtalk_compiler_port:add_compile_options(
+        put_defined_opts(Request0, Options, [was, class_name, selector, source_path]), Options
+    ),
+    beamtalk_compiler_port:port_roundtrip(
+        Port, Request, lint_source, ?CALL_TIMEOUT_MS, fun handle_lint_source_response/1, diag
+    ).
+
+-spec handle_lint_source_response(term()) -> {ok, lints()} | {error, [map()]}.
+handle_lint_source_response(#{status := ok, lints := Lints, before := Before}) ->
+    {ok, #{lints => Lints, before => Before}};
+handle_lint_source_response(#{status := error, diagnostics := Diagnostics}) ->
+    {error, Diagnostics};
+handle_lint_source_response(Other) ->
+    beamtalk_compiler_port:unexpected_diag_response("Unexpected lint_source response", Other).
 
 %% Send a diagnostics request via the port. `Mode' selects the parse grammar:
 %% `<<"expression">>' (default, top-level script) or `<<"method">>'

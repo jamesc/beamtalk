@@ -153,6 +153,9 @@ pub struct BeamtalkMcp {
 pub(crate) struct OfflineTools {
     /// Which filesystem paths the path-taking tools may name (BT-5070).
     path_policy: PathPolicy,
+    /// The workspace, for the unsaved edits that `lint` can ask for. `None` in the copy that
+    /// [`StartingMcp`] answers with, which passes such a call on.
+    client: Option<Arc<ReplClient>>,
 }
 
 impl OfflineTools {
@@ -300,8 +303,11 @@ impl BeamtalkMcp {
     /// Create a new MCP server backed by the provided REPL client.
     pub fn new(client: Arc<ReplClient>, path_policy: PathPolicy) -> Self {
         Self {
+            offline: OfflineTools {
+                path_policy,
+                client: Some(Arc::clone(&client)),
+            },
             client,
-            offline: OfflineTools { path_policy },
             told_version: Arc::default(),
         }
     }
