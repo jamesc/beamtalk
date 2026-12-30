@@ -85,7 +85,7 @@ Each of these is a rule that no tool checks completely. What a lint reports is u
 
 ## Workflow
 
-- **Scope:** Correct in the same pull request what your change breaks, and typos and formatting in files you touch. An unrelated fault that you come across is fixed there too if it is small, and named in the description. A larger one becomes an issue, and so do optimizations and refactors that the task doesn't need.
+- **Scope:** Correct in the same pull request what your change breaks, the documentation of what you add or change, and typos and formatting in files you touch. An unrelated fault that you come across is fixed there too if it is small, and named in the description. A larger one becomes an issue, and so do optimizations and refactors that the task doesn't need.
 - **Issues** are in Linear with the prefix `BT`. Put the number into commits and the title of the pull request. Labels and what an issue contains: `docs/development/issues.md`.
 - **Changelog:** Don't edit `CHANGELOG.md`; parallel edits conflict. Write the entry into the description of the pull request under `## Changelog`: the section (Breaking changes, Language, Standard Library, Runtime, Tooling or Internal), then the text for users, with the migration for a breaking change. Write `none` if users can't notice the change. Who does edit the file: `docs/development/releasing.md`.
 - **Opt-in CI labels:** Some checks run on a pull request only with a label: `ci:corpus` for state threading, `ci:core-diff` for a codegen refactor that changes no output, `ci:uat` for packaging, installer and launcher, `ci:all-platforms` for paths, processes and files. When to add which: `docs/development/testing-strategy.md` § Opt-in CI checks.

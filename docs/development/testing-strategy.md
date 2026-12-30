@@ -974,7 +974,7 @@ probability, so it is replayed before it is classified.
 
 #### When a model fails
 
-A failure is never re-run until it is green. Replay the saved counterexample (the file under
+Don't repeat a failed model test until it happens to pass. Replay the saved counterexample (the file under
 `_build/test/model-failures/` and the term in the log), then classify it. Decision 6 of the ADR has
 the four kinds:
 
