@@ -19,8 +19,13 @@ export const NextPage = {
       requestAnimationFrame(() => {
         queued = false
         paint(this.el)
-        // After a step back or forward, this is the page it asked the server for.
-        if (this.back != null) scroller().scrollTo(0, this.back)
+        // After a step back or forward, once the page it asked the server for is there.
+        // Until then something else may change, such as what the agent writes.
+        if (this.back != null) {
+          if (!isShown()) return
+          scroller().scrollTo(0, this.back.page)
+          list()?.scrollTo(0, this.back.list)
+        }
         this.back = null
       })
     }
@@ -77,14 +82,16 @@ export const NextPage = {
     // Opening a method on the class already shown keeps the place, so the list the
     // reader clicked in does not jump away. Any other place starts at its top, or
     // at the method or the Erlang function its address names. Back and forward return to where the reader
-    // was: the page scrolls in an element of its own, which the browser does not
-    // remember.
+    // was: the page and the list scroll in elements of their own, which the browser does
+    // not remember. An address can be there twice, so the number LiveView gives each step
+    // counts.
     this.at = location.href
+    this.step = history.state?.position
     this.seen = new Map()
     // Kept at what may lead away, not on scrolling: a patch that shortens the page
     // scrolls it too, before the address changes.
     this.keep = () => {
-      this.seen.set(this.at, scroller().scrollTop)
+      this.seen.set(this.step, { page: scroller().scrollTop, list: list()?.scrollTop ?? 0 })
       this.back = null
     }
     for (const type of LEAVING) window.addEventListener(type, this.keep, true)
@@ -96,7 +103,8 @@ export const NextPage = {
       if (detail.pop) this.keep()
       const from = this.at
       this.at = location.href
-      this.back = detail.pop ? (this.seen.get(this.at) ?? 0) : null
+      this.step = history.state?.position
+      this.back = detail.pop ? (this.seen.get(this.step) ?? { page: 0, list: 0 }) : null
       if (!detail.pop && pageOf(from) !== pageOf(this.at)) requestAnimationFrame(start)
     }
     window.addEventListener("phx:navigate", this.onNavigate)
@@ -128,6 +136,16 @@ function escapeTaken() {
 
 function scroller() {
   return document.getElementById("page")
+}
+
+// Whether the page is that of the address: the address of a step back changes first.
+export function isShown() {
+  return document.getElementById("arrows").dataset.address === location.pathname + location.search
+}
+
+// The list beside the page: of classes, of tests or of objects.
+function list() {
+  return document.querySelector(".body > .list")
 }
 
 function start() {

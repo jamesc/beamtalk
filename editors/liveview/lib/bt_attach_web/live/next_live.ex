@@ -109,6 +109,7 @@ defmodule BtAttachWeb.NextLive do
         list_open: false,
         # The address without what follows a `?`, and whether the page there is closed.
         path: nil,
+        address: nil,
         closed: false,
         code_stale: false,
         loading: false,
@@ -221,10 +222,11 @@ defmodule BtAttachWeb.NextLive do
   @impl true
   def handle_params(params, uri, socket) do
     {closed, params} = Map.pop(params, "page")
-    path = URI.parse(uri).path
+    %{path: path, query: query} = URI.parse(uri)
     a = socket.assigns
     only? = a.path == path and a.closed != (closed == "closed")
-    socket = assign(socket, path: path, closed: closed == "closed")
+    address = if query, do: "#{path}?#{query}", else: path
+    socket = assign(socket, path: path, address: address, closed: closed == "closed")
     # What lies over the page goes all the same.
     if only?,
       do: {:noreply, socket |> assign(:list_open, false) |> Find.close()},

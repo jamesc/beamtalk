@@ -22,19 +22,26 @@ addEventListener("keydown", (event) => {
   open("beamtalk-app:projects")
 })
 
-// A browser goes back and forward
-// with these keys; a window of the app has no button for it either. Not while the
-// person writes: an editor uses the keys itself, and leaving would drop the text.
+// A browser goes back and forward with Alt and an arrow; a window of the app has no such
+// key of its own. Not while the person writes: an editor uses the keys itself, and leaving
+// would drop the text.
+const WRITING = ".cm-editor, textarea, input"
+const go = (steps) => (steps < 0 ? history.back() : history.forward())
 addEventListener("keydown", (event) => {
-  if (event.defaultPrevented || event.shiftKey) return
-  if (event.target.closest?.(".cm-editor, textarea, input")) return
-  const mac = navigator.platform.startsWith("Mac")
-  const held = mac
-    ? event.metaKey && !event.ctrlKey && !event.altKey
-    : event.altKey && !event.ctrlKey && !event.metaKey
-  if (!held) return
-  if (event.key === (mac ? "[" : "ArrowLeft")) history.back()
-  else if (event.key === (mac ? "]" : "ArrowRight")) history.forward()
+  if (event.defaultPrevented || navigator.platform.startsWith("Mac")) return
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  if (event.target.closest?.(WRITING)) return
+  if (event.key === "ArrowLeft") go(-1)
+  else if (event.key === "ArrowRight") go(1)
   else return
   event.preventDefault()
+})
+
+// On macOS the app's menu has the keys, and sends this (`menu.rs`). Its item may be
+// chosen with the mouse at any time; its key goes to an editor that has the focus.
+addEventListener("beamtalk:go", ({ detail: { steps, key } }) => {
+  const writing = key && document.activeElement?.closest?.(WRITING)
+  if (!writing) return go(steps)
+  const pressed = { key: steps < 0 ? "[" : "]", metaKey: true, bubbles: true, cancelable: true }
+  document.activeElement.dispatchEvent(new KeyboardEvent("keydown", pressed))
 })

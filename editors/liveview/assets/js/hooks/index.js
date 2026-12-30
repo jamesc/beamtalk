@@ -12,6 +12,7 @@
 //                       place to localStorage (BT-2576)
 //   NextPage          — the page of `/next` (ADR 0169): paints and copies the code
 //                       shown in it, and starts each new page at its top
+//   Steps             — the arrows for back and forward in the desktop app
 //   NextFind          — arrow keys in "Go to anything"
 //   WorkLog           — keeps the end of a list in the Workspace panel in view
 //   AgentBox          — the box a question to the agent is written in
@@ -23,6 +24,7 @@ import { CmEditor } from "./cm_editor"
 import { KeyboardShortcuts } from "./keyboard_shortcuts"
 import { SplitDrag } from "./split_drag"
 import { NextPage } from "./next_page"
+import { Steps } from "./steps"
 import { NextFind } from "./next_find"
 import { WorkLog } from "./work_log"
 import { AgentBox } from "./agent_box"
@@ -35,6 +37,7 @@ export const Hooks = {
   KeyboardShortcuts,
   SplitDrag,
   NextPage,
+  Steps,
   NextFind,
   WorkLog,
   AgentBox,

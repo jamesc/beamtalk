@@ -1,0 +1,102 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+//
+// Steps — the arrows for back and forward in the bar of `/next`, which only the desktop
+// app shows. A page can't ask the browser whether there is anything to go back to, nor
+// what: this keeps the pages of this window itself, by the number LiveView gives each.
+
+import { focusPage, isShown } from "./next_page"
+import { readTab, writeTab } from "./tab_store"
+
+const KEPT = "next:steps"
+
+// `phx:navigate` comes for a new address and for one that takes the place of another.
+let added = false
+const push = history.pushState
+history.pushState = function (...args) {
+  push.apply(this, args)
+  added = true
+}
+
+export const Steps = {
+  mounted() {
+    const { pages, at } = kept()
+    // A page that was loaded again is where it was, and what it can go to is too.
+    const known = pages[at]?.number === number() && pages[at].path === path()
+    this.pages = known ? pages : [here()]
+    this.at = known ? at : 0
+    this.show()
+
+    this.onNavigate = ({ detail }) => {
+      if (detail.pop) {
+        this.at = this.pages.findIndex((page) => page.number === number())
+        if (this.at < 0) {
+          this.pages = [here()]
+          this.at = 0
+        }
+      } else {
+        if (added) this.at += 1
+        this.pages = [...this.pages.slice(0, this.at), here(), ...(added ? [] : this.pages.slice(this.at + 1))]
+      }
+      added = false
+      this.show()
+    }
+    window.addEventListener("phx:navigate", this.onNavigate)
+
+    const [back, forward] = this.el.children
+    back.addEventListener("click", () => history.back())
+    forward.addEventListener("click", () => history.forward())
+  },
+
+  updated() {
+    this.show()
+  },
+
+  destroyed() {
+    window.removeEventListener("phx:navigate", this.onNavigate)
+  },
+
+  show() {
+    if (isShown()) this.pages[this.at].title = this.el.dataset.title
+    writeTab(KEPT, JSON.stringify({ pages: this.pages, at: this.at }))
+
+    const mac = "mac" in document.documentElement.dataset
+    const [back, forward] = this.el.children
+    // A browser forgets the first ones of a long way.
+    const after = this.pages.length - 1 - this.at
+    label(back, "Back", history.length - 1 > after && this.pages[this.at - 1], mac ? "⌘[" : "Alt+←")
+    label(forward, "Forward", this.pages[this.at + 1], mac ? "⌘]" : "Alt+→")
+  },
+}
+
+function label(button, word, page, key) {
+  const text = page?.title ? `${word} to ${page.title}` : word
+  button.title = `${text} (${key})`
+  button.setAttribute("aria-label", text)
+  const focused = document.activeElement === button
+  button.disabled = !page
+  if (focused && !page) {
+    button.blur()
+    focusPage()
+  }
+}
+
+function here() {
+  return { number: number(), path: path() }
+}
+
+function number() {
+  return history.state?.position ?? 0
+}
+
+function path() {
+  return location.pathname + location.search
+}
+
+function kept() {
+  try {
+    const { pages, at } = JSON.parse(readTab(KEPT))
+    if (Array.isArray(pages) && Number.isInteger(at)) return { pages, at }
+  } catch {}
+  return { pages: [], at: 0 }
+}

@@ -109,6 +109,182 @@ defmodule BtAttachWeb.NextBrowserTest do
     )
   end
 
+  # The page as the desktop app's `workspace_window.js` marks it.
+  @in_app "document.documentElement.dataset.app = ''"
+  # What the two arrows say, or false for one that is grey.
+  @steps "[...document.querySelectorAll('#arrows button')].map((b) => !b.disabled && b.ariaLabel)"
+  # Where the page and the list are scrolled to, once a step is done.
+  @scrolled "new Promise((r) => setTimeout(() => r([document.getElementById('page').scrollTop, " <>
+              "document.querySelector('.list').scrollTop]), 300))"
+
+  defp scroll(conn, page, list),
+    do:
+      evaluate(
+        conn,
+        "document.getElementById('page').scrollTop = #{page};" <>
+          "document.querySelector('.list').scrollTop = #{list}"
+      )
+
+  # The list is longer than the window then.
+  defp many_classes(conn),
+    do: conn |> type("#class-filter input", "a") |> assert_has(".list", text: "Matches")
+
+  # From script: a real click would first scroll the link into view.
+  defp follow(conn, selector), do: evaluate(conn, "document.querySelector(`#{selector}`).click()")
+
+  test "only the desktop app shows the arrows", %{conn: conn} do
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected .tab.on", text: "Code")
+    |> refute_has("#arrows button")
+    |> evaluate(@in_app)
+    |> assert_has("#arrows button:disabled", count: 2)
+    |> evaluate(@steps, &assert(&1 == [false, false]))
+  end
+
+  test "the arrows go through class, method and callers, and each is as it was", %{conn: conn} do
+    conn
+    |> visit("/next/code/Collection")
+    |> assert_has(".phx-connected h1", text: "Collection")
+    |> evaluate(@in_app)
+    |> many_classes()
+    |> scroll(120, 40)
+    |> follow(".page a[href='#{@method}']")
+    |> assert_has("#open-method .bt-code .ln")
+    |> evaluate(@steps, &assert(&1 == ["Back to Collection", false]))
+    |> scroll(150, 80)
+    |> follow(".page a[href^='/next/uses/collect']")
+    |> assert_has("h1", text: "collect:")
+    |> scroll(60, 10)
+    |> click("#arrows button:first-child")
+    |> assert_has("#open-method .bt-code .ln")
+    |> evaluate(@scrolled, &assert(&1 == [150, 80]))
+    |> evaluate(@steps, &assert(&1 == ["Back to Collection", "Forward to collect:"]))
+    |> click("#arrows button:first-child")
+    |> refute_has("#open-method")
+    |> evaluate(@scrolled, &assert(&1 == [120, 40]))
+    |> evaluate(@steps, &assert(&1 == [false, "Forward to Collection » collect:"]))
+    # The arrow turned grey under the pointer, and the keys are for the page.
+    |> evaluate("document.activeElement.id", &assert(&1 == "page"))
+    |> click("#arrows button:last-child")
+    |> assert_has("#open-method .bt-code .ln")
+    |> evaluate(@scrolled, &assert(&1 == [150, 80]))
+  end
+
+  test "the page is put back when it is there, whatever changes before", %{conn: conn} do
+    conn
+    |> visit("/next/code/Collection")
+    |> assert_has(".phx-connected h1", text: "Collection")
+    |> many_classes()
+    |> scroll(120, 40)
+    # A page that is too short to be scrolled.
+    |> click(".tab[href='/next/tests']")
+    |> assert_has(".tab.on", text: "Tests")
+    |> evaluate("""
+    liveSocket.enableLatencySim(400)
+    history.back()
+    setTimeout(() => document.querySelector(".page").append("something"), 100)
+    """)
+    |> assert_has("h1", text: "Collection")
+    |> evaluate(@scrolled, &assert(&1 == [120, 40]))
+    |> evaluate("liveSocket.disableLatencySim()")
+  end
+
+  test "a new way, another tab and a page loaded again keep the arrows right", %{conn: conn} do
+    conn
+    |> visit("/next/code/Collection")
+    |> assert_has(".phx-connected h1", text: "Collection")
+    |> evaluate(@in_app)
+    |> many_classes()
+    |> scroll(0, 90)
+    |> click_link("Changes")
+    |> assert_has(".tab.on", text: "Changes")
+    |> click(".tab[href='/next/tests']")
+    |> assert_has(".tab.on", text: "Tests")
+    |> evaluate("history.go(-2)")
+    |> assert_has("h1", text: "Collection")
+    # The list was gone meanwhile.
+    |> evaluate(@scrolled, &assert(&1 == [0, 90]))
+    |> evaluate(@steps, &assert(&1 == [false, "Forward to Changes"]))
+    |> click_link("Inspector")
+    |> assert_has(".tab.on", text: "Inspector")
+    |> evaluate(@steps, &assert(&1 == ["Back to Collection", false]))
+    |> evaluate("location.reload()")
+    |> assert_has(".phx-connected .tab.on", text: "Inspector")
+    |> evaluate(@in_app)
+    |> evaluate(@steps, &assert(&1 == ["Back to Collection", false]))
+    |> click("#arrows button:first-child")
+    |> assert_has("h1", text: "Collection")
+  end
+
+  test "a page with a question in its address has its name, and goes back too", %{conn: conn} do
+    conn
+    |> visit("/next/changes?turn=1")
+    |> assert_has(".phx-connected .tab.on", text: "Changes")
+    |> evaluate(@in_app)
+    |> click(".tab[href='/next/tests']")
+    |> assert_has(".tab.on", text: "Tests")
+    |> evaluate(@steps, &assert(&1 == ["Back to Changes", false]))
+    |> press("#page", "Escape")
+    |> assert_has(".body.shut")
+    |> evaluate(@steps, &assert(&1 == ["Back to Tests", false]))
+  end
+
+  for {how, leave} <- [
+        {"an arrow", "view.contentDOM.blur(); document.querySelector('#arrows button').click()"},
+        {"a key or a swipe", "history.back()"},
+        {"a link",
+         "view.contentDOM.blur(); document.querySelector('.tab[href$=changes]').click()"}
+      ] do
+    @tag leave: leave
+    test "what was typed last in a method is kept when #{how} leads away", %{
+      conn: conn,
+      leave: leave
+    } do
+      typed = "typed#{System.unique_integer([:positive])}"
+
+      conn
+      |> visit("/next/code/Collection")
+      |> assert_has(".phx-connected h1", text: "Collection")
+      |> evaluate(@in_app)
+      |> follow(".page a[href='#{@method}']")
+      |> assert_has("#open-method .bt-code .ln")
+      |> click_button("#open-method button", "Edit")
+      |> assert_has("form.edit .cm-content")
+      # At once, before LiveView would have sent it. A click takes the focus first.
+      |> evaluate("""
+      const view = document.querySelector("form.edit .cm-wrap").cmView
+      view.dispatch({ changes: { from: 0, insert: "#{typed} " } })
+      #{leave}
+      """)
+      |> refute_has("form.edit")
+      |> visit(@method)
+      |> assert_has("#open-method", text: "You typed something here and did not accept it.")
+      |> click_button("Go on editing")
+      |> assert_has("form.edit .cm-content", text: typed)
+      |> click_button("Cancel")
+      |> refute_has("form.edit")
+    end
+  end
+
+  test "an address that takes the place of another is no step", %{conn: conn} do
+    # As the server does for an actor with a name.
+    replace = """
+    const { position } = history.state
+    history.replaceState({ ...history.state, position: position + 1 }, "", "/next/changes")
+    dispatchEvent(new CustomEvent("phx:navigate", { detail: { patch: true, pop: false } }))
+    """
+
+    conn
+    |> visit("/next/code/Collection")
+    |> assert_has(".phx-connected h1", text: "Collection")
+    |> evaluate(@in_app)
+    |> click_link("Changes")
+    |> assert_has(".tab.on", text: "Changes")
+    |> evaluate(replace)
+    |> evaluate(@steps, &assert(&1 == ["Back to Collection", false]))
+  end
+
   test "the box colours, explains and checks what is written", %{conn: conn} do
     conn
     |> visit("/next")
