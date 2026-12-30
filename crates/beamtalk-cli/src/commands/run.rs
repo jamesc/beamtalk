@@ -1382,7 +1382,7 @@ mod tests {
         assert!(cmd.contains("mode => run"), "workspace mode not set: {cmd}");
         assert!(!cmd.contains("repl =>"), "removed repl key present: {cmd}");
         assert!(
-            cmd.contains("'Counter'"),
+            cmd.contains("<<\"Counter\">>"),
             "class_name not interpolated: {cmd}"
         );
         assert!(
