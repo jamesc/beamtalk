@@ -3957,9 +3957,14 @@ defmodule BtAttachWeb.NextLiveTest do
           "a branch's name can't begin with '-'", :undefined, %{}}}
       )
 
+      # Somebody has switched the branch in a terminal: its files come with it.
+      git_branch("other", "origin", "main")
+      git_file("src/other.bt", :modified, :unmodified)
       view |> form("#branch-form", name: "-f") |> render_submit()
       assert has_element?(view, "#branch .trouble", "can't begin with '-'")
       assert has_element?(view, ~s(#branch-in[value="-f"]))
+      assert has_element?(view, "#branch .mono", "other")
+      assert has_element?(view, ".file", "src/other.bt")
     end
 
     test "a hook that failed after the switch is told", %{conn: conn} do

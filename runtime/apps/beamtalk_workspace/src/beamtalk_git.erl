@@ -633,7 +633,7 @@ made_branch(_Name, {error, _} = Err, _Project) ->
 made_branch(Name, {ok, Output, Code}, Project) ->
     %% `git switch` answers 1 when only its `post-checkout` hook failed, after the
     %% switch, and 128 when it refused, as for a name that is taken.
-    case current_branch(git_new_branch, Project) of
+    case current_branch(git_new_branch, Project#{deadline => deadline()}) of
         {ok, Name} when Code =:= 1 ->
             {ok, #{branch => Name, hook => printable(string:trim(Output))}};
         _ ->

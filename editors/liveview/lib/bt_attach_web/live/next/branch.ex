@@ -83,7 +83,9 @@ defmodule BtAttachWeb.Live.Next.Branch do
         |> Changes.load_git()
 
       other ->
-        socket |> load() |> assign(:naming, %{name: name, error: Code.error_text(other)})
+        socket
+        |> Changes.load_git()
+        |> assign(:naming, %{name: name, error: Code.error_text(other)})
     end
   end
 

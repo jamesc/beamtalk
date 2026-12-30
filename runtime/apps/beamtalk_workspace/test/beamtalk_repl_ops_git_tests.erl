@@ -554,7 +554,12 @@ hook_after_switch(#{top := Top}) ->
         {ok, #{branch := <<"x">>, hook := <<"It took too long", _/binary>>}},
         beamtalk_git:made_branch(<<"x">>, Late, Project)
     ),
-    ?assertEqual(Late, beamtalk_git:made_branch(<<"y">>, Late, Project)).
+    ?assertEqual(Late, beamtalk_git:made_branch(<<"y">>, Late, Project)),
+    %% It failed when the time for the calls before it was over.
+    ?assertMatch(
+        {ok, #{branch := <<"x">>, hook := <<"no">>}},
+        beamtalk_git:made_branch(<<"x">>, {ok, <<"no">>, 1}, Project)
+    ).
 
 branch_alone(#{top := Top}) ->
     ?assertMatch(#{<<"remote">> := null, <<"main">> := null}, branch()),
