@@ -73,8 +73,9 @@ add(Selector, Name, Path0, Options) ->
         older_files => option(
             olderFiles,
             5,
-            fun(N) -> is_integer(N) andalso N >= 0 end,
-            <<"#olderFiles must be an Integer of 0 or more">>,
+            %% Each is renamed when a new file is begun.
+            fun(N) -> is_integer(N) andalso N >= 0 andalso N =< 1000 end,
+            <<"#olderFiles must be an Integer from 0 to 1000">>,
             Options
         ),
         level => option(
@@ -147,10 +148,10 @@ option(Key, Default, IsValid, Hint, Options) ->
 failure(invalid_name) ->
     {argument_error, <<"The name is too long">>};
 failure({same_file, node_log}) ->
-    {argument_error, <<"The node's own log is written to that file">>};
+    {argument_error, <<"The node's own log uses that path, or its older files do">>};
 failure({same_file, Name}) ->
     {argument_error,
-        beamtalk_error:format_text("The log file #~ts is written to that path", [Name])};
+        beamtalk_error:format_text("The log file #~ts uses that path, or its older files do", [Name])};
 failure(not_a_file) ->
     {io_error, <<"That path is not a regular file">>};
 failure(badarg) ->

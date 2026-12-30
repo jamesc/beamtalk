@@ -189,26 +189,27 @@ files the event without a second look at the primary level; the primary filters
 -spec log(logger:level(), term(), map()) -> nil.
 log(Level, Message, Meta) ->
     #{level := Primary} = logger:get_primary_config(),
-    case logger:compare_levels(Level, Primary) =/= lt orelse is_target_send(Meta) of
-        true ->
-            log_send(Level, Message, Meta);
+    Send =
+        case logger:compare_levels(Level, Primary) =/= lt orelse is_target_send(Meta) of
+            true ->
+                {true, beamtalk_log_files:not_files_only(Meta)};
+            false ->
+                Primary =/= none andalso beamtalk_log_files:wants(Level, Meta) andalso
+                    {true, beamtalk_log_files:files_only(Meta)}
+        end,
+    case Send of
+        {true, SendMeta} ->
+            Msg = beamtalk_primitive:deep_unwrap_strings(Message),
+            Format =
+                case is_binary(Msg) of
+                    true -> "~ts";
+                    false -> "~tp"
+                end,
+            log_allowed(Level, Format, [Msg], beamtalk_primitive:deep_unwrap_strings(SendMeta));
         false ->
-            case Primary =/= none andalso beamtalk_log_files:wants(Level, Meta) of
-                true -> log_send(Level, Message, beamtalk_log_files:files_only(Meta));
-                false -> ok
-            end
+            ok
     end,
     nil.
-
--spec log_send(logger:level(), term(), map()) -> ok.
-log_send(Level, Message, Meta) ->
-    Msg = beamtalk_primitive:deep_unwrap_strings(Message),
-    Format =
-        case is_binary(Msg) of
-            true -> "~ts";
-            false -> "~tp"
-        end,
-    log_allowed(Level, Format, [Msg], beamtalk_primitive:deep_unwrap_strings(Meta)).
 
 %% Log without a second look at the primary level. OTP's contract asks for the
 %% call's Erlang location, which a `Logger` send does not have; the code merges
@@ -999,13 +1000,19 @@ caller's death does not leave a change half done.
 """.
 -spec one_at_a_time(fun(() -> Result)) -> Result.
 one_at_a_time(Change) ->
+    Caller = self(),
+    Tag = make_ref(),
     {Pid, Ref} = spawn_monitor(fun() ->
         ok = take_turn(),
-        exit({?LOG_CHANGE, Change()})
+        Caller ! {Tag, Change()}
     end),
     receive
-        {'DOWN', Ref, process, Pid, {?LOG_CHANGE, Result}} -> Result;
-        {'DOWN', Ref, process, Pid, Reason} -> error({log_change_failed, Reason})
+        {'DOWN', Ref, process, Pid, normal} ->
+            receive
+                {Tag, Result} -> Result
+            end;
+        {'DOWN', Ref, process, Pid, Reason} ->
+            error({log_change_failed, Reason})
     end.
 
 -spec take_turn() -> ok.

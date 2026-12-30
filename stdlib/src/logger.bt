@@ -280,7 +280,7 @@ sealed typed Object subclass: Logger
   /// | `#level` | `#info` | the lowest level the file gets |
   /// | `#format` | `#json` | `#json`, as `workspace.log`, or `#text`: time, level, class and selector, message |
   /// | `#maxBytes` | 10485760 | the size at which a new file is begun |
-  /// | `#olderFiles` | 5 | how many full files are kept, as `requests.log.0` and so on |
+  /// | `#olderFiles` | 5 | how many full files are kept, at most 1000, as `requests.log.0` and so on |
   ///
   /// - A line that names a file is not in the log of the workspace or program,
   ///   unless its level is below that of the file. If there is no file of that name,
@@ -295,7 +295,7 @@ sealed typed Object subclass: Logger
   ///
   /// If the file can't be written, the answer is a `Result error:`, a warning is
   /// logged, and the lines stay in the log. A file of that name that was open stays
-  /// open. Two names can't have the same path.
+  /// open. Two names can't have the same path, nor that of the other's older files.
   ///
   /// ## Examples
   /// ```beamtalk

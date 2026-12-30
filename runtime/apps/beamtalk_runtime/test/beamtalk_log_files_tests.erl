@@ -41,6 +41,11 @@ log_files_test_() ->
                 fun a_dead_handler_gives_its_lines_back/1,
                 fun rotation_keeps_the_older_files/1,
                 fun many_lines_at_once_are_all_there/1,
+                fun many_senders_at_once_lose_nothing/1,
+                fun an_older_file_of_another_log/1,
+                fun a_program_cannot_hide_a_line/1,
+                fun other_handlers_get_no_more_than_before/1,
+                fun secrets_under_a_key_of_loggers_own/1,
                 fun crash_reports_are_as_in_the_nodes_log/1,
                 fun transcript_output_is_no_line/1,
                 fun filters_are_external_funs/1,
@@ -308,6 +313,77 @@ many_lines_at_once_are_all_there(Dir) ->
     Requests = add(Dir, requests, #{}),
     [send(info, integer_to_binary(N), #{log => requests}) || N <- lists:seq(1, 2000)],
     ?assertEqual([integer_to_binary(N) || N <- lists:seq(1, 2000)], messages(Requests)).
+
+%% More than OTP's handler lets wait before it drops lines.
+many_senders_at_once_lose_nothing(Dir) ->
+    Requests = add(Dir, requests, #{}),
+    Senders = [
+        spawn_monitor(fun() ->
+            [
+                send(info, integer_to_binary(S * 100 + N), #{log => requests})
+             || N <- lists:seq(0, 9)
+            ]
+        end)
+     || S <- lists:seq(1, 1000)
+    ],
+    [
+        receive
+            {'DOWN', Ref, process, Pid, Reason} -> ?assertEqual(normal, Reason)
+        end
+     || {Pid, Ref} <- Senders
+    ],
+    Expected = [integer_to_binary(S * 100 + N) || S <- lists:seq(1, 1000), N <- lists:seq(0, 9)],
+    ?assertEqual(lists:sort(Expected), lists:sort(messages(Requests))).
+
+%% `Log.0` would be overwritten when `Log` is full.
+an_older_file_of_another_log(Dir) ->
+    Requests = add(Dir, requests, #{}),
+    Add = fun(Path) -> beamtalk_log_files:add(other, Path, options(#{})) end,
+    ?assertEqual({error, {same_file, requests}}, Add(Requests ++ ".0")),
+    ?assertEqual({error, {same_file, node_log}}, Add(node_log(Dir) ++ ".12")),
+    ok = beamtalk_log_files:remove(requests),
+    ok = Add(Requests ++ ".0"),
+    ?assertEqual(
+        {error, {same_file, other}}, beamtalk_log_files:add(requests, Requests, options(#{}))
+    ),
+    %% No name of an older file.
+    ok = Add(Requests ++ ".old").
+
+a_program_cannot_hide_a_line(Dir) ->
+    _ = add(Dir, requests, #{}),
+    send(warning, <<"seen">>, #{beamtalk_log_files_only => true}),
+    ?assertEqual([<<"warning seen">>], lines(node_log(Dir))).
+
+%% A handler that is no log of the node, such as an exporter in `sys.config`.
+other_handlers_get_no_more_than_before(Dir) ->
+    ok = logger:set_primary_config(level, notice),
+    Exported = filename:join(Dir, "exported"),
+    ok = logger:add_handler(bt7481_exporter, logger_std_h, #{
+        level => all,
+        formatter => {logger_formatter, #{template => [level, " ", msg, "\n"]}},
+        config => #{file => Exported}
+    }),
+    try
+        Service = add(Dir, service, #{lines => all}),
+        _ = add(Dir, requests, #{}),
+        send(info, <<"low">>, #{}),
+        send(warning, <<"high">>, #{}),
+        send(warning, <<"request">>, #{log => requests}),
+        ?assertEqual([<<"low">>, <<"high">>], messages(Service)),
+        ?assertEqual([<<"warning high">>, <<"warning request">>], lines(Exported))
+    after
+        ok = logger:remove_handler(bt7481_exporter)
+    end.
+
+%% `Logger` lets a program use any key, and text shows `mfa`.
+secrets_under_a_key_of_loggers_own(Dir) ->
+    Text = add(Dir, text, #{format => text}),
+    %% No class of that name: every field is hidden.
+    Value = #{'$beamtalk_class' => 'Bt7481NoClass', password => <<"S3CRET">>},
+    send(warning, <<"login">>, #{log => text, mfa => Value}),
+    [Line] = lines(Text),
+    ?assertEqual(nomatch, binary:match(Line, <<"S3CRET">>)),
+    ?assertMatch({match, _}, re:run(Line, "login$")).
 
 %%====================================================================
 %% Crash reports, output, debug targets

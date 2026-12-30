@@ -44,8 +44,11 @@ Logger logFiles size
 Logger removeFile: #lfRequests
 // => nil
 
-((File readAll: LfService path) unwrap lines collect: [:l | (l split: "serve: ") last]) asList
-// => ["v1 1","v2 2","v3 3","v3 4"]
+((File readAll: LfService path) unwrap split: "serve: ") size
+// => 5
+
+((File readAll: LfService path) unwrap lines reject: [:l | l isEmpty]) collect: [:l | (l split: "serve: ") last]
+// => ["\"v1 1\"","\"v2 2\"","\"v3 3\"","\"v3 4\""]
 
 (File deleteAll: File tempDirectory ++ "/bt7481_reload") isOk
 // => true

@@ -31,7 +31,9 @@ before it is removed. In between a line may be in both.
 `Logger info:` makes no event when the node's level is `notice`, as it is in a
 program and in a release. A file has a level of its own, so
 `beamtalk_logging_config:log/3` asks `wants/2`, and makes an event with
-`?FILES_ONLY` in its metadata if a file wants it. The node's log leaves that out.
+`?FILES_ONLY` in its metadata if a file wants it. A filter keeps it from every other
+handler that is there when a file is added or removed, such as an exporter of the
+program's `sys.config`; the node never had the event before.
 
 ## Secrets and crash reports
 
@@ -50,7 +52,7 @@ and when its process dies, the file stays until it is removed or added again.
 -include_lib("kernel/include/file.hrl").
 -include_lib("kernel/include/logger.hrl").
 
--export([add/3, remove/1, files/0, wants/2, files_only/1, ensure_table/0]).
+-export([add/3, remove/1, files/0, wants/2, files_only/1, not_files_only/1, ensure_table/0]).
 
 %% Logger handler callbacks.
 -export([log/2, adding_handler/1, changing_config/3, removing_handler/1, filter_config/1]).
@@ -85,9 +87,12 @@ and when its process dies, the file stays until it is removed or added again.
 
 -define(NODE_FILTER, beamtalk_log_files).
 
-%% The handlers of the node that must not show what a file has taken, and the one
-%% that shows it (a live view of the log) but not what was made for a file only.
--define(NODE_LOGS, [{beamtalk_file_log, all}, {default, all}, {beamtalk_ws_log, files_only}]).
+%% The handlers of the node that must not show what a file has taken. Any other shows
+%% it (such as the live view of the log), but not what was made for a file only.
+-define(NODE_LOGS, [beamtalk_file_log, default]).
+
+%% How many lines may wait to be written.
+-define(MAX_WAITING, 100000).
 
 -record(file, {
     name :: name() | '_',
@@ -191,14 +196,31 @@ check_unused(Name, Path) ->
         [{Other, OtherPath} || {Other, OtherPath} <- files(), Other =/= Name] ++
             [
                 {node_log, File}
-             || {Handler, _} <- ?NODE_LOGS,
+             || Handler <- ?NODE_LOGS,
                 {ok, #{config := #{file := File}}} <- [logger:get_handler_config(Handler)]
             ],
     case
-        [Other || {Other, OtherPath} <- Used, OtherPath =:= Path orelse file_id(OtherPath) =:= Id]
+        [
+            Other
+         || {Other, OtherPath} <- Used,
+            OtherPath =:= Path orelse file_id(OtherPath) =:= Id orelse
+                is_older_file(Path, OtherPath) orelse is_older_file(OtherPath, Path)
+        ]
     of
         [] -> ok;
         [Other | _] -> {error, {same_file, Other}}
+    end.
+
+%% Whether `Path` is the name that a full file of `Log` gets: `Log.0`, `Log.1`, … When
+%% `Log` is full, that file is overwritten.
+-spec is_older_file(string(), string()) -> boolean().
+is_older_file(Path, Log) ->
+    case string:prefix(filename:basename(Path), filename:basename(Log) ++ ".") of
+        [_ | _] = Suffix ->
+            lists:all(fun(Char) -> Char >= $0 andalso Char =< $9 end, Suffix) andalso
+                file_id(filename:dirname(Path)) =:= file_id(filename:dirname(Log));
+        _ ->
+            false
     end.
 
 %% What tells one file from another, whatever path names it. Windows has no inodes.
@@ -254,9 +276,15 @@ handler_config(Name, Path, #{
             file => Path,
             max_no_bytes => MaxBytes,
             max_no_files => OlderFiles,
-            %% OTP drops what comes after 500 lines in a second. A request log may
-            %% have more; a sender waits when the handler can't keep up.
-            burst_limit_enable => false
+            %% A line that a file has taken is in no other log, so it must not be
+            %% dropped because there are many. OTP drops what comes after 500 lines in
+            %% a second, or when 200 lines wait. Here a sender waits once 10 lines do
+            %% (OTP's `sync_mode_qlen`). ?MAX_WAITING is for a disk that hangs, so
+            %% that the lines don't fill the memory. OTP throws away all that wait at
+            %% `flush_qlen`, which is therefore never reached.
+            burst_limit_enable => false,
+            drop_mode_qlen => ?MAX_WAITING,
+            flush_qlen => 100 * ?MAX_WAITING
         }
     }.
 
@@ -281,8 +309,13 @@ sync_node_logs() ->
     Lowest = lowest_level(ets:select(?TABLE, [{#file{level = '$1', _ = '_'}, [], ['$1']}])),
     ok = persistent_term:put(?LEVEL_FLAG, Lowest),
     lists:foreach(
-        fun({Handler, Hidden}) ->
-            %% Errors: no such handler, or the filter is (not) there already.
+        fun(Handler) ->
+            Hidden =
+                case lists:member(Handler, ?NODE_LOGS) of
+                    true -> all;
+                    false -> files_only
+                end,
+            %% Errors: the handler is gone, or the filter is (not) there already.
             _ =
                 case Lowest of
                     none ->
@@ -293,7 +326,7 @@ sync_node_logs() ->
                         )
                 end
         end,
-        ?NODE_LOGS
+        [Id || #{id := Id, module := Module} <- logger:get_handler_config(), Module =/= ?MODULE]
     ).
 
 -spec lowest_level([logger:level()]) -> logger:level() | none.
@@ -347,6 +380,11 @@ that OTP doesn't send it to another node, which would log it.
 -spec files_only(logger:metadata()) -> logger:metadata().
 files_only(Meta) ->
     Meta#{?FILES_ONLY => true, gl => self()}.
+
+-doc "The metadata of any other event. A program can't mark one as made for a file only.".
+-spec not_files_only(logger:metadata()) -> logger:metadata().
+not_files_only(Meta) ->
+    maps:remove(?FILES_ONLY, Meta).
 
 -doc "The filter of a file.".
 -spec file_filter(logger:log_event(), {named | all, name()}) -> logger:filter_return().
