@@ -3933,6 +3933,7 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "#branch-form")
 
       view |> element(@new_branch) |> render_click()
+      assert has_element?(view, "#branch-form label", "New branch")
       assert has_element?(view, "#branch-form #branch-in")
       view |> element("#branch-form button", "Cancel") |> render_click()
       refute has_element?(view, "#branch-form")
@@ -3978,7 +3979,7 @@ defmodule BtAttachWeb.NextLiveTest do
 
     test "before a commit to the remote's default branch there is a hint", %{conn: conn} do
       hint = fn ->
-        has_element?(open(conn, "/next/changes"), "#branch .main-hint", "main branch of")
+        has_element?(open(conn, "/next/changes"), "#branch .main-hint", "the main branch")
       end
 
       git_file("src/counter.bt", :unmodified, :modified)

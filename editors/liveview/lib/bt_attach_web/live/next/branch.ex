@@ -120,11 +120,11 @@ defmodule BtAttachWeb.Live.Next.Branch do
           :if={@role == :owner and @waiting and @branch.name != nil and @branch.name == @branch.main}
           class="main-hint"
         >
-          This commit goes on the main branch of <span class="mono">{@branch.remote}</span>.
+          You are about to commit to <span class="mono">{@branch.name}</span>, the main branch.
         </span>
       </div>
       <form :if={@role == :owner and @naming} phx-submit="make_branch" class="line" id="branch-form">
-        <label class="sr" for="branch-in">Name of the new branch</label>
+        <label for="branch-in">New branch</label>
         <input
           id="branch-in"
           name="name"
@@ -138,7 +138,7 @@ defmodule BtAttachWeb.Live.Next.Branch do
           phx-keydown="keep_branch"
           phx-key="Escape"
         />
-        <button type="submit" class="btn" phx-disable-with="Making…">Make it</button>
+        <button type="submit" class="btn" phx-disable-with="Creating…">Create</button>
         <button type="button" class="link" phx-click="keep_branch">Cancel</button>
       </form>
       <.trouble :if={@naming[:error]}><.words text={@naming.error} /></.trouble>

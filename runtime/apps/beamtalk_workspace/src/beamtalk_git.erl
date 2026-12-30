@@ -759,8 +759,8 @@ setting(Record) ->
         [Key] -> {Key, <<"true">>}
     end.
 
-%% The remote that a push of `Branch` goes to. A setting can also hold an address; only the name of a remote that has an address counts, and none that begins
-%% with `-`.
+%% The remote that a push of `Branch` goes to. A setting can also hold an address; only the
+%% name of a remote that has an address counts, and none that begins with `-`.
 -spec remote_of(binary() | nil, [{binary(), binary()}]) -> binary() | nil.
 remote_of(Branch, Settings) ->
     Remotes = lists:usort([Name || {Key, _} <- Settings, Name <- remote_with_url(Key)]),

@@ -1113,13 +1113,13 @@
             <p :if={@git.cut} class="mute">There are more files; the list is cut.</p>
             <Branch.line branch={@branch} naming={@naming} waiting role={@role} />
             <form :if={@role == :owner} phx-submit="commit" class="line" id="commit-form">
-              <label class="sr" for="commit-in">What changed</label>
+              <label class="sr" for="commit-in">Commit message</label>
               <input
                 id="commit-in"
                 name="message"
                 class="field"
                 value={@commit_message}
-                placeholder="What changed"
+                placeholder="Commit message"
                 autocomplete="off"
               />
               <button type="submit" class="btn" phx-disable-with="Committing…">Commit</button>
