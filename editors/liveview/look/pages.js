@@ -114,7 +114,9 @@ module.exports = {
         about("class", "/next/code/Task", "Task"),
         about("class-of-the-library", "/next/code/Actor", "Actor"),
         about("protocol", "/next/code/Programs", "Programs"),
-        about("test-class", "/next/code/TaskTest", "TaskTest"),
+        about("test-class", "/next/code/TaskTest", "TaskTest", {
+          open: (tab) => tab.locator("#run-class").waitFor(),
+        }),
         page("no-class", "/next/code/NoSuchClass"),
         about("method", "/next/code/Collection/instance/inject%3Ainto%3A", "Collection", {
           open: (tab) => tab.locator("#open-method").waitFor(),
@@ -138,7 +140,9 @@ module.exports = {
         page("processes", "/next/processes"),
         page("transcript", "/next/transcript"),
         page("changes", "/next/changes"),
-        page("tests", "/next/tests"),
+        about("tests", "/next/tests", "Tests", {
+          open: (tab) => tab.locator(".page button", { hasText: "Load from disk" }).waitFor(),
+        }),
         about("tests-of-a-class", "/next/tests/TaskTest", "TaskTest", {
           open: (tab) => tab.locator(".page a", { hasText: "Open the code" }).waitFor(),
         }),
