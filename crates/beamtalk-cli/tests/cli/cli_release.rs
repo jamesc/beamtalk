@@ -994,7 +994,7 @@ fn add_path_class(project: &std::path::Path) {
          \x20\x20\x20\x20program := windows ifTrue: [\"where.exe\"] ifFalse: [\"sh\"]\n\
          \x20\x20\x20\x20args := windows ifTrue: [#(\"erl.exe\")] ifFalse: [#(\"-c\", \"command -v erl\")]\n\
          \x20\x20\x20\x20lookup := (Subprocess open: program args: args env: env dir: \".\") unwrap\n\
-         \x20\x20\x20\x20lookup readLine printString\n",
+         \x20\x20\x20\x20lookup readLine ifNil: [\"none\"]\n",
     )
     .expect("write src/PathMain.bt");
 }

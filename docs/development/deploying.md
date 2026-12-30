@@ -607,6 +607,9 @@ program that inherits them. To leave one out, give it `nil` in `env:`, as in
 `#{"ERL_EPMD_ADDRESS" => nil}`. `cleanEnv:` passes on only what you name. If
 `PATH` is in it, use `System originalPath` there too, not `System getEnv: "PATH"`.
 
+On Windows a program also gets the working variables of `bin\<name>.cmd`, such as
+`ROOT`, `ERL`, `VERB` and `RELEASE_NAME`.
+
 A program started from `foreground` doesn't get `RELEASE_COOKIE`: the start script
 removes it.
 
