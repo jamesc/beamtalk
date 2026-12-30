@@ -47,7 +47,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
       test_edit: 0,
       # Those of which it isn't known yet whether they are edits, as of `heard/3`.
       test_news: [],
-      # The classes that were not loaded when the page last heard of them.
+      # The classes whose first load the page has yet to hear of, as of `expect/1`.
       test_unloaded: MapSet.new(),
       # The list of the test classes: its filter, and the groups that are folded.
       test_filter: "",
@@ -98,13 +98,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
 
   def heard(%{assigns: %{rows: rows}} = socket, :class, event) do
     class = with name when name != nil <- Map.get(event, :className), do: to_string(name)
-
-    # In a load of many classes, `rows` can have one as loaded before its news is read here.
-    unloaded =
-      for row <- rows,
-          TestFiles.unloaded?(row),
-          into: socket.assigns.test_unloaded,
-          do: row["name"]
+    unloaded = socket.assigns.test_unloaded
 
     socket
     |> assign(:test_unloaded, MapSet.delete(unloaded, class))
@@ -119,7 +113,24 @@ defmodule BtAttachWeb.Live.Next.Tests do
   @doc "Now that the classes are read again: what was heard of since the last time may be edits."
   def settle(%{assigns: %{test_news: news, test_edit: edit, rows: rows}} = socket) do
     edits = for new <- news, edit?(new, rows), do: new.at
-    assign(socket, test_news: [], test_edit: Enum.max([edit | edits]))
+    expect(assign(socket, test_news: [], test_edit: Enum.max([edit | edits])))
+  end
+
+  @doc """
+  The rows of the classes are other ones: note those that are not loaded. One that is loaded by
+  now stays noted until its news comes, and one whose news has come is not noted again: the rows
+  can be from before it.
+  """
+  def expect(%{assigns: %{rows: rows, test_news: news, test_unloaded: noted}} = socket) do
+    told = MapSet.new(news, & &1.class)
+
+    unloaded =
+      for %{"name" => name} = row <- rows,
+          name in noted or (TestFiles.unloaded?(row) and name not in told),
+          into: MapSet.new(),
+          do: name
+
+    assign(socket, :test_unloaded, unloaded)
   end
 
   @doc "Fold or unfold a group of the list."

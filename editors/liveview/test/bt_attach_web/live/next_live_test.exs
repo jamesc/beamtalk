@@ -4512,6 +4512,55 @@ defmodule BtAttachWeb.NextLiveTest do
       assert listed?(view, "LowerTest", "passed, old")
     end
 
+    test "of classes that are loaded together, each is an edit from its second load", %{
+      conn: conn
+    } do
+      names = ["UnloadedTest", "OtherTest"]
+      results_by_class([{"LowerTest", "testA", "pass"}])
+
+      Stub.put_test_files(
+        for name <- names, do: Stub.test_file_class(name, [{"testA", "testA => 1", [], []}])
+      )
+
+      view = open(conn, "/next/tests/LowerTest")
+      click_run(view, @one)
+      render_patch(view, "/next/tests")
+
+      load = fn name ->
+        event = %{className: String.to_atom(name)}
+        send(view.pid, {:beamtalk_announcement, make_ref(), :ClassLoaded, nil, event})
+      end
+
+      # The classes are read again only after the news of both.
+      Enum.each(names, load)
+      now_loaded(names)
+      send(view.pid, :next_code)
+      render_async(view)
+      assert listed?(view, "LowerTest", "passed", "good")
+
+      for name <- names do
+        render_patch(view, "/next/tests/LowerTest")
+        click_run(view, @one)
+        render_patch(view, "/next/tests")
+        assert listed?(view, "LowerTest", "passed", "good")
+        heard(view, %{className: String.to_atom(name)})
+        assert listed?(view, "LowerTest", "passed, old")
+      end
+    end
+
+    test "nor is it when they are read again before the page hears of any", %{conn: conn} do
+      results_by_class([{"LowerTest", "testA", "pass"}])
+      not_loaded()
+      view = open(conn, "/next/tests/LowerTest")
+      click_run(view, @one)
+      render_patch(view, "/next/tests")
+      now_loaded()
+      send(view.pid, :next_code)
+      render_async(view)
+      heard(view, %{className: :UnloadedTest})
+      assert listed?(view, "LowerTest", "passed", "good")
+    end
+
     test "what was not run is not said to have passed", %{conn: conn} do
       results([{"StubDemoTest", "testA", "pass"}])
       view = open(conn, "/next/tests/StubDemoTest")
@@ -4816,10 +4865,11 @@ defmodule BtAttachWeb.NextLiveTest do
     defp not_loaded(state \\ "ready"),
       do: Stub.put_test_files([Stub.test_file_class("UnloadedTest", @tests_of_counter)], state)
 
-    defp now_loaded do
-      row = %{"name" => "UnloadedTest", "superclass" => "TestCase", "is_test" => true}
+    defp now_loaded(names \\ ["UnloadedTest"]) do
+      row = %{"superclass" => "TestCase", "is_test" => true}
       row = Map.merge(row, %{"source_origin" => "project", "source_file" => "test/u.bt"})
-      Stub.set_browse_classes([row | Stub.browse_classes() |> elem(1)])
+      rows = for name <- names, do: Map.put(row, "name", name)
+      Stub.set_browse_classes(rows ++ elem(Stub.browse_classes(), 1))
     end
 
     test "a project without tests says so, and while they are read it does not", %{conn: conn} do
