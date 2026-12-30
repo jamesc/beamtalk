@@ -1,0 +1,13 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7410: blocks with a `^` whose method has ended when they run.
+Object subclass: Bt7410BlockKeeper
+
+  class returning => [:x | ^x]
+
+  class runLate => self returning value: 3
+
+  class inTime => #(1, 2) do: [:x | x =:= 2 ifTrue: [^x]]
+
+  class conditionally: aBoolean => aBoolean ifTrue: [$a] ifFalse: [$b]

@@ -91,3 +91,19 @@ raw :: String | Nil := "hello". raw match: [s :: String -> s size]
 // when the same shape is fully covered.
 raw2 :: String | Nil := "hello". raw2 match: [s :: String -> s size; _ -> -1]
 // => 5
+
+// ===========================================================================
+// A class as the value matches as `isKindOf:` answers (BT-7403)
+// ===========================================================================
+
+Integer match: [_ :: Object -> 1; _ -> 2]
+// => 1
+
+Integer match: [_ :: Class -> 1; _ -> 2]
+// => 1
+
+{#ok, Integer} match: [{#ok, c :: Class} -> c; _ -> 2]
+// => Integer
+
+5 match: [_ :: Class -> 1; _ -> 2]
+// => 2

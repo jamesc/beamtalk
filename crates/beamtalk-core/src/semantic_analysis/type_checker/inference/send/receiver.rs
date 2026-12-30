@@ -1591,7 +1591,7 @@ impl TypeChecker {
         // Return the full InferredType from the cache, preserving
         // type_args so callers see e.g. List(String) instead of bare List.
         let key = (class_name.clone(), selector_name.clone(), false);
-        if let Some(ret_ty) = self.method_return_types.get(&key) {
+        if let Some(ret_ty) = self.inferred_return_for_callers(&key) {
             return ControlFlow::Break(ret_ty.clone());
         }
 

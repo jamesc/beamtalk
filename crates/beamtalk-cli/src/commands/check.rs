@@ -8,9 +8,10 @@
 //! and the same per-file analysis pipeline
 //! ([`crate::beam_compiler::analyse_source_with_bindings`]) as `beamtalk
 //! build`, so annotation/type errors surface with identical diagnostics —
-//! then stops before Core Erlang codegen. In particular it never writes
-//! `.core`/`.beam` files for Beamtalk sources, never runs the post-codegen
-//! verifier, and never produces OTP packaging artifacts (`.app` file, corpus
+//! then generates the code of each file that passed, in memory, for what only
+//! code generation refuses (BT-7410, [`crate::beam_compiler::codegen_refusal`]).
+//! It never writes `.core`/`.beam` files for Beamtalk sources, never shows the
+//! findings of the post-codegen verifier, and never produces OTP packaging artifacts (`.app` file, corpus
 //! files).
 //!
 //! Dependency resolution is shared with `build` (stale dependencies are
@@ -314,7 +315,7 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
     let alias_collisions_failed =
         diagnostics_are_errors(&alias_collisions, options, &check_ctx.diagnostics_overrides);
     if alias_collisions_failed {
-        error!("Check failed for type alias collisions");
+        error!("Check failed for type alias errors");
     }
     all_check_diags.extend(alias_collisions);
     // Unlike `build` (which stops at the first failing file), check analyses
@@ -360,7 +361,7 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
         miette::bail!("check failed: stub declarations contain errors");
     }
     if alias_collisions_failed && failed_files == 0 {
-        miette::bail!("check failed: type alias collisions");
+        miette::bail!("check failed: type alias errors");
     }
     if failed_files > 0 {
         miette::bail!(
@@ -545,6 +546,57 @@ mod tests {
             result.is_err(),
             "build analysis should fail on the same fixture"
         );
+    }
+
+    /// BT-7410: a field write in a block of a `TestCase` is refused by code
+    /// generation only, so a check that stops after the analysis passes a file
+    /// that `beamtalk test` doesn't compile.
+    #[test]
+    fn check_reports_what_only_code_generation_refuses() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let (_temp, project) = test_project_with("main.bt", "Object subclass: Main\n");
+        let test_dir = project.join("test");
+        std::fs::create_dir_all(&test_dir).unwrap();
+        let file = test_dir.join("sum_test.bt");
+        let source = |body: &str| {
+            format!("TestCase subclass: SumTest\n  field: n = 0\n\n  testSum =>\n{body}")
+        };
+        std::fs::write(
+            &file,
+            source("    #(1, 2) select: [:x | self.n := self.n + x. true]\n"),
+        )
+        .unwrap();
+
+        crate::diagnostic::collect_begin();
+        let result = run_check(
+            env,
+            file.as_str(),
+            &beamtalk_core::CompilerOptions::default(),
+        );
+        let (diagnostics, _) = crate::diagnostic::collect_finish();
+        let report = flat_report(&result.expect_err("the check must fail"));
+        assert!(report.contains("check failed"), "{report}");
+        let shown = format!("{diagnostics:?}");
+        assert!(
+            shown.contains("Cannot assign to field `n` inside this block"),
+            "{shown}"
+        );
+        assert!(!project.join("build").exists());
+
+        std::fs::write(
+            &file,
+            source(
+                "    n := self.n\n    #(1, 2) do: [:x | n := n + x]\n    self.n := n\n    \
+                 self assert: self.n equals: 3\n",
+            ),
+        )
+        .unwrap();
+        run_check(
+            env,
+            file.as_str(),
+            &beamtalk_core::CompilerOptions::default(),
+        )
+        .expect("the fix that the message shows must pass");
     }
 
     #[test]
@@ -759,10 +811,7 @@ mod tests {
         );
         let (result, diagnostics) = check_diagnostics(&consumer);
         let err = result.expect_err("a collision fails the check");
-        assert!(
-            flat_report(&err).contains("type alias collisions"),
-            "{err:?}"
-        );
+        assert!(flat_report(&err).contains("type alias errors"), "{err:?}");
         let clashes: Vec<_> = diagnostics
             .iter()
             .filter(|d| {

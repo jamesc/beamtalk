@@ -155,6 +155,8 @@ pub enum CodeGenError {
         mutation: String,
         /// Source location.
         location: String,
+        /// The position of the assignment or the loop.
+        span: Span,
     },
 
     /// BT-3489: a `self.field := ...` write as a `match:` arm body in
@@ -193,44 +195,34 @@ pub enum CodeGenError {
         field: String,
         /// Source location.
         location: String,
+        /// The position of the assignment or the loop.
+        span: Span,
     },
 
-    /// Field assignment in a block that can't thread state back — whether the block is
-    /// assigned to a variable, passed as an argument, or returned.
+    /// A field assignment in a block of a value from which the new field cannot
+    /// reach the method: a stored or passed block, or one that the lowering has
+    /// no `Self` slot for.
     ///
-    /// BT-3491: this diagnostic is shared by both producers — the BT-2792
-    /// Actor stored-closure path and the `ValueType` `Foldl*`-shape rejection
-    /// (`reject_unthreadable_value_self_field_write`) — so its fix suggestion
-    /// can only use wording that is correct in both. An inline
-    /// `items do: [:item | self.{field} := ...]` rewrite is only valid in the
-    /// Actor case; in `ValueType` context it reproduces the exact same error.
-    /// Only the `addTo{field_capitalized}:` method extraction is valid in
-    /// both, so that's the only fix offered here. (`self.x :=` in a class
-    /// method is a compile error of its own, a class has no slots, ADR 0153,
-    /// so a class method never reaches this error.)
+    /// Only a `TestCase` gets here. No other value may assign a field at all, a
+    /// class has none (ADR 0153), and an actor's block writes through its cell
+    /// (ADR 0137). So the fix must not be a method that assigns the field: it
+    /// would change a copy, and the test would go on with the old value (BT-7410).
     #[error(
-        "Cannot assign to field '{field}' inside this block at {location}.\n\n\
-             Field assignments only thread state back to the actor when the block is used \
-             directly with a control-flow construct (ifTrue:/whileTrue:/do:/collect:/...), \
-             sent directly to self, or immediately invoked (`[...] value`, `[...] value: arg`, \
-             `[...] value:value:`, etc.) — not when it's stored in a variable, passed to a \
-             user-defined method, or returned as a value.\n\n\
-             Fix: Extract the mutation into a method:\n\
-             \x20 // Instead of:\n\
-             \x20 myBlock := [:item | self.{field} := self.{field} + item].\n\
-             \x20 items do: myBlock.\n\
-             \x20 \n\
-             \x20 // Use a method:\n\
-             \x20 addTo{field_capitalized}: item => self.{field} := self.{field} + item.\n\
-             \x20 items do: [:item | self addTo{field_capitalized}: item]."
+        "Cannot assign to field `{field}` inside this block at {location}.\n\n\
+             A `TestCase` is a value, so the new value of the field would be lost when the \
+             block ends.\n\n\
+             Fix: Collect in a local variable, and assign the field after the block:\n\
+             \x20 {field} := self.{field}.\n\
+             \x20 items do: [:item | item > 0 ifTrue: [{field} := {field} + item]].\n\
+             \x20 self.{field} := {field}"
     )]
     FieldAssignmentInUnsupportedBlock {
         /// The field being assigned.
         field: String,
-        /// The capitalized field name for method suggestion.
-        field_capitalized: String,
         /// Source location.
         location: String,
+        /// The position of the block or the assignment.
+        span: Span,
     },
 
     /// Local variable mutation in a stored closure.
@@ -315,26 +307,17 @@ impl CodeGenError {
         }
     }
 
-    /// BT-3488: builds a [`CodeGenError::FieldAssignmentInUnsupportedBlock`]
-    /// from just the field name and location, deriving `field_capitalized`
-    /// (the `addTo{Field}:` method suggestion in the message) here.
-    ///
-    /// The single place that capitalization happens, shared by both producers
-    /// of this error — `validate_stored_closure` (the generic stored/opaque
-    /// block path, BT-2792) and `reject_unthreadable_value_self_field_write` (the
-    /// value-type-write-inside-a-loop-body path) — so the two can't drift
-    /// (AGENTS.md's no-duplicate-implementations rule).
-    pub(super) fn field_assignment_in_unsupported_block(field: &str, location: String) -> Self {
-        let mut chars = field.chars();
-        let field_capitalized = chars
-            .next()
-            .map(|c| c.to_uppercase().to_string())
-            .unwrap_or_default()
-            + chars.as_str();
+    /// BT-3488: a [`CodeGenError::FieldAssignmentInUnsupportedBlock`] for `field`,
+    /// the one place that all its producers share.
+    pub(super) fn field_assignment_in_unsupported_block(
+        field: &str,
+        location: String,
+        span: Span,
+    ) -> Self {
         CodeGenError::FieldAssignmentInUnsupportedBlock {
             field: field.to_string(),
-            field_capitalized,
             location,
+            span,
         }
     }
 
@@ -349,6 +332,9 @@ impl CodeGenError {
             | CodeGenError::UnmappedPrimitive { span, .. }
             | CodeGenError::AliasTypeNameCollision { span, .. }
             | CodeGenError::WriteNotThreaded { span, .. } => *span,
+            CodeGenError::FieldAssignmentInUnsupportedBlock { span, .. }
+            | CodeGenError::ValueSelfFieldAssignmentInMatchArm { span, .. }
+            | CodeGenError::ValueSelfMutationLostAcrossNestedLoop { span, .. } => Some(*span),
             _ => None,
         }
     }
@@ -390,12 +376,13 @@ mod tests {
     }
 
     #[test]
-    fn span_returns_none_for_value_self_mutation_lost_across_nested_loop() {
+    fn span_returns_some_for_value_self_mutation_lost_across_nested_loop() {
         let err = CodeGenError::ValueSelfMutationLostAcrossNestedLoop {
             mutation: "field 'self.total'".to_string(),
             location: "MyClass:myMethod:5".to_string(),
+            span: Span::new(3, 9),
         };
-        assert_eq!(err.span(), None);
+        assert_eq!(err.span(), Some(Span::new(3, 9)));
     }
 
     #[test]
