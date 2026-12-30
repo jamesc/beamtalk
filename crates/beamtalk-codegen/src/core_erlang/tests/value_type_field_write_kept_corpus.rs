@@ -262,7 +262,7 @@ fn a_write_nothing_reads_compiles_only_without_the_check() {
         let source = format!("{VT_HEADER}\n{}", method("probe", construct, place));
         let error = compile(&source).expect_err(&source);
         assert!(
-            error.contains("Cannot assign to field 'm'"),
+            error.contains("Cannot assign to field `m`"),
             "{error}\n{source}"
         );
         fault::with(Fault::FieldWriteDroppedWithState, || compile(&source)).expect(&source);

@@ -483,9 +483,13 @@ impl CoreErlangGenerator {
                 // mutates is not (ADR 0133: nothing hands it back).
                 let mut locals_only = analysis.clone();
                 locals_only.field_writes.clear();
-                Self::validate_stored_closure(&locals_only, || self.location_label(block.span))?;
+                Self::validate_stored_closure(&locals_only, block.span, || {
+                    self.location_label(block.span)
+                })?;
             } else {
-                Self::validate_stored_closure(analysis, || self.location_label(block.span))?;
+                Self::validate_stored_closure(analysis, block.span, || {
+                    self.location_label(block.span)
+                })?;
             }
         }
         Ok(())
