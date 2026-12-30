@@ -691,7 +691,7 @@ Decision 4 names the turn as the set to undo, and Decision 3 takes it from the t
 
 ## Amendment 6: Files, saving, commits and pushes (2026-12-30, BT-7490)
 
-**Status:** Proposed (2026-12-30). The owner approved what the agent may do, with Ask, Allow or Off for each, and what stays off. How that is carried out is this text. It revises Decision 3, whose table says that `save` is refused in both modes, and Decision 4, where only the person saves.
+**Status:** Proposed (2026-12-30). The owner approved what the agent may do, with Ask, Allow or Off for each, and what stays off. How that is carried out is this text. It revises Decision 3, whose table says that `save` is refused in both modes, Decision 4, where only the person saves, and rule 3 of Amendment 1, which gets an exception for a server that the person trusts.
 
 ### Why
 
@@ -713,13 +713,13 @@ This table is for `"ask"`, which also counts where nothing, or something unknown
    - a file that can run something or steers an agent (below);
    - a save that removes or renames a class or a method, or that writes something which isn't the agent's;
    - a commit to the main branch. It asks each time, and says that it is the main branch;
-   - a commit with a file that isn't the agent's alone, and a push with a commit that the agent didn't make in this conversation. A file is the agent's alone if Git had no change of it before the agent's, and it is now as the save of the agent's changes left it. In doubt it asks.
+   - a commit with a file that isn't the agent's alone, and a push with a commit that the agent didn't make in this conversation. A file is the agent's alone if Git had no change of it before the agent's, if no save wrote anything into it since that isn't the agent's, and if it is now as the last save left it. In doubt it asks.
 2. **These are refused, whatever is set:** a push to the main branch, force in any form, deleting a branch, changing a commit, and switching to another existing branch.
 3. **The question shows exactly what happens.** What the person allowed is then done, or nothing. The one exception is a hook at a commit (below).
 4. **Nothing reaches the disk without a save.** A changed file waits in *Changes*, like a changed method.
 5. **The person can do the same in the IDE:** change a class comment and a file, each in a plain editor.
 
-**A server that the person trusts** is named in `mcp_trusted`, a second list beside `mcp` in `[agent]` of `ide.toml`. Only the person writes it, there or with the switch on the settings page (BT-7483). Rule 3 of Amendment 1 then doesn't count its use: what comes after runs as if it had not been used. Rule 2 there stays: its own tools ask as before.
+**A server that the person trusts** is named in `mcp_trusted`, a second list beside `mcp` in `[agent]` of `ide.toml`. Only the person writes it, there or with the switch on the settings page (BT-7483). Rule 3 of Amendment 1 then doesn't count its use: what comes after runs as if it had not been used. The use is recorded all the same, and the list is looked at when a question is decided. So with the trust taken away, Auto asks from the next call on, also in a conversation that was kept. Rule 2 there stays: its own tools ask as before.
 
 *The main branch* is the default branch of the remote, not a name. If it isn't known, a commit asks as for the main branch, and a push is refused.
 
@@ -731,7 +731,7 @@ This table is for `"ask"`, which also counts where nothing, or something unknown
 
 - **A changed file is an entry of the ChangeLog,** of the new kind `file`, with the text before and after. The operations are `read-file` and `save-file`, both of class `change`, the agent's tools `read_file` and `change_file`. The entry shows its difference in *Changes*, is undone alone, with its question, or with all of the agent's, and makes autoflush wait. A save writes it in the same step as the code. After that, Git can bring the old text back.
 - **Why not write at once?** Then `change` would reach the disk, and the line of Decision 3 would be gone: a person who allowed "change files" in Auto would find a changed work tree that they never saved. The price: what Claude Code's own `Read` and `Grep` see is the file on disk. So the agent is told to use `read_file` for a file it has changed.
-- **`read-file` isn't of class `read`,** although it changes nothing. An Observer, or a client that may only read, would get the files of the project with it, and today they get `README.md` and `AGENTS.md`. In the IDE the agent's `read_file` runs without a question, like its own `Read`, and after the same check for closed files.
+- **`read-file` isn't of class `read`,** although it changes nothing. An Observer, or a client that may only read, would get the files of the project with it, and today they get `README.md` and `AGENTS.md`. In the IDE the agent's `read_file` runs without a question, like its own `Read`, and after the same check for closed files. This is an exception to Decision 3, by which the front takes the tools that run freely from `beamtalk-mcp`: that list has only tools which send `read` operations. The front names this one tool itself, beside `Read`, `Grep` and `Glob`, whose paths it checks.
 - **The workspace itself closes files, to reading and to changing,** for every client and also for the person: what is outside the project once links are followed, `.git`, the names that hold keys (the fixed list of BT-7344: `.env`, private keys and the like, in whatever capitals), and everything that Git ignores. The front adds the person's own `deny_read`, for the agent and for the person. So there is never an entry for such a file, and *Changes*, which an Observer sees, has nothing of it. What it shows of other files is what `git-diff` shows an Observer today.
 - **Nobody's later edit is overwritten.** `read-file` gives a version, a hash of the text, and `save-file` needs it for a file that exists. If the text is another one by then, the edit is refused. The save compares the file on disk with the text before, byte for byte, and reports a conflict instead of writing.
 - **What can't be read or changed this way:**
@@ -764,7 +764,7 @@ A permit is for one use, on the connections of one agent, and ends with the turn
 ### What this does to the argument of Decision 3
 
 - **It is still consent and no wall.** Code that the agent evaluates can write files and run `git push` as the person, today as well. The permit keeps the agent's own path honest: what it does with its tools is what was shown.
-- **More can leave the machine.** A push publishes what is committed, and a text by a stranger can have led there. That is why all four ask after a server of the person was used, and why a push shows each commit.
+- **More can leave the machine.** A push publishes what is committed, and a text by a stranger can have led there. That is why all four ask after a server of the person was used, and why a push shows each commit. For a server in `mcp_trusted` this protection is gone: with all four on `"allow"`, a stranger's text in an issue can lead to a push that nobody sees. The settings page says so at the switch.
 - **A saved file can act later:** a workflow with the next push, a hook with the next commit, an `AGENTS.md` with the next question. Those always ask.
 - **`"allow"` for all four in Auto** means that the agent works up to a pushed branch with nobody looking. The settings page and the guide say so.
 
