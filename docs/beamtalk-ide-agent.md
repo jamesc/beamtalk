@@ -262,6 +262,7 @@ claude mcp add --transport http --scope user linear https://mcp.linear.app/mcp
 claude mcp login linear
 ```
 
+- **If you ask for an issue and no such server is there,** the agent says how to connect one.
 - **Each use is a question,** unless you allowed that tool for the turn. It names the server
   and the tool and shows all that is sent. Each step shows it, too; open it where it is long.
 - **In Auto, a tool that only reads runs without a question.** Which ones those are, the

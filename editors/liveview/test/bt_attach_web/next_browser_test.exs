@@ -1034,6 +1034,38 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> evaluate(height, &assert(&1 == 560))
     end
 
+    test "only the Beamtalk in an answer is coloured", %{conn: conn} do
+      blocks = [{"beamtalk", "First"}, {"markdown", "Second"}, {"", "Third"}]
+
+      said =
+        Enum.map_join(blocks, fn {name, word} -> "\n```#{name}\n#{word} directly: 1\n```" end)
+
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected #box")
+      |> to_agent()
+      |> evaluate("""
+      (() => {
+        const box = document.getElementById("agent-in")
+        box.value = #{Jason.encode!("say" <> said)}
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })()
+      """)
+      |> press("#agent-in", "Enter")
+      |> assert_has(".said.text pre.doc-code", text: "Third", timeout: 40_000)
+      # The colours come with the next frame.
+      |> evaluate(
+        """
+        new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => {
+          const ranges = [...CSS.highlights.values()].flatMap((set) => [...set])
+          const blocks = [...document.querySelectorAll(".said.text pre.doc-code")]
+          resolve(blocks.map((block) => ranges.some((r) => block.contains(r.startContainer))))
+        })))
+        """,
+        &assert(&1 == [true, false, false])
+      )
+    end
+
     test "a message written while it works waits, and comes back to be changed", %{conn: conn} do
       conn
       |> visit("/next")
