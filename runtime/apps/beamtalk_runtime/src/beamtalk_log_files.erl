@@ -26,6 +26,10 @@ so no line is in neither place. For the same reason a file's row is in the table
 only while its handler is there: it is written after the handler is added and deleted
 before it is removed. In between a line may be in both.
 
+A file that is added again as it is stays open (`is_open/3`), as a restarted actor does
+that. One that is added with another path or other options is closed first. Until the
+new one is open its lines go to the node's log, which leaves out those below its level.
+
 ## Lines below the node's level
 
 `Logger info:` makes no event when the node's level is `notice`, as it is in a
@@ -101,7 +105,8 @@ and when its process dies, the file stays until it is removed or added again.
     process :: pid() | undefined | '_',
     lines :: named | all | '_',
     level :: logger:level() | '$1' | '_',
-    path :: string() | '_'
+    path :: string() | '_',
+    options :: options() | '_'
 }).
 
 %%====================================================================
@@ -110,7 +115,8 @@ and when its process dies, the file stays until it is removed or added again.
 
 -doc """
 Open the log file `Name` at `Path`, creating its parent directories. A file of that
-name is replaced, but only once the new one can be written; else it stays as it is.
+name is replaced if the path or an option differs, but only once the new one can be
+written; else it stays as it is.
 A failure is logged as a warning, too.
 """.
 -spec add(name(), string(), options()) -> ok | {error, reason()}.
@@ -119,6 +125,7 @@ add(Name, Path0, Options) ->
     Result = beamtalk_logging_config:one_at_a_time(fun() ->
         maybe
             {ok, Handler} ?= handler_id(Name),
+            false ?= is_open(Name, Path, Options) andalso ok,
             %% First, as the other check creates the file.
             ok ?= check_unused(Name, Path),
             ok ?= check_writable(Path),
@@ -156,6 +163,16 @@ files() ->
 -spec ensure_table() -> ok.
 ensure_table() ->
     beamtalk_ets_heir:ensure_shared_table(?TABLE, [set, named_table, public, {keypos, #file.name}]).
+
+-spec is_open(name(), string(), options()) -> boolean().
+is_open(Name, Path, Options) ->
+    ok = ensure_table(),
+    case ets:lookup(?TABLE, Name) of
+        [#file{path = Path, options = Options, process = Process}] when is_pid(Process) ->
+            is_process_alive(Process);
+        _ ->
+            false
+    end.
 
 %% `logger` needs an atom, whose text has at most 255 characters. One atom for each
 %% name, which is an atom already.
@@ -243,7 +260,8 @@ open(Name, Handler, Path, #{lines := Lines, level := Level} = Options) ->
                 process = whereis(process_name(Handler)),
                 lines = Lines,
                 level = Level,
-                path = Path
+                path = Path,
+                options = Options
             },
             true = ets:insert(?TABLE, File),
             sync_node_logs();
