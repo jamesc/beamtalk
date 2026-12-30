@@ -1,0 +1,157 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7449: a map pattern matches a value of a class by the fields that the
+// class declares. The names that the runtime keeps inside a `Queue`, a
+// `DateTime`, an exception and so on match nothing, in an arm and with `:=`.
+//
+// The values go through an untyped helper, so the compiler does not see them.
+TestCase subclass: Bt7449PrivateKeysTest
+
+  identity: value => value
+
+  kindRaisedBy: block =>
+    [
+      block value
+      #none
+    ] on: Error do: [:e | e kind]
+
+  // An arm for a private key of each class. `0` is the only right answer.
+  private: value =>
+    value match: [
+      #{#queue => _} -> #queue;
+      #{#generator => _} -> #stream;
+      #{#error => _} -> #exception;
+      #{#year => _} -> #dateTime;
+      #{#millis => _} -> #duration;
+      #{#bytes => _} -> #uuid;
+      #{#source => _} -> #regex;
+      #{#compiled => _} -> #regex;
+      #{#state => _} -> #random;
+      #{#module => _} -> #stackFrameOrErlangModule;
+      #{#subject => _} -> #inspector;
+      #{#table => _} -> #etsOrCounter;
+      #{#tref => _} -> #timer;
+      #{#pid => _} -> #timer;
+      #{#ref => _} -> #announcerOrSubscription;
+      #{#__selector__ => _} -> #compiledMethod;
+      _ -> 0
+    ]
+
+  caught: block => [block value] on: Error do: [:e | e]
+
+  testValuesOfTheRuntimeMatchByNoPrivateKey =>
+    timer := Timer after: 60000 do: []
+    ets := Ets new: #bt7449Table type: #set
+    counter := AtomicCounter new: #bt7449Counter
+    announcer := InheritedNewAnnouncer new
+    values := #(
+      Queue withAll: #(1),
+      Stream on: #(1),
+      self caught: [1 / 0],
+      self caught: [self error: "a"],
+      DateTime fromTimestamp: 0,
+      Duration seconds: 5,
+      Uuid v4,
+      (Regex from: "a") unwrap,
+      Random new,
+      (self caught: [1 / 0]) stackTrace first,
+      Erlang lists,
+      5 inspect,
+      timer,
+      ets,
+      counter,
+      announcer,
+      Announcer new,
+      SystemAnnouncer current,
+      Integer >> #isEven
+    )
+    answers := values collect: [:each | self private: each]
+    timer cancel
+    ets delete
+    counter delete
+    self assert: answers equals: (values collect: [:_each | 0])
+
+  testADictionaryWithTheSameKeysMatches =>
+    self assert: (self private: #{#queue => 1}) equals: #queue
+    self assert: (self private: #{#error => 1}) equals: #exception
+    self assert: (self private: #{#ref => 1}) equals: #announcerOrSubscription
+    self assert: (self private: #{#table => 1}) equals: #etsOrCounter
+
+  // A `Value` of your own may have a field with the name of a private key.
+  testAValueWithSuchAFieldMatches =>
+    own := Bt7449Named error: "text" ref: Announcer new queue: 3
+    found := (self identity: own) match: [
+      #{#error => e, #ref => _, #queue => q} -> {e, q};
+      _ -> nil
+    ]
+    self assert: found equals: {"text", 3}
+    #{#error => e} := self identity: own
+    self assert: e equals: "text"
+
+  testADeclaredFieldStillMatches =>
+    node := SupervisionNode
+      pid: nil
+      registeredName: #a
+      kind: #worker
+      behaviourClass: nil
+      childCount: 0
+      node: nil
+    found := (self identity: node) match: [
+      #{#kind => k, #registeredName => n} -> {k, n};
+      _ -> nil
+    ]
+    self assert: found equals: {#worker, #a}
+
+  testInsideOtherPatterns =>
+    probe := [:inner |
+      #(
+        #{"head" => inner} match: [
+          #{"head" => #{#year => _}} -> 1;
+          _ -> 0
+        ],
+        {#ok, inner} match: [
+          {#ok, #{#year => _}} -> 1;
+          _ -> 0
+        ],
+        #(inner) match: [
+          #(#{#year => _} | _) -> 1;
+          _ -> 0
+        ],
+        (Result ok: inner) match: [
+          Result ok: #{#year => _} -> 1;
+          _ -> 0
+        ]
+      )
+    ]
+    self assert: (probe value: #{#year => 1}) equals: #(1, 1, 1, 1)
+    self assert: (probe value: (DateTime fromTimestamp: 0)) equals: #(0, 0, 0, 0)
+
+  testInsideOtherPatternsForAnException =>
+    e := self caught: [1 / 0]
+    found := {#error, e} match: [
+      {#error, #{#error => r}} -> r;
+      _ -> 0
+    ]
+    self assert: found equals: 0
+
+  testADestructureRaises =>
+    #(
+      [
+        #{#queue => q} := self identity: (Queue withAll: #(1))
+        q
+      ],
+      [
+        #{#year => y} := self identity: (DateTime fromTimestamp: 0)
+        y
+      ],
+      [
+        #{#error => r} := self identity: (self caught: [1 / 0])
+        r
+      ],
+      [
+        #{#ref => r} := self identity: InheritedNewAnnouncer new
+        r
+      ],
+      [#{#year => _} := self identity: (DateTime fromTimestamp: 0)]
+    ) do: [:block | self assert: (self kindRaisedBy: block) equals: #key_error]

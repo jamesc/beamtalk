@@ -6,7 +6,7 @@
 //! by `routing_table_tests.rs` (BT-4292). Do not edit: change the fixture and
 //! run `ROUTING_TABLE_BLESS=1 cargo test -p beamtalk-codegen --lib routing_table`.
 
-use super::{BuiltinCollection, Guard, Representation, ReservedTupleTag, RoutingRow};
+use super::{Guard, PrivateKeys, PrivateValue, Representation, ReservedTupleTag, RoutingRow};
 
 #[rustfmt::skip]
 pub(super) static ROUTING_ROWS: &[RoutingRow] = &[
@@ -48,10 +48,49 @@ pub(super) static RESERVED_TUPLE_TAGS: &[ReservedTupleTag] = &[
 ];
 
 #[rustfmt::skip]
-pub(super) static BUILTIN_COLLECTIONS: &[BuiltinCollection] = &[
-    BuiltinCollection { class: "Array", fields: &["data"] },
-    BuiltinCollection { class: "Set", fields: &["elements"] },
-    BuiltinCollection { class: "Bag", fields: &["counts"] },
+pub(super) static PRIVATE_KEYS: &[PrivateKeys] = &[
+    PrivateKeys { class: "Array", private: &["data"], declared: &[] },
+    PrivateKeys { class: "Set", private: &["elements"], declared: &[] },
+    PrivateKeys { class: "Bag", private: &["counts"], declared: &[] },
+    PrivateKeys { class: "AnnouncementNavigation", private: &["announcer"], declared: &[] },
+    PrivateKeys { class: "Arbitrary", private: &["description"], declared: &[] },
+    PrivateKeys { class: "AtomicCounter", private: &["name", "ref", "table"], declared: &[] },
+    PrivateKeys { class: "BindingsView", private: &["id", "pid", "scope"], declared: &[] },
+    PrivateKeys { class: "ChangeEntry", private: &["files", "flushed"], declared: &["active", "authorKind", "className", "clean", "diff", "flushable", "intent", "kind", "loggedAt", "oldClass", "oldSelector", "orphan", "priorEpoch", "selector", "seq", "shadowed", "side", "sourceFile", "turn"] },
+    PrivateKeys { class: "CompiledMethod", private: &["__defining_class__", "__doc__", "__method_info__", "__selector__", "__side__", "__signature__", "__source__"], declared: &[] },
+    PrivateKeys { class: "DateTime", private: &["day", "hour", "millisecond", "minute", "month", "offsetMinutes", "second", "year"], declared: &[] },
+    PrivateKeys { class: "Duration", private: &["millis"], declared: &[] },
+    PrivateKeys { class: "ErlangModule", private: &["module"], declared: &[] },
+    PrivateKeys { class: "Ets", private: &["table"], declared: &[] },
+    PrivateKeys { class: "FileHandle", private: &["cursor", "fd", "mode", "path", "state"], declared: &[] },
+    PrivateKeys { class: "Inspector", private: &["available", "kind", "node", "page", "parent", "path", "pid", "provenance", "subject"], declared: &[] },
+    PrivateKeys { class: "PendingCall", private: &["class", "name", "owner", "receiver", "request", "selector"], declared: &[] },
+    PrivateKeys { class: "Queue", private: &["queue"], declared: &[] },
+    PrivateKeys { class: "Random", private: &["state"], declared: &[] },
+    PrivateKeys { class: "Regex", private: &["compiled", "source"], declared: &[] },
+    PrivateKeys { class: "ReplyTo", private: &["answered", "from"], declared: &[] },
+    PrivateKeys { class: "Session", private: &["id", "meta", "pid"], declared: &[] },
+    PrivateKeys { class: "StackFrame", private: &["arity", "class_name", "file", "function", "line", "module", "package"], declared: &[] },
+    PrivateKeys { class: "Stream", private: &["description", "generator", "peek_key"], declared: &[] },
+    PrivateKeys { class: "Subscription", private: &["ref"], declared: &[] },
+    PrivateKeys { class: "SupervisionNode", private: &["parent_pid", "restartIntensity", "strategy", "truncated"], declared: &["behaviourClass", "childCount", "kind", "node", "pid", "registeredName"] },
+    PrivateKeys { class: "SystemAnnouncer", private: &["ref"], declared: &[] },
+    PrivateKeys { class: "TestResult", private: &["duration", "failed", "passed", "skipped", "tests", "total"], declared: &[] },
+    PrivateKeys { class: "Timer", private: &["actor", "later", "pid", "tref"], declared: &[] },
+    PrivateKeys { class: "Uuid", private: &["bytes"], declared: &[] },
+];
+
+pub(super) static PRIVATE_VALUES: &[PrivateValue] = &[
+    PrivateValue {
+        key: "error",
+        tag: "beamtalk_error",
+        size: 7,
+    },
+    PrivateValue {
+        key: "ref",
+        tag: "beamtalk_announcer",
+        size: 2,
+    },
 ];
 
 /// Selectors the dynamic entry point rewrites before classifying the receiver.

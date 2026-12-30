@@ -100,8 +100,12 @@ routing_conformance_test_() ->
             fun guards_agree_with_is_kind_of/0},
         {"a deliberately broken guard is caught by the agreement check",
             fun broken_guard_is_caught/0},
-        {"a map pattern's guard knows the inside of every builtin collection",
-            fun builtin_collection_fields/0},
+        {"a map pattern's guard knows every private key that the runtime writes",
+            fun private_keys_are_all_keys_that_no_class_declares/0},
+        {"a map pattern's guard names every builtin collection",
+            fun private_keys_name_every_collection/0},
+        {"the values that tell a private key are the runtime's own",
+            fun private_values_are_as_the_runtime_builds_them/0},
         {"rewritten selectors are rewritten before classification",
             fun rewritten_selectors_are_rewritten/0}
     ]}.
@@ -258,23 +262,45 @@ reserved_tuples_are_not_tuples() ->
         Tags
     ).
 
-%% BT-7403: a map pattern matches no `Array`, `Set` or `Bag`. The compiler writes
-%% that test only for a pattern whose keys the collection holds, so the fixture has
-%% to name every key, and every collection that `is_builtin_collection/1` knows.
-builtin_collection_fields() ->
-    #{<<"builtin_collection_fields">> := Collections} = fixture(),
-    lists:foreach(
-        fun(#{<<"class">> := ClassBin, <<"fields">> := Fields, <<"sample">> := Sample}) ->
-            Value = eval(binary_to_list(Sample)),
-            ?assertEqual(binary_to_atom(ClassBin, utf8), beamtalk_tagged_map:class_of(Value)),
-            ?assert(beamtalk_tagged_map:is_builtin_collection(Value), ClassBin),
-            ?assertEqual(
-                lists:sort(['$beamtalk_class' | atoms(Fields)]), lists:sort(maps:keys(Value))
-            )
-        end,
-        Collections
+%% BT-7449: a map pattern reads only the fields that a class declares. The compiler
+%% writes that test only for a pattern with a private key, so the fixture has to name
+%% each one. The keys come from the runtime's code: every map there that has a class
+%% name as a literal, and the class's own declaration.
+private_keys_are_all_keys_that_no_class_declares() ->
+    Written = maps:groups_from_list(
+        fun({Class, _}) -> Class end,
+        fun({_, Keys}) -> Keys end,
+        lists:append([tagged_maps(Beam) || Beam <- runtime_beams()])
     ),
-    Named = [binary_to_atom(C, utf8) || #{<<"class">> := C} <- Collections],
+    {Variable, Literal} = maps_partition(fun(Class) -> Class =:= '$variable' end, Written),
+    Found = maps:filtermap(
+        fun(Class, KeyLists) ->
+            case lists:usort(lists:append(KeyLists)) -- declared(Class) of
+                [] -> false;
+                Private -> {true, Private}
+            end
+        end,
+        Literal
+    ),
+    %% The scan sees the runtime at all.
+    ?assertMatch(#{'Queue' := [queue]}, Found),
+    Fixture = private_keys(),
+    ?assertEqual(Found, maps:map(fun(_, {Private, _}) -> Private end, maps:remove('Bag', Fixture))),
+    maps:foreach(
+        fun(Class, {_, Declared}) -> ?assertEqual({Class, declared(Class)}, {Class, Declared}) end,
+        maps:remove('Bag', Fixture)
+    ),
+    %% A map whose class is known only at run time: its value has to tell a private key.
+    ?assertEqual(
+        lists:sort(maps:keys(private_values())),
+        lists:usort(lists:append(lists:append(maps:values(Variable))))
+    ).
+
+%% `Bag` is a compiled class that declares its `counts`. They are private all the same.
+private_keys_name_every_collection() ->
+    Fixture = private_keys(),
+    ?assertEqual({[counts], []}, maps:get('Bag', Fixture)),
+    ?assertEqual([counts], declared('Bag')),
     ?assertEqual(
         [],
         [
@@ -282,9 +308,88 @@ builtin_collection_fields() ->
          || Class <- beamtalk_class_registry:all_class_names(),
             beamtalk_tagged_map:is_builtin_collection(#{'$beamtalk_class' => Class}),
             Class =/= 'Dictionary',
-            not lists:member(Class, Named)
+            not is_map_key(Class, Fixture)
         ]
     ).
+
+private_values_are_as_the_runtime_builds_them() ->
+    Exception = beamtalk_exception_handler:wrap(beamtalk_error:new(type_error, 'Integer')),
+    Announcer = beamtalk_announcements:newAnnouncer(
+        beamtalk_class_registry:resolve_class_object('Announcer')
+    ),
+    lists:foreach(
+        fun({Key, Value}) ->
+            {Tag, Size} = maps:get(Key, private_values()),
+            ?assert(is_record(maps:get(Key, Value), Tag, Size), Key)
+        end,
+        [{error, Exception}, {ref, Announcer}]
+    ).
+
+%% `#{Class => {Private, Declared}}` of the fixture.
+private_keys() ->
+    #{<<"private_keys">> := Classes} = fixture(),
+    #{
+        binary_to_atom(Class, utf8) => {lists:sort(atoms(Private)), lists:sort(atoms(Declared))}
+     || #{<<"class">> := Class, <<"private">> := Private, <<"declared">> := Declared} <- Classes
+    }.
+
+%% `#{Key => {Tag, Size}}` of the fixture.
+private_values() ->
+    #{<<"private_values">> := Values} = fixture(),
+    #{
+        binary_to_atom(Key, utf8) => {binary_to_atom(Tag, utf8), Size}
+     || #{<<"key">> := Key, <<"tag">> := Tag, <<"size">> := Size} <- Values
+    }.
+
+declared(Class) ->
+    lists:sort(beamtalk_class_instantiation:declared_fields(Class, #{})).
+
+maps_partition(Pred, Map) ->
+    {
+        maps:filter(fun(Key, _) -> Pred(Key) end, Map),
+        maps:filter(fun(Key, _) -> not Pred(Key) end, Map)
+    }.
+
+%% The native modules. Read from disk: `code:which/1` has no path for a module that is
+%% compiled for coverage.
+runtime_beams() ->
+    lists:append([
+        filelib:wildcard(filename:join([code:lib_dir(App), "ebin", "beamtalk_*.beam"]))
+     || App <- [beamtalk_runtime, beamtalk_stdlib, beamtalk_workspace]
+    ]).
+
+%% `[{Class, Keys}]` for each map in the module that is built with a class name.
+%% A key with `$beamtalk_` in front is a mark of the runtime, not a name to read.
+tagged_maps(Beam) ->
+    {ok, {_, [{abstract_code, {raw_abstract_v1, Forms}}]}} =
+        beam_lib:chunks(Beam, [abstract_code]),
+    tagged_maps_in(Forms).
+
+tagged_maps_in({map, _, Fields}) ->
+    tagged_map(Fields) ++ tagged_maps_in(Fields);
+tagged_maps_in({map, _, Base, Fields}) ->
+    tagged_map(Fields) ++ tagged_maps_in(Base) ++ tagged_maps_in(Fields);
+tagged_maps_in(Tuple) when is_tuple(Tuple) ->
+    tagged_maps_in(tuple_to_list(Tuple));
+tagged_maps_in([First | Rest]) ->
+    tagged_maps_in(First) ++ tagged_maps_in(Rest);
+tagged_maps_in(_) ->
+    [].
+
+tagged_map(Fields) ->
+    %% `=>` only: a type and a pattern have `:=`.
+    Pairs = [{Key, Value} || {map_field_assoc, _, {atom, _, Key}, Value} <- Fields],
+    Keys = [
+        Key
+     || {Key, _} <- Pairs,
+        not lists:prefix("$beamtalk_", atom_to_list(Key)),
+        Key =/= '__class_mod__'
+    ],
+    case lists:keyfind('$beamtalk_class', 1, Pairs) of
+        {_, {atom, _, Class}} -> [{Class, Keys}];
+        {_, _} -> [{'$variable', Keys}];
+        false -> []
+    end.
 
 %% BT-4473: `beamtalk_behaviour_intrinsics:isKindOfBuiltin/3` answers the
 %% compiler's representation test only for a plain value; every other reserved

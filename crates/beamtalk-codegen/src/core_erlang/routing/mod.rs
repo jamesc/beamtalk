@@ -119,12 +119,25 @@ pub(in crate::core_erlang) struct ReservedTupleTag {
     pub(in crate::core_erlang) size: u32,
 }
 
-/// A collection whose value is a tagged map with the runtime's own contents.
+/// A class whose value is a tagged map that the runtime builds with keys of its
+/// own (BT-7449). The runtime writes this name also for a subclass.
 #[derive(Debug)]
-pub(in crate::core_erlang) struct BuiltinCollection {
+pub(in crate::core_erlang) struct PrivateKeys {
     pub(in crate::core_erlang) class: &'static str,
-    /// Its keys beside the class tag.
-    pub(in crate::core_erlang) fields: &'static [&'static str],
+    /// Its keys that the class does not declare, so no pattern may read them.
+    pub(in crate::core_erlang) private: &'static [&'static str],
+    /// The fields the class declares, which may stand in the same value.
+    pub(in crate::core_erlang) declared: &'static [&'static str],
+}
+
+/// A private key of a class whose values have the name of their subclass, so
+/// the value under the key tells it: a tuple `tag` of `size` that no program
+/// has as a value of its own (BT-7449).
+#[derive(Debug)]
+pub(in crate::core_erlang) struct PrivateValue {
+    pub(in crate::core_erlang) key: &'static str,
+    pub(in crate::core_erlang) tag: &'static str,
+    pub(in crate::core_erlang) size: i64,
 }
 
 /// Every fixture row, in fixture order.
@@ -174,10 +187,14 @@ pub(in crate::core_erlang) fn reserved_tuple_tags() -> &'static [ReservedTupleTa
     table::RESERVED_TUPLE_TAGS
 }
 
-/// The collections whose value is a tagged map that the runtime keeps for
-/// itself (`beamtalk_tagged_map:is_builtin_collection/1`), in fixture order.
-pub(in crate::core_erlang) fn builtin_collections() -> &'static [BuiltinCollection] {
-    table::BUILTIN_COLLECTIONS
+/// The classes with keys of the runtime's own, in fixture order.
+pub(in crate::core_erlang) fn private_keys() -> &'static [PrivateKeys] {
+    table::PRIVATE_KEYS
+}
+
+/// The private key `key` that its value tells, if it is one.
+pub(in crate::core_erlang) fn private_value(key: &str) -> Option<&'static PrivateValue> {
+    table::PRIVATE_VALUES.iter().find(|value| value.key == key)
 }
 
 /// Selectors `beamtalk_message_dispatch:send/3` rewrites before it classifies

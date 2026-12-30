@@ -518,9 +518,10 @@ fn destructure_map_wildcard_value_checks_the_key() {
     assert!(bound.is_empty(), "map wildcard should have no bound pairs");
 }
 
-// BT-7403: only a pattern whose keys a collection holds inside has a guard.
+// BT-7403, BT-7449: only a pattern with a key that a value of the runtime holds
+// inside has a guard, and it names just the classes that hold all its keys.
 #[test]
-fn map_pattern_guard_only_where_a_collection_could_match() {
+fn map_pattern_guard_only_where_a_private_key_could_match() {
     use super::type_tests::map_pattern_guard;
     let guard = |keys: &[&str]| {
         let pairs: Vec<MapPatternPair> = keys
@@ -529,8 +530,17 @@ fn map_pattern_guard_only_where_a_collection_could_match() {
             .collect();
         map_pattern_guard("M", &pairs).map(|doc| doc.to_pretty_string())
     };
-    assert_eq!(guard(&["name"]), None);
-    assert_eq!(guard(&["data", "name"]), None);
+    assert_eq!(guard(&["size"]), None);
+    assert_eq!(guard(&["data", "size"]), None);
+    // `kind` is a declared field of a `SupervisionNode`, `strategy` is not.
+    let mixed = guard(&["kind", "strategy"]).expect("a SupervisionNode holds both");
+    assert!(
+        mixed.contains("'SupervisionNode'") && !mixed.contains("'Inspector'"),
+        "Got: {mixed}"
+    );
+    // An exception has the name of its own class, so its record tells it.
+    let error = guard(&["error"]).expect("an exception holds `error`");
+    assert!(error.contains("'beamtalk_error'"), "Got: {error}");
     let data = guard(&["data"]).expect("an Array holds `data`");
     assert!(
         data.contains("'Array'") && !data.contains("'Set'"),

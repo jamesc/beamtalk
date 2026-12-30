@@ -284,3 +284,19 @@ onlyB := #{#b => 1}
 
 onlyB match: [#{} -> #m; _ -> 0]
 // => #m
+
+// Nor is the inside of another value that the runtime builds (BT-7449)
+epoch := DateTime fromTimestamp: 0
+// => _
+
+epoch match: [#{#year => y} -> y; _ -> #other]
+// => #other
+
+#{#year => epochYear} := epoch
+// => ERROR: key not found: year
+
+#{"at" => epoch} match: [#{"at" => #{#year => y}} -> y; _ -> #other]
+// => #other
+
+[1 / 0] on: Error do: [:e | e match: [#{#error => r} -> r; _ -> #other]]
+// => #other
