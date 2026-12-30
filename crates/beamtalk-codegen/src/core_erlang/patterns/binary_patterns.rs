@@ -224,7 +224,7 @@ impl CoreErlangGenerator {
         }
 
         let outer_guard = super::type_tests::native_arm_guard_doc(
-            super::type_tests::pattern_tuple_guard(match_var, outer, nested),
+            super::type_tests::pattern_shape_guard(match_var, outer, nested),
             None,
         );
         let fallthrough = self.fresh_temp_var("NoMatch");

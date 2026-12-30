@@ -765,6 +765,19 @@ pub struct ComponentReport {
     pub problems: Vec<AliasProblem>,
 }
 
+/// One error about a recursive component.
+#[derive(Debug, Clone)]
+pub(crate) struct ComponentDiagnostic {
+    /// The alias at whose declaration the error is reported: its span lies in
+    /// that alias's file.
+    pub(crate) reported_at: EcoString,
+    /// The one alias the error is about: `None` for a cycle (guarded or not),
+    /// which names several. A [`AliasProblem::TooLarge`] is about the whole
+    /// component too, but carries its smallest member.
+    pub(crate) about: Option<EcoString>,
+    pub(crate) diagnostic: Diagnostic,
+}
+
 impl ComponentReport {
     /// The errors to report for the component: one per problem. When §3
     /// accepts it, nothing, unless an alias of the component has parameters:
@@ -773,19 +786,13 @@ impl ComponentReport {
     pub(crate) fn diagnostics(&self, aliases: &AliasTable) -> Vec<Diagnostic> {
         self.attributed_diagnostics(aliases)
             .into_iter()
-            .map(|(_, diagnostic)| diagnostic)
+            .map(|reported| reported.diagnostic)
             .collect()
     }
 
-    /// [`Self::diagnostics`], each with the one alias it is about: `None` for
-    /// a cycle (guarded or not), which names several aliases. A
-    /// [`AliasProblem::TooLarge`] is about the whole component too, but it is
-    /// reported at its smallest member's declaration, so it carries that
-    /// member, whose file its span lies in.
-    pub(crate) fn attributed_diagnostics(
-        &self,
-        aliases: &AliasTable,
-    ) -> Vec<(Option<EcoString>, Diagnostic)> {
+    /// [`Self::diagnostics`], each with the alias it is reported at and the
+    /// one it is about.
+    pub(crate) fn attributed_diagnostics(&self, aliases: &AliasTable) -> Vec<ComponentDiagnostic> {
         let span_of = |name: &EcoString| aliases.get(name).map(|i| i.span).unwrap_or_default();
         if self.problems.is_empty() {
             let parametric = self
@@ -795,9 +802,10 @@ impl ComponentReport {
             if !parametric {
                 return Vec::new();
             }
-            return vec![(
-                None,
-                Diagnostic::error(
+            return vec![ComponentDiagnostic {
+                reported_at: self.cycle[0].clone(),
+                about: None,
+                diagnostic: Diagnostic::error(
                     format!(
                         "type alias cycle: {}: recursive type aliases with parameters are not \
                          supported yet",
@@ -810,7 +818,7 @@ impl ComponentReport {
                      parameters is supported",
                 )
                 .with_category(DiagnosticCategory::Type),
-            )];
+            }];
         }
         self.problems
             .iter()
@@ -820,7 +828,11 @@ impl ComponentReport {
                     AliasProblem::Unguarded { .. } => None,
                     _ => Some(alias.clone()),
                 };
-                (about, problem_diagnostic(problem, aliases, span_of(alias)))
+                ComponentDiagnostic {
+                    reported_at: alias.clone(),
+                    about,
+                    diagnostic: problem_diagnostic(problem, aliases, span_of(alias)),
+                }
             })
             .collect()
     }

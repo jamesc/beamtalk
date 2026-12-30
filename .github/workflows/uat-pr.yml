@@ -21,6 +21,11 @@ name: UAT PR gate
 # declares none), and the `uses:` ref is a full SHA of uat's main, so a moved
 # tag or branch cannot change what runs. Keep the SHA in `uses:` and in
 # `uat_ref` identical.
+#
+# KEEPING THE PIN CURRENT (BT-7451): nothing moves it by itself. The version-bump
+# PR after each promotion moves it to beamtalk-uat's main and carries `ci:uat`,
+# which tries it (docs/development/releasing.md, step 6). Move it earlier when a
+# test here fails that beamtalk-uat's main has changed since the pin.
 on:
   workflow_call: # by-label.yml
 
@@ -96,9 +101,9 @@ jobs:
     # Read-only and no secrets: the PR's code runs inside this call.
     permissions:
       contents: read
-    uses: jamesc/beamtalk-uat/.github/workflows/pr-gate.yml@4e52e008c622ce5d8fd66f358dc370ed0a75f98f
+    uses: jamesc/beamtalk-uat/.github/workflows/pr-gate.yml@3b5f64af2e44b12f9065f43727f4275f5fa72910
     with:
       version: local:${{ needs.bundle.outputs.artifact }}
       layers: edge-fast
       sha256: ${{ needs.bundle.outputs.sha256 }}
-      uat_ref: 4e52e008c622ce5d8fd66f358dc370ed0a75f98f
+      uat_ref: 3b5f64af2e44b12f9065f43727f4275f5fa72910

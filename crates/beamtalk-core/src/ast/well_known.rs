@@ -393,6 +393,18 @@ impl MessageSelector {
     pub fn is_answered_by_compiler(&self) -> bool {
         is_name_answered_by_compiler(&self.name())
     }
+
+    /// Whether the compiler answers a send of this selector to an instance
+    /// itself, but asks a class: `error:`, which raises at the send unless a
+    /// class defines it (`Result error: #x`). An instance's own method would
+    /// never be used (BT-7410).
+    ///
+    /// Pinned to what codegen does and to the runtime's list as
+    /// [`Self::is_answered_by_compiler`] is.
+    #[must_use]
+    pub fn is_answered_by_compiler_for_instances(&self) -> bool {
+        matches!(self.well_known(), Some(WellKnownSelector::Error))
+    }
 }
 
 /// [`MessageSelector::is_answered_by_compiler`] of a selector known by its name,

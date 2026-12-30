@@ -436,16 +436,17 @@ The compiler answers some messages itself, without asking the object. A method w
 
 - `hash`, `class`, `yourself`, `respondsTo:`;
 - `isNil`, `notNil`, `ifNil:`, `ifNotNil:`, `ifNil:ifNotNil:`, `ifNotNil:ifNil:`;
-- `=:=`, `=/=`, `==`, `/=`.
+- `=:=`, `=/=`, `==`, `/=`;
+- `error:`, on the instance side only: `x error: "a"` and `self error: "a"` always raise. A class may define a [class-side `error:`](guide-classes-and-values.md#error-on-a-class), and a Value may have a field `error`.
 
 What follows from that:
 
 - **A field of a Value** can't have a name that would make such a method: `field: class` (its getter), `field: ifNil` (its constructor).
 - A protocol may *require* such a method, but not provide it.
-- **Use another name:** `cacheKey` for a key of your own, `targetClass` for the class behind a proxy. `aProxy class` is the class of the proxy.
+- **Use another name:** `fail:` for an `error:` of your own, `cacheKey` for a key of your own, `targetClass` for the class behind a proxy. `aProxy class` is the class of the proxy.
 - **Sent to an actor,** `yourself`, `class`, `hash`, `isNil`, `notNil`, `ifNil:`, `respondsTo:` and the equality operators are answered from the reference you hold, also with `perform:`. So they work for an actor that has stopped or can't be reached.
 - A class compiled before `hash` was forbidden still loads, and answers `perform: #hash` with its own method until it is compiled again.
 
-You may define `perform:withArguments:timeout:` and an instance-side `error:`, but an ordinary send, `x error: "a"` or `self error: "a"`, raises the error and doesn't run your method. Only `perform:` reaches it.
+You may define `perform:withArguments:timeout:`, but an ordinary send doesn't run your method. Only `perform:` reaches it.
 
 Every other name is free, also `new`, `module_info` or `class_total`: as an instance method, `new` has nothing to do with `new` of the class.

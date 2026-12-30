@@ -13,7 +13,8 @@ fn test_validate_stored_closure_empty_block() {
     let block = Block::new(vec![], vec![], Span::new(0, 2));
 
     let analysis = crate::core_erlang::block_analysis::analyze_block(&block);
-    let result = CoreErlangGenerator::validate_stored_closure(&analysis, || "test".to_string());
+    let result =
+        CoreErlangGenerator::validate_stored_closure(&analysis, block.span, || "test".to_string());
     assert!(result.is_ok(), "Empty block should be valid");
 }
 
@@ -45,7 +46,8 @@ fn test_validate_stored_closure_with_captured_mutation() {
     );
 
     let analysis = crate::core_erlang::block_analysis::analyze_block(&block);
-    let result = CoreErlangGenerator::validate_stored_closure(&analysis, || "test".to_string());
+    let result =
+        CoreErlangGenerator::validate_stored_closure(&analysis, block.span, || "test".to_string());
     assert!(
         result.is_err(),
         "Captured variable mutation should produce error"
@@ -77,7 +79,8 @@ fn test_validate_stored_closure_with_new_local_definition() {
     );
 
     let analysis = crate::core_erlang::block_analysis::analyze_block(&block);
-    let result = CoreErlangGenerator::validate_stored_closure(&analysis, || "test".to_string());
+    let result =
+        CoreErlangGenerator::validate_stored_closure(&analysis, block.span, || "test".to_string());
     assert!(
         result.is_ok(),
         "New local definition should be allowed in stored closure"
@@ -124,7 +127,8 @@ fn test_validate_stored_closure_with_new_local_used_later() {
     );
 
     let analysis = crate::core_erlang::block_analysis::analyze_block(&block);
-    let result = CoreErlangGenerator::validate_stored_closure(&analysis, || "test".to_string());
+    let result =
+        CoreErlangGenerator::validate_stored_closure(&analysis, block.span, || "test".to_string());
     assert!(
         result.is_ok(),
         "Block with new local definition used later should be allowed"
@@ -153,17 +157,13 @@ fn test_validate_stored_closure_with_field_assignment() {
     );
 
     let analysis = crate::core_erlang::block_analysis::analyze_block(&block);
-    let result = CoreErlangGenerator::validate_stored_closure(&analysis, || "test".to_string());
+    let result =
+        CoreErlangGenerator::validate_stored_closure(&analysis, block.span, || "test".to_string());
     assert!(result.is_err(), "Field assignment should produce error");
 
-    if let Err(CodeGenError::FieldAssignmentInUnsupportedBlock {
-        field,
-        field_capitalized,
-        ..
-    }) = result
-    {
+    if let Err(CodeGenError::FieldAssignmentInUnsupportedBlock { field, span, .. }) = result {
         assert_eq!(field, "value");
-        assert_eq!(field_capitalized, "Value");
+        assert_eq!(span, block.span);
     } else {
         panic!("Expected FieldAssignmentInUnsupportedBlock error");
     }
@@ -211,7 +211,8 @@ fn test_validate_stored_closure_field_takes_precedence_contract() {
     );
 
     let analysis = crate::core_erlang::block_analysis::analyze_block(&block);
-    let result = CoreErlangGenerator::validate_stored_closure(&analysis, || "test".to_string());
+    let result =
+        CoreErlangGenerator::validate_stored_closure(&analysis, block.span, || "test".to_string());
     assert!(result.is_err());
 
     // Should be field error (checked first), not local

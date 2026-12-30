@@ -14,7 +14,8 @@ The compiler reports an override in every class it compiles
 * A class built by a `ClassBuilder` has no source to compile:
   `check_builder/4` refuses it. It also refuses, on either side and
   whatever its ancestors are, the selectors that the compiler answers itself
-  (`compiler_answered/0`), such as `hash` and `isNil` (BT-6774, BT-6845).
+  (`compiler_answered/0`), such as `hash` and `isNil` (BT-6774, BT-6845), and
+  on the instance side `error:` (`compiler_answered/1`, BT-7410).
 * A class that is already loaded, whose ancestor is reloaded with a method that
   has become sealed. The reload must not fail and the running override keeps
   answering, so `warn_newly_sealed/4` only names the classes to change.
@@ -29,7 +30,7 @@ the ancestor sealed the method, and a node must still be able to load it.
 -export([check_builder/4, warn_newly_sealed/4]).
 
 -ifdef(TEST).
--export([compiler_answered/0]).
+-export([compiler_answered/0, compiler_answered/1]).
 -endif.
 
 -type class_name() :: atom().
@@ -50,7 +51,7 @@ check_builder(ClassName, SuperclassName, InstanceSelectors, ClassSelectors) ->
     Answered = [
         {Side, Selector}
      || {Side, Selectors} <- Sides,
-        Selector <- compiler_answered(),
+        Selector <- compiler_answered(Side),
         lists:member(Selector, Selectors)
     ],
     case Answered of
@@ -103,6 +104,13 @@ compiler_answered() ->
         '/='
     ].
 
+%% Those of one side. `error:` sent to an instance raises at the send, but a class
+%% may answer it (`MessageSelector::is_answered_by_compiler_for_instances`, Rust;
+%% `answered_for_instances` in the same fixture).
+-spec compiler_answered(side()) -> [selector()].
+compiler_answered(instance) -> ['error:' | compiler_answered()];
+compiler_answered(class) -> compiler_answered().
+
 %% Says why, as the compiler's error does.
 -spec answered_error(class_name(), side(), selector()) -> #beamtalk_error{}.
 answered_error(ClassName, Side, hash) ->
@@ -114,6 +122,13 @@ answered_error(ClassName, Side, hash) ->
         [ClassName]
     ),
     refusal(Side, Hint, #{class => ClassName, selector => hash});
+answered_error(ClassName, Side, 'error:') ->
+    Hint = io_lib:format(
+        "class ~ts cannot define `error:`: sent to an object it always raises, without "
+        "asking the object, so this method would never be used. Give it a name of its own",
+        [ClassName]
+    ),
+    refusal(Side, Hint, #{class => ClassName, selector => 'error:'});
 answered_error(ClassName, Side, Selector) ->
     Hint = io_lib:format(
         "class ~ts cannot define `~ts`: the compiler answers it itself, without "

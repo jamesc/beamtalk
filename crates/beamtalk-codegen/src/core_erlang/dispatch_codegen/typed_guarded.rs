@@ -382,6 +382,23 @@ impl CoreErlangGenerator {
         )
     }
 
+    /// The unary send `selector` to the `Character` in the variable `receiver_var`:
+    /// [`Self::generate_character_typed_dispatch`] for a receiver bound already.
+    pub(in crate::core_erlang) fn character_dispatch_on_var(
+        receiver_var: &str,
+        selector: &'static str,
+    ) -> Document<'static> {
+        form::call(
+            "bt@stdlib@character",
+            "dispatch",
+            [
+                leaf::atom(selector),
+                send_arg_list_doc(vec![]),
+                leaf::var(receiver_var.to_string()),
+            ],
+        )
+    }
+
     /// BT-4069, BT-4294: the receiver's trusted static class — the class
     /// the type checker's `TypeMap` records as `Known` for the receiver's
     /// span with a trusted provenance (`Declared`, `Inferred`, `Substituted`

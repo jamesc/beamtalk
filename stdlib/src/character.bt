@@ -61,6 +61,17 @@ sealed typed Integer subclass: Character
   /// ```
   printString -> String => @primitive
 
+  /// Return the character as it stands in a text: a string of that one character.
+  ///
+  /// An interpolation uses it for a character that is written there.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// $A displayString         // => "A"
+  /// "{$A}{$b uppercase}"     // => "AB"
+  /// ```
+  displayString -> String => @primitive
+
   // === Case conversion ===
 
   /// Convert to uppercase.

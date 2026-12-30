@@ -56,6 +56,7 @@ See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
     actor_timeout/3,
     slow_actor/4,
     block_arity/2,
+    stray_return/1,
     actor_dead/2,
     actor_dead/3,
     stale_handle/3,
@@ -478,6 +479,8 @@ format_safe(#beamtalk_error{} = Error) ->
     catch
         _:_ -> format_text("~0tp", [Error])
     end;
+format_safe(Nlr) when ?IS_NLR(Nlr) ->
+    format_safe(stray_return(Nlr));
 format_safe(Term) ->
     format_text("~0tp", [Term]).
 
@@ -494,6 +497,8 @@ format_safe(#beamtalk_error{} = Error, _Stacktrace) ->
     format_safe(Error);
 format_safe(#{?BT_CLASS_TAG_KEY := _, error := #beamtalk_error{} = Error}, _Stacktrace) ->
     format_safe(Error);
+format_safe(Nlr, _Stacktrace) when ?IS_NLR(Nlr) ->
+    format_safe(Nlr);
 format_safe(Reason, Stacktrace) ->
     %% Try to extract a beamtalk_error from the stacktrace args
     case extract_beamtalk_error(Stacktrace, 4) of
@@ -1422,6 +1427,26 @@ block_arity(Expected, Actual) ->
     with_message(
         new(arity_mismatch, 'Block', undefined, ?BLOCK_ARITY_HINT),
         iolist_to_binary([<<"This block takes ">>, Takes, <<", but got ">>, Got, <<".">>])
+    ).
+
+-doc """
+The error for `Nlr`, a `^` that no method took. The block's method has ended (`?NLR`'s
+throw found no frame of it), or it runs in another process than the block.
+""".
+-spec stray_return(tuple()) -> #beamtalk_error{}.
+stray_return(Nlr) ->
+    Error = new(
+        runtime_error,
+        'Block',
+        undefined,
+        <<"Without the `^`, the block answers its last value to whoever runs it">>
+    ),
+    with_details(
+        with_message(
+            Error,
+            <<"The method that this `^` returns from has ended, or runs in another process.">>
+        ),
+        #{reason => Nlr}
     ).
 
 -doc "An `actor_dead` error with the shared lifecycle hint.".
