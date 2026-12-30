@@ -45,7 +45,7 @@ so the next sync finds them deleted again and tries again.
 }.
 
 %% What is over once a sync has removed what it could: the files that need no more care, and the
-%% dependencies that lost something. `kept` tells that a protocol that goes can still be there.
+%% dependencies that lost something. `kept` tells that nothing was to be removed.
 -type removed() :: #{
     files := [string()], dependencies := [binary()], warnings := [binary()], kept := boolean()
 }.

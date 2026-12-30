@@ -440,7 +440,7 @@ do_sync_project_clean(
         defined => [now_named(N) || N <- AllDefined, is_binary(N)],
         needs => [N || #{needs := Needs} <- BatchInfos, N <- Needs, is_binary(N)]
     }),
-    %% Compiled again once the protocol is gone: until then they are up to date.
+    %% Compiled (again) once the protocol is gone. One of that name can be loaded from another file.
     GoneProtocols = beamtalk_workspace_sync_removal:protocols(Gone, Tracked),
     {_, UsesOfGone} = protocol_uses(GoneProtocols, [], AllBtFiles, PackageName),
     %% Before compiling any native .erl, regenerate the
@@ -513,7 +513,7 @@ do_sync_project_clean(
                 },
                 Progress
             ),
-            Others = reload_other_users(OtherUses -- UsesOfGone, LoadWait),
+            Others = reload_other_users(OtherUses, LoadWait),
             {Loaded, Others, recompile_subclasses(LoadWait)}
         end),
     #{
@@ -537,8 +537,8 @@ do_sync_project_clean(
     {{GoneErrors, GoneStale}, GoneWarnings} =
         beamtalk_refactor_support:collect_changelog_warnings(fun() ->
             case Kept of
-                %% For the sync that removes them.
-                true -> {[], UsesOfGone};
+                %% The sync that removes them finds them again.
+                true -> {[], []};
                 false -> reload_other_users(UsesOfGone, LoadWait)
             end
         end),

@@ -42,6 +42,7 @@ sync_removal_test_() ->
             fun an_actor_of_an_old_method_stays/1,
             fun a_superclass_that_two_files_need_no_more_goes/1,
             fun an_actor_left_in_an_old_module_keeps_what_it_needs/1,
+            fun a_protocol_that_moved_reaches_its_users/1,
             fun a_running_actor_keeps_its_class/1,
             fun a_value_in_an_actor_keeps_its_class/1,
             fun a_file_that_moved_keeps_its_actors/1,
@@ -674,6 +675,30 @@ gate(Gate) ->
     receive
         open -> nil
     end.
+
+%% Also a class that is in no file, and while something else stays.
+a_protocol_that_moved_reaches_its_users(#{project := Project, class := Class} = Ctx) ->
+    {"a protocol that moved, while a class stays", fun() ->
+        [Proto, Old, User] = [P ++ Class || P <- ["Proto", "Old", "Prompt"]],
+        Text = fun(Answer) ->
+            ["Protocol define: ", Proto, "\n  one -> Integer => ", Answer, "\n"]
+        end,
+        write(Ctx, Proto, Text("1")),
+        write(Ctx, Old, asking(Old, "1")),
+        sync(Project),
+        eval(["Value subclass: ", User, "\n  uses: ", Proto, "\n\n  two => 2"]),
+        ?assertEqual(1, answer(User)),
+        Actor = spawn_actor(Old),
+        try
+            [ok = file:delete(path(Ctx, Name)) || Name <- [Old, Proto]],
+            write(Ctx, "Moved" ++ Proto, Text("2")),
+            [_ | _] = sync_warnings(Project),
+            ?assert(exists(Old)),
+            ?assertEqual(2, answer(User))
+        after
+            ok = beamtalk_test_proc:stop(Actor)
+        end
+    end}.
 
 %% Its senders go on too. As for a class of a dependency.
 a_running_actor_keeps_its_class(#{project := Project, class := Class} = Ctx) ->
