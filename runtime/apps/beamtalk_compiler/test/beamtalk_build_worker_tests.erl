@@ -78,7 +78,9 @@ protocol_matches_shared_conformance_fixture_test() ->
      || Kind <- [compile, read_specs], Result <- [ok, error]
     ].
 
-%% The program finds the other version in the answer. Nothing is compiled for it.
+%% The program finds the other version in the answer. Nothing is compiled for it. A case isn't
+%% named by its request: the random directory in it differs in each run, and the nightly
+%% compares the names of two runs.
 a_request_of_another_build_compiles_nothing_test_() ->
     {setup, fun setup_temp_dir/0, fun cleanup_temp_dir/1, fun(TmpDir) ->
         CoreFile = filename:join(TmpDir, "test_build_worker_mod.core"),
@@ -87,19 +89,19 @@ a_request_of_another_build_compiles_nothing_test_() ->
         ReadSpecs = "{read_specs,[]}",
         Version = beamtalk_build_worker:version_line(),
         [
-            {lists:flatten(Request), fun() ->
+            {Name, fun() ->
                 ok = file:write_file(CoreFile, valid_core_erlang_source()),
                 Line = unicode:characters_to_binary([Request, ".\n"]),
                 ?assertEqual(Answer, beamtalk_build_worker:handle_request(Line)),
                 ?assertNot(filelib:is_file(OutDir))
             end}
-         || {Request, Answer} <- [
-                {["{build_worker,2,", Compile, "}"], Version},
-                {["{build_worker,2,", ReadSpecs, "}"], Version},
-                {"{build_worker,2,{a,later,request}}", Version},
+         || {Name, Request, Answer} <- [
+                {"compile, version 2", ["{build_worker,2,", Compile, "}"], Version},
+                {"read_specs, version 2", ["{build_worker,2,", ReadSpecs, "}"], Version},
+                {"a later request, version 2", "{build_worker,2,{a,later,request}}", Version},
                 %% From before the version: the result line that such a program waits for.
-                {Compile, "beamtalk-compile-result-error\n"},
-                {ReadSpecs, "beamtalk-specs-result-error\n"}
+                {"compile, no version", Compile, "beamtalk-compile-result-error\n"},
+                {"read_specs, no version", ReadSpecs, "beamtalk-specs-result-error\n"}
             ]
         ]
     end}.

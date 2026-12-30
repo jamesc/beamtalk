@@ -238,6 +238,10 @@ def cmd_runtime(args):
         # Both halves, also after a failure: the case check needs every report.
         rc = eunit_one_node({**env, "BEAMTALK_EUNIT_SUREFIRE_DIR": str(reference)}, both=True)
         out(f"one node: {time.monotonic() - start:.0f}s, exit {rc}")
+        # rebar3 names the report of `--dir` after the path, with `:` for `/`. An artifact with
+        # such a file is refused as a whole (BT-7468).
+        for report in reference.iterdir():
+            report.rename(report.with_name(re.sub(r'[":<>|*?\r\n]', "_", report.name)))
         rc = eunit_node_groups(env, "--check-cases", str(reference)) or rc
     else:
         rc = eunit_one_node(env) if one_node else eunit_node_groups(env)

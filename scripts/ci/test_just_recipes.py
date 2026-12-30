@@ -159,9 +159,14 @@ class EunitNodeGroups(unittest.TestCase):
             def fake(cmd, env=None, cwd=None):
                 seen.append((cmd, env))
                 if "groups" in cmd:
+                    if check_groups:  # a name that upload-artifact takes
+                        self.assertEqual(
+                            [p.name for p in Path(cmd[-1]).iterdir()], ["TEST-directory__a_test.xml"])
                     self.assertFalse((groups / "groups-summary.md").exists())
                     (groups / "group_0").mkdir()
                     (groups / "group_0/TEST-a_tests.xml").write_text("")
+                elif check_groups:  # rebar3's name for the report of `--dir`
+                    Path(env["BEAMTALK_EUNIT_SUREFIRE_DIR"], "TEST-directory_:a:test.xml").write_text("")
                 return rc, "a\nb\nc\nd\n"
 
             args = j.argparse.Namespace(epmd_port="4373", run_only=False, one_node=one_node, check_groups=check_groups)
