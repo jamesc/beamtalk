@@ -264,8 +264,8 @@ pull match: [#{"head" => #{"repo" => #{"full_name" => name}}} -> name; _ -> "non
 - The arm matches only if every level does. A `nil` on the way, or anything that is no map, is a miss.
 - Put into one pattern what must be there together. Give a part that may be missing a `match:` of its own, as above.
 - Other keys are ignored at every level, so `#{"head" => #{}}` matches any `Dictionary` under `"head"`, but no `Value`.
-- An `Array`, a `Set` and a `Bag` match no map pattern.
-- Some other values that the runtime builds, such as a `Queue`, a `Stream` or an exception, still match by the names of their inner parts (BT-7449). Don't rely on it: send them messages instead.
+- A value of a class matches by the fields that its class declares, and by nothing else.
+- So an `Array`, a `Queue`, a `DateTime` or an exception matches no map pattern: how it keeps its parts is private. Send it a message instead, such as `year`, or match its class with `x :: DateTime`.
 - With `:=` take two steps: `#{"head" => head} := pull`, then `#{"sha" => sha} := head`.
 - A `Value` that was built before a [hot reload](beamtalk-tooling.md#values-built-before-a-reload) added a field has the default of that field.
 
