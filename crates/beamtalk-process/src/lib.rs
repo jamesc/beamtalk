@@ -10,6 +10,7 @@
 //! `beamtalk-workspace` (stopping a workspace node) and `beamtalk run`. The
 //! rules they share live here, once:
 //!
+//! - [`command_line`]: find running processes by their command line (BT-7478).
 //! - [`escalate`]: ask a process to stop, wait a bounded grace period, then
 //!   force it.
 //! - [`exit_code`]: the shell convention for a child's exit status.
@@ -45,13 +46,14 @@
 //!   (BT-6867); here because every binary and `beamtalk-workspace` use it.
 //! - `watchdog` (Unix only): the `beamtalk-exec --watchdog` process behind it.
 //! - `winproc` (Windows only): the process table, a process's executable
-//!   path and the TCP ports it listens on.
+//!   path, its command line and the TCP ports it listens on.
 
 // BT-6953: `println!` and `eprintln!` panic when the reader has gone away.
 // Write through `beamtalk_process::console` instead.
 #![warn(clippy::print_stdout, clippy::print_stderr)]
 
 pub mod bounded_output;
+pub mod command_line;
 pub mod console;
 pub mod descendants;
 pub mod erl;

@@ -164,6 +164,18 @@ fn set_home_vars(cmd: &mut Command, dir: &Path) {
     }
 }
 
+/// Remove the private home of a node that never got to do it, nor its CLI. Nothing that
+/// isn't one, and nothing else in it.
+pub(crate) fn remove_left_behind(home: &Path) {
+    let is_one = home
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with(COOKIE_DIR_PREFIX));
+    if home.is_absolute() && is_one {
+        let _ = std::fs::remove_file(home.join(".erlang.cookie"));
+        let _ = std::fs::remove_dir(home);
+    }
+}
+
 /// Prefix `eval` with [`RESTORE_HOME_EVAL`] (both are comma-separated
 /// expression sequences ending in `.` or not; this only prepends).
 pub(crate) fn restore_then(eval: &str) -> String {

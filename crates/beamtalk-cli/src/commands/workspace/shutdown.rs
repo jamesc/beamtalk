@@ -22,7 +22,7 @@ use super::epmd::wait_for_epmd_deregistration;
 use super::node_state::{
     TCP_READ_TIMEOUT_MS, answers_on_port, is_process_alive, recorded_process_alive,
 };
-use super::process::{is_starting, settle_cut_off_start};
+use super::process::{node_once_started, settle_cut_off_start};
 use super::storage::{
     NodeInfo, acquire_workspace_lock, cleanup_stale_node_info, get_node_info,
     read_workspace_cookie, workspace_dir, workspace_exists,
@@ -499,31 +499,6 @@ fn unsaved_edits_of_running(paths: &BeamtalkPaths, workspace_id: &str) -> Result
     Ok(unsaved_edits_notice(&workspace_dir(paths, workspace_id)?))
 }
 
-/// The workspace's node. One that still starts, although its start was killed, is waited
-/// for: before it has its port it can only be killed. A start that gave up on its node has
-/// recorded it in `node.info`, and nobody knows whether such a node comes up.
-fn node_once_started(paths: &BeamtalkPaths, workspace_id: &str) -> Result<Option<NodeInfo>> {
-    let recorded = workspace_dir(paths, workspace_id)?.join("node.info");
-    let mut said = false;
-    loop {
-        let info = get_node_info(paths, workspace_id)?;
-        let starts = info.as_ref().is_some_and(|info| {
-            !recorded.exists()
-                && is_starting(paths, workspace_id)
-                && recorded_process_alive(info)
-                && !answers_on_port(paths, info, Some(workspace_id))
-        });
-        if !starts {
-            return Ok(info);
-        }
-        if !said {
-            errln!("Workspace '{workspace_id}' is starting. It is stopped once it has started...");
-            said = true;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-}
-
 /// [`stop_workspace`] with the policy for a node that outlives its port.
 fn stop_workspace_with(
     env: &Env,
@@ -560,7 +535,13 @@ fn stop_workspace_with(
     let node_info = if force {
         get_node_info(paths, &workspace_id)?
     } else {
-        node_once_started(paths, &workspace_id)?
+        // Before it has its port it can only be killed.
+        node_once_started(
+            paths,
+            &workspace_id,
+            answers_on_port,
+            "It is stopped once it has started...",
+        )?
     };
 
     match node_info {
