@@ -18,10 +18,14 @@ You haven't seen how the change came about, and that is the point: believe the c
 
 - Use the skill `review-code`, and for an ADR `review-adr`.
 - Read `AGENTS.md` for the rules that the change has to keep.
-- You can't run the tests. Willow runs `just ci-changed`, and nothing is pushed before it passed, so it is no mistake
-  if the coder doesn't list it.
-- Look at which other checks the coder ran and with what result. One that is missing or failed is a mistake, unless
-  the reason given holds.
+- You can't run the tests. Most run on GitHub while you read, and Willow waits for them after you, so the coder needn't
+  have run those.
+- Five suites run nowhere else before the merge: `just test-corpus`, `test-cli-slow`, `check-release-build`,
+  `test-cluster` and `test-install`. `just slow-suites` names to the coder those whose paths the change touches. If the
+  change can break what one of them tests, and the coder neither names its result nor gives a reason that holds, that is
+  a mistake.
+- A bug fix or new behaviour without a test that fails without it is a mistake. So is a failed test that the coder names,
+  unless the reason given holds.
 
 ## If main is red after the merge
 

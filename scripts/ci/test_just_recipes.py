@@ -736,6 +736,39 @@ class KeepNextestReports(unittest.TestCase):
                 j.keep_nextest_reports(["--target-dir-remap", str(Path(root) / "gone")])
 
 
+@unittest.skipIf(sys.platform == "win32", "a bash script")
+class SlowSuites(unittest.TestCase):
+    """`just slow-suites` goes by the gates of ci-table.toml and corpus-gate.sh."""
+
+    def names(self, *paths):
+        script = Path(__file__).resolve().parent / "slow-suites.sh"
+        run = subprocess.run([str(script)], input="\n".join(paths), text=True, capture_output=True, check=True)
+        return [line.removeprefix("just ") for line in run.stdout.splitlines()]
+
+    def test_each_gate(self):
+        self.assertEqual(self.names("docs/a.md"), [])
+        self.assertEqual(self.names("stdlib/src/integer.bt"), ["test-corpus"])
+        self.assertEqual(self.names("runtime/apps/beamtalk_runtime/src/a.erl"), ["test-cluster", "test-install"])
+        self.assertEqual(self.names("crates/beamtalk-lsp/src/a.rs"), ["test-cli-slow", "check-release-build"])
+        self.assertEqual(
+            self.names("docs/a.md", "Justfile"),
+            ["test-corpus", "test-cli-slow", "check-release-build", "test-install"])
+
+    def test_a_gate_that_fails_names_its_suites(self):
+        script = Path(__file__).resolve().parent / "slow-suites.sh"
+        with tempfile.TemporaryDirectory() as root:
+            ci = Path(root) / "scripts/ci"
+            ci.mkdir(parents=True)
+            shutil.copy(script, ci)
+            gate = ci / "corpus-gate.sh"
+            for status, first in ((2, "just test-corpus"), (1, "just test-cli-slow")):
+                gate.write_text(f"#!/bin/sh\nexit {status}\n")
+                gate.chmod(0o755)
+                # There is no bt-ci here, so the other gates can't be read either.
+                run = subprocess.run([str(ci / script.name)], input="docs/a.md", text=True, capture_output=True, check=True)
+                self.assertEqual(run.stdout.splitlines()[0], first)
+                self.assertIn("just test-install", run.stdout)
+
 if __name__ == "__main__":
     unittest.main()
 
