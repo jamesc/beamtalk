@@ -855,7 +855,7 @@ The definition of `ClassName' as `Source' writes it (BT-6973). See
 `beamtalk_compiler_port:class_definition_source/3'.
 """.
 -spec class_definition_source(binary(), atom() | binary()) ->
-    {ok, binary(), [{binary(), binary() | none}]} | {error, atom(), binary()}.
+    {ok, binary(), [{binary(), binary() | none}], binary() | none} | {error, atom(), binary()}.
 class_definition_source(Source, ClassName) ->
     beamtalk_compiler_server:class_definition_source(Source, ClassName).
 

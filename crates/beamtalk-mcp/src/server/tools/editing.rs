@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Class-editing tool family: `reload_class`, `read_method`, `save_method`, `try_method`,
-//! `save_class`, `remove_method`, `remove_class`, `rename_class`,
+//! `save_class`, `read_class`, `change_class_comment`, `remove_method`, `remove_class`, `rename_class`,
 //! `rename_method`, and `precheck_method`.
 //!
 //! `save_method` and `save_class` send the `save-method` / `save-class`
@@ -27,9 +27,9 @@ use rmcp::{
 use super::evaluate::warning_blocks;
 
 use crate::server::params::{
-    MethodSide, PrecheckMethodParams, ReadMethodParams, ReloadClassParams, RemoveClassParams,
-    RemoveMethodParams, RenameClassParams, RenameMethodParams, SaveClassParams, SaveMethodParams,
-    TryMethodParams,
+    ChangeClassCommentParams, MethodSide, PrecheckMethodParams, ReadClassParams, ReadMethodParams,
+    ReloadClassParams, RemoveClassParams, RemoveMethodParams, RenameClassParams,
+    RenameMethodParams, SaveClassParams, SaveMethodParams, TryMethodParams,
 };
 use crate::server::{
     BeamtalkMcp, InternalErr, ToolTimer, check_response, error_result, validate_class_name,
@@ -338,6 +338,94 @@ impl BeamtalkMcp {
         append_changelog_warnings(&mut text, value);
         append_lint_findings(&mut text, value);
         append_recorded_source(&mut text, value);
+
+        timer.ok_text(text)
+    }
+
+    /// Read a class's definition and comment, and the version `change_class_comment` takes.
+    ///
+    /// Sends `browse-class-definition`, which runs no code.
+    #[tool(
+        description = "Read a class's header, fields and comment, with the comment's version for change_class_comment. Runs no code.",
+        annotations(read_only_hint = true)
+    )]
+    pub(crate) async fn read_class(
+        &self,
+        Parameters(params): Parameters<ReadClassParams>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let mut timer = ToolTimer::start_quiet("read_class");
+        validate_class_reference(&params.class)?;
+        tracing::debug!(tool = "read_class", class = %params.class, "tool invoked");
+
+        let response = self
+            .client
+            .class_definition(&params.class)
+            .await
+            .internal_err()?;
+
+        check_response!(response, "Failed to read class");
+
+        let value = response.value.unwrap_or_default();
+        let mut text = value["definition"].as_str().unwrap_or_default().to_string();
+        match value["comment"].as_str() {
+            Some(comment) => {
+                text.push_str("\n\nComment:\n");
+                text.push_str(comment);
+            }
+            None => text.push_str("\n\nNo comment."),
+        }
+        if let Some(version) = value["comment_version"].as_str() {
+            text.push_str("\n\nComment version: ");
+            text.push_str(version);
+        }
+        timer.ok_text(text)
+    }
+
+    /// Give a class a new comment (BT-7490).
+    ///
+    /// Sends the `save-class-comment` operation, which keeps the header, the fields and the
+    /// methods, and appends a `ChangeLog` entry that a later `flush` writes.
+    #[tool(
+        description = "Replace a class's comment. The file changes only with a later flush. Refused if the comment is no longer the one of base_version.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    pub(crate) async fn change_class_comment(
+        &self,
+        Parameters(params): Parameters<ChangeClassCommentParams>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let mut timer = ToolTimer::start_quiet("change_class_comment");
+        validate_class_reference(&params.class)?;
+        tracing::debug!(
+            tool = "change_class_comment",
+            class = %params.class,
+            comment_len = params.comment.len(),
+            "tool invoked"
+        );
+
+        let response = self
+            .client
+            .save_class_comment(&params.class, &params.comment, &params.base_version)
+            .await
+            .internal_err()?;
+
+        if response.error_kind() == Some("stale_edit") {
+            let message = response
+                .error_message()
+                .unwrap_or("The comment has changed");
+            return Ok(error_result(format!(
+                "ERROR: {message}\nCall 'read_class' for the comment as it is now, make your edit on it, and pass the version it answers."
+            )));
+        }
+        check_response!(response, "Failed to change the comment");
+
+        let value = response.value.unwrap_or_default();
+        let mut text = format!("Comment of {} changed", params.class);
+        if let Some(version) = value["version"].as_str() {
+            text.push_str("\nVersion: ");
+            text.push_str(version);
+        }
+        append_changelog_warnings(&mut text, Some(&value));
+        append_lint_findings(&mut text, Some(&value));
 
         timer.ok_text(text)
     }

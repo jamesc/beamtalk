@@ -127,6 +127,7 @@ See [ADR 0069](ADR/0069-actor-observability-and-tracing.md) for the design of tr
 
 - The class-side methods of `Logger` configure the log: `logLevel:`, `logFormat:`, `enableDebug:`, `disableDebug:`, `disableAllDebug`, `debugTargets`, `activeDebugTargets` and `loggerInfo`.
 - The log goes to `workspace.log` in a workspace, and to stderr in a program (`beamtalk run Class selector`, an escript). `beamtalk test` shows the log of the tests that fail. See [Tooling](beamtalk-tooling.md).
+- What a program logs can't change the line around it. A key of the metadata that the log uses itself, such as `#level`, `#time` or `#pid`, gets the prefix `meta_`: `metadata: #{#level => 3}` is `"meta_level":"3"` in JSON. A control character is written as an escape, in text (`\r`, `\e`) and in JSON (`\r`, `\u001B`). On stderr and in the output of a release in the foreground every further line of a message is indented.
 
 ### Log Files of Your Own
 
@@ -177,7 +178,7 @@ File deleteAll: File tempDirectory ++ "/shop_logs"
 
 - **The level is the file's own.** In a program and a release `Logger logLevel` is `#notice`, but a file at `#info` gets the `Logger info:` lines all the same, and stderr and stdout show no more than before. Lines of the runtime and of Erlang code need `logLevel` as well. `Logger logLevel: #none` turns the files off too.
 - **If the file can't be written,** `addFile:` answers a `Result error:` and logs a warning. The service runs on, and the lines stay in `workspace.log`. If the file is lost later, because its directory is gone and can't be made again, there is a warning and the lines go to `workspace.log` from then on; a few that were being written at that moment can be lost. A full disk isn't noticed: the lines are lost, as they are in `workspace.log`. If the disk is slow, the processes that log wait for it.
-- **A file stays open until `removeFile:`,** also when the actor that added it was killed. Adding a file of the same name again replaces it, so a restarted actor just does that. Reloading a class changes nothing.
+- **A file stays open until `removeFile:`,** also when the actor that added it was killed. A restarted actor just adds it again, which changes nothing if path and options are the same. With another path or option it replaces the file; `Logger info:` lines of that moment can be missing. Reloading a class changes nothing.
 - **Secrets** are redacted as in `workspace.log`; see [Secrets in Logs](guide-actors.md#secrets-in-logs) and [Secret Fields](guide-classes-and-values.md#secret-fields). `workspace.log` is in a directory that only you can read. An added file gets the usual rights of a new file (the umask), so choose its directory with that in mind, and not one where other users can create files.
 - `Logger logFiles` answers the open files, a Dictionary from the name to the path.
 

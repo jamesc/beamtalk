@@ -121,7 +121,7 @@ browser ──HTTPS──▶ front (LiveView + Beamtalk runtime) ──distribut
 |---|---|---|
 | `read` | as today | Always, without a question |
 | `change` | `eval`, `stdin`, `run-entry`, `interrupt`, `test`, `test-all`, `load-tests`, `cancel-tests`, `load-source`, `load-project`, `load-path`, `unload`, `reload-file`, `reload-class`, `save-method`, `try-method`, `save-class`, `revert-method`, `revert-entries`, `remove-method`, `remove-class`, `rename-class`, `rename-method`, `close`, `process-tree-system`, `enable-tracing`, `disable-tracing`, `enable-stats`, `disable-stats`, `profile` | In Ask after a question, in Auto without |
-| `save` | `flush`, `save-native-source`, `save-section`, `export-traces`, `git-stage`, `git-unstage`, `git-commit`, `git-new-branch`, `git-revert-file` | Not given |
+| `save` | `flush`, `save-native-source`, `save-section`, `export-traces`, `git-stage`, `git-unstage`, `git-commit`, `git-new-branch`, `git-push`, `git-revert-file` | Not given |
 | `admin` | `kill`, `shutdown` | Not given |
 
 - **Why not separate "edit code" and "run code"?** An edited method runs when the next message arrives, and `load-source` does both. A setting that allows one and not the other would promise a difference that does not exist. A *question* still says which it is: "change `Account withdraw:`?" or "run `alice withdraw: 50`?"
@@ -294,7 +294,7 @@ As of 2026-12-28 (BT-7339), for conditions 1 and 5. "Yes" means that the new scr
 | `save`, `new_class`, `remove_method`, `remove_class`, `rename_class`, `rename_method` | Yes: Code |
 | `save_section` | **Dropped:** creating and renaming the sections of a class. An agent or an editor does it; the sections are shown |
 | `save_native_source` | **Dropped:** editing Erlang source, for the same reason; the source is shown |
-| `changes`, `revert`, `revert_entries`, `flush`, `project`, `reload`, `git_status`, `git_diff`, `git_log`, `git_stage`, `git_unstage`, `git_commit`, `git_revert_file`, and `git_branch` and `git_new_branch` (BT-7484) | Yes: Changes |
+| `changes`, `revert`, `revert_entries`, `flush`, `project`, `reload`, `git_status`, `git_diff`, `git_log`, `git_stage`, `git_unstage`, `git_commit`, `git_revert_file`, and `git_branch`, `git_new_branch` and `git_push` (BT-7484) | Yes: Changes |
 | `autoflush` | Yes: Changes says whether it is on. Setting it is `Workspace autoflush: true` on both screens |
 | `reload_findings`, `subscribe_reload_check` | Yes: *Callers to check* under Changes, and on the method itself |
 | `list_tests`, `run_tests`, `cancel_tests`, `load_tests` | Yes: Tests |

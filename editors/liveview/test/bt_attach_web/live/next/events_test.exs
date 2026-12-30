@@ -77,7 +77,10 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"back_seen", %{}}
   ]
 
+  # The page of a class, and the panel beside it.
   @panel [
+    {"edit", %{"what" => "comment"}},
+    {"accept", %{"source" => "Counts."}},
     {"print", %{"code" => "3 + 4"}},
     {"stop", %{}},
     {"work_try", %{"code" => "3 + 4"}},
@@ -116,6 +119,9 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"keep_branch", %{}},
     {"new_branch", %{}},
     {"make_branch", %{"name" => "mine"}},
+    {"push_branch", %{"branch" => "main"}},
+    {"keep_push", %{}},
+    {"push_main", %{"branch" => "main"}},
     {"ask_discard_file", %{"path" => "src/a.bt"}},
     {"keep_file", %{}},
     {"ask_discard_file", %{"path" => "src/a.bt"}},
@@ -150,7 +156,7 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
   ]
 
   # Stop, the commands of the panel and the agent have tests of their own.
-  @not_here ~w(cancel_tests forget_runs git_unstage interrupt keep_run lend load_project
+  @not_here ~w(cancel_tests forget_runs git_push git_unstage interrupt keep_run lend load_project
                load_tests)a
 
   setup %{conn: conn} do
@@ -310,7 +316,8 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     called = called()
     reached = Enum.filter(called, &(&1 in writes))
 
-    # Those that a page only calls while something runs, with an agent, or never.
+    # Those that a page only calls while something runs, with an agent, on a front without
+    # a sign-in (the push), or never.
     assert Enum.sort(writes -- reached) == @not_here
   end
 

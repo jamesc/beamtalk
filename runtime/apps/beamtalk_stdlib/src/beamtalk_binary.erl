@@ -419,7 +419,7 @@ asStringLossy(Arg) ->
     beamtalk_primitive:string_from_binary(
         case check_utf8(Bin) of
             {ok, Valid} -> Valid;
-            {error, _Offset} -> replace_invalid(Bin, <<>>)
+            {error, _Offset} -> beamtalk_text:replace_invalid(Bin)
         end
     ).
 
@@ -589,45 +589,6 @@ find_invalid_utf8_offset(Bin, Offset) ->
         _ ->
             Offset
     end.
-
--spec replace_invalid(binary(), binary()) -> binary().
-replace_invalid(<<>>, Acc) ->
-    Acc;
-replace_invalid(<<Char/utf8, Rest/binary>>, Acc) ->
-    replace_invalid(Rest, <<Acc/binary, Char/utf8>>);
-replace_invalid(Bin, Acc) ->
-    Skip = ill_formed_length(Bin),
-    <<_:Skip/binary, Rest/binary>> = Bin,
-    replace_invalid(Rest, <<Acc/binary, 16#FFFD/utf8>>).
-
-%% The length of the maximal subpart at the head of `Bin`, which does not
-%% start with a well-formed character: the lead byte plus as many of the
-%% following bytes as could still continue a well-formed sequence.
--spec ill_formed_length(<<_:8, _:_*8>>) -> 1..3.
-ill_formed_length(<<Lead, Second, Rest/binary>>) ->
-    case second_byte_range(Lead) of
-        {Low, High} when Second >= Low, Second =< High ->
-            case Rest of
-                <<2#10:2, _:6, _/binary>> when Lead >= 16#F0 -> 3;
-                _ -> 2
-            end;
-        _ ->
-            1
-    end;
-ill_formed_length(_) ->
-    1.
-
-%% The second bytes that may follow the lead byte of a 3- or 4-byte sequence
-%% (Unicode table 3-7). A 2-byte lead with a good second byte is a whole
-%% character, so it is never ill-formed here.
--spec second_byte_range(byte()) -> {byte(), byte()} | none.
-second_byte_range(16#E0) -> {16#A0, 16#BF};
-second_byte_range(16#ED) -> {16#80, 16#9F};
-second_byte_range(Lead) when Lead >= 16#E1, Lead =< 16#EF -> {16#80, 16#BF};
-second_byte_range(16#F0) -> {16#90, 16#BF};
-second_byte_range(Lead) when Lead >= 16#F1, Lead =< 16#F3 -> {16#80, 16#BF};
-second_byte_range(16#F4) -> {16#80, 16#8F};
-second_byte_range(_) -> none.
 
 -doc "Convert binary to hex string representation.".
 bytes_to_hex(<<>>) ->

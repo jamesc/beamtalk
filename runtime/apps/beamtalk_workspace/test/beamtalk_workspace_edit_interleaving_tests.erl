@@ -126,22 +126,17 @@ setup() ->
     beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
     {ok, Sup} = beamtalk_workspace_install_job_sup:start_link(),
     {ok, Executor} = beamtalk_workspace_edit_executor:start_link(),
-    persistent_term:put(
-        {?MODULE, classes_before}, beamtalk_class_registry:live_class_entries()
-    ),
-    #{proj_dir => ProjDir, changelog_ws => ChangelogWs, sup => Sup, executor => Executor}.
+    #{
+        proj_dir => ProjDir,
+        changelog_ws => ChangelogWs,
+        sup => Sup,
+        executor => Executor,
+        classes => beamtalk_test_class:live_names()
+    }.
 
-teardown(#{changelog_ws := ChangelogWs, sup := Sup, executor := Executor}) ->
-    Before = persistent_term:get({?MODULE, classes_before}, []),
-    lists:foreach(
-        fun({Name, Module}) ->
-            beamtalk_test_class:stop(Name),
-            beamtalk_class_lifecycle:class_removed(Name, Module)
-        end,
-        beamtalk_class_registry:live_class_entries() -- Before
-    ),
+teardown(#{changelog_ws := ChangelogWs, sup := Sup, executor := Executor, classes := Classes}) ->
+    ok = beamtalk_test_class:remove_since(Classes),
     beamtalk_compiler_server:clear_classes(),
-    persistent_term:erase({?MODULE, classes_before}),
     beamtalk_test_proc:shutdown(Executor),
     beamtalk_test_proc:shutdown(Sup),
     beamtalk_test_fs:stop_changelog_workspace(ChangelogWs),

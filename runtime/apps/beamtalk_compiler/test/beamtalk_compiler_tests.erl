@@ -641,11 +641,11 @@ assert_command_recognized(<<"is_method_of_source">>) ->
     );
 assert_command_recognized(<<"class_definition_source">>) ->
     ?assertEqual(
-        {ok, <<"Value subclass: Bt6973\n  field: x = 7\n  field: y">>, [
-            {<<"x">>, <<"7">>}, {<<"y">>, none}
-        ]},
+        {ok, <<"Value subclass: Bt6973\n  field: x = 7\n  field: y">>,
+            [{<<"x">>, <<"7">>}, {<<"y">>, none}], <<"Seven.">>},
         beamtalk_compiler:class_definition_source(
-            <<"Value subclass: Bt6973\n  field: x = 7\n  field: y\n\n  one => 1\n">>, 'Bt6973'
+            <<"/// Seven.\nValue subclass: Bt6973\n  field: x = 7\n  field: y\n\n  one => 1\n">>,
+            'Bt6973'
         )
     );
 assert_command_recognized(<<"leading_class_definition">>) ->

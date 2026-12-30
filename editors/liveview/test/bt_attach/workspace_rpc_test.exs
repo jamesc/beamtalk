@@ -168,6 +168,9 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.new_class("Object subclass: C", "src/c.bt", "liveview") ==
                {:ok, "src/c.bt", [%{lint: "Lint, line 2: x"}]}
 
+      assert Workspace.save_class_comment("Counter", "Counts.", nil, "liveview") ==
+               {:ok, "Counter", [%{lint: "Lint, line 2: x"}]}
+
       mock_rpc(
         decode_ok({:beamtalk_repl_ops, :request}, {:value, Map.put(reply, "warnings", ["w"])})
       )
@@ -1223,6 +1226,27 @@ defmodule BtAttach.WorkspaceRpcTest do
                {:ok, "src/greeter.bt"}
     end
 
+    test "save_class_comment/4 sends the text and the version it started from" do
+      mock_rpc(
+        decode_asserting(
+          fn request ->
+            assert request == %{
+                     "op" => "save-class-comment",
+                     "class" => "Counter",
+                     "comment" => "Counts.",
+                     "base_version" => "v1",
+                     "author" => "liveview",
+                     "author_kind" => "human"
+                   }
+          end,
+          {:value, %{"class" => "Counter", "version" => "v2"}}
+        )
+      )
+
+      assert Workspace.save_class_comment("Counter", "Counts.", "v1", "liveview") ==
+               {:ok, "Counter"}
+    end
+
     test "save_method/5 and new_class/3 send the author they are given (BT-5728)" do
       mock_rpc(
         decode_asserting(
@@ -1907,17 +1931,79 @@ defmodule BtAttach.WorkspaceRpcTest do
       mock_rpc(
         decode_asserting(
           fn req -> assert req == %{"op" => "git-branch"} end,
-          {:value, %{"branch" => "x", "remote" => "origin", "main" => :null}}
+          {:value,
+           %{
+             "branch" => "x",
+             "remote" => "origin",
+             "main" => :null,
+             "unpushed" => 2,
+             "page" => :null,
+             "command" => "git push -u origin x"
+           }}
         )
       )
 
-      assert Workspace.git_branch() == {:ok, %{name: "x", remote: "origin", main: nil}}
+      assert Workspace.git_branch() ==
+               {:ok,
+                %{
+                  name: "x",
+                  remote: "origin",
+                  main: nil,
+                  unpushed: 2,
+                  page: nil,
+                  command: "git push -u origin x"
+                }}
 
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, :not_a_repo}))
       assert Workspace.git_branch() == {:error, :not_a_repo}
 
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, :odd))
       assert Workspace.git_branch() == {:error, {:unexpected_reply, :odd}}
+    end
+
+    test "git_push/2 sends the branch, whether main may go, and where the ssh agent is" do
+      agent = System.get_env("SSH_AUTH_SOCK")
+
+      on_exit(fn ->
+        if agent,
+          do: System.put_env("SSH_AUTH_SOCK", agent),
+          else: System.delete_env("SSH_AUTH_SOCK")
+      end)
+
+      sends = fn expected ->
+        mock_rpc(
+          decode_asserting(
+            fn req -> assert req == expected end,
+            {:value,
+             %{
+               "pushed" => true,
+               "branch" => "x",
+               "remote" => "origin",
+               "main" => "main",
+               "page" => :null
+             }}
+          )
+        )
+      end
+
+      System.put_env("SSH_AUTH_SOCK", "/run/agent")
+
+      sends.(%{
+        "op" => "git-push",
+        "branch" => "x",
+        "main_too" => true,
+        "ssh_auth_sock" => "/run/agent"
+      })
+
+      assert Workspace.git_push("x", true) ==
+               {:ok, %{pushed: true, remote: "origin", main: "main", page: nil}}
+
+      System.put_env("SSH_AUTH_SOCK", "")
+      sends.(%{"op" => "git-push", "branch" => "x", "main_too" => false})
+      assert {:ok, %{pushed: true}} = Workspace.git_push("x", false)
+
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, :behind}))
+      assert Workspace.git_push("x", false) == {:error, :behind}
     end
 
     test "git_new_branch/1 sends the name as it is, and reads what a hook said" do

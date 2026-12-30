@@ -8,11 +8,11 @@
 -moduledoc """
 Op handlers for the git working tree: `git-status`, `git-diff`, `git-log`,
 `git-stage`, `git-unstage`, `git-commit` and `git-revert-file` (BT-5205), and
-`git-branch` and `git-new-branch` (BT-7484).
+`git-branch`, `git-new-branch` and `git-push` (BT-7484).
 
 Each is the one implementation of a capability the LiveView Git panel used to
-reach by calling `beamtalk_git` directly. `beamtalk_git` is the chokepoint: a
-shell-out to system `git` (never through a shell; every argument is one argv
+reach by calling `beamtalk_git` directly. `beamtalk_git` (with `beamtalk_git_remote`
+for what concerns the remote) is the chokepoint: a shell-out to system `git` (never through a shell; every argument is one argv
 entry), so hooks, signing and config apply to the mutating ops.
 
 All answer `{value, Map}` (`handle_term/4`), wire-shaped by
@@ -68,11 +68,15 @@ are read as Latin-1. A commit message is at most 64 KiB.
 | `git-stage`, `git-unstage` | `path` | `path` |
 | `git-revert-file` | `path`, optional `shown` | `path` |
 | `git-commit` | `message`, optional `branch` | `committed` (`true`) |
-| `git-branch` | none | `branch`, `remote`, `main` (the remote's default branch), each `null` if unknown |
+| `git-branch` | none | `branch`, `remote`, `main` (the remote's default branch), `page` (where it becomes a pull request), `command` (the push for a terminal), each `null` if there is none; `unpushed` (a count) |
 | `git-new-branch` | `name` | `branch`, `hook` (what a failed `post-checkout` hook printed, else `null`) |
+| `git-push` | `branch`, optional `main_too`, `ssh_auth_sock` | `pushed` (`false`: `branch` is the remote's default branch, and nothing was sent), `branch`, `remote`, `main`, `page` |
 
 `git-commit` takes the `branch` that the person saw (`""` for none): when another
 one is checked out by now, nothing is committed and the error is `stale_branch`.
+`git-push` takes it the same way. It is the one op that talks to a remote and the one
+without the 30 s deadline: it can take 60 s for the remote's answer and 15 minutes for
+the push with its hook. `beamtalk_git_remote` says what it refuses.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
@@ -146,9 +150,15 @@ handle_term(<<"git-stage">>, Params, _Msg, _SessionPid) ->
 handle_term(<<"git-unstage">>, Params, _Msg, _SessionPid) ->
     mutate_path(<<"git-unstage">>, Params, fun beamtalk_git:git_unstage/1);
 handle_term(<<"git-branch">>, _Params, _Msg, _SessionPid) ->
-    projected(beamtalk_git:git_branch());
+    projected(beamtalk_git_remote:git_branch());
 handle_term(<<"git-new-branch">>, Params, _Msg, _SessionPid) ->
     projected(beamtalk_git:git_new_branch(maps:get(<<"name">>, Params, undefined)));
+handle_term(<<"git-push">>, Params, _Msg, _SessionPid) ->
+    push(
+        maps:get(<<"branch">>, Params, undefined),
+        maps:get(<<"main_too">>, Params, false),
+        maps:get(<<"ssh_auth_sock">>, Params, undefined)
+    );
 handle_term(<<"git-revert-file">>, Params, _Msg, _SessionPid) ->
     case maps:get(<<"shown">>, Params, any) of
         Shown when Shown =:= any; is_binary(Shown), Shown =/= <<>> ->
@@ -200,6 +210,22 @@ commit(_Message, _Branch) ->
         invalid(
             <<"git-commit: branch must be a String">>,
             <<"Pass the branch that git-branch answered, or omit it.">>
+        )}.
+
+-spec push(term(), term(), term()) -> beamtalk_repl_ops:op_result().
+push(Branch, MainToo, Socket) when
+    is_binary(Branch),
+    is_boolean(MainToo),
+    (is_binary(Socket) orelse Socket =:= undefined)
+->
+    projected(
+        beamtalk_git_remote:git_push(Branch, #{main_too => MainToo, ssh_auth_sock => Socket})
+    );
+push(_Branch, _MainToo, _Socket) ->
+    {error,
+        invalid(
+            <<"git-push: branch and ssh_auth_sock must be Strings, and main_too a Boolean">>,
+            <<"Pass the branch that git-branch answered.">>
         )}.
 
 -spec projected({ok, map()} | {error, #beamtalk_error{}}) -> beamtalk_repl_ops:op_result().

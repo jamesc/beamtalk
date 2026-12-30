@@ -87,6 +87,24 @@ async fn every_tool_that_takes_code_says_what_lint_finds_in_it() {
         "{answer}"
     );
 
+    let read = project.call("read_class", json!({"class": "Sample"})).await;
+    let version = read
+        .split("Comment version: ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("{read}"));
+    let comment = "Counts, with more words than one line of this project has room for.";
+    let answer = project
+        .call(
+            "change_class_comment",
+            json!({"class": "Sample", "comment": comment, "base_version": version}),
+        )
+        .await;
+    assert!(
+        answer.contains("Lint (LongLine), line 1 of the class: "),
+        "{answer}"
+    );
+
     // `lint` sees the same without a flush, but only when it is asked to.
     assert!(!project.file("sample.bt").exists());
     let (none, is_error) = project.answer("lint", json!({"path": "src"})).await;

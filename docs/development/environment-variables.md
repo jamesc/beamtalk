@@ -112,6 +112,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `PATH` | Read by `crates/beamtalk-cli/src/commands/release/launcher.rs` (launcher tests prepend a fake directory), and by the desktop broker, which looks there for `beamtalk`, `erl` and `claude` (`crates/beamtalk-desktop-broker/src/search_path.rs`). |
 | `COMSPEC` | Windows shell used by `beamtalk_os.erl`; default `cmd.exe`. |
 | `SHELL` | Desktop broker: the login shell, asked once for its `PATH` when the app's own `PATH` lacks `beamtalk`, `erl` or `claude` (`crates/beamtalk-desktop-broker/src/search_path.rs`). |
+| `SSH_AUTH_SOCK` | Socket of the person's ssh agent. The LiveView IDE hands it on with each push, because the workspace's own environment has none (`git-push`, BT-7484). Unset or empty: the push goes without an agent. |
 | `TMPDIR` | First choice for `File tempDirectory`; then `TMP`, then `TEMP` (`beamtalk_file.erl`), then a platform default. |
 | `TMP` | Second choice for `File tempDirectory`; see `TMPDIR`. |
 | `TEMP` | Third choice for `File tempDirectory`; see `TMPDIR`. |

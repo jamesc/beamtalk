@@ -113,7 +113,7 @@ and an empty `src`, and a `beamtalk_workspace_meta` for it. `Label` names its di
 in a workspace, one after another and each in a job.
 """.
 -spec start_project_workspace(string(), string()) ->
-    #{handle := tuple(), project := file:filename()}.
+    #{handle := tuple(), project := file:filename(), classes := [atom()]}.
 start_project_workspace(Label, Package) ->
     {WorkspaceId, _Home, _OldHome} = Handle = start_changelog_workspace(),
     Project = tmp_dir(Label),
@@ -130,15 +130,21 @@ start_project_workspace(Label, Package) ->
     ok = file:write_file(
         filename:join(Project, "beamtalk.toml"), ["[package]\nname = \"", Package, "\"\n"]
     ),
-    #{handle => Handle, project => Project}.
+    #{handle => Handle, project => Project, classes => beamtalk_test_class:live_names()}.
 
--doc "Undo `start_project_workspace/2`.".
--spec stop_project_workspace(#{handle := tuple(), project := file:filename(), _ => _}) -> ok.
-stop_project_workspace(#{handle := Handle, project := Project}) ->
+-doc "Undo `start_project_workspace/2`, and remove the classes that came since (BT-7498).".
+-spec stop_project_workspace(#{
+    handle := tuple(), project := file:filename(), classes := [atom()], _ => _
+}) -> ok.
+stop_project_workspace(#{handle := Handle, project := Project, classes := Classes}) ->
     ok = stop_edits(),
-    ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
-    ok = stop_changelog_workspace(Handle),
-    rm_rf(Project).
+    try
+        beamtalk_test_class:remove_since(Classes)
+    after
+        ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
+        ok = stop_changelog_workspace(Handle),
+        ok = rm_rf(Project)
+    end.
 
 -doc """
 From now on an edit runs in the process that makes it, as without a workspace: for a test that

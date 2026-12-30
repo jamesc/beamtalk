@@ -446,7 +446,9 @@ defmodule BtAttachWeb.NextLive do
          socket
          |> Code.load_rows()
          |> Changes.load()
-         |> push_patch(to: Paths.method(class, side, selector))}
+         |> push_patch(
+           to: if(selector, do: Paths.method(class, side, selector), else: Paths.class(class))
+         )}
 
       {:refused, socket} ->
         {:noreply, socket}
@@ -716,6 +718,14 @@ defmodule BtAttachWeb.NextLive do
     do: {:noreply, Changes.commit(socket, message)}
 
   def handle_event("new_branch", _params, socket), do: {:noreply, Branch.ask(socket)}
+
+  def handle_event("push_branch", params, socket),
+    do: {:noreply, Branch.push(socket, params["branch"])}
+
+  def handle_event("push_main", params, socket),
+    do: {:noreply, Branch.push(socket, params["branch"], true)}
+
+  def handle_event("keep_push", _params, socket), do: {:noreply, Branch.keep(socket)}
   def handle_event("keep_branch", _params, socket), do: {:noreply, Branch.cancel(socket)}
   def handle_event("look_at_branch", _params, socket), do: {:noreply, Branch.look(socket)}
 
@@ -856,6 +866,7 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_async(:count_git, result, socket), do: {:noreply, Home.counted(socket, result)}
   def handle_async(:look_at_branch, result, socket), do: {:noreply, Branch.looked(socket, result)}
+  def handle_async(:push_branch, result, socket), do: {:noreply, Branch.pushed(socket, result)}
 
   def handle_async(:find_index, result, socket) do
     {to, socket} = Find.loaded(socket, result)
@@ -1416,6 +1427,62 @@ defmodule BtAttachWeb.NextLive do
         </button>
         <button type="button" class="btn" phx-click="cancel_edit">Cancel</button>
         <span class="mute small">Live as soon as you accept it. On disk when you save.</span>
+      </div>
+    </form>
+    """
+  end
+
+  attr :editing, :map, required: true
+  attr :error, :string, required: true
+  # As for `editor/1`, for the comment.
+  attr :running, :any, required: true
+
+  # The comment of a class: text, so without the editor for code.
+  defp comment_editor(assigns) do
+    ~H"""
+    <form
+      id={"edit-#{@editing.rev}"}
+      class="edit"
+      phx-submit="accept"
+      phx-change="draft"
+      phx-hook="KeyboardShortcuts"
+      data-shortcuts={Jason.encode!(%{"mod+s" => "submit"})}
+    >
+      <textarea
+        id={"edit-src-#{@editing.rev}"}
+        name="source"
+        class="field"
+        aria-label={"Comment of #{elem(@editing.key, 0)}"}
+        rows="5"
+        phx-debounce="300"
+        phx-update="ignore"
+        phx-mounted={JS.focus()}
+      >{Phoenix.HTML.Form.normalize_value("textarea", @editing.text)}</textarea>
+      <.trouble :if={@error}>Not accepted. <.words text={@error} /></.trouble>
+      <div :if={@running} class="running" role="status">
+        <p class="amber">
+          {if @running.lines == [],
+            do: "The comment was removed while you were typing. Yours is not accepted.",
+            else: "The comment changed while you were typing. Yours is not accepted. Now it says:"}
+        </p>
+        <.code :if={@running.lines != []} lines={@running.lines} label="The comment as it is now" />
+      </div>
+      <div class="line">
+        <button
+          type="submit"
+          class="btn go"
+          name={@running && "over"}
+          value={@running && @running.version}
+          phx-disable-with="Accepting…"
+        >
+          <%= if @running do %>
+            Use mine
+          <% else %>
+            Accept <.key letter="S" />
+          <% end %>
+        </button>
+        <button type="button" class="btn" phx-click="cancel_edit">Cancel</button>
+        <span class="mute small">Markdown, without the <code>///</code>. On disk when you save.</span>
       </div>
     </form>
     """

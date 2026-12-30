@@ -872,11 +872,12 @@ handle_method_of_source_response(Other) ->
 -doc """
 The definition of `ClassName' as `Source' writes it (BT-6973): the header with its
 clauses and the `state:'/`field:' declarations, with their comments, and no method.
-Also each field with the text of its default value, or `none', in source order.
+Also each field with the text of its default value, or `none', in source order, and
+the `///' comment above the class without its marks, or `none'.
 Errors as for `resolve_class_span/3'.
 """.
 -spec class_definition_source(port(), binary(), atom() | binary()) ->
-    {ok, binary(), [{binary(), binary() | none}]} | {error, atom(), binary()}.
+    {ok, binary(), [{binary(), binary() | none}], binary() | none} | {error, atom(), binary()}.
 class_definition_source(Port, Source, ClassName) when
     is_binary(Source), (is_atom(ClassName) orelse is_binary(ClassName))
 ->
@@ -897,11 +898,11 @@ class_definition_source(_Port, _Source, _ClassName) ->
     {error, bad_argument, <<"class_definition_source: source/class must be binary or atom">>}.
 
 -spec handle_class_definition_source_response(term()) ->
-    {ok, binary(), [{binary(), binary() | none}]} | {error, atom(), binary()}.
+    {ok, binary(), [{binary(), binary() | none}], binary() | none} | {error, atom(), binary()}.
 handle_class_definition_source_response(#{
-    status := ok, definition := Definition, fields := Fields
-}) when is_binary(Definition), is_list(Fields) ->
-    {ok, Definition, Fields};
+    status := ok, definition := Definition, fields := Fields, comment := Comment
+}) when is_binary(Definition), is_list(Fields), is_binary(Comment) orelse Comment =:= none ->
+    {ok, Definition, Fields, Comment};
 handle_class_definition_source_response(#{status := error, reason := _} = Resp) ->
     reason_error(Resp);
 handle_class_definition_source_response(Other) ->

@@ -14,7 +14,7 @@ a connection with a given access grant, through a real session shell and the rea
 -include("beamtalk_ws_state.hrl").
 
 -import(beamtalk_edited_project, [
-    in_project/2, request/4, eval/3, save_method/5
+    in_project/2, load/2, request/4, eval/3, save_method/5
 ]).
 
 -define(AGENT, [read, change]).
@@ -123,6 +123,7 @@ no_edit_without_save(#{shell := Shell, tmp := Tmp} = Ctx) ->
     {ok, _, _, _} = eval(?PERSON, Ctx, <<"HoldNew removeFromSystem">>).
 
 started_processes(Ctx) ->
+    ok = load(Ctx, ["HoldEditor"]),
     all_wait(Ctx, [
         <<"[HoldMine compile: #m1 source: \"m1 => 11\"] fork">>,
         <<"Timer after: 1 do: [HoldMine compile: #m2 source: \"m2 => 22\"]">>,
@@ -131,6 +132,7 @@ started_processes(Ctx) ->
     ]).
 
 an_errors_text(Ctx) ->
+    ok = load(Ctx, ["HoldShown"]),
     Before = on_disk(Ctx, <<"HoldMine">>),
     Raise = <<"Error signal: \"x\" reason: (HoldShown edits: #m5)">>,
     ?assertEqual(error, element(1, eval(?AGENT, Ctx, Raise))),
@@ -138,9 +140,11 @@ an_errors_text(Ctx) ->
     ?assertEqual(Before, on_disk(Ctx, <<"HoldMine">>)).
 
 test_runs(Ctx) ->
+    ok = load(Ctx, ["HoldTest", "HoldProperty"]),
     all_wait(Ctx, [<<"HoldTest runAll">>, <<"HoldProperty runAll">>]).
 
 announcement_handlers(Ctx) ->
+    ok = load(Ctx, ["HoldEvent"]),
     all_wait(Ctx, [
         <<
             "a := Announcer new. "
@@ -167,6 +171,7 @@ all_wait(Ctx, Codes) ->
     ?assertEqual(Before, on_disk(Ctx, <<"HoldMine">>)).
 
 over_the_websocket(#{shell := Shell} = Ctx) ->
+    ok = load(Ctx, ["HoldShown"]),
     Before = on_disk(Ctx, <<"HoldMine">>),
     Send = fun(Jobs, Op, Params) ->
         State = #ws_state{

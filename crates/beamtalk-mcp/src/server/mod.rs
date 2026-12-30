@@ -393,7 +393,9 @@ impl BeamtalkMcp {
             ));
         }
         for route in router.map.values_mut() {
-            slim_schema(Arc::make_mut(&mut route.attr.input_schema), true);
+            let input = Arc::make_mut(&mut route.attr.input_schema);
+            slim_schema(input, true);
+            leave_out_null(input);
             if let Some(output) = route.attr.output_schema.as_mut() {
                 slim_schema(Arc::make_mut(output), false);
             }
@@ -410,16 +412,39 @@ fn add_note(result: &mut CallToolResult, note: String) {
     result.content.push(ContentBlock::text(note));
 }
 
+/// Say of an optional input only what it is, not that `null` stands for leaving it out. A
+/// `null` is still taken.
+fn leave_out_null(input: &mut serde_json::Map<String, serde_json::Value>) {
+    let Some(serde_json::Value::Object(properties)) = input.get_mut("properties") else {
+        return;
+    };
+    for property in properties.values_mut().filter_map(|v| v.as_object_mut()) {
+        if let Some(serde_json::Value::Array(values)) = property.get_mut("enum") {
+            values.retain(|value| !value.is_null());
+        }
+        if let Some(kind) = property.get_mut("type")
+            && let Some([one, null]) = kind.as_array().map(Vec::as_slice)
+            && null == "null"
+        {
+            *kind = one.clone();
+        }
+    }
+}
+
 /// Take out of a JSON schema what tells a caller nothing: the dialect (MCP's default),
-/// Rust's number formats and a `null` default. An output schema loses its descriptions
+/// Rust's number formats with the bound of an unsigned one, and a `null` or `false`
+/// default. An output schema loses its descriptions
 /// too: its field names say the same, and `docs/beamtalk-tooling.md` describes them.
 fn slim_schema(schema: &mut serde_json::Map<String, serde_json::Value>, descriptions: bool) {
     schema.remove("$schema");
     schema.remove("format");
-    if schema
-        .get("default")
-        .is_some_and(serde_json::Value::is_null)
-    {
+    if schema.get("minimum").and_then(serde_json::Value::as_u64) == Some(0) {
+        schema.remove("minimum");
+    }
+    if matches!(
+        schema.get("default"),
+        Some(serde_json::Value::Null | serde_json::Value::Bool(false))
+    ) {
         schema.remove("default");
     }
     if !descriptions {
