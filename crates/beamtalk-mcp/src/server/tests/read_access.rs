@@ -35,7 +35,7 @@ fn arguments(tool: &str) -> serde_json::Value {
         "complete" | "show_codegen" => serde_json::json!({"code": "1"}),
         "docs" | "read_class" => serde_json::json!({"class": "Counter"}),
         "inspect" => serde_json::json!({"actor": "<0.1.0>,Counter"}),
-        "list_packages" => serde_json::json!({"detail": true}),
+        "list_packages" => serde_json::json!({"readme": "stdlib"}),
         "package_classes" => serde_json::json!({"package": "stdlib"}),
         "precheck_method" => {
             serde_json::json!({"class": "Counter", "selector": "increment", "body": "1"})

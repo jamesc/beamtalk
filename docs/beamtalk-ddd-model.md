@@ -890,7 +890,7 @@ handle_info(check_idle, #state{enabled = true, max_idle_seconds = Max} = State) 
 - `WsHandler` (`beamtalk_ws_handler`): `stdin`, `run-entry`, `subscribe-logs`, `unsubscribe-logs`
 - `OpsSession` (`beamtalk_repl_ops_session`): `sessions`, `close`, `health`, `shutdown`
 - `OpsLoad` (`beamtalk_repl_ops_load`): `load-source`, `load-project`, `unload`, `save-native-source`, `save-section`
-- `OpsTools` (`beamtalk_repl_ops_tools`): `help`, `packages`, `package-classes`, `precheck-method`, `recheck-image`, `try-method`, `reload-class`, `load-path`: what a Beamtalk message answers, without evaluating code
+- `OpsTools` (`beamtalk_repl_ops_tools`): `help`, `packages`, `package-classes`, `package-readme`, `precheck-method`, `recheck-image`, `try-method`, `reload-class`, `load-path`: what a Beamtalk message answers, without evaluating code
 - `OpsEdit` (`beamtalk_repl_ops_edit`): `save-method`, `save-class`, `revert-method`, `revert-entries`, `reload-file`, `remove-method`, `remove-class`, `rename-class`, `rename-method` (edits go through the single owner of live-image edits, ADR 0157)
 - `OpsState` (`beamtalk_repl_ops_state`): `flush`, `changes`, `agent-turn`, `info`
 - `OpsActors` (`beamtalk_repl_ops_actors`): `interrupt`, `actors`, `inspect`, `kill`

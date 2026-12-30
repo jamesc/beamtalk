@@ -110,26 +110,32 @@ defmodule BtAttachWeb.Live.Next.Components do
   attr :try, :boolean, required: true, doc: "whether there is a Workspace to put an example in"
   attr :rows, :list, required: true, doc: "the classes a name can link to"
 
+  attr :methods, :any,
+    default: nil,
+    doc: "the methods it links to, as of `Code.see/3`; if `nil`, their classes instead"
+
   attr :named, :boolean,
     default: false,
     doc: """
-    for a text that is no doc comment: code that is a class's name opens it, and a block
-    without a language isn't Beamtalk
+    for a text that is no doc comment: code that is a class's name opens it, a block
+    without a language isn't Beamtalk, and an `@see` line is text
     """
 
   attr :all, :boolean, default: false, doc: "whether HTML comments are shown, too"
+  attr :address, :any, default: nil, doc: "as of `DocFormat.to_html/2`"
 
   @doc "The documentation of a class or a method, or another text in Markdown."
   def doc(assigns) do
     control = if assigns.try, do: &try_it(%{__changed__: nil, code: &1})
-    link = &class_link(assigns.rows, &1)
+    see = if not assigns.named, do: &see_link(assigns.rows, assigns.methods, &1)
     named = if assigns.named, do: &named_class(assigns.rows, &1)
 
     html =
       DocFormat.to_html(assigns.text,
         control: control,
-        class_link: link,
+        see: see || false,
         code_link: named,
+        address: assigns.address,
         bare_code: if(assigns.named, do: :text, else: :beamtalk),
         comments: assigns.all
       )
@@ -141,12 +147,17 @@ defmodule BtAttachWeb.Live.Next.Components do
     """
   end
 
-  defp class_link(rows, name) do
-    if Enum.any?(rows, &(&1["name"] == name)) do
-      assigns = %{__changed__: nil, name: name}
+  defp see_link(rows, methods, see) do
+    path =
+      if see.selector && methods,
+        do: methods[see.name],
+        else: Enum.any?(rows, &(&1["name"] == see.class)) && Paths.class(see.class)
+
+    if path do
+      assigns = %{__changed__: nil, name: see.name, path: path}
 
       ~H"""
-      <.link patch={Paths.class(@name)} class="link" phx-no-format>{@name}</.link>
+      <.link patch={@path} class="link" phx-no-format>{@name}</.link>
       """
     end
   end

@@ -1235,7 +1235,7 @@ defmodule BtAttachWeb.NextLive do
   # and sends the same name.
   defp method(assigns) do
     ~H"""
-    <.doc :if={!@editing} text={@method.doc} try={@try} rows={@rows} />
+    <.doc :if={!@editing} text={@method.doc} try={@try} rows={@rows} methods={@method.see} />
     <.editor :if={@editing} editing={@editing} error={@error} running={@running} />
     <.code
       :if={@method.source && !@editing}

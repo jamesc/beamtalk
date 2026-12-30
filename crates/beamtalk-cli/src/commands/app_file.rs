@@ -111,7 +111,7 @@ pub fn generate_app_file(
     hex_dep_names: &[String],
     alias_metadata: &[AliasMetadata],
     supervisor_class: Option<&str>,
-    fetched_from: Option<&str>,
+    fetched_from: Option<&FetchedFrom>,
 ) -> Result<()> {
     let app_content = format_app_file(
         manifest,
@@ -146,7 +146,7 @@ fn format_app_file(
     hex_dep_names: &[String],
     alias_metadata: &[AliasMetadata],
     supervisor_class: Option<&str>,
-    fetched_from: Option<&str>,
+    fetched_from: Option<&FetchedFrom>,
 ) -> String {
     let description = escape_erlang_string(
         manifest
@@ -224,15 +224,24 @@ fn format_supervisor_entry(supervisor_class: Option<&str>) -> String {
     })
 }
 
+/// Where `beamtalk.lock` says that a dependency came from: for a reader who
+/// wants to see the source of a package without a `repository`, and for the
+/// links in a README, which lead to the files of this commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FetchedFrom {
+    /// The page of the Git repository.
+    pub(crate) page: String,
+    pub(crate) commit: String,
+}
+
 /// Format the `{package_metadata, #{...}}` entry for the `.app` `env` section
 /// (BT-7367): what `[package]` says about the package for people, with only the
 /// keys it declares. `(Package named: "http") repository` and its siblings read
 /// it back. It is in `env` because OTP drops unknown keys of the application
 /// itself (such as `licenses`) when it loads one.
 ///
-/// `fetched_from` is not the package's word: it is the page of the Git
-/// repository that `beamtalk.lock` names for a dependency, for a reader who
-/// wants to see the source of a package without a `repository`.
+/// `fetched_from` and `fetched_commit` are not the package's word: see
+/// [`FetchedFrom`].
 ///
 /// Returns an empty string when there is none of them.
 ///
@@ -242,7 +251,7 @@ pub(crate) fn format_package_metadata_entry(
     licenses: &[String],
     repository: Option<&str>,
     documentation: Option<&str>,
-    fetched_from: Option<&str>,
+    fetched_from: Option<&FetchedFrom>,
 ) -> String {
     let binary = |text: &str| format!("<<\"{}\"/utf8>>", escape_erlang_string(text));
     let mut entries: Vec<String> = Vec::new();
@@ -260,7 +269,11 @@ pub(crate) fn format_package_metadata_entry(
         entries.push(format!("documentation => {}", binary(documentation)));
     }
     if let Some(fetched_from) = fetched_from {
-        entries.push(format!("fetched_from => {}", binary(fetched_from)));
+        entries.push(format!("fetched_from => {}", binary(&fetched_from.page)));
+        entries.push(format!(
+            "fetched_commit => {}",
+            binary(&fetched_from.commit)
+        ));
     }
     if entries.is_empty() {
         return String::new();
@@ -484,11 +497,16 @@ mod tests {
     #[test]
     fn test_format_app_file_writes_where_a_dependency_was_fetched_from() {
         let manifest = test_manifest("http", "0.1.0", None);
-        let page = Some("https://example.test/http");
+        let fetched = FetchedFrom {
+            page: "https://example.test/http".to_string(),
+            commit: "4f2a".to_string(),
+        };
+        let page = Some(&fetched);
         let result = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &[], None, page);
         assert!(
             result.contains(
-                "{package_metadata, #{fetched_from => <<\"https://example.test/http\"/utf8>>}}"
+                "{package_metadata, #{fetched_from => <<\"https://example.test/http\"/utf8>>, \
+                 fetched_commit => <<\"4f2a\"/utf8>>}}"
             ),
             "{result}"
         );

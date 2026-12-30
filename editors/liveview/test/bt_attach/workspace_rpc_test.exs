@@ -643,6 +643,22 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.project_text("README.md") == {:error, {:unexpected_reply, {:value, []}}}
     end
 
+    test "package_readme dispatches package-readme" do
+      asks = fn decoded ->
+        assert decoded == %{"op" => "package-readme", "package" => "http"}
+      end
+
+      reply = &{:value, %{"package" => "http", "text" => &1, "truncated" => &2}}
+      mock_rpc(decode_asserting(asks, reply.("# HTTP", true)))
+      assert Workspace.package_readme("http") == {:ok, %{text: "# HTTP", truncated: true}}
+
+      mock_rpc(decode_asserting(asks, reply.(:null, false)))
+      assert Workspace.package_readme("http") == {:ok, nil}
+
+      mock_rpc(decode_asserting(asks, {:value, []}))
+      assert Workspace.package_readme("http") == {:error, {:unexpected_reply, {:value, []}}}
+    end
+
     test "packages dispatches packages, and says when the reply is none" do
       asks = fn decoded -> assert %{"op" => "packages"} = decoded end
       mock_rpc(decode_asserting(asks, {:value, %{"packages" => [%{"name" => "http"}]}}))

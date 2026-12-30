@@ -15,6 +15,7 @@ use tracing::debug;
 use super::extractor::{ClassInfo, MethodInfo};
 use super::highlighter::highlight_beamtalk;
 use super::layout::{page_footer, page_header, write_hierarchy_tree};
+use super::see::{self, After, See, Target};
 
 // Re-export the shared implementation so `doc/highlighter.rs`, `doc/layout.rs`,
 // `doc/site.rs`, and tests in `doc/mod.rs` can still reach it via
@@ -38,7 +39,7 @@ pub(super) fn class_link(name: &str, classes: &HashMap<String, &ClassInfo>) -> S
 ///
 /// HTML comments are still stripped, but other HTML is passed through.
 pub(super) fn render_doc_trusted(doc: &str) -> String {
-    render_doc_inner(doc, true, None)
+    render_doc_inner(doc, true)
 }
 
 /// Render markdown doc comment as HTML.
@@ -50,27 +51,100 @@ pub(super) fn render_doc_trusted(doc: &str) -> String {
 /// Block-level HTML comments (`<!-- … -->`) are silently dropped so that
 /// license headers in README files do not appear in rendered output.
 pub(super) fn render_doc(doc: &str) -> String {
-    render_doc_inner(doc, false, None)
+    render_doc_inner(doc, false)
 }
 
 /// Render the doc comment of a class or a method as HTML.
 ///
-/// Like [`render_doc`], but each `@see` line starts on a line of its own, and the
-/// class it names is a link when it is one of `classes`.
-///
-/// The `LiveView` IDE has the same two rules (`BtAttach.DocFormat`);
-/// `tests/fixtures/doc_see_cases.json` has the cases both are tested with.
+/// Like [`render_doc`], but its `@see` lines are a list at the end, in which each
+/// class and method that is one of `classes` or in one is a link.
 pub(super) fn render_doc_comment(doc: &str, classes: &HashMap<String, &ClassInfo>) -> String {
-    render_doc_inner(doc, false, Some(classes))
+    let (body, sees) = see::split(doc);
+    let mut html = render_doc_inner(&body, false);
+    if !sees.is_empty() {
+        html.push_str("<h2>See also</h2>\n<ul class=\"see-also\">\n");
+        for see in &sees {
+            let _ = writeln!(html, "<li>{}</li>", see_html(see, classes));
+        }
+        html.push_str("</ul>\n");
+    }
+    html
+}
+
+fn see_html(see: &See, classes: &HashMap<String, &ClassInfo>) -> String {
+    let address = see.target.as_ref().and_then(|t| see_address(t, classes));
+    // The text can have code and links in it, as any other.
+    let mut line = match (&see.target, address) {
+        (Some(_), Some(address)) => format!("[{}]({address})", markdown_escape(&see.name)),
+        (Some(_), None) => markdown_escape(&see.name),
+        (None, _) => see.name.clone(),
+    };
+    match &see.after {
+        After::Nothing => {}
+        // A keyword selector has its colon.
+        After::About(about) if see.name.ends_with(':') => {
+            let _ = write!(line, " {about}");
+        }
+        After::About(about) => {
+            let _ = write!(line, ": {about}");
+        }
+        After::Then(then) if then.starts_with(['.', ',', ':', ';']) => line.push_str(then),
+        After::Then(then) => {
+            let _ = write!(line, " {then}");
+        }
+    }
+    // With a word before it, the text starts no block, such as a list or a fence.
+    let html = render_doc_inner(&format!("x {line}"), false);
+    let html = html.trim_end();
+    html.strip_prefix("<p>x ")
+        .and_then(|html| html.strip_suffix("</p>"))
+        .unwrap_or(html)
+        .to_string()
+}
+
+/// The page of a class, or the place on it of a method, which can be inherited.
+pub(super) fn see_address(
+    target: &Target,
+    classes: &HashMap<String, &ClassInfo>,
+) -> Option<String> {
+    let mut class = classes.get(&target.class)?;
+    let Some((selector, on_class)) = &target.method else {
+        return Some(format!("{}.html", class.name));
+    };
+    // No chain is longer than the number of classes, but one in a wrong source.
+    for _ in 0..classes.len() {
+        let methods = if *on_class {
+            &class.class_methods
+        } else {
+            &class.methods
+        };
+        if let Some(method) = methods.iter().find(|m| m.selector == *selector) {
+            let anchor = if *on_class {
+                method_anchor(&method.signature)
+            } else {
+                instance_anchor(class, method)
+            };
+            return Some(format!("{}.html#{anchor}", class.name));
+        }
+        class = classes.get(class.superclass.as_ref()?)?;
+    }
+    None
+}
+
+fn markdown_escape(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_ascii_punctuation() {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    escaped
 }
 
 /// Inner implementation shared by `render_doc`, `render_doc_comment` and
 /// `render_doc_trusted`.
-fn render_doc_inner(
-    doc: &str,
-    trusted: bool,
-    see_classes: Option<&HashMap<String, &ClassInfo>>,
-) -> String {
+fn render_doc_inner(doc: &str, trusted: bool) -> String {
     use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd};
 
     let options =
@@ -99,11 +173,6 @@ fn render_doc_inner(
         add_heading_ids(&events)
     } else {
         events
-    };
-
-    let events = match see_classes {
-        Some(classes) => format_see_lines(events, classes),
-        None => events,
     };
 
     let events = events.into_iter().filter_map(|event| match event {
@@ -209,59 +278,6 @@ fn add_heading_ids<'a>(events: &[pulldown_cmark::Event<'a>]) -> Vec<pulldown_cma
         }
         i += 1;
     }
-    out
-}
-
-/// Start each `@see` line on a line of its own, with its class as a link.
-fn format_see_lines<'a>(
-    events: Vec<pulldown_cmark::Event<'a>>,
-    classes: &HashMap<String, &ClassInfo>,
-) -> Vec<pulldown_cmark::Event<'a>> {
-    use pulldown_cmark::{CowStr, Event, Tag, TextMergeStream};
-
-    let mut out: Vec<Event<'a>> = Vec::with_capacity(events.len());
-
-    // A `_` in a name splits the text, so merge it first.
-    for event in TextMergeStream::new(events.into_iter()) {
-        let starts_line = matches!(
-            out.last(),
-            Some(Event::Start(Tag::Paragraph | Tag::Item) | Event::SoftBreak | Event::HardBreak)
-        );
-        let reference = match &event {
-            Event::Text(text) if starts_line => text
-                .strip_prefix("@see")
-                .filter(|rest| rest.starts_with(char::is_whitespace))
-                .map(|rest| rest.trim_start().to_string()),
-            _ => None,
-        };
-        let Some(reference) = reference else {
-            out.push(event);
-            continue;
-        };
-
-        if matches!(out.last(), Some(Event::SoftBreak)) {
-            out.pop();
-            out.push(Event::HardBreak);
-        }
-        let is_name_char = |c: char| c.is_ascii_alphanumeric() || c == '_';
-        let end = reference
-            .find(|c| !is_name_char(c))
-            .unwrap_or(reference.len());
-        let (name, rest) = reference.split_at(end);
-        let is_path = rest.starts_with('/')
-            || rest
-                .strip_prefix('.')
-                .is_some_and(|after| after.starts_with(is_name_char));
-        let is_class = classes.contains_key(name) && !is_path;
-        if is_class {
-            out.push(Event::Text(CowStr::Borrowed("@see ")));
-            out.push(Event::InlineHtml(CowStr::from(class_link(name, classes))));
-            out.push(Event::Text(CowStr::from(rest.to_string())));
-        } else {
-            out.push(event);
-        }
-    }
-
     out
 }
 
@@ -534,7 +550,7 @@ fn write_class_toc(html: &mut String, class: &ClassInfo) {
         );
     }
     for method in &class.methods {
-        let anchor = method_anchor(&method.signature);
+        let anchor = instance_anchor(class, method);
         let _ = writeln!(
             html,
             "<li><a href=\"#{anchor}\">{sig}</a></li>",
@@ -556,14 +572,16 @@ fn write_class_methods(
     if !class.class_methods.is_empty() {
         html.push_str("<h2>Class Methods</h2>\n");
         for method in &class.class_methods {
-            write_method_html_with_source(html, method, source, root, all_classes);
+            let anchor = method_anchor(&method.signature);
+            write_method_html_with_source(html, method, &anchor, source, root, all_classes);
         }
     }
 
     if !class.methods.is_empty() {
         html.push_str("<h2>Instance Methods</h2>\n");
         for method in &class.methods {
-            write_method_html_with_source(html, method, source, root, all_classes);
+            let anchor = instance_anchor(class, method);
+            write_method_html_with_source(html, method, &anchor, source, root, all_classes);
         }
     }
 }
@@ -598,18 +616,19 @@ fn write_method_html(
     method: &MethodInfo,
     all_classes: &HashMap<String, &ClassInfo>,
 ) {
-    write_method_html_with_source(html, method, None, None, all_classes);
+    let anchor = method_anchor(&method.signature);
+    write_method_html_with_source(html, method, &anchor, None, None, all_classes);
 }
 
 /// Render a method with a source file link.
 fn write_method_html_with_source(
     html: &mut String,
     method: &MethodInfo,
+    anchor: &str,
     source_file: Option<&str>,
     source_root: Option<&str>,
     all_classes: &HashMap<String, &ClassInfo>,
 ) {
-    let anchor = method_anchor(&method.signature);
     let _ = writeln!(html, "<div class=\"method\" id=\"{anchor}\">");
     html.push_str("<div class=\"method-header\">\n");
     let _ = writeln!(
@@ -644,6 +663,18 @@ fn write_method_html_with_source(
     }
 
     html.push_str("</div>\n");
+}
+
+/// The place on its class's page of an instance method, which can have the name of
+/// one on the class side.
+pub(super) fn instance_anchor(class: &ClassInfo, method: &MethodInfo) -> String {
+    let anchor = method_anchor(&method.signature);
+    let is_same = |other: &MethodInfo| other.signature == method.signature;
+    if class.class_methods.iter().any(is_same) {
+        format!("instance-{anchor}")
+    } else {
+        anchor
+    }
 }
 
 /// Generate an HTML anchor ID from a method signature.

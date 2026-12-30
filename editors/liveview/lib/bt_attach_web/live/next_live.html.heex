@@ -379,7 +379,7 @@
               running={Code.comment_instead(assigns)}
             />
           <% else %>
-            <.doc text={@page.doc} try={work?(@attached, @role)} rows={@rows} />
+            <.doc text={@page.doc} try={work?(@attached, @role)} rows={@rows} methods={@page.see} />
           <% end %>
           <details class="def">
             <summary>Definition</summary>
@@ -549,7 +549,7 @@
                 _ -> " of the standard library"
               end}
             </p>
-            <.doc text={a.doc} try={work?(@attached, @role)} rows={@rows} />
+            <.doc text={a.doc} try={work?(@attached, @role)} rows={@rows} methods={a.see} />
             <div class="open">
               <.code lines={a.lines} label={"Definition of #{@alias.name}"} />
             </div>
@@ -599,6 +599,8 @@
           package={@package}
           listed={ClassList.count(@places, @package.name, @project)}
           own={Home.own?(@project, @package.name)}
+          try={work?(@attached, @role)}
+          rows={@rows}
         >
           <%= if Home.own?(@project, @package.name) do %>
             <%= if unloaded?(@loading, @synced, @project, @rows) do %>
