@@ -623,21 +623,17 @@ pub struct CoreErlangGenerator {
 /// The one place reflected method source is produced from codegen's
 /// (peeled) tree; [`CoreErlangGenerator::as_written_method_source`] is this
 /// with the generator's own record and the method's own scope.
-///
-/// `text` is the method in the file, empty when it is not known: a comment that has no place
-/// in the layout is only there (BT-7486).
 pub(in crate::core_erlang) fn as_written_method_source(
     method: &beamtalk_core::ast::MethodDefinition,
     peeled: &beamtalk_core::ast::normalize::PeeledParens,
     scope: beamtalk_core::ast::normalize::PeelScope,
-    text: &str,
 ) -> String {
     if peeled.is_empty() && !beamtalk_core::ast::normalize::method_has_desugared_send(method) {
-        return beamtalk_core::unparse::unparse_method_of(method, text);
+        return beamtalk_core::unparse::unparse_method(method);
     }
     let mut written = method.clone();
     beamtalk_core::ast::normalize::restore_operand_parens_in_scope(&mut written, peeled, scope);
-    beamtalk_core::unparse::unparse_method_of(&written, text)
+    beamtalk_core::unparse::unparse_method(&written)
 }
 
 impl CoreErlangGenerator {
@@ -648,16 +644,10 @@ impl CoreErlangGenerator {
         method: &beamtalk_core::ast::MethodDefinition,
     ) -> String {
         let written = self.as_written_method(method);
-        let text = self
-            .source_text
-            .as_ref()
-            .and_then(|file| file.get(method.span.start() as usize..method.span.end() as usize))
-            .unwrap_or_default();
         as_written_method_source(
             &written,
             &self.peeled_parens,
             beamtalk_core::ast::normalize::PeelScope::of_method(method),
-            text,
         )
     }
 

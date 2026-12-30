@@ -451,7 +451,7 @@ refused_texts(Ctx) ->
             ?assert(says(Warnings, <<"// why">>)),
             flush(),
             ?assertEqual(Typed, read(Path)),
-            ?assertEqual(<<"a1b">>, eval([Class, " new one"]))
+            ?assert(eval([Class, " new one =:= \"a1b\""]))
         end},
         {"a method is saved as it was typed, and stays so", fun() ->
             {Class, Path} = file(Ctx, "RefusedMethod", ["\n  one => 1\n\n  two => 2\n"]),
@@ -468,20 +468,20 @@ refused_texts(Ctx) ->
             {value, #{<<"warnings">> := NotLaidOut}} = Flushed,
             ?assert(says(NotLaidOut, <<"// why">>)),
             ?assertEqual(header(Class, [One, "\n  two => 22\n"]), read(Path)),
-            ?assertEqual(<<"a1b">>, eval([Class, " new one"])),
+            ?assert(eval([Class, " new one =:= \"a1b\""])),
             %% What a browser shows, and sends back when the method is saved again.
-            Shown = eval(["(", Class, " >> #one) source"]),
-            ?assertNotEqual(nomatch, binary:match(Shown, <<"// why">>)),
+            ?assert(eval(["(", Class, " >> #one) source includesSubstring: \"// why\""])),
             save(Class, "three", "three=>3"),
             flush(),
             ?assertEqual(header(Class, [One, "\n  two => 22\n\n  three => 3\n"]), read(Path))
         end},
         {"a definition is saved as it was typed", fun() ->
             {Class, Path} = file(Ctx, "RefusedDefinition", ["\n  one => 1\n"]),
-            {_, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
-                definition(Class, "field: a=\"a{1 // why\n}b\"")
-            end),
-            ?debugVal(Warnings),
+            Typed = ["Value   subclass: ", Class, "\nfield: a=\"a{1 // why\n}b\""],
+            {ok, _, _, Warnings, _} = beamtalk_repl_eval:do_eval(
+                lists:flatten(Typed), beamtalk_repl_state:new()
+            ),
+            ?assert(says(Warnings, <<"// why">>)),
             flush(),
             ?assertEqual(
                 bin([

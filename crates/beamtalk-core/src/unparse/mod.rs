@@ -57,7 +57,9 @@ use crate::ast::{
     StandaloneMethodDefinition, StateDeclaration, StringSegment, TypeAliasDefinition,
     TypeAnnotation, TypeParamDecl,
 };
-use crate::source_analysis::method_span::{find_matching_definitions, resolve_in_module};
+use crate::source_analysis::method_span::{
+    find_matching_definitions, resolve_in_module, resolve_method_span,
+};
 use crate::source_analysis::{
     BYTE_ORDER_MARK, MethodSide, Severity, SpanResolveError, TokenKind, binary_binding_power,
     lex_with_eof, line_ending, parse, parse_method,
@@ -142,6 +144,32 @@ pub fn unparse_method_of(method: &MethodDefinition, source: &str) -> String {
         EmitLeadingComments::No,
         source.trim_end(),
     )
+}
+
+/// The method that `at` names in `file`, as [`unparse_method_of`] gives it, when its body has
+/// a comment that the layout has no place for. `None` for any other method (BT-7486).
+///
+/// `method` is the method as it was parsed in `file`, and `laid_out` its text.
+#[must_use]
+pub fn method_source_as_typed(
+    file: &str,
+    (class, side): (&str, MethodSide),
+    method: &MethodDefinition,
+    laid_out: &str,
+) -> Option<String> {
+    // Asked for each method of a class, so look for a lost comment before parsing.
+    let own = file.get(method.span.start() as usize..method.span.end() as usize)?;
+    if !own.contains("//") || unwritten_comments(own, laid_out).is_empty() {
+        return None;
+    }
+    let (span, _) = resolve_method_span(file, class, &method.selector.name(), side);
+    let span = span.ok()?;
+    let text = &file[span.start() as usize..span.end() as usize];
+    let mut own =
+        parse_clean_method(text).or_else(|| parse_standalone_method(text).map(|own| own.method))?;
+    own.is_class_method = method.is_class_method;
+    let kept = unparse_method_of(&own, text);
+    (kept != unparse_method(&own)).then_some(kept)
 }
 
 /// [`unparse_method`] with the `//` comments above the header, which are not
