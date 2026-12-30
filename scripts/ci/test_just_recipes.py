@@ -754,6 +754,21 @@ class SlowSuites(unittest.TestCase):
             self.names("docs/a.md", "Justfile"),
             ["test-corpus", "test-cli-slow", "check-release-build", "test-install"])
 
+    def test_a_gate_that_fails_names_its_suites(self):
+        script = Path(__file__).resolve().parent / "slow-suites.sh"
+        with tempfile.TemporaryDirectory() as root:
+            ci = Path(root) / "scripts/ci"
+            ci.mkdir(parents=True)
+            shutil.copy(script, ci)
+            gate = ci / "corpus-gate.sh"
+            for status, first in ((2, "just test-corpus"), (1, "just test-cli-slow")):
+                gate.write_text(f"#!/bin/sh\nexit {status}\n")
+                gate.chmod(0o755)
+                # There is no bt-ci here, so the other gates can't be read either.
+                run = subprocess.run([str(ci / script.name)], input="docs/a.md", text=True, capture_output=True, check=True)
+                self.assertEqual(run.stdout.splitlines()[0], first)
+                self.assertIn("just test-install", run.stdout)
+
 if __name__ == "__main__":
     unittest.main()
 

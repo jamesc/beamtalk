@@ -25,8 +25,9 @@ The repository is in `beamtalk`, on the branch of this task. Read its `AGENTS.md
   checkout. If something fails there, you get what failed: fix it by the rules below for work that comes back. So you
   needn't run all of `just ci-changed`.
 - **Slow suites:** five of them run nowhere before the merge. When your commit is ready, `just slow-suites` names those that
-  the change can break. Run each, and `just test-cli-slow` too if the change is about how a release starts or is upgraded. In your last
-  message name each with its result, or say why the change can't break it.
+  the change can break. Run each. Run `just test-cli-slow` too if the change is about how a release starts or is upgraded, how an escript
+  is built or runs, or how a client reaches a workspace over `ssh://`. In your last message name each with its result, or
+  say why the change can't break it.
 - **Never** skip or weaken a test, raise a timeout or add a retry to get green.
 - **If a test fails for a reason that isn't yours,** say so, and how you know: it fails on the untouched code too,
   or there is an issue about it. That it passes when it is run again is no proof, as a race that your change brought in
