@@ -29,8 +29,8 @@ fn an_object_value_may_be_the_class_object_a_metatype_parameter_asks_for() {
     );
 }
 
-/// The three places D11 covers, each written as `<value type> → <expected>`.
-/// `$V` is the type of the value, `$E` the one expected.
+/// The three places D11 covers: the name of the place and the methods that
+/// exercise it. `$V` is the type of the value, `$E` the one expected.
 const D11_PLACES: [(&str, &str); 3] = [
     (
         "argument",
