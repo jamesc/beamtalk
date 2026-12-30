@@ -109,7 +109,7 @@ Link new send: "abc"                 // => 3
 
 - A class that doesn't conform warns, with the missing selectors: `Integer class does not conform to Transport class`. As above, a class that the checker can't see completely isn't reported.
 - A `P class` value understands the `class` messages of `P` and those that every class answers. `new` on it answers a `P`, unless `P` declares its own `class new`.
-- `P class` fits `Class`, `Behaviour` and `Object`. A `Class` doesn't fit `P class`, but the compiler warns about it only for a local with a type, not for an argument or a return value.
+- `P class` fits `Class`, `Behaviour` and `Object`. A value typed `Class`, `Behaviour` or `Object` is accepted where `P class` is expected, without a warning, since it may hold such a class: as an argument, as a return value and for a local with a type. Only a field with a type warns.
 - `P class | Nil` narrows after an `isNil` check, `P class & Q class` requires both, and `P class` fits `Q class` if `P` has every selector of `Q`.
 - There are no type arguments: `Collection class`, not `Collection(E) class`.
 

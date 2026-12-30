@@ -29,6 +29,68 @@ fn an_object_value_may_be_the_class_object_a_metatype_parameter_asks_for() {
     );
 }
 
+/// The three places D11 covers, each written as `<value type> → <expected>`.
+/// `$V` is the type of the value, `$E` the one expected.
+const D11_PLACES: [(&str, &str); 3] = [
+    (
+        "argument",
+        "  take: t :: $E -> Object => t\n  probe: c :: $V -> Object => self take: c\n",
+    ),
+    ("return value", "  probe: c :: $V -> $E => c\n"),
+    (
+        "variable",
+        "  probe: c :: $V -> Object =>\n    v :: $E := c\n    v\n",
+    ),
+];
+
+fn d11_messages(place: &str, value: &str, expected: &str) -> Vec<String> {
+    let methods = place.replace("$V", value).replace("$E", expected);
+    analyse_type_messages(&format!(
+        "Protocol define: Pingable\n  ping -> Integer\n\n\
+         typed Object subclass: Probe\n{methods}"
+    ))
+}
+
+/// BT-7447: `Class`, `Behaviour` and `Object` follow D11 as an argument, a
+/// return value and an annotated variable, for `C class`, `P class` with a
+/// protocol `P`, and either in a union.
+#[test]
+fn a_class_value_fits_a_metatype_as_an_argument_a_return_value_and_a_variable() {
+    for (place, methods) in D11_PLACES {
+        for value in ["Class", "Behaviour", "Object"] {
+            for expected in [
+                "Integer class",
+                "Pingable class",
+                "Integer class | Nil",
+                "Pingable class | Nil",
+            ] {
+                let msgs = d11_messages(methods, value, expected);
+                assert!(
+                    msgs.is_empty(),
+                    "{place}: {value} into {expected}, got: {msgs:#?}"
+                );
+            }
+        }
+    }
+}
+
+/// BT-7447: an annotated variable still refuses a value that is no class
+/// object, and a class object of another class.
+#[test]
+fn a_variable_typed_as_a_metatype_still_refuses_an_instance_and_another_class() {
+    let (_, variable) = D11_PLACES[2];
+    for (value, expected) in [
+        ("Integer", "Integer class"),
+        ("Integer", "Pingable class"),
+        ("Integer", "Integer class | Nil"),
+        ("String class", "Integer class"),
+        ("String class", "Pingable class"),
+    ] {
+        let msgs = d11_messages(variable, value, expected);
+        assert_eq!(msgs.len(), 1, "{value} into {expected}, got: {msgs:#?}");
+    }
+}
+
 /// `beamtalk-http`: `merged :: RequestOptions := defaults merge: opts`. The
 /// annotated local is the narrowing cast (ADR 0147 § `Dictionary` to shape),
 /// and `defaults` is a map literal whose value type is the union of what the

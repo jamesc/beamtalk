@@ -13,7 +13,9 @@ use crate::ast::{Expression, TypeAnnotation};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::type_checker::TypeCx;
-use crate::semantic_analysis::type_checker::assignability::{Mode, assignable_in, fits_a_member};
+use crate::semantic_analysis::type_checker::assignability::{
+    Mode, assignable_in, fits_a_member, may_hold_class_object,
+};
 use crate::semantic_analysis::type_checker::diagnostic_facts::{
     AssignmentTypeMismatch, ClassObjectType, CrossObjectFieldMutation,
 };
@@ -146,9 +148,18 @@ impl TypeChecker {
                 .collect();
             let inferred_rest = (!inferred_instances.is_empty())
                 .then(|| InferredType::union_of(&inferred_instances));
-            // Widening: every member of the value fits the declared type.
+            // Widening: every member of the value fits the declared type. A
+            // `Class` value fits a declared class object (D11), as it does as
+            // an argument.
+            let judged_instances: Vec<InferredType> = inferred_instances
+                .iter()
+                .filter(|m| {
+                    !(has_class_object(declared_members) && Self::may_be_class_object(m, hierarchy))
+                })
+                .cloned()
+                .collect();
             let widening = refused_class_object.is_none()
-                && Self::instances_widen(&inferred_instances, declared, cx);
+                && Self::instances_widen(&judged_instances, declared, cx);
             // Narrowing escape hatch: every member of the declared type fits
             // some member of the value.
             let narrowing =
@@ -551,9 +562,9 @@ impl TypeChecker {
     /// Whether the declared class object `declared` narrows the value member
     /// `value` — the narrowing-assignment escape hatch of
     /// [`Self::detect_assignment_type_mismatch`] (`Tcp class | Nil` into
-    /// `Tcp class`), judged by the slot rule. Only a class-object member is
-    /// narrowed: a `Class` or `Object` value is not provably the class object
-    /// of a conformer. A protocol literal (`Meta{P}`, the protocol object) is
+    /// `Tcp class`), judged by the slot rule. A `Class`, `Behaviour` or
+    /// `Object` member is narrowed too: it may hold the class object (D11 in
+    /// `assignability.rs`). A protocol literal (`Meta{P}`, the protocol object) is
     /// narrowed by no class object: its `P class` spelling names the protocol
     /// metatype.
     fn class_object_narrows_into(
@@ -569,8 +580,15 @@ impl TypeChecker {
                 false
             }
             Some(_) => Self::metatype_assignable(declared, value, cx, Mode::Strict),
-            None => false,
+            None => Self::may_be_class_object(value, cx.hierarchy()),
         }
+    }
+
+    /// D11 for one member of an assigned value: whether its class is one a
+    /// class object may be an instance of ([`may_hold_class_object`]).
+    fn may_be_class_object(value: &InferredType, hierarchy: &ClassHierarchy) -> bool {
+        matches!(value, InferredType::Known { class_name, .. }
+            if may_hold_class_object(class_name, hierarchy))
     }
 
     /// BT-4714: the alias facts for `local := value`; `None` when a block may
