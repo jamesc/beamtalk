@@ -39,7 +39,7 @@ desktop/
                            ⌘/Ctrl+W so the old screens of an IDE of 0.11 can
                            close the focused editor tab with it;
                            elsewhere ⌘W closes the window, and ⌘P opens the
-                           list (⇧⌘P at the old screens);
+                           list (⇧⌘P at those screens);
                            ⌘Q is an own item too, so that it can ask first
                            while an agent works
       state.rs          AppState: AttachManager + spawned Child handles, and
