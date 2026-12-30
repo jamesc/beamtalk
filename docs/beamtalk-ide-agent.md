@@ -287,7 +287,7 @@ claude mcp login linear
 - **A server with many tools takes little of the agent's memory.** The agent gets the names of
   its tools and looks up a description when it needs one, which asks you nothing. Beamtalk's own
   tools are loaded from the start, if your Claude Code is 2.1.121 or newer; an older one looks
-  them up, too. So does the agent with the tools for its to-do list.
+  them up, too. With any version, the agent also looks up the tools for its to-do list.
 
 A change counts from your next message on. The menu below the box, where you choose the model,
 shows whether each server was reached.
