@@ -1267,7 +1267,7 @@ moved. Rejected: the per-position approach has had its chance.
 | 2 | `local_threading_producer` for loops, list-ops, `do:`, lookup selectors and (actor-only) opaque folds, with the §2 per-local lowering rule. Delete the assign-RHS and loop-body rebind paths for them. | o4, s1, s2, s9, corpus `do`/`fold`/`while`/… with `local_touch`. `.core` diffs limited to the listed set. |
 | 3 | Conditionals and `match:` families from context (§3). `on:do:`/`ensure:` as producers. Delete `lower_nested_vt_do` write-back and `rebind_threaded_vars_from_state`. **This is BT-3738.** | o1–o3, o5–o13, s7 in all contexts. |
 | 4 | `beamtalk_result:tryDo/2` and its conformance fixture; codegen arity choice (§5). | `tryDo:` probes. `local_touch` + `try_do` corpus. |
-| 5 | Close-out: `local_touch` into `Shapes::ENABLED`, un-`#[ignore]` both properties, `CV_CORPUS_CASES=500` green, remove Phase 0's allow-set diagnostic (*amended: retained, see Implementation Tracking § Remaining work at close-out; BT-3841*), flip every `PIN-BUG`, docs (`beamtalk-language-features.md` "What Works and What Doesn't" and the protected-region rule, `docs/agents/expanded.md` § State-Threading Codegen, `debugging.md` verifier table), build-time measurement. | CI. |
+| 5 | Close-out: `local_touch` into `Shapes::ENABLED`, un-`#[ignore]` both properties, `CV_CORPUS_CASES=500` green, remove Phase 0's allow-set diagnostic (*amended: retained, see Implementation Tracking § Remaining work at close-out; BT-3841*), flip every `PIN-BUG`, docs (`beamtalk-language-features.md` "What Works and What Doesn't" and the protected-region rule, `docs/development/state-threading.md`, `debugging.md` verifier table), build-time measurement. | CI. |
 
 Phases 2 and 3 land **with** the §2 per-local rule and the §1a sequencing
 fix already in from phase 1; shipping either producer without them would
@@ -1458,5 +1458,5 @@ needs its block rewritten to return the value rather than write the local.
   BT-3694, BT-912, BT-3493
 - Related ADRs: ADR 0041, ADR 0111, ADR 0118, ADR 0122, ADR 0128, ADR 0130
 - Documentation: `docs/beamtalk-language-features.md` § Control Flow and
-  Mutations; `docs/agents/expanded.md` § State-Threading Codegen;
+  Mutations; `docs/development/state-threading.md`;
   `docs/development/debugging.md` § ThreadedIr verifier

@@ -31,8 +31,8 @@ The repository is in `beamtalk`, on the branch of this task. Read its `AGENTS.md
 - **Never** skip or weaken a test, raise a timeout or add a retry to get green.
 - **If a test fails for a reason that isn't yours,** say so, and how you know: it fails on the untouched code too,
   or there is an issue about it. That it passes when it is run again is no proof, as a race that your change brought in
-  does that too. Name the test and what it printed. A failed model test (`*_model_tests`) is never run again until it
-  passes: `AGENTS.md` says what to do.
+  does that too. Name the test and what it printed. Don't repeat a failed model test (`*_model_tests`)
+  until it happens to pass: `AGENTS.md` says what to do.
 - **Long commands:** a build or a test suite can take many minutes, and there is time for it. Run it in the
   foreground, without a time limit of your own, and wait for its end. Your last message ends the stage, so
   don't write it before then.

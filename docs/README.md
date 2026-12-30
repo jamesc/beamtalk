@@ -127,11 +127,7 @@ Browse these for real-world usage patterns.
 
 ## Contributing
 
-See [AGENTS.md](../AGENTS.md) in the repository root for:
-- Development guidelines
-- Code conventions
-- How to add new features
-- Testing requirements
+See [AGENTS.md](../AGENTS.md) in the repository root for the rules for every change. Its last table names the guide for each kind of task.
 
 ---
 

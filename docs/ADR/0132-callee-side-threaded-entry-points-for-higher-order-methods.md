@@ -206,7 +206,7 @@ rejects". Enumerated from the §6 validator (`validators/local_threading.rs`
 - Late binding: a `self` send that is late-bound today must stay late-bound
   whatever block it carries. A send that reaches a subclass override when
   the block is pure and the lexical method when the block writes a local is
-  the BT-3666 → BT-3696 failure class (`docs/agents/expanded.md` § A
+  the BT-3666 → BT-3696 failure class (`docs/development/state-threading.md` § A
   state-threading fix is general or it is not a fix).
 - Hot code reload: a module compiled before this ADR and one compiled after
   it coexist in one node, and each class reloads alone. Neither direction
@@ -970,12 +970,12 @@ and the per-invocation gate makes one entry accept any mix.
 | 3 | **Callee frames: `Acc` capability per site.** Lift the trailing-family rejections for `Acc` at `Letrec` bodies, the search and keyed folds, arms holding a fold, `on:do:`/`ensure:` arms, bare and stored blocks (Tier 2 by containment with the `'__acc__'` nesting) and the NLR boundary; `Block`'s own intrinsics with a non-literal receiver or argument; `arity`/`respondsTo:` lowering. | I2 and the I9 intrinsic row; a per-site capability corpus (site × fold kind × body × position × tier mix), as BT-3827's; `.core` diff harness lists the expected diffs. | L |
 | 4 | **Late binding, processes, actors.** `safe_dispatch_threaded`, `class_self_send_threaded`, the threaded `dispatch/3` clause; the threaded `class_method_call` variant through `invoke_class_method/7` (I8); actor bodies as paired `dispatch/4` clauses and `'__sealed_'` functions with the `{Result, Acc}` reply; I3; the override lint (§6). | I3, I7 (late-bound), I8 pins; `hom_composability_actor.bt`, `self_send_hom_pool.bt`, `tier2stored_block_matrix_actor.bt` unchanged; `self_send_bench` before and after; the BT-3755 exemption in `local_threading.rs` reduced to the agreement test's non-overlap rule. | M |
 | 5 | **Natives, on demand.** For each Erlang-implemented HOM that should thread: an arity-`n+1` clause sharing the body (the `tryDo/2` shape), a hand-written metadata entry in the native facade, and a `.bt` conformance fixture asserting both arities agree on the raising and non-raising paths. The Erlang guideline. | Per native. | S each |
-| 6 | **Close-out.** Docs (`beamtalk-language-features.md` § What Works and What Doesn't, § Passing Blocks Through Class Methods; `docs/agents/expanded.md` § State-Threading Codegen; `debugging.md` verifier table; `erlang-guidelines.md`; `surface-parity.md`); ADR 0131 §6 and ADR 0128 §"Explicitly narrowed" amended to point here; flip every pin; final measurement; Status to Implemented. | CI. | S |
+| 6 | **Close-out.** Docs (`beamtalk-language-features.md` § What Works and What Doesn't, § Passing Blocks Through Class Methods; `docs/development/state-threading.md`; `debugging.md` verifier table; `erlang-guidelines.md`; `surface-parity.md`); ADR 0131 §6 and ADR 0128 §"Explicitly narrowed" amended to point here; flip every pin; final measurement; Status to Implemented. | CI. | S |
 
 Dependency order: 0 → 1 → 2 → 3 → 4; 5 and 6 after 4. Phase 1 lands with
 the verifier checks and the producer together; shipping a body without the
 producer, or the producer without the §6 narrowing for exact receivers,
-would reintroduce a silent path. The `expanded.md` proof rule is met as
+would reintroduce a silent path. The `state-threading.md` proof rule is met as
 follows: the invariant per scope kind is §2's table; each `VerifyError` is
 shown to fail on hand-built IR of the pending fixtures' shapes before its
 lowering exists (the fixtures themselves are compile errors today and have
@@ -1084,6 +1084,6 @@ callees before callers.
   `stdlib/test/fixtures/self_send_hom_pool.bt`
 - Documentation: `docs/beamtalk-language-features.md` § Control Flow and
   Mutations, § Passing Blocks Through Class Methods;
-  `docs/agents/expanded.md` § State-Threading Codegen;
+  `docs/development/state-threading.md`;
   `docs/development/architecture-principles.md` §6, §7;
   `docs/development/surface-parity.md`

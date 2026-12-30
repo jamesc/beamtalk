@@ -1,100 +1,111 @@
 # AGENTS.md - Beamtalk
 
-Instructions for AI coding agents. For full, detailed guidance, examples, and workflows see [`docs/agents/expanded.md`](docs/agents/expanded.md).
+Instructions for coding agents that work on the compiler, the runtime and the standard library. Beamtalk is a language in the style of Smalltalk and Newspeak. The compiler is written in Rust and generates Core Erlang, which `erlc` compiles to BEAM bytecode.
 
-Beamtalk is a Smalltalk/Newspeak-inspired language compiling to BEAM via Rust. The compiler generates Core Erlang, compiled to BEAM bytecode via erlc.
+**Repo:** owner `jamesc`, name `beamtalk`.
 
-**Repo:** Owner: `jamesc`, Repo: `beamtalk`
-
-## Essential Rules
-
-- **Verify Beamtalk syntax** before writing any new `.bt` or Erlang FFI code: grep for 3+ existing examples (`examples/`, `stdlib/`, `tests/`), then confirm against the language guide, `docs/guide-*.md` (index: `docs/beamtalk-language-features.md`). Never invent syntax or guess from Smalltalk memory.
-- **No duplicate implementations:** Before writing a helper/list/table, grep for an existing implementation of the same rule and import or extract it — never copy. "Module X sits below Y in the dependency graph" is not a reason to duplicate; extract a shared leaf module below both instead. Never write a "keep in sync"/"mirrors" comment without a test that enforces the invariant. A rule crossing the Rust/Erlang boundary needs a shared conformance fixture or code generation, not a comment. See `docs/development/architecture-principles.md` § Duplication & the Shared-Leaf-Module Pattern.
-- **Codegen:** All Core Erlang codegen uses the `Document` / `docvec!` + typed-leaf API (`leaf::atom`, `leaf::var`, `leaf::string_lit`, `leaf::int_lit`, `leaf::fname`, `leaf::binary_lit`, …). Never use `format!()` or string concatenation for Core Erlang fragments — not even atoms, arities, or map keys. Structure (`let`, `case`, `try`, `do`, `call`, `primop`) goes through the `beamtalk_cerl_doc::form` constructors (`let_in`, `case_of`/`clause`, `try_of_catch`, `seq`, `call`, `primop`), not `"let "` / `" in "` / `"catch <"` string literals; the shared try/wrap shapes are `try_catch_doc` and `wrap_and_reraise_doc` (`core_erlang/exception_forms.rs`). See `docs/ADR/0089-typed-document-leaves.md`.
-- **State-threading codegen:** Loops, conditionals, exception handling (`on:do:`/`ensure:`), list-op accumulators, gen_server actor-state routing, outer-local rebinds (a `ThreadedValue` prelude family decided by the one recognizer `threaded_locals_of`, ADR 0131) and NLR boundaries all lower through `ThreadedIr` as the emission input, verified by its `verify()` (`crates/beamtalk-codegen/src/core_erlang/threaded_ir/mod.rs`). General expression codegen stays AST-directed. The `on:do:` catch boundary (`OnDoCatch`) is a plain `try`/`catch` checked by `CatchNlrNotPassedThrough`, `CatchWithoutStateRestore` and `CatchFilterNotClosed`. A violated invariant is a `VerifyError`, reported via the shared `report_threaded_ir_verify_errors` helper — never add a new ad-hoc `debug_assert!` at a state-threading call site. **A state-threading fix is general or it is not a fix:** state the invariant for every scope kind, fix it in the `ThreadedIr` node lowering that owns the scope (never a per-call-site sync/refresh/commit or a new runtime reconciliation mechanism), add the `VerifyError` that fails on the repro before the fix, and prove it over a generated corpus rather than the repro; `PIN-BUG` tests cite an open issue and a fix flips every pin for it. See `docs/agents/expanded.md` § State-Threading Codegen, `docs/development/debugging.md` § ThreadedIr verifier and `docs/ADR/0111-lowered-ir-verifier-for-state-threading.md`.
-- **OTP window in CI:** A push to `main` and a pull request run the BEAM suites (`test-beam`, which includes Dialyzer, and `test-runtime`) on the **newest** OTP in `otp-support.toml` only; every other suite runs on the `.tool-versions` OTP. The full window runs nightly (`otp-window.yml`, called by `nightly.yml`), before a release (`release.yml` runs it if the commit has no green window, `bt-ci otp-window-green`), and on a PR that changes `otp-support.toml`, `.tool-versions` or `runtime/rebar.config*` (the `otp_window` gate in `ci.yml`'s `changes` job). So a green `main` has not run the older OTP. The suites' steps live once, in `.github/actions/beam-suite-*`; never copy them into a workflow. See `docs/development/testing-strategy.md` § What each channel has passed.
-- **Model failures:** A model test (`*_model_tests`, ADR 0162) failure is replayed and classified (runtime bug, contract gap, contract undecided, model bug), never re-run until green; a counterexample becomes an example test before its fix merges. See `docs/development/testing-strategy.md` § Model tests.
-- **Test timeouts:** A Linux Rust test still running after 120 s fails by name (`.config/nextest.toml`; split a slow test, never raise the limit). An EUnit test gets 5 s; a raise, `{timeout, N, Fun}`, needs a line in `scripts/ci/eunit-timeout-allowlist.txt` (`eunit-timeout<TAB>path<TAB>N raises: reason`, N exact; `just lint-eunit-timeouts`). Prefer a short timeout in the code under test or `beamtalk_test_wait`. See `docs/development/testing-strategy.md` § Test timeouts.
-- **Opt-in CI labels:** `label-checks.yml` starts every labelled check, and `by-label.yml` lists them. The Rust corpus tier (`just test-corpus`, ~33 runner-min) runs on a push to `main` and on a PR with `ci:corpus`. There is no merge queue yet: it is off until the move to the `beamtalk-lang` organization (BT-6069), so the queue pieces in `ci.yml`, `claude-review-queue.yml` and `scripts/ci/test_merge_queue.py` are dormant. Once the queue is on, it runs the tier whenever `scripts/ci/corpus-gate.sh` matches the queue entry's combined change, and the label is only for an early run. Add **`ci:corpus`** to see the tier before merge, e.g. for a state-threading lowering change, a `PIN-BUG` fix or a new or changed `*_corpus`/`*agreement*` test. Add **`ci:core-diff`** for a codegen refactor meant to leave generated Core Erlang unchanged, or **`core-diff:enforce`** to fail on any diff. `just core-diff` trusts its own base worktree's `mise.toml` itself; if it still cannot run, snapshot on `main`, snapshot on your branch and compare (testing-strategy.md § Corpus `.core` diff harness). Add **`ci:uat`** when the PR changes release machinery or the launcher (`scripts/ci/package-release.sh`, `scripts/install*`, `release.yml`, the `beamtalk` launcher, bundle layout, `otp-support.toml`, `uat-pr.yml` itself); its uat gate is informational and never required. `ci:uat` also runs the slow `beamtalk-cli` end-to-end tests of `full-env.yml` (`just test-cli-slow`, the 20 names in `slow_cli_test_names` in the Justfile). Its `test-install` and `test-cluster` never run on a PR: run `just test-install` for a change to the install layout and `just test-cluster` for one to the cluster or distribution code. All three run on a push to `main` and nightly, and none is a required check. Add `ci:uat` for a change to the install layout, `cli_release.rs`, or the `ssh://` transport (`cli_ssh.rs`, `beamtalk_process::ssh_run`). Run `just test-corpus` (and `just test-cli-slow` for `cli_release.rs` or `cli_ssh.rs`) locally either way. See `docs/development/testing-strategy.md` § Opt-in CI checks.
-- **Type annotations:** `::` (double-colon), never single `:`. E.g. `state: x :: Integer = 0`, `param :: Type -> ReturnType =>`.
-- **Returns (`^`):** Use `^` only for early/non-local returns, never on the last expression. Inside a block, `^` exits the *enclosing method* immediately (standard Smalltalk semantics, via throw/catch in codegen).
-- **Banned patterns:** `just lint-banned-patterns` (`scripts/ci/lint-banned-patterns.sh`, part of `just lint`/CI) keeps twenty-four patterns at zero, each with a shared replacement: hand-written `'beamtalk_message_dispatch':'send'(` or `form::call("beamtalk_message_dispatch", "send", …)` → `runtime_send_call` / `runtime_send_doc`; raw `json!({"op": …})` → `RequestBuilder`; `catch error:#{error := …}` in Erlang tests → `?assertBtError`; `erlang:unique_integer` in Erlang tests → `beamtalk_test_unique`; `"_build"` literal → `BuildLayout`; `os:putenv("HOME"` → `beamtalk_test_fs:with_tmp_home`; `ensure_all_started(compiler)` → `beamtalk_test_boot:compiler/0`; `.name == "self"` → `Expression::is_self()`; `superclass_chain(…).any(` → `is_subclass_of`; a call or probe of a module's `new` (`Module:new(…)`, `apply(Module, new, …)`, `function_exported(Module, new, …)`) in non-test runtime `.erl` → send `new`, or `beamtalk_class_instantiation:default_instance/1` for the generated constructor (ADR 0170); inline `try gen_server:stop` → `beamtalk_test_proc:stop/1` / `beamtalk_test_class:stop/1`; hand-written `'$beamtalk_class'` / `'__class_mod__'` / `'__skip_initialize__'` in non-test runtime `.erl`/`.hrl` → `?BT_CLASS_TAG_KEY` / `?BT_CLASS_MOD_KEY` / `?BT_SKIP_INITIALIZE_KEY`; a bare `set_var`/`remove_var("BEAMTALK_HOME"` in `beamtalk-cli` → `BeamtalkPaths::for_root` / `Env::from_pairs`; a process-environment or home-directory read under `beamtalk-cli/src/commands/` (`std::env::var`, `Env::from_process`, `home_dir`, `beamtalk_root_dir`) → take an `&Env` / `&BeamtalkPaths` argument that `main` resolved once (`beamtalk-cli/src/env.rs`; BT-6056; every command group is converted, so the allowlist holds no entry for it and a new read fails the lint); `Command::new("erl")` outside the builder → `beamtalk_process::erl::ErlCommand` (`probe`, `eval_probe`, `node`, `detached_workspace_node`, `build_worker`: one program resolution, epmd pin and environment policy; BT-6055); a type judged from its text in the type checker's `validation/`, `inference/`, `shape_assignability.rs`, `trait_expansion.rs` and `protocol_registry.rs` (a `type_name` / `*_ty` / `*_type` parameter typed `&str` or `&EcoString`, or `contains('|')` / `starts_with('#')` on a type or class name) → take the structured `InferredType` / `DeclaredType` and match its variant (`InferredType::selector_class()` for the class a send resolves through; ADR 0161). `chars_to_binary(io_lib:format(...))` with a `~p`/`~w` directive in non-test runtime `.erl` → `beamtalk_error:format_text/2` / `term_text/1`, which redact the secret fields of values (BT-6812); the lint sees only that spelling, so with `iolist_to_binary` or a bare `io_lib:format` redact a term that may hold a value yourself (`beamtalk_value_redaction:redact/1`). `~s` in non-test runtime `.erl`, or in Erlang text that Rust code runs → `~ts` (`~s` raises `badarg` or garbles text outside Latin-1), and `iolist_to_binary(io_lib:format("…~ts…"))` → `beamtalk_error:chars_to_binary/1` or `format_text/2`. A pdict read of the author key (`erlang:get('$beamtalk_author'`) or any reference to the `'$beamtalk_changelog_` keys in non-test runtime `.erl` → take `beamtalk_refactor_support:author()` as an argument, resolved once where the edit enters by `beamtalk_refactor_support:current_author_context/0` (ADR 0157). Erlang tests never hand-write a start-if-not-running `case whereis(X) of undefined -> {ok, _} = X:start_link() ...` block (use `beamtalk_test_boot:ensure_server/1,2,3`) and add no `sys:replace_state` or `ets:insert/delete` on a runtime-owned table; every `sys:get_state`/`sys:replace_state`, runtime-table `ets` access and runtime process-dictionary access in a test is `beamtalk_test_wait:sync/1` or carries `%% White-box: <reason>` (`just lint-test-hygiene`, `scripts/ci/lint-test-hygiene.escript`; existing sites sit in `scripts/ci/test-hygiene-allowlist.txt`, which only shrinks). Every test `timer:sleep`, and every `receive ... after N -> ok` that is only a wait, needs a `%% sleep: <why>` note on its line or the comment block above (`just lint-test-hygiene`; older sites are counted as `sleep` in `scripts/ci/test-hygiene-allowlist.txt`, which only shrinks). Wait with `beamtalk_test_wait`, never a new helper; a test of a timeout path passes a short timeout into the code under test (`beamtalk_test_boot:with_app_env/4` for an application-variable timeout) instead of waiting out the default. A genuine exception goes in `scripts/ci/banned-patterns-allowlist.txt` with a reason (a stale entry fails the check).
-- **Structured errors:** Use `#beamtalk_error{}` for all user-facing/public API errors. Internal helpers (e.g. `runtime/**/*.erl`) may use `{ok, V} | {error, R}` if translated at public boundaries.
-- **No image mechanics:** Keep Smalltalk's vocabulary, drop mechanisms that assume one live image. In new code, never add REPL-injected names, bootstrap-set singletons, or anything whose meaning differs between REPL, `beamtalk run`, `beamtalk test` and releases. Stateless services are sealed class-side facades; `current` must ask the runtime at call time; context-bound services raise a structured error, never `nil`. The existing `WorkspaceInterface`/`TranscriptStream` singletons predate this rule and will be removed as ADR 0129 (Accepted) is implemented; don't copy their pattern. See `docs/beamtalk-principles.md` §4.
-- **DNU:** An unrecognised message raises `does_not_understand` (`#beamtalk_error{}`). Use `respondsTo:` to check before calling.
-- **Blocks into class methods:** A class method, and any block passed into it, runs in the caller. Constructors (`new`, `startLink`, …) and runtime-fun class methods (e.g. from `ClassBuilder classMethods:`) are no exception; sealing plays no part, and a class has no process and no state of its own (ADR 0167, ADR 0153, ADR 0142). `self()`, the process dictionary and any resource the method creates are the caller's and end with it, and nothing is serialised. To keep an ETS table, port, link or timer, create it in an Actor's `initialize`. See `docs/guide-actors.md` § Passing Blocks Through Class Methods.
-- **Erlang logging:** OTP logger macros (`?LOG_ERROR`, …), never `io:format` or `logger:error()`. Set `domain` metadata in `init/1` via `logger:set_process_metadata(#{domain => [beamtalk, runtime]})` (`[beamtalk, stdlib]` for stdlib) so all calls inherit it.
-- **License headers:** All source **code** files (`.rs`, `.erl`, `.bt`, `.hrl`) need `Copyright 2026 James Casey` / `SPDX-License-Identifier: Apache-2.0`. Not on `.md` files.
-- **Test assertions:** Which form depends on the file. In expression tests (`.btscript`) and doc examples, assert with `// =>`; in `.btscript` files every expression needs one (even `// => _`), since no assertion means no execution. In a `TestCase` method `// =>` is an ordinary comment that asserts nothing (the compiler warns): use `self assert: actual equals: expected` and friends.
-- **Doc examples are run:** `just test-learn` runs every ` ```beamtalk ` block of `docs/learning/`, of the language guide (`docs/guide-*.md`) and of `beamtalk-tooling.md`, `beamtalk-agent-native-development.md`, `beamtalk-native-erlang.md`, `beamtalk-syntax-rationale.md`, `known-limitations.md`, `beamtalk-packages.md`, `beamtalk-upgrading.md` and `README.md`, in one REPL session per page. `// =>` is the REPL's display (`"abc"`, `#(1, 2, 3)`), `// => ERROR: text` asserts a failure, `_` is a wildcard, a second `//` annotates. A block is excluded only by `<!-- btskip: reason -->` on the line before its fence; the count is a ratchet in `scripts/ci/doc-skip-budget.txt` that must match exactly. Fix an example rather than marking it; never weaken it to pass. See `docs/development/testing-strategy.md` § Documentation Examples.
-- **Stdlib `///` examples are run:** `just test-stdlib-docs` runs every ` ```beamtalk ` block with a `// =>` line in the `///` comments of `stdlib/src/*.bt`, same runner, display form and marker as `test-learn`, but each block in a session of its own with the `stdlib/doc-fixtures/*.bt` receivers (`Counter`, `Point`) loaded. Write each example so it runs on its own (bind the variables it uses; no placeholder receivers). A block is excluded only by `/// <!-- btskip: reason -->` on the line before its fence (`BUG: <description>` when the example is right and the method is wrong); the count is a ratchet in `scripts/ci/stdlib-doc-skip-budget.txt`. Fix an example rather than marking it; never weaken it to pass. See `docs/development/testing-strategy.md` § Stdlib `///` Examples.
-- **Cross-platform temp paths:** Never hardcode `/tmp/`. Use `File tempDirectory` (BT) / `beamtalk_file:'tempDirectory'()` (Erlang) and concatenate, or prefer relative temp filenames in runtime EUnit tests. See `docs/development/testing-strategy.md`.
-- **Generated files:** Before editing `.app.src` or other generated artifacts, check if a build step owns them — `build_stdlib.rs` generates `beamtalk_stdlib.app.src`, so edit the generator.
-- **REPL output:** Confirm with the user before changing any REPL display value, prompt format, or output behaviour — it's usually intentional and covered by e2e tests.
-- **Surface parity:** When adding/modifying operations on any surface (CLI, REPL, MCP, LSP), update `docs/development/surface-parity.md`. Operations not labelled `surface-specific` must produce equivalent output across surfaces.
+This file holds what every task needs. **Before you start, read the documents that [the table at the end](#read-more-by-kind-of-task) names for your kind of task.** They hold rules too, and those rules are not repeated here.
 
 ## CI Commands
 
+You may run `just`, `cargo`, `rustc`, `rustfmt` and `git` without asking.
+
 ```bash
-just ci          # Everything ci.yml runs (minus the CI-only list in scripts/ci/ci-recipes.toml), independent groups in parallel. To change what CI runs (a job's recipes, a shard count, a path gate) edit scripts/ci/ci-table.toml, the one table CI and `just ci`/`just ci-changed` read; `just test-ci-ok` checks it against the workflows
-just ci-serial   # The same groups one after another
-just build       # Build Rust + Erlang runtime
-# CI builds once: ci.yml's `build` job builds the plain binaries, the runtime and the stdlib (`just build-plain`), runs the checks tied to them (verify-generated-builtins, run-check-cli-reference), packs (`just pack-plain`) and uploads; beside it `build-rust-tests` makes the nextest archive (`just pack-rust-tests`) and runs the doctests. Every test job `needs: build`, the ones that run Rust test binaries `build-rust-tests` too; each downloads, `just unpack-build`s and calls only `run-*` recipes. If one of the two fails, `ci-ok` is red on it and its consumers are skipped: fix that job (reproduce with `just build` and the failing recipe). If a consumer fails at the download, the artifacts (2 days) expired: re-run all jobs. A job that needs `build` never calls a recipe that has a `run-` form (`bt-ci ci-table check`). See docs/development/testing-strategy.md § The build job
-just pack-build  # Pack a finished `just build` into target/ci-build: rust-tests.tar.zst (nextest archive), bins.tar (plain `cargo build --bins`), beam.tar (runtime/_build, stdlib ebin). `just unpack-build DIR` restores `bins` and `beam` into a checkout at the same path (BT-6089, ADR 0159 step B)
-just run-test-bunit  # Run-only form: every `test-x` has a `run-test-x` (also `run-test-rust-shard N`, `-stdlib`, `-runtime`, `-examples`, `-repl-protocol`, `-mcp`, `-integration`, `-parity`, `-learn`, `-corpus`, `-hermetic-home`) that tests the build already in the tree, fails naming what is missing and never builds. `just test-x` is "build, then `run-test-x`". Use the run-only form after `just build` (`just ci` does) or after `unpack-build`; the Rust and integration ones also need the nextest archive (`just pack-rust-tests`, or the one `pack-build` made)
-just test        # Rust fast tier + stdlib + BUnit + runtime tests
-just test-rust-shard 1  # one `slice:i/N` shard of the Rust fast tier, as CI's `test-rust (i)` matrix job runs it (N = the `test-rust` row's `shards` in `scripts/ci/ci-table.toml`; `just check-rust-linux-partition` proves the shards cover every test once)
-just test-runtime # EUnit as N fresh nodes at once (N = cores, on Windows one fewer). A failure prints how to rerun its group or module; `just test-runtime-one-node` runs the suite as `rebar3 eunit` does, in one node, as the nightly does (BT-6084)
-just test-corpus # Rust slow tier: state-threading agreement/corpus proofs (~10 min); run when touching compiler crates (CI: a push to `main`, or a PR with `ci:corpus`; the merge queue is not on yet)
-just test-stdlib # Compiled language feature tests (~14s)
-just test-learn  # Run every unmarked ```beamtalk block of the learning guide and published reference pages (~75s)
-just test-stdlib-docs  # Run every `///` example with a `// =>` in stdlib/src (~2 min; CI: test-integration-b)
-just test-bunit  # BUnit TestCase tests
-just verify-threaded-ir  # ThreadedIr verify() over full stdlib + bootstrap-test corpus
-just test-repl-protocol  # REPL TCP-protocol tests (~50s); CI runs the integration suites as test-integration-a (REPL protocol) and test-integration-b (MCP, workspace integration, parity, learning guide, stdlib examples), both required via ci-ok
-just fmt         # Format all code
-just clippy      # Lints (warnings = errors)
-just dialyzer    # Erlang type checking
+just build               # Rust, Erlang runtime and stdlib
+just test                # Rust fast tier, stdlib, BUnit, runtime (about 5 min)
+just test-one NAME       # one Rust test by name
+just test-bunit          # tests of language features, stdlib/test/*.bt
+just test-stdlib         # expression tests of the bootstrap primitives
+just test-runtime        # EUnit tests of the Erlang runtime
+just test-repl-protocol  # REPL and workspace
+just test-parity         # CLI, REPL, MCP and LSP agree; also test-mcp, test-integration, check-surface-drift
+just test-learn          # examples in the guides; test-stdlib-docs for those in stdlib/src
+just test-corpus         # slow Rust tier (about 10 min): run it when you touch a compiler crate
+just slow-suites         # names the slow suites that your branch can break and a pull request doesn't run
+just fmt                 # format everything
+just lint                # all lints, with clippy and Dialyzer
+just ci-changed          # what CI runs, without the slow suites that your diff doesn't touch
+just ci                  # what CI runs, all of it (about 70 min on 4 cores)
 ```
 
-You may run `just`, `cargo`, `rustc`, `rustfmt`, and `git` without asking.
+Before you push, run `just fmt`, `just lint`, the suites of what you touched and those that `just slow-suites` names.
+
+## Essential Rules
+
+Each of these is a rule that no tool checks completely. What a lint reports is under [Lints](#lints).
+
+### For every change
+
+- **No duplicate implementations:** Before you write a helper, a list or a table, search for one that has the same rule, and import it or extract it. "Module X sits below Y" is no reason for a copy: put a shared module below both. Write no "mirrors" or "keep in sync" comment without a test that fails when the two differ. A rule on both sides of the Rust/Erlang boundary needs a shared conformance fixture or generated code. How: `docs/development/architecture-principles.md` § 6 and § 7.
+- **Dependencies between crates point down only:** `beamtalk-core` never imports `beamtalk-cli`, `beamtalk-lsp`, `beamtalk-codegen` or `beamtalk-language-service`.
+- **User input never panics:** no `unwrap()` on it. An operation for users returns `(Result, Vec<Diagnostic>)`.
+- **A new dependency needs a reason** in the commit message, and a security review.
+- **Structured errors:** Every error that the runtime or generated code shows a user is a `#beamtalk_error{}`. Helpers inside the runtime may use `{ok, V} | {error, R}` if the public boundary translates it.
+- **License headers:** Every `.rs`, `.erl`, `.hrl` and `.bt` file starts with `Copyright 2026 James Casey` and `SPDX-License-Identifier: Apache-2.0` as comments. `.md` files have none.
+- **Cross-platform temp paths:** Never write `/tmp/` in code or tests. Use `File tempDirectory`, in Erlang `beamtalk_file:'tempDirectory'()`.
+- **Generated files:** Don't edit them. Look for the generator first: `beamtalk_stdlib.app.src`, for example, comes from `build_stdlib.rs`.
+- **REPL output:** Ask the user before you change a displayed value, the prompt or other output of the REPL. It is usually intended.
+- **Surface parity:** An operation that you add or change on the CLI, the REPL, MCP or LSP also changes `docs/development/surface-parity.md`. It gives equivalent output on all of them, unless it is marked `surface-specific` there.
+
+### When you write Beamtalk
+
+- **Verify Beamtalk syntax** before you write `.bt` code or a call into Erlang: find three examples in `stdlib/`, `examples/` or `tests/`, then check the guide (`docs/beamtalk-language-features.md` lists the `docs/guide-*.md` pages). Never guess from Smalltalk. For example: `Actor subclass: Counter` (no `#`), `Point new: #{#x => 3}`, `self.x := self.x + 1` (there is no `+=`), `Counter spawn` for an actor, `//` for a comment, a new line and no `.` between statements.
+- **Returns (`^`):** Only to leave a method early. In a block, `^` leaves the method that the block is written in.
+- **Test assertions:** In `.btscript` files and doc examples `// => value` is the assertion, and in a `.btscript` file every expression needs one (`// => _` for any value). In a `TestCase` method it is only a comment: use `self assert: actual equals: expected`.
+- **Doc examples are run.** If one fails, correct the example or the code. Don't mark it as not run to get a green build, and don't weaken it.
+- **Blocks into class methods:** A class has no process and no state. A class method, a constructor included, and a block passed to it run in the caller's process. Create a table, port, link or timer that has to last in an Actor's `initialize`. More: `docs/guide-actors.md` § Passing Blocks Through Class Methods.
+- **No image mechanics:** Add no name that only the REPL knows, no singleton that a bootstrap step sets up, and nothing that means something else in the REPL, `beamtalk run`, `beamtalk test` and a release. A service without state is a sealed class with class methods. `current` asks the runtime when it is called. A service that needs a context raises a structured error without it, never `nil`. Why: `docs/beamtalk-principles.md` § 4.
+
+### When you write Erlang or generate code
+
+- **Erlang logging:** The OTP macros (`?LOG_ERROR`, …), never `io:format` or `logger:error()`. Set the `domain` metadata in `init/1`. How: `docs/development/erlang-guidelines.md` § Logging with OTP Logger.
+- **Codegen:** Build Core Erlang only from `Document`, `docvec!`, the typed leaves (`leaf::atom`, `leaf::var`, …) and the `form` constructors (`let_in`, `case_of`, `call`, …). Never `format!()` or joined strings, not even for an atom. More: `docs/development/erlang-guidelines.md` § Core Erlang Generation.
+- **State threading:** Read `docs/development/state-threading.md` before you touch loops, conditionals, `on:do:`/`ensure:`, folds, non-local returns, actor state or the assignment of outer locals, in `beamtalk-codegen` or in their rules in `beamtalk-core` (`block_facts.rs`, `state_threading_selectors.rs`, `validators/local_threading/`). It says what a pull request there has to show. A fix for one shape only is not accepted.
+- **OTP versions:** The code has to run on every version in `otp-support.toml`. A pull request tests the runtime on the newest only, the nightly on all.
+
+## Lints
+
+`just lint` prints file, line and what to use instead. Do what it says. If the lint has an allowlist, an exception goes there with a reason; in `.bt` files it is `@expect`. `lint-test-hygiene` accepts a reason in a comment (`%% sleep: <why>`, `%% White-box: <reason>`), and its allowlist only gets shorter. Each lint is described in `docs/development/lint-tools.md`. Those you will meet most:
+
+- `just lint-banned-patterns`: code that has a shared replacement (24 patterns, in Rust and Erlang).
+- `just lint-test-hygiene`: sleeps, waits and access to runtime internals in Erlang tests.
+- `just lint-eunit-timeouts`: an EUnit test that asks for more than 5 seconds.
+- `beamtalk lint` and the compiler: a `:` where a type needs `::`, a `^` that isn't needed, `// =>` in a `TestCase`, a constructor that creates a resource.
 
 ## Test Organization
 
 | Test needs... | Where |
 |---|---|
-| Bootstrap primitives (arithmetic, booleans, equality, strings) | `stdlib/bootstrap-test/*.btscript` |
-| Language features (collections, closures, regex, actors, etc.) | `stdlib/test/*.bt` (BUnit) |
-| Stateful tests with setUp/tearDown | `stdlib/test/*.bt` (BUnit) |
-| Workspace bindings, REPL commands, variable persistence | `tests/repl-protocol/cases/*.btscript` |
+| Language features (collections, closures, actors, …), `setUp`/`tearDown` | `stdlib/test/*.bt` (BUnit). **Use this for new tests** |
+| Bootstrap primitives that `TestCase` itself needs (arithmetic, booleans, equality, strings) | `stdlib/bootstrap-test/*.btscript` |
+| Workspace bindings, REPL commands, variables that stay between inputs | `tests/repl-protocol/cases/*.btscript` |
+| Runtime modules in Erlang | `runtime/apps/*/test/*_tests.erl` |
 
-Prefer `stdlib/test/*.bt` (BUnit TestCase) for new tests. Use `stdlib/bootstrap-test/` only for bootstrap-critical primitives.
-
-## Architecture
-
-- **DDD contexts:** Language Service, Compilation, Runtime, REPL.
-- **Dependencies flow down only** — `beamtalk-core` (Compilation: `ast`, `source_analysis`, `unparse`, `semantic_analysis`, `compilation`) never imports `beamtalk-cli`, `beamtalk-lsp`, `beamtalk-codegen` (Code Generation), or `beamtalk-language-service` (Language Service: `queries` + `language_service`) — the latter two depend on `beamtalk-core`, never the reverse, and it's cargo-enforced (a wrong-direction edge is a cyclic-package-dependency compile error). See `docs/development/architecture-principles.md` §1 and `docs/ADR/0117-beamtalk-core-crate-split.md`.
-- **Never** panic/`unwrap()` on user input, or add deps without justification.
-- **Always** return `(Result, Vec<Diagnostic>)` for user-facing operations.
+**If a model test (`*_model_tests`) fails,** don't repeat it until it happens to pass. Replay the saved counterexample and classify it: runtime bug, contract gap, contract undecided or model bug. It becomes an example test before the fix merges. How: `docs/development/testing-strategy.md` § When a model fails. A Rust test that takes over 120 seconds is split; the limit stays.
 
 ## Workflow
 
-- **Versioning & releases:** `VERSION` at repo root is the single source of truth; everything derives from it at build time. Don't hand-edit derived version strings. Full process: `docs/development/releasing.md`.
-- **Changelog:** Don't edit `CHANGELOG.md` in a pull request; parallel edits conflict. Write the entry in the PR description under a `## Changelog` heading: the section it belongs to (Breaking changes, Language, Standard Library, Runtime, Tooling or Internal), then the text for users, with the migration for a breaking change, or `none` for a change users can't notice. The daily documentation PR (`docs: daily refresh`) copies the entries into `CHANGELOG.md`; it, a release PR, and the version-bump PR after a promotion, which may add an empty `## Unreleased` section (`docs/development/releasing.md`, step 6), are the only ones that edit the file.
-- **Issues (Linear):** Project prefix `BT`. Always set labels `agent-state`, `item-area`, `issue-type`, `item-size`, and blocking relationships for dependencies. Include context, acceptance criteria, files to modify, and references. See `docs/agents/expanded.md` § Work Tracking for label lists and templates.
-- **Scope control:** Fix inline — formatting/typos in files you're touching, test failures from your changes. File follow-up issues for unrelated bugs, optimizations, or refactors not required for the task.
+- **Scope:** Correct in the same pull request what your change breaks, the documentation of what you add or change, and typos and formatting in files you touch. An unrelated fault that you come across is fixed there too if it is small, and named in the description. A larger one becomes an issue, and so do optimizations and refactors that the task doesn't need.
+- **Issues** are in Linear with the prefix `BT`. Put the number into commits and the title of the pull request. Labels and what an issue contains: `docs/development/issues.md`.
+- **Changelog:** Don't edit `CHANGELOG.md`; parallel edits conflict. Write the entry into the description of the pull request under `## Changelog`: the section (Breaking changes, Language, Standard Library, Runtime, Tooling or Internal), then the text for users, with the migration for a breaking change. Write `none` if users can't notice the change. Who does edit the file: `docs/development/releasing.md`.
+- **Opt-in CI labels:** Some checks run on a pull request only with a label: `ci:corpus` for state threading, `ci:core-diff` for a codegen refactor that changes no output, `ci:uat` for packaging, installer and launcher, `ci:all-platforms` for paths, processes and files. When to add which: `docs/development/testing-strategy.md` § Opt-in CI checks.
+- **Versioning & releases:** `VERSION` is the only place for the version. Don't edit versions derived from it.
+- **If you are stuck for 30 minutes,** stop. Say what you tried, show the error and ask.
 
-## Key References
+## Read more by kind of task
 
-| Resource | Location |
-|----------|----------|
-| Full agent guidelines | `docs/agents/expanded.md` |
-| Language spec | `docs/beamtalk-language-features.md` (index), `docs/guide-*.md` |
-| Architecture principles | `docs/development/architecture-principles.md` |
-| Rust guidelines | `docs/development/rust-guidelines.md` |
-| Erlang guidelines | `docs/development/erlang-guidelines.md` |
-| Common tasks | `docs/development/common-tasks.md` |
-| Debugging | `docs/development/debugging.md` |
-| Surface parity | `docs/development/surface-parity.md` |
-| Releasing | `docs/development/releasing.md` |
-| ADRs | `docs/ADR/` |
+| If you... | Read first |
+|---|---|
+| change Rust code | `docs/development/rust-guidelines.md` |
+| change Erlang code | `docs/development/erlang-guidelines.md` |
+| add a language feature, an AST node, a CLI command, a stdlib class or a recipe | `docs/development/common-tasks.md` |
+| write Beamtalk | `docs/beamtalk-language-features.md`, then the guide page it names |
+| change how state is threaded, in codegen or its rules in core | `docs/development/state-threading.md` |
+| write tests, or one fails (timeouts, model tests, doc examples) | `docs/development/testing-strategy.md`, the section for the kind of test |
+| change CI: jobs, shards, path gates, OTP versions | `docs/development/testing-strategy.md` § CI Pipeline |
+| look for the cause of a crash or a wrong result | `docs/development/debugging.md` |
+| add a crate, a module or a dependency | `docs/development/architecture-principles.md`, `docs/beamtalk-ddd-model.md` |
+| decide something about the language, the architecture, interoperability or behaviour that users see | `docs/ADR/README.md`, `docs/ADR/TEMPLATE.md` |
+| change an agent skill | `docs/development/common-tasks.md` § Changing an Agent Skill |
+| write or label an issue | `docs/development/issues.md` |
+| prepare a release | `docs/development/releasing.md` |

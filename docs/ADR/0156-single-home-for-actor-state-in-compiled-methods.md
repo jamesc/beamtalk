@@ -1337,7 +1337,7 @@ proposed phases for Option 1 (Option 2 shares 0 and 1):
 | 1 | Temporary compile flag: actor instance method bodies lower in cell mode. Add `OnDoCatch` snapshot/restore for every actor `on:do:`. Whole corpus compiles under both settings | Stdlib BUnit, REPL protocol, generated actor-closure corpus (260 + 6 cells) and `just verify-threaded-ir` agree under both |
 | 2 | Flip the default; delete `SyncedCall`, the bracket classification (keep `is_no_user_code_send` for late-field assignment) and the bracket-only `VerifyError`s with their `Fault`s and corpora, in the order of the tables above | `just ci`, `just test-corpus` |
 | 3 | Delete `Hybrid` and `BEAMTALK_CHECK_NLR_COMMIT`; rework `super_send/5`, `reflect_cell/2`, `adapt/1`; bump `module_abi`; change the meaning of the `threads_actor_state` flag | `just ci`, mixed-mode (old superclass/new subclass and reverse) cells |
-| 4 | Rename the REPL prefix to `Bindings`; update `docs/development/actor-state-cell.md`, `docs/agents/expanded.md` § State-Threading Codegen, `docs/development/debugging.md`, ADR 0137 and ADR 0111 amendment notes | Docs |
+| 4 | Rename the REPL prefix to `Bindings`; update `docs/development/actor-state-cell.md`, `docs/development/state-threading.md`, `docs/development/debugging.md`, ADR 0137 and ADR 0111 amendment notes | Docs |
 
 ## Implementation Tracking
 
@@ -1382,7 +1382,7 @@ BT-5919 and BT-5922 proceed independently: local, `Self` and REPL-binding thread
   [0146](0146-non-local-return-through-ensure.md),
   [0153](0153-remove-class-variables.md)
 - Documentation: `docs/development/actor-state-cell.md`,
-  `docs/agents/expanded.md` § State-Threading Codegen,
+  `docs/development/state-threading.md`,
   `docs/development/debugging.md` § ThreadedIr verifier
 - Code: `crates/beamtalk-codegen/src/core_erlang/{synced_call.rs,
   actor_state_access.rs,fault.rs,threaded_ir/{ir,emit,verify}.rs,
