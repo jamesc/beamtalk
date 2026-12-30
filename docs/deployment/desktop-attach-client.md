@@ -105,8 +105,8 @@ list there and pick another project. `beamtalk ide --app` opens the project of i
 folder instead. A project that you stopped in the list isn't started again: the app
 shows the list, with that project first, and Enter opens it.
 
-Over an open project you get the list with **⌘P**, or *File → Projects…*; elsewhere
-**Ctrl+P**. In the old screens, which print a value with that key, it is ⇧⌘P or
+Over an open project you get the list with a click on the project's name at the top
+left, or with **⌘P** or *File → Projects…*; elsewhere **Ctrl+P**. In the old screens, which print a value with that key, it is ⇧⌘P or
 Ctrl+Shift+P. The same key, Escape or a click into the project puts it away. Over a
 project that fills the whole screen on macOS, the list opens as a window of its own.
 
@@ -339,13 +339,13 @@ not run it, or any Beamtalk workspace, as a genuinely multi-user service.
   is up but something inside it is failing; *Show the log* in the row opens it. `launcher.log` is rotated
   automatically to prevent unbounded growth; `attach.log` accumulates
   across restarts.
-- **"Did not open: …"** — the row surfaces the
-  same failure taxonomy the workspace's `/readiness` endpoint reports:
-  `epmd_absent` (no local epmd — the workspace's own boot should have started
-  one; check `epmd -names`), `bad_cookie` (the on-disk cookie file no longer
-  matches what the workspace node is running with), or `dead_workspace` (the
+- **"Did not open: …"** — the row says why in plain words. The
+  technical reason is in `~/.beamtalk/launcher.log`, in the line "readiness failed":
+  `EpmdAbsent` (no local epmd — the workspace's own boot should have started
+  one; check `epmd -names`), `BadCookie` (the on-disk cookie file no longer
+  matches what the workspace node is running with), or `DeadWorkspace` (the
   workspace process isn't there any more — `beamtalk workspace status
-  <name>` will confirm). None of these should hang the picker; if attaching
+  <name>` will confirm). None of these should hang the list; if opening
   seems stuck past ~30s, that itself is worth filing as a bug.
 - **A program is not found** although your terminal finds it: see [How the app
   finds your programs](#how-the-app-finds-your-programs). `~/.beamtalk/launcher.log`
