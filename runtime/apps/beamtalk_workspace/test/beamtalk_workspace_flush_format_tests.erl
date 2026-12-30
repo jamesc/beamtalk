@@ -163,7 +163,9 @@ method_edits(Ctx) ->
                 "\n  one => 11\n\n  two => 22\n\n  three => 33\n"},
             {"a long line in a changed method", Three,
                 fun(C) ->
-                    save(C, "two", "two => self one printString ++ self three printString ++ \"!!\"")
+                    save(
+                        C, "two", "two => self one printString ++ self three printString ++ \"!!\""
+                    )
                 end,
                 "\n  one => 1\n\n"
                 "  two =>\n"
@@ -321,10 +323,12 @@ renames(Ctx) ->
                 fun(C) -> rename(C, aa, aLongerSelectorThanBefore) end},
             {"a shorter selector",
                 "\n  aSelectorThatIsLong => 1\n\n"
-                "  sum =>\n    self aSelectorThatIsLong + self aSelectorThatIsLong\n",
-                fun(C) -> rename(C, aSelectorThatIsLong, a) end},
-            {"an edit after a rename", "\n  aa => 1\n\n  sum => self aa + self aa + self aa\n",
-                fun(C) ->
+                "  sum =>\n    self aSelectorThatIsLong + self aSelectorThatIsLong\n", fun(C) ->
+                    rename(C, aSelectorThatIsLong, a)
+                end},
+            {"an edit after a rename", "\n  aa => 1\n\n  sum => self aa + self aa + self aa\n", fun(
+                    C
+                ) ->
                     rename(C, aa, aLongerSelectorThanBefore),
                     save(C, "aLongerSelectorThanBefore", "aLongerSelectorThanBefore=>2")
                 end},
@@ -353,7 +357,9 @@ renames(Ctx) ->
                 {_, Warnings} = Saved,
                 ?assert(says(Warnings, <<"another rename in this file is still pending">>)),
                 flush(),
-                ?assertNotEqual(nomatch, binary:match(read(Path), <<"self anotherLongerSelector">>)),
+                ?assertNotEqual(
+                    nomatch, binary:match(read(Path), <<"self anotherLongerSelector">>)
+                ),
                 ?assertEqual(3, eval([Class, " new sum"]))
             end},
             {"a longer class name", fun() ->
@@ -413,8 +419,8 @@ unformatted_files(Ctx) ->
             ?assertEqual(header(Class, Expected), read(Path))
         end}
      || {Name, Members, Edit, Expected} <- [
-            {"a changed method", "\n\n  one=>1\n\n\n  two=>2\n", fun(C) -> save(C, "two", "two=>3") end,
-                "\n\n  one=>1\n\n\n  two => 3\n"},
+            {"a changed method", "\n\n  one=>1\n\n\n  two=>2\n",
+                fun(C) -> save(C, "two", "two=>3") end, "\n\n  one=>1\n\n\n  two => 3\n"},
             {"a new method", "\n\n  one=>1\n\n\n  two=>2\n",
                 fun(C) -> save(C, "three", "three=>3") end,
                 "\n\n  one=>1\n\n\n  two=>2\n\n  three => 3\n"},
@@ -531,7 +537,9 @@ path(#{project := Project}, Class) ->
     ok = file:write_file(
         filename:join(Project, "beamtalk.toml"),
         "[package]\nname = \"bt7486\"\nversion = \"0.1.0\"\n\n"
-        "[format]\nline-length = " ?LINE_LENGTH "\n"
+        "[format]\nline-length = "
+        ?LINE_LENGTH
+        "\n"
     ),
     ok = filelib:ensure_path(filename:join(Project, "src")),
     filename:join([Project, "src", Class ++ ".bt"]).

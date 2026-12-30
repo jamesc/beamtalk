@@ -371,7 +371,9 @@ place_of_edit(Body, Entry, Span) ->
     end.
 
 -spec find_by_name(binary(), term()) ->
-    {ok, beamtalk_workspace_changelog:span(), binary()} | {error, atom(), binary()} | {error, term()}.
+    {ok, beamtalk_workspace_changelog:span(), binary()}
+    | {error, atom(), binary()}
+    | {error, term()}.
 find_by_name(Body, Entry) ->
     Class = beamtalk_workspace_changelog:entry_class(Entry),
     case beamtalk_workspace_changelog:entry_kind(Entry) of
