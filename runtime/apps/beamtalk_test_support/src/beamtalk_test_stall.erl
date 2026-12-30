@@ -71,7 +71,12 @@ phases(Ref, Mon, Deadline, Phases) ->
 -spec report(pid(), #{phases := phases(), cpu := integer(), start := integer()}) -> iolist().
 report(Test, #{phases := Phases, cpu := Cpu, start := Start}) ->
     Now = now_ms(),
-    Busy = [{P, Info} || P <- processes(), P =/= self(), Info <- busy(P, P =:= Test)],
+    %% The test first, then what runs or has messages waiting, then the latest: what the test
+    %% started. A node that ran other suites has many idle servers.
+    Busy = lists:sort([
+        {{P =/= Test, is_idle(Info), -Nr}, P, Info}
+     || {Nr, P} <- lists:enumerate(processes()), P =/= self(), Info <- busy(P, P =:= Test)
+    ]),
     [
         io_lib:format("~n--- slow test ~tp: ~b ms so far, ~b ms of CPU time in the node~n", [
             Test, Now - Start, Cpu
@@ -80,7 +85,7 @@ report(Test, #{phases := Phases, cpu := Cpu, start := Start}) ->
             statistics(run_queue_lengths), length(processes())
         ]),
         [io_lib:format("~ts: ~b ms~n", [Name, Took]) || {Name, Took} <- durations(Phases, Now)],
-        [describe(P, Info) || {P, Info} <- lists:sublist(Busy, ?MAX_PROCESSES)],
+        [describe(P, Info) || {_, P, Info} <- lists:sublist(Busy, ?MAX_PROCESSES)],
         "--- end of the slow test's report\n"
     ].
 
@@ -102,6 +107,10 @@ busy(Pid, IsTest) ->
                     lists:any(fun({M, _, _, _}) -> is_beamtalk(M) end, Stack),
             [Info || Works]
     end.
+
+-spec is_idle([{atom(), term()}]) -> boolean().
+is_idle([_, {_, Status}, {_, Queued}, _]) ->
+    Status =:= waiting andalso Queued =:= 0.
 
 -spec is_beamtalk(module()) -> boolean().
 is_beamtalk(Module) ->
