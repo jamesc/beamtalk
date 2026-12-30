@@ -116,7 +116,7 @@ impl BeamtalkMcp {
     /// Run `BUnit` tests.
     #[tool(
         description = "Run BUnit tests of a class, of a file, or all. This runs the project's code. \
-                       A long run goes on after the answer: then call test_result.",
+                       A long run goes on: then call test_result.",
         annotations(read_only_hint = false, destructive_hint = false),
         output_schema = rmcp::handler::server::common::schema_for_output::<TestRun>()
     )]
@@ -200,7 +200,7 @@ impl BeamtalkMcp {
 
     /// Wait for a test run that `test` started, or read what an ended one found.
     #[tool(
-        description = "Wait for a test run that goes on, or read an ended one. Without run, list the \
+        description = "Wait for a test run, or read an ended one. Without run, list the \
                        last ones.",
         annotations(read_only_hint = true)
     )]

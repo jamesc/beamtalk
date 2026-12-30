@@ -45,3 +45,32 @@ trailing_newline_is_not_a_line_test() ->
 inserted_middle_line_test() ->
     Ops = beamtalk_workspace_diff:ops(<<"a\nc">>, <<"a\nb\nc">>),
     ?assertEqual([{eq, <<"a">>}, {ins, <<"b">>}, {eq, <<"c">>}], Ops).
+
+%% A long text is not aligned line by line: a table for 30,000 lines on each side
+%% would take the node down (BT-7490). The same lines at both ends are kept.
+long_texts_test() ->
+    Middle = fun(Word) -> lists:duplicate(30000, [Word, <<"\n">>]) end,
+    Text = fun(Word) -> iolist_to_binary([<<"a\nb\n">>, Middle(Word), <<"z">>]) end,
+    Ops = beamtalk_workspace_diff:ops(Text(<<"old">>), Text(<<"new">>)),
+    ?assertEqual(
+        [{eq, <<"a">>}, {eq, <<"b">>}] ++
+            lists:duplicate(30000, {del, <<"old">>}) ++
+            lists:duplicate(30000, {ins, <<"new">>}) ++
+            [{eq, <<"z">>}],
+        Ops
+    ).
+
+%% Only added lines, at the end and in the middle: no line counts twice.
+long_text_with_added_lines_test() ->
+    Lines = [integer_to_binary(N) || N <- lists:seq(1, 600)],
+    Text = fun(Of) -> iolist_to_binary(lists:join(<<"\n">>, Of)) end,
+    Kept = [{eq, Line} || Line <- Lines],
+    ?assertEqual(
+        Kept ++ [{ins, <<"600">>}],
+        beamtalk_workspace_diff:ops(Text(Lines), Text(Lines ++ [<<"600">>]))
+    ),
+    {Start, End} = lists:split(300, Lines),
+    ?assertEqual(
+        lists:sublist(Kept, 300) ++ [{ins, <<"x">>}] ++ lists:nthtail(300, Kept),
+        beamtalk_workspace_diff:ops(Text(Lines), Text(Start ++ [<<"x">>] ++ End))
+    ).

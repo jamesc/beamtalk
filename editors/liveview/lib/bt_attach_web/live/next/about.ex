@@ -153,6 +153,7 @@ defmodule BtAttachWeb.Live.Next.About do
   def name(%{class: class, selector: selector}), do: "#{class} » #{selector}"
 
   @doc "Where a text comes from that is selected in the editor."
+  def edited(%{key: {class, "comment", nil}}), do: "the comment of #{class}, not accepted yet"
   def edited(%{key: {class, _side, nil}}), do: "a new method of #{class}, not accepted yet"
 
   def edited(%{key: {class, side, selector}}),

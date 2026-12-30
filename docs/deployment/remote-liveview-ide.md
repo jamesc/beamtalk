@@ -111,6 +111,9 @@ line above every page says so. Without a project it opens on the first class.
   nothing is committed to a branch that the page didn't show yet. The page doesn't go to
   another branch that exists already, because that changes files under the running program:
   stop the project, switch in the terminal and start it again.
+  *Push* sends the branch to the one of the same name on its remote, and *Open pull request*
+  then opens the page for one, or the one that is open, in your browser (GitHub and GitLab,
+  and other servers that print a link). See [Pushing from the IDE](#pushing-from-the-ide).
   *Fold all* leaves a line for each class and each such edit.
   *Callers to check* lists the methods that no longer fit what they call, because that
   changed since; the method itself says so too. The page also says when an accepted edit goes to its
@@ -166,6 +169,38 @@ seconds, then less and less often, down to twice a minute. An edit you have open
 **Tell us what you think:** open an issue at
 [github.com/jamesc/beamtalk/issues](https://github.com/jamesc/beamtalk/issues) and say
 that it is about `/next`.
+
+## Pushing from the IDE
+
+*Push* in Changes runs your own `git push`, with your Git configuration and the sign-in that
+Git has on this machine: a credential helper (as on macOS and Windows, or the one that
+`gh auth login` sets up), a key without a passphrase, or an ssh agent. It runs the
+repository's `pre-push` hook, for at most 15 minutes, and shows what a failed one printed.
+
+- A push is never forced. If the branch on the remote has commits that you don't have,
+  nothing is sent; get them in a terminal first.
+- A push to the main branch of the remote asks once more. So does one to a remote that
+  doesn't say which branch that is, as an empty one.
+- In a clone of a single branch (`--single-branch` or `--depth`) *Push* stays on the page
+  after a push of another branch, because Git keeps no note of that one there.
+- A remote that is set up as a mirror, or that pushes to several addresses, is refused.
+- Git can't ask you anything there. If it needs a password, a passphrase or a yes to an
+  unknown host, the push fails and shows the command for a terminal. Run it there once.
+- The IDE keeps no token and asks for none. The page for the pull request opens in your
+  browser, with the sign-in you have there.
+
+The IDE uses the ssh agent that it was started with (`SSH_AUTH_SOCK`). On macOS an app
+started from the Dock has the one of the system. On Linux an app started from the desktop
+has one only if the session sets it. A credential helper that needs the session's D-Bus, as
+the one for the GNOME keyring does, isn't reached, because the project runs with a cleared
+environment; use ssh or a terminal there. A hook finds only the programs
+that are on the IDE's `PATH`, which is short in an app started from the Dock.
+
+**An IDE that others can reach doesn't push.** With a sign-in (OIDC), or listening beyond
+the machine (`BT_ATTACH_BIND_IP`), whoever is let in would push with the keys of the person
+at the machine. The page shows the command for a terminal instead, and the server refuses
+the push as well. New branches and commits work there as before. The agent has no tool for
+branches, commits or pushes.
 
 ## The shape
 

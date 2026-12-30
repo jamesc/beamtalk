@@ -488,6 +488,29 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   defp version(source) when source in [nil, "stub => nil"], do: "none"
   defp version(source), do: "v#{:erlang.phash2(source)}"
 
+  def save_class_comment(class, comment, base_version, _author) do
+    if base_version in [nil, version(class_comment(class))] do
+      record({:save_class_comment, class, comment})
+      put_class_comment(class, comment)
+      {:ok, class}
+    else
+      {:error, stale_edit()}
+    end
+  end
+
+  @doc "Test helper: the comment that a class has from now on; `nil` for none."
+  def put_class_comment(class, comment), do: put({:comment, class}, {:is, comment})
+
+  @doc "Test helper: with `true`, no class says any more which version its comment has."
+  def hide_comment_version(flag) when is_boolean(flag), do: put(:hide_comment_version, flag)
+
+  defp class_comment(class) do
+    case get({:comment, class}) do
+      {:is, comment} -> comment
+      nil -> "The #{class} class.\n\n## Overview\nA stubbed class comment."
+    end
+  end
+
   @doc "Test helper: the reply of every later `save_method/4` (nil = success)."
   def put_save_result(reply), do: put(:save_result, reply)
 
@@ -904,7 +927,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
     get(:git_branch) ||
       with {:ok, status} <- get(:git_status) || {:ok, default_git_status()},
-           do: {:ok, %{name: status.branch, remote: nil, main: nil}}
+           do:
+             {:ok,
+              %{name: status.branch, remote: nil, main: nil, unpushed: 0, page: nil, command: nil}}
   end
 
   @doc "Test helper: seed the branch, its remote and that remote's default branch."
@@ -914,6 +939,14 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     record({:git_new_branch, name})
     get(:git_new_branch_result) || {:ok, %{name: name, hook: nil}}
   end
+
+  def git_push(branch, main_too) do
+    record({:git_push, branch, main_too})
+    get(:git_push_result) || {:ok, %{pushed: true, remote: "origin", main: "main", page: nil}}
+  end
+
+  @doc "Test helper: seed the answer of `git_push/2`."
+  def set_git_push(result), do: put(:git_push_result, result)
 
   @doc "Test helper: seed the answer of `git_new_branch/1`."
   def set_git_new_branch(result), do: put(:git_new_branch_result, result)
@@ -1384,7 +1417,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
          %{"name" => "limit", "default" => "10", "has_default" => true},
          %{"name" => "probe", "default" => :null, "has_default" => class == "Sampled"}
        ],
-       "comment" => "The #{class} class.\n\n## Overview\nA stubbed class comment.",
+       "comment" => class_comment(class) || :null,
+       "comment_version" =>
+         if(get(:hide_comment_version), do: :null, else: version(class_comment(class))),
        # BT-2578: `Subprocess` / `Headless` stand in for native: classes (ADR
        # 0056) so the "Erlang backend" badge + native pane can be
        # exercised (`Subprocess` has shipped source, `Headless` does not); every

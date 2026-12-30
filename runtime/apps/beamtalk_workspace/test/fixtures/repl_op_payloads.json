@@ -921,6 +921,21 @@
         }
       }
     },
+    "save-class-comment": {
+      "op": "save-class-comment",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "class": "Counter",
+          "replaced": "none",
+          "version": "0f1e2d3c4b5a6978"
+        }
+      }
+    },
     "save-method": {
       "op": "save-method",
       "response": {
@@ -1224,8 +1239,11 @@
         ],
         "value": {
           "branch": "fix/withdraw",
+          "command": "git push -u origin refs/heads/fix/withdraw:refs/heads/fix/withdraw",
+          "main": "main",
+          "page": null,
           "remote": "origin",
-          "main": "main"
+          "unpushed": 1
         }
       }
     },
@@ -1307,6 +1325,23 @@
         "value": {
           "branch": "fix/withdraw",
           "hook": null
+        }
+      }
+    },
+    "git-push": {
+      "op": "git-push",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "branch": "fix/withdraw",
+          "main": "main",
+          "page": "https://github.com/ada/bank/compare/main...fix/withdraw?expand=1",
+          "pushed": true,
+          "remote": "origin"
         }
       }
     },

@@ -44,6 +44,12 @@ const MCP_SAVE_CLASS_AUTHOR: Author<'static> = Author {
     kind: AuthorKind::Agent,
 };
 
+/// The `ChangeLog` author of an MCP `change_class_comment`.
+const MCP_CHANGE_CLASS_COMMENT_AUTHOR: Author<'static> = Author {
+    name: "mcp:change_class_comment",
+    kind: AuthorKind::Agent,
+};
+
 /// The `ChangeLog` authors of the MCP refactor tools (BT-5728).
 const MCP_REMOVE_METHOD_AUTHOR: Author<'static> = Author {
     name: "mcp:remove_method",
@@ -767,6 +773,28 @@ impl ReplClient {
             class, selector, class_side,
         ))
         .await
+    }
+
+    /// Send a `browse-class-definition` operation: a class's definition, its comment and
+    /// the comment's version.
+    pub async fn class_definition(&self, class: &str) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::browse_class_definition(class))
+            .await
+    }
+
+    /// Send a `save-class-comment` operation: give a class a new comment (BT-7490).
+    /// Never resent and recorded as an agent's, like [`save_method`](Self::save_method).
+    pub async fn save_class_comment(
+        &self,
+        class: &str,
+        comment: &str,
+        base_version: &str,
+    ) -> Result<ReplResponse, String> {
+        let request = RequestBuilder::from_version(
+            RequestBuilder::save_class_comment_by(class, comment, MCP_CHANGE_CLASS_COMMENT_AUTHOR),
+            base_version,
+        );
+        self.send_with_timeout(&request, eval_io_timeout()).await
     }
 
     /// Send a `try-method` operation: install a method that `flush` never

@@ -115,7 +115,7 @@ pub struct ShowCodegenParams {
 #[derive(Debug, Default, serde::Deserialize, schemars::JsonSchema)]
 pub struct InterruptParams {
     /// The number of the test run to stop (BT-7497).
-    #[schemars(description = "Number of a test run")]
+    #[schemars(description = "Of a test run")]
     pub run: Option<u64>,
 }
 
@@ -140,7 +140,7 @@ pub struct TestParams {
     #[schemars(description = "A .bt file; runs its TestCase classes")]
     pub file: Option<String>,
     /// Report what the run cost (BT-6061).
-    #[schemars(description = "Also report the time and the slowest methods")]
+    #[schemars(description = "Also report the slowest methods")]
     #[serde(default)]
     pub profile: bool,
     /// The base seed of the run's properties (ADR 0163).
@@ -152,9 +152,7 @@ pub struct TestParams {
     #[serde(rename = "propertyCases", alias = "property_cases")]
     pub property_cases: Option<u64>,
     /// A replay token from a failing property.
-    #[schemars(
-        description = "Token of a failed property: runs only that case, so give no class or file"
-    )]
+    #[schemars(description = "Token of a failed property: runs only that case; no class or file")]
     #[serde(rename = "propertyReplay", alias = "property_replay")]
     pub property_replay: Option<String>,
     /// The run doesn't end when the call is cancelled or the connection is gone (BT-7497).
@@ -384,7 +382,7 @@ pub struct SaveMethodParams {
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct ReadMethodParams {
     /// Name of the class that defines the method.
-    #[schemars(description = "The class that defines it, not one that inherits it")]
+    #[schemars(description = "Not one that only inherits it")]
     pub class: String,
     /// Method selector — accepted with or without a leading `#`.
     #[schemars(description = "")]
@@ -393,6 +391,29 @@ pub struct ReadMethodParams {
     #[serde(default)]
     #[schemars(description = "Default \"instance\"")]
     pub side: Option<MethodSide>,
+}
+
+/// Parameters for the `read_class` MCP tool.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct ReadClassParams {
+    /// Name of the class.
+    #[schemars(description = "")]
+    pub class: String,
+}
+
+/// Parameters for the `change_class_comment` MCP tool (BT-7490).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct ChangeClassCommentParams {
+    /// Name of the class.
+    #[schemars(description = "")]
+    pub class: String,
+    /// The new comment, plain text.
+    #[schemars(description = "The whole comment, without \"///\"")]
+    pub comment: String,
+    /// The version of the comment that the edit started from. Required, so that nobody's
+    /// change is overwritten unseen.
+    #[schemars(description = "From read_class or the last change; \"none\" without a comment")]
+    pub base_version: String,
 }
 
 /// Parameters for the `try_method` MCP tool (ADR 0082 Phase 3).

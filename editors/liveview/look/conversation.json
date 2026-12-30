@@ -1,0 +1,24 @@
+{
+  "How does a task end when its agent never reports a result?": [
+    {"text": "I'll look at how a run ends first."},
+    {"tool": "mcp__beamtalk__search_classes", "input": {"query": "RunAttempt"}, "result": "RunAttempt (src/run/run_attempt.bt)\nRunAttemptTest (test/run/run_attempt_test.bt)"},
+    {"tool": "mcp__beamtalk__get_class", "input": {"name": "RunAttempt"}, "result": "Actor subclass: RunAttempt\n  state: run :: Run\n  state: deadline :: Integer = 0\n  state: agent :: Nil | Pid = nil"},
+    {"tool": "Grep", "input": {"pattern": "ended:", "path": "src/run"}, "result": "src/run/run_attempt.bt:212:  ended: reason =>\nsrc/run/run_attempt.bt:640:    self ended: #time"},
+    {"tool": "Read", "input": {"file_path": "docs/stage-contract.md"}, "result": "# The contract of a stage\n\nA stage gets a task and ends with one of three results."},
+    {"tool": "mcp__beamtalk__get_method", "input": {"class": "RunAttempt", "selector": "noSuchSelector:withAnother:"}, "result": "RunAttempt has no method noSuchSelector:withAnother:. Near it: ended:, end", "error": true},
+    {"tool": "mcp__beamtalk__evaluate", "input": {"code": "RunAttempt superclass"}, "result": "Actor"},
+    {"text": "There are **three ways** for it to end, and none of them waits forever:\n\n1. The agent's program ends without a result. `RunAttempt` notices that it is gone and counts the attempt as failed.\n2. The time is up. The limit comes from the blueprint, or else from `workerDefaults`.\n3. Somebody stops the task.\n   - On the page of the task\n   - With `willow stop 12`\n\nWhat each of them leaves behind:\n\n| How it ends | State | Tried again | What a person sees |\n|---|---|---|---|\n| Program gone | `#failed` | up to `maxAttempts` times | the last lines of the log |\n| Time is up | `#failed` | no | \"It took longer than 40 minutes\" |\n| Stopped | `#cancelled` | no | who stopped it, and when |\n\nThis is the place in `RunAttempt`:\n\n```beamtalk\nended: reason =>\n  self.agent isNil ifTrue: [^nil]\n  // The log is closed first, so that its last lines are in it.\n  self.log close\n  self.run attemptEnded: (AttemptEnd reason: reason at: DateTime now)\n```\n\n> A task whose run failed three times waits for a person. See [the contract of a stage](https://github.com/jamesc/beamtalk-willow/blob/main/docs/stage-contract.md).\n\nShall I show you where the limit is read?"}
+  ],
+  "Yes, and try it with a small value": [
+    {"tool": "mcp__beamtalk__evaluate", "input": {"code": "limit := 40 * 60\nlimit printString"}, "result": "\"2400\"", "ask": true},
+    {"text": "It is `2400` seconds. The value is read once, when the run starts, so a change counts from the next run on."}
+  ],
+  "Can you write an issue about the missing log line?": [
+    {"tool": "Glob", "input": {"pattern": "src/journal/**/*.bt"}, "result": "src/journal/journal.bt\nsrc/journal/journal_event.bt"},
+    {"text": "I have no tool for the issue tracker here. This is the text to paste:\n\n```markdown\n## The log leaves out why a run ended\n\n**What happens:** a run that ends by its time limit says *failed* and nothing more.\n\n- [ ] Write the reason as the last line of the log\n- [ ] Show it on the page of the task\n\n| Reason | Text |\n|---|---|\n| time | It took longer than 40 minutes |\n```\n\nA command shows the same from the terminal:\n\n```sh\nwillow log 12 --follow | grep -i \"ended\"\n```\n\n### What I left out\n\nThe names of the people who stopped a task are in the journal, at `/var/lib/willow/factories/my-factory/journal/2026-12/01a29f6c-3bc7-738d-b105-9b018d9f0914.jsonl`. I would not put them into an issue."}
+  ],
+  "Make the limit longer": [
+    {"text": "I'd run this first."},
+    {"tool": "mcp__beamtalk__save_method", "input": {"class": "RunAttempt", "selector": "limitInMinutes", "side": "instance", "body": "limitInMinutes -> Integer =>\n  // Forty minutes, unless the blueprint says something else.\n  self.run blueprint at: \"maxMinutes\" ifAbsent: [40]"}, "result": "Saved", "ask": true}
+  ]
+}

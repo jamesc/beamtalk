@@ -260,6 +260,16 @@
       ],
       "optional": []
     },
+    "git-push": {
+      "access": "save",
+      "required": [
+        "branch"
+      ],
+      "optional": [
+        "main_too",
+        "ssh_auth_sock"
+      ]
+    },
     "git-revert-file": {
       "access": "save",
       "required": [
@@ -612,6 +622,18 @@
       "optional": [
         "author",
         "author_kind"
+      ]
+    },
+    "save-class-comment": {
+      "access": "change",
+      "required": [
+        "class",
+        "comment"
+      ],
+      "optional": [
+        "author",
+        "author_kind",
+        "base_version"
       ]
     },
     "save-method": {
@@ -1137,8 +1159,11 @@
       "status[]": "string",
       "value": "object",
       "value.branch": "string",
+      "value.command": "string",
       "value.main": "string",
-      "value.remote": "string"
+      "value.page": "null",
+      "value.remote": "string",
+      "value.unpushed": "number"
     },
     "git-commit": {
       "id": "string",
@@ -1193,6 +1218,18 @@
       "value": "object",
       "value.branch": "string",
       "value.hook": "null"
+    },
+    "git-push": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.branch": "string",
+      "value.main": "string",
+      "value.page": "string",
+      "value.pushed": "boolean",
+      "value.remote": "string"
     },
     "git-stage": {
       "id": "string",
@@ -1598,6 +1635,16 @@
       "value": "object",
       "value.path": "string",
       "value.source": "string"
+    },
+    "save-class-comment": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.class": "string",
+      "value.replaced": "string",
+      "value.version": "string"
     },
     "save-method": {
       "id": "string",

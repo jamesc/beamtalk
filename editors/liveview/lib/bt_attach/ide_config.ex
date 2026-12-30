@@ -152,7 +152,7 @@ defmodule BtAttach.IdeConfig do
   end
 
   @doc """
-  Whether a new conversation starts in Confirm or in Auto: `[agent]` / `start = "auto"`. All else
+  Whether a new conversation starts with *Asks first* or in *Auto*: `[agent]` / `start = "auto"`. All else
   is `:confirm`.
   """
   @spec agent_start(String.t()) :: :confirm | :auto
@@ -176,6 +176,30 @@ defmodule BtAttach.IdeConfig do
   def agent_may(path \\ default_path()) do
     may = table(agent_table(path)["may"])
     Map.new(@may, &{&1, choice(may[&1])})
+  end
+
+  @doc """
+  What counts for the agent now, `agent_may/1` with its doubts: also `:unknown`, which asks in
+  Auto too, where `:ask` doesn't. What can't be read could be an `:off`, so it is `:unknown`: a
+  value that is none of the three; and all but an `:off` when the file can't be read, or a name
+  in `[agent.may]` is none of these. Read before each question, as `agent_mcp/1`.
+  """
+  @spec agent_rights(String.t()) :: %{String.t() => :ask | :allow | :off | :unknown}
+  def agent_rights(path \\ default_path()) do
+    may =
+      with {:ok, file} <- read_file(path),
+           %{} = agent <- Map.get(file, "agent", %{}),
+           %{} = may <- Map.get(agent, "may", %{}),
+           do: may,
+           else: (_ -> nil)
+
+    clear? = may != nil and Map.keys(may) -- @may == []
+
+    Map.new(@may, fn key ->
+      value = Map.get(may || %{}, key, "ask")
+      sure? = value == "off" or (clear? and known?(:may, key, value))
+      {key, if(sure?, do: choice(value), else: :unknown)}
+    end)
   end
 
   @doc """

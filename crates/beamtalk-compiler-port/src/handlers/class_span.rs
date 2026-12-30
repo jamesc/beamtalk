@@ -52,8 +52,8 @@ pub(crate) fn handle_resolve_class_span(request: &Map) -> Term {
 /// `class_name` as `source` writes it, without its methods.
 ///
 /// Response on success: `#{status => ok, definition => <<...>>, fields =>
-/// [{Name, Default}, ...]}`, where `Default` is the text of the default value or
-/// the atom `none`. Failures have the shape `resolve_class_span` gives them.
+/// [{Name, Default}, ...], comment => Comment}`, where `Default` is the text of the
+/// default value and `Comment` the `///` text above the class, or the atom `none`. Failures have the shape `resolve_class_span` gives them.
 pub(crate) fn handle_class_definition_source(request: &Map) -> Term {
     use beamtalk_core::source_analysis::class_definition_source;
 
@@ -77,6 +77,13 @@ pub(crate) fn handle_class_definition_source(request: &Map) -> Term {
                 (atom("status"), atom("ok")),
                 (atom("definition"), binary(&found.definition)),
                 (atom("fields"), Term::from(List::from(fields))),
+                (
+                    atom("comment"),
+                    found
+                        .comment
+                        .as_deref()
+                        .map_or_else(|| atom("none"), binary),
+                ),
             ]))
         }
         Err(err) => class_span_error_response(&err),

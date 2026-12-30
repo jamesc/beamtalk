@@ -49,6 +49,7 @@ defmodule BtAttach.Facade do
     # patch (`Workspace changes revert:`). Both install/run code (compile +
     # ChangeLog mutation), so they are `:change` — Owner-only, like `save`.
     new_class: :change,
+    save_class_comment: :change,
     revert: :change,
     revert_entries: :change,
     # BT-5728: the editor's Remove Method / Remove Class / Rename actions, each
@@ -235,7 +236,7 @@ defmodule BtAttach.Facade do
     # indicator (memory↔disk). Read ops (`git_status`/`git_diff`/`git_log`/`git_branch`) are
     # pure inspection of the on-disk working tree — they run no user code — so
     # they are `:read`, safe for the Observer role. The mutating ops
-    # (`git_stage`/`git_unstage`/`git_commit`/`git_new_branch`/`git_revert_file`) shell out to
+    # (`git_stage`/`git_unstage`/`git_commit`/`git_new_branch`/`git_push`/`git_revert_file`) shell out to
     # system `git` to alter the index/working tree/history, so they are
     # `:save` — Owner-only, the same gate `flush` uses.
     git_status: :read,
@@ -246,6 +247,7 @@ defmodule BtAttach.Facade do
     git_unstage: :save,
     git_commit: :save,
     git_new_branch: :save,
+    git_push: :save,
     git_revert_file: :save,
     kill: :admin
   }
@@ -274,6 +276,7 @@ defmodule BtAttach.Facade do
     interrupt: ["interrupt"],
     save: ["save-method"],
     new_class: ["save-class"],
+    save_class_comment: ["save-class-comment"],
     revert: ["revert-method"],
     revert_entries: ["revert-entries"],
     remove_method: ["remove-method"],
@@ -347,6 +350,7 @@ defmodule BtAttach.Facade do
     git_unstage: ["git-unstage"],
     git_commit: ["git-commit"],
     git_new_branch: ["git-new-branch"],
+    git_push: ["git-push"],
     git_revert_file: ["git-revert-file"],
     kill: ["kill"]
   }
@@ -795,6 +799,16 @@ defmodule BtAttach.Facade do
       else: {:error, :invalid_params}
   end
 
+  # The comment of a class (BT-7490). `base_version` as for `:save`.
+  defp invoke(:save_class_comment, %{class: class, comment: comment} = params, ctx) do
+    base_version = Map.get(params, :base_version)
+
+    if is_binary(class) and is_binary(comment) and
+         (is_nil(base_version) or is_binary(base_version)),
+       do: client().save_class_comment(class, comment, base_version, audit_author(ctx)),
+       else: {:error, :invalid_params}
+  end
+
   # ADR 0082 Phase 5 (BT-2293): revert one pending in-memory method patch by its
   # `(class, selector)` — the binaries carried by a `Workspace changes` row.
   # `side` (ADR 0112, BT-3187) is the same row's `side` field, threaded through
@@ -937,6 +951,16 @@ defmodule BtAttach.Facade do
 
   defp invoke(:git_new_branch, %{name: name}, _ctx) do
     if is_binary(name), do: client().git_new_branch(name), else: {:error, :invalid_params}
+  end
+
+  # A push uses the sign-ins of the person at the workspace's machine, so it is not for a
+  # front that others can reach.
+  defp invoke(:git_push, %{branch: branch, main_too: main_too}, _ctx) do
+    cond do
+      BtAttach.Reach.beyond() != nil -> {:error, :push_not_here}
+      is_binary(branch) and is_boolean(main_too) -> client().git_push(branch, main_too)
+      true -> {:error, :invalid_params}
+    end
   end
 
   # `shown` is the version of the diff that the person was asked about.

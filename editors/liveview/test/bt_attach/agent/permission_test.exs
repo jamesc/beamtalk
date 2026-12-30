@@ -21,6 +21,43 @@ defmodule BtAttach.Agent.PermissionTest do
     assert decide("mcp__beamtalk__save_method", :auto) == :allow
   end
 
+  test "for class comments the settings decide, too" do
+    request = %{
+      "tool_name" => "mcp__beamtalk__change_class_comment",
+      "tool_input" => %{"class" => "Counter", "comment" => "Counts."}
+    }
+
+    decide = fn mode, may, allowed ->
+      Permission.decide(request, mode, MapSet.new(allowed), @reading, [], may)
+    end
+
+    ask = {:ask, "change_class_comment"}
+
+    for {value, in_ask, in_auto} <- [
+          {nil, ask, :allow},
+          {:allow, :allow, :allow},
+          {:unknown, ask, ask}
+        ] do
+      may = if value, do: %{"files" => value}, else: %{}
+      assert decide.(:ask, may, []) == in_ask
+      assert decide.(:auto, may, []) == in_auto
+      assert decide.(:ask, may, ["change_class_comment"]) == :allow
+    end
+
+    for mode <- [:ask, :auto, :wary] do
+      assert {:deny, reason} = decide.(mode, %{"files" => :off}, ["change_class_comment"])
+      assert Permission.refused?(reason)
+    end
+
+    # The key is about files and comments, and not about code.
+    code = %{request | "tool_name" => "mcp__beamtalk__save_method", "tool_input" => %{}}
+
+    for value <- [:off, :allow] do
+      may = %{"files" => value}
+      assert Permission.decide(code, :ask, MapSet.new(), [], [], may) == {:ask, "save_method"}
+    end
+  end
+
   test "its own tools ask only for what is outside the project, and others do not exist" do
     for mode <- [:ask, :auto],
         tool <- ["Read", "Grep", "Glob", "Bash", "mcp__mail__send", "mcp__beamtalk", nil] do

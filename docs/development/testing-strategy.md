@@ -1496,6 +1496,17 @@ BT_WORKSPACE_COOKIE_FILE=~/.beamtalk/workspaces/NAME/cookie mix test --only
 workspace $(../../scripts/ci/liveview-workspace-test-files.sh)` from
 `editors/liveview`.
 
+**How the pages look (BT-7493).** `just look-check [PAGE...]` opens the IDE's pages with a clone
+of beamtalk-willow and a recorded conversation, in Chromium and WebKit, at 1280 and 390 pixels,
+light and dark, and reports by rules what looks broken, with pictures in `target/look/report`.
+The nightly's `look-check` job (`look-check.yml`) runs `just test-look-rules` and then every page.
+What it finds stands in one GitHub issue, "How the IDE looks: findings", which the first run
+without a finding closes. It doesn't run on pull requests, isn't in the `needs` of
+`publish-nightly`, and what it finds doesn't make it red: only a page that can't be opened, a failed
+build or a failed test of the rules does. A new page of the IDE gets a line
+in `editors/liveview/look/pages.js`; what is right in spite of a rule gets an exception there, with
+its reason. See [`scripts/look/README.md`](../../scripts/look/README.md).
+
 **Known coverage note — doc-comment rendering (BT-2558):** a method's
 documentation on the IDE's pages is covered at two seams —
 `beamtalk_repl_ops_browse_tests` asserts `browse-method-source` carries
@@ -2184,6 +2195,7 @@ list cannot go stale. Counts of tracked top-level entries: 99 before BT-6054, 80
 | `check-lint-parity.py`, `check-pins.py`, `check_docs_refs.py`, `check_env_docs.py`, `lint-unchecked-params.py`, `unchecked-reason-spellings.txt`, `check_long_lines.py`, `check_adr_status.py`, `test_check_adr_status.py`, `lint_retired_syntax.py`, `test_lint_retired_syntax.py`, `lint_duplicate_tests.py`, `test_lint_duplicate_tests.py`, `check_generated.py`, `test_check_generated.py`, `check_release_binaries.py`, `test_check_release_binaries.py` | lints of repository content (lint levels, tool pins, `long-line` findings in the stdlib and examples, doc references, environment variables, ADR status against the ADR index, retired Beamtalk syntax in docs, tests with identical bodies, files with a `GENERATED` header against their generator, the installer's binary list against `release-binaries.txt`; `unchecked-reason-spellings.txt` is the fixture the unchecked lint and the formatter's doc reflow both read). They read no workflow and decide no job or release, so they are outside the gating group; a candidate for a later port |
 | `corpus-gate.sh`, `slow-suites.sh`, `publish-guard.sh`, `publish-mode.sh`, `determine-version.sh`, `test-publish-guard.sh`, `test-determine-version.sh` | gating logic in bash, each with a bash test or a `test_merge_queue.py` or `test_just_recipes.py` pin. Not ported: a rewrite of the release path from bash to Python is a separate decision, so these are the open follow-ups of BT-6054 |
 | `advisory-scan.sh`, `check-archive-share.sh`, `check-rust-partition.sh`, `check-stdlib-class-beams.sh`, `coverage-check-threshold.sh`, `coverage-leg-timing.sh`, `dialyzer-specs.sh`, `dump-workspace-logs.sh`, `eunit-failure-summary.sh`, `liveview-server-smoke.sh`, `liveview-workspace-test-files.sh`, `stage-installer.sh`, `test-perf-smoke.sh`, `test-wire-payloads.sh` | thin wrappers: each drives external tools (`cargo`, `rebar3`, `npm`, `mix`, `find`, `escript`, `sha256sum`) in a fixed order and holds no rule of its own; `check-rust-partition.sh` calls `bt-ci nextest-partition` |
+| `findings-issue.sh` | keeps the one GitHub issue of a scheduled check (`advisory-scan.yml`, `look-check.yml`) with `gh`: opens, updates or closes it; what counts as a finding is the check's own to say |
 | `smoke-package.sh` | installs the packed linux-arm64 archive with the real installer and uses it (new project, tests, workspace, release); the nightly and a release run it on the ARM runner (BT-7443) |
 | `package-desktop-release.sh`, `package-liveview-release.sh`, `package-release.sh`, `publish-coverage-badge.sh`, `publish-rolling-release.sh`, `sign-macos-nested-binaries.sh`, `uat-dispatch-payload.sh`, `verify-macos-notarization.sh`, `verify-release-assets.sh`, `vscode-marketplace.sh` | release packaging and publishing: sequences of `tar`, `zip`, `gh`, `codesign`, `docker` that the release workflows call; each has a bash test below |
 | `test-check-stdlib-class-beams.sh`, `test-check-tools.sh`, `test-install.sh`, `test-lint-eunit-timeouts.sh`, `test-lint-stamp.sh`, `test-liveview-version.sh`, `test-liveview-workspace-test-files.sh`, `test-publish-rolling-release.sh`, `test-refresh-edge.sh`, `test-setup-workspace.sh`, `test-sign-macos-nested-binaries.sh`, `test-uat-dispatch-payload.sh`, `test-verify-macos-notarization.sh`, `test-vscode-marketplace.sh` | bash tests of the bash scripts above; they stay with them |

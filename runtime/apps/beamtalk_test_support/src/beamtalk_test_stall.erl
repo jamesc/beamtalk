@@ -14,7 +14,11 @@ runs a test and, if it takes too long, writes this to `user`, and so to the node
 
 - how long each part of the test took (`Phase(Name)` starts a part),
 - how much CPU time the node got meanwhile, and its run queues, which tell a wait from a busy machine,
-- the stack of each process that runs, has messages waiting or is inside Beamtalk's own code.
+- how long the disk takes now, which every process of the node waits for that has a file,
+- where the test and the file server were, in samples of the whole test: what one look at its end
+  shows may have started just then,
+- the stack of each process that runs, has messages waiting or is inside Beamtalk's own code. Those
+  with the same stack are one entry.
 
 It changes nothing about the test and its time limit.
 """.
@@ -23,8 +27,12 @@ It changes nothing about the test and its time limit.
 
 -define(MAX_PROCESSES, 40).
 -define(MAX_FRAMES, 8).
+-define(SAMPLE_MS, 50).
+-define(MAX_PLACES, 12).
 
 -type phases() :: [{atom(), integer()}].
+%% How often a process was seen at a place.
+-type places() :: #{{test | file_server, string()} => pos_integer()}.
 
 -doc """
 Run `Fun(Phase)`, and write a report once it has taken `Ms`. `Phase(Name)` says that the part
@@ -38,13 +46,15 @@ watch(Ms, Fun) ->
     {Cpu, _} = statistics(runtime),
     Watcher = spawn(fun() ->
         Mon = erlang:monitor(process, Test),
-        case phases(Ref, Mon, Start + Ms, []) of
+        case phases(Ref, {Test, Mon}, Start + Ms, [], #{}) of
             done ->
                 ok;
-            Phases ->
+            {Phases, Places} ->
                 {CpuNow, _} = statistics(runtime),
                 io:format(user, "~ts", [
-                    report(Test, #{phases => Phases, cpu => CpuNow - Cpu, start => Start})
+                    report(Test, #{
+                        phases => Phases, cpu => CpuNow - Cpu, start => Start, places => Places
+                    })
                 ])
         end
     end),
@@ -58,24 +68,53 @@ watch(Ms, Fun) ->
     end.
 
 %% The parts so far, the latest first, or `done` if the test ended in time.
--spec phases(reference(), reference(), integer(), phases()) -> done | phases().
-phases(Ref, Mon, Deadline, Phases) ->
+-spec phases(reference(), {pid(), reference()}, integer(), phases(), places()) ->
+    done | {phases(), places()}.
+phases(Ref, {Test, Mon} = Watched, Deadline, Phases, Places) ->
     receive
         {Ref, done} -> done;
         {'DOWN', Mon, process, _, _} -> done;
-        {Ref, Name, At} -> phases(Ref, Mon, Deadline, [{Name, At} | Phases])
-    after max(0, Deadline - now_ms()) -> Phases
+        {Ref, Name, At} -> phases(Ref, Watched, Deadline, [{Name, At} | Phases], Places)
+    after min(?SAMPLE_MS, max(0, Deadline - now_ms())) ->
+        Seen = lists:foldl(
+            fun(Place, Acc) -> maps:update_with(Place, fun(N) -> N + 1 end, 1, Acc) end,
+            Places,
+            [{test, place(Test)}, {file_server, place(whereis(file_server_2))}]
+        ),
+        case now_ms() >= Deadline of
+            true -> {Phases, Seen};
+            false -> phases(Ref, Watched, Deadline, Phases, Seen)
+        end
+    end.
+
+%% The innermost call of a process, and the innermost of Beamtalk's own code.
+-spec place(pid() | undefined) -> string().
+place(Pid) ->
+    case is_pid(Pid) andalso erlang:process_info(Pid, current_stacktrace) of
+        {current_stacktrace, [Top | _] = Stack} ->
+            Own = [F || {M, _, _, _} = F <- Stack, is_beamtalk(M)],
+            Shown = lists:uniq([Top | lists:sublist(Own, 1)]),
+            lists:flatten(lists:join(" in ", [frame(F) || F <- Shown]));
+        _ ->
+            "gone"
     end.
 
 -doc "The report on the process `Test`, as `watch/2` writes it.".
--spec report(pid(), #{phases := phases(), cpu := integer(), start := integer()}) -> iolist().
-report(Test, #{phases := Phases, cpu := Cpu, start := Start}) ->
+-spec report(pid(), #{
+    phases := phases(), cpu := integer(), start := integer(), places := places()
+}) -> iolist().
+report(Test, #{phases := Phases, cpu := Cpu, start := Start, places := Places}) ->
     Now = now_ms(),
-    %% The test first, then what runs or has messages waiting, then the latest: what the test
-    %% started. A node that ran other suites has many idle servers.
+    %% The test first, then what runs or has messages waiting. A node that ran other suites has
+    %% many idle processes at one place, and no order says which of all is new: a node that made
+    %% many uses their numbers again.
     Busy = lists:sort([
-        {{P =/= Test, is_idle(Info), -Nr}, P, Info}
-     || {Nr, P} <- lists:enumerate(processes()), P =/= self(), Info <- busy(P, P =:= Test)
+        {{not lists:member(Test, Pids), is_idle(Info), length(Pids)}, Pids, Info}
+     || Info := Pids <- maps:groups_from_list(
+            fun({_, Info}) -> Info end,
+            fun({P, _}) -> P end,
+            [{P, Info} || P <- processes(), P =/= self(), Info <- busy(P, P =:= Test)]
+        )
     ]),
     [
         io_lib:format("~n--- slow test ~tp: ~b ms so far, ~b ms of CPU time in the node~n", [
@@ -85,9 +124,16 @@ report(Test, #{phases := Phases, cpu := Cpu, start := Start}) ->
             statistics(run_queue_lengths), length(processes())
         ]),
         [io_lib:format("~ts: ~b ms~n", [Name, Took]) || {Name, Took} <- durations(Phases, Now)],
-        [describe(P, Info) || {_, P, Info} <- lists:sublist(Busy, ?MAX_PROCESSES)],
+        disk(),
         [
-            io_lib:format("... and ~b more~n", [length(Busy) - ?MAX_PROCESSES])
+            io_lib:format("~b times ~tp at ~ts~n", [N, Who, Place])
+         || {N, {Who, Place}} <- lists:sublist(
+                lists:reverse(lists:sort([{N, Key} || Key := N <- Places])), ?MAX_PLACES
+            )
+        ],
+        [describe(Pids, Info) || {_, Pids, Info} <- lists:sublist(Busy, ?MAX_PROCESSES)],
+        [
+            io_lib:format("... and ~b more places~n", [length(Busy) - ?MAX_PROCESSES])
          || length(Busy) > ?MAX_PROCESSES
         ],
         "--- end of the slow test's report\n"
@@ -120,15 +166,45 @@ is_idle([_, {_, Status}, {_, Queued}, _]) ->
 is_beamtalk(Module) ->
     lists:prefix("beamtalk", atom_to_list(Module)).
 
--spec describe(pid(), [{atom(), term()}]) -> iolist().
-describe(Pid, [{_, Name}, {_, Status}, {_, Queued}, {_, Stack}]) ->
+%% How long it takes to look at a file and to write one that is on the disk when it returns. Not by
+%% the file server, which may be what is stuck.
+-spec disk() -> iolist().
+disk() ->
+    Path = filename:join(
+        unicode:characters_to_list(element(2, beamtalk_file:'tempDirectory'())),
+        "bt_stall_" ++ beamtalk_test_unique:id()
+    ),
+    {Write, Written} = timer:tc(fun() ->
+        maybe
+            {ok, File} ?= file:open(Path, [write, raw]),
+            ok ?= file:write(File, <<"stall">>),
+            ok ?= file:sync(File),
+            file:close(File)
+        end
+    end),
+    {Look, _} = timer:tc(fun() -> file:read_file_info(Path, [raw]) end),
+    _ = file:delete(Path, [raw]),
+    io_lib:format("disk: ~b ms to look at a file, ~b ms to write one and sync it (~tp)~n", [
+        Look div 1000, Write div 1000, Written
+    ]).
+
+-spec describe([pid()], [{atom(), term()}]) -> iolist().
+describe([Pid | Others], [{_, Name}, {_, Status}, {_, Queued}, {_, Stack}]) ->
     [
-        io_lib:format("~tp ~tp ~tp, ~b queued~n", [Pid, Name, Status, Queued]),
-        [
-            io_lib:format("    ~tp:~tp/~b line ~tp~n", [M, F, A, proplists:get_value(line, Where)])
-         || {M, F, A, Where} <- lists:sublist(Stack, ?MAX_FRAMES)
-        ]
+        io_lib:format("~tp ~tp ~tp, ~b queued", [Pid, Name, Status, Queued]),
+        [io_lib:format(", and ~b more like it", [length(Others)]) || Others =/= []],
+        "\n",
+        [["    ", frame(Frame), "\n"] || Frame <- lists:sublist(Stack, ?MAX_FRAMES)]
     ].
+
+-spec frame({module(), atom(), arity() | [term()], [term()]}) -> iolist().
+frame({M, F, Args, Where}) ->
+    Arity =
+        case is_list(Args) of
+            true -> length(Args);
+            false -> Args
+        end,
+    io_lib:format("~tp:~tp/~b line ~tp", [M, F, Arity, proplists:get_value(line, Where)]).
 
 -spec now_ms() -> integer().
 now_ms() ->

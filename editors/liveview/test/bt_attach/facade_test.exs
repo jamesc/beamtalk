@@ -43,6 +43,10 @@ defmodule BtAttach.FacadeTest do
     # ADR 0082 Phase 5 (BT-2293): the New File + ChangeLog revert affordances.
     # `side` (ADR 0112, BT-3187): the entry's disambiguating side, or nil.
     def new_class(src, path, author), do: record({:new_class, src, path, author}) && {:ok, path}
+
+    def save_class_comment(c, text, base, author),
+      do: record({:save_class_comment, c, text, base, author}) && {:ok, c}
+
     def revert(c, s, side), do: record({:revert, c, s, side}) && {:ok, c}
     def revert_entries(seqs), do: record({:revert_entries, seqs}) && {:ok, length(seqs), []}
     # BT-5728: the structural refactors. Each records its ChangeLog author
@@ -197,6 +201,9 @@ defmodule BtAttach.FacadeTest do
     def git_new_branch(name),
       do: record({:git_new_branch, name}) && {:ok, %{name: name, hook: nil}}
 
+    def git_push(branch, main_too),
+      do: record({:git_push, branch, main_too}) && {:ok, %{pushed: true}}
+
     def git_revert_file(path), do: record({:git_revert_file, path}) && {:ok, nil}
 
     # BT-2590: the autoflush flag read returns a bare boolean (not a tuple).
@@ -247,7 +254,7 @@ defmodule BtAttach.FacadeTest do
       end
 
       # BT-2586: the mutating git ops alter the index/working tree/history → :save.
-      for save <- ~w(git_stage git_unstage git_commit git_new_branch git_revert_file)a do
+      for save <- ~w(git_stage git_unstage git_commit git_new_branch git_push git_revert_file)a do
         assert Facade.capability(save) == :save, "#{save} should be :save"
       end
 
@@ -679,6 +686,13 @@ defmodule BtAttach.FacadeTest do
       commit = %{message: "wip", branch: nil}
       assert Facade.dispatch(:git_commit, commit) == {:error, :invalid_params}
       assert Facade.dispatch(:git_new_branch, %{name: nil}) == {:error, :invalid_params}
+
+      assert Facade.dispatch(:git_push, %{branch: nil, main_too: false}) ==
+               {:error, :invalid_params}
+
+      assert Facade.dispatch(:git_push, %{branch: "x", main_too: "yes"}) ==
+               {:error, :invalid_params}
+
       assert Facade.dispatch(:git_stage, %{path: nil}) == {:error, :invalid_params}
       assert RecordingClient.calls() == []
     end
@@ -699,6 +713,10 @@ defmodule BtAttach.FacadeTest do
       commit = %{message: "wip", branch: "main"}
       assert Facade.dispatch(:git_commit, commit, observer) == {:error, :unauthorized}
       assert Facade.dispatch(:git_new_branch, %{name: "x"}, observer) == {:error, :unauthorized}
+
+      assert Facade.dispatch(:git_push, %{branch: "x", main_too: false}, observer) ==
+               {:error, :unauthorized}
+
       assert {:ok, %{name: "main"}} = Facade.dispatch(:git_branch, %{}, observer)
 
       assert Facade.dispatch(:git_revert_file, %{path: "a.bt"}, observer) ==
@@ -707,8 +725,31 @@ defmodule BtAttach.FacadeTest do
       refute Enum.any?(
                RecordingClient.calls(),
                &(elem(&1, 0) in ~w(git_stage git_unstage git_commit git_new_branch
-                                   git_revert_file)a)
+                                   git_push git_revert_file)a)
              )
+    end
+
+    test "a push is only for a front that nobody else can reach" do
+      push = fn -> Facade.dispatch(:git_push, %{branch: "x", main_too: false}) end
+      assert push.() == {:ok, %{pushed: true}}
+
+      endpoint = Application.get_env(:bt_attach, BtAttachWeb.Endpoint)
+      oidc = Application.get_env(:bt_attach, :oidc)
+
+      on_exit(fn ->
+        Application.put_env(:bt_attach, BtAttachWeb.Endpoint, endpoint)
+        Application.put_env(:bt_attach, :oidc, oidc)
+      end)
+
+      Application.put_env(:bt_attach, :oidc, %{issuer: "https://idp"})
+      assert push.() == {:error, :push_not_here}
+
+      Application.put_env(:bt_attach, :oidc, nil)
+      http = Keyword.put(endpoint[:http] || [], :ip, {0, 0, 0, 0})
+      Application.put_env(:bt_attach, BtAttachWeb.Endpoint, Keyword.put(endpoint, :http, http))
+      assert push.() == {:error, :push_not_here}
+
+      assert Enum.count(RecordingClient.calls(), &(elem(&1, 0) == :git_push)) == 1
     end
   end
 
@@ -998,6 +1039,7 @@ defmodule BtAttach.FacadeTest do
     @save_wire_ops [
       "save-method",
       "save-class",
+      "save-class-comment",
       "remove-method",
       "remove-class",
       "rename-class",
@@ -1015,6 +1057,7 @@ defmodule BtAttach.FacadeTest do
 
     defp save_params(:save), do: %{class: "C", selector: "m", source: "m => 1"}
     defp save_params(:new_class), do: %{source: "Object subclass: G", path: "src/g.bt"}
+    defp save_params(:save_class_comment), do: %{class: "C", comment: "Counts."}
     defp save_params(:remove_method), do: %{class: "C", selector: "m"}
     defp save_params(:remove_class), do: %{class: "C"}
     defp save_params(:rename_class), do: %{class: "C", new_name: "D"}
@@ -1027,7 +1070,15 @@ defmodule BtAttach.FacadeTest do
 
     test "the authored ops are exactly the saves, removals and renames" do
       assert Enum.sort(save_ops()) ==
-               [:new_class, :remove_class, :remove_method, :rename_class, :rename_method, :save]
+               [
+                 :new_class,
+                 :remove_class,
+                 :remove_method,
+                 :rename_class,
+                 :rename_method,
+                 :save,
+                 :save_class_comment
+               ]
     end
 
     test "every authored op records the signed-in user, never an author from the browser" do
