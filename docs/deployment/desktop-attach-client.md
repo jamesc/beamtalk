@@ -339,8 +339,9 @@ not run it, or any Beamtalk workspace, as a genuinely multi-user service.
   is up but something inside it is failing; *Show the log* in the row opens it. `launcher.log` is rotated
   automatically to prevent unbounded growth; `attach.log` accumulates
   across restarts.
-- **"Did not open: …"** — the row says why in plain words. The
-  technical reason is in `~/.beamtalk/launcher.log`, in the line "readiness failed":
+- **"Did not open: …"** — the row says why in plain words. If the IDE
+  started but did not reach the project, the technical reason is in
+  `~/.beamtalk/launcher.log.<date>`, in the line "readiness failed":
   `EpmdAbsent` (no local epmd — the workspace's own boot should have started
   one; check `epmd -names`), `BadCookie` (the on-disk cookie file no longer
   matches what the workspace node is running with), or `DeadWorkspace` (the
@@ -348,7 +349,7 @@ not run it, or any Beamtalk workspace, as a genuinely multi-user service.
   <name>` will confirm). None of these should hang the list; if opening
   seems stuck past ~30s, that itself is worth filing as a bug.
 - **A program is not found** although your terminal finds it: see [How the app
-  finds your programs](#how-the-app-finds-your-programs). `~/.beamtalk/launcher.log`
+  finds your programs](#how-the-app-finds-your-programs). `~/.beamtalk/launcher.log.<date>`
   says if your login shell did not answer in time. The app asks once, so start
   it again after you installed something.
 

@@ -90,8 +90,6 @@ Loading a class again works while one of its constructors runs, also in a releas
 
 **An `internal` class of another package is refused in every type.** Method parameters, return types and fields were checked already. Now a local variable, a block parameter, a `match:` arm, a protocol's signature, a type alias and the type arguments of a superclass or a `uses:` line are, too. Use a public class of that package.
 
-The compiler also knows the type of more values, such as `b value` for a `b :: Block(T) | Nil`, or the elements of a `List(A) | List(B)`. So it can report a send that it let pass before.
-
 ## Classes written with their package
 
 **`json@Nope new` is a compile error if the package `json` has no public class or protocol `Nope`.** It was a warning, and an error when the code ran. The same goes for `json@Nope subclass: Mine`. `beamtalk check` finds every place, and a workspace gives the error when it loads such a file of your project:
@@ -122,6 +120,7 @@ An `@expect unresolved_class` before a name with a package has no effect any mor
 - **`"{$a}"` is `"a"`, and `$a displayString` answers `"a"`.** Both gave `"97"`. Write `{$a asInteger}` for the number. A character in a variable still shows as a number.
 - **A `^` in a block whose method has ended raises a `RuntimeError`.** A test that expects the kind `#erlang_throw` there has to expect `#runtime_error`.
 - **`beamtalk check` also reports what only code generation refuses,** such as a field that a `TestCase` assigns in a stored block. `beamtalk build` or `beamtalk test` refused it already.
+- **The compiler knows the type of more values,** such as `b value` for a `b :: Block(T) | Nil`, or the elements of a `List(A) | List(B)`. So it can report a send that it let pass before. That fails a build with `--warnings-as-errors`, and every build if the send calls an `internal` method of another package. Correct the send, or declare the type you mean.
 
 ## Texts of errors
 
