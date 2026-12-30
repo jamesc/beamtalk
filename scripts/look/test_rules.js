@@ -141,6 +141,8 @@ for (const kind of ["chromium", "webkit"]) {
     test("painted: the first line after a line of steps in orange (found by the owner, 2026-12-28)", async () => {
       const painted = async (body) => {
         await see(body)
+        // WebKit paints a new highlight a frame later.
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
         const picture = (await page.screenshot()).toString("base64")
         return (await page.evaluate(lookAtPaint, { picture })).map((f) => f.text)
       }
@@ -149,6 +151,9 @@ for (const kind of ["chromium", "webkit"]) {
       assert.deepEqual(await painted(text + orange), ["I looked at the class"])
       assert.deepEqual(await painted(text), [])
       assert.deepEqual(await painted(`<div style="background:#15171a;color:#eceef0">${text}</div>`), [])
+      const bar = `<div style="position:fixed;top:0;left:0;right:0;height:25px;background:#1c2a45"></div>`
+      const under = `<body style="margin:14px;background:#15171a;color:#eceef0">${text}${bar}`
+      assert.deepEqual(await painted(under), [])
     })
   })
 }

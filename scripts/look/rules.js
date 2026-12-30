@@ -507,9 +507,10 @@ async function lookAtPaint({ picture, code }) {
     const range = document.createRange()
     range.selectNodeContents(node)
     for (const box of range.getClientRects()) {
-      const [x, y] = [box.left + box.width / 2, box.top + box.height / 2]
+      // What lies on a part of it, such as the bar a page scrolls under, has its own colours.
+      const free = (y) => document.elementFromPoint(box.left + box.width / 2, y) === el
       if (box.width < 12 || box.left < 0 || box.top < 0 || box.right > innerWidth || box.bottom > innerHeight) continue
-      if (document.elementFromPoint(x, y) !== el) continue
+      if (![box.top + 1, box.top + box.height / 2, box.bottom - 1].every(free)) continue
       const [w, h] = [Math.floor(box.width * scale), Math.floor(box.height * scale)]
       const { data } = pen.getImageData(Math.round(box.left * scale), Math.round(box.top * scale), w, h)
       const [r, g, b] = rgb(getComputedStyle(el).color)
@@ -524,14 +525,24 @@ async function lookAtPaint({ picture, code }) {
       const way = [r - back[0], g - back[1], b - back[2]]
       const length = Math.hypot(...way)
       if (length < 60) continue
-      let [ink, wrong] = [0, 0]
-      for (const [key, n] of count) {
-        const off = [(key >> 16) - back[0], ((key >> 8) & 255) - back[1], (key & 255) - back[2]]
+      // The ink of about one letter at a time is added up, not judged by the pixel: where the
+      // edges of letters are smoothed by red, green and blue apart, only the sum is the colour.
+      const parts = Array.from({ length: Math.ceil(w / h) }, () => [0, 0, 0, 0])
+      for (let i = 0; i < data.length; i += 4) {
+        const off = [data[i] - back[0], data[i + 1] - back[1], data[i + 2] - back[2]]
         const far = Math.hypot(...off)
-        if (far < length * 0.35) continue
+        if (far < length * 0.1) continue
+        const part = parts[Math.floor(((i / 4) % w) / h)]
+        for (const n of [0, 1, 2]) part[n] += off[n]
+        if (far > length * 0.35) part[3] += 1
+      }
+      let [ink, wrong] = [0, 0]
+      for (const [red, green, blue, n] of parts) {
         ink += n
-        const along = (off[0] * way[0] + off[1] * way[1] + off[2] * way[2]) / length
-        if (Math.sqrt(Math.max(0, far * far - along * along)) > 38) wrong += n
+        const along = (red * way[0] + green * way[1] + blue * way[2]) / length
+        const aside = Math.sqrt(Math.max(0, red * red + green * green + blue * blue - along * along))
+        // How far it would be from the colour if it were as strong as that.
+        if (along <= 0 || (aside / along) * length > 38) wrong += n
       }
       if (ink > 20 && wrong / ink > 0.3) {
         found.push({
