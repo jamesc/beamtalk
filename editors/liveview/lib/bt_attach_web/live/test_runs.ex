@@ -82,15 +82,31 @@ defmodule BtAttachWeb.Live.TestRuns do
   # `start_async` task rather than blocking the LiveView process. A rapid second action `cancel_async`-es
   # the in-flight op so only the latest result wins. The result lands in
   # `handle_async(:test_op, …)`; `tests_running` disables the controls meanwhile.
-  @doc "Run the tests of `class`, or all with nil. An earlier run is stopped first."
+  @doc """
+  Run the tests of `class`, or of some classes, or all with nil. An earlier run is stopped first.
+  """
   def run(socket, class) do
     ctx = RequestContext.build(socket)
 
     start(socket, fn run ->
       # Off the LiveView process — capture only `ctx`, never `socket`.
-      {:run, Facade.dispatch(:run_tests, %{class: class, run: run}, ctx)}
+      {:run, dispatch(class, run, ctx)}
     end)
   end
+
+  # One class after the other under one run id. A Stop between two of them is recorded for
+  # that id, so the workspace refuses the next one, and the first error ends the row.
+  defp dispatch(classes, run, ctx) when is_list(classes) do
+    Enum.reduce_while(classes, {:ok, %{"tests" => []}}, fn class, {:ok, %{"tests" => before}} ->
+      case dispatch(class, run, ctx) do
+        {:ok, %{"tests" => tests}} -> {:cont, {:ok, %{"tests" => before ++ tests}}}
+        other -> {:halt, other}
+      end
+    end)
+  end
+
+  defp dispatch(class, run, ctx),
+    do: Facade.dispatch(:run_tests, %{class: class, run: run}, ctx)
 
   # Start a run/load in the `:test_op` task under a fresh run id, which the
   # op carries to the workspace so `stop/1` can stop it by name

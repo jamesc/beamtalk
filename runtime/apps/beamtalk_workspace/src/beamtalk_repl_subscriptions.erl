@@ -49,7 +49,7 @@ corrected to workspace-local scope).
 |--------|------------------------|---------------------------------------|
 | `transcript` | _(bespoke, not on the bus)_ | `{transcript_output, Text :: binary()}` |
 | `actors` | `ActorSpawned`, `ActorStopped` | `{beamtalk_announcement, SubRef, Class, Handler, Event}` |
-| `classes` | `ClassLoaded`, `ClassRemoved`, `ChangeLogChanged` (BT-6951), `ApplicationChanged` (BT-7373) | `{beamtalk_announcement, SubRef, Class, Handler, Event}` |
+| `classes` | `ClassLoaded`, `ClassRemoved`, `ChangeLogChanged` (BT-6951), `ApplicationChanged` (BT-7373), `NativeModuleLoaded` (BT-7473) | `{beamtalk_announcement, SubRef, Class, Handler, Event}` |
 | `bindings` | `BindingChanged` | `{beamtalk_announcement, SubRef, 'BindingChanged', Handler, Event}` |
 | `flush` | `FlushCompleted` | `{beamtalk_announcement, SubRef, 'FlushCompleted', Handler, Event}` |
 | `reload_check` | `ReloadCheckCompleted`, `ShapeReloadFindingsCompleted` (ADR 0123 §4, BT-3538) | `{beamtalk_announcement, SubRef, 'ReloadCheckCompleted' \| 'ShapeReloadFindingsCompleted', Handler, Event}` |
@@ -226,10 +226,17 @@ announcement_classes(actors) ->
 %% 'ChangeLogChanged' comes once a write to the ChangeLog can be read. 'ClassLoaded' comes before
 %% the entry of the same edit, so it is not the time to read the ChangeLog (BT-6951).
 %% 'ApplicationChanged' comes when the project's application has started, or has not
-%% (`beamtalk_workspace_application`). Both are for the tooling only, and so have no
-%% `Announcement` class.
+%% (`beamtalk_workspace_application`). 'NativeModuleLoaded' comes when an Erlang module of the
+%% project was compiled and loaded (`beamtalk_workspace_native_build`). They are for the tooling
+%% only, and so have no `Announcement` class.
 announcement_classes(classes) ->
-    ['ClassLoaded', 'ClassRemoved', 'ChangeLogChanged', 'ApplicationChanged'];
+    [
+        'ClassLoaded',
+        'ClassRemoved',
+        'ChangeLogChanged',
+        'ApplicationChanged',
+        'NativeModuleLoaded'
+    ];
 announcement_classes(bindings) ->
     ['BindingChanged'];
 announcement_classes(flush) ->

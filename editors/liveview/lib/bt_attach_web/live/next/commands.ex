@@ -247,7 +247,8 @@ defmodule BtAttachWeb.Live.Next.Commands do
         Map.merge(state, %{
           value:
             joined([counted(result) | Enum.map(failed, &"#{test_name(&1)}: #{&1["detail"]}")]),
-          form: {:tests, counted(result), Enum.take(failed, @rows)}
+          form: {:tests, counted(result), Enum.take(failed, @rows)},
+          tested: {class || :all, result["tests"]}
         })
 
       error ->
@@ -445,7 +446,7 @@ defmodule BtAttachWeb.Live.Next.Commands do
   defp to(_test), do: nil
 
   @doc "What the page lists: the state without what only the run of it needs."
-  def outcome(state), do: Map.drop(state, [:pid, :requests, :command, :synced])
+  def outcome(state), do: Map.drop(state, [:pid, :requests, :command, :synced, :tested])
 
   @doc "A command that was stopped between two requests, or in a load."
   def stopped(state), do: Map.merge(state, %{requests: [], error: "Stopped."})

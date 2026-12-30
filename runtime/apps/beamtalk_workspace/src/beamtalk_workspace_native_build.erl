@@ -146,12 +146,17 @@ compile_native_erl(ErlPath, Opts) ->
 
 %% Load a compiled native module the way a class is loaded (BT-6784): processes
 %% that still run its old code get a moment to finish, and the ones the load ends
-%% are named in the reply's warnings and the log.
+%% are named in the reply's warnings and the log. Announced, as no class says that such a module
+%% has other code now (BT-7473).
 -spec load_native(atom(), string(), binary(), calendar:datetime()) -> ok | {error, map()}.
 load_native(ModName, ErlPath, Binary, ErlMtime) ->
+    Replaced = erlang:module_loaded(ModName),
     case beamtalk_repl_loader_support:load_module_binary(ModName, ErlPath, Binary) of
         {module, ModName} ->
-            set_native_compile_mtime(ModName, ErlMtime);
+            ok = set_native_compile_mtime(ModName, ErlMtime),
+            beamtalk_announcements:system_announce_safe('NativeModuleLoaded', #{
+                module => ModName, replaced => Replaced
+            });
         {error, LoadErr} ->
             Reason =
                 case LoadErr of

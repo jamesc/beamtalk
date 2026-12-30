@@ -143,13 +143,15 @@ stream is line-rate and stays bespoke on the `TranscriptStream` actor (ADR 0093
 `ChangeLogChanged` (no fields) means that a write to the ChangeLog can now be read. An edit
 announces `ClassLoaded` before its ChangeLog entry is written, so read the ChangeLog on
 `ChangeLogChanged`. `ApplicationChanged` (no fields) means that the project's application has
-started, or has not: ask `info` how it is (BT-7373). The WebSocket sends no frame for either.
+started, or has not: ask `info` how it is (BT-7373). `NativeModuleLoaded` (`module`, and
+`replaced`: whether it was loaded before) means that an Erlang module of the project was compiled
+and loaded, for which no `ClassLoaded` comes (BT-7473). The WebSocket sends no frame for these.
 
 | Stream | Announcement class(es) | Native push message |
 |--------|------------------------|---------------------|
 | `transcript` | _(bespoke, not on the bus)_ | `{transcript_output, Text :: binary()}` |
 | `actors` | `ActorSpawned`, `ActorStopped` | `{beamtalk_announcement, SubRef, Class, Handler, Event}` |
-| `classes` | `ClassLoaded`, `ClassRemoved`, `ChangeLogChanged`, `ApplicationChanged` | `{beamtalk_announcement, SubRef, Class, Handler, Event}` |
+| `classes` | `ClassLoaded`, `ClassRemoved`, `ChangeLogChanged`, `ApplicationChanged`, `NativeModuleLoaded` | `{beamtalk_announcement, SubRef, Class, Handler, Event}` |
 | `bindings` | `BindingChanged` | `{beamtalk_announcement, SubRef, 'BindingChanged', Handler, Event}` |
 | `flush` | `FlushCompleted` | `{beamtalk_announcement, SubRef, 'FlushCompleted', Handler, Event}` |
 

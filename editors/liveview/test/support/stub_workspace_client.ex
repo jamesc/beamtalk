@@ -915,7 +915,12 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def run_tests(class, run) do
     record({:run_tests, class})
     put(:test_run_id, run)
-    get(:run_tests_result) || {:ok, default_run_result()}
+
+    case get(:run_tests_result) do
+      answer when is_function(answer, 1) -> answer.(class)
+      nil -> {:ok, default_run_result()}
+      result -> result
+    end
   end
 
   def load_tests(run) do
@@ -1091,7 +1096,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper (BT-5728): the run id the last `run_tests`/`load_tests` carried."
   def last_test_run_id, do: get(:test_run_id)
 
-  @doc "Test helper: seed the simulated `run_tests` result."
+  @doc "Test helper: seed the simulated `run_tests` result, or what gives it for a class."
   def set_run_tests(result), do: put(:run_tests_result, result)
 
   @doc "Test helper: seed the simulated `load_tests` result."

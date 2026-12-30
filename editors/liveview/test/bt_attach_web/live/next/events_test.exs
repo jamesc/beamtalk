@@ -126,6 +126,9 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"load_tests", %{}},
     {"run_tests", %{}},
     {"run_tests_asked", %{}},
+    {"run_failed_tests", %{}},
+    {"filter_tests", %{"q" => "Dem"}},
+    {"toggle_tests", %{"key" => "project"}},
     {"keep_tests", %{}},
     {"tests_stop", %{}},
     {"run_test_class", %{"class" => "CounterTest"}}

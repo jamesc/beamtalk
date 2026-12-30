@@ -3,8 +3,8 @@
 
 defmodule BtAttachWeb.NextLive do
   @moduledoc """
-  The IDE's screens, at `/next` (ADR 0169), which `/` leads to: three views (Code,
-  Objects and Changes) that work like pages in a browser.
+  The IDE's screens, at `/next` (ADR 0169), which `/` leads to: four views (Code,
+  Objects, Changes and Tests) that work like pages in a browser.
 
   Every place has an address (`BtAttachWeb.Live.Next.Paths`) and
   `handle_params/3` is the one thing that decides what is on the page, so back,
@@ -71,12 +71,14 @@ defmodule BtAttachWeb.NextLive do
     package: :code,
     text: :code,
     uses: :code,
-    tests: :code,
     objects: :objects,
     object: :objects,
     processes: :objects,
     transcript: :objects,
-    changes: :changes
+    changes: :changes,
+    # Not `:tests`, as the view is a class of the page's body, and `tests` is one already.
+    tests: :testing,
+    test_class: :testing
   }
 
   @new_session "Connected again, to a new session: names you gave to objects are gone."
@@ -345,6 +347,9 @@ defmodule BtAttachWeb.NextLive do
       |> assign(page: nil, method: nil, uses: nil)
       |> TestFiles.look_for_load()
       |> title("Tests")
+
+  defp read(socket, :test_class, %{"class" => class}),
+    do: socket |> read(:tests, %{}) |> title("Tests of #{class}")
 
   defp read(socket, :object, %{"path" => [_ | _] = path}),
     do: read_object(socket, path, Objects.by_name(socket.assigns, path))
@@ -711,6 +716,7 @@ defmodule BtAttachWeb.NextLive do
   # Tests
 
   def handle_event("run_tests", _params, socket), do: Tests.start(socket, :all)
+  def handle_event("run_failed_tests", _params, socket), do: Tests.start(socket, :failed)
   def handle_event("load_tests", _params, socket), do: Tests.load_files(socket)
   def handle_event("run_tests_asked", _params, socket), do: Tests.start_asked(socket)
   def handle_event("keep_tests", _params, socket), do: {:noreply, Tests.keep(socket)}
@@ -719,6 +725,12 @@ defmodule BtAttachWeb.NextLive do
     do: Tests.start(socket, class)
 
   def handle_event("tests_stop", _params, socket), do: Tests.stop(socket)
+
+  def handle_event("filter_tests", %{"q" => q}, socket) when is_binary(q),
+    do: {:noreply, assign(socket, :test_filter, q)}
+
+  def handle_event("toggle_tests", %{"key" => key}, socket) when is_binary(key),
+    do: {:noreply, Tests.toggle(socket, key)}
 
   # A message with parts missing or of another kind: ignored, not a crash.
   def handle_event(_event, _params, socket), do: {:noreply, socket}
@@ -864,13 +876,21 @@ defmodule BtAttachWeb.NextLive do
 
       {:noreply,
        socket
-       |> assign(:work_load, load)
+       |> assign(work_load: load, work_heard: socket.assigns.test_heard)
        |> start_async(:run, fn -> {:command, Commands.step(state, load, ctx)} end)}
     end
   end
 
   def handle_async(:run, {:ok, {:command, state}}, socket) do
     socket = if state[:synced], do: assign(socket, :synced, true), else: socket
+
+    # `:test` shows with the others.
+    socket =
+      case state[:tested] do
+        {of, tests} -> Tests.take(socket, of, tests, socket.assigns.work_heard)
+        nil -> socket
+      end
+
     listed(socket, Commands.outcome(state), nil)
   end
 
@@ -994,8 +1014,16 @@ defmodule BtAttachWeb.NextLive do
 
   # An edit is in the ChangeLog only after its `ClassLoaded`, and an undo or a save
   # may load no class at all, so both kinds of news count (BT-6951).
-  def handle_info({:beamtalk_announcement, _ref, change, _handler, _event}, socket)
-      when change in [:ClassLoaded, :ClassRemoved, :ChangeLogChanged] do
+  def handle_info({:beamtalk_announcement, _ref, change, _handler, event}, socket)
+      when change in [:ClassLoaded, :ClassRemoved, :NativeModuleLoaded, :ChangeLogChanged] do
+    # A save, for one, changes the ChangeLog and no code.
+    socket =
+      case change do
+        :ChangeLogChanged -> socket
+        :NativeModuleLoaded -> Tests.heard(socket, :native, event)
+        _class -> Tests.heard(socket, :class, event)
+      end
+
     if socket.assigns.code_stale do
       {:noreply, socket}
     else
@@ -1024,6 +1052,7 @@ defmodule BtAttachWeb.NextLive do
       socket
       |> assign(:code_stale, false)
       |> Code.load_rows()
+      |> Tests.settle()
       |> TestFiles.read_files()
       # The classes may come from a load that another page has started.
       |> TestFiles.look_for_load()
@@ -1034,7 +1063,7 @@ defmodule BtAttachWeb.NextLive do
       :code -> {:noreply, read(socket)}
       # A save made elsewhere takes changes off the list and puts files under Git.
       :changes -> {:noreply, Changes.load_git(socket)}
-      :objects -> {:noreply, socket}
+      _objects_or_tests -> {:noreply, socket}
     end
   end
 

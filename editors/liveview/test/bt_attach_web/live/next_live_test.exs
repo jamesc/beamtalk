@@ -4111,15 +4111,40 @@ defmodule BtAttachWeb.NextLiveTest do
 
     defp page_text(view), do: view |> element(".page") |> render()
 
-    test "the list of classes and Changes both lead to them", %{conn: conn} do
+    # What the list on the left says of a class.
+    defp listed?(view, class, note, tone \\ nil) do
+      has_element?(
+        view,
+        ".list a[href='/next/tests/#{class}'] .note#{tone && "." <> tone}",
+        ~r/\A\s*#{note}\s*\z/
+      )
+    end
+
+    defp list_order(view) do
+      view
+      |> render()
+      |> Floki.parse_document!()
+      |> Floki.find(".list .item .cut")
+      |> Enum.map(&Floki.text/1)
+    end
+
+    # The workspace has loaded a class, and the page has read what there is now.
+    defp heard(view, event, kind \\ :ClassLoaded) do
+      send(view.pid, {:beamtalk_announcement, make_ref(), kind, nil, event})
+      send(view.pid, :next_code)
+      render_async(view)
+    end
+
+    test "the tab and Changes both lead to them", %{conn: conn} do
       view = open(conn, "/next")
-      view |> element(".list a", "Tests") |> render_click()
+      view |> element(".tab", "Tests") |> render_click()
       assert_patch(view, "/next/tests")
+      assert has_element?(view, ".tab.on[aria-current=page]", "Tests")
       refute has_element?(view, ".empty")
-      assert has_element?(view, ".test a[href='/next/code/StubDemoTest']")
+      assert listed?(view, "StubDemoTest", "not run")
       # What cannot be run is not offered.
-      refute has_element?(view, ".test", "SharedTest")
-      refute has_element?(view, ".test", "Counter")
+      refute has_element?(view, ".list .item", "SharedTest")
+      refute has_element?(view, ".list .item", "Counter")
 
       view |> element(".tab", "Changes") |> render_click()
       view |> element(".title a", "Tests") |> render_click()
@@ -4134,8 +4159,9 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".failed a[href='/next/code/StubDemoTest/instance/testTwo']")
       assert has_element?(view, ".failed", "boom")
       assert has_element?(view, ".test .bad", "1 failed, 1 passed")
+      assert listed?(view, "StubDemoTest", "1 failed", "bad")
       # It ran, and there was nothing in it.
-      assert has_element?(view, ".test", "no tests")
+      assert listed?(view, "LowerTest", "no tests")
 
       view |> element(".tab", "Changes") |> render_click()
       assert has_element?(view, ".title .bad", "1 of 2 tests failed.")
@@ -4168,10 +4194,293 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, ".failed")
     end
 
+    test "the tab has the number of failed tests, on every page, and none without", %{conn: conn} do
+      results([{"StubDemoTest", "testA", "pass"}, {"LowerTest", "testB", "pass"}])
+      view = open(conn, "/next/tests")
+      click_run(view, @all)
+      refute has_element?(view, ".tab .count.failing")
+
+      results([{"StubDemoTest", "testA", "fail"}, {"LowerTest", "testB", "fail"}])
+      click_run(view, @all)
+
+      for path <- ["/next/tests", "/next/changes", "/next/objects", "/next/code/Counter"] do
+        render_patch(view, path)
+        assert has_element?(view, ".tab .count.failing[title='2 tests failed.']", ~r/\A2 failed/)
+      end
+    end
+
+    test "failed classes come first in the list, whatever folder they are in", %{conn: conn} do
+      row = %{"superclass" => "TestCase", "is_test" => true, "source_origin" => "project"}
+
+      Stub.set_browse_classes(
+        for {name, file} <- [
+              {"AbcTest", "test/abc_test.bt"},
+              {"CartTest", "test/shop/cart_test.bt"},
+              {"TaxTest", "test/shop/tax_test.bt"}
+            ],
+            do: Map.merge(row, %{"name" => name, "source_file" => file})
+      )
+
+      view = open(conn, "/next/tests")
+      assert list_order(view) == ["AbcTest", "CartTest", "TaxTest"]
+
+      results([
+        {"AbcTest", "testA", "pass"},
+        {"CartTest", "testA", "skip"},
+        {"TaxTest", "testA", "fail"}
+      ])
+
+      click_run(view, @all)
+      assert has_element?(view, ".list .head", "Failed")
+      assert list_order(view) == ["TaxTest", "AbcTest", "CartTest"]
+      assert listed?(view, "AbcTest", "passed", "good")
+      assert listed?(view, "CartTest", "skipped")
+
+      view |> element(".list .fold", "shop") |> render_click()
+      assert list_order(view) == ["TaxTest", "AbcTest"]
+
+      view |> form("#test-filter", q: "test") |> render_change()
+      assert list_order(view) == ["TaxTest", "AbcTest", "CartTest"]
+      view |> form("#test-filter", q: "cart") |> render_change()
+      assert list_order(view) == ["CartTest"]
+    end
+
+    test "a class of the list has a page with its results, and runs from there", %{conn: conn} do
+      results([
+        {"StubDemoTest", "testA", "pass"},
+        {"StubDemoTest", "testB", "fail"},
+        {"StubDemoTest", "testC", "skip"},
+        {"LowerTest", "testD", "fail"}
+      ])
+
+      view = open(conn, "/next/tests")
+      view |> element(".list .item", "StubDemoTest") |> render_click()
+      assert_patch(view, "/next/tests/StubDemoTest")
+      assert has_element?(view, ".list .item.on", "StubDemoTest")
+      assert has_element?(view, ".title a[href='/next/code/StubDemoTest']")
+      assert page_text(view) =~ "Not run on this page yet."
+
+      view |> element(".tab", "Tests") |> render_click()
+      click_run(view, @all)
+      view |> element(".list .item", "StubDemoTest") |> render_click()
+      assert has_element?(view, ".title .bad", "1 of 3 tests failed. 1 skipped.")
+      assert has_element?(view, ".failed a[href='/next/code/StubDemoTest/instance/testB']")
+      assert has_element?(view, ".sec a[href='/next/code/StubDemoTest/instance/testA']", "testA")
+      assert has_element?(view, ".sec a", "testC")
+      refute page_text(view) =~ "testD"
+
+      results([{"StubDemoTest", "testA", "pass"}])
+      click_run(view, @one)
+      assert {:run_tests, "StubDemoTest"} in Stub.calls()
+      assert has_element?(view, ".title .good", "1 test passed.")
+      assert has_element?(open(conn, "/next/tests/Nope"), ".page", "There is no test class")
+    end
+
+    # Each class answers with its own tests, as a workspace does.
+    defp results_by_class(tests) do
+      Stub.set_run_tests(fn class ->
+        {:ok,
+         %{
+           "tests" =>
+             for({of, name, status} <- tests, class in [nil, of]) do
+               %{"class" => of, "name" => name, "status" => status, "detail" => "boom"}
+             end
+         }}
+      end)
+    end
+
+    defp runs, do: for({:run_tests, class} <- Stub.calls(), do: class)
+
+    defp more_tests(name) do
+      row = %{"superclass" => "TestCase", "is_test" => true, "source_origin" => "project"}
+      row = Map.merge(row, %{"name" => name, "source_file" => "test/third.bt"})
+      Stub.set_browse_classes([row | Stub.browse_classes() |> elem(1)])
+    end
+
+    test "Run the failed ones runs only those classes", %{conn: conn} do
+      more_tests("ThirdTest")
+
+      results_by_class([
+        {"LowerTest", "testA", "fail"},
+        {"StubDemoTest", "testB", "pass"},
+        {"ThirdTest", "testC", "fail"}
+      ])
+
+      view = open(conn, "/next/tests")
+      refute has_element?(view, "#run-failed")
+      click_run(view, @all)
+      assert runs() == [nil]
+      assert has_element?(view, "#run-failed[aria-label*='2 classes']", "Run the failed ones")
+
+      results_by_class([{"LowerTest", "testA", "pass"}, {"ThirdTest", "testC", "fail"}])
+      click_run(view, "#run-failed")
+      assert Enum.sort(runs()) == [nil, "LowerTest", "ThirdTest"]
+      # The class that was not run again keeps its result.
+      assert has_element?(view, ".title .bad", "1 of 3 tests failed.")
+      assert listed?(view, "LowerTest", "passed", "good")
+      assert listed?(view, "StubDemoTest", "passed", "good")
+    end
+
+    test "the first class that gives no answer ends Run the failed ones", %{conn: conn} do
+      results_by_class([{"LowerTest", "testA", "fail"}, {"StubDemoTest", "testB", "fail"}])
+      view = open(conn, "/next/tests")
+      click_run(view, @all)
+      Stub.set_run_tests(fn _class -> {:error, :cancelled} end)
+      click_run(view, "#run-failed")
+      assert length(runs()) == 2
+      assert has_element?(view, ".trouble")
+      # What was there is still true.
+      assert has_element?(view, ".tab .count.failing", "2")
+    end
+
+    test "`:test` in the Workspace shows in the tab too", %{conn: conn} do
+      more_tests("CounterTest")
+
+      results_by_class([{"CounterTest", "testA", "fail"}, {"StubDemoTest", "testB", "pass"}])
+      view = open(conn, "/next/tests")
+      run_code(view, ":test")
+      for _ <- 1..3, do: render_async(view)
+      assert has_element?(view, ".tab .count.failing", "1")
+      assert listed?(view, "CounterTest", "1 failed", "bad")
+
+      results_by_class([{"CounterTest", "testA", "pass"}])
+      run_code(view, ":t  CounterTest ")
+      for _ <- 1..3, do: render_async(view)
+      refute has_element?(view, ".tab .count.failing")
+      assert listed?(view, "StubDemoTest", "passed", "good")
+    end
+
+    test "Run the failed ones asks first where the application runs", %{conn: conn} do
+      results_by_class([{"LowerTest", "testA", "fail"}])
+      view = open(conn, "/next/tests")
+      click_run(view, @all)
+      app_runs()
+      click_run(view, "#run-failed")
+      assert has_element?(view, "#ask-tests", "ShopSup is running here.")
+      assert view |> element("#ask-tests") |> render() =~ "#run-failed"
+      assert runs() == [nil]
+      click_run(view, "#ask-tests button[phx-click=run_tests_asked]")
+      assert Enum.sort(runs()) == [nil, "LowerTest"]
+    end
+
+    test "a class that was removed since its run is neither counted nor run", %{conn: conn} do
+      results_by_class([{"LowerTest", "testA", "fail"}, {"StubDemoTest", "testB", "fail"}])
+      view = open(conn, "/next/tests/LowerTest")
+      render_patch(view, "/next/tests")
+      click_run(view, @all)
+      assert has_element?(view, ".tab .count.failing", "2")
+
+      rows = Stub.browse_classes() |> elem(1)
+      Stub.set_browse_classes(Enum.reject(rows, &(&1["name"] == "LowerTest")))
+      heard(view, %{className: :LowerTest}, :ClassRemoved)
+      assert has_element?(view, ".tab .count.failing", "1")
+      refute has_element?(view, ".list .item", "LowerTest")
+      refute has_element?(view, ".failed-class", "LowerTest")
+
+      click_run(view, "#run-failed")
+      assert Enum.sort(runs()) == [nil, "StubDemoTest"]
+      render_patch(view, "/next/tests/LowerTest")
+      assert has_element?(view, ".page", "There is no test class of this name.")
+    end
+
+    test "after an edit what ran before it is marked, until it runs again", %{conn: conn} do
+      results_by_class([{"LowerTest", "testA", "pass"}, {"StubDemoTest", "testB", "fail"}])
+      view = open(conn, "/next/tests")
+      click_run(view, @all)
+      refute page_text(view) =~ "last edit"
+      heard(view, %{className: :Counter})
+
+      assert has_element?(
+               view,
+               ".title .bad",
+               "1 of 2 tests failed. That was before the last edit."
+             )
+
+      assert has_element?(view, ".count.failing.old[title*='before the last edit']", "1")
+      assert listed?(view, "LowerTest", "passed, old")
+      refute listed?(view, "LowerTest", "passed, old", "good")
+      assert listed?(view, "StubDemoTest", "1 failed, old")
+
+      # It says so wherever the result is.
+      render_patch(view, "/next/code/LowerTest")
+      assert has_element?(view, ".title .mute", "1 test passed. That was before the last edit.")
+      click_run(view, @one)
+      assert has_element?(view, ".title .good", ~r/1 test passed\.\s*\z/)
+
+      render_patch(view, "/next/tests")
+      assert listed?(view, "LowerTest", "passed", "good")
+      assert has_element?(view, ".title .bad", "1 class ran before the last edit.")
+    end
+
+    test "an Erlang module that was replaced is an edit, a new one and a save are none",
+         %{conn: conn} do
+      results_by_class([{"LowerTest", "testA", "pass"}])
+      view = open(conn, "/next/tests")
+      click_run(view, @all)
+      heard(view, %{}, :ChangeLogChanged)
+      heard(view, %{module: :shop, replaced: false}, :NativeModuleLoaded)
+      assert listed?(view, "LowerTest", "passed", "good")
+      heard(view, %{module: :shop, replaced: true}, :NativeModuleLoaded)
+      assert listed?(view, "LowerTest", "passed, old")
+    end
+
+    test "an edit while the tests run marks what they give", %{conn: conn} do
+      test = self()
+
+      Stub.set_run_tests(fn _class ->
+        send(test, {:running, self()})
+        receive do: (:go_on -> :ok)
+        tests = [%{"class" => "LowerTest", "name" => "testA", "status" => "pass"}]
+        {:ok, %{"tests" => tests}}
+      end)
+
+      view = open(conn, "/next/tests")
+
+      for {class, note} <- [
+            # A test makes it and removes it again, or leaves it there without a file.
+            {:MadeByTest, "passed"},
+            {:Scratch, "passed"},
+            {:Counter, "passed, old"}
+          ] do
+        view |> element(@all) |> render_click()
+        assert_receive {:running, run}
+        rows = Stub.browse_classes() |> elem(1)
+
+        if class == :Scratch,
+          do:
+            Stub.set_browse_classes([%{"name" => "Scratch", "source_origin" => "project"} | rows])
+
+        send(
+          view.pid,
+          {:beamtalk_announcement, make_ref(), :ClassLoaded, nil, %{className: class}}
+        )
+
+        send(view.pid, :next_code)
+        render(view)
+        send(run, :go_on)
+        render_async(view)
+        assert listed?(view, "LowerTest", note)
+      end
+    end
+
+    test "loading a test class for the first time is no edit", %{conn: conn} do
+      results_by_class([{"LowerTest", "testA", "pass"}])
+      not_loaded()
+      view = open(conn, "/next/tests/LowerTest")
+      click_run(view, @one)
+      render_patch(view, "/next/tests")
+      assert listed?(view, "UnloadedTest", "not loaded")
+      now_loaded()
+      heard(view, %{className: :UnloadedTest})
+      assert listed?(view, "UnloadedTest", "not run")
+      assert listed?(view, "LowerTest", "passed", "good")
+    end
+
     test "what was not run is not said to have passed", %{conn: conn} do
       results([{"StubDemoTest", "testA", "pass"}])
-      view = open(conn, "/next/tests")
-      click_run(view, "#run-StubDemoTest")
+      view = open(conn, "/next/tests/StubDemoTest")
+      click_run(view, @one)
+      render_patch(view, "/next/tests")
       assert has_element?(view, ".title .good", "1 test passed. 1 class not run.")
     end
 
@@ -4250,7 +4559,7 @@ defmodule BtAttachWeb.NextLiveTest do
       app_runs()
       view = open(conn, "/next/tests")
       click_run(view, @all)
-      view |> element(".test a", "StubDemoTest") |> render_click()
+      view |> element(".list .item", "StubDemoTest") |> render_click()
       refute has_element?(view, "#ask-tests")
       render_hook(view, "run_tests_asked", %{})
       refute ran?()
@@ -4312,9 +4621,11 @@ defmodule BtAttachWeb.NextLiveTest do
       load_from_disk(view)
       assert has_element?(view, ".title .good", "2 test classes loaded.")
       refute has_element?(view, ".failed")
-      refute has_element?(view, ".test .bad")
+      assert listed?(view, "StubDemoTest", "not run")
 
-      click_run(view, @one |> String.replace("class", "StubDemoTest"))
+      render_patch(view, "/next/tests/StubDemoTest")
+      click_run(view, @one)
+      render_patch(view, "/next/tests")
       refute has_element?(view, ".title", "test classes loaded.")
     end
 
@@ -4353,7 +4664,7 @@ defmodule BtAttachWeb.NextLiveTest do
       # A page that is opened later says it as well.
       view = open(conn, "/next/tests")
       assert has_element?(view, ".trouble", "Expected ]")
-      assert has_element?(view, ".test", ~r/ShopTest\s+not loaded/)
+      assert listed?(view, "ShopTest", "not loaded")
 
       loaded = %{"name" => "ShopTest", "is_test" => true, "source_origin" => "project"}
       Stub.set_browse_classes([loaded | Stub.browse_classes() |> elem(1)])
@@ -4362,8 +4673,9 @@ defmodule BtAttachWeb.NextLiveTest do
     end
 
     test "after the question the focus goes back to the control that asked", %{conn: conn} do
-      app_runs()
       view = open(conn, "/next/tests")
+      click_run(view, @all)
+      app_runs()
       click_run(view, "#run-StubDemoTest")
       assert view |> element("#ask-tests") |> render() =~ "#run-StubDemoTest"
       click_run(view, @all)
@@ -4575,6 +4887,7 @@ defmodule BtAttachWeb.NextLiveTest do
 
     test "all tests run after those that are missing are loaded", %{conn: conn} do
       not_loaded()
+      results([{"StubDemoTest", "testA", "pass"}, {"UnloadedTest", "testUp", "pass"}])
       Stub.hold_test_load()
       view = open(conn, "/next/tests")
       assert has_element?(view, ".title", "3 test classes, 1 not loaded yet.")
@@ -4585,6 +4898,8 @@ defmodule BtAttachWeb.NextLiveTest do
       Stub.hold_test_load(false)
       load_goes_on(view)
       assert {:run_tests, nil} in Stub.calls()
+      render_async(view)
+      assert has_element?(view, ".title .good", "2 tests passed.")
     end
 
     test "a load shows how far it is, also on a page opened later, and can be stopped",
@@ -4697,7 +5012,7 @@ defmodule BtAttachWeb.NextLiveTest do
       Stub.put_test_load(%{"run" => "r9", "of" => nil, "state" => "failed", "error" => "killed"})
       view = open(conn, "/next/tests")
       assert has_element?(view, ".trouble", "The load ended early: killed")
-      assert has_element?(view, ".test", ~r/UnloadedTest\s+not loaded/)
+      assert listed?(view, "UnloadedTest", "not loaded")
     end
 
     test "a file with an error may have more in it than is shown", %{conn: conn} do
@@ -4716,8 +5031,8 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, @one <> "[disabled]")
       refute page_text(view) =~ "Running…"
 
-      view |> element(".list a[href='/next/tests']") |> render_click()
-      assert has_element?(view, "#run-LowerTest[disabled]")
+      view |> element(".tab", "Tests") |> render_click()
+      assert listed?(view, "StubDemoTest", "running")
       view |> element(@all <> "[aria-label='Stop the tests']") |> render_click()
       assert has_element?(view, ".trouble", "stopped")
       assert has_element?(view, @all <> "[aria-label^='Run all tests']")
@@ -4752,15 +5067,18 @@ defmodule BtAttachWeb.NextLiveTest do
 
     test "an Observer sees which there are, and runs none", %{observer: conn} do
       view = open(conn, "/next/tests")
-      assert has_element?(view, ".test", "StubDemoTest")
+      assert listed?(view, "StubDemoTest", "not run")
       refute has_element?(view, ".page button")
       render_hook(view, "run_test_class", %{"class" => "StubDemoTest"})
       render_async(view)
       assert has_element?(view, ".trouble")
       refute Enum.any?(Stub.calls(), &match?({:run_tests, _}, &1))
 
-      view |> element(".test a", "StubDemoTest") |> render_click()
+      render_hook(view, "run_failed_tests", %{})
+      view |> element(".list .item", "StubDemoTest") |> render_click()
       refute has_element?(view, @one)
+      refute has_element?(view, ".page button")
+      refute Enum.any?(Stub.calls(), &match?({:run_tests, _}, &1))
     end
   end
 
@@ -5086,7 +5404,7 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> element(".list .to", "HTTP") |> render_click()
       assert has_element?(view, fold.(true))
       view |> element(fold.(true)) |> render_click()
-      render_patch(view, "/next/tests")
+      render_patch(view, "/next/uses/increment")
       assert has_element?(view, fold.(false))
       view |> element(".list .to", "HTTP") |> render_click()
       assert has_element?(view, fold.(true))

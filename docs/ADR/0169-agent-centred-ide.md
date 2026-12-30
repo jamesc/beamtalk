@@ -52,6 +52,8 @@ Meanwhile more code is written by asking an agent. Most agents work on text file
 
 *The place of the conversation, and the input, are as [Amendment 2](#amendment-2-one-stream-and-one-box-2026-12-28-bt-7359) says.*
 
+*Amended on 2026-12-30: there is a fourth view, **Tests**, which was a page that the class list of Code led to (BT-7473).*
+
 The new IDE has a conversation on the left and the running system on the right, in three views: **Code**, **Objects** and **Changes**. The conversation can be hidden. There is no separate "classic IDE" to maintain: hiding the conversation *is* the IDE without an agent.
 
 - **One input, two buttons.** *Ask* sends the text to the agent; *Print it* evaluates it as Beamtalk. The IDE never guesses which was meant. *Print it* is absent where nothing can be evaluated.
