@@ -7,6 +7,7 @@
 
 -moduledoc """
 Op handlers for the code-editing writes: `save-method`, `save-class`,
+`save-class-comment` (BT-7490),
 `revert-method` and `reload-file` (BT-5203), `revert-entries` (BT-6876), and the
 structural refactors `remove-method`, `remove-class`, `rename-class` and
 `rename-method` (BT-5728).
@@ -24,6 +25,7 @@ ChangeLog recording and diagnostics are exactly theirs:
 |----|------------|
 | `save-method` | `beamtalk_repl_eval:compile_method/6` |
 | `save-class` | `beamtalk_repl_loader_newclass:new_class/2` |
+| `save-class-comment` | `beamtalk_repl_loader_redefine:comment/3` |
 | `revert-method` | `beamtalk_workspace_interface_primitives:revert_method/3` |
 | `revert-entries` | `beamtalk_workspace_revert_set:revert_entries/1` |
 | `reload-file` | `beamtalk_repl_eval:reload_file/1` |
@@ -44,6 +46,9 @@ they are workspace-global, like the browse ops.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+
+%% A page compares the old and the new one line by line.
+-define(MAX_COMMENT_BYTES, 65536).
 
 -export([handle/4, handle_term/4, describe_ops/0]).
 %% How an op reads its params, shared with beamtalk_repl_ops_tools.
@@ -84,6 +89,13 @@ Term-returning handler for the editing ops.
   `save-method`) → `{value, #{<<"path">> => _}}`, plus `<<"source">>` as for
   `save-method`, and `<<"warnings">>` when the
   compiler has warnings, or the ChangeLog entry could not be recorded.
+* `save-class-comment` (`class`, `comment`; optional `author`, `author_kind` and
+  `base_version` as for `save-method`) → `{value, #{<<"class">> => _,
+  <<"version">> => _, <<"replaced">> => _}}`, plus `<<"warnings">>`. `comment` is the
+  whole new comment as plain text, without the `///`. Its header, fields and methods
+  stay. `base_version` is the `comment_version` of `browse-class-definition`,
+  `"none"` for a class without a comment. A class without a file and a protocol are
+  refused, and so is a comment that is blank or longer than 64 KiB.
 * `revert-method` (`class`, `selector`; optional `side` = `instance` | `class`)
   → `{value, #{<<"class">> => _, <<"selector">> => _}}`.
 * `revert-entries` (`seqs`, the `seq` of each ChangeLog entry to undo) →
@@ -146,6 +158,23 @@ handle_term(<<"save-class">>, Params, _Msg, _SessionPid) ->
         {blank, Key} ->
             blank_param(<<"save-class">>, Key)
     end;
+handle_term(<<"save-class-comment">>, Params, _Msg, _SessionPid) ->
+    Op = <<"save-class-comment">>,
+    with_fields(
+        Op,
+        [
+            {<<"class">>, beamtalk_repl_params:nonempty_binary(Params, <<"class">>)},
+            {<<"comment">>, comment_text(Params)}
+        ],
+        fun([Class, Comment]) ->
+            maybe
+                ok ?= comment_size(Comment),
+                {ok, Author} ?= author(Op, Params),
+                {ok, BaseVersion} ?= base_version(Op, Params),
+                save_class_comment(Class, Comment, BaseVersion, Author)
+            end
+        end
+    );
 handle_term(<<"revert-method">>, Params, _Msg, _SessionPid) ->
     case
         fields([
@@ -582,7 +611,7 @@ bad_seqs_error() ->
 -spec save_method(binary(), binary(), binary(), instance | class, map()) ->
     beamtalk_repl_ops:op_result().
 save_method(Class, Selector, Source, Side, Params) ->
-    case {author(<<"save-method">>, Params), base_version(Params)} of
+    case {author(<<"save-method">>, Params), base_version(<<"save-method">>, Params)} of
         {{ok, {Author, AuthorKind}}, {ok, BaseVersion}} ->
             %% A failed ChangeLog append for a patch that is already live is queued
             %% as a warning (BT-5084), not raised: collect it and return it, as
@@ -646,7 +675,7 @@ save_from_version(BaseVersion, Class, Selector, Side, Save) ->
                 unknown when BaseVersion =/= any ->
                     {error, beamtalk_repl_errors:class_not_found(Class, repl)};
                 unreadable when BaseVersion =/= any ->
-                    {error, version_unreadable_error(Class, Selector)};
+                    {error, version_unreadable_error(<<Class/binary, ">>", Selector/binary>>)};
                 Current when BaseVersion =:= any; Current =:= BaseVersion ->
                     case Save() of
                         {ok, ClassName} ->
@@ -662,12 +691,12 @@ save_from_version(BaseVersion, Class, Selector, Side, Save) ->
         fun(Busy) -> {error, Busy} end
     ).
 
--spec version_unreadable_error(binary(), binary()) -> #beamtalk_error{}.
-version_unreadable_error(Class, Selector) ->
+-spec version_unreadable_error(binary()) -> #beamtalk_error{}.
+version_unreadable_error(What) ->
     beamtalk_repl_errors:make(
         version_unreadable,
         'Workspace',
-        <<"Could not tell whether ", Class/binary, ">>", Selector/binary, " has changed">>,
+        <<"Could not tell whether ", What/binary, " has changed">>,
         <<"Nothing was saved. Try again.">>
     ).
 
@@ -680,8 +709,8 @@ stale_edit_error(Class, Selector) ->
         <<"Nothing was saved. Read the method again and make the edit on what runs now.">>
     ).
 
--spec base_version(map()) -> {ok, binary() | any} | {error, #beamtalk_error{}}.
-base_version(Params) ->
+-spec base_version(binary(), map()) -> {ok, binary() | any} | {error, #beamtalk_error{}}.
+base_version(Op, Params) ->
     case maps:get(<<"base_version">>, Params, null) of
         null ->
             {ok, any};
@@ -692,10 +721,103 @@ base_version(Params) ->
                 beamtalk_repl_errors:make(
                     invalid_argument,
                     'Workspace',
-                    <<"save-method: base_version must be a non-empty String">>,
-                    <<"Pass the version that browse-method-source answered, or omit it.">>
+                    <<Op/binary, ": base_version must be a non-empty String">>,
+                    <<"Pass the version that the edit started from, or omit it.">>
                 )}
     end.
+
+%% The comment without the line breaks around it, `error` when nothing is left or it is
+%% not UTF-8 text.
+-spec comment_text(map()) -> {ok, binary()} | error.
+comment_text(Params) ->
+    maybe
+        {ok, Given} ?= beamtalk_repl_params:nonempty_binary(Params, <<"comment">>),
+        Text = unicode:characters_to_binary(Given),
+        true ?= is_binary(Text),
+        <<_, _/binary>> ?= Ended = string:trim(Text, trailing),
+        {ok, string:trim(Ended, leading, ["\r\n", $\r, $\n])}
+    else
+        _ -> error
+    end.
+
+-spec comment_size(binary()) -> ok | {error, #beamtalk_error{}}.
+comment_size(Comment) when byte_size(Comment) =< ?MAX_COMMENT_BYTES -> ok;
+comment_size(_Comment) ->
+    {error,
+        beamtalk_repl_errors:make(
+            invalid_argument,
+            'Workspace',
+            <<"The comment of a class can have at most 64 KiB">>,
+            <<"Nothing was saved. Put a long text in a file of the project.">>
+        )}.
+
+-spec save_class_comment(
+    binary(), binary(), binary() | any, beamtalk_refactor_support:author()
+) -> beamtalk_repl_ops:op_result().
+save_class_comment(ClassRef, Comment, BaseVersion, Author) ->
+    maybe
+        {ok, Name} ?= beamtalk_runtime_api:find_class(ClassRef),
+        false ?= beamtalk_runtime_api:is_protocol(Name),
+        Class = atom_to_binary(Name),
+        {Result, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+            comment_from_version(BaseVersion, Class, fun() ->
+                beamtalk_repl_loader_redefine:comment(Class, Comment, Author)
+            end)
+        end),
+        {ok, Replaced, Version, #{warnings := Compiler}} ?= Result,
+        Texts = [beamtalk_repl_protocol:warning_text(W) || W <- Compiler],
+        {value,
+            beamtalk_repl_ops:with_warnings(
+                maps:filter(fun(_Key, V) -> is_binary(V) end, #{
+                    <<"class">> => Class, <<"version">> => Version, <<"replaced">> => Replaced
+                }),
+                Texts ++ Warnings
+            )}
+    else
+        true ->
+            {error,
+                beamtalk_repl_errors:make(
+                    invalid_argument,
+                    'Workspace',
+                    <<ClassRef/binary, " is a protocol: its comment cannot be changed here">>,
+                    <<"Change it in the protocol's file and load the file.">>
+                )};
+        {error, Reason} ->
+            {error, beamtalk_repl_errors:ensure_structured_error(Reason)};
+        _NotFound ->
+            {error, beamtalk_repl_errors:class_not_found(ClassRef, repl)}
+    end.
+
+%% Compare, save and read the new version as one edit, as `save_from_version/5` does.
+-spec comment_from_version(binary() | any, binary(), fun(() -> {ok, Saved} | {error, term()})) ->
+    {ok, Version, Version, Saved} | {error, term()}
+when
+    Version :: binary() | unknown | unreadable.
+comment_from_version(BaseVersion, Class, Save) ->
+    beamtalk_repl_loader_support:edit_module_classes(
+        [Class],
+        fun() ->
+            case beamtalk_repl_ops_browse:comment_version(Class) of
+                unreadable when BaseVersion =/= any ->
+                    {error, version_unreadable_error(<<"the comment of ", Class/binary>>)};
+                Current when BaseVersion =:= any; Current =:= BaseVersion ->
+                    maybe
+                        {ok, Saved} ?= Save(),
+                        {ok, Current, beamtalk_repl_ops_browse:comment_version(Class), Saved}
+                    end;
+                _Other ->
+                    {error,
+                        beamtalk_repl_errors:make(
+                            stale_edit,
+                            'Workspace',
+                            <<"The comment of ", Class/binary,
+                                " has changed since this edit was started">>,
+                            <<"Nothing was saved. Read the comment again and make the edit on it.">>
+                        )}
+            end
+        end,
+        fun(Busy) -> {error, Busy} end
+    ).
 
 %% `save-class` records a `new-class` ChangeLog entry for the request's author,
 %% which is passed to `new_class/3` (ADR 0157). A failed ChangeLog append for the

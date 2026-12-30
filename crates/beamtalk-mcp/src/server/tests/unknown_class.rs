@@ -24,6 +24,7 @@ fn value(parameter: &str) -> Option<serde_json::Value> {
         "new_name" => "Bt7298NewName",
         "body" | "if_absent" => "1",
         "base_version" => "none",
+        "comment" => "A comment.",
         _ => return None,
     };
     Some(value.into())
@@ -118,7 +119,14 @@ pub(crate) async fn check_every_tool(repl: ReplClient) -> Result<(), Box<dyn std
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n\n"));
-    for name in ["docs", "read_method", "save_method", "try_method"] {
+    for name in [
+        "docs",
+        "read_method",
+        "save_method",
+        "try_method",
+        "read_class",
+        "change_class_comment",
+    ] {
         assert!(asked.iter().any(|a| a == name), "{name} was not asked");
     }
     client.cancel().await?;

@@ -20,7 +20,7 @@ A text that also defines methods, and a class without a file, are not for this
 module: the text replaces the whole class (`beamtalk_repl_loader:load_class_module/3`).
 """.
 
--export([target/1, redefine/2, revert/3, put_back/4]).
+-export([target/1, redefine/2, comment/3, revert/3, put_back/4]).
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include("beamtalk_repl_loader.hrl").
@@ -109,28 +109,78 @@ redefine(ClassName, Typed) ->
         Named = beamtalk_repl_loader_renamed:with_new_names(Typed, [ClassName]),
         maybe
             {ok, Definition, Refusal} ?= lay_out(Source, ClassName, Named),
-            {ok, #{merged := Merged, methods := Methods, missing := Missing} = Change} ?=
-                replace_definition(Source, ClassName, Definition),
-            Entry = ?ENTRIES:class_def_entry(ClassName, Source, Change, Author),
-            Log = #{
-                emit => fun() -> ?ENTRIES:emit_class_def_entry(Entry) end,
-                class => ClassName
-            },
-            {ok, Warnings} ?=
-                case install(ClassName, Merged, #{log => Log}) of
-                    {error, Reason} -> {error, explain(Reason, ClassName, Missing)};
-                    Installed -> Installed
-                end,
+            {ok, _} = Done ?= redefine_source(ClassName, Source, Definition, Author),
             ok = Refusal(),
-            ok = beamtalk_repl_loader_methods:maybe_autoflush(durable),
-            {ok, #{
-                definition => Definition,
-                methods => Methods,
-                missing => Missing,
-                warnings => Warnings ++ ?ENTRIES:class_def_warnings(Entry)
-            }}
+            Done
         end
     end).
+
+%% `Definition` is recorded as it is.
+-spec redefine_source(binary(), binary(), binary(), beamtalk_refactor_support:author()) ->
+    {ok, redefined()} | {error, term()}.
+redefine_source(ClassName, Source, Definition, Author) ->
+    maybe
+        {ok, #{merged := Merged, methods := Methods, missing := Missing} = Change} ?=
+            replace_definition(Source, ClassName, Definition),
+        Entry = ?ENTRIES:class_def_entry(ClassName, Source, Change, Author),
+        Log = #{
+            emit => fun() -> ?ENTRIES:emit_class_def_entry(Entry) end,
+            class => ClassName
+        },
+        {ok, Warnings} ?=
+            case install(ClassName, Merged, #{log => Log}) of
+                {error, Reason} -> {error, explain(Reason, ClassName, Missing)};
+                Installed -> Installed
+            end,
+        ok = beamtalk_repl_loader_methods:maybe_autoflush(durable),
+        {ok, #{
+            definition => Definition,
+            methods => Methods,
+            missing => Missing,
+            warnings => Warnings ++ ?ENTRIES:class_def_warnings(Entry)
+        }}
+    end.
+
+-doc """
+Give `ClassName` the comment `Comment`, plain text without the `///`, and keep its
+definition and methods (BT-7490). It is a redefinition with the header and fields the
+class has: the entry, the undo and the flush are those of `redefine/2`. Those parts stay
+as they are written, also when `beamtalk fmt` would lay them out in another way.
+
+The class has to come from a file: a comment is worth keeping only where it can be saved.
+""".
+-spec comment(binary(), binary(), beamtalk_refactor_support:author()) ->
+    {ok, redefined()} | {error, term()}.
+comment(ClassName, Comment, Author) ->
+    case has_file(ClassName) of
+        true ->
+            edit_source(ClassName, fun(Source) ->
+                maybe
+                    {ok, Definition} ?= definition(Source, ClassName),
+                    Documented = <<(doc_lines(Comment))/binary, Definition/binary>>,
+                    redefine_source(ClassName, Source, Documented, Author)
+                end
+            end);
+        false ->
+            {error, beamtalk_repl_errors:class_source_not_available(ClassName)}
+    end.
+
+-spec definition(binary(), binary()) -> {ok, binary()} | {error, {compile_error, binary()}}.
+definition(Source, ClassName) ->
+    case beamtalk_compiler:class_definition_source(Source, ClassName) of
+        {ok, Definition, _Fields, _Comment} -> {ok, Definition};
+        {error, _Reason, Message} -> {error, {compile_error, Message}}
+    end.
+
+%% Every line gets its own `///`, so no text can end the comment and become code.
+-spec doc_lines(binary()) -> binary().
+doc_lines(Comment) ->
+    Lines = binary:split(Comment, [<<"\r\n">>, <<"\n">>, <<"\r">>], [global]),
+    <<<<(doc_line(string:trim(Line, trailing)))/binary>> || Line <- Lines>>.
+
+-spec doc_line(binary()) -> binary().
+doc_line(<<>>) -> <<"///\n">>;
+doc_line(Line) -> <<"/// ", Line/binary, "\n">>.
 
 -doc """
 Undo a redefinition: put the definition a ChangeLog entry replaced in the place of

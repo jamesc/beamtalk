@@ -253,6 +253,99 @@ async fn save_method_refused_as_stale_says_what_to_do() {
     );
 }
 
+fn change_counter_comment(base_version: &str) -> Parameters<ChangeClassCommentParams> {
+    Parameters(ChangeClassCommentParams {
+        class: "Counter".to_string(),
+        comment: "Counts.\n\nFrom 0.".to_string(),
+        base_version: base_version.to_string(),
+    })
+}
+
+#[tokio::test]
+async fn read_class_answers_the_definition_and_the_comment_with_its_version() {
+    for (comment, version, shown) in [
+        (serde_json::json!("Counts."), "abc", "Comment:\nCounts."),
+        (serde_json::Value::Null, "none", "No comment."),
+    ] {
+        let (_fake, mcp) = fake_mcp(respond_only_to(
+            serde_json::json!({"op": "browse-class-definition", "class": "Counter"}),
+            serde_json::json!({"value": {
+                "definition": "Actor subclass: Counter\n  state: n = 0",
+                "comment": comment,
+                "comment_version": version
+            }}),
+        ))
+        .await;
+        let result = mcp
+            .read_class(Parameters(ReadClassParams {
+                class: "Counter".to_string(),
+            }))
+            .await
+            .unwrap();
+        assert_eq!(
+            call_text(&result),
+            format!(
+                "Actor subclass: Counter\n  state: n = 0\n\n{shown}\n\nComment version: {version}"
+            )
+        );
+    }
+}
+
+#[tokio::test]
+async fn change_class_comment_sends_the_text_and_answers_the_new_version() {
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({
+            "op": "save-class-comment",
+            "class": "Counter",
+            "comment": "Counts.\n\nFrom 0.",
+            "author": "mcp:change_class_comment",
+            "author_kind": "agent",
+            "base_version": "abc"
+        }),
+        serde_json::json!({"value": {
+            "class": "Counter", "version": "def", "replaced": "abc", "warnings": ["not written"]
+        }}),
+    ))
+    .await;
+    let result = mcp
+        .change_class_comment(change_counter_comment("abc"))
+        .await
+        .unwrap();
+    assert_eq!(
+        call_text(&result),
+        "Comment of Counter changed\nVersion: def\nWarning: not written"
+    );
+}
+
+#[test]
+fn change_class_comment_needs_the_version_that_the_edit_started_from() {
+    let error = serde_json::from_value::<ChangeClassCommentParams>(serde_json::json!({
+        "class": "Counter", "comment": "Counts."
+    }))
+    .unwrap_err();
+    assert!(error.to_string().contains("base_version"), "{error}");
+}
+
+#[tokio::test]
+async fn change_class_comment_refused_as_stale_says_what_to_do() {
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
+        "status": ["done", "error"],
+        "error": "The comment of Counter has changed since this edit was started",
+        "error_kind": "stale_edit"
+    })))
+    .await;
+    let result = mcp
+        .change_class_comment(change_counter_comment("old"))
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(true));
+    let text = call_text(&result);
+    assert!(
+        text.contains("has changed") && text.contains("read_class"),
+        "{text}"
+    );
+}
+
 #[test]
 fn method_side_deserializes_lowercase_and_defaults_to_instance() {
     let p: SaveMethodParams = serde_json::from_value(serde_json::json!({
@@ -1280,6 +1373,8 @@ fn tool_router_registers_every_tool_exactly_once() {
         "save_method",
         "try_method",
         "save_class",
+        "read_class",
+        "change_class_comment",
         "remove_method",
         "remove_class",
         "rename_class",

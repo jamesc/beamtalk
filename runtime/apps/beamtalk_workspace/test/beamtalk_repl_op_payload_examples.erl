@@ -391,6 +391,12 @@ examples() ->
                 <<"path">> => <<"src/Greeter.bt">>,
                 <<"source">> => <<"Object subclass: Greeter\n">>
             }}},
+        {<<"save-class-comment">>, <<"save-class-comment">>,
+            {value, #{
+                <<"class">> => <<"Counter">>,
+                <<"version">> => <<"0f1e2d3c4b5a6978">>,
+                <<"replaced">> => <<"none">>
+            }}},
         {<<"revert-method">>, <<"revert-method">>,
             {value, #{<<"class">> => <<"Counter">>, <<"selector">> => <<"increment">>}}},
         {<<"revert-entries">>, <<"revert-entries">>,
