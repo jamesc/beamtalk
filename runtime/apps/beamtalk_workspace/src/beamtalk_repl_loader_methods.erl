@@ -280,6 +280,10 @@ install_method_with_source(
             %% For `Foo >> sel => ...' the statement was compiled before, and most of its
             %% warnings come again with the class.
             AllWarnings = (Warnings -- RecompileWarnings) ++ RecompileWarnings,
+            case maps:get(kept_as_typed, Result, false) of
+                true -> beamtalk_workspace_layout:log_kept_as_typed(ClassNameBin, Selector);
+                false -> ok
+            end,
             load_recompiled_method(
                 Binary,
                 ModName,

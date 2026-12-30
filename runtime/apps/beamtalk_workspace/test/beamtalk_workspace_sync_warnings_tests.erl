@@ -146,7 +146,8 @@ other_loads_warn(Ctx = #{class := Class, project := Project}) ->
             Path = filename:join([Project, "src", New ++ ".bt"]),
             Text = [header(New), "  one => 3 zzqxwv\n"],
             [Warning] = eval(["Workspace newClass: \"", Text, "\" at: \"", Path, "\""]),
-            ?assertMatch({_, _}, binary:match(Warning, <<" at line 2">>))
+            %% The line in the file to be written: `beamtalk fmt` puts a blank line above it.
+            ?assertMatch({_, _}, binary:match(Warning, <<" at line 3">>))
         end}
     ].
 

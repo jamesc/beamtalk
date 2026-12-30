@@ -206,6 +206,8 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 
 ## Creating New ADRs
 
+Write one when a decision affects the design of the language, the core architecture, interoperability or behaviour that users see.
+
 1. **Number sequentially:** Use the next available number (0003, 0004, etc.)
 2. **Use descriptive titles:** Make it clear what decision is being made
 3. **Document thoroughly:** Include context, rationale, and consequences

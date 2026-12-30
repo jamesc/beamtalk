@@ -2876,7 +2876,9 @@ kill_case(save_class, _Proj) ->
     _ = file:delete(Path),
     New = class_def(Name, "  v => 1\n"),
     Install = fun() -> beamtalk_repl_loader_newclass:new_class(New, list_to_binary(Path)) end,
-    kill_case_of(NameBin, Install, [v], New, ['new-class']).
+    %% A blank line below the header, as `beamtalk fmt` has it.
+    Laid = class_def(Name, "\n  v => 1\n"),
+    kill_case_of(NameBin, Install, [v], Laid, ['new-class']).
 
 %% `Has`: which of the selectors `v` and `w` the class has afterwards.
 kill_case_of(NameBin, Install, Has, Source, Log) ->

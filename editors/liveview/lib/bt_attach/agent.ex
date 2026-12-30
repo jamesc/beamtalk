@@ -28,41 +28,17 @@ defmodule BtAttach.Agent do
 
   @doc "`{:on, provider}`, or `{:off, reason}`."
   @spec status() :: {:on, :claude} | {:off, off_reason()}
-  def status, do: status(Application.get_env(:bt_attach, :agent))
-
-  @doc """
-  Why the settings can only be looked at: this IDE has a sign-in, or other machines reach it. That
-  has nothing to do with whether an agent is configured.
-  """
-  @spec only_look() :: :oidc | :remote_bind | nil
-  def only_look do
-    case status("claude") do
-      {:on, :claude} -> nil
-      {:off, reason} -> reason
-    end
-  end
-
-  defp status(provider) do
-    http = Application.get_env(:bt_attach, BtAttachWeb.Endpoint, [])[:http] || []
-
-    decide(
-      provider,
-      Application.get_env(:bt_attach, :oidc),
-      http[:ip]
-    )
+  def status do
+    decide(Application.get_env(:bt_attach, :agent), BtAttach.Reach.beyond())
   end
 
   @doc false
-  def decide(provider, _oidc, _ip) when provider in [nil, "", "off"], do: {:off, :not_configured}
-  def decide(_provider, oidc, _ip) when oidc != nil, do: {:off, :oidc}
+  def decide(provider, oidc, ip), do: decide(provider, BtAttach.Reach.beyond(oidc, ip))
 
-  def decide(provider, nil, ip) do
-    cond do
-      not BtAttachWeb.Auth.loopback?(ip) -> {:off, :remote_bind}
-      provider == "claude" -> {:on, :claude}
-      true -> {:off, {:unknown_provider, provider}}
-    end
-  end
+  defp decide(provider, _beyond) when provider in [nil, "", "off"], do: {:off, :not_configured}
+  defp decide(_provider, beyond) when beyond != nil, do: {:off, beyond}
+  defp decide("claude", nil), do: {:on, :claude}
+  defp decide(provider, nil), do: {:off, {:unknown_provider, provider}}
 
   @turn_minutes 30
 

@@ -1379,3 +1379,10 @@ run_git_in_helper_gone_before_the_command() ->
     after
         meck:unload(beamtalk_exec_port)
     end.
+
+%% Each side is made text by itself, so Latin-1 on one leaves the other's UTF-8 alone.
+with_stderr_of_two_encodings_test() ->
+    ?assertEqual(
+        <<"é: é"/utf8>>,
+        beamtalk_git:with_stderr(<<16#e9>>, <<" é\n"/utf8>>)
+    ).

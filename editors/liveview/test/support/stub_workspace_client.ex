@@ -904,7 +904,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
     get(:git_branch) ||
       with {:ok, status} <- get(:git_status) || {:ok, default_git_status()},
-           do: {:ok, %{name: status.branch, remote: nil, main: nil}}
+           do:
+             {:ok,
+              %{name: status.branch, remote: nil, main: nil, unpushed: 0, page: nil, command: nil}}
   end
 
   @doc "Test helper: seed the branch, its remote and that remote's default branch."
@@ -914,6 +916,14 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     record({:git_new_branch, name})
     get(:git_new_branch_result) || {:ok, %{name: name, hook: nil}}
   end
+
+  def git_push(branch, main_too) do
+    record({:git_push, branch, main_too})
+    get(:git_push_result) || {:ok, %{pushed: true, remote: "origin", main: "main", page: nil}}
+  end
+
+  @doc "Test helper: seed the answer of `git_push/2`."
+  def set_git_push(result), do: put(:git_push_result, result)
 
   @doc "Test helper: seed the answer of `git_new_branch/1`."
   def set_git_new_branch(result), do: put(:git_new_branch_result, result)

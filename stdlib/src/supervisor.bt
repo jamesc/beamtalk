@@ -246,7 +246,9 @@ abstract Object subclass: Supervisor
   ///
   /// Fires exactly once per top-level start — the `supervise` call that
   /// started the instance, or each `spawn`/`spawnWith:`/`spawnAs:` — not for
-  /// a supervisor nested in another (ADR 0135 §1). It does
+  /// a supervisor nested in another (ADR 0135 §1). The root supervisor that
+  /// `beamtalk.toml` names under `[application]` runs it once each time the
+  /// application starts; if it raises, the application does not start. It does
   /// **not** re-fire on OTP-driven child restarts (including
   /// `restForOne` cascades), since those start each child directly
   /// from its child spec and never re-enter this dispatch path. A

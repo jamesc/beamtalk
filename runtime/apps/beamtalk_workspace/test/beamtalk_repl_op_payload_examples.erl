@@ -383,9 +383,14 @@ examples() ->
             {value, #{
                 <<"class">> => <<"Counter">>,
                 <<"selector">> => <<"increment">>,
+                <<"source">> => <<"increment => self.value + 1">>,
                 <<"version">> => <<"0f1e2d3c4b5a6978">>
             }}},
-        {<<"save-class">>, <<"save-class">>, {value, #{<<"path">> => <<"src/Greeter.bt">>}}},
+        {<<"save-class">>, <<"save-class">>,
+            {value, #{
+                <<"path">> => <<"src/Greeter.bt">>,
+                <<"source">> => <<"Object subclass: Greeter\n">>
+            }}},
         {<<"revert-method">>, <<"revert-method">>,
             {value, #{<<"class">> => <<"Counter">>, <<"selector">> => <<"increment">>}}},
         {<<"revert-entries">>, <<"revert-entries">>,
@@ -556,7 +561,20 @@ examples() ->
             {value, #{
                 <<"branch">> => <<"fix/withdraw">>,
                 <<"remote">> => <<"origin">>,
-                <<"main">> => <<"main">>
+                <<"main">> => <<"main">>,
+                <<"unpushed">> => 1,
+                <<"page">> => null,
+                <<"command">> =>
+                    <<"git push -u origin refs/heads/fix/withdraw:refs/heads/fix/withdraw">>
+            }}},
+        {<<"git-push">>, <<"git-push">>,
+            {value, #{
+                <<"pushed">> => true,
+                <<"branch">> => <<"fix/withdraw">>,
+                <<"remote">> => <<"origin">>,
+                <<"main">> => <<"main">>,
+                <<"page">> =>
+                    <<"https://github.com/ada/bank/compare/main...fix/withdraw?expand=1">>
             }}},
         {<<"git-new-branch">>, <<"git-new-branch">>,
             {value, #{<<"branch">> => <<"fix/withdraw">>, <<"hook">> => null}}},

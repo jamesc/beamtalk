@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Fail when contributor docs name a `just` recipe or repo path that is gone (BT-5089).
 
-Scope: AGENTS.md, CONTRIBUTING.md, docs/agents/*.md, docs/development/*.md (all
+Scope: AGENTS.md, CONTRIBUTING.md, docs/development/*.md (all
 checked for recipes and paths) and the ADRs in ADR_PATH_ONLY (paths only; ADRs
 are historical, so recipes they name are not checked).
 
@@ -27,7 +27,7 @@ ADR_PATH_ONLY = [
     "docs/ADR/0064-*.md",
     "docs/ADR/0091-*.md",
 ]
-FULL = ["AGENTS.md", "CONTRIBUTING.md", "docs/agents/*.md", "docs/development/*.md"]
+FULL = ["AGENTS.md", "CONTRIBUTING.md", "docs/development/*.md"]
 ALLOWLIST = "scripts/ci/docs-refs-allowlist.txt"
 PLACEHOLDER = re.compile(r"my_|YourClass|NNNN|abc123|crash-|033_")
 EXTS = (".rs", ".erl", ".hrl", ".bt", ".btscript", ".md", ".sh", ".py", ".toml",

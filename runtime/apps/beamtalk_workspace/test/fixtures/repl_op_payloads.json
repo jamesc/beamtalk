@@ -819,7 +819,8 @@
           "done"
         ],
         "value": {
-          "path": "src/Greeter.bt"
+          "path": "src/Greeter.bt",
+          "source": "Object subclass: Greeter\n"
         }
       }
     },
@@ -834,6 +835,7 @@
         "value": {
           "class": "Counter",
           "selector": "increment",
+          "source": "increment => self.value + 1",
           "version": "0f1e2d3c4b5a6978"
         }
       }
@@ -1125,8 +1127,11 @@
         ],
         "value": {
           "branch": "fix/withdraw",
+          "command": "git push -u origin refs/heads/fix/withdraw:refs/heads/fix/withdraw",
+          "main": "main",
+          "page": null,
           "remote": "origin",
-          "main": "main"
+          "unpushed": 1
         }
       }
     },
@@ -1208,6 +1213,23 @@
         "value": {
           "branch": "fix/withdraw",
           "hook": null
+        }
+      }
+    },
+    "git-push": {
+      "op": "git-push",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "branch": "fix/withdraw",
+          "main": "main",
+          "page": "https://github.com/ada/bank/compare/main...fix/withdraw?expand=1",
+          "pushed": true,
+          "remote": "origin"
         }
       }
     },

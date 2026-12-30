@@ -20,6 +20,7 @@
   "reshape_method_source",
   "resolve_method_insertion",
   "parse_errors",
+  "format_source",
   "resolve_class_span",
   "class_definition_source",
   "is_method_of_source",

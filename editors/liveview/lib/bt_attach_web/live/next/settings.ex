@@ -21,7 +21,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
 
   alias BtAttach.Agent, as: Setting
   alias BtAttach.Agent.{Choice, Claude, ClosedFiles, Conversation, Servers}
-  alias BtAttach.IdeConfig
+  alias BtAttach.{IdeConfig, Reach}
   alias BtAttachWeb.Live.Next.Agent
 
   @guide "https://www.beamtalk.dev/docs/beamtalk-ide-agent.html"
@@ -73,7 +73,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
 
     shown = %{
       owner?: owner?,
-      why_not: why_not(owner?, Setting.only_look()),
+      why_not: why_not(owner?, Reach.beyond()),
       problem: problem,
       error: error,
       sign_in: sign_in()
@@ -140,7 +140,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
   def event(socket, event, params) do
     changes? =
       socket.assigns.settings != nil and
-        why_not(socket.assigns.role == :owner, Setting.only_look()) == nil
+        why_not(socket.assigns.role == :owner, Reach.beyond()) == nil
 
     case changes? and change(event, params) do
       {:error, why} -> assign(socket, :settings, read(socket.assigns, why))

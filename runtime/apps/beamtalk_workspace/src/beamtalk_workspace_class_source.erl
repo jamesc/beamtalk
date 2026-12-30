@@ -19,7 +19,7 @@ of one method would bring in the others. A `.beam` can be newer too, so it count
 it is the code that runs.
 """.
 
--export([find/1]).
+-export([find/1, text/1]).
 
 -doc """
 The text to change class `ClassNameBin` in, as `beamtalk_workspace_meta:get_class_source/1`
@@ -31,6 +31,14 @@ find(ClassNameBin) ->
     case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
         undefined -> built_from(ClassNameBin);
         Source -> Source
+    end.
+
+-doc "`find/1` as a binary.".
+-spec text(binary()) -> binary() | undefined.
+text(ClassNameBin) ->
+    case find(ClassNameBin) of
+        undefined -> undefined;
+        Source -> unicode:characters_to_binary(Source)
     end.
 
 -spec built_from(binary()) -> string() | undefined.
