@@ -79,7 +79,7 @@ jobs:
           path: |
             target/look/report
             target/look/ide.log
-          retention-days: 14
+          retention-days: 7
 
       - name: Open, update or close the findings issue
         if: github.ref == 'refs/heads/main'

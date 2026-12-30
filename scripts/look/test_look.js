@@ -112,3 +112,30 @@ test("what a page says can't mention anybody in the report", () => {
   const finding = { rule: "overlap", element: "p", why: "lies on “@see”", texts: ["@param"], where, picture: null }
   assert.doesNotMatch(report({ findings: [finding], failed: [], unused: [] }).replace(/`[^`]*`/g, ""), /@/)
 })
+
+test("a colour that is wrong for a moment only isn't told, and one that stays is", async () => {
+  // The highlight goes a moment after the first picture, as a page does that still changes.
+  const paint = (more) => async (page) => {
+    await page.evaluate(() => {
+      const range = document.createRange()
+      range.selectNodeContents(document.querySelector("h1"))
+      document.head.append(Object.assign(document.createElement("style"), { textContent: "::highlight(x) { color: #e07000 }" }))
+      CSS.highlights.set("x", new Highlight(range))
+    })
+    more?.(page)
+  }
+  const goes = (page) => {
+    const take = page.screenshot.bind(page)
+    page.screenshot = async (options) => {
+      const picture = await take(options)
+      await page.evaluate(() => CSS.highlights.clear())
+      return picture
+    }
+  }
+  const pages = [
+    { name: "goes", path: "/fine", open: paint(goes) },
+    { name: "stays", path: "/fine", open: paint() },
+  ]
+  const { findings } = await lookAt([], { phases: [{ pages }] }, { widths: [1280], schemes: ["light"] })
+  assert.deepEqual(findings.map((f) => [f.rule, f.where.map((w) => w.page)]), [["painted", ["stays", "stays"]]])
+})

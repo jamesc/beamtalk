@@ -74,7 +74,7 @@ def build_ide(env):
     mix("assets.setup")
     mix("assets.build")
     mix("compile")
-    if "LOOK_PLAYWRIGHT" not in env:
+    if Path(env.get("LOOK_PLAYWRIGHT", IDE / "assets")).resolve() == (IDE / "assets").resolve():
         # After the assets: for them a release leaves out what only tests need, as Playwright.
         run("npm", "--prefix", "assets", "ci", "--no-audit", "--no-fund", cwd=IDE, env=env)
         run("npx", "--prefix", "assets", "playwright", "install", "chromium", "webkit", cwd=IDE, env=env)

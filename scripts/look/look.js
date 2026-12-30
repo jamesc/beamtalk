@@ -119,16 +119,26 @@ async function lookAt({ pages, page: what, view, where, url, out, findings, used
     await what.open?.(page)
     await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => setTimeout(r, 150))))
 
-    const note = async (list) => {
+    // The number of a finding is that of its element in the page, so none is left out before.
+    const note = async (list, counts = () => true) => {
       for (const [n, finding] of list.entries())
-        await keep({ page, finding, n, except: [...(pages.except ?? []), ...(what.except ?? [])], where, out, findings, used })
+        if (counts(finding))
+          await keep({ page, finding, n, except: [...(pages.except ?? []), ...(what.except ?? [])], where, out, findings, used })
     }
     for (let screen = 1; screen <= MOST_SCREENS; screen += 1) {
-      const picture = await page.screenshot({ animations: "disabled", caret: "hide" })
+      const take = () => page.screenshot({ animations: "disabled", caret: "hide" })
+      const picture = await take()
       const file = screen === 1 ? name : `${name}.${screen}`
       fs.writeFileSync(path.join(out, "pictures", `${file}.png`), picture)
-      const paint = { picture: picture.toString("base64"), code: options.code }
-      await note(await page.evaluate(lookAtPaint, paint))
+      const paint = (shot) => page.evaluate(lookAtPaint, { picture: shot.toString("base64"), code: options.code })
+      // A page that changes between its picture and the look at it seems to have wrong
+      // colours. So what a second picture doesn't show too isn't told.
+      const first = await paint(picture)
+      if (first.length) {
+        const same = (a) => (b) => a.element === b.element && a.text === b.text
+        const again = await paint(await take())
+        await note(again, (finding) => first.some(same(finding)))
+      }
       const moved = await page.evaluate((selector) => {
         const pane = selector ? document.querySelector(selector) : document.scrollingElement
         const from = pane?.scrollTop

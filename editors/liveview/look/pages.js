@@ -8,7 +8,10 @@
 const recorded = require("./conversation.json")
 
 const page = (name, path, more = {}) => ({ name, path, ...more })
-const press = (selector) => (tab) => tab.locator(selector).first().click()
+const press = (selector, shows) => async (tab) => {
+  await tab.locator(selector).first().click()
+  await tab.locator(shows).first().waitFor()
+}
 
 // Each question of the recording. The last one waits for an answer.
 const [QUESTION, TRY, ISSUE, LONGER] = Object.keys(recorded)
@@ -83,7 +86,7 @@ module.exports = {
       },
       pages: [
         page("home", "/next"),
-        page("list", "/next", { widths: [390], open: press("button.phone"), scroll: ".list" }),
+        page("list", "/next", { widths: [390], open: press("button.phone", ".list"), scroll: ".list" }),
         page("find", "/next", {
           async open(tab) {
             await tab.locator("#find-open").click()
@@ -100,7 +103,7 @@ module.exports = {
         page("test-class", "/next/code/TaskTest"),
         page("no-class", "/next/code/NoSuchClass"),
         page("method", "/next/code/Collection/instance/inject%3Ainto%3A"),
-        page("method-edit", "/next/code/LookProbe/instance/answer", { open: press("#open-method button:has-text('Edit')") }),
+        page("method-edit", "/next/code/LookProbe/instance/answer", { open: press("#open-method button:has-text('Edit')", "#open-method .cm-content") }),
         page("new-class", "/next", {
           async open(tab) {
             if (await tab.locator("button.phone").isVisible()) await tab.locator("button.phone").click()
@@ -146,7 +149,7 @@ module.exports = {
           },
           scroll: "#work-log",
         }),
-        page("agent-older", TALK, { open: press("#agent-to-older"), scroll: "#agent-older" }),
+        page("agent-older", TALK, { open: press("#agent-to-older", "#agent-older"), scroll: "#agent-older" }),
       ],
     },
     {
