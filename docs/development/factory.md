@@ -46,7 +46,9 @@ request.
 
 **After the merge** the service looks at the pipelines of `main`. The first run that finishes and has your merge in it decides,
 also if a later merge started it. A cancelled one doesn't count. If none begins within 15 minutes, as after a change of the
-docs only, the task ends. A check that a merge needs and that `main` doesn't run, such as the review, is waited for as long, too. A task that you start from a red `main` goes through all stages on a branch of its own. As `main` may be
+docs only, the task ends. What counts are the checks that a merge needs, here `ci-ok`. The others on `main`, such as the corpus
+or the edge build, are not looked at. A check that a merge needs and that `main` doesn't run, such as the review, is waited for
+15 minutes, too. A task that you start from a red `main` goes through all stages on a branch of its own. As `main` may be
 what is broken, its first checks may fail, and the coder gets what they printed. If `main` is green again before you answer, the question goes away.
 
 **The code is checked before the coder starts.** The service runs `just check-tools`, `just build` and `just lint`

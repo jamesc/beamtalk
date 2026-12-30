@@ -93,7 +93,8 @@ blueprint:
             Is this a duplicate? If you say yes, the task ends, and its issue, if it has one, is
             closed in Linear as a duplicate of the other. If you say no, the work goes on.
           outputs: Yes, or no and what is different. And the answer to anything else that was asked.
-          # No button for "no", as that needs the reason.
+          # No button for "no", as that needs the reason. Willow itself closes the issue only after "yes",
+          # "approved" or the button, however the foreman reads the answer.
           x-willow:
             buttons: ["Yes, it is a duplicate."]
         needs-answer:
@@ -132,7 +133,9 @@ blueprint:
       outputs: |
         - First, what the owner has to know or decide: each question that only the owner can answer,
           with your suggestion, and whether the plan changes what the REPL prints, adds a CI check,
-          breaks something for users, or needs an ADR. If there is nothing, say so.
+          breaks something for users, or needs an ADR. Name here, too, each file that steers CI, the
+          agents or this factory, and each new or changed dependency: with your plan approved, the
+          push doesn't ask about them. If there is nothing, say so.
         - For a bug, its cause.
         - What to change, and how.
         - The files that the plan changes, adds or deletes, each with its path.
