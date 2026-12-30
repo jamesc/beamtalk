@@ -140,15 +140,18 @@ and process-boundary hops eliminated.
 
 ### Index data model
 
-Three ETS bag tables (methods, senders, references) plus a small
+Three ETS bag tables (methods, senders, references), a small
 fourth `xref_class_gen` metadata table for the per-class generation
-counter (see "Atomicity"), all owned by a supervised gen_server
+counter (see "Atomicity"), and `beamtalk_xref_site_keys`, which notes the
+keys that each generation of a class wrote to the three (BT-7464), all owned by a supervised gen_server
 `beamtalk_xref` and created `protected, named_table, {read_concurrency,
 true}` so writes serialise through the gen_server but reads bypass it.
+Only `beamtalk_xref_site_keys` is `private`: no reader needs it.
 
 ```erlang
-%% Per-method registration. Keyed by {class, class_side, selector} so
-%% reload can match_delete a whole class's rows cheaply.
+%% Per-method registration. Keyed by {class, class_side, selector}. The key
+%% is hashed as a whole, so the rows of a class can't be found by the class
+%% without a scan: see `beamtalk_xref_site_keys`.
 beamtalk_xref_methods :: bag of
     { Key :: {Class :: atom(), ClassSide :: boolean(), Selector :: atom()},
       MethodInfo :: #{
@@ -196,7 +199,22 @@ beamtalk_xref_references :: duplicate_bag of   %% BT-6922: the writer drops repe
         gen            := pos_integer()
       }
     }.
+
+%% The keys that one generation of a class wrote to the three tables above
+%% (BT-7464). Rows are deleted by them: a purge, a sweep or the removal of a
+%% method visits only the rows under these keys, and not whole tables.
+beamtalk_xref_site_keys :: bag of
+    { Class :: atom(), Gen :: pos_integer(),
+      Methods :: [{Class :: atom(), ClassSide :: boolean(), Selector :: atom()}],
+      Sent :: [Selector :: atom()],
+      Referenced :: [ReferencedClass :: atom()]
+    }.
 ```
+
+*Amended 2026-12-30 (BT-7464): this section first said that a reload removes the
+rows of a class cheaply. It did not: none of the three tables is keyed by the
+class alone, so each removal scanned them, which was about a third of the time to
+load a project of 500 files. `beamtalk_xref_site_keys` was added for it.*
 
 The defined-selector set is the implicit union of
 `beamtalk_xref_methods`; no separate table.
@@ -265,7 +283,8 @@ three index tables carries the `gen` it was inserted under. On reload:
    tagged with `old_gen`).
 3. The class's generation is bumped to `new_gen` in `xref_class_gen` in
    one ETS write.
-4. Old-generation rows are swept asynchronously (a background `select_delete`).
+4. Old-generation rows are swept asynchronously (a background `select_delete`
+   under the keys that `beamtalk_xref_site_keys` has for them).
 
 Readers fetch `current_gen` for the class first, then filter rows by that
 gen. Between steps (2) and (3) readers still see the old gen — consistent

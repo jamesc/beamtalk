@@ -1460,10 +1460,13 @@ compile_first(Plan, Refers, Modules, LiveSources, Batch, Ask) ->
     fun((non_neg_integer()) -> continue | stop)
 ) -> #{string() => beamtalk_workspace_compile_first:compiled()}.
 compile_files_first(Plan, Refers, Modules, LiveSources, Batch, AskFirst) ->
+    %% Once for all files: nothing is loaded here. A result from before an edit of somebody else is
+    %% not used (`beamtalk_workspace_compile_first:fits/5`).
+    Indexes = beamtalk_repl_compiler:build_class_indexes(),
     Compile = fun(Path, FileBatch, Pool) ->
         #{Path := Module} = Modules,
         Ask = fun() ->
-            ask_for_file(Path, Module, LiveSources, FileBatch#{batch_ahead => true})
+            ask_for_file(Path, Module, LiveSources, Indexes, FileBatch#{batch_ahead => true})
         end,
         {Result, Pool1} = beamtalk_workspace_compile_first:compile(Path, Ask, Pool),
         case Result of
@@ -1474,12 +1477,16 @@ compile_files_first(Plan, Refers, Modules, LiveSources, Batch, AskFirst) ->
     Pool0 = beamtalk_workspace_compile_first:start(
         length(Plan), erlang:system_info(schedulers_online)
     ),
-    {_, _, Pool} = each_file(Plan, Refers, Batch, Compile, Pool0, AskFirst),
-    beamtalk_workspace_compile_first:finish(Pool).
+    try
+        {_, _, Pool} = each_file(Plan, Refers, Batch, Compile, Pool0, AskFirst),
+        beamtalk_workspace_compile_first:finish(Pool)
+    after
+        beamtalk_workspace_compile_first:stop(Pool0)
+    end.
 
--spec ask_for_file(string(), file_module(), #{string() => string()}, map()) ->
+-spec ask_for_file(string(), file_module(), #{string() => string()}, map(), map()) ->
     {ok, binary(), map(), term()} | {error, term()}.
-ask_for_file(Path, FileModule, LiveSources, Batch) ->
+ask_for_file(Path, FileModule, LiveSources, Indexes, Batch) ->
     maybe
         {ok, Module} ?=
             case FileModule of
@@ -1492,7 +1499,7 @@ ask_for_file(Path, FileModule, LiveSources, Batch) ->
                 #{} -> read_source(Path)
             end,
         Options = maps:merge(
-            beamtalk_repl_compiler:build_class_indexes(),
+            Indexes,
             maps:with(
                 [
                     project_batch,

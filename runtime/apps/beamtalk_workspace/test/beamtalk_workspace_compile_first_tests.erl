@@ -40,6 +40,9 @@ sync_test_() ->
         fun a_file_written_before_its_load/1,
         fun an_alias_before_the_first_load/1,
         fun two_files_need_no_process/1,
+        fun the_next_file_waits_for_a_worker/1,
+        fun a_worker_for_each_scheduler/1,
+        fun a_sync_that_goes_no_further/1,
         fun a_killed_compile/1,
         fun a_killed_sync/1,
         fun a_compiler_that_does_not_answer/1,
@@ -420,6 +423,119 @@ two_files_need_no_process(Ctx) ->
     ),
     ?assertEqual(all_used(Files), Uses),
     ?assertEqual([self()], lists:usort(Workers)).
+
+%% BT-7469. The one worker goes on with the second file while our compiler has the third.
+the_next_file_waits_for_a_worker(_Ctx) ->
+    Test = self(),
+    Pool0 = ?FIRST:start(3, 1),
+    {Done, _} = with_workers(
+        fun(Core) ->
+            Test ! {begins, Core, self()},
+            receive
+                go -> {ok, m, Core, []}
+            end
+        end,
+        fun() ->
+            Begun = fun(Core) ->
+                receive
+                    {begins, Core, Worker} -> Worker
+                end
+            end,
+            {ok, Pool1} = ?FIRST:compile("a", answers(<<"a">>), Pool0),
+            {ok, Pool2} = ?FIRST:compile("b", answers(<<"b">>), Pool1),
+            Third = fun() ->
+                Begun(<<"a">>) ! go,
+                Begun(<<"b">>) ! go,
+                (answers(<<"c">>))()
+            end,
+            {ok, Pool3} = ?FIRST:compile("c", Third, Pool2),
+            Begun(<<"c">>) ! go,
+            ?FIRST:finish(Pool3)
+        end
+    ),
+    ok = ?FIRST:stop(Pool0),
+    ?assertMatch(
+        #{
+            "a" := #{beam := {ok, m, <<"a">>, []}},
+            "b" := #{beam := {ok, m, <<"b">>, []}},
+            "c" := #{beam := {ok, m, <<"c">>, []}}
+        },
+        Done
+    ),
+    ?assertEqual([], messages()).
+
+%% The files that wait have no process yet.
+a_worker_for_each_scheduler(_Ctx) ->
+    Running = counters:new(1, []),
+    Files = [integer_to_list(N) || N <- lists:seq(1, 30)],
+    Pool0 = ?FIRST:start(length(Files), 2),
+    Test = self(),
+    {Done, Workers} = with_workers(
+        fun(Core) ->
+            ok = counters:add(Running, 1, 1),
+            Test ! {at_work, counters:get(Running, 1)},
+            erlang:yield(),
+            ok = counters:sub(Running, 1, 1),
+            {ok, m, Core, []}
+        end,
+        fun() ->
+            Pool = lists:foldl(
+                fun(File, Acc) ->
+                    {ok, Acc1} = ?FIRST:compile(File, answers(list_to_binary(File)), Acc),
+                    Acc1
+                end,
+                Pool0,
+                Files
+            ),
+            ?FIRST:finish(Pool)
+        end
+    ),
+    ok = ?FIRST:stop(Pool0),
+    ?assertEqual(lists:sort(Files), lists:sort(maps:keys(Done))),
+    ?assertEqual(length(Files), length(lists:usort(Workers))),
+    ?assertEqual([], [N || {at_work, N} <- messages(), N > 2]).
+
+%% Whoever hears of the progress can raise. The processes don't outlive the sync, and nothing of
+%% them comes to the process that asked for it, which goes on.
+a_sync_that_goes_no_further(Ctx) ->
+    Test = self(),
+    Trapped = process_flag(trap_exit, true),
+    try
+        Worker = with_workers(
+            fun(_Core) ->
+                Test ! {compiles, self()},
+                receive
+                    never -> none
+                end
+            end,
+            fun() ->
+                Progress = fun
+                    (compiling, 1, _) ->
+                        receive
+                            {compiles, Pid} -> error({stop_here, Pid, monitor(process, Pid)})
+                        end;
+                    (_, _, _) ->
+                        continue
+                end,
+                try sync(Ctx#{options => #{progress => Progress}}, project(1)) of
+                    _ -> goes_on
+                catch
+                    error:{stop_here, Pid, Monitor} ->
+                        receive
+                            {'DOWN', Monitor, process, Pid, _} -> ended
+                        end
+                end
+            end
+        ),
+        ?assertMatch({ended, _}, Worker),
+        ?assertEqual([], [M || M <- messages(), element(1, M) =:= 'EXIT'])
+    after
+        process_flag(trap_exit, Trapped)
+    end.
+
+%% What our compiler answers for a file whose Core Erlang is `Core`.
+answers(Core) ->
+    fun() -> {ok, <<"source">>, #{}, {ok, #{core_erlang => Core}}} end.
 
 %% The load compiles the files itself then.
 a_killed_compile(Ctx) ->
