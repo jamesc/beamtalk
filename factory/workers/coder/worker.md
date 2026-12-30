@@ -28,7 +28,7 @@ The repository is in `beamtalk`, on the branch of this task. Read its `AGENTS.md
 
   | Changed | Run |
   |---|---|
-  | `crates/beamtalk-core`, `-codegen`, `-repl`, `stdlib/`, `examples/`, or fixtures of tests | `just test-corpus` |
+  | what `scripts/ci/corpus-gate.sh` lists: the compiler's crates, `Cargo.toml`, `Cargo.lock`, `stdlib/`, `examples/`, fixtures of tests | `just test-corpus` |
   | anything in `crates/`, `Cargo.toml` or `Cargo.lock` | `just test-cli-slow` and `just check-release-build` |
   | `runtime/`, `examples/cluster/`, or the workspace commands of the CLI | `just test-cluster` |
   | the install scripts, or how a release finds its files | `just test-install` |

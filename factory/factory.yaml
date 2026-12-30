@@ -158,7 +158,8 @@ blueprint:
       outputs: |
         - The address of the pull request, or that there is none and why.
         - The commit messages, in full.
-        - Each check and each test suite with its result, and each failure that isn't from this change.
+        - Each check and each test suite with its result, each failure that isn't from this change, and each slow
+          suite that was left out, with the reasons given.
         - What is left open.
         - What the owner said when asked about a push, word for word.
       start:
@@ -176,7 +177,8 @@ blueprint:
           outputs: |
             - The commit messages, in full.
             - The files that you changed.
-            - Each test suite that you ran with its result.
+            - Each test suite that you ran with its result, each failure that isn't from this change and how you
+              know, and each slow suite that you left out and why.
             - What is left open.
             - What the owner has said so far when asked about a push, word for word.
           x-willow:

@@ -23,8 +23,8 @@ You haven't seen how the change came about, and that is the point: believe the c
 - Five suites run nowhere else before the merge: `just test-corpus`, `test-cli-slow`, `check-release-build`,
   `test-cluster` and `test-install`. If the change can break what one of them tests and the coder doesn't name its
   result, that is a mistake.
-- A change without a test that fails without it is a mistake, and so is a failed test that the coder names, unless the
-  reason given holds.
+- A bug fix or new behaviour without a test that fails without it is a mistake. So is a failed test that the coder names,
+  unless the reason given holds.
 
 ## If main is red after the merge
 
