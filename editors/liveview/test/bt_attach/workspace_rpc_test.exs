@@ -916,45 +916,7 @@ defmodule BtAttach.WorkspaceRpcTest do
     end
   end
 
-  describe "test-runner surface: list_tests/0, run_tests/2, load_tests/1, cancel_tests/1 (BT-2557)" do
-    test "list_tests/0 returns the discovered classes" do
-      mock_rpc(
-        decode_ok(
-          {:beamtalk_repl_ops, :request},
-          {:value, %{"classes" => [%{"class" => "CounterTest"}]}}
-        )
-      )
-
-      assert Workspace.list_tests() == {:ok, [%{"class" => "CounterTest"}]}
-    end
-
-    test "list_tests/0 degrades an unexpected value shape to unexpected_reply" do
-      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, %{"nope" => true}}))
-      assert Workspace.list_tests() == {:error, {:unexpected_reply, %{"nope" => true}}}
-    end
-
-    test "list_tests/0 propagates a dispatch error" do
-      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, :discovery_failed}))
-      assert Workspace.list_tests() == {:error, :discovery_failed}
-    end
-
-    test "list_tests/0 surfaces a badrpc at the decode step as unreachable" do
-      mock_rpc(%{{:beamtalk_repl_ops, :request} => {:badrpc, :mock_scripted}})
-      assert Workspace.list_tests() == {:error, {:unreachable, :mock_scripted}}
-    end
-
-    test "list_tests/0 surfaces a badrpc from the request call as unreachable" do
-      # dispatch_simple/2 returns the badrpc verbatim (no unreachable-wrapping)
-      # for list_tests/0's own {:badrpc, _} clause to catch.
-      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:badrpc, :mock_scripted}))
-      assert Workspace.list_tests() == {:error, {:unreachable, :mock_scripted}}
-    end
-
-    test "list_tests/0 degrades a wholly unrecognised dispatch reply to unexpected_reply" do
-      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, :odd))
-      assert Workspace.list_tests() == {:error, {:unexpected_reply, :odd}}
-    end
-
+  describe "test-runner surface: run_tests/2, load_tests/1, cancel_tests/1 (BT-2557)" do
     test "run_tests(nil) runs test-all and normalizes the result, including a non-map entry" do
       result = %{
         total: 2,

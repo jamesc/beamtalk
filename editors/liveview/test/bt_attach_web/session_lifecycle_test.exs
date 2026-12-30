@@ -94,7 +94,7 @@ defmodule BtAttachWeb.SessionLifecycleTest do
 
       # Simulate the session passing its TTL, then fire the re-validation tick the
       # on_mount hook armed. The socket must redirect to re-auth, closing it (and,
-      # in the real IDE, triggering the dist teardown in WorkspaceLive.terminate/2).
+      # in the real IDE, triggering the dist teardown in NextLive.terminate/2).
       Application.put_env(:bt_attach, :session_ttl_secs, 0)
       send(view.pid, :bt_session_revalidate)
 

@@ -28,13 +28,9 @@ defmodule BtAttachWeb.Live.Next.Tests do
   def init_assigns do
     %{
       # What `TestRuns` reads and writes.
-      test_classes: nil,
       test_results: nil,
       tests_error: nil,
-      tests_error_owner: nil,
-      tests_warning: nil,
       tests_running: false,
-      tests_discover_keep_error: false,
       test_op_run: nil,
       # What was run last: a class or `:all`.
       test_of: nil,
@@ -60,7 +56,7 @@ defmodule BtAttachWeb.Live.Next.Tests do
     kept = [:test_runs, :test_ask, :test_sure, :test_loaded, :test_warnings]
 
     socket
-    |> assign(Map.take(init_assigns(), kept ++ [:tests_error, :tests_warning]))
+    |> assign(Map.take(init_assigns(), [:tests_error | kept]))
     |> assign(test_next: nil, test_load: nil)
   end
 

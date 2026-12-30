@@ -137,13 +137,11 @@ defmodule BtAttach.MixProject do
       {:phoenix_live_view, "~> 1.2.13"},
       {:floki, ">= 0.30.0", only: :test},
       # Browser e2e: PhoenixTest's unified API driving a *real* Chromium via
-      # Playwright, so the connected-only JS hooks (CodeEditor, KeyboardShortcuts,
-      # SelectionTracker, TweaksPanel) actually run — they are invisible to
-      # LiveViewTest's server-side render. See test/.../workspace_browser_test.exs.
+      # Playwright, so the connected-only JS hooks actually run — they are invisible to
+      # LiveViewTest's server-side render. See test/.../next_browser_test.exs.
       {:phoenix_test, "~> 0.14", only: :test, runtime: false},
       {:phoenix_test_playwright, "~> 0.19", only: :test, runtime: false},
       {:esbuild, "~> 0.8", runtime: Mix.env() == :dev},
-      {:tailwind, "~> 0.2", runtime: Mix.env() == :dev},
       {:telemetry_metrics, "~> 1.0"},
       {:telemetry_poller, "~> 1.0"},
       {:jason, "~> 1.2"},
@@ -179,8 +177,8 @@ defmodule BtAttach.MixProject do
 
   # Aliases are shortcuts or tasks specific to the current project.
   #
-  # `mix setup` bootstraps the project: fetch deps, install the esbuild/tailwind
-  # binaries, then build assets once. See the module docs for `Mix`.
+  # `mix setup` bootstraps the project: fetch deps, install the esbuild
+  # binary, then build assets once. See the module docs for `Mix`.
   defp npm_launcher do
     if match?({:win32, _}, :os.type()), do: "cmd /c ", else: ""
   end
@@ -192,8 +190,7 @@ defmodule BtAttach.MixProject do
       # this flag is the only way to hold them to warnings-as-errors.
       test: ["test --warnings-as-errors"],
       "assets.setup": [
-        &fetch_programs/1,
-        "tailwind.install --if-missing",
+        &fetch_esbuild/1,
         "esbuild.install --if-missing",
         # CodeMirror is bundled into app.js by esbuild (BT-2538); fetch it with
         # `npm ci` from the committed lockfile. Node
@@ -205,89 +202,45 @@ defmodule BtAttach.MixProject do
         # (`:eacces` from open_port) — go through `cmd /c` there (BT-5006).
         "cmd #{npm_launcher()}npm ci --prefix assets --no-audit --no-fund --omit=dev"
       ],
-      "assets.build": ["tailwind bt_attach", "esbuild bt_attach"],
-      "assets.deploy": [
-        "tailwind bt_attach --minify",
-        "esbuild bt_attach --minify",
-        "phx.digest"
-      ]
+      "assets.build": ["esbuild bt_attach"],
+      "assets.deploy": ["esbuild bt_attach --minify", "phx.digest"]
     ]
   end
 
   @doc """
-  The programs `mix assets.setup` downloads itself: the version, and a checksum per target
-  (Tailwind's `sha256sums.txt`; the npm registry's `integrity` of the archive).
+  The esbuild that `mix assets.setup` downloads itself: the version, and a checksum per target
+  (the npm registry's `integrity` of the archive).
   """
-  def programs do
-    %{
-      tailwind:
-        {"3.4.3", :sha256,
-         %{
-           "linux-arm64" => "vXvhtfHd/Pg4Pv6X23Y9nC1OFUeju5vBn9SEOaI5G6E=",
-           "linux-x64" => "POpm9f2HmGU4cBpVHHNCwpoK4+MTnu1Xxb2RUfZtq5Y=",
-           "macos-arm64" => "Wsys6Iagq/dwOKb+htMWosLL51blPxxq3PX8ioZ1UZw=",
-           "macos-x64" => "vVbDvu3R66AwCZgg75k1Mjp2oVsrkdMXtqHA5sdACEo=",
-           "windows-x64.exe" => "Mtih4pcJd+hElgDwxPjQe+6LpJLIOADLeG6RiwWWwNE="
-         }},
-      esbuild:
-        {"0.21.5", :sha512,
-         %{
-           "darwin-arm64" =>
-             "DwqXqZyuk5AiWWf3UfLiRDJ5EDd49zg6O9wclZ7kUMv2WRFr4HKjXp/5t8JZ11QbQfUS6/cRCKGwYhtNAY88kQ==",
-           "darwin-x64" =>
-             "se/JjF8NlmKVG4kNIuyWMV/22ZaerB+qaSi5MdrXtd6R08kvs2qCN4C09miupktDitvh8jRFflwGFBQcxZRjbw==",
-           "linux-arm64" =>
-             "ibKvmyYzKsBeX8d8I7MH/TMfWDXBF3db4qM6sy+7re0YXya+K1cem3on9XgdT2EQGMu4hQyZhan7TeQ8XkGp4Q==",
-           "linux-x64" =>
-             "1rYdTpyv03iycF1+BhzrzQJCdOuAOtaqHTWJZCWvijKD2N5Xu0TtVC8/+1faWqcP9iBCWOmjmhoH94dH82BxPQ==",
-           "win32-x64" =>
-             "tQd/1efJuzPC6rCFwEvLtci/xNFcTZknmXs98FYDfGE4wP9ClFV98nyKrzJKVPMhdDnjzLhdUyMX4PsQAPjwIw=="
-         }}
-    }
+  def esbuild do
+    {"0.21.5",
+     %{
+       "darwin-arm64" =>
+         "DwqXqZyuk5AiWWf3UfLiRDJ5EDd49zg6O9wclZ7kUMv2WRFr4HKjXp/5t8JZ11QbQfUS6/cRCKGwYhtNAY88kQ==",
+       "darwin-x64" =>
+         "se/JjF8NlmKVG4kNIuyWMV/22ZaerB+qaSi5MdrXtd6R08kvs2qCN4C09miupktDitvh8jRFflwGFBQcxZRjbw==",
+       "linux-arm64" =>
+         "ibKvmyYzKsBeX8d8I7MH/TMfWDXBF3db4qM6sy+7re0YXya+K1cem3on9XgdT2EQGMu4hQyZhan7TeQ8XkGp4Q==",
+       "linux-x64" =>
+         "1rYdTpyv03iycF1+BhzrzQJCdOuAOtaqHTWJZCWvijKD2N5Xu0TtVC8/+1faWqcP9iBCWOmjmhoH94dH82BxPQ==",
+       "win32-x64" =>
+         "tQd/1efJuzPC6rCFwEvLtci/xNFcTZknmXs98FYDfGE4wP9ClFV98nyKrzJKVPMhdDnjzLhdUyMX4PsQAPjwIw=="
+     }}
   end
 
-  # `tailwind.install` can't always download from GitHub: Erlang rejects a certificate chain
-  # that is too long for it (`max_path_length_reached`). `esbuild.install` downloads in the
-  # same way. curl has no such limit. Without curl or a checksum, or if curl fails, the tasks
-  # still do it.
-  defp fetch_programs(_args) do
+  # `esbuild.install` can't always download: Erlang rejects a certificate chain that is too
+  # long for it (`max_path_length_reached`). curl has no such limit. Without curl or a
+  # checksum, or if curl fails, the task still does it.
+  defp fetch_esbuild(_args) do
     Mix.Task.run("loadpaths")
     curl = System.find_executable("curl")
+    path = apply(Esbuild, :bin_path, [])
+    target = path |> Path.basename() |> String.replace_prefix("esbuild-", "")
+    version = apply(Esbuild, :configured_version, [])
+    installed = apply(Esbuild, :bin_version, [])
+    {known, sums} = esbuild()
 
-    if curl do
-      tailwind = apply(Tailwind, :bin_path, [])
-      target = apply(Tailwind, :configured_target, [])
-      base = "https://github.com/tailwindlabs/tailwindcss/releases/download"
-      version = apply(Tailwind, :configured_version, [])
-      url = "#{base}/v#{version}/tailwindcss-#{target}"
-      installed = apply(Tailwind, :bin_version, [])
-      fetch_program(curl, :tailwind, installed, version, target, url, tailwind, & &1)
-
-      esbuild = apply(Esbuild, :bin_path, [])
-      target = esbuild |> Path.basename() |> String.replace_prefix("esbuild-", "")
-      version = apply(Esbuild, :configured_version, [])
+    if curl && version == known && sums[target] && installed != {:ok, version} do
       url = "https://registry.npmjs.org/@esbuild/#{target}/-/#{target}-#{version}.tgz"
-
-      installed = apply(Esbuild, :bin_version, [])
-
-      fetch_program(curl, :esbuild, installed, version, target, url, esbuild, fn archive ->
-        member =
-          if String.starts_with?(target, "win32-"),
-            do: ~c"package/esbuild.exe",
-            else: ~c"package/bin/esbuild"
-
-        {:ok, [{^member, program}]} =
-          :erl_tar.extract({:binary, archive}, [:memory, :compressed, files: [member]])
-
-        program
-      end)
-    end
-  end
-
-  defp fetch_program(curl, name, installed, version, target, url, path, unpack) do
-    {known, algorithm, sums} = programs()[name]
-
-    if version == known && sums[target] && installed != {:ok, version} do
       part = path <> ".part"
       File.mkdir_p!(Path.dirname(path))
       Mix.shell().info("Downloading #{url}")
@@ -297,22 +250,30 @@ defmodule BtAttach.MixProject do
           [part, url]
 
       case System.cmd(curl, args, into: IO.stream()) do
-        {_, 0} -> install_program(part, url, algorithm, sums[target], path, unpack)
+        {_, 0} -> install_esbuild(part, url, sums[target], path)
         {_, status} -> Mix.shell().error("curl couldn't download #{url} (#{status})")
       end
     end
   end
 
-  defp install_program(part, url, algorithm, sum, path, unpack) do
-    content = File.read!(part)
-    got = Base.encode64(:crypto.hash(algorithm, content))
+  defp install_esbuild(part, url, sum, path) do
+    archive = File.read!(part)
+    got = Base.encode64(:crypto.hash(:sha512, archive))
 
     if got != sum do
       File.rm!(part)
       Mix.raise("#{url} has the checksum #{got}, not #{sum}")
     end
 
-    File.write!(part, unpack.(content))
+    member =
+      if String.contains?(url, "/win32-"),
+        do: ~c"package/esbuild.exe",
+        else: ~c"package/bin/esbuild"
+
+    {:ok, [{^member, program}]} =
+      :erl_tar.extract({:binary, archive}, [:memory, :compressed, files: [member]])
+
+    File.write!(part, program)
     File.chmod!(part, 0o755)
     File.rename!(part, path)
   end

@@ -50,8 +50,7 @@ defmodule BtAttachWeb do
 
   def live_view do
     quote do
-      use Phoenix.LiveView,
-        layout: {BtAttachWeb.Layouts, :app}
+      use Phoenix.LiveView
 
       unquote(html_helpers())
     end
@@ -82,8 +81,6 @@ defmodule BtAttachWeb do
     quote do
       # HTML escaping functionality
       import Phoenix.HTML
-      # Core UI components and translation
-      import BtAttachWeb.CoreComponents
 
       # Shortcut for generating JS commands
       alias Phoenix.LiveView.JS

@@ -17,7 +17,7 @@ defmodule BtAttachWeb.StubClientOverrides do
 
   The workspace client is a plain module read out of app env
   (`:bt_attach, :workspace_client` — see `BtAttach.Facade`'s `client/0` and
-  `BtAttachWeb.WorkspaceLive`'s `ws_client/0`), so driving a single degraded
+  `BtAttachWeb.Live.WorkspaceSession`'s `ws_client/0`), so driving a single degraded
   callback (a failed `connect`, a `subscribe_transcript` that answers
   `{:badrpc, _}`, a `browse_classes` that raises) otherwise means restating the
   stub's whole ~100-function surface. `@before_compile` fills in a `defdelegate`

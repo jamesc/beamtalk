@@ -101,9 +101,9 @@ jobs:
       - name: Compile (warnings as errors)
         run: mix compile --warnings-as-errors
 
-      # Proves the real esbuild + tailwind pipeline (no vendored *.min.js):
-      # downloads the standalone binaries, then bundles JS + CSS.
-      - name: Install asset toolchain (esbuild + tailwind)
+      # Proves the real esbuild pipeline (no vendored *.min.js):
+      # downloads the standalone binary, then bundles JS + CSS.
+      - name: Install asset toolchain (esbuild)
         run: mix assets.setup
 
       - name: Build assets

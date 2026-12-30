@@ -560,7 +560,7 @@ web-setup:
     @echo "📦 Fetching LiveView (editors/liveview) deps..."
     ELIXIR_ERL_OPTIONS="${ELIXIR_ERL_OPTIONS:-+fnu}" mix deps.get
     @echo "✅ Deps fetched. Run 'cd editors/liveview && mix assets.setup' once to"
-    @echo "   install the esbuild + tailwind binaries (downloaded on first use)."
+    @echo "   install the esbuild binary (downloaded on first use)."
 
 # Run the LiveView IDE against a running workspace (Attach topology).
 # Discovers the workspace's node name + cookie file via the CLI, exports

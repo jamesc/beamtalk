@@ -99,64 +99,6 @@ defmodule BtAttach.WorkspaceTest do
     end
   end
 
-  describe "format_flush_summary/1 — write-surface flush rendering (BT-2409, ADR 0082)" do
-    test "a clean flush reports the written count and file count" do
-      # The workspace returns a FlushResult-shaped atom-keyed map over distribution.
-      summary = %{
-        :"$beamtalk_class" => :FlushResult,
-        flushed: 2,
-        files: ["src/counter.bt", "src/greeter.bt"],
-        newClasses: 0,
-        skipped: [],
-        conflicts: []
-      }
-
-      assert Workspace.format_flush_summary(summary) ==
-               "Flushed 2 change(s) across 2 file(s)"
-    end
-
-    test "nothing-to-flush renders zero counts without conflict/skip suffixes" do
-      summary = %{flushed: 0, files: [], skipped: [], conflicts: []}
-      assert Workspace.format_flush_summary(summary) == "Flushed 0 change(s) across 0 file(s)"
-    end
-
-    test "conflicts and skipped entries are surfaced as recoverable suffixes" do
-      summary = %{
-        flushed: 1,
-        files: ["src/counter.bt"],
-        skipped: [%{seq: 7, reason: "stdlib"}],
-        conflicts: [%{file: "src/other.bt", reason: "external_edit", seqs: [9]}]
-      }
-
-      result = Workspace.format_flush_summary(summary)
-      assert result =~ "Flushed 1 change(s) across 1 file(s)"
-      assert result =~ "1 conflict(s)"
-      assert result =~ "1 skipped"
-    end
-
-    test "string-keyed summary (e.g. JSON-decoded) reads the same fields" do
-      summary = %{"flushed" => 1, "files" => ["a.bt"], "skipped" => [], "conflicts" => []}
-      assert Workspace.format_flush_summary(summary) == "Flushed 1 change(s) across 1 file(s)"
-    end
-
-    test "a summary's warnings are listed after the counts (BT-5776)" do
-      summary = %{
-        "flushed" => 1,
-        "files" => ["a.bt"],
-        "skipped" => [],
-        "conflicts" => [],
-        "warnings" => ["Loaded, but Shape kept the old provisions of Greeting."]
-      }
-
-      assert Workspace.format_flush_summary(summary) ==
-               "Flushed 1 change(s) across 1 file(s) · Warning: Loaded, but Shape kept the old provisions of Greeting."
-    end
-
-    test "an unexpected non-map shape degrades to inspect/1 rather than crashing" do
-      assert Workspace.format_flush_summary({:error, :boom}) == "{:error, :boom}"
-    end
-  end
-
   describe "pending_rows/1 — collapse the Changes pane to one row per method (BT-2574)" do
     # A change-entry value map as it arrives over distribution from
     # `beamtalk_workspace_changelog_views:change_entries/0` (atom keys; className /
@@ -366,7 +308,7 @@ defmodule BtAttach.WorkspaceTest do
     end
   end
 
-  describe "browse-surface wrappers (System Browser data source, ADR 0095 / BT-2488)" do
+  describe "browse-surface wrappers (ADR 0095 / BT-2488)" do
     # No live workspace here, so the RPC targets an unconnected node. The
     # contract under test: the wrappers route through `dispatch_browse/2` and
     # surface a `{:badrpc, :nodedown}` as `{:error, {:unreachable, _}}` rather
@@ -438,7 +380,7 @@ defmodule BtAttach.WorkspaceTest do
     end
   end
 
-  describe "git-surface wrappers (cockpit VCS surface, ADR 0082 / BT-2586)" do
+  describe "git-surface wrappers (ADR 0082 / BT-2586)" do
     # No live workspace here, so the RPC targets an unconnected node. The
     # contract: every git wrapper surfaces a `{:badrpc, :nodedown}` as
     # `{:error, {:unreachable, _}}` rather than crashing — the graceful
@@ -476,7 +418,7 @@ defmodule BtAttach.WorkspaceTest do
     end
   end
 
-  describe "navigation-surface wrappers (Senders/Implementors + omni search, BT-2495)" do
+  describe "navigation-surface wrappers (Senders/Implementors + symbols, BT-2495)" do
     # No live workspace: the RPC targets an unconnected node, so the wrappers must
     # surface `{:badrpc, :nodedown}` as `{:error, {:unreachable, _}}` through
     # `dispatch_browse/2` (the same graceful degradation the browse wrappers use),
@@ -757,7 +699,7 @@ defmodule BtAttach.WorkspaceTest do
     # No stub here: readiness/0 forces real distribution (`ensure_distributed/0`
     # + `Node.connect/1`) plus a real RPC, so unlike the pure-logic describes
     # above this needs an actual workspace node and its cookie — the same
-    # `:workspace`-gated CI job as `workspace_live_test.exs`. Excluded from the
+    # `:workspace`-gated CI job as `next_workspace_test.exs`. Excluded from the
     # default `mix test` run (see test_helper.exs).
     @describetag :workspace
 

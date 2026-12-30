@@ -4,8 +4,7 @@
 defmodule BtAttachWeb.NextLive do
   @moduledoc """
   The IDE's screens, at `/next` (ADR 0169), which `/` leads to: three views (Code,
-  Objects and Changes) that work like pages in a browser. The cockpit they replace
-  is at `/classic` until it is deleted (Decision 8).
+  Objects and Changes) that work like pages in a browser.
 
   Every place has an address (`BtAttachWeb.Live.Next.Paths`) and
   `handle_params/3` is the one thing that decides what is on the page, so back,
@@ -13,8 +12,7 @@ defmodule BtAttachWeb.NextLive do
   `BtAttachWeb.Live.Next.*`; this module holds the session, the live updates and
   the event names.
 
-  The workspace session is the same one the cockpit uses for this tab
-  (`BtAttachWeb.Live.WorkspaceSession`), and every read and write goes through
+  The workspace session is this tab's own (`BtAttachWeb.Live.WorkspaceSession`), and every read and write goes through
   `BtAttach.Facade`, which refuses what the signed-in role may not do.
   """
 
@@ -932,9 +930,6 @@ defmodule BtAttachWeb.NextLive do
       {:goes_on, socket} -> {:noreply, socket}
     end
   end
-
-  def handle_async(:test_discover, result, socket),
-    do: TestRuns.handle_async(:test_discover, result, socket)
 
   # What ran has given `outcome`; the next statement goes on, or nothing runs.
   defp listed(socket, outcome, answer) do

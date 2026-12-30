@@ -3,15 +3,13 @@
 //
 // Beamtalk syntax highlighting for CodeMirror 6 (BT-2538). A CodeMirror
 // `ViewPlugin` that tokenizes the document with a regex grammar and paints the
-// tokens as decorations using the `.tok-*` classes (assets/css/app.css). Those
-// classes resolve the per-theme `--t-*` variables, so the TweaksPanel keeps
-// working unchanged.
+// tokens as decorations using the `.tok-*` classes (assets/css/next.css).
 //
 // The grammar (`RULES`/`RESERVED`) is in `bt_tokenize.js`, which `/next` shares
 // for the code it shows. A fixture generated from the compiler's lexer checks it
 // (ADR 0169 Decision 7).
 //
-// Beamtalk specifics vs classic Smalltalk:
+// Beamtalk specifics vs Smalltalk:
 //   - comments are // line and /// doc (NOT double-quoted; there are no block
 //     comments, BT-5229)
 //   - strings are "double quoted" with {interpolation}

@@ -321,12 +321,6 @@ defmodule BtAttachWeb.NextLiveTest do
       assert {:error, {:redirect, _}} = live(signed_out, "/next")
     end
 
-    test "the page has its own stylesheet and not the old screen's", %{conn: conn} do
-      html = conn |> get("/next") |> html_response(200)
-      assert html =~ "/assets/next.css"
-      refute html =~ "/assets/app.css"
-    end
-
     test "a project whose files are not loaded is said so, and can be loaded", %{conn: conn} do
       Stub.set_project(%{name: "bank"})
       # A class without a file, such as one typed in, is not one of the project's files.

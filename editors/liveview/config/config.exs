@@ -29,24 +29,11 @@ config :esbuild,
     # still resolves from the hex deps dir via NODE_PATH, version-locked to the
     # hex packages.
     #
-    # css/next.css is the stylesheet of `/next` (ADR 0169), which shares none of
-    # app.css. `--entry-names=[name]` keeps both outputs flat in assets/.
+    # `--entry-names=[name]` keeps both outputs flat in assets/.
     args:
       ~w(js/app.js css/next.css --entry-names=[name] --bundle --target=es2017 --outdir=../priv/static/assets --external:/fonts/* --external:/images/*),
     cd: Path.expand("../assets", __DIR__),
     env: %{"NODE_PATH" => Path.expand("../deps", __DIR__)}
-  ]
-
-# Configure tailwind (the version is required)
-config :tailwind,
-  version: "3.4.3",
-  bt_attach: [
-    args: ~w(
-      --config=tailwind.config.js
-      --input=css/app.css
-      --output=../priv/static/assets/app.css
-    ),
-    cd: Path.expand("../assets", __DIR__)
   ]
 
 # Configures Elixir's Logger

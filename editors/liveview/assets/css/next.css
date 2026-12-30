@@ -115,7 +115,7 @@ html:not([data-app]) .in-app, html[data-app] :is(strong.project, .in-browser) { 
 .tab.on { background: var(--pick); color: var(--ink); font-weight: 600; }
 .count { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--amber); color: var(--onamber); font-size: 12px; line-height: 20px; text-align: center; font-weight: 600; }
 .find { color: var(--mute); }
-/* How a key is called on this computer (next_root.html.heex). */
+/* How a key is called on this computer (root.html.heex). */
 html[data-mac] .key-ctrl, html:not([data-mac]) .key-cmd { display: none; }
 .phone { display: none; }
 .banner { flex: none; padding: 6px 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; background: var(--del); }
