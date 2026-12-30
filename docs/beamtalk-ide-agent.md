@@ -110,8 +110,8 @@ instead*. Nothing happens until you click.
   on a side at most, as PNG, JPEG, GIF or WebP. They leave the IDE when the question is
   sent, and the list then says how many there were. Claude Code keeps them in its own record.
 - **Each step is one line,** and steps that follow each other become one line when the agent
-  goes on. Click it to see them, and a step to see what came back. A long answer is
-  folded when you send your next question.
+  goes on. Click it to see them, and a step to see what came back. An answer is always
+  shown whole.
 - **A class the agent names as code is a link** that opens it on the page, if it is loaded.
 - **For longer work the agent keeps a to-do list.** It is one line above the box, with what
   it does now and how many are done. Click it for all of them. The list is the agent's: it
@@ -126,7 +126,7 @@ instead*. Nothing happens until you click.
   then among the older ones. In the desktop app closing the window stops the IDE, so
   the app asks first if the agent is at work.
 - **The clock at the top lists the older conversations** of this workspace, the latest 50.
-  Click one to read it, and ask to go on with it; it starts in *Confirm* again. The cross
+  Click one to read it, and ask to go on with it; it starts with *Asks first* again. The cross
   deletes one. They are files in `ide-conversations` in the directory of the workspace,
   readable by you only, and go when the workspace is deleted. What the agent remembers is
   in Claude Code's own record, which it deletes after 30 days if you haven't set another
@@ -156,17 +156,17 @@ instead*. Nothing happens until you click.
   undo your try first, then the agent's changes. If you switched autoflush on, it waits
   until the agent's changes are saved or undone.
 
-## Confirm and Auto
+## Asks first and Auto
 
 This switch, in the box while it is on *Ask*, says what the agent may do on its own. Where
 there is little room, one button names what is on; click it to switch.
 
 | | Reads | Changes the program, runs code | Saves to disk with its tools |
 |---|---|---|---|
-| **Confirm** (normal) | yes | you decide each time | no |
+| **Asks first** (normal) | yes | you decide each time | no |
 | **Auto** | yes | yes | no |
 
-In *Confirm* the agent stops and shows what it wants to do: the code, or an edit as a
+With *Asks first* the agent stops and shows what it wants to do: the code, or an edit as a
 difference to the method that runs now. You can
 
 - **allow it once**;
@@ -175,8 +175,8 @@ difference to the method that runs now. You can
 - say **don't**, and tell it why or what to do instead.
 
 If the code is long, you have to open all of it before you can allow it. A question
-waits as long as you like. Switching to Auto also allows what is being asked at that
-moment, except for [your own servers](#your-own-servers-linear-and-github).
+waits as long as you like. The switch never answers it: the other mode counts from the
+next thing the agent wants to do.
 
 A turn ends after 30 minutes of work; waiting for you doesn't count, and the time starts
 over when the agent reads a message of yours. Set another limit
@@ -184,7 +184,7 @@ with `turn_minutes = "60"` under `[agent]`, or with `BT_IDE_AGENT_TURN_MINUTES`.
 
 ## Model and effort
 
-Beside Confirm and Auto the box says which model answers, and how hard it thinks. Click it to
+Beside this switch the box says which model answers, and how hard it thinks. Click it to
 choose: *Opus*, *Sonnet* or *Haiku*, and an effort from *Low* to *Max*. *Default* is what
 your account uses. The change counts from your next message on, and the conversation goes
 on. The IDE remembers your choice for this machine, in `~/.beamtalk/ide-agent.json`.
@@ -262,8 +262,11 @@ claude mcp add --transport http --scope user linear https://mcp.linear.app/mcp
 claude mcp login linear
 ```
 
+- **If you ask for an issue and no such server is there,** the agent says how to connect one.
+  *Connect Linear or GitHub…* in the menu below the box, where you choose the model, leads here.
 - **Each use is a question,** unless you allowed that tool for the turn. It names the server
-  and the tool and shows all that is sent. Each step shows it, too; open it where it is long.
+  and the tool and shows all that is sent, the text of an issue as it is written. Each step shows
+  it, too; open it where it is long.
 - **In Auto, a tool that only reads runs without a question.** Which ones those are, the
   server says itself, and nobody checks it. A tool that says nothing about it asks.
 - **After the first use, reading included, the agent asks in Auto, too,** before it runs code
@@ -281,6 +284,10 @@ claude mcp login linear
 - **Your keys stay where they are.** The IDE reads the servers you named from Claude Code's
   settings and gives them to Claude Code only. Code that the agent runs could read that file.
 - `/linear:…` and `@linear:…` are not sent: they would bring in a text without asking you.
+- **A server with many tools takes little of the agent's memory.** The agent gets the names of
+  its tools and looks up a description when it needs one, which asks you nothing. Beamtalk's own
+  tools are loaded from the start, if your Claude Code is 2.1.121 or newer; an older one looks
+  them up, too. With any version, the agent also looks up the tools for its to-do list.
 
 A change counts from your next message on. The menu below the box, where you choose the model,
 shows whether each server was reached.
@@ -292,7 +299,7 @@ want, but **it doesn't protect your machine**. Code it runs in your program can 
 everything you can: write and delete files, start programs, use the network. So:
 
 - In **Auto**, let it work only where you would let it run any command as you.
-- In **Confirm**, read the code before you allow it. A method you allow as a change runs
+- With **Asks first**, read the code before you allow it. A method you allow as a change runs
   later without another question, whenever something calls it.
 - What it reads (code, live values, the Transcript) goes to Anthropic, under the terms
   of your Claude account. Keep real secrets out of the program, or

@@ -13,32 +13,37 @@ or by `supervise`) is not linked to the process that started it, so killing a
 case's worker leaves it running with its name taken, and the next case cannot
 start it.
 
-## The mark of a case
+## The mark of a property
 
-The case's worker takes a group leader of its own, the *mark*. Every process
+The workers of a property's cases take a group leader of their own, the *mark*. Every process
 inherits the group leader of the process that spawns it, however it is spawned
 (`Parallel`, `fork`, `erlang:spawn`, `gen_server:start`), so the processes with
-this group leader are exactly the ones the case started, directly or through one
-of its own. A process that was already running keeps its group leader, and so
+this group leader are exactly the ones its cases started, directly or through one
+of their own. A process that was already running keeps its group leader, and so
 does what it starts.
 
 The mark forwards I/O requests to the group leader it replaces. It is released
 by `release/1`, or by itself when the process that made it dies (a test killed
 at its deadline). A released mark keeps forwarding, for a write already on its
-way to it, and ends once it has been idle and no process carries it. Its idle
-time is short, because every release scans all processes, lingering marks
-included. What is started after the release is not stopped.
+way to it, and ends once it has been idle and no process carries it. What is
+started after the release is not stopped.
 
-## What is released
+## After each case, and at the end
 
-A process of the case that holds a registered name, local or `global`, and is a
-Beamtalk actor or supervisor, is stopped. A supervisor of the case is stopped
-instead of a named child of it, which it would otherwise restart. Every other
-process of the case is left running, with the group leader the mark replaced,
-on this node and on connected ones.
+After each case (`stop_named/1`), a process with the mark that holds a
+registered name, local or `global`, and is a Beamtalk actor or supervisor, is
+stopped. A supervisor with the mark is stopped instead of a named child of it,
+which it would otherwise restart.
+
+Every other process is left running. The release, at the end of the property,
+gives it the group leader the mark replaced, on this node and on connected ones.
+That scans all processes of the node, and one that is running or waits for its
+turn answers only then: on a busy node with many processes a scan takes tens of
+milliseconds, far more than most cases. So it must not be done for each case
+(BT-7468).
 """.
 
--export([new_mark/0, release/1]).
+-export([new_mark/0, stop_named/1, release/1]).
 %% Called on connected nodes.
 -export([hand_back/2]).
 
@@ -50,7 +55,7 @@ on this node and on connected ones.
 -define(HAND_BACK_PASSES, 10).
 
 -doc """
-A new mark, forwarding to the caller's group leader. The case's worker takes it
+A new mark, forwarding to the caller's group leader. A case's worker takes it
 with `group_leader(Mark, self())` before it runs any user code.
 """.
 -spec new_mark() -> pid().
@@ -62,7 +67,15 @@ new_mark() ->
         forward(Ref, Idle)
     end).
 
--doc "Stop what `Mark`'s case left under a name, and release the mark.".
+-doc "Stop what the cases of `Mark` have left under a name. The mark stays in use.".
+-spec stop_named(pid()) -> ok.
+stop_named(Mark) ->
+    Held = [{Name, Pid} || {Name, Pid} <- local_names() ++ global_names(), marked(Pid, Mark)],
+    Targets = lists:usort([target(Pid, Mark) || {_, Pid} <- Held, is_beamtalk_process(Pid)]),
+    lists:foreach(fun stop/1, Targets),
+    lists:foreach(fun release_global/1, Held).
+
+-doc "Stop what the cases of `Mark` have left under a name, and release the mark.".
 -spec release(pid()) -> ok.
 release(Mark) ->
     case erlang:process_info(Mark, group_leader) of
@@ -113,13 +126,10 @@ linger(Idle) ->
 
 -spec release(pid(), pid()) -> ok.
 release(Mark, Original) ->
-    Held = [{Name, Pid} || {Name, Pid} <- local_names() ++ global_names(), marked(Pid, Mark)],
-    Targets = lists:usort([target(Pid, Mark) || {_, Pid} <- Held, is_beamtalk_process(Pid)]),
-    lists:foreach(fun stop/1, Targets),
-    lists:foreach(fun release_global/1, Held),
+    ok = stop_named(Mark),
     _ = hand_back(Mark, Original),
     %% A process started on another node (`spawnOn:`) carries the mark too. Not
-    %% waited for: a node that does not answer must not slow every case.
+    %% waited for: a node that does not answer must not slow the property.
     ok = erpc:multicast(nodes(), ?MODULE, hand_back, [Mark, Original]),
     ok.
 

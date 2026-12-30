@@ -203,6 +203,44 @@ defmodule BtAttachWeb.Live.Next.ClassListTest do
     assert [%{rows: [%{name: "Value", note: "stdlib"}]}] = groups(shop(), filter: "value")
   end
 
+  test "test classes stand by their folders, those that failed first" do
+    test = &row(&1, &2, "project", "shop", %{"is_test" => true})
+
+    rows = [
+      test.("ShopTest", @home <> "/test/shop_test.bt"),
+      test.("CartTest", @home <> "/test/cart/cart_test.bt"),
+      test.("BasketTest", @home <> "/test/cart/basket_test.bt"),
+      test.("TypedTest", nil),
+      %{dep("YamlTest", "yaml", "yaml_test.bt") | "package" => nil}
+    ]
+
+    groups = fn filter, closed, failed ->
+      places = ClassList.places(rows ++ shop())
+      project = %{name: "shop"}
+      ClassList.test_groups(rows, places, filter, MapSet.new(closed), project, failed)
+    end
+
+    all = groups.("", [], [])
+    refute "Failed" in Enum.map(all, & &1.title)
+    listed = &Enum.flat_map(&1, fn group -> Enum.map(group.rows, fn row -> row.name end) end)
+    assert Enum.sort(listed.(all)) == ~w(BasketTest CartTest ShopTest TypedTest YamlTest)
+
+    assert [%{title: "Failed", count: 2, open: nil} | rest] =
+             failed = groups.("", [], ["TypedTest", "CartTest"])
+
+    assert ["CartTest", "TypedTest" | _] = listed.(failed)
+    refute "CartTest" in listed.(rest)
+
+    # A folded folder hides its classes, but not the ones that failed.
+    folder = Enum.find(all, &(&1.title == "cart")).key
+    closed = groups.("", [folder], ["CartTest"])
+    assert ["CartTest" | rest] = listed.(closed)
+    refute "BasketTest" in rest
+
+    assert [%{key: "found"} = found] = groups.("cart", [folder], ["CartTest"])
+    assert hd(found.rows).name == "CartTest"
+  end
+
   test "the groups to open for a class are those it stands in, but not the library" do
     keys = &ClassList.keys_to(ClassList.places(shop()), &1)
 

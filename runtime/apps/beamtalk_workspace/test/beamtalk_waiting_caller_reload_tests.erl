@@ -83,24 +83,24 @@ constructor of the class left a port with.
 setup() ->
     beamtalk_test_boot:compiler(),
     ok = beamtalk_test_boot:boot_real_stdlib('Supervisor'),
+    Before = beamtalk_test_class:live_names(),
     _ = install("bt6765_gate", 'Bt6765Gate', ?GATE_SOURCE),
-    #{
+    {Before, #{
         supervisor => install("bt6765_sup", 'Bt6765Sup', ?SUPERVISOR_SOURCE),
         value => install("bt6765_value", 'Bt6765Value', ?VALUE_SOURCE),
         native => install("bt6765_native", 'Bt6765Native', ?NATIVE_SOURCE),
         actor => install("bt6765_actor", 'Bt6765Actor', ?ACTOR_SOURCE)
-    }.
+    }}.
 
-%% The classes and their modules, so that nothing outlives this suite.
-cleanup(Modules) ->
-    lists:foreach(fun beamtalk_test_class:stop/1, [
-        'Bt6765Gate', 'Bt6765Sup', 'Bt6765Value', 'Bt6765Native', 'Bt6765Actor'
-    ]),
+%% The classes, what `beamtalk_xref` knows of them (BT-7480) and their modules, so that
+%% nothing outlives this suite.
+cleanup({Before, Modules}) ->
+    ok = beamtalk_test_class:remove_since(Before),
     beamtalk_test_module:unload(binary_to_atom(<<?PKG, "bt6765_gate">>)),
     maps:foreach(fun(_, {Module, _}) -> beamtalk_test_module:unload(Module) end, Modules).
 
 double_reload_test_() ->
-    {setup, fun setup/0, fun cleanup/1, fun(Modules) ->
+    {setup, fun setup/0, fun cleanup/1, fun({_, Modules}) ->
         [
             {Name, fun() -> survives_two_loads(maps:get(Key, Modules), Receiver, Selector) end}
          || {Name, Key, Receiver, Selector} <- [
@@ -123,7 +123,7 @@ double_reload_test_() ->
 
 %% `code:load_binary/3` is what a release does, the loader what a dev node does.
 constructor_reload_test_() ->
-    {setup, fun setup_maker/0, fun cleanup_maker/1, fun(Versions) ->
+    {setup, fun setup_maker/0, fun cleanup_maker/1, fun({_, Versions}) ->
         [
             {atom_to_list(Selector) ++ " loaded by " ++ By, fun() ->
                 ends_only_the_process_in_old_code(Versions, Selector, Load)
@@ -138,11 +138,12 @@ constructor_reload_test_() ->
 setup_maker() ->
     beamtalk_test_boot:compiler(),
     ok = beamtalk_test_boot:boot_real_stdlib('Object'),
+    Before = beamtalk_test_class:live_names(),
     _ = install("bt6765_gate", 'Bt6765Gate', ?GATE_SOURCE),
-    [compile("bt7200_maker", ?MAKER_SOURCE(Version)) || Version <- [1, 2, 3]].
+    {Before, [compile("bt7200_maker", ?MAKER_SOURCE(Version)) || Version <- [1, 2, 3]]}.
 
-cleanup_maker([{Module, _} | _]) ->
-    lists:foreach(fun beamtalk_test_class:stop/1, ['Bt6765Gate', 'Bt7200Maker']),
+cleanup_maker({Before, [{Module, _} | _]}) ->
+    ok = beamtalk_test_class:remove_since(Before),
     lists:foreach(fun beamtalk_test_module:unload/1, [
         binary_to_atom(<<?PKG, "bt6765_gate">>), Module
     ]).

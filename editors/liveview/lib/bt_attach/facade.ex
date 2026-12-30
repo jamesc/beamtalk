@@ -232,18 +232,20 @@ defmodule BtAttach.Facade do
     start_application: :change,
     # ADR 0082 Amendment 1 (BT-2586): the git ops — the post-flush,
     # human-facing VCS surface (disk↔HEAD), distinct from the ChangeLog dirty
-    # indicator (memory↔disk). Read ops (`git_status`/`git_diff`/`git_log`) are
+    # indicator (memory↔disk). Read ops (`git_status`/`git_diff`/`git_log`/`git_branch`) are
     # pure inspection of the on-disk working tree — they run no user code — so
     # they are `:read`, safe for the Observer role. The mutating ops
-    # (`git_stage`/`git_unstage`/`git_commit`/`git_revert_file`) shell out to
+    # (`git_stage`/`git_unstage`/`git_commit`/`git_new_branch`/`git_revert_file`) shell out to
     # system `git` to alter the index/working tree/history, so they are
     # `:save` — Owner-only, the same gate `flush` uses.
     git_status: :read,
     git_diff: :read,
     git_log: :read,
+    git_branch: :read,
     git_stage: :save,
     git_unstage: :save,
     git_commit: :save,
+    git_new_branch: :save,
     git_revert_file: :save,
     kill: :admin
   }
@@ -340,9 +342,11 @@ defmodule BtAttach.Facade do
     git_status: ["git-status"],
     git_diff: ["git-diff"],
     git_log: ["git-log"],
+    git_branch: ["git-branch"],
     git_stage: ["git-stage"],
     git_unstage: ["git-unstage"],
     git_commit: ["git-commit"],
+    git_new_branch: ["git-new-branch"],
     git_revert_file: ["git-revert-file"],
     kill: ["kill"]
   }
@@ -899,6 +903,8 @@ defmodule BtAttach.Facade do
   # `git_status`/`git_log` need no params; `git_diff` requires a binary `path`.
   defp invoke(:git_status, _params, _ctx), do: client().git_status()
 
+  defp invoke(:git_branch, _params, _ctx), do: client().git_branch()
+
   defp invoke(:git_diff, %{path: path}, _ctx) do
     if is_binary(path), do: client().git_diff(path), else: {:error, :invalid_params}
   end
@@ -922,8 +928,15 @@ defmodule BtAttach.Facade do
     if is_binary(path), do: client().git_unstage(path), else: {:error, :invalid_params}
   end
 
-  defp invoke(:git_commit, %{message: message}, _ctx) do
-    if is_binary(message), do: client().git_commit(message), else: {:error, :invalid_params}
+  # `branch` is the one the person saw: the commit is refused on another.
+  defp invoke(:git_commit, %{message: message, branch: branch}, _ctx) do
+    if is_binary(message) and is_binary(branch),
+      do: client().git_commit(message, branch),
+      else: {:error, :invalid_params}
+  end
+
+  defp invoke(:git_new_branch, %{name: name}, _ctx) do
+    if is_binary(name), do: client().git_new_branch(name), else: {:error, :invalid_params}
   end
 
   # `shown` is the version of the diff that the person was asked about.

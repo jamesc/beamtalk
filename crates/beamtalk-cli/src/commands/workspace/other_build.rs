@@ -23,6 +23,7 @@ use beamtalk_repl_protocol::handshake;
 use miette::{Result, miette};
 
 use super::lifecycle::{workspaces_of_project, workspaces_where};
+use super::process::node_to_use;
 use super::storage::{NodeInfo, get_workspace_metadata, lock_workspace_announcing};
 use super::{
     get_node_info, is_node_running, read_workspace_cookie, unresponsive_node_error,
@@ -141,6 +142,8 @@ fn other_build_once_started(
     let _started = lock_workspace_announcing(env, paths, workspace_id, || {
         errln!("Waiting for another beamtalk process that starts or stops {workspace_id}...");
     })?;
+    // A start that was killed doesn't hold the lock any more, and its node may still boot.
+    node_to_use(paths, workspace_id)?;
     running_other_build(paths, workspace_id)
 }
 

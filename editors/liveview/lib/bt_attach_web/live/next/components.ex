@@ -36,6 +36,26 @@ defmodule BtAttachWeb.Live.Next.Components do
 
   defp two(number), do: number |> to_string() |> String.pad_leading(2, "0")
 
+  attr :text, :string, required: true
+
+  @doc "Why a test failed. The lines of code in it, which have numbers, don't wrap."
+  def detail(assigns) do
+    parts =
+      (assigns.text || "")
+      |> String.split("\n")
+      |> Enum.chunk_by(&(&1 =~ ~r/^[ >]*\d+ \|/))
+      |> Enum.map(&{hd(&1) =~ ~r/^[ >]*\d+ \|/, Enum.join(&1, "\n")})
+
+    assigns = assign(assigns, parts: parts)
+
+    ~H"""
+    <%= for {code?, text} <- @parts do %>
+      <pre :if={code?} class="mono small">{text}</pre>
+      <p :if={!code?} class="mono small">{text}</p>
+    <% end %>
+    """
+  end
+
   @doc "The arrow of a part that folds."
   def chevron(assigns) do
     ~H"""
@@ -89,11 +109,17 @@ defmodule BtAttachWeb.Live.Next.Components do
   attr :text, :string, required: true, doc: "a doc comment, or `nil`"
   attr :try, :boolean, required: true, doc: "whether there is a Workspace to put an example in"
   attr :rows, :list, required: true, doc: "the classes a name can link to"
-  attr :named, :boolean, default: false, doc: "whether code that is a class's name opens it"
+
+  attr :named, :boolean,
+    default: false,
+    doc: """
+    for a text that is no doc comment: code that is a class's name opens it, and a block
+    without a language isn't Beamtalk
+    """
 
   attr :all, :boolean, default: false, doc: "whether HTML comments are shown, too"
 
-  @doc "The documentation of a class or a method."
+  @doc "The documentation of a class or a method, or another text in Markdown."
   def doc(assigns) do
     control = if assigns.try, do: &try_it(%{__changed__: nil, code: &1})
     link = &class_link(assigns.rows, &1)
@@ -104,6 +130,7 @@ defmodule BtAttachWeb.Live.Next.Components do
         control: control,
         class_link: link,
         code_link: named,
+        bare_code: if(assigns.named, do: :text, else: :beamtalk),
         comments: assigns.all
       )
 

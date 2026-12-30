@@ -70,6 +70,10 @@ defmodule BtAttach.DocFormat do
   function answers for its text, or as code when that is `nil`. `beamtalk doc` has no such
   links, so this is for other texts than doc-comments.
 
+  A block of code is Beamtalk if its fence says `beamtalk`, and in a doc-comment also if it
+  names no language. With `bare_code: :text`, for other texts, one without a language is
+  not. A block that isn't Beamtalk has the class `other`, and the page doesn't colour it.
+
   With `comments: true`, an HTML comment is shown as text, too. A few other things are left
   out all the same, such as the title of a link, a cell without a heading and what is
   behind the language of a fence. `plain/1` leaves out nothing.
@@ -82,7 +86,8 @@ defmodule BtAttach.DocFormat do
           control: (binary() -> Phoenix.HTML.Safe.t()) | nil,
           class_link: (binary() -> Phoenix.HTML.Safe.t() | nil) | nil,
           code_link: (binary() -> Phoenix.HTML.Safe.t() | nil) | nil,
-          comments: boolean()
+          comments: boolean(),
+          bare_code: :beamtalk | :text
         ) :: safe()
   def to_html(doc, opts \\ [])
   def to_html(nil, _opts), do: nil
@@ -423,7 +428,9 @@ defmodule BtAttach.DocFormat do
 
   defp block({:code, language, code}, opts) do
     control = opts[:control]
-    pre = ["<pre class=\"doc-code\"><code>", escape(code), "</code></pre>"]
+    beamtalk? = language == "beamtalk" or (language in [nil, ""] and opts[:bare_code] != :text)
+    class = if beamtalk?, do: "doc-code", else: "doc-code other"
+    pre = ["<pre class=\"", class, "\"><code>", escape(code), "</code></pre>"]
 
     if control != nil and language == "beamtalk" and not blank?(code) do
       control = code |> control.() |> Phoenix.HTML.Safe.to_iodata()

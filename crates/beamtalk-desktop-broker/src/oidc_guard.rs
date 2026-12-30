@@ -38,40 +38,21 @@
 //! this side never under-refuses relative to the front's own check. That
 //! holds for two different reasons depending on the construct:
 //!
-//!   * If the construct is standard TOML `BtAttach.Toml` doesn't expand
-//!     (dotted-key pairs, quoted table-header keys — see the two examples
-//!     below), the `toml` crate resolves it to the identical `oidc` table
-//!     `BtAttach.Toml` would have needed the long-hand `[oidc]` form to see,
-//!     so this side detects "configured" too — often in *more* cases than
-//!     the front does, never fewer.
+//!   * If the construct is standard TOML that `BtAttach.Toml` refuses
+//!     (dotted-key pairs like `oidc.issuer = "x"`, quoted table-header keys
+//!     like `["oidc"]`), the `toml` crate resolves it to the identical `oidc`
+//!     table, so this side says "configured" and never spawns the front that
+//!     would refuse to boot.
 //!   * If the construct is something the `toml` crate rejects as invalid
-//!     TOML but `BtAttach.Toml`'s more permissive line-based reader still
-//!     accepts (e.g. silently merging a redefined `[oidc]` header, which
-//!     standard TOML disallows — confirmed against `toml` 1.1), this side's
-//!     unparsable-file fallback treats the parse error as "configured"
-//!     anyway (fail-closed, see [`oidc_requested_by_file`]'s doc comment) —
-//!     so the outcome is still a refusal, never a silent pass-through.
+//!     TOML, this side's unparsable-file fallback treats the parse error as
+//!     "configured" (fail-closed, see [`oidc_requested_by_file`]'s doc
+//!     comment) — so the outcome is a refusal, never a silent pass-through,
+//!     whether `BtAttach.Toml` refuses the file as well or not.
 //!
-//! Concretely:
-//!
-//!   * `oidc.issuer = "x"` at the top level (dotted-key pair) — `BtAttach.Toml`
-//!     stores this under the literal key `"oidc.issuer"` (it doesn't expand
-//!     dotted pair keys), so `requested?/1` sees no `"oidc"` entry and treats
-//!     the front as unrequested. The `toml` crate resolves the identical file
-//!     into `{"oidc": {"issuer": "x"}}`, so [`oidc_requested_by_file`] refuses
-//!     to spawn anyway — the broker over-refuses here, it never under-refuses.
-//!   * `["oidc"]` (a quoted table-header key) — `BtAttach.Toml` treats the
-//!     quoted literal (quote characters included) as the table name, so it
-//!     never matches the bare key `"oidc"`. The `toml` crate normalizes
-//!     quoted and bare table-header keys to the same `oidc` entry, so this
-//!     side again sees "configured" in a case `BtAttach.Toml` would miss.
-//!
-//! Regression tests below (`dotted_key_oidc_is_detected_even_though_bt_attach_toml_misses_it`,
-//! `quoted_table_header_oidc_is_detected_even_though_bt_attach_toml_misses_it`,
+//! Regression tests below (`dotted_key_oidc_is_detected`,
+//! `quoted_table_header_oidc_is_detected`,
 //! `redefined_oidc_header_is_unparsable_here_and_still_fails_closed`) lock in
-//! the divergence examples above: the grammars diverge only in the safe
-//! direction, so no behavior change is required, just this documented
-//! argument and tests.
+//! the examples above.
 //!
 //! **DDD Context:** Desktop Shell
 
@@ -287,15 +268,10 @@ mod tests {
         unsafe { std::env::remove_var("BT_IDE_CONFIG") };
     }
 
-    // `BtAttach.Toml` (the front's hand-rolled reader) does not
-    // expand dotted-key pairs — it would store this under the literal key
-    // `"oidc.issuer"`, so `BtAttach.IdeConfig.requested?/1` would see no
-    // `"oidc"` entry and treat OIDC as unrequested. The full `toml` crate
-    // resolves the same file into `{"oidc": {"issuer": ...}}`, so this side
-    // must still refuse to spawn — over-refusing relative to the front,
-    // never under-refusing. See the module doc comment's safety argument.
+    // `BtAttach.Toml` (the front's hand-rolled reader) refuses dotted keys. The
+    // `toml` crate resolves this file into `{"oidc": {"issuer": ...}}`.
     #[test]
-    fn dotted_key_oidc_is_detected_even_though_bt_attach_toml_misses_it() {
+    fn dotted_key_oidc_is_detected() {
         let tmp = tempfile::TempDir::new().unwrap();
         let path = tmp.path().join("ide.toml");
         std::fs::write(
@@ -308,18 +284,14 @@ mod tests {
             oidc_requested_by_file(&path),
             Some(OidcSource::IdeToml(path)),
             "a dotted-key oidc.* pair is standard TOML for a populated [oidc] \
-             table even though BtAttach.Toml's restricted grammar doesn't \
-             expand it — this side must still refuse to spawn"
+             table — this side must refuse to spawn"
         );
     }
 
-    // `BtAttach.Toml` treats a quoted table-header key (`["oidc"]`)
-    // as a literal table name including the quote characters, so it never
-    // matches the bare key `"oidc"` and `requested?/1` sees the front as
-    // unrequested. The `toml` crate normalizes quoted and bare table-header
-    // keys to the same entry, so this side must still detect it.
+    // `BtAttach.Toml` refuses a quoted table-header key (`["oidc"]`). The `toml`
+    // crate normalizes quoted and bare ones to the same entry.
     #[test]
-    fn quoted_table_header_oidc_is_detected_even_though_bt_attach_toml_misses_it() {
+    fn quoted_table_header_oidc_is_detected() {
         let tmp = tempfile::TempDir::new().unwrap();
         let path = tmp.path().join("ide.toml");
         std::fs::write(&path, "[\"oidc\"]\nissuer = \"https://idp.example.com\"\n").unwrap();
@@ -327,19 +299,14 @@ mod tests {
         assert_eq!(
             oidc_requested_by_file(&path),
             Some(OidcSource::IdeToml(path)),
-            "a quoted table-header key is standard TOML for [oidc] even \
-             though BtAttach.Toml's restricted grammar doesn't normalize it \
-             — this side must still refuse to spawn"
+            "a quoted table-header key is standard TOML for [oidc] — this side \
+             must refuse to spawn"
         );
     }
 
-    // `BtAttach.Toml`'s permissive line-based reader silently merges
-    // a redefined `[oidc]` header (no duplicate-table check), while standard
-    // TOML disallows redefining a table and the `toml` crate rejects this as
-    // invalid. The rejection routes through the unparsable-file fallback,
-    // which is already "configured" (fail-closed) — so even a construct
-    // `BtAttach.Toml` accepts but the `toml` crate doesn't still ends in a
-    // refusal, never a silent pass-through.
+    // TOML disallows redefining a table, and both readers refuse it. The rejection
+    // routes through the unparsable-file fallback, which is already "configured"
+    // (fail-closed).
     #[test]
     fn redefined_oidc_header_is_unparsable_here_and_still_fails_closed() {
         let tmp = tempfile::TempDir::new().unwrap();

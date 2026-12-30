@@ -740,6 +740,45 @@ compile_native_erl_files_valid_module_test() ->
         rm_temp_dir(Dir)
     end.
 
+%% No `ClassLoaded` comes for an Erlang module, and the IDE marks test results as old by this.
+compile_native_erl_files_announces_test() ->
+    beamtalk_test_boot:ensure_server(beamtalk_announcements),
+    Dir = make_temp_dir(),
+    Mod = bt_native_test_announced_mod,
+    Source = <<"-module(bt_native_test_announced_mod).\n-export([a/0]).\na() -> ">>,
+    Load = fun(Value) ->
+        File = "bt_native_test_announced_mod.erl",
+        ErlPath = write_temp_file(Dir, File, <<Source/binary, Value/binary, ".\n">>),
+        {[], 1} = beamtalk_workspace_native_build:compile_native_erl_files([ErlPath], Dir)
+    end,
+    Announced = fun() ->
+        receive
+            {beamtalk_announcement, _, 'NativeModuleLoaded', _, #{module := Mod} = Event} ->
+                maps:get(replaced, Event)
+        after 2000 -> none
+        end
+    end,
+    ok = beamtalk_repl_subscriptions:subscribe(classes, self()),
+    try
+        Load(<<"1">>),
+        ?assertEqual(false, Announced()),
+        %% The same code again, as with each load of the tests, is no news. The next one that
+        %% comes is of the load after it.
+        Load(<<"1">>),
+        Load(<<"2">>),
+        ?assertEqual(true, Announced()),
+        ?assertEqual(2, Mod:a()),
+        receive
+            {beamtalk_announcement, _, 'NativeModuleLoaded', _, #{module := Mod}} ->
+                ?assert(false)
+        after 0 -> ok
+        end
+    after
+        beamtalk_repl_subscriptions:unsubscribe(classes, self()),
+        beamtalk_test_module:unload(Mod),
+        rm_temp_dir(Dir)
+    end.
+
 compile_native_erl_files_syntax_error_test() ->
     Dir = make_temp_dir(),
     try

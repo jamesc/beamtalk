@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Windows process table queries: every running process, a process's
-//! executable path, and the TCP ports a process listens on.
+//! executable path and command line, and the TCP ports a process listens on.
 //!
 //! **DDD Context:** Shared Infrastructure
 //!
@@ -100,6 +100,54 @@ pub fn image_path(pid: u32) -> Option<String> {
     }
     let len = usize::try_from(size).unwrap_or(0).min(buf.len());
     Some(String::from_utf16_lossy(&buf[..len]))
+}
+
+/// The command line of `pid`, or `None` if the process cannot be opened (gone,
+/// or not ours to query).
+#[must_use]
+pub fn command_line(pid: u32) -> Option<String> {
+    use windows_sys::Wdk::System::Threading::{
+        NtQueryInformationProcess, ProcessCommandLineInformation,
+    };
+    use windows_sys::Win32::Foundation::UNICODE_STRING;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    // SAFETY: documented parameters; the handle is checked for null and
+    // closed below.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) };
+    if handle.is_null() {
+        return None;
+    }
+    // The header and the longest text it can describe (its length is a u16);
+    // u64 elements keep the buffer aligned for the header.
+    let mut buf = vec![0u64; (std::mem::size_of::<UNICODE_STRING>() + 0x1_0000).div_ceil(8)];
+    let size = u32::try_from(buf.len() * 8).unwrap_or(0);
+    // SAFETY: `handle` is valid; `buf` holds `size` writable bytes.
+    let status = unsafe {
+        NtQueryInformationProcess(
+            handle,
+            ProcessCommandLineInformation,
+            buf.as_mut_ptr().cast(),
+            size,
+            std::ptr::null_mut(),
+        )
+    };
+    // SAFETY: `handle` is owned here and not used again.
+    unsafe { CloseHandle(handle) };
+    if status < 0 {
+        return None;
+    }
+    // SAFETY: on success the call wrote a UNICODE_STRING at the start of
+    // `buf`, whose `Buffer` points to `Length` bytes of text behind it, in
+    // `buf` too, which is alive until the text is copied.
+    unsafe {
+        let text = buf.as_ptr().cast::<UNICODE_STRING>().read();
+        if text.Buffer.is_null() {
+            return None;
+        }
+        let units = std::slice::from_raw_parts(text.Buffer, usize::from(text.Length) / 2);
+        Some(String::from_utf16_lossy(units))
+    }
 }
 
 /// The IPv4 TCP ports `pid` listens on, from `GetExtendedTcpTable`. Empty if

@@ -156,6 +156,10 @@ flows into `:: Class` and `:: Behaviour` (it is a class object). The reverse,
 `Class` into `P class`, is not provable and is reported like any other
 narrowing assignment (narrow with `conformsTo:` or match).
 
+**Amended (2026-12-30, BT-7447):** a value typed `Class`, `Behaviour` or `Object` is accepted where `P class` is
+expected, as an argument, a return value and an annotated local (D11 of [ADR 0161](0161-type-compatibility-on-structured-types.md)).
+Only a state slot still reports it.
+
 Open-world rules are unchanged (ADR 0100): a class whose method surface the
 checker cannot see completely (a cross-file superclass, `doesNotUnderstand:`,
 a parse-error file) conforms by default, as it already does for `:: P`.
