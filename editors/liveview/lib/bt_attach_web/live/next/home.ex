@@ -161,7 +161,7 @@ defmodule BtAttachWeb.Live.Next.Home do
     <%!-- One that doesn't run has its banner above every page, with a button to start it. --%>
     <div :if={@state.attached and @state.application_runs} class="sec">
       <h2>Application</h2>
-      <p>Running <.link patch={Paths.processes()} class="link">Processes</.link></p>
+      <p>Running <.link patch={Paths.objects()} class="link">Inspector</.link></p>
     </div>
     <div :if={@tests?} class="sec">
       <h2>Tests</h2>

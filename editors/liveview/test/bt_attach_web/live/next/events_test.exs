@@ -104,7 +104,6 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"keep_object", %{}},
     {"ask_stop_object", %{}},
     {"stop_object", %{}},
-    {"refresh", %{}},
     {"clear_transcript", %{}}
   ]
 
@@ -153,7 +152,12 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"/next/code/Counter", @panel},
     {"/next/objects/c", @object},
     {"/next/objects/0.901.0", [{"name_object", %{"name" => "d"}}]},
-    {"/next/processes", [{"system_processes", %{}}]},
+    {"/next/objects",
+     [
+       {"system_processes", %{}},
+       {"find_running", %{"q" => "c"}},
+       {"toggle_running", %{"key" => "/Counter"}}
+     ]},
     {"/next/changes", @changes},
     {"/next/tests", @tests},
     {"/next/transcript", [{"settings", %{}}]}

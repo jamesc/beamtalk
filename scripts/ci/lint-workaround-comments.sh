@@ -3,14 +3,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Ratchet lint: flag workaround / limitation comments that lack a tracking-issue
-# reference (BT-NNNN).
+# reference (BT-NNNN or owner/repo#NNN).
 #
 # Rationale (BT-2347): limitation/workaround comments are unfiled bug reports.
 # A comment like "Uses timesRepeat: to avoid mutable local variables across block
 # boundaries" or "class vars don't thread through to:do: loops — pre-existing
 # limitation" documents a real defect that nobody filed. This lint turns every
 # such comment into a forcing function: either it references a tracking issue
-# (BT-NNNN), or CI fails.
+# (BT-NNNN, or owner/repo#NNN for an issue on GitHub), or CI fails.
 #
 # This mirrors the existing ratchet lints (ADR 0089). It ships with an allowlist
 # snapshot of the current offenders so CI is green on introduction; only *new*
@@ -19,7 +19,7 @@
 # ── How to clear a failure ──────────────────────────────────────────────────
 # When this lint flags a comment you added, the fix is almost always:
 #   1. File (or find) a tracking issue for the limitation/workaround, then
-#   2. Add its reference (BT-NNNN) to the same comment line or an adjacent line.
+#   2. Add its reference (BT-NNNN or owner/repo#NNN) to the same comment line or an adjacent line.
 #      e.g.  // Workaround for the to:do: threading gap (BT-2308).
 # That is the intended outcome — make the unfiled bug a filed bug.
 #
@@ -61,9 +61,10 @@ COMMENT_RE='(//|%)'
 # (resolved by ELP, not Linear), not a freeform limitation note.
 IGNORE_RE='elp:fixme'
 
-# Tracking-issue reference. BT- followed by at least one digit (excludes the
-# placeholder BT-XXX).
-ISSUE_RE='BT-[0-9]+'
+# Tracking-issue reference, in one of two forms: BT- followed by at least one digit
+# (excludes the placeholder BT-XXX), or owner/repo#123 for an issue on GitHub (BT-7559).
+# Only our own repositories count: an issue of somebody else's doesn't track our limitation.
+ISSUE_RE='(BT-[0-9]+|(^|[^A-Za-z0-9_.-])jamesc/[A-Za-z0-9._-]+#[0-9]+)'
 
 # Compute a stable fingerprint for an offending comment: path + a hash of the
 # normalised comment text, so it survives line-number drift.
@@ -77,7 +78,7 @@ fingerprint() {
 }
 
 # Collect current offenders: comment lines that match a marker but have no
-# BT-NNNN reference on the same or an adjacent (±1) line.
+# BT-NNNN or owner/repo#NNN reference on the same or an adjacent (±1) line.
 #   - fd 3 receives a human-readable "path:lineno:text" report line.
 #   - stdout receives the fingerprint.
 collect_offenders() {
@@ -107,7 +108,7 @@ collect_offenders() {
             # Skip structured tool directives that are not limitation notes.
             printf '%s' "$text" | grep -qiE "$IGNORE_RE" && continue
 
-            # Allowed if BT-NNNN appears on this line or an adjacent line.
+            # Allowed if BT-NNNN or owner/repo#NNN appears on this line or an adjacent line.
             local lo=$((lineno - 1))
             local hi=$((lineno + 1))
             [ "$lo" -lt 1 ] && lo=1
@@ -125,9 +126,9 @@ collect_offenders() {
 if [ "${1:-}" = "--update" ]; then
     {
         echo "# Allowlist for lint-workaround-comments (BT-2347)."
-        echo "# Snapshot of pre-existing workaround/limitation comments lacking a BT-NNNN ref."
+        echo "# Snapshot of pre-existing workaround/limitation comments lacking a BT-NNNN or owner/repo#NNN ref."
         echo "# Each line: <path><TAB><text-hash>. Regenerate with --update; do NOT hand-edit"
-        echo "# unless adding a genuine false positive. New offenders must add a BT-NNNN ref."
+        echo "# unless adding a genuine false positive. New offenders must add a BT-NNNN or owner/repo#NNN ref."
         collect_offenders 3>/dev/null | sort -u
     } > "$ALLOWLIST"
     echo "✅ Wrote allowlist: $ALLOWLIST ($(grep -cvE '^#' "$ALLOWLIST") entries)"
@@ -155,7 +156,7 @@ NEW_FINGERPRINTS="$(comm -23 <(printf '%s\n' "$CURRENT") <(printf '%s\n' "$ALLOW
 
 if [ -n "$NEW_FINGERPRINTS" ]; then
     echo "" >&2
-    echo "❌ New workaround/limitation comment(s) without a BT-NNNN tracking reference:" >&2
+    echo "❌ New workaround/limitation comment(s) without a tracking reference (BT-NNNN or owner/repo#NNN):" >&2
     echo "" >&2
     # Map each new fingerprint back to its report line(s) for a useful message.
     while IFS= read -r fp; do
@@ -174,8 +175,8 @@ if [ -n "$NEW_FINGERPRINTS" ]; then
         done < "$REPORT"
     done <<< "$NEW_FINGERPRINTS"
     echo "" >&2
-    echo "Fix: add a tracking-issue reference (BT-NNNN) on the same or an adjacent line." >&2
-    echo "     File the limitation as a Linear issue first if one does not exist." >&2
+    echo "Fix: add a tracking-issue reference (BT-NNNN or owner/repo#NNN) on the same or an adjacent line." >&2
+    echo "     File the limitation as an issue first if one does not exist (docs/development/issues.md)." >&2
     echo "     See the header of $0 for details." >&2
     exit 1
 fi

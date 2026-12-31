@@ -177,6 +177,8 @@ function list() {
 }
 
 function start() {
+  // The actor that is opened may be far down in what runs.
+  document.querySelector("#running .item.on, #alone .item.on")?.scrollIntoView({ block: "nearest" })
   const open = document.getElementById("open-method")
   const line = document.getElementById("marked-line")
   if (open) open.closest(".sec").scrollIntoView({ block: "nearest" })

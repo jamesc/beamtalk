@@ -3,9 +3,9 @@
 
 defmodule BtAttachWeb.Live.Next.Objects do
   @moduledoc """
-  The Inspector of `/next` (ADR 0169 Decision 1): which actors are running and what
-  each of them does, what else has a name in this session, one object with what it
-  holds and understands, the process tree and the transcript.
+  The Inspector of `/next` (ADR 0169 Decision 1): what runs and what needs a look
+  (`Running`), what has a name in this session, one object with what it holds and
+  understands, and the transcript.
 
   An object's address is a path: a binding's name (or an actor's pid) and then
   one step per slot, key or position, so the page is found again by walking the
@@ -22,6 +22,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Crashes
   alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.Running
   alias BtAttachWeb.Live.Next.Workspace, as: Work
   alias BtAttachWeb.Live.ProcessTree
   alias BtAttachWeb.Live.RequestContext
@@ -33,16 +34,33 @@ defmodule BtAttachWeb.Live.Next.Objects do
   @transcript_kept 500
 
   # How often what the actors do is read again while it is on the page. An actor
-  # announces a change of what it holds, not that it is busy.
+  # announces a change of what it holds, not that messages wait for it.
   @actors_read_ms 3000
+  # After a change of what the actor on the page holds, how long others are collected.
+  @object_read_ms 100
+  # A read goes over every process of the project's node. The pause before the next one is
+  # this many times as long as the last one took, so that a big project is read less often:
+  # about a twentieth of the time, and a tenth while an actor keeps changing. It is more for
+  # a read of over 3 s, by the limit below, and while the page is on a busy actor, for which
+  # one round can read up to three times.
+  @actors_pause 20
+  @object_pause 10
+  # But no longer than this, so that the page follows again soon after a workspace that
+  # didn't answer in time.
+  @longest_pause_ms 60_000
 
   def init_assigns do
     %{
       names: [],
+      # What runs, and of that the project's actors.
+      what_runs: Running.nothing(),
       actors: [],
       actors_read: false,
-      first: [],
-      values: %{},
+      # How long the last read of what runs took, in milliseconds.
+      actors_took: 0,
+      # The lines of the tree that aren't as they are at first, and what is searched in it.
+      runs_flipped: MapSet.new(),
+      runs_q: "",
       objects_error: nil,
       object: nil,
       watched: nil,
@@ -50,8 +68,6 @@ defmodule BtAttachWeb.Live.Next.Objects do
       object_stale: false,
       sent: nil,
       name_error: nil,
-      processes: nil,
-      processes_error: nil,
       system_processes: false,
       transcript: []
     }
@@ -59,14 +75,19 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
   # ── What there is ───────────────────────────────────────────────────────────
 
-  @doc "Read the session's names and the running actors."
-  def load(%{assigns: %{session_pid: pid}} = socket) do
-    ctx = RequestContext.build(socket)
-    names = names(Facade.dispatch(:bindings, %{session_pid: pid}, ctx))
-    actors = Facade.dispatch(:actors, %{}, ctx)
+  @doc "Read the session's names and what runs."
+  def load(socket), do: timed(socket, &load_all/1)
 
-    case {names, actors} do
-      {{:ok, names}, {:ok, rows}} when is_list(rows) ->
+  # Also of a read that failed: a workspace that can't keep up is not asked more often.
+  defp timed(socket, read) do
+    from = System.monotonic_time(:millisecond)
+    socket = read.(socket)
+    assign(socket, :actors_took, System.monotonic_time(:millisecond) - from)
+  end
+
+  defp load_all(%{assigns: %{session_pid: pid}} = socket) do
+    case names(Facade.dispatch(:bindings, %{session_pid: pid}, RequestContext.build(socket))) do
+      {:ok, names} ->
         whats = names |> Enum.map(&elem(&1, 1)) |> whats()
 
         names =
@@ -74,84 +95,99 @@ defmodule BtAttachWeb.Live.Next.Objects do
             %{name: name, term: term, what: what}
           end)
 
-        assign(socket, objects_error: nil, names: names, actors: actors(rows, names))
+        case load_running(socket, names) do
+          {:ok, socket} -> assign(socket, objects_error: nil, names: names)
+          {:error, error} -> assign(socket, objects_error: error)
+        end
 
-      {{:error, _} = error, _} ->
+      error ->
         assign(socket, objects_error: Code.error_text(error))
-
-      {_, other} ->
-        assign(socket, objects_error: Code.error_text(other))
     end
   end
 
-  defp actors(rows, names) do
-    named = for %{name: name, term: {_, _, _, pid}} <- names, is_pid(pid), do: {pid, name}
+  defp load_running(socket, names) do
+    case what_runs(socket, names) do
+      {:ok, running} ->
+        {:ok, assign(socket, what_runs: running, actors: Running.actors(running))}
 
-    for %{system: false, pid: pid} = row <- rows do
-      %{
-        root: String.trim(row.pid_text, "<") |> String.trim_trailing(">"),
-        class: to_string(row.class),
-        pid: pid,
-        name: with({_, name} <- List.keyfind(named, pid, 0), do: name),
-        term: {:beamtalk_object, row.class, row.module, pid},
-        waiting: Map.get(row, :queue_depth, 0),
-        doing: with(:null <- Map.get(row, :doing), do: nil)
-      }
+      other ->
+        {:error, Code.error_text(other)}
     end
   end
 
-  @doc """
-  Open the first page: the actors that have something to do come first, and stay
-  where they are while they are read again, so that nothing moves under a finger.
-  """
-  def show_all(socket) do
-    first = for actor <- socket.assigns.actors, busy?(actor), do: actor.pid
-    socket |> assign(:first, first) |> print_values()
+  @doc "How long to wait before `what` is read again, in milliseconds, if the last read took `took`."
+  def pause(:actors, took), do: pause(@actors_read_ms, @actors_pause, took)
+  def pause(:object, took), do: pause(@object_read_ms, @object_pause, took)
+
+  defp pause(shortest, times, took),
+    do: (times * took) |> max(shortest) |> min(@longest_pause_ms)
+
+  defp what_runs(%{assigns: %{role: role, system_processes: system?}} = socket, names) do
+    ctx = RequestContext.build(socket)
+    # An actor with several names is called by the first one.
+    named =
+      for %{name: name, term: {_, _, _, pid}} <- Enum.reverse(names), is_pid(pid), do: {pid, name}
+
+    named = Map.new(named)
+
+    reply =
+      if system? and role == :owner,
+        do: Facade.dispatch(:running_system, %{}, ctx),
+        else: Facade.dispatch(:running, %{}, ctx)
+
+    case reply do
+      {:ok, said} ->
+        {:ok, Running.read(said, named)}
+
+      {:error, :workspace_too_old} ->
+        with {:ok, rows} when is_list(rows) <- Facade.dispatch(:actors, %{}, ctx),
+             do: {:ok, Running.read_actors(rows, named)}
+
+      other ->
+        other
+    end
   end
 
-  defp print_values(socket) do
-    named = Enum.take(values(socket.assigns.names, socket.assigns.actors), @rows_shown)
-    printed = rendered(for value <- named, do: {:term, value.term})
-    assign(socket, :values, named |> Enum.map(& &1.name) |> Enum.zip(printed) |> Map.new())
+  # ── The list ────────────────────────────────────────────────────────────────
+
+  @doc "Search the list for `q`."
+  def find(socket, q),
+    do:
+      socket
+      |> assign(:runs_q, q)
+      |> update(:runs_flipped, &Running.search_again/1)
+
+  @doc "Fold or unfold a line of the tree."
+  def toggle(%{assigns: %{runs_q: q}} = socket, key),
+    do: update(socket, :runs_flipped, &Running.flip(&1, key, q))
+
+  @doc "List what the runtime itself runs, too, or no longer."
+  def toggle_system(%{assigns: %{session_pid: nil}} = socket), do: socket
+
+  def toggle_system(socket),
+    do: socket |> update(:system_processes, &(not &1)) |> load_actors()
+
+  # Unfold what hides the actor on the page.
+  defp reveal(%{assigns: %{object: object, what_runs: running}} = socket) do
+    case Running.on_page(object) do
+      nil -> socket
+      pid -> update(socket, :runs_flipped, &Running.reveal(running, &1, pid))
+    end
   end
-
-  @doc "The actors as the first page lists them, and how many it leaves out."
-  def listed(actors, first) do
-    {shown, more} =
-      actors |> Enum.sort_by(&{&1.pid not in first, &1.name == nil}) |> Enum.split(@rows_shown)
-
-    {shown, length(more)}
-  end
-
-  @doc "The names that the running actors are not listed by: values, and an actor's second name."
-  def values(names, actors) do
-    listed = MapSet.new(actors, & &1.name)
-    Enum.reject(names, &(&1.name in listed))
-  end
-
-  @doc "The page of a running actor: by its name when it has one."
-  def path(actor), do: Paths.object([actor.name || actor.root])
-
-  defp busy?(actor), do: actor.doing != nil or actor.waiting > 0
-
-  @doc "What an actor does, in a few words."
-  def state(%{doing: nil, waiting: 0}), do: "Idle"
-  def state(%{doing: doing, waiting: 0}) when doing != nil, do: "Busy"
-  def state(%{doing: nil, waiting: count}), do: waiting(count)
-  def state(%{waiting: count}), do: "Busy, " <> waiting(count)
-
-  defp waiting(1), do: "1 message waiting"
-  defp waiting(count), do: "#{count} messages waiting"
 
   @doc "The running actor that is on the page, if one is."
   def running(actors, {:beamtalk_object, _, _, pid}), do: Enum.find(actors, &(&1.pid == pid))
   def running(_actors, _term), do: nil
 
-  @doc "Why the page shows what the object held before: it is busy, or an actor on the way to it."
-  def from_before(%{busy: true}), do: "It is busy. This is what it held before."
+  @doc """
+  Why the page shows what the object held before: it takes no message now, or an actor on the
+  way to it doesn't.
+  """
+  def from_before(%{busy: true}),
+    do: "It takes no message at the moment. This is what it held before."
 
   def from_before(%{busy: actor, name: name}),
-    do: "#{actor} is busy. This is what #{name} held before."
+    do: "#{actor} takes no message at the moment. This is what #{name} held before."
 
   @doc "The name that the session has for the actor `term`, if one: also for a system actor."
   def name_of(names, {:beamtalk_object, _, _, pid}) when is_pid(pid) do
@@ -160,10 +196,11 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
   def name_of(_names, _term), do: nil
 
-  @doc "Read what the actors do again, every few seconds as long as it is on the page."
+  @doc "Read what runs again, every few seconds as long as the list is there."
   def follow(%{assigns: %{actors_read: false}} = socket) do
     if Phoenix.LiveView.connected?(socket) do
-      Process.send_after(self(), :next_actors, @actors_read_ms)
+      pause = pause(:actors, socket.assigns.actors_took)
+      Process.send_after(self(), :next_actors, pause)
       assign(socket, :actors_read, true)
     else
       socket
@@ -176,35 +213,25 @@ defmodule BtAttachWeb.Live.Next.Objects do
   def read_actors(socket) do
     socket = assign(socket, :actors_read, false)
 
-    if socket.assigns.place in [:objects, :object] and socket.assigns.session_pid != nil,
-      do:
-        socket
-        |> load_actors()
-        |> print_missing()
-        |> read_waiting()
-        |> read_numbers()
-        |> follow(),
+    if socket.assigns.view == :objects and socket.assigns.session_pid != nil,
+      do: socket |> load_actors() |> read_waiting() |> read_numbers() |> follow(),
       else: socket
   end
 
-  # Without the names, which announce their changes: they bring what they hold along.
+  # Without the names, which announce their changes: they bring what they hold along. After an
+  # error all of it is read, so that the error goes once the workspace answers again.
+  defp load_actors(%{assigns: %{objects_error: error}} = socket) when error != nil,
+    do: load(socket)
+
   defp load_actors(%{assigns: %{names: names}} = socket) do
-    case Facade.dispatch(:actors, %{}, RequestContext.build(socket)) do
-      {:ok, rows} when is_list(rows) -> assign(socket, :actors, actors(rows, names))
-      _ -> socket
-    end
+    timed(socket, fn socket ->
+      case load_running(socket, names) do
+        {:ok, socket} -> socket
+        # The overview says it, and not that all is well with what is known from before.
+        {:error, error} -> assign(socket, :objects_error, error)
+      end
+    end)
   end
-
-  # The name of an actor that stopped goes over to the values, which have a text.
-  defp print_missing(%{assigns: %{place: :objects} = assigns} = socket) do
-    shown = assigns.names |> values(assigns.actors) |> Enum.take(@rows_shown)
-
-    if Enum.all?(shown, &is_map_key(assigns.values, &1.name)),
-      do: socket,
-      else: print_values(socket)
-  end
-
-  defp print_missing(socket), do: socket
 
   # What a busy actor holds, once it is free.
   defp read_waiting(%{assigns: %{object: %{busy: busy, path: path}}} = socket) when busy != false,
@@ -223,10 +250,14 @@ defmodule BtAttachWeb.Live.Next.Objects do
   defp numbers({:beamtalk_object, _, _, pid} = term, ctx) when is_pid(pid) do
     case Facade.dispatch(:pid_stats, %{term: term}, ctx) do
       {:ok, stats} when is_map(stats) ->
+        memory = stats["memory_bytes"]
         reductions = Values.stat_reductions(stats)
 
         Enum.filter(
-          [memory(stats["memory_bytes"]), reductions && "#{reductions} reductions"],
+          [
+            memory && Running.size(memory) <> " of memory",
+            reductions && "#{reductions} reductions"
+          ],
           & &1
         )
 
@@ -236,16 +267,6 @@ defmodule BtAttachWeb.Live.Next.Objects do
   end
 
   defp numbers(_term, _ctx), do: []
-
-  defp memory(bytes) when is_integer(bytes) and bytes < 1024, do: "#{bytes} bytes of memory"
-
-  defp memory(bytes) when is_integer(bytes) and bytes < 1024 * 1024,
-    do: "#{Float.round(bytes / 1024, 1)} KB of memory"
-
-  defp memory(bytes) when is_integer(bytes),
-    do: "#{Float.round(bytes / 1024 / 1024, 1)} MB of memory"
-
-  defp memory(_none), do: nil
 
   # A leading underscore marks a name the session made itself (`_error`).
   defp names(bindings) when is_list(bindings),
@@ -263,13 +284,17 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
   # ── One object ──────────────────────────────────────────────────────────────
 
-  @doc "Show the object at `path`, and follow its changes when it is an actor."
+  @doc """
+  Show the object at `path`, and follow its changes when it is an actor. The list is unfolded
+  where it is when the page is opened, and stays as it is while the page is read again.
+  """
   def show(socket, path) do
-    socket =
-      if match?(%{path: ^path}, socket.assigns.object),
-        do: socket,
-        else: assign(socket, sent: nil, name_error: nil)
+    if match?(%{path: ^path}, socket.assigns.object),
+      do: read_object(socket, path),
+      else: socket |> assign(sent: nil, name_error: nil) |> read_object(path) |> reveal()
+  end
 
+  defp read_object(socket, path) do
     case reach(socket, path, 2) do
       {socket, {:ok, term, through}} ->
         if ended?(socket, term),
@@ -337,7 +362,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
         assign(socket, :object, %{shown | busy: length(through) == length(path) or name})
 
       length(through) == length(path) ->
-        unread = {[], "It is busy, so what it holds cannot be read yet."}
+        unread = {[], "It takes no message at the moment, so what it holds cannot be read yet."}
         object = %{describe(socket, path, term, through, unread) | busy: true}
         socket |> assign(:object, object) |> watch(term)
 
@@ -370,7 +395,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
   end
 
   defp walk(socket, term, name, steps, through) do
-    through = [pid(term) | through]
+    through = [process(term) | through]
 
     case {running(socket.assigns.actors, term), steps} do
       {%{doing: doing} = actor, _} when doing != nil ->
@@ -387,8 +412,10 @@ defmodule BtAttachWeb.Live.Next.Objects do
     end
   end
 
-  defp root(%{names: names, actors: actors}, root) do
-    case Enum.find(names, &(&1.name == root)) || Enum.find(actors, &(&1.root == root)) do
+  # Also a supervisor, which has a page and is no actor.
+  defp root(%{names: names, what_runs: %{rows: rows}}, root) do
+    case Enum.find(names, &(&1.name == root)) ||
+           Enum.find(rows, &(&1.root == root and &1.term != nil)) do
       %{term: term} -> {:ok, term}
       nil -> :gone
     end
@@ -495,6 +522,9 @@ defmodule BtAttachWeb.Live.Next.Objects do
   end
 
   defp supervisor(_term, _ctx), do: nil
+
+  defp process({:beamtalk_supervisor, _, _, pid}), do: pid
+  defp process(term), do: pid(term)
 
   defp pid({:beamtalk_object, _, _, pid}), do: pid
   defp pid(_term), do: nil
@@ -772,7 +802,8 @@ defmodule BtAttachWeb.Live.Next.Objects do
   one asks this process for a `:next_object` message, the rest are dropped.
   """
   def changed(%{assigns: %{watched: {_, _, _, pid}, object_stale: false}} = socket, pid) do
-    Process.send_after(self(), :next_object, 100)
+    pause = pause(:object, socket.assigns.actors_took)
+    Process.send_after(self(), :next_object, pause)
     assign(socket, :object_stale, true)
   end
 
@@ -789,43 +820,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
     case socket.assigns do
       %{object: %{path: path}} -> show(socket, path)
-      %{place: :objects} -> print_values(socket)
       _ -> socket
-    end
-  end
-
-  # ── Processes ───────────────────────────────────────────────────────────────
-
-  def load_processes(%{assigns: %{system_processes: system?}} = socket) do
-    ctx = RequestContext.build(socket)
-
-    reply =
-      if system?,
-        do: Facade.dispatch(:processes_system, %{}, ctx),
-        else: Facade.dispatch(:processes, %{}, ctx)
-
-    case reply do
-      {:ok, rows, cut} when is_list(rows) ->
-        roots = Map.new(socket.assigns.actors, &{"<#{&1.root}>", &1.root})
-
-        processes =
-          for row <- ProcessTree.rows(rows) do
-            pid = ProcessTree.pid_text(row)
-            root = Map.get(roots, pid)
-
-            %{
-              name: ProcessTree.label(row),
-              class: row["class"] || row["kind"],
-              pid: pid,
-              depth: row["depth"],
-              to: root && Paths.object([root])
-            }
-          end
-
-        assign(socket, processes: %{rows: processes, cut: cut == true}, processes_error: nil)
-
-      other ->
-        assign(socket, processes: nil, processes_error: Code.error_text(other))
     end
   end
 
