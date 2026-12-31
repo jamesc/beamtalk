@@ -6,7 +6,7 @@
 # Every other job that lints runs on Linux, so a check that can't pass with macOS's own
 # tools (BT-7246) was seen on a developer's Mac first. Not on pull requests and not in the
 # nightly: such a break is rare and stops nobody's merge. A failed run on `main` is
-# triaged into a Linear issue by ci-triage.yml, as the other scheduled runs are.
+# triaged into an issue by ci-triage.yml, as the other scheduled runs are.
 
 name: Lint on macOS
 
