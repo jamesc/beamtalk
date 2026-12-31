@@ -640,6 +640,7 @@ load_binary_retrying(ModuleName, LoadPath, Binary, Deadline0, Retries, Classes) 
             load_binary_retrying(ModuleName, LoadPath, Binary, Deadline, Retries - 1, Classes);
         {module, _} ->
             ok = note_loaded(ModuleName),
+            ok = beamtalk_workspace_loaded_code:keep(ModuleName, Binary),
             Result;
         _ ->
             Result

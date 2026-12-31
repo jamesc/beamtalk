@@ -149,8 +149,11 @@ init(Config) ->
     %% Workspace mode only — run and release modes create no workspace
     %% artifacts on disk.
     case Mode of
-        workspace -> setup_file_logger(WorkspaceId);
-        _ -> ok
+        workspace ->
+            ok = beamtalk_workspace_loaded_code:ensure_table(),
+            setup_file_logger(WorkspaceId);
+        _ ->
+            ok
     end,
 
     %% Set up WebSocket log handler for live log streaming.

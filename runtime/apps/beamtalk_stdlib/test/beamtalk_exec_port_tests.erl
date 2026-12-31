@@ -487,6 +487,41 @@ run_in_a_shell_test_() ->
         assert_no_port_message()
     end).
 
+run_tells_of_the_output_as_it_comes_test() ->
+    Self = self(),
+    %% The program goes on only when its first line was heard.
+    Dir = beamtalk_test_fs:tmp_dir("bt7485"),
+    File = filename:join(Dir, "go"),
+    Eval =
+        "io:put_chars(\"one\"), [Go] = init:get_plain_arguments(), "
+        "Wait = fun W() -> filelib:is_regular(Go) orelse (timer:sleep(5) =:= ok andalso W()) end, "
+        "Wait(), io:put_chars(standard_error, \"two\"), halt(0).",
+    Args = [<<"-noinput">>, <<"-eval">>, list_to_binary(Eval), <<"-extra">>],
+    try
+        {ok, 0, Stdout, _} = beamtalk_exec_port:run(
+            erl(), Args ++ [unicode:characters_to_binary(File)], #{
+                on_output => fun
+                    (stdout, Data) ->
+                        Self ! {out, Data},
+                        ok = file:write_file(File, <<>>);
+                    (stderr, Data) ->
+                        Self ! {err, Data}
+                end
+            }
+        ),
+        ?assertEqual(<<"one">>, Stdout),
+        ?assertEqual(<<"one">>, heard(out)),
+        ?assertEqual(<<"two">>, heard(err))
+    after
+        beamtalk_test_fs:rm_rf(Dir)
+    end.
+
+heard(Stream) ->
+    receive
+        {Stream, Data} -> <<Data/binary, (heard(Stream))/binary>>
+    after 0 -> <<>>
+    end.
+
 run_answers_why_a_program_did_not_start_test() ->
     {error, Reason} = beamtalk_exec_port:run(<<"no_such_program_bt7118">>, [], #{}),
     ?assert(is_binary(Reason)).

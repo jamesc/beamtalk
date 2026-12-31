@@ -158,8 +158,11 @@ it cannot overtake a child's.
     dir => binary(),
     input => binary(),
     timeout => timeout(),
-    max_output => pos_integer() | infinity
+    max_output => pos_integer() | infinity,
+    on_output => on_output()
 }.
+
+-type on_output() :: fun((stdout | stderr, binary()) -> term()).
 
 -doc "A running helper, or why there is none (`with_replacer/1`).".
 -type replacer() :: port() | {no_helper, binary()}.
@@ -356,6 +359,8 @@ port and no message is left.
                               `infinity`. A program that takes longer is killed.
   `max_output => Bytes`     — keep only the last `Bytes` of stdout and of stderr;
                               the default is `infinity`
+  `on_output => Fun`        — called in this process with `stdout` or `stderr` and
+                              each piece of output, as it comes
 
 Answers `{error, timeout}`, or `{error, Reason}` with a binary when the program
 could not be started or the helper ended early. `{error, {no_helper, Reason}}`
@@ -368,13 +373,14 @@ started.
 run(Executable, Args, Options) ->
     Deadline = deadline(maps:get(timeout, Options, infinity)),
     Max = maps:get(max_output, Options, infinity),
+    OnOutput = maps:get(on_output, Options, fun(_Stream, _Data) -> ok end),
     ChildId = 0,
     case open_helper() of
         {ok, Port} ->
             try
                 ok = start_child(Port, ChildId, Executable, Args, maps:with([env, dir], Options)),
                 ok = write_input(Port, ChildId, Options),
-                collect_run(Port, ChildId, Deadline, Max, <<>>, <<>>)
+                collect_run(Port, ChildId, Deadline, {Max, OnOutput}, <<>>, <<>>)
             after
                 close_and_flush(Port)
             end;
@@ -404,26 +410,31 @@ write_input(_Port, _ChildId, _Options) ->
     ok.
 
 -spec collect_run(
-    port(), non_neg_integer(), integer() | infinity, pos_integer() | infinity, binary(), binary()
+    port(),
+    non_neg_integer(),
+    integer() | infinity,
+    {pos_integer() | infinity, on_output()},
+    binary(),
+    binary()
 ) ->
     {ok, integer(), binary(), binary()} | {error, timeout | binary()}.
-collect_run(Port, ChildId, Deadline, Max, Stdout, Stderr) ->
+collect_run(Port, ChildId, Deadline, Output, Stdout, Stderr) ->
     case remaining(Deadline) of
         %% Checked here too: `after 0` never fires for a program that keeps writing.
         0 -> {error, timeout};
-        Remaining -> collect_run(Port, ChildId, Deadline, Max, Stdout, Stderr, Remaining)
+        Remaining -> collect_run(Port, ChildId, Deadline, Output, Stdout, Stderr, Remaining)
     end.
 
-collect_run(Port, ChildId, Deadline, Max, Stdout, Stderr, Remaining) ->
+collect_run(Port, ChildId, Deadline, Output, Stdout, Stderr, Remaining) ->
     receive
         {Port, {data, Packet}} ->
             case binary_to_term(Packet, [safe]) of
                 {stdout, ChildId, Data} ->
-                    All = keep_end(<<Stdout/binary, Data/binary>>, Max),
-                    collect_run(Port, ChildId, Deadline, Max, All, Stderr);
+                    All = heard(stdout, Data, Stdout, Output),
+                    collect_run(Port, ChildId, Deadline, Output, All, Stderr);
                 {stderr, ChildId, Data} ->
-                    All = keep_end(<<Stderr/binary, Data/binary>>, Max),
-                    collect_run(Port, ChildId, Deadline, Max, Stdout, All);
+                    All = heard(stderr, Data, Stderr, Output),
+                    collect_run(Port, ChildId, Deadline, Output, Stdout, All);
                 {exit, ChildId, Status} ->
                     {ok, Status, Stdout, Stderr};
                 {start_failed, ChildId, Why, Reason} when
@@ -438,18 +449,24 @@ collect_run(Port, ChildId, Deadline, Max, Stdout, Stderr, Remaining) ->
                 {Event, ChildId} when
                     Event =:= started; Event =:= stdin_queued; Event =:= stdin_written
                 ->
-                    collect_run(Port, ChildId, Deadline, Max, Stdout, Stderr);
+                    collect_run(Port, ChildId, Deadline, Output, Stdout, Stderr);
                 {stdin_failed, ChildId, _Reason} ->
-                    collect_run(Port, ChildId, Deadline, Max, Stdout, Stderr);
+                    collect_run(Port, ChildId, Deadline, Output, Stdout, Stderr);
                 {error, ChildId, start, Reason} ->
                     {error, Reason};
                 {error, ChildId, write_stdin, _Reason} ->
-                    collect_run(Port, ChildId, Deadline, Max, Stdout, Stderr)
+                    collect_run(Port, ChildId, Deadline, Output, Stdout, Stderr)
             end;
         {Port, {exit_status, _}} ->
             {error, <<"beamtalk-exec ended before the program did">>}
     after Remaining -> {error, timeout}
     end.
+
+-spec heard(stdout | stderr, binary(), binary(), {pos_integer() | infinity, on_output()}) ->
+    binary().
+heard(Stream, Data, Before, {Max, OnOutput}) ->
+    _ = OnOutput(Stream, Data),
+    keep_end(<<Before/binary, Data/binary>>, Max).
 
 -spec keep_end(binary(), pos_integer() | infinity) -> binary().
 keep_end(Output, Max) when is_integer(Max), byte_size(Output) > Max ->

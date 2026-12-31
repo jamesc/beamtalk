@@ -13,7 +13,7 @@ Extracted from beamtalk_repl_server.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([handle/4, handle_term/4]).
+-export([handle/4, handle_term/4, run_tests/1]).
 
 -include_lib("kernel/include/logger.hrl").
 
@@ -99,11 +99,7 @@ handle_term(<<"list-classes">>, Params, _Msg, _SessionPid) ->
     handle_list_classes(Params);
 handle_term(<<"test">>, Params, _Msg, _SessionPid) ->
     %% BT-5728: with a `run` id the run is stoppable through `cancel-tests`.
-    beamtalk_repl_test_runs:run(run_param(Params), fun() ->
-        property_options(Params, fun() ->
-            profiled(Params, fun() -> handle_test(Params) end)
-        end)
-    end);
+    beamtalk_repl_test_runs:run(run_param(Params), fun() -> run_tests(Params) end);
 handle_term(<<"test-all">>, Params, _Msg, _SessionPid) ->
     beamtalk_repl_test_runs:run(run_param(Params), fun() ->
         property_options(Params, fun() ->
@@ -710,6 +706,13 @@ profiled(Params, Run) ->
                     ])
                 )}
     end.
+
+-doc "The work of the `test` op, in the calling process.".
+-spec run_tests(map()) -> beamtalk_repl_ops:op_result().
+run_tests(Params) ->
+    property_options(Params, fun() ->
+        profiled(Params, fun() -> handle_test(Params) end)
+    end).
 
 -spec handle_test(map()) -> beamtalk_repl_ops:op_result().
 handle_test(Params) ->
