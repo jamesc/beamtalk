@@ -1622,6 +1622,7 @@ Every op in the REPL op table must have a sender: a `RequestBuilder` call outsid
 | `load-source` | none in the tree | Kept for WebSocket clients that send class source with no file behind it (BT-5825 decided to keep it). In the tree, `Workspace load:` through `eval` covers loading a file, and the runtime's own tests use the op. LiveView's sender was the uncalled `load_source` facade op, removed in BT-5728. |
 | `save-section` | none in the tree | An IDE of 0.11 sends it, attached to a workspace of today. The IDE of today does not (BT-7459). It stays, as an operation only goes with a new protocol number (BT-7416). |
 | `save-native-source` | none in the tree | An IDE of 0.11 sends it, attached to a workspace of today. The IDE of today does not (BT-7459). It stays, as an operation only goes with a new protocol number (BT-7416). |
+| `process-tree-system` | MCP `supervision_tree` with `scope: "system"` | `RequestBuilder` picks this name or `process-tree` by a flag, which the scanner doesn't see. An IDE before BT-7572 sends it too. |
 | `list-tests` | none in the tree | An IDE of 0.11 sends it, attached to a workspace of today. The IDE of today does not (BT-7459). It stays, as an operation only goes with a new protocol number (BT-7416). |
 
 ## Drift Check (CI)
