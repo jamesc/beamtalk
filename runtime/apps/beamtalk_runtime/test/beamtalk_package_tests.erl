@@ -489,6 +489,84 @@ fetched_from_test() ->
     ?assertEqual(undefined, beamtalk_package:fetched_from(<<"stdlib">>)),
     ?assertEqual(undefined, beamtalk_package:fetched_from(<<"bt_fake_fetched_pkg">>)).
 
+%% BT-7474: the README beside the package's `.app` file on the code path.
+readme_test_() ->
+    App = bt_fake_readme_pkg,
+    Name = <<"bt_fake_readme_pkg">>,
+    {setup,
+        fun() ->
+            setup(),
+            Dir = beamtalk_test_fs:tmp_dir("readme"),
+            Properties = [
+                {vsn, "1.0.0"}, {env, [{type_aliases, [#{name => 'J', internal => false}]}]}
+            ],
+            ok = file:write_file(
+                filename:join(Dir, "bt_fake_readme_pkg.app"),
+                io_lib:format("~tp.~n", [{application, App, Properties}])
+            ),
+            true = code:add_patha(Dir),
+            ok = application:load(App),
+            Dir
+        end,
+        fun(Dir) ->
+            _ = application:unload(App),
+            true = code:del_path(Dir),
+            beamtalk_test_fs:rm_rf(Dir)
+        end,
+        fun(Dir) ->
+            Path = filename:join(Dir, "README.md"),
+            Readme = fun() -> beamtalk_package:readme(beamtalk_package:named(Name)) end,
+            Written = fun(Bytes) ->
+                ok = file:write_file(Path, Bytes),
+                Readme()
+            end,
+            S = fun(Text) -> {beamtalk_string, Text} end,
+            [
+                {"none", ?_assertEqual(nil, Readme())},
+                {"one", ?_assertEqual(S(<<"# Köln\n"/utf8>>), Written(<<"# Köln\n"/utf8>>))},
+                {"a changed one", ?_assertEqual(S(<<"two">>), Written(<<"two">>))},
+                {"not UTF-8",
+                    ?_assertEqual(S(<<"caf", 16#FFFD/utf8, "!">>), Written(<<"caf", 16#E9, "!">>))},
+                {"cut", fun() ->
+                    {beamtalk_string, Text} = Written(binary:copy(<<"ä"/utf8>>, 200_000)),
+                    ?assertMatch(
+                        [
+                            <<_:262_144/binary>>,
+                            <<"[Cut here: the README is longer than 256 KB.]\n">>
+                        ],
+                        binary:split(Text, <<"\n\n">>)
+                    ),
+                    ?assertMatch({ok, _, true}, beamtalk_package:readme_start(Name))
+                end},
+                {"removed", fun() ->
+                    ok = file:delete(Path),
+                    ?assertEqual(nil, Readme()),
+                    ?assertEqual(none, beamtalk_package:readme_start(Name))
+                end},
+                {"a link", fun() ->
+                    ok = file:write_file(filename:join(Dir, "other.md"), <<"other">>),
+                    case file:make_symlink("other.md", Path) of
+                        ok -> ?assertEqual(nil, Readme());
+                        %% Windows, without the privilege for it.
+                        {error, eperm} -> ok
+                    end
+                end}
+            ]
+        end}.
+
+readme_of_other_packages_test() ->
+    setup(),
+    ?assertEqual(none, beamtalk_package:readme_start(<<"stdlib">>)),
+    ?assertEqual(none, beamtalk_package:readme_start(<<"bt_no_such_package">>)),
+    %% Loaded, but not from the code path.
+    App = bt_fake_unfound_pkg,
+    load_fake_app(App, [{env, [{type_aliases, [#{name => 'J', internal => false}]}]}]),
+    try
+        ?assertEqual(none, beamtalk_package:readme_start(atom_to_binary(App)))
+    after
+        _ = application:unload(App)
+    end.
+
 %% package_name_for_app/1 must NOT fall through to type_aliases when classes
 %% is non-empty but malformed (no `package` key on any entry) — a non-empty
 %% classes env means "not types-only", even if type_aliases is also present.

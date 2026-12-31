@@ -424,6 +424,7 @@ defmodule BtAttach.WorkspaceTest do
       assert {:error, {:unreachable, _}} = Workspace.git_commit("wip", "main")
       assert {:error, {:unreachable, _}} = Workspace.git_branch()
       assert {:error, {:unreachable, _}} = Workspace.git_new_branch("x")
+      assert {:error, {:unreachable, _}} = Workspace.git_push("x", false)
       assert {:error, {:unreachable, _}} = Workspace.git_revert_file("a.bt")
     end
 

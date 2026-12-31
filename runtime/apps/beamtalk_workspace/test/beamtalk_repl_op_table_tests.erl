@@ -91,6 +91,7 @@ mutating_ops_are_not_read_test() ->
             <<"git-stage">>,
             <<"git-commit">>,
             <<"git-new-branch">>,
+            <<"git-push">>,
             <<"kill">>,
             <<"shutdown">>
         ]

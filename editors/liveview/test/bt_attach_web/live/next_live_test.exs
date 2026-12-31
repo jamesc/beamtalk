@@ -4078,8 +4078,10 @@ defmodule BtAttachWeb.NextLiveTest do
 
     @new_branch "#new-branch"
 
-    defp git_branch(name, remote, main),
-      do: Stub.set_git_branch({:ok, %{name: name, remote: remote, main: main}})
+    defp git_branch(name, remote, main, more \\ %{}) do
+      branch = %{name: name, remote: remote, main: main, unpushed: 0, page: nil, command: nil}
+      Stub.set_git_branch({:ok, Map.merge(branch, more)})
+    end
 
     test "a new branch is made at the branch's name, and shown at once", %{conn: conn} do
       git_file("src/counter.bt", :unmodified, :modified)
@@ -4131,6 +4133,198 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> form("#branch-form", name: "fix") |> render_submit()
       assert has_element?(view, ".good", "Made the branch fix.")
       assert has_element?(view, ".trouble", "no such tool")
+    end
+
+    # A front for this machine only: a push is for no other.
+    defp only_here, do: Application.delete_env(:bt_attach, :oidc)
+
+    @page "https://github.com/ada/bank/compare/main...fix?expand=1"
+
+    test "after a commit the branch can be pushed, and then has a link", %{conn: conn} do
+      only_here()
+      git_branch("fix", "origin", "main")
+      view = open(conn, "/next/changes")
+      refute has_element?(view, "#push")
+      refute has_element?(view, "#pull-request")
+
+      git_branch("fix", "origin", "main", %{unpushed: 1})
+      view = open(conn, "/next/changes")
+      Stub.set_git_push({:ok, %{pushed: true, remote: "origin", main: "main", page: @page}})
+      git_branch("fix", "origin", "main", %{page: "https://github.com/other"})
+      view |> element("#push", "Push") |> render_click()
+      render_async(view)
+
+      assert {:git_push, "fix", false} in Stub.calls()
+      assert has_element?(view, "#branch", "Pushed to origin.")
+      refute has_element?(view, "#push")
+      # What the push answered stands before what is known from the address.
+      assert has_element?(
+               view,
+               ~s(#pull-request[href="#{@page}"][target="_blank"][rel="noopener noreferrer"]),
+               "Open pull request"
+             )
+
+      git_branch("fix", "origin", "main", %{page: "https://gitlab.com/a/b/-/merge_requests/new"})
+      assert has_element?(open(conn, "/next/changes"), "#pull-request", "Open merge request")
+    end
+
+    test "a push of the main branch asks first", %{conn: conn} do
+      only_here()
+      git_branch("main", "origin", "main", %{unpushed: 1})
+      view = open(conn, "/next/changes")
+      Stub.set_git_push({:ok, %{pushed: false, remote: "origin", main: "main", page: nil}})
+      view |> element("#push") |> render_click()
+      render_async(view)
+      assert has_element?(view, "#push-asks", "is the main branch of")
+      refute has_element?(view, "#push")
+
+      view |> element("#push-asks button", "Cancel") |> render_click()
+      refute has_element?(view, "#push-asks")
+      view |> element("#push") |> render_click()
+      render_async(view)
+
+      refute {:git_push, "main", true} in Stub.calls()
+      Stub.set_git_push({:ok, %{pushed: true, remote: "origin", main: "main", page: nil}})
+      view |> element("#push-asks button", "Push to it") |> render_click()
+      render_async(view)
+      assert {:git_push, "main", true} in Stub.calls()
+      refute has_element?(view, "#push-asks")
+    end
+
+    test "a branch switched during the push comes with its files", %{conn: conn} do
+      only_here()
+      git_branch("fix", "origin", "main", %{unpushed: 1})
+      view = open(conn, "/next/changes")
+      Stub.set_git_push({:ok, %{pushed: true, remote: "origin", main: "main", page: nil}})
+      git_branch("other", "origin", "main")
+      git_file("src/other.bt", :modified, :unmodified)
+      view |> element("#push") |> render_click()
+      render_async(view)
+      assert has_element?(view, "#branch .mono", "other")
+      assert has_element?(view, ".file", "src/other.bt")
+      refute has_element?(view, "#branch", "Pushed to")
+    end
+
+    test "a yes counts only for the branch that was asked about", %{conn: conn} do
+      only_here()
+      git_branch("fix", "origin", "main", %{unpushed: 1})
+      view = open(conn, "/next/changes")
+      Stub.set_git_push({:ok, %{pushed: false, remote: "origin", main: nil, page: nil}})
+      view |> element("#push") |> render_click()
+      render_async(view)
+      assert has_element?(view, "#push-asks", "doesn't say which branch is its main one")
+
+      git_branch("main", "origin", "main", %{unpushed: 1})
+      view |> element("#branch") |> render_hook("look_at_branch")
+      render_async(view)
+      refute has_element?(view, "#push-asks")
+      # Clicks that were on their way: no question about `main` was asked, `fix` is gone.
+      render_hook(view, "push_main", %{branch: "main"})
+      render_hook(view, "push_main", %{branch: "fix"})
+      render_hook(view, "push_branch", %{branch: "fix"})
+      render_async(view)
+      assert [{:git_push, "fix", false}] = for({:git_push, _, _} = c <- Stub.calls(), do: c)
+    end
+
+    test "a refused push says why and can be tried again", %{conn: conn} do
+      only_here()
+      git_branch("fix", "origin", "main", %{unpushed: 1})
+      view = open(conn, "/next/changes")
+
+      Stub.set_git_push(
+        {:error,
+         {:beamtalk_error, :remote_ahead, :Git, :git_push,
+          "fix on origin has commits that aren't here. Nothing was pushed.", :undefined, %{}}}
+      )
+
+      view |> element("#push") |> render_click()
+      render_async(view)
+      assert has_element?(view, "#branch .trouble", "has commits that aren't here")
+      assert has_element?(view, "#push")
+
+      # Of another branch it says nothing.
+      git_branch("other", "origin", "main", %{unpushed: 1})
+      view |> element("#branch") |> render_hook("look_at_branch")
+      render_async(view)
+      refute has_element?(view, "#branch .trouble")
+    end
+
+    test "a refused push is forgotten once a terminal has pushed", %{conn: conn} do
+      only_here()
+      git_file("src/counter.bt", :unmodified, :modified)
+      git_branch("fix", "origin", "main", %{unpushed: 1})
+      view = open(conn, "/next/changes")
+
+      Stub.set_git_push(
+        {:error,
+         {:beamtalk_error, :sign_in_needed, :Git, :git_push, "origin asks for a sign-in",
+          :undefined, %{}}}
+      )
+
+      view |> element("#push") |> render_click()
+      render_async(view)
+      view |> element("#branch") |> render_hook("look_at_branch")
+      render_async(view)
+      assert has_element?(view, "#branch .trouble", "origin asks for a sign-in")
+
+      # Another branch with nothing to push settles nothing about this one.
+      git_branch("main", "origin", "main")
+      view |> element("#branch") |> render_hook("look_at_branch")
+      render_async(view)
+      refute has_element?(view, "#branch .trouble")
+      git_branch("fix", "origin", "main", %{unpushed: 1})
+      view |> element("#branch") |> render_hook("look_at_branch")
+      render_async(view)
+      assert has_element?(view, "#branch .trouble", "origin asks for a sign-in")
+
+      git_branch("fix", "origin", "main")
+      view |> element("#branch") |> render_hook("look_at_branch")
+      render_async(view)
+      refute has_element?(view, "#branch .trouble")
+      assert has_element?(view, "#branch", "Pushed to")
+    end
+
+    test "the question is gone once a terminal has pushed", %{conn: conn} do
+      only_here()
+      git_branch("main", "origin", "main", %{unpushed: 1})
+      view = open(conn, "/next/changes")
+      Stub.set_git_push({:ok, %{pushed: false, remote: "origin", main: "main", page: nil}})
+      view |> element("#push") |> render_click()
+      render_async(view)
+      assert has_element?(view, "#push-asks")
+
+      git_branch("main", "origin", "main")
+      view |> element("#branch") |> render_hook("look_at_branch")
+      render_async(view)
+      refute has_element?(view, "#push-asks")
+      assert has_element?(view, "#branch", "Pushed to")
+    end
+
+    test "a pushed main branch has no link, also when only the push knows it", %{conn: conn} do
+      only_here()
+      git_file("src/counter.bt", :unmodified, :modified)
+      git_branch("main", "origin", nil, %{unpushed: 1})
+      view = open(conn, "/next/changes")
+      assert has_element?(view, "#push")
+      git_branch("main", "origin", nil, %{page: @page})
+      Stub.set_git_push({:ok, %{pushed: true, remote: "origin", main: "main", page: nil}})
+      view |> element("#push") |> render_click()
+      render_async(view)
+      assert has_element?(view, "#branch", "Pushed to")
+      refute has_element?(view, "#pull-request")
+    end
+
+    test "a front that others can reach shows the line for a terminal", %{conn: conn} do
+      command = "git push -u origin fix"
+      git_branch("fix", "origin", "main", %{unpushed: 1, command: command})
+      view = open(conn, "/next/changes")
+      refute has_element?(view, "#push")
+      assert has_element?(view, "#push-elsewhere .mono", command)
+
+      render_hook(view, "push_branch", %{branch: "fix"})
+      render_async(view)
+      assert has_element?(view, "#branch .trouble", "can be reached by others")
+      refute Enum.any?(Stub.calls(), &(elem(&1, 0) == :git_push))
     end
 
     test "before a commit to the remote's default branch there is a hint", %{conn: conn} do

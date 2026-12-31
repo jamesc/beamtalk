@@ -67,7 +67,30 @@ format_json(Level, Msg, Meta) ->
     %% Append extra metadata fields (reason, stacktrace, etc.) not already handled
     Fields7 = append_extra_meta(Meta, Fields6),
     Json = iolist_to_binary(json:encode(maps:from_list(lists:reverse(Fields7)))),
-    [Json, $\n].
+    [escape_controls(Json), $\n].
+
+%% `json` escapes only what the format demands. A terminal may act on DEL and C1 too.
+%% Going through every character takes as long as the rest of the formatter, so only a
+%% line with DEL or the byte that C1 characters start with is gone through.
+-spec escape_controls(binary()) -> binary().
+escape_controls(Json) ->
+    Has = fun(Byte) -> binary:match(Json, Byte) =/= nomatch end,
+    case Has(<<16#7F>>) orelse Has(<<16#C2>>) of
+        true -> escape_each(Json);
+        false -> Json
+    end.
+
+-spec escape_each(binary()) -> binary().
+escape_each(Json) ->
+    <<
+        <<
+            (case beamtalk_log_format:is_control(Char) of
+                true -> beamtalk_error:format_text("\\u~4.16.0B", [Char]);
+                false -> <<Char/utf8>>
+            end)/binary
+        >>
+     || <<Char/utf8>> <= Json
+    >>.
 
 -doc "Validate formatter configuration. Accepts any config.".
 -spec check_config(logger:formatter_config()) -> ok | {error, term()}.
@@ -106,7 +129,7 @@ Returns {MessageBinary, ExtraFields} where ExtraFields is a list of
 """.
 -spec format_msg_structured(term(), map()) -> {binary(), [{binary(), term()}]}.
 format_msg_structured({string, Msg}, _Meta) ->
-    {safe_to_binary(Msg), []};
+    {beamtalk_log_format:to_binary(Msg), []};
 format_msg_structured({report, Report}, Meta) when is_map(Report) ->
     %% Try to decompose structured OTP reports into fields
     case extract_report_fields(Report, Meta) of
@@ -118,7 +141,7 @@ format_msg_structured({report, Report}, Meta) when is_map(Report) ->
 format_msg_structured({report, Report}, Meta) ->
     {format_report_fallback(Report, Meta), []};
 format_msg_structured({Format, Args}, _Meta) ->
-    {safe_to_binary(io_lib:format(Format, Args)), []}.
+    {beamtalk_log_format:to_binary(io_lib:format(Format, Args)), []}.
 
 -doc """
 Extract structured fields from OTP report maps.
@@ -133,8 +156,8 @@ extract_report_fields(#{label := {gen_server, terminate}, name := Name, reason :
     ),
     Fields = [
         {<<"report_type">>, <<"gen_server_terminate">>},
-        {<<"name">>, safe_to_binary(io_lib:format("~tp", [Name]))},
-        {<<"reason">>, safe_to_binary(io_lib:format("~tp", [Reason]))}
+        {<<"name">>, beamtalk_log_format:to_binary(io_lib:format("~tp", [Name]))},
+        {<<"reason">>, beamtalk_log_format:to_binary(io_lib:format("~tp", [Reason]))}
     ],
     {Msg, Fields};
 extract_report_fields(
@@ -148,10 +171,12 @@ extract_report_fields(
             L when is_list(L) -> proplists:get_value(id, L, unknown);
             _ -> unknown
         end,
-    Msg = safe_to_binary(io_lib:format("Supervisor: ~tp. Started: id=~tp.", [Sup, ChildId])),
+    Msg = beamtalk_log_format:to_binary(
+        io_lib:format("Supervisor: ~tp. Started: id=~tp.", [Sup, ChildId])
+    ),
     Fields = [
         {<<"report_type">>, <<"supervisor_progress">>},
-        {<<"name">>, safe_to_binary(io_lib:format("~tp", [Sup]))}
+        {<<"name">>, beamtalk_log_format:to_binary(io_lib:format("~tp", [Sup]))}
     ],
     {Msg, Fields};
 extract_report_fields(
@@ -162,10 +187,12 @@ extract_report_fields(
             L when is_list(L) -> proplists:get_value(id, L, unknown);
             _ -> unknown
         end,
-    Msg = safe_to_binary(io_lib:format("Supervisor: ~tp. Started: id=~tp.", [Sup, ChildId])),
+    Msg = beamtalk_log_format:to_binary(
+        io_lib:format("Supervisor: ~tp. Started: id=~tp.", [Sup, ChildId])
+    ),
     Fields = [
         {<<"report_type">>, <<"supervisor_progress">>},
-        {<<"name">>, safe_to_binary(io_lib:format("~tp", [Sup]))}
+        {<<"name">>, beamtalk_log_format:to_binary(io_lib:format("~tp", [Sup]))}
     ],
     {Msg, Fields};
 extract_report_fields(
@@ -185,7 +212,7 @@ extract_report_fields(
     ),
     Fields = [
         {<<"report_type">>, <<"supervisor_child_terminated">>},
-        {<<"name">>, safe_to_binary(io_lib:format("~tp", [Sup]))},
+        {<<"name">>, beamtalk_log_format:to_binary(io_lib:format("~tp", [Sup]))},
         {<<"reason">>, format_reason_concise(Reason)}
     ],
     {Msg, Fields};
@@ -209,7 +236,7 @@ extract_report_fields(
     ),
     Fields = [
         {<<"report_type">>, <<"supervisor_child_terminated">>},
-        {<<"name">>, safe_to_binary(io_lib:format("~tp", [Sup]))},
+        {<<"name">>, beamtalk_log_format:to_binary(io_lib:format("~tp", [Sup]))},
         {<<"reason">>, format_reason_concise(Reason)}
     ],
     {Msg, Fields};
@@ -221,7 +248,7 @@ extract_report_fields(
     ),
     Fields = [
         {<<"report_type">>, <<"supervisor_child_terminated">>},
-        {<<"name">>, safe_to_binary(io_lib:format("~tp", [Sup]))},
+        {<<"name">>, beamtalk_log_format:to_binary(io_lib:format("~tp", [Sup]))},
         {<<"reason">>, format_reason_concise(Reason)}
     ],
     {Msg, Fields};
@@ -230,10 +257,10 @@ extract_report_fields(#{label := {proc_lib, crash}, report := CrashInfo}, _Meta)
 ->
     Reason = proplists:get_value(error_info, CrashInfo, unknown),
     InitCall = proplists:get_value(initial_call, CrashInfo, unknown),
-    Msg = safe_to_binary(io_lib:format("process crash: ~tp", [Reason])),
+    Msg = beamtalk_log_format:to_binary(io_lib:format("process crash: ~tp", [Reason])),
     Fields = [
         {<<"report_type">>, <<"proc_lib_crash">>},
-        {<<"initial_call">>, safe_to_binary(io_lib:format("~tp", [InitCall]))}
+        {<<"initial_call">>, beamtalk_log_format:to_binary(io_lib:format("~tp", [InitCall]))}
     ],
     {Msg, Fields};
 extract_report_fields(_Report, _Meta) ->
@@ -259,9 +286,9 @@ the OTP crash reason. Falls back to the raw reason if no beamtalk error.
 format_reason_with_bt_error(Prefix, Reason) ->
     case try_format_bt_error(Reason) of
         undefined ->
-            safe_to_binary(io_lib:format("~ts: ~tp", [Prefix, Reason]));
+            beamtalk_log_format:to_binary(io_lib:format("~ts: ~tp", [Prefix, Reason]));
         BtMsg ->
-            safe_to_binary(io_lib:format("~ts: ~ts", [Prefix, BtMsg]))
+            beamtalk_log_format:to_binary(io_lib:format("~ts: ~ts", [Prefix, BtMsg]))
     end.
 
 -doc """
@@ -271,14 +298,14 @@ Extracts beamtalk error message if present, otherwise uses ~tp.
 -spec format_reason_concise(term()) -> binary().
 format_reason_concise(Reason) ->
     case try_format_bt_error(Reason) of
-        undefined -> safe_to_binary(io_lib:format("~tp", [Reason]));
+        undefined -> beamtalk_log_format:to_binary(io_lib:format("~tp", [Reason]));
         BtMsg -> BtMsg
     end.
 
 -doc "Format a report using the report callback or fallback.".
 -spec format_report_fallback(term(), map()) -> binary().
 format_report_fallback(Report, Meta) ->
-    safe_to_binary(beamtalk_log_format:report_chardata(Report, Meta)).
+    beamtalk_log_format:to_binary(beamtalk_log_format:report_chardata(Report, Meta)).
 
 -doc """
 Format the domain metadata as a dot-separated binary.
@@ -316,30 +343,26 @@ Append user-supplied metadata fields that aren't handled by the core formatter.
 
 OTP standard keys (time, pid, gl, file, line, mfa, domain, report_cb, etc.)
 are excluded. Everything else is formatted as `~tp` and included.
+A key with the name of a field that is there already gets the prefix `meta_`.
 """.
 -spec append_extra_meta(map(), [{binary(), term()}]) -> [{binary(), term()}].
 append_extra_meta(Meta, Fields) ->
     Dominated = [
-        time,
-        pid,
-        gl,
-        file,
-        line,
-        mfa,
         domain,
-        report_cb,
-        error_logger,
-        logger_formatter,
         beamtalk_class,
         beamtalk_selector,
         %% `beamtalk_log_files:files_only/1`
         beamtalk_log_files_only
+        | beamtalk_log_format:logger_keys()
     ],
     Extra = maps:without(Dominated, Meta),
     maps:fold(
         fun(Key, Value, Acc) ->
-            BinKey = key_to_binary(Key),
-            maybe_add(BinKey, format_extra_value(Key, Value), Acc)
+            %% BT-7500: it must not replace a field, such as the level or the message.
+            Name = beamtalk_log_format:free_name(
+                key_to_binary(Key), fun(Taken) -> lists:keymember(Taken, 1, Acc) end
+            ),
+            maybe_add(Name, format_extra_value(Key, Value), Acc)
         end,
         Fields,
         Extra
@@ -370,13 +393,13 @@ format_extra_value(stacktrace, Stack) ->
     Text =
         case try_format_bt_error(Stack) of
             undefined ->
-                safe_to_binary(io_lib:format("~tp", [Stack]));
+                beamtalk_log_format:to_binary(io_lib:format("~tp", [Stack]));
             ErrorMsg ->
-                safe_to_binary(io_lib:format("~ts\n  raw: ~tp", [ErrorMsg, Stack]))
+                beamtalk_log_format:to_binary(io_lib:format("~ts\n  raw: ~tp", [ErrorMsg, Stack]))
         end,
     [raw_text_frame(Text)];
 format_extra_value(_Key, Value) when is_binary(Value) ->
-    Value;
+    beamtalk_primitive:ensure_utf8(Value);
 format_extra_value(_Key, Value) when is_atom(Value) ->
     atom_to_binary(Value, utf8);
 format_extra_value(_Key, Value) when is_integer(Value) ->
@@ -384,13 +407,13 @@ format_extra_value(_Key, Value) when is_integer(Value) ->
 format_extra_value(_Key, Value) when is_pid(Value) ->
     list_to_binary(pid_to_list(Value));
 format_extra_value(_Key, Value) ->
-    safe_to_binary(io_lib:format("~tp", [Value])).
+    beamtalk_log_format:to_binary(io_lib:format("~tp", [Value])).
 
 %% The `stacktrace` field is always an array of frame objects. A frame the
 %% renderer could not take apart (fallback shapes) carries only `display`.
 -spec raw_frame(term()) -> map().
 raw_frame(Frame) ->
-    raw_text_frame(safe_to_binary(io_lib:format("~tp", [Frame]))).
+    raw_text_frame(beamtalk_log_format:to_binary(io_lib:format("~tp", [Frame]))).
 
 -spec raw_text_frame(binary()) -> map().
 raw_text_frame(Text) ->
@@ -410,17 +433,8 @@ user-supplied metadata (e.g. from Beamtalk Dictionary) may use binaries.
 """.
 -spec key_to_binary(atom() | binary()) -> binary().
 key_to_binary(Key) when is_atom(Key) -> atom_to_binary(Key, utf8);
-key_to_binary(Key) when is_binary(Key) -> Key;
+key_to_binary(Key) when is_binary(Key) -> beamtalk_primitive:ensure_utf8(Key);
 key_to_binary(Key) -> beamtalk_error:term_text(Key).
-
--doc "Convert unicode chardata to binary, falling back to latin1 on error.".
--spec safe_to_binary(unicode:chardata()) -> binary().
-safe_to_binary(Chardata) ->
-    case unicode:characters_to_binary(Chardata) of
-        Bin when is_binary(Bin) -> Bin;
-        {error, Encoded, _} -> Encoded;
-        {incomplete, Encoded, _} -> Encoded
-    end.
 
 -doc "Conditionally prepend a key-value pair if the value is not undefined.".
 -spec maybe_add(binary(), term(), [{binary(), term()}]) -> [{binary(), term()}].

@@ -101,9 +101,9 @@ jobs:
     # Read-only and no secrets: the PR's code runs inside this call.
     permissions:
       contents: read
-    uses: jamesc/beamtalk-uat/.github/workflows/pr-gate.yml@3b5f64af2e44b12f9065f43727f4275f5fa72910
+    uses: jamesc/beamtalk-uat/.github/workflows/pr-gate.yml@4312fad56267bc2a3509218c5e6963172b1af989
     with:
       version: local:${{ needs.bundle.outputs.artifact }}
       layers: edge-fast
       sha256: ${{ needs.bundle.outputs.sha256 }}
-      uat_ref: 3b5f64af2e44b12f9065f43727f4275f5fa72910
+      uat_ref: 4312fad56267bc2a3509218c5e6963172b1af989

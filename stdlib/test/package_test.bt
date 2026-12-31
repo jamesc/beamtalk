@@ -88,6 +88,10 @@ TestCase subclass: PackageTest
     self assert: (pkg class =:= Package)
     self assert: pkg name equals: "stdlib"
 
+  testReadmeOfTheStandardLibrary =>
+    // BT-7474: it has none for its users
+    self assert: (Package named: "stdlib") readme equals: nil
+
   testSupervisorClassNilWithoutApplication =>
     // BT-3633: stdlib declares no [application] supervisor.
     self assert: (Package named: "stdlib") supervisorClass isNil
