@@ -18,8 +18,7 @@
 #        call it X" is a yes too, and the next stages get the words.
 #      do something else: the stage does its work again, with these words. The approval is asked again.
 #      drop it: the task ends.
-#    A gate with `approvals` is the same with words, buttons or ways of its own. With `yesIs` only that counts
-#    as yes. An approval isn't asked if the result has mistakes to fix or ends the task.
+#    An approval isn't asked if the result has mistakes to fix or ends the task. Here only the plan has one.
 #
 # `outputs` is what the stage hands on, and `to` is where the task goes next. `end` leaves the stage that a
 # part is in; in the outermost stages it ends the task.
@@ -30,6 +29,8 @@
 #   the task comes back to it. An approval still comes. A way with `onlyAfter` is only open after the answer to that question, or
 #   to one of those.
 # - A way with `asSoonAs` is taken when Willow sees that it is so.
+# - A way with `onlyIf` is only open if all of that is true. Else the next way with the same result is taken.
+#   `skips` names the stage that it leaves out. The task's log says why it was left out.
 # - A way with `updateIssue` also changes the task's issue in Linear. Willow does that itself. If Linear can't
 #   be changed, the task goes on all the same.
 # - Before a result counts, Willow looks itself whether it can be so. If not, the agent gets
@@ -104,6 +105,22 @@ blueprint:
           prompt: The task needs an answer before the work can start.
           outputs: The answers, or that the task is dropped or split.
       to:
+        # A small fix needs no plan, and so no approval of one. The size is the label on the issue, or the one that
+        # triage proposes. Willow counts the files and lines itself before each push and before the merge. If it is
+        # more, nothing is pushed, and the task goes to plan. The way is open only if the operator's permissions
+        # have `withoutApproval` for this repository, and the smaller numbers count.
+        - stage: build
+          when: >-
+            It is a small fix with one obvious way to do it, nobody has to decide anything, and nothing changes for
+            users but that the mistake is gone.
+          x-willow:
+            result: small
+            updateIssue: status-and-labels
+            onlyIf: {label: S, files: 5, lines: 100}
+            skips: plan
+        - stage: plan
+          when: It is a small fix, but not one that may go without a plan.
+          x-willow: {result: small, updateIssue: status-and-labels}
         - stage: plan
           when: The work can be planned.
           x-willow: {result: clear, updateIssue: status-and-labels}
@@ -123,13 +140,13 @@ blueprint:
     # From here on each later stage that has `inputs` gets the owner's answers too, beside the output as it was,
     # and what Willow changed in Linear or could not change.
     # The owner approves each plan. If the work comes back from verify, that still holds. A new plan is
-    # shown again.
+    # shown again. A small fix has none.
     plan:
       worker: planner
       prompt: Find out what has to change and how to test it. Change nothing.
       inputs: >-
-        The task, what triage found with the owner's answers, and an earlier plan with what was
-        said to it.
+        The task, what triage found with the owner's answers, an earlier plan with what was said to it, and what
+        was done already if the task turned out larger than triage thought.
       outputs: |
         - First, what the owner has to know or decide: each question that only the owner can answer,
           with your suggestion, and whether the plan changes what the REPL prints, adds a CI check,
@@ -168,12 +185,13 @@ blueprint:
         code:
           worker: coder
           prompt: |
-            Carry out the plan, with tests. Run the tests of what you changed until they pass, and commit.
+            Carry out the plan, with tests. A small task has none: then do what it asks, with tests.
+            Run the tests of what you changed until they pass, and commit.
             Don't push.
             If something has to change after a push, add commits. Never rewrite those that were pushed.
           inputs: >-
-            The task, the plan, the owner's decisions, and what verify or the owner wants
-            changed.
+            The task, what triage found, the plan if there is one, the owner's decisions, and what verify or the
+            owner wants changed.
           outputs: |
             - The commit messages, in full.
             - The files that you changed.
@@ -205,11 +223,11 @@ blueprint:
               - {run: just lint, timeout: 120m}
           to:
             - stage: open
-              when: The plan is carried out and committed.
+              when: The work is done and committed.
               x-willow: {result: done}
         # Willow does this itself. The owner is asked only if a commit changes a file that is on the operator's list
         # `askFor` and not in the approved plan, as CI runs what is pushed. The list and `ask: false` are in the
-        # permissions. These three results are Willow's own.
+        # permissions. These four results are Willow's own.
         open:
           worker: publisher
           prompt: Push the branch, and open the pull request if there is none yet.
@@ -222,6 +240,9 @@ blueprint:
             - stage: end
               when: The owner wants no pull request.
               x-willow: {result: declined}
+            - stage: end
+              when: It went without a plan, and is larger than such a change may be.
+              x-willow: {result: was-needed}
             - stage: code
               when: It was not pushed. The owner wants changes first, or Willow says what has to be fixed.
               x-willow: {result: not-pushed}
@@ -229,67 +250,80 @@ blueprint:
         - stage: verify
           when: The pull request is open.
           x-willow: {result: pushed}
+        - stage: plan
+          when: It went without a plan, and is larger than such a change may be.
+          x-willow: {result: was-needed}
         - stage: end
           when: The owner wants no pull request.
           x-willow: {result: declined}
 
     verify:
       worker: reviewer
-      prompt: |
-        Check that the commits of the pull request do what the task asks.
-        Look for mistakes in them.
-        Change nothing.
-      inputs: The task, the plan, the owner's decisions, the checks with their results, and the pull request.
-      outputs: |
-        - Each mistake with its file, its line and how it fails, the serious ones first. Or that there
-          are none.
-        - For the owner, who reads it before the merge, in a few lines: what the pull request changes,
-          what was checked, and what is left open.
-      gates:
-        merge:
-          prompt: >-
-            CI and the review on GitHub were green when this was asked. Merge the pull request, and
-            the task goes on by itself. Or say what has to change.
-          outputs: That it was merged or dropped, or what has to change.
-          # The merge is the yes, so it has no button, and "looks good" without a merge leaves the question open.
-          # What has to change is said in words. How many approvals the pull request needs before a merge is set on GitHub.
+      start:
+        to: review
+      stages:
+        review:
+          worker: reviewer
+          prompt: |
+            Check that the commits of the pull request do what the task asks.
+            Look for mistakes in them.
+            Change nothing.
+          inputs: >-
+            The task, the plan if there is one, the owner's decisions, the checks with their results, and the pull
+            request.
+          outputs: |
+            - Each mistake with its file, its line and how it fails, the serious ones first. Or that there
+              are none.
+            - For the owner, in a few lines: what the pull request changes, what was checked, and what is left open.
           x-willow:
-            approvals: 1
-            yesIs: merged
-            buttons: ["The pull request is dropped."]
-      x-willow:
-        checkAs: findings
-        # Willow waits for the pull request on GitHub, after either result, so that the coder gets the mistakes and
-        # a failed pipeline together. First the pipeline. Then Willow marks the pull request
-        # as ready, and the review on GitHub begins. If main has moved on so that a merge is needed, and there is no
-        # conflict in the files, Willow merges main in itself and runs `updateBranch`. The limits are long because
-        # CI may queue, and a person may have to resolve a comment.
-        exitChecks:
-          - waitFor: [pipeline, no-conflict]
-            otherwise: build
-            updateBranch: just build
-            timeout: 24h
-          - waitFor: review
-            otherwise: build
-            timeout: 48h
+            checkAs: findings
+            # Willow waits for the pull request on GitHub, after either result, so that the coder gets the mistakes
+            # and a failed pipeline together. First the pipeline. Then Willow marks the pull request as ready, and
+            # the review on GitHub begins. If main has moved on so that a merge is needed, and there is no conflict in
+            # the files, Willow merges main in itself and runs `updateBranch`. The limits are long because CI may
+            # queue, and a person may have to resolve a comment.
+            exitChecks:
+              - waitFor: [pipeline, no-conflict]
+                otherwise: needs-changes
+                updateBranch: just build
+                timeout: 24h
+              - waitFor: review
+                otherwise: needs-changes
+                timeout: 48h
+          to:
+            - stage: merge
+              when: There is no mistake that has to be fixed.
+              x-willow: {result: good}
+            # Willow looks once a minute. If somebody merges meanwhile, the task goes on too, and mistakes that
+            # were found are not fixed.
+            - stage: merge
+              when: Willow sees that the pull request is merged.
+              x-willow: {asSoonAs: merged}
+            - stage: end
+              when: There is a mistake that has to be fixed.
+              x-willow: {result: needs-changes, returnsFindings: true}
+        # Willow does this itself, and nobody approves it. It merges only what `review` found good, if all is still
+        # green for just that commit and main isn't red. If anything about that is unclear, or the operator's
+        # permissions don't let it merge without a yes, it asks the owner and says why.
+        merge:
+          worker: merger
+          prompt: Merge the pull request.
+          to:
+            - stage: end
+              when: It is merged.
+              x-willow: {result: merged}
+            - stage: end
+              when: It has a conflict, or the owner wants a change.
+              x-willow: {result: not-merged}
       to:
         - stage: ship
-          when: There is no mistake that has to be fixed.
-          x-willow: {result: good}
-        # Willow looks once a minute. If somebody merges before the approval was asked, the task goes on too, and
-        # mistakes that were found are not fixed.
-        - stage: ship
-          when: Willow sees that the pull request is merged.
-          x-willow: {asSoonAs: merged}
+          when: The pull request is merged.
         - stage: build
           when: There is a mistake that has to be fixed.
-          x-willow: {result: needs-changes, returnsFindings: true}
+          x-willow: {result: needs-changes}
         - stage: build
-          when: The owner wants something changed.
-          x-willow: {result: change-wanted, onlyAfter: merge}
-        - stage: end
-          when: The owner drops the pull request.
-          x-willow: {result: dropped, onlyAfter: merge}
+          when: It has a conflict, or the owner wants a change.
+          x-willow: {result: not-merged}
 
     # The change is in main. Is main still good with it? As long as main's pipeline runs, no agent works and
     # nobody is asked. Willow never pushes to main, and the merged branch gets no more commits. The issue is

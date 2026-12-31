@@ -80,8 +80,20 @@ workers:
 push:
   jamesc/beamtalk:
     token: GH_TOKEN
-    # `true` asks before every push. The merge is always yours.
+    # `true` asks before every push.
     ask: false
+    # A small fix may go without a plan, and so without your yes to one, if it changes no more than this. Tests count
+    # too. Without this line every task has a plan that you approve.
+    withoutApproval: {files: 5, lines: 100}
+    # Lets the service merge the pull request once all is green for its last commit. Without this block you merge.
+    merge:
+      method: squash
+      # GitHub deletes merged branches here by itself.
+      deleteBranch: false
+      # Merges without asking you. If something isn't certain, it asks and says why. With `false` it asks each time.
+      withoutApproval: true
+      # Merges `main` into the pull request if GitHub wants that before the merge, and waits for the checks again.
+      updateBranch: true
     # A push that changes one of these asks all the same, and the question names the files: the factory's own
     # definition, what steers the agents, what CI runs, and what brings code of others. It is no complete
     # guard, as a script that CI calls can lie anywhere. A file that the plan names and that you approved with
@@ -128,9 +140,9 @@ push:
     # The review in CI writes its comments as this bot. Without this line no agent would get them. People's
     # comments reach the coder if they may write to the repository, and no others do.
     bots: ["github-actions[bot]"]
-    # `true` lets the service resolve a review thread, in your name, once the coder has pushed a commit
-    # after getting it. With `false` the task waits until you have resolved it on GitHub.
-    resolve: false
+    # `true` lets the service resolve a review thread, in your name, once the coder has dealt with it and pushed a
+    # commit. If a person has written there, it stays yours. With `false` the task waits until you have resolved it.
+    resolve: true
     # `true` lets it run a CI job again, once, if the job failed before any of its own steps began. That
     # also needs write access to `Actions` for the token.
     rerun: false
