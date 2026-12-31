@@ -34,6 +34,8 @@ defmodule BtAttachWeb.Live.Next.RunningTest do
 
   defp waiting(count), do: %{queue_depth: count, waits: true}
   defp text(n), do: "<0.#{n}.0>"
+  # As the page writes it.
+  defp number(n), do: "0.#{n}.0"
   defp pid(n), do: n |> text() |> to_charlist() |> :erlang.list_to_pid()
 
   defp read(rows, names \\ %{}),
@@ -73,8 +75,8 @@ defmodule BtAttachWeb.Live.Next.RunningTest do
     rows = fn n -> [supervisor(n, :Shop), row(n + 1, :Clock, n), row(n + 2, :Clock, n)] end
     [_shop, clocks] = running(rows.(10))
     open = Running.flip(MapSet.new(), clocks.key, "")
-    assert [_, _, {2, "<0.11.0>"}, {2, "<0.12.0>"}] = 10 |> rows.() |> running(open) |> shown()
-    assert [_, _, {2, "<0.21.0>"}, {2, "<0.22.0>"}] = 20 |> rows.() |> running(open) |> shown()
+    assert [_, _, {2, "0.11.0"}, {2, "0.12.0"}] = 10 |> rows.() |> running(open) |> shown()
+    assert [_, _, {2, "0.21.0"}, {2, "0.22.0"}] = 20 |> rows.() |> running(open) |> shown()
     assert Running.flip(open, clocks.key, "") == MapSet.new()
   end
 
@@ -88,8 +90,8 @@ defmodule BtAttachWeb.Live.Next.RunningTest do
     [_, _ | lines] = running(rows, MapSet.new([jobs.key]), "", pid(1480))
     assert length(lines) == 203
     assert List.last(lines).title == "and 298 more"
-    assert Enum.any?(lines, &(&1.title == text(1450) and &1.waiting == 3))
-    assert Enum.any?(lines, &(&1.title == text(1480) and &1.on))
+    assert Enum.any?(lines, &(&1.title == number(1450) and &1.waiting == 3))
+    assert Enum.any?(lines, &(&1.title == number(1480) and &1.on))
   end
 
   test "of very many brothers that all wait, the list shows a limited number" do
@@ -100,7 +102,7 @@ defmodule BtAttachWeb.Live.Next.RunningTest do
     # The first of them, and those with the most messages.
     assert length(lines) == 401
     assert List.last(lines).title == "and 600 more"
-    assert Enum.any?(lines, &(&1.title == text(1999)))
+    assert Enum.any?(lines, &(&1.title == number(1999)))
   end
 
   test "a search leaves an actor without a supervisor in its group" do
@@ -149,18 +151,27 @@ defmodule BtAttachWeb.Live.Next.RunningTest do
     assert rows |> running(revealed, "", pid(5)) |> shown() == [
              {0, "Shop"},
              {1, "Pool"},
-             {2, text(2)},
+             {2, number(2)},
              {3, "Clock"},
-             {2, text(3)},
+             {2, number(3)},
              {3, "Job"},
-             {4, text(4)},
-             {4, text(5)}
+             {4, number(4)},
+             {4, number(5)}
            ]
 
     # Also one that no supervisor has started.
     revealed = Running.reveal(read(rows), MapSet.new(), pid(8))
     assert [_, _, %{on: true}] = Running.lines(read(rows), revealed, "", pid(8)).alone
     assert Running.reveal(read(rows), shut, pid(99)) == shut
+  end
+
+  test "an actor is found by its number, with and without the brackets" do
+    rows = [supervisor(1, :Shop), row(20, :Clock, 1), row(30, :Clock, 1)]
+
+    for q <- ["0.30.0", "<0.30.0>"],
+        do: assert({1, "Clock"} in shown(running(rows, MapSet.new(), q)))
+
+    refute rows |> running(MapSet.new(), "0.40.0") |> shown() |> Enum.any?()
   end
 
   test "what is folded in a search is so only there" do
@@ -176,7 +187,7 @@ defmodule BtAttachWeb.Live.Next.RunningTest do
     running = read([row(2, :Clock), row(3, :Clock)], %{pid(3) => "wall"})
     [clocks] = Running.lines(running, MapSet.new(), "", nil).running
     lines = Running.lines(running, MapSet.new([clocks.key]), "", nil).running
-    assert Enum.map(lines, & &1.title) == ["Clock", text(2), "wall"]
+    assert Enum.map(lines, & &1.title) == ["Clock", number(2), "wall"]
     assert List.last(lines).to == "/next/objects/wall"
     assert Enum.at(lines, 1).to == "/next/objects/0.2.0"
   end

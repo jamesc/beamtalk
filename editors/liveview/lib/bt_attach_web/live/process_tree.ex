@@ -6,6 +6,8 @@ defmodule BtAttachWeb.Live.ProcessTree do
   The children of a supervisor (BT-2634), as they are shown on its page. Pure.
   """
 
+  alias BtAttachWeb.Live.Values
+
   @doc """
   The children of a supervisor (`beamtalk_process_navigation:child_handles/1`) as rows of the
   Inspector (BT-2634): kind, pid, and how many children it has itself. One with a live
@@ -45,8 +47,8 @@ defmodule BtAttachWeb.Live.ProcessTree do
 
   defp supervisor_child_pid_text(:null), do: "restarting"
   defp supervisor_child_pid_text(nil), do: "restarting"
-  defp supervisor_child_pid_text(pid) when is_binary(pid), do: pid
-  defp supervisor_child_pid_text(pid), do: to_string(pid)
+  defp supervisor_child_pid_text(pid) when is_binary(pid), do: Values.pid(pid)
+  defp supervisor_child_pid_text(pid), do: pid |> to_string() |> Values.pid()
 
   @doc "The word for `count` of them."
   def children(1), do: "child"

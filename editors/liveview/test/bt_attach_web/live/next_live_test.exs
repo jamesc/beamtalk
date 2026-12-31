@@ -2290,13 +2290,13 @@ defmodule BtAttachWeb.NextLiveTest do
       refute render(view) =~ ~r/\b(Busy|Idle)\b/
 
       fold(view, "Counter")
-      assert ["Shop", "Clock", _, "<0.903.0>", "<0.904.0>"] = lines(view, "#running .item")
+      assert ["Shop", "Clock", _, "0.903.0", "0.904.0"] = lines(view, "#running .item")
       # It stays so while the tree is read again, also when one of them was started anew.
       {_, new} = actor("Counter", 9)
       put_shop(%{shop | one: Map.merge(shop.one, new)})
       send(view.pid, :next_actors)
       assert ["Shop", "Clock", _, _, _] = lines(view, "#running .item")
-      assert has_element?(view, "#running .item", "<0.909.0>")
+      assert has_element?(view, "#running .item", "0.909.0")
 
       fold(view, "Counter")
       view |> element(~s|#running .fold[aria-label="Children of Shop"]|) |> render_click()
@@ -2381,14 +2381,14 @@ defmodule BtAttachWeb.NextLiveTest do
     test "the actor on the page is unfolded and marked, and can be folded again", %{conn: conn} do
       put_shop(shop())
       view = open(conn, "/next/objects/0.904.0")
-      assert has_element?(view, "#running .item.on", "<0.904.0>")
-      assert has_element?(view, "#running .item", "<0.903.0>")
+      assert has_element?(view, "#running .item.on", "0.904.0")
+      assert has_element?(view, "#running .item", "0.903.0")
 
       # A folded line stands for it then, and a new read doesn't open it.
       fold(view, "Counter")
       send(view.pid, :next_actors)
       assert has_element?(view, "#running .item.on", "Counter")
-      refute has_element?(view, "#running .item", "<0.904.0>")
+      refute has_element?(view, "#running .item", "0.904.0")
     end
 
     test "a supervisor of the tree has its page", %{conn: conn} do

@@ -20,6 +20,7 @@ defmodule BtAttachWeb.Live.Next.Crashes do
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.Workspace, as: Work
   alias BtAttachWeb.Live.RequestContext
+  alias BtAttachWeb.Live.Values
 
   # How long after a run a crash is still told below its result.
   @just_after_ms 2_000
@@ -130,8 +131,7 @@ defmodule BtAttachWeb.Live.Next.Crashes do
   @doc "The address of its page."
   def path(crash), do: Paths.object([bare(crash)])
 
-  defp bare(%{pids: [pid | _]}),
-    do: pid |> String.trim_leading("<") |> String.trim_trailing(">")
+  defp bare(%{pids: [pid | _]}), do: Values.pid(pid)
 
   @doc "What it is called: its registered name, or its class."
   def called(%{name: nil, class: class}), do: class

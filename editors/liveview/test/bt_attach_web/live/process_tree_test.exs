@@ -23,9 +23,9 @@ defmodule BtAttachWeb.Live.ProcessTreeTest do
     assert Enum.map(rows, & &1.name) == ["worker", "pool", "pool", "late", "child"]
 
     assert Enum.map(rows, & &1.value) == [
-             "actor · <0.1.0>",
-             "supervisor · <0.2.0> · 1 child",
-             "supervisor · <0.2.0> · 3 children",
+             "actor · 0.1.0",
+             "supervisor · 0.2.0 · 1 child",
+             "supervisor · 0.2.0 · 3 children",
              "actor · restarting",
              "process · restarting"
            ]

@@ -72,7 +72,7 @@ defmodule BtAttachWeb.Live.Next.Running do
     %{
       id: id,
       pid: pid,
-      root: id |> String.trim_leading("<") |> String.trim_trailing(">"),
+      root: Values.pid(id),
       kind: kind,
       parent: known(row[:parent]),
       class: class && to_string(class),
@@ -102,7 +102,7 @@ defmodule BtAttachWeb.Live.Next.Running do
   def label(%{class: class}) when class != nil, do: class
   def label(%{registered: name}) when name != nil, do: name
   def label(%{module: module}) when module != nil, do: to_string(module)
-  def label(%{id: id}), do: id
+  def label(%{root: root}), do: root
 
   @doc "The address of its page: by the name that the session has for it, if any. Nil without one."
   def path(%{term: nil}), do: nil
@@ -193,7 +193,7 @@ defmodule BtAttachWeb.Live.Next.Running do
       line(key, title, depth)
       | open: open,
         to: path(row),
-        pid: row.id,
+        pid: row.root,
         # Its registered name, unless that is what it is called here.
         note: if(row.registered != title, do: row.registered),
         waiting: waiting([row], if(open == false, do: tree)),
@@ -242,7 +242,7 @@ defmodule BtAttachWeb.Live.Next.Running do
 
   # Its class stands above it, so it is called by what is its own.
   defp member(row, key, depth, tree),
-    do: one(row, member_key(key, row), row.name || row.registered || row.id, depth, tree)
+    do: one(row, member_key(key, row), row.name || row.registered || row.root, depth, tree)
 
   defp line(key, title, depth) do
     %{

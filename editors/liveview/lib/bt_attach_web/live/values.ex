@@ -35,6 +35,9 @@ defmodule BtAttachWeb.Live.Values do
 
   def stat_reductions(_), do: nil
 
+  @doc "The number of a process, as every page and address has it: `<0.12.0>` without its brackets."
+  def pid(text), do: text |> String.trim_leading("<") |> String.trim_trailing(">")
+
   @doc "A number with a comma between thousands."
   def thousands(n) when is_integer(n) and n < 0, do: "-" <> thousands(-n)
 
