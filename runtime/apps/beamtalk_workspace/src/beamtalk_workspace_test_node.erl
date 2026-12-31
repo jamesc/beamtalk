@@ -36,7 +36,6 @@ The node ends with the process that called `run/2`, also when that is killed
 
 %% The end of the node's output is where the reason is when it ends early.
 -define(MAX_OUTPUT, 4096).
--define(DOMAIN, #{domain => [beamtalk, runtime]}).
 
 %% What the second node is told, as a term in a file.
 -type spec() :: #{
@@ -75,7 +74,7 @@ start(SpecFile, Mark, Listener) ->
         env => #{<<"ERL_CRASH_DUMP_BYTES">> => <<"0">>},
         on_output => fun
             (stdout, Data) -> put(Pending, lines(Data, get(Pending), Mark, Hear));
-            (stderr, Data) -> ?LOG_INFO("test node: ~ts", [text(Data)], ?DOMAIN)
+            (stderr, Data) -> ?LOG_INFO("test node: ~ts", [text(Data)], #{domain => [beamtalk, runtime]})
         end
     },
     try beamtalk_exec_port:run(erl(), arguments(SpecFile), in_project(Options)) of
@@ -239,7 +238,8 @@ not_loaded(Root, Path) ->
 
 -spec empty(module()) -> binary().
 empty(Module) ->
-    {ok, Module, Binary} = compile:forms([{attribute, 1, module, Module}], []),
+    Forms = [{attribute, erl_anno:new(1), module, Module}],
+    {ok, Module, Binary} = compile:forms(Forms, []),
     Binary.
 
 %% The native packages that the project needs, in the order of their start.
