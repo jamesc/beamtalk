@@ -717,10 +717,11 @@ run_tests(Params) ->
 -spec handle_test(map()) -> beamtalk_repl_ops:op_result().
 handle_test(#{<<"classes">> := Classes} = Params) ->
     maybe
-        false ?= lists:any(
-            fun(Key) -> is_map_key(Key, Params) end,
-            [<<"class">>, <<"file">>, <<"propertyReplay">>]
-        ),
+        false ?=
+            lists:any(
+                fun(Key) -> is_map_key(Key, Params) end,
+                [<<"class">>, <<"file">>, <<"propertyReplay">>]
+            ),
         true ?= is_list(Classes) andalso lists:all(fun is_binary/1, Classes),
         run_test_op(Classes)
     else

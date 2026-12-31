@@ -546,7 +546,8 @@
                 "status": "fail",
                 "error": "Expected 2, got 1"
               }
-            ]
+            ],
+            "classes_ended": []
           }
         }
       }
@@ -581,7 +582,8 @@
                 "status": "fail",
                 "error": "Expected 2, got 1"
               }
-            ]
+            ],
+            "classes_ended": []
           }
         }
       }

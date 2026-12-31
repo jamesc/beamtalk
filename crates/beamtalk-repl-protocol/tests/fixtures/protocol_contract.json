@@ -719,6 +719,7 @@
       ],
       "optional": [
         "class",
+        "classes",
         "file",
         "profile",
         "program",
@@ -754,6 +755,7 @@
       "required": [],
       "optional": [
         "class",
+        "classes",
         "file",
         "profile",
         "propertyCases",
@@ -1746,6 +1748,7 @@
       "value": "object",
       "value.already": "boolean",
       "value.test_run": "object",
+      "value.test_run.classes_ended": "array",
       "value.test_run.duration": "number",
       "value.test_run.failed": "number",
       "value.test_run.number": "number",
@@ -1800,6 +1803,7 @@
       "status[]": "string",
       "value": "object",
       "value.test_run": "object",
+      "value.test_run.classes_ended": "array",
       "value.test_run.duration": "number",
       "value.test_run.failed": "number",
       "value.test_run.number": "number",

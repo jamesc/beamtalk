@@ -95,15 +95,21 @@ handle_term(<<"test-runs">>, #{<<"number">> := Number} = Params, _Msg, _SessionP
 handle_term(<<"test-runs">>, #{<<"number">> := _}, _Msg, _SessionPid) ->
     invalid(<<"test-runs: 'number' must be the number of a run">>);
 handle_term(<<"test-runs">>, _Params, _Msg, _SessionPid) ->
-    Rows = [maps:without([<<"tests">>, <<"classes_ended">>], row(Run)) || Run <- beamtalk_workspace_test_runs:known()],
+    Rows = [
+        maps:without([<<"tests">>, <<"classes_ended">>], row(Run))
+     || Run <- beamtalk_workspace_test_runs:known()
+    ],
     {value, #{<<"test_runs">> => Rows}}.
 
 %% Where the tests are to run: without a word from the client, not beside the application.
 -spec program(map()) ->
     {ok, beamtalk_workspace_test_runs:program()} | {error, #beamtalk_error{}}.
-program(#{<<"program">> := <<"own">>}) -> {ok, own};
-program(#{<<"program">> := <<"running">>}) -> {ok, running};
-program(#{<<"program">> := _}) -> invalid(<<"start-tests: 'program' must be 'own' or 'running'">>);
+program(#{<<"program">> := <<"own">>}) ->
+    {ok, own};
+program(#{<<"program">> := <<"running">>}) ->
+    {ok, running};
+program(#{<<"program">> := _}) ->
+    invalid(<<"start-tests: 'program' must be 'own' or 'running'">>);
 program(_Params) ->
     case beamtalk_workspace_application:runs() of
         true -> {ok, own};
