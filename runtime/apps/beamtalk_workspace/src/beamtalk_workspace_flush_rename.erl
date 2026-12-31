@@ -19,6 +19,7 @@ engine in `beamtalk_workspace_flush_sites`.
 -include("beamtalk_workspace_flush.hrl").
 
 -export([
+    check_rename_target_safe/3,
     check_renames/3,
     entry_files/1,
     is_rename/1,
@@ -813,20 +814,21 @@ resolve_missing_rename_source(Entry, OldPath, NewPath, Entries) ->
      || #{source_file := F} = S <- beamtalk_workspace_changelog:entry_open_sites(Entry),
         F =:= OldPath
     ],
-    %% With edits in the same file it cannot be told whether those were written.
+    %% With edits in the same file the names alone don't tell whether those were written.
     Alone = Entries =:= [Entry],
     case file:read_file(beamtalk_native_text:to_native(NewPath)) of
         {ok, NewBody} ->
             case
-                Alone andalso
-                    beamtalk_workspace_flush_sites:all_units_already_applied(NewBody, Units)
+                (Alone andalso
+                    beamtalk_workspace_flush_sites:all_units_already_applied(NewBody, Units)) orelse
+                    beamtalk_workspace_renamed_text:is_written(OldPath, NewBody, Entries)
             of
                 true ->
                     {ok, #prepared{
                         file = NewPath,
                         old_file = undefined,
                         tmp = undefined,
-                        entries = [Entry],
+                        entries = Entries,
                         pre_existing = false,
                         op = move_noop
                     }};

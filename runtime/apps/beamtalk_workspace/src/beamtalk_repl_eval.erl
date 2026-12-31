@@ -1303,11 +1303,21 @@ handle_class_definition(
 ) ->
     %% Read before the load: afterwards the class has no file.
     FileWarnings = lost_file_warnings(ClassInfo),
-    Warnings = CompileWarnings ++ FileWarnings,
+    Were = [{Name, beamtalk_workspace_lint:text(Name)} || Name <- defined_names(ClassInfo)],
+    Warnings = fun() ->
+        Author = beamtalk_refactor_support:current_author_context(),
+        CompileWarnings ++ FileWarnings ++
+            lists:append([
+                beamtalk_workspace_lint:notes(Name, Was, class, Author)
+             || {Name, Was} <- Were
+            ])
+    end,
     case beamtalk_repl_loader:load_class_module(ClassInfo, Expression, State) of
         {ok, ClassName, no_trailing, NewState2} ->
-            {ok, ClassName, <<>>, Warnings, NewState2};
+            {ok, ClassName, <<>>, Warnings(), NewState2};
         {ok, _ClassName, {trailing, TrailingModName, TrailingBinary}, NewState2} ->
+            %% Before the expressions run: they can change the class.
+            ClassWarnings = Warnings(),
             %% Eval trailing expressions after class load
             case beamtalk_eval_module_pool:load(TrailingModName, TrailingBinary) of
                 {module, TrailingModName} ->
@@ -1328,11 +1338,11 @@ handle_class_definition(
                         {result, AssignedVar, TrailingAssignments, TrailingClasses},
                         MergedBindings,
                         Subscriber,
-                        Warnings,
+                        ClassWarnings,
                         NewState2
                     );
                 {error, LoadReason} ->
-                    wrap_load_err(LoadReason, Warnings, NewState2)
+                    wrap_load_err(LoadReason, ClassWarnings, NewState2)
             end;
         {error, Reason, NewState2} ->
             Err = beamtalk_repl_errors:ensure_structured_error(Reason),
@@ -1342,11 +1352,12 @@ handle_class_definition(
 %% A text that defines a whole class replaces the class of a file, methods and link to
 %% the file included. Nothing else says so before a flush skips it.
 -spec lost_file_warnings(map()) -> [binary()].
-lost_file_warnings(#{classes := Classes}) ->
-    lists:append([
-        lost_file_warning(beamtalk_repl_loader_support:normalize_class_source_key(Name))
-     || #{name := Name} <- Classes
-    ]).
+lost_file_warnings(ClassInfo) ->
+    lists:append([lost_file_warning(Name) || Name <- defined_names(ClassInfo)]).
+
+-spec defined_names(map()) -> [binary()].
+defined_names(#{classes := Classes}) ->
+    [beamtalk_repl_loader_support:normalize_class_source_key(Name) || #{name := Name} <- Classes].
 
 -spec lost_file_warning(binary()) -> [binary()].
 lost_file_warning(ClassName) ->

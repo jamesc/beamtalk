@@ -65,6 +65,45 @@ async fn lint_tool_checks_unsaved_edits_when_asked() {
     );
 }
 
+/// BT-7539: a new class can be in a folder that no file is in yet.
+#[tokio::test]
+async fn lint_tool_checks_a_folder_that_has_only_unsaved_files() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        temp.path().join("beamtalk.toml"),
+        "[package]\nname = \"new_folder\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let folder = temp.path().join("src").join("shapes");
+    let lint = |path: &std::path::Path, unsaved| {
+        let path = Some(path.to_str().unwrap().to_string());
+        let source = "Value subclass: Circle\n\n  one => (1)\n";
+        let reply = serde_json::json!({"value": {"files": [
+            {"path": folder.join("round").join("circle.bt"), "source": source}
+        ]}});
+        async move {
+            let only = respond_only_to(serde_json::json!({"op": "unsaved-files"}), reply);
+            let (_fake, mcp) = fake_mcp(only).await;
+            let params = LintParams {
+                path,
+                warnings_as_errors: None,
+                unsaved,
+            };
+            let result = mcp.offline.lint(Parameters(params)).await.unwrap();
+            (call_text(&result), result.is_error == Some(true))
+        }
+    };
+    let (text, _) = lint(&folder, Some(true)).await;
+    assert_eq!(text.matches("unnecessary parentheses").count(), 1, "{text}");
+    assert!(text.contains("circle.bt"), "{text}");
+
+    let gone = "does not exist";
+    let (text, is_error) = lint(&folder, None).await;
+    assert!(is_error && text.contains(gone), "{text}");
+    let (text, is_error) = lint(&temp.path().join("src").join("other"), Some(true)).await;
+    assert!(is_error && text.contains(gone), "{text}");
+}
+
 /// BT-4336: MCP `lint` mirrors CLI `beamtalk lint --warnings-as-errors`.
 /// The same buccaneer-style source the CLI regression uses
 /// (`lint_warnings_as_errors_fails_on_repl_only_dnu`: a DNU hint on a

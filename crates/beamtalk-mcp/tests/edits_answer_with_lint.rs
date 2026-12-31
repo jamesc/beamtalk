@@ -75,6 +75,13 @@ async fn every_tool_that_takes_code_says_what_lint_finds_in_it() {
         let answer = project.call("evaluate", json!({"code": code})).await;
         assert!(answer.contains(PARENS), "{answer}");
     }
+    // `lint` can't see a class without a file, so only this answer has its findings.
+    let code = "Value subclass: Loose\n\n  one => (1)\n";
+    let answer = project.call("evaluate", json!({"code": code})).await;
+    assert!(
+        answer.contains(&format!("Lint, line 3 of the class: {PARENS}")),
+        "{answer}"
+    );
     // The comment and the definition, without the methods: it makes a method's `sealed` needless.
     let code = "/// Counts.\nsealed Value subclass: Sample";
     let answer = project.call("evaluate", json!({"code": code})).await;
@@ -135,6 +142,21 @@ async fn lint_sees_unsaved_edits(project: &Project) {
         .await;
     assert_eq!(one.matches("unnecessary parentheses").count(), 1, "{one}");
 
+    // A folder that isn't on disk yet, until the flush.
+    let new_folder = json!({
+        "source": "Value subclass: Circle\n\n  one => 1\n\n  two => (2)\n",
+        "path": "src/shapes/circle.bt"
+    });
+    project.call("save_class", new_folder).await;
+    let folder = project
+        .call("lint", json!({"path": "src/shapes", "unsaved": true}))
+        .await;
+    assert_eq!(
+        folder.matches("unnecessary parentheses").count(),
+        1,
+        "{folder}"
+    );
+
     // What the workspace said is what `beamtalk lint` says of the files, also of one that
     // moves with its class.
     project
@@ -164,7 +186,7 @@ async fn lint_sees_unsaved_edits(project: &Project) {
     let out = String::from_utf8_lossy(&out.stdout);
     assert_eq!(
         out.matches("\"unnecessary parentheses\"").count(),
-        4,
+        5,
         "{out}"
     );
 }
