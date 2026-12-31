@@ -109,10 +109,10 @@ text_is_found() ->
         "  /// Ends with a quokka.\n"
         "  class rule =>\n"
         "    // First.\n"
-        "    \"If your text ENDS  with '?', a quokka reads it\"\n"
-        "  plain => \"[a-z]* costs 3 €, ends with one\"\n"
+        "    \"If your text ENDS  with '?', a quokka reads it\"\n",
+        "  plain => \"[a-z]* costs 3 €, ends with one\"\n"/utf8,
         "  apart => \"ends\n"
-        "with ?\""/utf8
+        "with ?\""
     >>),
     Find = fun(Text) ->
         {value, #{<<"sites">> := Sites, <<"total">> := Total}} =

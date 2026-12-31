@@ -1000,7 +1000,8 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> assert_has(".hit.on[href='/next/code/Integer/instance/isEven'] mark",
       text: "receiver is even"
     )
-    |> type("#find-in", "")
+    |> evaluate("document.getElementById('find-in').select()")
+    |> press("#find-in", "Backspace")
     |> refute_has(".hit")
     |> type("#find-in", "isEven")
     |> assert_has(".hit.on", text: "isEven")
