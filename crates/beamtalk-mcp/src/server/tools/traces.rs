@@ -82,7 +82,7 @@ impl BeamtalkMcp {
 
     /// List connected cluster nodes with shape-skew counts (ADR 0126 §8/§10).
     #[tool(
-        description = "List the connected BEAM nodes, each with how many classes differ from this node's.",
+        description = "List the connected BEAM nodes, each with the number of classes that differ from here.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn nodes(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -168,7 +168,7 @@ impl BeamtalkMcp {
 
     /// Profile one expression and report its slow and hot methods (BT-6061).
     #[tool(
-        description = "Run code once and report the total time, and calls and time per method. Counts only actor sends. For tests, use test with profile.",
+        description = "Run code once and report its time, and calls and time per method. Counts only actor sends. For tests, use test with profile.",
         annotations(read_only_hint = false, destructive_hint = false),
         output_schema = rmcp::handler::server::common::schema_for_output::<ProfileRun>()
     )]
@@ -210,7 +210,7 @@ impl BeamtalkMcp {
 
     /// Get captured trace events with optional filtering (ADR 0069).
     #[tool(
-        description = "Show recorded actor sends, newest first. Needs enable_tracing first.",
+        description = "Show recorded actor sends, newest first. Needs enable_tracing.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn get_traces(
@@ -257,7 +257,7 @@ impl BeamtalkMcp {
 
     /// Export trace events to a JSON file with optional filtering (ADR 0069).
     #[tool(
-        description = "Write recorded actor sends to a JSON file. Needs enable_tracing first.",
+        description = "Write recorded actor sends to a JSON file. Needs enable_tracing.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn export_traces(
@@ -308,7 +308,7 @@ impl BeamtalkMcp {
 
     /// Get aggregate actor statistics (ADR 0069).
     #[tool(
-        description = "Show calls, errors and durations per class and method. Needs enable_stats, or enable_tracing for one actor.",
+        description = "Show calls, errors and durations per method. Needs enable_stats, or enable_tracing for one actor.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn actor_stats(

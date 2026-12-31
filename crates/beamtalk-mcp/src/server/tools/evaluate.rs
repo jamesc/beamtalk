@@ -268,7 +268,7 @@ impl BeamtalkMcp {
 
     /// Load all `.bt` source files from a project in dependency order.
     #[tool(
-        description = "Load all source files of a project. Answers the classes and the errors per file.",
+        description = "Load all source files of a project. Answers classes, and errors per file.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn load_project(
@@ -449,7 +449,7 @@ impl BeamtalkMcp {
 
     /// Interrupt a running evaluation, or stop a test run (BT-7497).
     #[tool(
-        description = "Cancel the evaluation or test run that is running.",
+        description = "Cancel the running evaluation or test run.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn interrupt(
@@ -509,7 +509,7 @@ impl BeamtalkMcp {
 
     /// Inspect the generated Core Erlang code for a beamtalk expression or loaded class.
     #[tool(
-        description = "Show the generated Core Erlang of a loaded class, or of a snippet.",
+        description = "Show the generated Core Erlang of a loaded class or a snippet.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn show_codegen(
