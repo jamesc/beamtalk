@@ -189,7 +189,9 @@ handle_complete(Params, Msg, SessionPid) ->
                 %% + current-turn `type Name = ...` declarations), offered alongside
                 %% class/protocol names in type-annotation position.
                 AliasNames = get_session_alias_names(BindingPid),
-                beamtalk_repl_ops_dev_complete:get_context_completions(Code, Bindings, AliasNames);
+                beamtalk_repl_ops_dev_complete:get_context_completions(
+                    Code, Bindings, AliasNames, self_context(Params)
+                );
             false ->
                 beamtalk_repl_ops_dev_complete:get_completions(Code)
         end,

@@ -29,6 +29,8 @@ session_api_test_() ->
         fun bindings_of_a_dead_session_is_a_structured_error/1,
         fun a_term_is_given_a_name/1,
         fun a_name_is_refused/1,
+        fun a_message_goes_to_a_term/1,
+        fun a_message_is_answered_as_an_eval/1,
         fun alive_and_count_do_not_depend_on_other_sessions/1,
         fun interrupt_of_a_wedged_session_is_a_structured_error/1,
         fun liveview_sessions_are_not_registered_by_id/1,
@@ -205,6 +207,57 @@ a_name_is_refused(_) ->
             beamtalk_repl_ops:session_bind(Session, <<"x">>, 1)
         )
     end}.
+
+a_message_goes_to_a_term(_) ->
+    {"session_send sends to the term itself, and the session gets no name for it", fun() ->
+        ok = beamtalk_test_boot:compiler(),
+        {ok, Session} = beamtalk_repl_ops:start_session(<<"api-send">>, #{}),
+        ok = beamtalk_repl_ops:session_bind(Session, <<"k">>, 2),
+        Send = fun(Term, Message) ->
+            beamtalk_repl_ops:session_send(Session, Term, Message)
+        end,
+        ?assertMatch({ok, 42, _, _}, Send(41, <<"+ 1">>)),
+        %% The names of the session are there, and what the message assigns stays.
+        ?assertMatch({ok, 7, _, _}, Send(5, <<"+ k">>)),
+        ?assertMatch({ok, 6, _, _}, Send(5, <<"+ k\nm := 6">>)),
+        ?assertEqual({ok, #{k => 2, m => 6}}, beamtalk_repl_ops:session_bindings(Session)),
+        %% One character of two bytes, one of three and one of four.
+        ?assertMatch(
+            {ok, {beamtalk_string, <<"5 é€🙂"/utf8>>}, _, _},
+            Send({beamtalk_string, <<"5 ">>}, <<"++ \"é€🙂\""/utf8>>)
+        ),
+        %% Nor does a message that fails leave one.
+        ?assertMatch({error, #beamtalk_error{}, _, _}, Send(5, <<"noSuchMessage">>)),
+        {ok, Left} = beamtalk_repl_ops:session_bindings(Session),
+        ?assertNot(is_map_key(self, Left)),
+        ?assertMatch(
+            {error, #beamtalk_error{}, _, _},
+            beamtalk_repl_ops:request(<<"eval">>, #{<<"code">> => <<"self + 1">>}, Session)
+        )
+    end}.
+
+a_message_is_answered_as_an_eval(_) ->
+    {"session_send says when the actor has ended, the text is wrong or the session is busy",
+        fun() ->
+            ok = beamtalk_test_boot:compiler(),
+            {ok, Session} = beamtalk_repl_ops:start_session(<<"api-send-no">>, #{}),
+            Gone = spawn(fun() -> ok end),
+            beamtalk_test_wait:dead(Gone),
+            Actor = {beamtalk_object, 'Counter', 'bt@counter', Gone},
+            {error, Ended, _, _} =
+                beamtalk_repl_ops:session_send(Session, Actor, <<"increment">>),
+            #beamtalk_error{kind = actor_dead, details = #{formatted := Text}} = Ended,
+            ?assertMatch({_, _}, binary:match(Text, <<"This Counter has ended">>)),
+            ?assertMatch(
+                {error, #beamtalk_error{details = #{formatted := _}}, _, _},
+                beamtalk_repl_ops:session_send(Session, 1, <<"+ (">>)
+            ),
+            _ = park_busy(Session),
+            ?assertMatch(
+                {error, #beamtalk_error{kind = eval_busy}, _, _},
+                beamtalk_repl_ops:session_send(Session, 1, <<"+ 1">>)
+            )
+        end}.
 
 alive_and_count_do_not_depend_on_other_sessions(_) ->
     {"session_alive/session_count stay exact while another shell is wedged",

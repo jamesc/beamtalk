@@ -16,9 +16,10 @@ defmodule BtAttachWeb.Live.EditorHelp do
   alias BtAttach.Facade
   alias BtAttachWeb.Live.RequestContext
 
-  @doc "What can follow `code`, the line up to the caret."
-  def complete(socket, params) do
+  @doc "What can follow `code`, the line up to the caret. `within` as for `hover/3`."
+  def complete(socket, params, within) do
     with {asked, ctx} <- question(socket, params),
+         asked = Map.merge(asked, within),
          {:ok, list} when is_list(list) <- Facade.dispatch(:complete, asked, ctx) do
       %{"completions" => list}
     else
@@ -28,8 +29,8 @@ defmodule BtAttachWeb.Live.EditorHelp do
 
   @doc """
   What the name at the end of `code` is, as HTML in which only our own tags are markup
-  (BT-4344). `within` says the class and side that `self` is (BT-4463): from what the page has
-  open, never from the browser.
+  (BT-4344). `within` says the class and side that `self` is (BT-4463), if known: from what the
+  page has open, never from the browser.
   """
   def hover(socket, params, within) do
     with {asked, ctx} <- question(socket, params),

@@ -1143,7 +1143,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `stdin` | `value` | — | `always` | `change` | `beamtalk_ws_handler` |
 | `run-entry` | `class`, `selector` | `args` | `always` | `change` | `beamtalk_ws_handler` |
 | `interrupt` | — | `target` | `always` | `change` | `beamtalk_repl_ops_actors` |
-| `complete` | `code` | `cursor` | `always` | `read` | `beamtalk_repl_ops_dev` |
+| `complete` | `code` | `cursor`, `class`, `side` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `hover` | `code` | `before`, `suffix`, `class`, `side` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `diagnostics` | `code` | `mode`, `source_path` | `compiler` | `read` | `beamtalk_repl_ops_dev` |
 | `statements` | `code` | — | `compiler` | `read` | `beamtalk_repl_ops_dev` |
@@ -1330,6 +1330,7 @@ distribution-attached caller never calls it and never sees JSON.
 | `beamtalk_repl_ops:start_session(SessionId, Meta)` | **Start a session** (BT-5202): the one implementation behind a WebSocket auth and a LiveView mount. Starts the shell under `beamtalk_session_sup`; returns `{ok, SessionPid}` or `{error, #beamtalk_error{}}`. It does **not** register the id in `beamtalk_session_table`, the table `resume`, `close` with a `session` field and `Session withId:` look ids up in: the WebSocket handler inserts that row itself once the session has started (`beamtalk_ws_handler:create_session/3`). Nothing registers a distribution-attached caller's session, so a LiveView session is private to its front (which keeps its own id → pid registry) and those lookups do not find it. A session is not an op: it exists before any op can run in it. |
 | `beamtalk_repl_ops:attach_session(SessionPid, OwnerPid)` | **Attach an owner** (BT-5202): the shell monitors `OwnerPid` and never idles out while one is attached. Returns `ok`, `gone` (the shell stopped first) or `timeout` (a busy shell did not answer in 5 s; it is alive, keep it). |
 | `beamtalk_repl_ops:session_bind(SessionPid, Name, Value)` | **Name a live term** in the session, as `name := value` does, without evaluating anything: `ok` or `{error, #beamtalk_error{}}` (`type_error` for text that is no name, `session_busy` while the session evaluates). Term-only, like `session_bindings/1`; other surfaces assign with `eval`. |
+| `beamtalk_repl_ops:session_send(SessionPid, Receiver, Message)` | **Send a message to a live term** in the session, as `eval` does with a name of the term in front: `Message` is the text of the message, `at: 1 put: x`. The session gets no name for the receiver. Returns the result of `eval`, and is refused where `eval` is. Term-only, like `session_bind/3`. |
 | `beamtalk_repl_ops:session_bindings(SessionPid)` | **Read the live bindings** (BT-5202): `{ok, #{atom() => term()}}` or `{error, #beamtalk_error{}}`. A term-only API, not a wire op (BT-2369 removed the `bindings` op; other surfaces read them with `eval`). |
 | `beamtalk_repl_ops:render(Kind, Term)` | The one rendering function: display text for a live term or an error (see below). |
 | `beamtalk_repl_subscriptions:*` | Push streams (see Push Messages). |
