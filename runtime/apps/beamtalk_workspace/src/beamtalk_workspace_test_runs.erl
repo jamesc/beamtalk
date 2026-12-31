@@ -30,7 +30,7 @@ nobody could stop it or read its result then.
 -export([start_link/0, start/1, leave/1, wait/2, known/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
--export_type([run/0, plan/0, work/0]).
+-export_type([run/0, plan/0, program/0, work/0]).
 
 -define(MAX_RUNS, 10).
 %% Nobody waits longer for one answer.
@@ -38,6 +38,8 @@ nobody could stop it or read its result then.
 
 %% The tests that are to run, by class.
 -type plan() :: #{Class :: binary() => [Selector :: binary()]}.
+%% Where the tests run: in the workspace, or in a program of their own (`beamtalk_workspace_test_node`).
+-type program() :: running | own.
 -type work() :: fun((beamtalk_test_case:listener()) -> beamtalk_repl_ops:op_result()).
 
 -type run() :: #{
@@ -45,6 +47,7 @@ nobody could stop it or read its result then.
     %% The id that the client gave it.
     run := binary(),
     'of' := all | [binary()],
+    program := program(),
     planned := non_neg_integer(),
     state := running | finished | stopped | failed,
     %% Milliseconds so far, or that it took.
@@ -63,6 +66,7 @@ nobody could stop it or read its result then.
     'of' :: all | [binary()],
     plan :: plan(),
     options :: map(),
+    program :: program(),
     began :: integer(),
     state = running :: running | finished | stopped | failed,
     worker :: undefined | {pid(), reference()},
@@ -88,7 +92,7 @@ start_link() ->
 
 -doc """
 Start a run, and answer it at once. `already` with the one that is under way when it has the same
-classes and `options`, and `refused` when it has other options. `owner` is the process it ends with,
+classes, `options` and `program`, and `refused` when it differs in one of the last two. `owner` is the process it ends with,
 unless others want it too.
 """.
 -spec start(#{
@@ -97,6 +101,8 @@ unless others want it too.
     plan := plan(),
     work := work(),
     options => map(),
+    %% `running` if it isn't given.
+    program => program(),
     owner => pid()
 }) -> {started | already, run()} | {refused, #beamtalk_error{}}.
 start(#{work := Work, run := Run} = Asked) ->
@@ -142,8 +148,9 @@ init([]) ->
 
 handle_call({start, #{plan := Plan} = Asked}, _From, #state{runs = Runs} = State) ->
     Options = maps:get(options, Asked, #{}),
+    Program = maps:get(program, Asked, running),
     case [Run || #run{state = running, plan = P} = Run <- Runs, same_classes(P, Plan)] of
-        [#run{options = Options} = Run | _] ->
+        [#run{options = Options, program = Program} = Run | _] ->
             Joined = joined(Asked, Run),
             {reply, {already, told(Joined)}, put_run(Joined, State)};
         [#run{number = Number} | _] ->
@@ -231,6 +238,7 @@ add_run(Asked, Options, Worker, #state{runs = Runs, next = Next} = State) ->
         'of' = Of,
         plan = Plan,
         options = Options,
+        program = maps:get(program, Asked, running),
         began = now_ms(),
         worker = Worker
     },
@@ -347,6 +355,7 @@ over(Reason, #run{owners = Owners, waiting = Waiting, run = Id} = Run) ->
 -spec told(#run{}) -> run().
 told(#run{number = Number, run = Id, 'of' = Of, plan = Plan, state = State} = Run) ->
     Told = #{
+        program => Run#run.program,
         number => Number,
         run => Id,
         'of' => Of,

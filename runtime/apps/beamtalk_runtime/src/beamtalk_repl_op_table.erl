@@ -245,11 +245,12 @@ ops() ->
                 <<"propertySeed">>,
                 <<"propertyCases">>,
                 <<"propertyReplay">>,
+                <<"program">>,
                 <<"stop_with_connection">>
             ],
             workspace,
             change,
-            <<"Start what `test` runs, and answer at once with the run's number. The workspace keeps the run and its result (`test-runs`). `run`: an id that `cancel-tests` can stop it by. With `stop_with_connection` true it stops when the connection ends.">>
+            <<"Start what `test` runs, and answer at once with the run's number. The workspace keeps the run and its result (`test-runs`). `run`: an id that `cancel-tests` can stop it by. With `stop_with_connection` true it stops when the connection ends. `program`: `own` to run the tests in a program of their own, without the project's application, or `running` for the workspace.">>
         ),
         e(
             <<"test-runs">>,

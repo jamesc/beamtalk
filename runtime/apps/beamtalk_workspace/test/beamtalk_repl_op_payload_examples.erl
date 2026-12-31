@@ -39,6 +39,7 @@ test_run() ->
         <<"number">> => 3,
         <<"run">> => <<"q3Vt8kR2">>,
         <<"of">> => [<<"CounterTest">>],
+        <<"program">> => <<"own">>,
         <<"state">> => <<"running">>,
         <<"planned">> => 5,
         <<"total">> => 1,

@@ -42,6 +42,31 @@ project_test_() ->
             ]
         ]}}.
 
+%% `beamtalk-process` has them too.
+flags_match_the_shared_fixture_test() ->
+    Path = filename:join([
+        beamtalk_exec_port:find_project_root(),
+        "runtime/apps/beamtalk_runtime/test/fixtures/erl_flags_conformance.json"
+    ]),
+    {ok, Json} = file:read_file(Path),
+    #{<<"flags">> := Flags} = json:decode(Json),
+    ?assertEqual(Flags, beamtalk_workspace_test_node:flags()).
+
+%% Each starts a second node.
+own_program_test_() ->
+    {setup, fun suite_setup/0, fun suite_teardown/1,
+        {foreach, fun own_setup/0, fun own_teardown/1, [
+            fun(Workspace) -> {Title, fun() -> Case(Workspace) end} end
+         || {Title, Case} <- [
+                {"tests in a program of their own", fun own_program/1},
+                {"it says the same of a failure as the workspace", fun same_details/1},
+                {"a program of tests that ends early", fun ended_early/1},
+                {"a class that does not load there fails the run", fun not_loaded/1},
+                {"a stopped run ends its program", fun own_stopped/1},
+                {"without a helper it says where they can run", fun no_helper/1}
+            ]
+        ]}}.
+
 %%====================================================================
 %% The server
 %%====================================================================
@@ -416,6 +441,154 @@ not_there() ->
         #{<<"state">> := <<"failed">>, <<"error">> := <<"Test file not found", _/binary>>},
         run(#{<<"file">> => <<"test/no_test.bt">>})
     ).
+
+%%====================================================================
+%% In a program of their own
+%%====================================================================
+
+own_setup() ->
+    ok = beamtalk_workspace_loaded_code:ensure_table(),
+    #{project := Dir} = Workspace = case_setup(),
+    Temp = filename:join(Dir, "temp"),
+    ok = file:make_dir(Temp),
+    Old = os:getenv("TMPDIR"),
+    true = os:putenv("TMPDIR", Temp),
+    Workspace#{temp => Temp, old_temp => Old}.
+
+own_teardown(#{old_temp := Old} = Workspace) ->
+    case Old of
+        false -> os:unsetenv("TMPDIR");
+        _ -> os:putenv("TMPDIR", Old)
+    end,
+    case_teardown(Workspace).
+
+own_program(#{temp := Temp} = Workspace) ->
+    %% A compiled class that is not in the workspace, as one that was removed.
+    Gone = 'bt@bt7497@gone',
+    {ok, Gone, Binary} = compile:forms([
+        {attribute, 1, module, Gone},
+        {attribute, 2, export, [{there, 0}]},
+        {function, 3, there, 0, [{clause, 3, [], [], [{atom, 3, true}]}]}
+    ]),
+    Ebin = filename:join(Temp, "ebin"),
+    ok = file:make_dir(Ebin),
+    ok = file:write_file(filename:join(Ebin, atom_to_list(Gone) ++ ".beam"), Binary),
+    true = code:add_pathz(Ebin),
+    true = register(bt7497_taken, self()),
+    try
+        ok = add_test(Workspace, "own", [
+            "  testAlone =>\n",
+            "    Transcript show: \"no newline\"\n",
+            "    self assert: ((Erlang erlang) whereis: #bt7497_taken) equals: #undefined\n",
+            "  testGone => self deny: ((Erlang erlang) function_exported: #'bt@bt7497@gone' ",
+            "name: #there arity: 0)\n"
+        ]),
+        ?assertMatch(
+            #{
+                <<"program">> := <<"own">>,
+                <<"state">> := <<"finished">>,
+                <<"passed">> := 2,
+                <<"failed">> := 0
+            },
+            run(#{<<"class">> => <<"Bt7497OwnTest">>, <<"program">> => <<"own">>})
+        ),
+        ?assertEqual({ok, ["ebin"]}, file:list_dir(Temp))
+    after
+        unregister(bt7497_taken),
+        code:del_path(Ebin)
+    end.
+
+same_details(_) ->
+    One = #{<<"class">> => <<"Bt7497OneTest">>},
+    #{<<"program">> := <<"running">>, <<"tests">> := Here} = run(One),
+    #{<<"tests">> := There} = run(One#{<<"program">> => <<"own">>}),
+    ?assertEqual(untimed(Here), untimed(There)).
+
+not_loaded(_) ->
+    Module = 'bt@bt7497@no_file',
+    {ok, Module, Binary} = compile:forms([{attribute, erl_anno:new(1), module, Module}]),
+    {module, Module} = code:load_binary(Module, "no_file", Binary),
+    try
+        ?assertMatch(
+            #{
+                <<"state">> := <<"failed">>,
+                <<"error">> :=
+                    <<"The program of the tests could not load bt@bt7497@no_file", _/binary>>
+            },
+            run(#{<<"class">> => <<"Bt7497OneTest">>, <<"program">> => <<"own">>})
+        )
+    after
+        code:delete(Module),
+        code:purge(Module)
+    end.
+
+untimed(Tests) -> [maps:remove(<<"duration">>, Test) || Test <- Tests].
+
+ended_early(Workspace) ->
+    ok = add_test(Workspace, "end", [
+        "  testA => self fail: \"",
+        lists:duplicate(6000, $z),
+        "\"\n",
+        "  testB =>\n",
+        "    (Erlang io) put_chars: #standard_error chars: \"on fire\"\n",
+        "    (Erlang erlang) halt: 3\n"
+    ]),
+    #{<<"state">> := <<"failed">>, <<"error">> := Error, <<"total">> := 1} = run(
+        #{<<"class">> => <<"Bt7497EndTest">>, <<"program">> => <<"own">>}
+    ),
+    ?assertMatch(
+        <<"The program of the tests ended before they did, with status 3:\n", _/binary>>, Error
+    ),
+    %% Nothing of what the node told, which is in Base64.
+    ?assertEqual(nomatch, re:run(Error, "[A-Za-z0-9+/=]{60}")),
+    ?assertNotEqual(nomatch, binary:match(Error, <<"on fire">>)).
+
+own_stopped(#{temp := Temp} = Workspace) ->
+    ok = add_test(Workspace, "slow", [
+        "  testA =>\n",
+        "    (Erlang file) write_file: \"temp/started\" bytes: \"\"\n",
+        "    (Erlang timer) sleep: #infinity\n"
+    ]),
+    Params = #{
+        <<"run">> => <<"slow">>, <<"class">> => <<"Bt7497SlowTest">>, <<"program">> => <<"own">>
+    },
+    {value, #{<<"test_run">> := #{<<"number">> := Number}}} = op(<<"start-tests">>, Params),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = tests_running}},
+        op(<<"start-tests">>, Params#{<<"run">> => <<"here">>, <<"program">> => <<"running">>})
+    ),
+    beamtalk_test_wait:until(fun() -> filelib:is_file(filename:join(Temp, "started")) end, 4000),
+    {value, #{<<"stopped">> := 1}} = beamtalk_repl_test_runs:cancel(<<"slow">>),
+    ?assertMatch(#{state := stopped}, beamtalk_workspace_test_runs:wait(Number, 4000)),
+    beamtalk_test_wait:until(fun() -> file:list_dir(Temp) =:= {ok, ["started"]} end, 4000).
+
+no_helper(#{temp := Temp}) ->
+    %% There, but nobody may run it.
+    Helper = filename:join([Temp, "helper", "exec"]),
+    ok = filelib:ensure_dir(Helper),
+    ok = file:write_file(Helper, <<>>),
+    Run = beamtalk_subprocess_test_helpers:with_exec_binary(Helper, fun() ->
+        run(#{<<"class">> => <<"Bt7497OneTest">>, <<"program">> => <<"own">>})
+    end),
+    ?assertMatch(
+        #{
+            <<"state">> := <<"failed">>,
+            <<"error">> := <<"The tests can't have a program of their own: ", _/binary>>
+        },
+        Run
+    ),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = invalid_argument}},
+        op(<<"start-tests">>, #{<<"run">> => <<"r">>, <<"program">> => <<"other">>})
+    ).
+
+%% The class `Bt7497<Name>Test`, loaded here.
+add_test(#{project := Dir}, Name, Body) ->
+    Class = "Bt7497" ++ string:titlecase(Name) ++ "Test",
+    File = filename:join([Dir, "test", Name ++ "_test.bt"]),
+    ok = file:write_file(File, ["TestCase subclass: ", Class, "\n", Body]),
+    {ok, #{errors := []}} = sync(Dir),
+    ok.
 
 %%====================================================================
 %% Helpers

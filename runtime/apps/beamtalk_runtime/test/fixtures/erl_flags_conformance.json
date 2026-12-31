@@ -1,0 +1,4 @@
+{
+  "description": "The flags of every node that Beamtalk starts: OS text and standard_io as UTF-8, and a limit on the flush at the end. crates/beamtalk-process/src/erl/mod.rs and beamtalk_workspace_test_node:flags/0 both have them.",
+  "flags": ["+fnu", "-kernel", "standard_io_encoding", "unicode", "+zhft", "5000"]
+}
