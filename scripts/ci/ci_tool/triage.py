@@ -223,6 +223,11 @@ def split(answer: Json, secrets: Sequence[str]) -> tuple[list[Json], int]:
 # ─── Filing ─────────────────────────────────────────────────────────────────
 
 
+def to_file(answer: Json, held: int) -> list[Json]:
+    """The findings to file: none if all of them were held back, so that `file` gets to say that."""
+    return [] if held and answer == {"findings": []} else checked(answer)
+
+
 def file_findings(repo: Repo, findings: list[Json], workflow: str, run_url: str, now: datetime) -> tuple[list[str], list[str]]:
     """(a line for each finding that was filed, a line for each that could not be)."""
     footer = f"_Automated triage by {workflow} for {run_url}_"
@@ -245,15 +250,16 @@ def file_one(repo: Repo, finding: Json, footer: str, own: list[Json], now: datet
     if action == "file":
         title = " ".join(harmless(finding["title"]).split())
         alike = [i for i in own if i["title"] == title]
-        before = next((i for i in alike if same(i.get("body"), body)), None)
-        if before:  # also if a person has closed it meanwhile
+        # The same words, or by this run and closed since: then the agent may say it in other words now.
+        before = next((i for i in alike if same(i.get("body"), body) or i["state"] == "closed" and by_run(i, footer)), None)
+        if before:
             return f"#{before['number']} was filed before: {result}"
         there = next((i for i in alike if i["state"] == "open"), None)
         if there:
             return comment_on(repo, there["number"], body, "has this title already, commented", result)
         labels = [finding["area"], finding["size"], f"P{finding['priority']}", "needs-spec"]
         made = repo.call("/issues", "POST", {"title": title, "body": body, "type": finding["type"], "labels": labels})
-        own.append({"number": made["number"], "title": title, "body": body, "state": "open"})
+        own.append({"number": made["number"], "title": title, "body": body, "state": "open", "user": made["user"]})
         return f"#{made['number']} filed: {result}"
     number = finding["issue"]
     issue = repo.call(f"/issues/{number}")
@@ -265,12 +271,17 @@ def file_one(repo: Repo, finding: Json, footer: str, own: list[Json], now: datet
     # What a person wrote, or closed as not planned or a duplicate, a person opens again.
     if issue.get("state_reason") not in (None, "completed") or not (by_bot(issue["user"]) or issue["title"].startswith("Flaky:")):
         return comment_on(repo, number, body, "commented, a person has to reopen it", result)
-    # Closed after this run commented: a person has looked at it since, so a repeated run leaves it closed.
-    if any(by_bot(c["user"]) and (c["body"] or "").rstrip().endswith(footer) and c["created_at"] < (issue.get("closed_at") or "")
-           for c in repo.pages(f"/issues/{number}/comments")):
+    # Closed after this run filed it or commented: a person has looked at it since, so a repeated run leaves it closed.
+    if by_run(issue, footer) or any(by_run(c, footer) and c["created_at"] < (issue.get("closed_at") or "")
+                                    for c in repo.pages(f"/issues/{number}/comments")):
         return comment_on(repo, number, body, "commented, closed since this run was here, so it stays closed", result)
     repo.call(f"/issues/{number}", "PATCH", {"state": "open", "state_reason": "reopened"})
     return comment_on(repo, number, body, "reopened", result)
+
+
+def by_run(text: Json, footer: str) -> bool:
+    """Whether the triaged run that `footer` names wrote this issue or comment."""
+    return by_bot(text["user"]) and (text.get("body") or "").rstrip().endswith(footer)
 
 
 def same(there: str | None, body: str) -> bool:
@@ -424,7 +435,7 @@ def run(args: argparse.Namespace, gh: core.GhRunner = subprocess.run, now: datet
                 f.write(f"findings={json.dumps({'findings': public}, separators=(',', ':'))}\nheld={held}\n")
             core.out(f"{len(public)} findings, {held} held back")
         else:
-            findings = checked(json.loads(os.environ["FINDINGS"]))
+            findings = to_file(json.loads(os.environ["FINDINGS"]), args.held)
             if any(f["security"] for f in findings) or has_key(findings, []):
                 raise IssueError("a finding must not be public")
             done, failed = file_findings(Repo(args.repo, gh), findings, args.workflow, args.run_url, now)

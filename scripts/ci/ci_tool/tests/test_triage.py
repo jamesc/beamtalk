@@ -163,8 +163,8 @@ class Split(unittest.TestCase):
 
 
 class File(unittest.TestCase):
-    def file(self, gh, *findings, held="0"):
-        return ask(gh, "file", "--repo", REPO, "--workflow", "ci-triage.yml", "--run-url", RUN_URL, "--held", held,
+    def file(self, gh, *findings, held="0", run_url=RUN_URL):
+        return ask(gh, "file", "--repo", REPO, "--workflow", "ci-triage.yml", "--run-url", run_url, "--held", held,
                    FINDINGS=json.dumps({"findings": list(findings)}))
 
     def test_files_an_issue_that_nobody_may_start_yet(self):
@@ -190,8 +190,8 @@ class File(unittest.TestCase):
         self.assertEqual(self.file(gh, finding(), on(3, "reopen"))[:2],
                          (0, "- #4 was filed before: lint: regression, filed\n- #3 has the comment already: done\n"))
         self.assertEqual(gh.writes, [])
-        # Another failure with the title of a closed issue is a new one.
-        self.assertIn("#5 filed", self.file(gh, finding(body="Something else"))[1])
+        # Another run with the title of a closed issue is a new one.
+        self.assertIn("#5 filed", self.file(gh, finding(body="Something else"), run_url=RUN_URL + "6")[1])
 
     def test_a_run_opens_an_issue_again_only_once_whatever_the_agent_says(self):
         gh = FakeGitHub(issue(3, user=BOT, state="closed", closed_at=LATELY))
@@ -199,6 +199,22 @@ class File(unittest.TestCase):
         gh.issues[3] |= {"state": "closed", "closed_at": SINCE, "state_reason": "completed"}
         self.assertIn("it stays closed", self.file(gh, on(3, "reopen", body="In other words"))[1])
         self.assertEqual(gh.issues[3]["state"], "closed")
+
+    def test_says_that_something_was_held_back_also_if_nothing_else_is_left(self):
+        gh = FakeGitHub()
+        code, out, err = self.file(gh, held="1")
+        self.assertEqual((code, out, gh.writes), (1, "", []))
+        self.assertIn("1 of the findings must not be filed here. The owner looks at", err)
+        self.assertIn("no finding", self.file(gh)[2])
+
+    def test_what_a_run_filed_stays_closed_whatever_the_agent_says_next(self):
+        gh = FakeGitHub()
+        self.file(gh, finding())
+        for reason in ("completed", "not_planned"):
+            gh.issues[1] |= {"state": "closed", "closed_at": SINCE, "state_reason": reason}
+            self.file(gh, on(1, "reopen", body=f"In other words, {reason}"))
+            self.assertIn("#1 was filed before", self.file(gh, finding(body="In other words"))[1])
+            self.assertEqual((list(gh.issues), gh.issues[1]["state"]), ([1], "closed"))
 
     def test_comments_and_opens_again(self):
         gh = FakeGitHub(issue(1), issue(2, user=BOT, state="closed", closed_at=LATELY))
