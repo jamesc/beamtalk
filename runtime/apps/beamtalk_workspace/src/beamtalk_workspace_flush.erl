@@ -208,7 +208,9 @@ in when Phase A runs, and what each means:
     `flush_marker_failed` shape ordinary patches already document). Phase A
     checks whether `new_path`'s current bytes already carry every move-group
     site's recorded new text at its expected offset
-    (`all_units_already_applied/2`); if so, the move is treated as already
+    (`all_units_already_applied/2`), or, since the layout can have moved a name,
+    are the class as it runs, laid out (`beamtalk_workspace_layout:live_text/2`,
+    BT-7515); if so, the move is treated as already
     done (`op = move_noop`, no I/O) rather than an error — this is what lets
     "re-issuing the same destructive flush call retries only what's left"
     hold for the multi-file case, since the class's OTHER sites may still be
@@ -417,6 +419,7 @@ a `new_class_not_flushed` conflict.
 -include("beamtalk_workspace_flush.hrl").
 
 -export([
+    check_new_class_target/2,
     is_kind_filter/1,
     kind_filters/0,
     flush/0,
@@ -1181,6 +1184,25 @@ is_remove_class_entry(E) ->
 -spec prepare_new_class(binary(), [term()], term(), [term()]) ->
     {ok, #prepared{}} | {conflict, map()} | {error, #beamtalk_error{}}.
 prepare_new_class(File, Entries, New, Edits) ->
+    maybe
+        ok ?= check_new_class_target(File, Entries),
+        {ok, Body} ?= beamtalk_workspace_changelog:read_source_body(New),
+        stage_new_class(
+            File, Entries, Body, beamtalk_workspace_flush_sites:apply_splices(Body, Edits)
+        )
+    else
+        {conflict, _} = Conflict ->
+            Conflict;
+        {error, Reason} ->
+            {error, beamtalk_workspace_flush_support:source_body_error(File, Reason)}
+    end.
+
+-doc """
+Whether nothing is at `File`, where a new class with the pending `Entries` is to be
+written.
+""".
+-spec check_new_class_target(binary(), [term()]) -> ok | {conflict, map()}.
+check_new_class_target(File, Entries) ->
     AbsPath = beamtalk_native_text:to_native(File),
     %% Use file:read_file_info/1 (not filelib:is_regular/1) so any existing
     %% filesystem entry — directory, symlink, unreadable path — is caught
@@ -1189,17 +1211,7 @@ prepare_new_class(File, Entries, New, Edits) ->
     %% Mirrors the same validation in beamtalk_repl_loader_newclass:validate_target_path/1.
     case file:read_file_info(AbsPath) of
         {error, enoent} ->
-            case beamtalk_workspace_changelog:read_source_body(New) of
-                {ok, Body} ->
-                    stage_new_class(
-                        File,
-                        Entries,
-                        Body,
-                        beamtalk_workspace_flush_sites:apply_splices(Body, Edits)
-                    );
-                {error, Reason} ->
-                    {error, beamtalk_workspace_flush_support:source_body_error(File, Reason)}
-            end;
+            ok;
         _Other ->
             %% Any existing filesystem entry (regular file, directory, symlink)
             %% blocks new-class; also treat unreadable paths (eacces, etc.) as

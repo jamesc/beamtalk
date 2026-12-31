@@ -111,7 +111,14 @@ pub fn collect_unsaved_lint_files(
 ) -> miette::Result<(Vec<Utf8PathBuf>, Vec<Utf8PathBuf>)> {
     let mut erl_files: Vec<Utf8PathBuf> = Vec::new();
 
-    let mut source_files = if unsaved.is_new(source_path) {
+    let is_new_file = unsaved.is_new(source_path);
+    let new_files = if is_new_file || source_path.is_file() {
+        Vec::new()
+    } else {
+        unsaved.new_below(source_path)
+    };
+
+    let mut source_files = if is_new_file {
         vec![source_path.to_path_buf()]
     } else if source_path.is_file() {
         match source_path.extension() {
@@ -145,14 +152,15 @@ pub fn collect_unsaved_lint_files(
                 !package::is_under_stubs_dir(root.as_std_path(), f.as_std_path())
             })
             .collect()
-    } else {
+    } else if new_files.is_empty() {
         miette::bail!("Path '{}' does not exist", path);
+    } else {
+        // A folder that only the unsaved files make.
+        Vec::new()
     };
 
     source_files.retain(|file| !unsaved.is_deleted(file));
-    if source_path.is_dir() {
-        source_files.extend(unsaved.new_below(source_path));
-    }
+    source_files.extend(new_files);
 
     if source_files.is_empty() && erl_files.is_empty() {
         miette::bail!("No .bt or .erl source files found in '{path}'");

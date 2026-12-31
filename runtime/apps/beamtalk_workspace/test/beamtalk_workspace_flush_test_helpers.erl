@@ -6,8 +6,9 @@
 -moduledoc """
 The fixture, the edits and the flushes that `beamtalk_workspace_flush_renamed_edits_tests`,
 `beamtalk_workspace_flush_edit_rename_orders_tests`,
-`beamtalk_workspace_flush_conflict_advice_tests` and
-`beamtalk_workspace_flush_two_class_orders_tests` share.
+`beamtalk_workspace_flush_conflict_advice_tests`,
+`beamtalk_workspace_flush_two_class_orders_tests` and `beamtalk_workspace_flush_format_tests`
+share.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -29,7 +30,8 @@ The fixture, the edits and the flushes that `beamtalk_workspace_flush_renamed_ed
     start_text/2,
     step/4,
     text/3,
-    undo/3
+    undo/3,
+    with_failing/4
 ]).
 
 %% The test `Cases`, each a function of the context `case_setup/0` returns, that answers a named
@@ -256,4 +258,26 @@ answer(Receiver, Selector) ->
         beamtalk_message_dispatch:send(Receiver, Selector, [])
     catch
         error:_ -> no_answer
+    end.
+
+%% Run `Fun` while `Module:Function` fails, for the path given as its last
+%% argument or for `any`.
+with_failing(Module, Function, Target, Fun) ->
+    ok = meck:new(Module, [passthrough]),
+    try
+        Answer = fun(Args, Path) ->
+            case Target =:= any orelse iolist_to_binary(Path) =:= iolist_to_binary(Target) of
+                true -> {error, enospc};
+                false -> meck:passthrough(Args)
+            end
+        end,
+        ok =
+            case Function of
+                %% The flush commits with a helper as the first argument.
+                commit -> meck:expect(Module, commit, fun(H, A, B) -> Answer([H, A, B], B) end);
+                _ -> meck:expect(Module, Function, fun(A, B) -> Answer([A, B], B) end)
+            end,
+        Fun()
+    after
+        meck:unload(Module)
     end.

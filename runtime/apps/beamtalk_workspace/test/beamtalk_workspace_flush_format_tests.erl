@@ -13,7 +13,7 @@ that was not, only the edit changes.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
--import(beamtalk_workspace_flush_test_helpers, [eval/1, load/2]).
+-import(beamtalk_workspace_flush_test_helpers, [eval/1, load/2, with_failing/4]).
 
 -define(LINE_LENGTH, "60").
 
@@ -27,7 +27,10 @@ format_test_() ->
         fun unformatted_files/1,
         fun refused_texts/1,
         fun answers/1,
-        fun lint_findings/1
+        fun lint_findings/1,
+        fun evaluated_classes/1,
+        fun names_in_use/1,
+        fun written_and_not_marked/1
     ]).
 
 %%====================================================================
@@ -660,6 +663,184 @@ lint_findings(Ctx) ->
             ?assertEqual([], Warnings)
         end}
     ].
+
+%% BT-7539: a class that an agent defines with `evaluate` has no file, so `lint` can't see it.
+%% White-box: plants and clears the `'$beamtalk_author_kind'` process-dictionary stamp, which the submission of an input sets; it has no public setter.
+evaluated_classes(#{unique := U}) ->
+    Eval = fun(Kind, Code) ->
+        put('$beamtalk_author_kind', Kind),
+        try
+            {ok, _, _, Warnings, _} = beamtalk_repl_eval:do_eval(
+                lists:flatten(Code), beamtalk_repl_state:new()
+            ),
+            Texts = [bin(message(W)) || W <- Warnings],
+            [T || T <- Texts, binary:match(T, <<"Lint">>) =/= nomatch]
+        after
+            erase('$beamtalk_author_kind')
+        end
+    end,
+    Text = fun(Class, Body) -> ["Value subclass: ", Class, "\n\n  one => ", Body, "\n"] end,
+    [
+        {"an agent gets the findings of a class that it defines", fun() ->
+            Class = "FormatEvalNew" ++ U,
+            [Finding] = Eval(agent, Text(Class, "(1)")),
+            ?assertMatch(
+                {0, _},
+                binary:match(Finding, <<"Lint, line 3 of the class: unnecessary parentheses">>)
+            ),
+            %% The class again, with the finding that it had.
+            ?assertEqual(
+                [<<"Lint: the class has 1 finding from before this edit.">>],
+                Eval(agent, [Text(Class, "(1)"), "\n  two => 2\n"])
+            ),
+            ?assertEqual([], Eval(agent, Text(Class, "1")))
+        end},
+        {"also with expressions after the class", fun() ->
+            Class = "FormatEvalMore" ++ U,
+            ?assertMatch([_], Eval(agent, [Text(Class, "(1)"), "\n", Class, " new one\n"]))
+        end},
+        {"a person gets none", fun() ->
+            ?assertEqual([], Eval(human, Text("FormatEvalHuman" ++ U, "(1)")))
+        end}
+    ].
+
+%%====================================================================
+%% A file name that something else uses (BT-7538)
+%%====================================================================
+
+%% A flush writes none of these. What `lint` checks must say so, not leave a class out.
+names_in_use(Ctx) ->
+    %% The file of `Class` is answered once, and `Says` is why it can't be written.
+    Refused = fun(Path, Says) ->
+        {value, #{<<"files">> := Files}} = op(<<"unsaved-files">>, #{}),
+        [File] = [F || #{<<"path">> := P} = F <- Files, P =:= bin(Path)],
+        ?assertMatch(#{<<"error">> := _}, File),
+        ?assertNotEqual({File, nomatch}, {File, binary:match(maps:get(<<"error">>, File), Says)}),
+        ?assertNot(is_map_key(<<"source">>, File)),
+        {ok, #{flushed := 0, conflicts := [_ | _]}} =
+            beamtalk_workspace_flush:flush_including_destructive()
+    end,
+    Remove = fun(Class) ->
+        {value, _} = op(<<"remove-class">>, #{<<"class">> => bin(Class)})
+    end,
+    Removed = fun(RenamedLabel, RemovedLabel) ->
+        {Gone, GonePath} = file(Ctx, RemovedLabel, ["\n  one => 1\n"]),
+        {Class, _} = file(Ctx, RenamedLabel, ["\n  one => 2\n"]),
+        Remove(Gone),
+        rename_class(Class, Gone),
+        Refused(GonePath, <<"Undo the removal of the class">>)
+    end,
+    each_alone([
+        {"of a removed class, which sorts last", fun() -> Removed("NameA", "NameB") end},
+        {"of a removed class, which sorts first", fun() -> Removed("NameB", "NameA") end},
+        {"of a class that was renamed too", fun() ->
+            {First, FirstPath} = file(Ctx, "NameFirst", ["\n  one => 1\n"]),
+            {Second, _} = file(Ctx, "NameSecond", ["\n  one => 2\n"]),
+            rename_class(First, First ++ "Now"),
+            rename_class(Second, First),
+            Refused(FirstPath, <<"two class renames">>)
+        end},
+        {"of a file that is on disk", fun() ->
+            {Class, _} = file(Ctx, "NameOnDisk", ["\n  one => 1\n"]),
+            New = Class ++ "Now",
+            Path = path(Ctx, New),
+            ok = file:write_file(Path, header(New, "\n  other => 1\n")),
+            rename_class(Class, New),
+            Refused(Path, <<"a file already exists at that path">>)
+        end},
+        {"of a new class whose file has appeared", fun() ->
+            {Class, Path} = new(Ctx, "NameNew", badly_typed()),
+            ok = file:write_file(Path, header(Class, "\n  other => 1\n")),
+            Refused(Path, <<"already exists on disk">>),
+            save(Class, "two", "two => 2"),
+            Refused(Path, <<"already exists on disk">>)
+        end}
+    ]).
+
+%%====================================================================
+%% A rename that was written and not marked as flushed (BT-7515)
+%%====================================================================
+
+%% The longer name breaks a line, so the names after it are not where the lengths say.
+%% The labels are short: a file with a line that is too long already would not be laid out.
+written_and_not_marked(Ctx) ->
+    Uses = fun(Name) ->
+        ["\n  class make => ", Name, " new\n\n  one => 1\n\n  two => ", Name, " new one\n"]
+    end,
+    Senders = "\n  aa => 1\n\n  sum => self aa + self aa + self aa\n",
+    RenameClass = fun(Label, UserLabel) ->
+        {Class, _} = file(Ctx, Label, Uses("CLASS")),
+        {_, UserPath} = file(Ctx, UserLabel, Uses(Class)),
+        New = Class ++ "WithAMuchLongerNameThanBefore",
+        rename_class(Class, New),
+        {path(Ctx, New), UserPath}
+    end,
+    each_alone([
+        {"a class and one that uses it", fun() ->
+            {Path, UserPath} = RenameClass("WA", "WB"),
+            unmarked(),
+            Texts = [read(P) || P <- [Path, UserPath]],
+            [?assertMatch({_, _}, binary:match(T, <<"=>\n    Format">>)) || T <- Texts],
+            flush(),
+            ?assertEqual(Texts, [read(P) || P <- [Path, UserPath]])
+        end},
+        {"a method", fun() ->
+            {Class, Path} = file(Ctx, "WrittenMethod", Senders),
+            rename(Class, aa, aaWithALongerNameThanItHad),
+            unmarked(),
+            Text = read(Path),
+            ?assertMatch({_, _}, binary:match(Text, <<"sum =>\n">>)),
+            flush(),
+            ?assertEqual(Text, read(Path))
+        end},
+        {"a class file that somebody changed", fun() ->
+            {Path, _} = RenameClass("CA", "CB"),
+            unmarked(),
+            changed(Path, <<"new one">>, <<"new two">>, <<"rename_target_mismatch">>)
+        end},
+        {"a user of the class that somebody changed", fun() ->
+            {_, UserPath} = RenameClass("UA", "UB"),
+            unmarked(),
+            changed(UserPath, <<"new one">>, <<"new two">>, <<"external_edit">>)
+        end},
+        {"a sender that somebody changed", fun() ->
+            {Class, Path} = file(Ctx, "ChangedSender", Senders),
+            rename(Class, aa, aaWithALongerNameThanItHad),
+            unmarked(),
+            changed(
+                Path,
+                <<"self aaWithALongerNameThanItHad +">>,
+                <<"self aaWithALongerNameThanItHad -">>,
+                <<"external_edit">>
+            )
+        end}
+    ]).
+
+%% What such a test leaves pending would stop the flush of the next one.
+each_alone(Tests) ->
+    [
+        {Name, fun() ->
+            ok = beamtalk_workspace_changelog:clear(),
+            Test()
+        end}
+     || {Name, Test} <- Tests
+    ].
+
+%% Flush, and fail to record it.
+unmarked() ->
+    {ok, #{conflicts := [#{reason := <<"flush_marker_failed">>} | _]}} =
+        with_failing(beamtalk_workspace_changelog_log, rewrite_log, any, fun() ->
+            beamtalk_workspace_flush:flush_including_destructive()
+        end).
+
+%% The file with `New` for the first `Old` is a conflict, and stays as it is.
+changed(Path, Old, New, Reason) ->
+    Changed = binary:replace(read(Path), Old, New),
+    ?assertNotEqual(Changed, read(Path)),
+    ok = file:write_file(Path, Changed),
+    {ok, #{conflicts := Conflicts}} = beamtalk_workspace_flush:flush_including_destructive(),
+    ?assertEqual([Reason], [R || #{reason := R} <- Conflicts]),
+    ?assertEqual(Changed, read(Path)).
 
 says(Warnings, Text) ->
     lists:any(fun(W) -> binary:match(bin(message(W)), Text) =/= nomatch end, Warnings).

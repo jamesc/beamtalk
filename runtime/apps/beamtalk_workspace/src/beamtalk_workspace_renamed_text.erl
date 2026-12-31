@@ -375,7 +375,7 @@ apply_rename(File, Text, Rename) ->
         {ok, Placed} ?= place_groups(File, Acc, Rename, Groups),
         lists:foldl(
             fun
-                ({_Now, Units}, {ok, T}) -> apply_group(T, Units);
+                ({_Now, Units}, {ok, T}) -> apply_group(File, T, Units);
                 (_Group, Failed) -> Failed
             end,
             {ok, Acc},
@@ -488,8 +488,68 @@ declaration_uses(Text, Rename, #{class := Class}, Count) ->
 sites_by_start(Sites) ->
     lists:sort(fun(#{span := #{start := A}}, #{span := #{start := B}}) -> A =< B end, Sites).
 
--spec apply_group(binary(), units()) -> outcome().
-apply_group(Text, Units) ->
+-spec apply_group(binary(), binary(), units()) -> outcome().
+apply_group(File, Text, Units) ->
+    case is_live_method(File, Text, Units) of
+        true -> {ok, Text};
+        false -> apply_units(Text, Units)
+    end.
+
+%% Whether the method of `Units` in `Text` is the one that runs, new names included: then a flush
+%% wrote it and could not record it. Asked before anything is spliced, since the layout of that
+%% flush can have moved the names, and a recorded place can then hold something else (BT-7515).
+-spec is_live_method(binary(), binary(), units()) -> boolean().
+is_live_method(
+    File, Text, [{#{method := #{selector := Selector} = Method}, Rename} | _] = Units
+) when
+    Selector =/= undefined
+->
+    {Class, Now, Side} = name_now(Rename, Method),
+    maybe
+        {ok, _, InFile} ?= beamtalk_compiler:resolve_method_span(Text, Class, Now, Side),
+        true ?= has_new_names(InFile, Units),
+        {ok, Live} ?= beamtalk_workspace_layout:live_text(Class, File),
+        {ok, _, Running} ?= beamtalk_compiler:resolve_method_span(Live, Class, Now, Side),
+        string:trim(InFile) =:= string:trim(Running)
+    else
+        _ -> false
+    end;
+is_live_method(_File, _Text, _Units) ->
+    false.
+
+%% The class and the selector of `Method` once `Rename` is written.
+-spec name_now(entry(), beamtalk_workspace_changelog:site_method()) ->
+    {binary(), binary(), side() | undefined}.
+name_now(Rename, #{class := Class, selector := Selector, side := Side}) ->
+    case {kind(Rename), ?LOG:entry_old_class(Rename), ?LOG:entry_old_selector(Rename)} of
+        {class, Class, _} ->
+            {?LOG:entry_class(Rename), Selector, Side};
+        {method, _, Selector} ->
+            case ?LOG:entry_side(Rename) of
+                Side -> {Class, ?LOG:entry_selector(Rename), Side};
+                _ -> {Class, Selector, Side}
+            end;
+        _ ->
+            {Class, Selector, Side}
+    end.
+
+%% Whether `Text` can have the new name of every one of `Units`. A file that the rename still has
+%% to change seldom does, so the class is not laid out for it.
+-spec has_new_names(binary(), units()) -> boolean().
+has_new_names(Text, Units) ->
+    New = [?LOG:read_site_body(maps:get(source_ref, Site, undefined)) || {Site, _} <- Units],
+    lists:all(
+        fun
+            ({ok, Name}) ->
+                length(binary:matches(Text, Name)) >= length([N || N <- New, N =:= {ok, Name}]);
+            (_) ->
+                false
+        end,
+        lists:usort(New)
+    ).
+
+-spec apply_units(binary(), units()) -> outcome().
+apply_units(Text, Units) ->
     case beamtalk_workspace_flush_sites:apply_site_units(Text, Units) of
         {conflict, _} = Conflict ->
             %% Several sites in one method, all written by a flush that could not

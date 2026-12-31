@@ -19,6 +19,7 @@ engine in `beamtalk_workspace_flush_sites`.
 -include("beamtalk_workspace_flush.hrl").
 
 -export([
+    check_rename_target_safe/3,
     check_renames/3,
     entry_files/1,
     is_rename/1,
@@ -819,7 +820,8 @@ resolve_missing_rename_source(Entry, OldPath, NewPath, Entries) ->
         {ok, NewBody} ->
             case
                 Alone andalso
-                    beamtalk_workspace_flush_sites:all_units_already_applied(NewBody, Units)
+                    (beamtalk_workspace_flush_sites:all_units_already_applied(NewBody, Units) orelse
+                        is_live_text(Entry, NewPath, NewBody))
             of
                 true ->
                     {ok, #prepared{
@@ -869,6 +871,13 @@ resolve_missing_rename_source(Entry, OldPath, NewPath, Entries) ->
         {error, Reason} ->
             beamtalk_workspace_flush_support:wrap_io_error({error, Reason}, NewPath)
     end.
+
+%% The layout of a flush can move a name, so that it isn't where the lengths of the names before
+%% it say (BT-7515). Then the file is written if it is the renamed class as it runs, laid out.
+-spec is_live_text(term(), binary(), binary()) -> boolean().
+is_live_text(Rename, File, Body) ->
+    Class = beamtalk_workspace_changelog:entry_class(Rename),
+    beamtalk_workspace_layout:live_text(Class, File) =:= {ok, Body}.
 
 %% Stage `File` with `Entries` applied.
 -spec prepare_rewritten_file(binary(), [term()]) ->
