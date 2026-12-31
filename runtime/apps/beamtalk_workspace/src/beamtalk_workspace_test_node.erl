@@ -81,7 +81,9 @@ start(SpecFile, Mark, Listener) ->
     },
     try beamtalk_exec_port:run(erl(), arguments(SpecFile), in_project(Options)) of
         Ended ->
-            ok = say(iolist_to_binary(get(Pending))),
+            %% A node that ended while it told something leaves half a line.
+            [Output | _] = binary:split(iolist_to_binary(get(Pending)), Mark),
+            ok = say(Output),
             receive
                 {Answer, Result} -> Result
             after 0 -> {error, ended_early(Ended, Mark)}
@@ -134,7 +136,7 @@ ended_early({error, {no_helper, Reason}}, _Mark) ->
 ended_early({error, Reason}, _Mark) ->
     failed(beamtalk_error:format_text("The program of the tests failed: ~ts", [Reason]));
 ended_early({ok, Status, Stdout, Stderr}, Mark) ->
-    Printed = [Line || Line <- binary:split(Stdout, <<"\n">>, [global]), is_output(Line, Mark)],
+    Printed = [Line || Line <- whole_lines(Stdout), is_output(Line, Mark)],
     Last = string:trim(text(iolist_to_binary([Stderr, "\n", lists:join("\n", Printed)]))),
     Ended = beamtalk_error:format_text(
         "The program of the tests ended before they did, with status ~b", [Status]
@@ -145,6 +147,15 @@ ended_early({ok, Status, Stdout, Stderr}, Mark) ->
             _ -> <<Ended/binary, ":\n", Last/binary>>
         end
     ).
+
+%% Of a longer output only the end was kept, and its first line may have lost the mark.
+-spec whole_lines(binary()) -> [binary()].
+whole_lines(Stdout) ->
+    [First | Rest] = binary:split(Stdout, <<"\n">>, [global]),
+    case byte_size(Stdout) < ?MAX_OUTPUT of
+        true -> [First | Rest];
+        false -> Rest
+    end.
 
 -spec is_output(binary(), binary()) -> boolean().
 is_output(Line, Mark) -> binary:match(Line, Mark) =:= nomatch.
@@ -295,8 +306,10 @@ main() ->
     ok = beamtalk_logging_config:log_to_stderr(),
     Answer =
         try
-            ok = prepare(Spec),
-            tests(Spec)
+            case prepare(Spec) of
+                [] -> tests(Spec);
+                Missing -> {error, not_there(Missing)}
+            end
         catch
             _:Reason:Stack ->
                 Text = beamtalk_error:format_safe(Reason, Stack),
@@ -306,15 +319,30 @@ main() ->
     beamtalk_script_harness:stop_node(0).
 
 %% As `beamtalk test` does (`run_bunit_tests` in `test/execution.rs`).
--spec prepare(spec()) -> ok.
+%% Answers the project's modules that did not load: without them a run could pass with fewer tests.
+-spec prepare(spec()) -> [module()].
 prepare(#{root_package := Root, needs := Needs, modules := Modules}) ->
     {ok, _} = application:ensure_all_started(beamtalk_stdlib),
     ok = beamtalk_workspace_callback:register_if_loaded(beamtalk_workspace_callback_impl),
     ok = set_root_package(Root),
     [{ok, _} = application:ensure_all_started(App) || App <- Needs],
-    %% What did not load is in the log.
-    {ok, _} = beamtalk_module_activation:activate_modules(Modules, #{}),
-    ok.
+    %% Why a module did not load is in the log.
+    {ok, Errors} = beamtalk_module_activation:activate_modules(Modules, #{}),
+    [
+        Module
+     || {Module, _Reason} <- Errors,
+        Root =:= undefined orelse beamtalk_module_name:package_of(Module) =:= Root
+    ].
+
+-spec not_there([module()]) -> #beamtalk_error{}.
+not_there(Modules) ->
+    Names = lists:join(", ", [atom_to_binary(Module) || Module <- Modules]),
+    beamtalk_repl_errors:make(
+        test_node_failed,
+        'TestRunner',
+        iolist_to_binary(["The program of the tests could not load ", Names]),
+        <<"Build the project, or load it from disk.">>
+    ).
 
 -spec set_root_package(binary() | undefined) -> ok.
 set_root_package(undefined) -> ok;

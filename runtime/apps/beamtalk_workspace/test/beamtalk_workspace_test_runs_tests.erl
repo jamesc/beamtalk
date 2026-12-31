@@ -62,6 +62,7 @@ own_program_test_() ->
                 {"beside a running application they are in their own", fun beside_application/1},
                 {"it says the same of a failure as the workspace", fun same_details/1},
                 {"a program of tests that ends early", fun ended_early/1},
+                {"a class that does not load there fails the run", fun not_loaded/1},
                 {"a stopped run ends its program", fun own_stopped/1},
                 {"without a helper it says where they can run", fun no_helper/1}
             ]
@@ -550,11 +551,31 @@ same_details(_) ->
     #{<<"tests">> := There} = run(One#{<<"program">> => <<"own">>}),
     ?assertEqual(untimed(Here), untimed(There)).
 
+not_loaded(_) ->
+    Module = 'bt@bt7497@no_file',
+    {ok, Module, Binary} = compile:forms([{attribute, erl_anno:new(1), module, Module}]),
+    {module, Module} = code:load_binary(Module, "no_file", Binary),
+    try
+        ?assertMatch(
+            #{
+                <<"state">> := <<"failed">>,
+                <<"error">> :=
+                    <<"The program of the tests could not load bt@bt7497@no_file", _/binary>>
+            },
+            run(#{<<"class">> => <<"Bt7497OneTest">>, <<"program">> => <<"own">>})
+        )
+    after
+        code:delete(Module),
+        code:purge(Module)
+    end.
+
 untimed(Tests) -> [maps:remove(<<"duration">>, Test) || Test <- Tests].
 
 ended_early(Workspace) ->
     ok = add_test(Workspace, "end", [
-        "  testA => self assert: true\n",
+        "  testA => self fail: \"",
+        lists:duplicate(6000, $z),
+        "\"\n",
         "  testB =>\n",
         "    (Erlang io) put_chars: #standard_error chars: \"on fire\"\n",
         "    (Erlang erlang) halt: 3\n"
@@ -565,6 +586,8 @@ ended_early(Workspace) ->
     ?assertMatch(
         <<"The program of the tests ended before they did, with status 3:\n", _/binary>>, Error
     ),
+    %% Nothing of what the node told, which is in Base64.
+    ?assertEqual(nomatch, re:run(Error, "[A-Za-z0-9+/=]{60}")),
     ?assertNotEqual(nomatch, binary:match(Error, <<"on fire">>)).
 
 own_stopped(#{temp := Temp} = Workspace) ->
