@@ -39,12 +39,22 @@ export function giveTyped(hook) {
   for (const [id, draft] of Object.entries(drafts)) {
     hook.pushEvent("draft_kept", draft, () => forget(id, draft.text))
   }
+  hook.commitWaits = commit !== ""
+  giveCommit(hook)
+}
+
+// The field is there once the project has told its changes, which can be later than the IDE is
+// back. So this is called again when the page changes.
+export function giveCommit(hook) {
   const message = document.getElementById(COMMIT)
-  if (commit && message && message.value === "") {
-    message.value = commit
+  if (!hook.commitWaits || !message) return
+  hook.commitWaits = false
+  const kept = read()
+  if (kept.commit && message.value === "") {
+    message.value = kept.commit
     message.dispatchEvent(new Event("input", { bubbles: true }))
   }
-  writeKept({ drafts, commit: "" })
+  writeKept({ ...kept, commit: "" })
 }
 
 function forget(id, text) {

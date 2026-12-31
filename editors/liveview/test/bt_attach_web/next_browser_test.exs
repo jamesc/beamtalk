@@ -561,6 +561,37 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> evaluate("sessionStorage.getItem('page:typed')", &assert(&1 == nil))
   end
 
+  test "the message of a commit is kept until its field is there", %{conn: conn} do
+    kept = Jason.encode!(%{drafts: %{}, commit: "Count by two"})
+    typed = "sessionStorage.getItem('page:typed')"
+
+    conn
+    |> visit(@method)
+    |> assert_has(".phx-connected #open-method button", text: "Edit")
+    |> evaluate("sessionStorage.setItem('page:typed', #{Jason.encode!(kept)})")
+    |> visit(@method)
+    |> assert_has(".phx-connected #open-method button", text: "Edit")
+    |> evaluate(typed, &assert(&1 =~ "Count by two"))
+    # As the Changes page gets it once the project has told what changed.
+    |> evaluate("""
+    document.getElementById("page").insertAdjacentHTML("beforeend", '<input id="commit-in">')
+    """)
+    |> evaluate(
+      """
+      new Promise((done) => {
+        const look = () => {
+          const { value } = document.getElementById("commit-in")
+          if (value) done(value)
+          else setTimeout(look, 20)
+        }
+        look()
+      })
+      """,
+      &assert(&1 == "Count by two")
+    )
+    |> evaluate(typed, &assert(&1 == ""))
+  end
+
   defp stop_ide(conn) do
     :ok = Supervisor.terminate_child(BtAttach.Supervisor, BtAttachWeb.Endpoint)
     conn

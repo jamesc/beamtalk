@@ -153,19 +153,21 @@ put_back_method(Edits, Set) ->
      || E <- edits_of(ClassNameBin) -- Set,
         %% The next edit after the undo has this number.
         ?LOG:changed_code_since(E, Undone - 1),
+        not was_undone_before(E, Last, Undone),
         not is_part_edit(E) orelse is_edit_of(E, Selector, Side)
     ],
     case Since of
         [_ | _] ->
             {left, edited(<<"it was edited after the undo">>, Last, Since)};
         [] ->
-            case edits_again(to_make_again(Edits)) of
-                ok ->
-                    ok;
-                {error, Reason} ->
-                    {left, message(?REVERT:ensure_revert_error(Reason, ClassNameBin, undefined))}
-            end
+            make_again(to_make_again(Edits))
     end.
+
+%% A later edit than `Last` could only be undone before it, though with nothing edited in between
+%% both have the same number.
+-spec was_undone_before(entry(), entry(), non_neg_integer()) -> boolean().
+was_undone_before(Edit, Last, Undone) ->
+    ?LOG:entry_seq(Edit) > ?LOG:entry_seq(Last) andalso ?LOG:entry_cancelled_at(Edit) =:= Undone.
 
 %% The last edit, and before it the one that it hid when it is a try: a save writes that one,
 %% and no try.
@@ -176,38 +178,71 @@ to_make_again(Edits) ->
     ),
     lists:sublist(Others, 1) ++ lists:sublist(Tries, 1).
 
--spec edits_again([entry()]) -> ok | {error, term()}.
-edits_again([]) ->
-    ok;
-edits_again([Edit | Edits]) ->
-    %% Marked as the edit was, so that it waits for the same yes and counts for the same
-    %% question.
-    Again = beamtalk_refactor_support:with_save_mark(
-        ?LOG:entry_save_mark(Edit), fun() -> edit_again(Edit) end
-    ),
-    case Again of
-        {ok, _} -> edits_again(Edits);
-        {error, _} = Error -> Error
+%% All are read before the first is installed, so that what can't be read changes nothing.
+-spec make_again([entry(), ...]) -> ok | {left, reason()}.
+make_again(Edits) ->
+    case guarded(fun() -> [{Edit, install_of(Edit)} || Edit <- Edits] end) of
+        {ok, Installs} -> install_again(Installs, <<>>);
+        {error, Error} -> {left, message(Error)}
     end.
 
--spec edit_again(entry()) -> {ok, binary()} | {error, term()}.
-edit_again(Edit) ->
+%% `Done` stands before the reason of what comes after the first.
+-spec install_again([{entry(), fun(() -> ok)}], binary()) -> ok | {left, reason()}.
+install_again([], _Done) ->
+    ok;
+install_again([{Edit, Install} | Installs], Done) ->
+    %% Marked as the edit was, so that it waits for the same yes and counts for the same
+    %% question.
+    Mark = ?LOG:entry_save_mark(Edit),
+    case guarded(fun() -> beamtalk_refactor_support:with_save_mark(Mark, Install) end) of
+        {ok, ok} -> install_again(Installs, <<"the edit is back, but not the try after it: ">>);
+        {error, Error} -> {left, <<Done/binary, (message(Error))/binary>>}
+    end.
+
+-spec guarded(fun(() -> T)) -> {ok, T} | {error, #beamtalk_error{}}.
+guarded(Fun) ->
+    try
+        {ok, Fun()}
+    catch
+        error:#{error := #beamtalk_error{} = Error} -> {error, Error}
+    end.
+
+%% What makes the edit again. Both this and the function raise a structured error.
+-spec install_of(entry()) -> fun(() -> ok).
+install_of(Edit) ->
     {ClassNameBin, Selector, Side} =
         {?LOG:entry_class(Edit), ?LOG:entry_selector(Edit), ?LOG:entry_side(Edit)},
     {Author, AuthorKind} = {?LOG:entry_author(Edit), ?LOG:entry_author_kind(Edit)},
+    Check = fun
+        ({ok, _}) -> ok;
+        ({error, Reason}) -> fail(Reason, ClassNameBin)
+    end,
     case {?LOG:entry_kind(Edit), ?LOG:read_source_body(Edit)} of
         {'remove-method', _} ->
-            beamtalk_repl_loader_methods:remove_method(
-                ClassNameBin, Selector, Side, {Author, AuthorKind}
-            );
+            fun() ->
+                Check(
+                    beamtalk_repl_loader_methods:remove_method(
+                        ClassNameBin, Selector, Side, {Author, AuthorKind}
+                    )
+                )
+            end;
         {_, {ok, Body}} ->
-            Text = {whole, ?REVERT:bare_method(ClassNameBin, binary_to_atom(Selector, utf8), Body)},
-            beamtalk_repl_eval:compile_method(
-                ClassNameBin, Selector, Text, ?LOG:entry_intent(Edit), Author, AuthorKind, Side
-            );
-        {_, {error, _} = Error} ->
-            Error
+            Method = ?REVERT:bare_method(ClassNameBin, binary_to_atom(Selector, utf8), Body),
+            Intent = ?LOG:entry_intent(Edit),
+            fun() ->
+                Check(
+                    beamtalk_repl_eval:compile_method(
+                        ClassNameBin, Selector, {whole, Method}, Intent, Author, AuthorKind, Side
+                    )
+                )
+            end;
+        {_, {error, Reason}} ->
+            fail(Reason, ClassNameBin)
     end.
+
+-spec fail(term(), binary()) -> no_return().
+fail(Reason, ClassNameBin) ->
+    beamtalk_error:raise(?REVERT:ensure_revert_error(Reason, ClassNameBin, undefined)).
 
 -doc """
 Undo `Edits`, all of one method of the class, for `beamtalk_workspace_revert`, which runs

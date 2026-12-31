@@ -79,6 +79,10 @@ edit_ops_test_() ->
         {"put-back-entries brings an edit back with the try on top of it (BT-7507)", fun() ->
             with_workspace_callback(fun put_back_under_a_try/0)
         end},
+        {"put-back-entries after two undos in a row (BT-7507)", fun put_back_after_two_undos/0},
+        {"put-back-entries leaves alone what can't be read, and goes on (BT-7507)", fun() ->
+            with_workspace_callback(fun put_back_unreadable/0)
+        end},
         {"revert-method rejects an unrecognised side", fun revert_bad_side/0},
         {"reload-file refuses absolute, escaping and non-.bt paths", fun reload_file_bad_paths/0},
         {"reload-file of a missing file is a structured error", fun reload_file_missing/0},
@@ -882,6 +886,59 @@ put_back_under_a_try() ->
     {value, _} = request(<<"revert-entries">>, #{<<"seqs">> => [Again]}),
     ?assertEqual([<<"durable">>], Pending()),
     ?assertNotEqual(Tried, version(Name, <<"instance">>, <<"v">>)).
+
+%% The undo of a later edit doesn't stand in the way.
+put_back_after_two_undos() ->
+    Name = <<"EditOpsPutBackTwo">>,
+    define_class(Name),
+    save_as(Name, <<"v">>, <<"5">>, <<"agent">>),
+    First = agent_seqs(Name),
+    Version = version(Name, <<"instance">>, <<"v">>),
+    save_as(Name, <<"v">>, <<"6">>, <<"agent">>),
+    save_as(Name, <<"w">>, <<"6">>, <<"agent">>),
+    Second = agent_seqs(Name) -- First,
+    [
+        {value, #{<<"left">> := []}} = request(<<"revert-entries">>, #{<<"seqs">> => Seqs})
+     || Seqs <- [Second, First]
+    ],
+    ?assertEqual(
+        {value, #{<<"put_back">> => 1, <<"left">> => []}},
+        request(<<"put-back-entries">>, #{<<"seqs">> => First})
+    ),
+    ?assertEqual(Version, version(Name, <<"instance">>, <<"v">>)).
+
+%% The text of the try can't be compiled: the edit under it isn't made again either, and the
+%% other method is.
+put_back_unreadable() ->
+    Name = <<"EditOpsPutBackUnread">>,
+    define_class(Name),
+    save_as(Name, <<"v">>, <<"5">>, <<"agent">>),
+    {ok, _, _, _} = request(<<"try-method">>, #{
+        <<"class">> => Name,
+        <<"selector">> => <<"v">>,
+        <<"source">> => <<"7">>,
+        <<"author">> => <<"someone">>,
+        <<"author_kind">> => <<"agent">>
+    }),
+    [_, Try] = agent_seqs(Name),
+    save_as(Name, <<"w">>, <<"6">>, <<"agent">>),
+    Seqs = agent_seqs(Name),
+    {value, #{<<"left">> := []}} = request(<<"revert-entries">>, #{<<"seqs">> => Seqs}),
+    Before = version(Name, <<"instance">>, <<"v">>),
+    {ok, #{workspace_id := WorkspaceId}} = beamtalk_workspace_meta:get_metadata(),
+    [Ref] = [
+        beamtalk_workspace_changelog:entry_source_ref(E)
+     || E <- beamtalk_workspace_changelog:entries(),
+        beamtalk_workspace_changelog:entry_seq(E) =:= Try
+    ],
+    ok = file:delete(
+        filename:join([beamtalk_workspace_changelog_log:changes_dir(WorkspaceId), "sources", Ref])
+    ),
+    ?assertMatch(
+        {value, #{<<"put_back">> := 1, <<"left">> := [#{<<"selector">> := <<"v">>}]}},
+        request(<<"put-back-entries">>, #{<<"seqs">> => Seqs})
+    ),
+    ?assertEqual(Before, version(Name, <<"instance">>, <<"v">>)).
 
 save_as(Name, Selector, Body, Kind) ->
     {value, _} = request(<<"save-method">>, #{

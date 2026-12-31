@@ -417,9 +417,9 @@ defmodule BtAttach.Facade do
     end
   end
 
-  # A test run's optional stop id (BT-5728).
   defp numbers?(seqs), do: match?([_ | _], seqs) and Enum.all?(seqs, &is_integer/1)
 
+  # A test run's optional stop id (BT-5728).
   defp run_id?(run), do: is_nil(run) or (is_binary(run) and run != "")
 
   # Route each op to the workspace client. Every op in `@ops` has a clause
