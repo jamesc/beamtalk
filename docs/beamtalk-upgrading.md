@@ -131,7 +131,7 @@ Many errors have new words: ``Account has no `depositt:`.`` instead of `Account 
 
 `/` leads to the new screens at `/next`, and those of 0.11 are gone. Change a script that uses them. [The IDE guide](deployment/remote-liveview-ide.md#the-screens) says what is where now, and what the new ones don't have: Erlang source, a class's definition and its sections are changed in the file, or a definition by evaluating it in the Workspace panel. Also gone are tabs for several classes, running only a selection, floating inspector windows, freezing a live value, the processes of other nodes, and the settings for theme, font and density.
 
-**`ide.toml` is read more strictly.** The IDE doesn't start, and names the line, if a key has a dot or quotes (`oidc.issuer = "..."`, `["oidc"]`), or if a key or a table is there twice. Write `[oidc]` and `issuer = "..."` below it, each key once.
+**`ide.toml` is read more strictly.** The IDE doesn't start, and names the line, for a key with a dot (`oidc.issuer = "..."`), a key or a table name in quotes (`["oidc"]`) or with other characters than letters, digits, `_` and `-`, a key or a table that is there twice, an escape that TOML doesn't have, and control characters, also in a comment. Write `[oidc]` and `issuer = "..."` below it, each key once.
 
 ## Handlers for missing actors
 
