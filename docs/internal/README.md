@@ -68,7 +68,7 @@ Add internal docs for:
 Put a verdict row in this README when you add a file. When a file stops matching
 the code, update it or add the historical banner.
 
-## Relationship to Linear
+## Relationship to issues
 
-Linear issues are discrete work items. These documents hold the wider context.
-Reference an issue as `[BT-90](https://linear.app/beamtalk/issue/BT-90)`.
+Issues are discrete work items. These documents hold the wider context.
+Reference an issue as `[BT-90](https://linear.app/beamtalk/issue/BT-90)`, or as `jamesc/beamtalk#90` if it is on GitHub.

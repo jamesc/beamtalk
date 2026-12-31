@@ -22,6 +22,9 @@ import zipfile
 from unittest import mock
 
 from ci_tool import promote_verify as pv
+from ci_tool.tests.fake_github import BOT, EVE, issue
+from ci_tool.tests.fake_github import FakeGitHub as FakeIssues
+from ci_tool.tests.fake_github import REPO as ISSUE_REPO
 
 REPO = "jamesc/beamtalk"
 IMAGE_REPO = "ghcr.io/jamesc/beamtalk-ide"
@@ -838,8 +841,9 @@ class CommandTest(unittest.TestCase):
                "it was replaced\n", "", None, []))
 
     def test_file_bug_without_a_linear_key_fails_and_says_the_refusal_was_not_filed(self):
-        result = self.drive(lambda pf, out: ["file-bug", "--tag", "v0.6.0", "--run-url", "https://example.invalid/run/1",
-                                              "--refusal-file", pf], payload=["refused"], drop_env=("LINEAR_API_KEY",))
+        with mock.patch.object(pv.issues, "tracker", return_value="linear"):
+            result = self.drive(lambda pf, out: ["file-bug", "--tag", "v0.6.0", "--run-url", "https://example.invalid/run/1",
+                                                  "--refusal-file", pf], payload=["refused"], drop_env=("LINEAR_API_KEY",))
         self.assertEqual(result, (1, "::error::LINEAR_API_KEY is not set: the refusal was not filed as a Linear Bug\n",
                                   "", None, []))
 
@@ -1020,6 +1024,25 @@ class FileBugTest(unittest.TestCase):
         gql, calls = self.fake([{"id": "i1", "identifier": "BT-9"}])
         self.assertEqual(pv.file_bug("v0.6.0", "https://run", ["again"], gql), "BT-9")
         self.assertIn("commentCreate", calls[-1][0])
+
+    def test_on_github_the_open_bug_of_our_workflows_gets_the_comment(self):
+        gh = FakeIssues(issue(1, user=EVE, body="promote-refusal:v0.6.0;"), issue(2, user=BOT, body="promote-refusal:v0.6.0-rc.1;"))
+        repo = pv.issues.Repo(ISSUE_REPO, gh)
+        self.assertEqual(pv.file_bug_on_github("v0.6.0", "https://run", ["tag moved by @ann"], repo), "#3")
+        method, path, body = gh.writes[0]
+        self.assertEqual((method, path, body["type"], body["labels"]), ("POST", "/issues", "Bug", ["needs-spec", "P2"]))
+        self.assertIn("- tag moved by @\u200bann", body["body"])
+        self.assertEqual(pv.file_bug_on_github("v0.6.0", "https://run", ["again"], repo), "#3")
+        self.assertEqual(gh.writes[1][:2], ("POST", "/issues/3/comments"))
+
+    def test_the_switch_says_where_a_refusal_is_filed(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(pv.issues, "tracker", return_value="github"), \
+                mock.patch.object(pv, "file_bug_on_github", return_value="#7") as filed, contextlib.redirect_stdout(io.StringIO()) as out:
+            refusal = os.path.join(d, "refusal.json")
+            with open(refusal, "w", encoding="utf-8") as f:
+                f.write('["x"]')
+            code = pv.main(["file-bug", "--tag", "v1", "--run-url", "u", "--refusal-file", refusal, "--repo", ISSUE_REPO])
+        self.assertEqual((code, out.getvalue(), filed.call_args.args[:3]), (0, "Filed the refusal as #7.\n", ("v1", "u", ["x"])))
 
 
 if __name__ == "__main__":

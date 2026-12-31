@@ -251,14 +251,15 @@ every_changed_file(Selector, #{prefix := Prefix} = Project) ->
             {error, output_too_large_error(Selector)};
         {ok, Status} ->
             #{files := Files} = strip_status(Status, Prefix),
-            {ok, #{
-                Path =>
-                    case Worktree of
-                        untracked -> new;
-                        _ -> known
-                    end
-             || #{path := Path, worktree := Worktree} <- Files
-            }};
+            {ok,
+                #{
+                    Path =>
+                        case Worktree of
+                            untracked -> new;
+                            _ -> known
+                        end
+                 || #{path := Path, worktree := Worktree} <- Files
+                }};
         {error, _} = Err ->
             Err
     end.

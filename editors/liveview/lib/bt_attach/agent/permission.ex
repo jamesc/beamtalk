@@ -40,6 +40,7 @@ defmodule BtAttach.Agent.Permission do
   `flush` saves, by a permit for just what was shown (`BtAttach.Agent.Operation`). It has the
   key `save`, and its cases `removals` and `others_changes` have theirs. It asks in both modes,
   each time, unless `save` and those of its cases are all `"allow"`. One `"off"` refuses it.
+  `commit` is the same with the key `commit` and the cases `others_changes` and `main_branch`.
 
   `read_file` is allowed without a question, like Claude Code's own `Read`, which has the
   same files closed. It is no reading tool of `beamtalk-mcp`, as it needs the access that
@@ -61,7 +62,12 @@ defmodule BtAttach.Agent.Permission do
 
   # The tools that a key of `[agent.may]` is about, and the special cases with keys of
   # their own.
-  @rights %{"change_class_comment" => "files", "change_file" => "files", "flush" => "save"}
+  @rights %{
+    "change_class_comment" => "files",
+    "change_file" => "files",
+    "flush" => "save",
+    "commit" => "commit"
+  }
   @special ~w(beamtalk_toml running_files)a
   @closed "Files that can hold keys are closed to you. Go on without this one."
   @off "The person turned this off in the settings. Go on without it."
@@ -86,7 +92,7 @@ defmodule BtAttach.Agent.Permission do
 
   @typedoc """
   What Claude Code asks, as `agents` hands it over, what `ProjectFile.mark/2` found about its
-  file, and what `Operation` found about a save.
+  file, and what `Operation` found about a save or a commit.
   """
   @type request :: %{(String.t() | :file | :operation | :cases) => term()}
 
@@ -122,34 +128,36 @@ defmodule BtAttach.Agent.Permission do
   end
 
   # Asked anew each time, in Auto too.
-  def decide(%{"tool_name" => @prefix <> "flush"} = request, _mode, _allowed, _, _, may) do
+  def decide(%{"tool_name" => @prefix <> tool} = request, _mode, _allowed, _, _, may)
+      when tool in ~w(flush commit) do
     input = request["tool_input"] || %{}
-    keys = ["save" | request[:cases] || []]
+    right = @rights[tool]
+    keys = [right | request[:cases] || []]
 
     cond do
       not is_map(input) ->
-        {:deny, "The input of `flush` has to be an object."}
+        {:deny, "The input of `#{tool}` has to be an object."}
 
-      (unknown = Tools.unknown("flush", input)) != [] ->
-        {:deny, no_input("flush", unknown)}
+      (unknown = Tools.unknown(tool, input)) != [] ->
+        {:deny, no_input(tool, unknown)}
 
-      may["save"] == :off ->
+      may[right] == :off ->
         {:deny, @off}
 
       not match?({:ok, _}, request[:operation]) ->
         {:deny, with({:error, why} <- request[:operation], do: why, else: (_ -> @not_known))}
 
       elem(request.operation, 1).changes == [] ->
-        {:deny, nothing(elem(request.operation, 1).left)}
+        {:deny, nothing(elem(request.operation, 1)[:left] || [])}
 
       off = Enum.find(keys, &(may[&1] == :off)) ->
-        {:deny, off(off)}
+        {:deny, off(off, tool)}
 
       Enum.all?(keys, &(may[&1] == :allow)) ->
         :allow
 
       true ->
-        {:ask, "save"}
+        {:ask, right}
     end
   end
 
@@ -203,7 +211,7 @@ defmodule BtAttach.Agent.Permission do
   def turned_off(%{tool: tool} = question, may) do
     cond do
       off?(tool, question[:file], may) -> {:deny, @off}
-      key = Enum.find(question[:cases] || [], &(may[&1] == :off)) -> {:deny, off(key)}
+      key = Enum.find(question[:cases] || [], &(may[&1] == :off)) -> {:deny, off(key, tool)}
       true -> nil
     end
   end
@@ -212,11 +220,22 @@ defmodule BtAttach.Agent.Permission do
     do: :off in [may[@rights[tool]], file in @special && may[to_string(file)]]
 
   # Which case it is, so that the agent can do the rest.
-  defp off("removals"),
+  defp off("removals", _tool),
     do: @off <> " It is off for a save by which a class or a method is gone or renamed."
 
-  defp off("others_changes"),
+  defp off("others_changes", "commit"),
+    do:
+      @off <>
+        " It is off for a commit with files that aren't your work of this conversation alone."
+
+  defp off("others_changes", _tool),
     do: @off <> " It is off for a save with changes that aren't from this conversation."
+
+  defp off("main_branch", _tool),
+    do:
+      @off <>
+        " It is off for the main branch, and when no remote says which that is. " <>
+        "Commit to a `new_branch`."
 
   defp nothing([]), do: "Nothing was saved: nothing waits to be saved."
 
@@ -227,7 +246,7 @@ defmodule BtAttach.Agent.Permission do
 
   @doc "Whether this kind is only ever allowed once: a yes to one file says nothing of others."
   @spec once?(kind()) :: boolean()
-  def once?(kind), do: kind == "save" or kind in Enum.map(@special, &to_string/1)
+  def once?(kind), do: kind in ~w(save commit) or kind in Enum.map(@special, &to_string/1)
 
   # Whether the server of a tool says that it only reads. Without a word it doesn't.
   defp reads?(request), do: request["read_only"] == true

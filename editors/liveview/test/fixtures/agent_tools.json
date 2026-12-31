@@ -2,6 +2,7 @@
   "more": {
     "change_class_comment": ["base_version", "class", "comment"],
     "change_file": ["base_version", "new_text", "old_text", "path"],
+    "commit": ["files", "message", "new_branch"],
     "disable_stats": [],
     "disable_tracing": [],
     "enable_stats": [],

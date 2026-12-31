@@ -565,7 +565,7 @@ impl OfflineTools {
 impl BeamtalkMcp {
     /// Get documentation for a Beamtalk class or Erlang module.
     #[tool(
-        description = "Documentation of a Beamtalk class or of an Erlang module (for FFI). To find a class by topic, use search_classes.",
+        description = "Documentation of a Beamtalk class or an Erlang module. To find a class, use search_classes.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn docs(
@@ -719,7 +719,7 @@ impl BeamtalkMcp {
 
     /// Discover supported REPL operations and protocol version.
     #[tool(
-        description = "List the workspace protocol's operations and versions, and which workspace this is.",
+        description = "Show which workspace this is, its protocol's operations and versions.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn describe(&self) -> Result<CallToolResult, rmcp::ErrorData> {

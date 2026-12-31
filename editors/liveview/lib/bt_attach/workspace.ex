@@ -2234,14 +2234,14 @@ defmodule BtAttach.Workspace do
   What a save would write now (ADR 0169 Amendment 6): all of the changes that wait, or only
   `"file"`, a file that isn't code. A class or method that goes or has another name is among
   them only with `"confirm_destructive"`, except for a removed method. Each change has
-  `:epoch` and `:seq`, which name it, `:what` it is for people, `:files`, the `:turn` it was
-  made for, those it was made `:on_top_of`, and whether it `:removes?`.
+  `:epoch` and `:seq`, which name it, `:what` it is for people, `:files`, the `:turns` it was
+  made for, with those it was made on top of, and whether it `:removes?`.
   """
   @spec plan_save(map()) :: {:ok, %{changes: [map()], left: [map()]}} | {:error, term()}
   def plan_save(scope) do
     case dispatch_browse("plan-save", scope) do
       {:value, %{"entries" => entries, "skipped" => skipped}} ->
-        left = for %{"class" => name, "reason" => why} <- skipped, do: %{name: name, reason: why}
+        left = for %{"reason" => why} = entry <- skipped, do: left_out(planned_text(entry), why)
         {:ok, %{changes: Enum.map(entries, &planned/1), left: left}}
 
       other ->
@@ -2249,14 +2249,18 @@ defmodule BtAttach.Workspace do
     end
   end
 
+  defp left_out(name, "destructive"),
+    do: %{name: name, reason: "a removal or a new name stays out of this save"}
+
+  defp left_out(name, why), do: %{name: name, reason: why}
+
   defp planned(entry) do
     %{
       epoch: entry["epoch"],
       seq: entry["seq"],
       what: planned_text(entry),
       files: entry["files"],
-      turn: null_to_nil(entry["turn"]),
-      on_top_of: Enum.map(entry["on_top_of"], &null_to_nil/1),
+      turns: Enum.map([entry["turn"] | entry["on_top_of"]], &null_to_nil/1),
       removes?: entry["removes"]
     }
   end
@@ -2266,27 +2270,65 @@ defmodule BtAttach.Workspace do
     method = "#{class}#{side} » #{entry["selector"]}"
 
     case kind do
-      "file" -> Enum.join(entry["files"], ", ")
+      "file" -> files(entry)
       "new-class" -> "#{class}, a new class"
       "class-def" -> "#{class}, its definition or comment"
-      "remove-class" -> "#{class}, removed with its file"
-      "rename-class" -> "#{class}, until now #{entry["old_class"]}"
+      "remove-class" -> "#{class}, removed with its file #{files(entry)}"
+      "rename-class" -> "#{class}, until now #{entry["old_class"]}, in #{files(entry)}"
       "remove-method" -> "#{method}, removed"
-      "rename-method" -> "#{method}, until now #{entry["old_selector"]}"
+      "rename-method" -> "#{method}, until now #{entry["old_selector"]}, in #{files(entry)}"
       _ -> method
     end
   end
+
+  # A new name is written into every file that uses the old one.
+  defp files(entry), do: Enum.join(entry["files"], ", ")
+
+  @doc """
+  What a commit of `"files"` with `"message"`, on a `"new_branch"` if there is one, would do
+  now (ADR 0169 Amendment 6). Each change has `:what` it is for people, and as `:turns` the
+  questions that an agent changed the file for, or nil if it isn't an agent's work alone.
+  `:main?` is also true if no remote says which branch is the main one.
+  """
+  @spec plan_commit(map()) :: {:ok, map()} | {:error, term()}
+  def plan_commit(params) do
+    case dispatch_browse("plan-commit", params) do
+      {:value, %{"operation" => operation, "files" => files} = plan} ->
+        {:ok,
+         %{
+           changes:
+             for(
+               %{"path" => path, "change" => change, "turns" => turns} <- files,
+               do: %{what: commit_text(path, change), turns: null_to_nil(turns)}
+             ),
+           message: operation["message"],
+           branch: plan["branch"],
+           new_branch?: plan["new_branch"],
+           main?: plan["on_main"],
+           hooks: plan["hooks"],
+           permit: operation
+         }}
+
+      other ->
+        edit_error(other)
+    end
+  end
+
+  defp commit_text(path, "added"), do: "#{path}, new"
+  defp commit_text(path, "deleted"), do: "#{path}, deleted"
+  defp commit_text(path, _changed), do: path
 
   @doc """
   Allow the agent with `key` to have this carried out once, while it works on `turn`. It has
   a minute for it.
   """
-  @spec permit(String.t(), String.t(), {:save, map()}) :: :ok | {:error, term()}
-  def permit(key, turn, {:save, operation}) do
-    params = %{"key" => key, "turn" => turn, "kind" => "save", "operation" => operation}
+  @spec permit(String.t(), String.t(), {:save | :commit, map()}) :: :ok | {:error, term()}
+  def permit(key, turn, {kind, operation}) do
+    kind = to_string(kind)
+    params = %{"key" => key, "turn" => turn, "kind" => kind, "operation" => operation}
 
     case dispatch_browse("agent-permit", params) do
-      {:value, %{"kind" => "save"}} -> :ok
+      {:value, %{"kind" => ^kind}} -> :ok
       other -> edit_error(other)
     end
   end

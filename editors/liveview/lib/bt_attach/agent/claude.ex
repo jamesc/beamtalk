@@ -51,8 +51,10 @@ defmodule BtAttach.Agent.Claude do
   those of the `beamtalk` MCP server. Change code with them; the change takes effect \
   in the running system at once and stays in memory. The person reviews your changes in \
   the IDE and saves or undoes them there. You can save with `flush` when they want that: it \
-  writes all that waits, also what others changed, or with `file` one file that isn't code, and \
-  the person is asked first. Files that \
+  writes all that waits, also what others changed, or with `file` one file that isn't code. \
+  Removed classes and all renames stay out unless you say \
+  `confirm_destructive`. The person may be asked first, or have allowed it. When they want a commit, use `commit` with \
+  the saved files that belong to it, on a `new_branch` if they are on the main one. Files that \
   aren't code, such as `README.md`, you change with `change_file`. Programs and tests read a \
   file as it was until it is saved, and so does your own `Read`: use `read_file` \
   for one that you have changed. Don't try to \
@@ -467,6 +469,7 @@ defmodule BtAttach.Agent.Claude do
   defp label("save_method"), do: "change method"
   defp label("save_class"), do: "define class"
   defp label("flush"), do: "save changes"
+  defp label("commit"), do: "commit files"
   defp label(@tool_search), do: "look up tools"
   defp label(tool), do: tool |> String.replace("_", " ") |> String.downcase()
 

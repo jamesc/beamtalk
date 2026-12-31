@@ -3,51 +3,100 @@
 
 defmodule BtAttach.Agent.Operation do
   @moduledoc """
-  What a tool of the agent would do that needs a permit: `flush`, which saves (ADR 0169
-  Amendment 6).
+  What a tool of the agent would do that needs a permit: `flush`, which saves, and `commit`,
+  which can make a branch first (ADR 0169 Amendment 6).
 
-  The agent's connection may not save. So when its tool asks, the workspace is asked what a
-  save would write now (`mark/1`), the person or the settings decide about just that
+  The agent's connection may do neither. So when its tool asks, the workspace is asked what
+  would happen now (`mark/2`), the person or the settings decide about just that
   (`BtAttach.Agent.Permission`), and the workspace is told what was allowed
   (`BtAttach.Workspace.permit/3`). The tool then has it carried out. What the call says counts
   only for the question.
 
-  Two cases of a save have a key of their own in `[agent.may]` (`judge/2`): `removals`, when
-  a class or a method is gone or has another name, and `others_changes`, when something
-  wasn't changed in this conversation, or was changed on top of what wasn't and isn't saved.
+  Special cases have a key of their own in `[agent.may]` (`judge/2`): `removals`, when a save
+  takes a class or a method out of the files or gives it another name; `others_changes`, when
+  something wasn't changed in this conversation, or was changed on top of what wasn't and isn't
+  saved, or when a file of a commit isn't the agent's alone; and `main_branch`, when a commit
+  goes to the main branch, or nobody says which that is.
+
+  A file that the agent may not read is refused in a commit, whatever is set.
   """
 
+  alias BtAttach.Agent.ProjectFile
   alias BtAttach.{ErrorMessage, Workspace}
 
   @typedoc """
-  `:changes` are those of the question, oldest first, each with `:mine?` once it is judged,
-  `:left` what stays unsaved and why, and `:permit` what the workspace is told.
+  `:changes` are those of the question, each with `:mine?` once it is judged, and `:permit` is
+  what the workspace is told. Of a save, `:left` is what stays unsaved and why; of a commit,
+  `:hooks` are those that will run.
   """
-  @type t :: %{
-          kind: :save,
-          changes: [map()],
-          left: [map()],
-          file: String.t() | nil,
-          permit: map()
-        }
+  @type t ::
+          %{
+            kind: :save,
+            changes: [map()],
+            left: [map()],
+            file: String.t() | nil,
+            permit: map()
+          }
+          | %{
+              kind: :commit,
+              changes: [map()],
+              message: String.t(),
+              branch: String.t(),
+              new_branch?: boolean(),
+              main?: boolean(),
+              hooks: [String.t()],
+              permit: map()
+            }
 
   @doc """
   The request of Claude Code with what it would do under `:operation`, or a sentence for the
   agent why it can't be done. Nothing that comes from outside can set that: its own keys are
   texts.
   """
-  @spec mark(map()) :: map()
-  def mark(%{"tool_name" => "mcp__beamtalk__flush"} = request) do
+  @spec mark(map(), Path.t() | nil) :: map()
+  def mark(%{"tool_name" => "mcp__beamtalk__" <> tool} = request, project)
+      when tool in ~w(flush commit) do
     input = request["tool_input"] || %{}
-    operation = if is_map(input), do: save(input), else: {:error, "The input is no object."}
+
+    operation =
+      cond do
+        not is_map(input) -> {:error, "The input is no object."}
+        tool == "flush" -> input |> given() |> save()
+        true -> input |> given() |> commit(project)
+      end
+
     Map.put(request, :operation, operation)
   end
 
-  def mark(request), do: request
+  def mark(request, _project), do: request
 
-  defp save(input) do
-    given = Map.reject(input, fn {_name, value} -> value == nil end)
+  defp given(input), do: Map.reject(input, fn {_name, value} -> value == nil end)
 
+  defp commit(%{"message" => message, "files" => [_ | _] = files} = given, project)
+       when is_binary(message) do
+    new = given["new_branch"]
+
+    cond do
+      not Enum.all?(files, &is_binary/1) or not (is_nil(new) or is_binary(new)) ->
+        {:error, "Nothing was committed: `files` is a list of paths, `new_branch` a name."}
+
+      closed = Enum.find(files, &(not ProjectFile.open?(&1, project))) ->
+        {:error,
+         "Nothing was committed: #{inspect(closed)} can hold keys, or its name doesn't say. " <>
+           "Leave it out. The person can commit it."}
+
+      true ->
+        case Workspace.plan_commit(Map.take(given, ~w(message files new_branch))) do
+          {:ok, plan} -> {:ok, Map.put(plan, :kind, :commit)}
+          {:error, why} -> {:error, "Nothing was committed: #{ErrorMessage.render(why)}"}
+        end
+    end
+  end
+
+  defp commit(_given, _project),
+    do: {:error, "Nothing was committed: it needs a `message` and `files`."}
+
+  defp save(given) do
     cond do
       Enum.any?(~w(class selector kind), &is_map_key(given, &1)) ->
         {:error,
@@ -79,19 +128,20 @@ defmodule BtAttach.Agent.Operation do
   """
   @spec judge(map(), [String.t()]) :: map()
   def judge(%{operation: {:ok, operation}} = request, turns) do
-    changes =
-      for change <- operation.changes,
-          do: Map.put(change, :mine?, Enum.all?([change.turn | change.on_top_of], &(&1 in turns)))
-
-    cases =
-      for {key, true} <- [
-            {"removals", Enum.any?(changes, & &1.removes?)},
-            {"others_changes", not Enum.all?(changes, & &1.mine?)}
-          ],
-          do: key
+    changes = for change <- operation.changes, do: Map.put(change, :mine?, mine?(change, turns))
+    cases = for {key, true} <- special(operation), do: key
+    cases = if Enum.all?(changes, & &1.mine?), do: cases, else: cases ++ ["others_changes"]
 
     Map.merge(request, %{operation: {:ok, %{operation | changes: changes}}, cases: cases})
   end
 
   def judge(request, _turns), do: request
+
+  defp mine?(%{turns: nil}, _turns), do: false
+  defp mine?(%{turns: of}, turns), do: Enum.all?(of, &(&1 in turns))
+
+  defp special(%{kind: :save, changes: changes}),
+    do: [{"removals", Enum.any?(changes, & &1.removes?)}]
+
+  defp special(%{kind: :commit, main?: main?}), do: [{"main_branch", main?}]
 end

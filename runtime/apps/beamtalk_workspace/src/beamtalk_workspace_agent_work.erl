@@ -10,7 +10,7 @@ What on disk and in Git is a hosted agent's own work (ADR 0169 Amendment 6): wha
 wrote into which file, and which commits it made. A commit or a push of anything else is the
 case `others_changes`, about which the person is asked.
 
-**Files.** Each save that wrote something of an agent into a file is noted (`before_write/2`,
+**Files.** Each save that wrote changes of an agent, and nothing else, into a file is noted (`before_write/3`,
 `after_write/1`): the file before and after, and the question that each change in it was made for.
 `questions_of/3`
 then says whose work a file is, compared with the last commit: those questions, if every save
@@ -27,7 +27,7 @@ these functions.
 
 -behaviour(gen_server).
 
--export([start_link/0, before_write/2, after_write/1, content_of/1, questions_of/3]).
+-export([start_link/0, before_write/3, after_write/1, content_of/1, questions_of/3]).
 -export([committed/2, question_of_commit/1]).
 -export([init/1, handle_call/3, handle_cast/2]).
 
@@ -36,13 +36,12 @@ these functions.
 %% A digest of what a file has, or that there is no such file.
 -type content() :: binary() | absent | {unreadable, atom()}.
 -type question() :: beamtalk_workspace_turns:turn().
-%% What one save did to the file `path` of the project. `undefined` stands for a change that no
-%% agent made.
+%% What one save of an agent's changes alone did to the file `path` of the project.
 -type step() :: #{
     path := binary(),
     before := content(),
     'after' := content(),
-    questions := [question() | undefined]
+    questions := [question()]
 }.
 -type work() :: [{step(), file:filename_all()}].
 %% The newest step first, each of which begins where the one before ended.
@@ -59,28 +58,40 @@ start_link() ->
 
 -doc """
 What a save of `Entries` is about to do to these files, each with the place where its text is now.
-One with nothing of an agent needs no note: it breaks the chain by itself.
+`Older` answers those that these were made on top of. A save with anything of somebody else needs no
+note: it breaks the chain by itself.
 """.
--spec before_write([{binary(), file:filename_all()}], [beamtalk_workspace_changelog:entry()]) ->
-    work().
-before_write(Places, Entries) ->
-    Questions = lists:usort([question(E) || E <- Entries]),
-    case lists:any(fun is_binary/1, Questions) of
-        false ->
-            [];
-        true ->
-            [
-                {
-                    #{
-                        path => beamtalk_repl_paths:in_project(File),
-                        before => on_disk(Place),
-                        'after' => absent,
-                        questions => Questions
-                    },
-                    beamtalk_native_text:to_native(File)
-                }
-             || {File, Place} <- Places
-            ]
+-spec before_write(
+    [{binary(), file:filename_all()}],
+    [beamtalk_workspace_changelog:entry()],
+    fun(() -> [beamtalk_workspace_changelog:entry()])
+) -> work().
+before_write(Places, Entries, Older) ->
+    maybe
+        {ok, [_ | _] = Questions} ?= only_agents(Entries),
+        {ok, More} ?= only_agents(Older()),
+        [
+            {
+                #{
+                    path => beamtalk_repl_paths:in_project(File),
+                    before => on_disk(Place),
+                    'after' => absent,
+                    questions => lists:usort(Questions ++ More)
+                },
+                beamtalk_native_text:to_native(File)
+            }
+         || {File, Place} <- Places
+        ]
+    else
+        _ -> []
+    end.
+
+-spec only_agents([beamtalk_workspace_changelog:entry()]) -> {ok, [question()]} | no.
+only_agents(Entries) ->
+    Questions = [beamtalk_workspace_changelog:entry_save_mark(E) || E <- Entries],
+    case lists:member(may_save, Questions) of
+        true -> no;
+        false -> {ok, [Question || {no_save, Question} <- Questions]}
     end.
 
 -doc "The save has done it.".
@@ -89,13 +100,6 @@ after_write([]) ->
     ok;
 after_write(Work) ->
     call({saved, [Step#{'after' := on_disk(File)} || {Step, File} <- Work]}, ok).
-
--spec question(beamtalk_workspace_changelog:entry()) -> question() | undefined.
-question(Entry) ->
-    case beamtalk_workspace_changelog:entry_save_mark(Entry) of
-        {no_save, Question} -> Question;
-        may_save -> undefined
-    end.
 
 %% A text that can't be read is no text that something else can have.
 -spec on_disk(file:filename_all()) -> content().
@@ -176,11 +180,9 @@ questions(_Steps, _Committed, _Now) ->
 
 %% Back to the save that found the file as the commit has it.
 -spec since([step()], content(), [question()]) -> [question()] | unknown.
-since([#{before := Before, questions := Of} | Earlier], Committed, Found) ->
-    case lists:all(fun is_binary/1, Of) of
-        true when Before =:= Committed -> lists:usort(Of ++ Found);
-        true -> since(Earlier, Committed, Of ++ Found);
-        false -> unknown
-    end;
+since([#{before := Committed, questions := Of} | _], Committed, Found) ->
+    lists:usort(Of ++ Found);
+since([#{questions := Of} | Earlier], Committed, Found) ->
+    since(Earlier, Committed, Of ++ Found);
 since([], _Committed, _Found) ->
     unknown.

@@ -531,6 +531,17 @@ ops() ->
             read,
             <<"What a `flush` would write now, each change with the question it was made for.">>
         ),
+        %% `save`, as for `git-commit`: it changes no file and no branch, but it puts the files into
+        %% the repository's store.
+        e(
+            <<"plan-commit">>,
+            beamtalk_repl_ops_permit,
+            [<<"message">>, <<"files">>],
+            [<<"new_branch">>],
+            workspace,
+            save,
+            <<"What a commit of these files would do now, and which are an agent's work alone.">>
+        ),
         %% `admin`: what is written there is what somebody allowed.
         e(
             <<"agent-permit">>,
@@ -551,7 +562,7 @@ ops() ->
             [],
             workspace,
             change,
-            <<"Carry out what somebody allowed this agent with `agent-permit`; `kind` is `save`.">>
+            <<"Carry out what somebody allowed this agent with `agent-permit`; `kind` is `save` or `commit`.">>
         ),
         e(
             <<"info">>,

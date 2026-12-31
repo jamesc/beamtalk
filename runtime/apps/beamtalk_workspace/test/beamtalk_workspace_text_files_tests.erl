@@ -43,6 +43,8 @@ files_test_() ->
                 {"autoflush waits for the agent's", fun autoflush_waits/1},
                 {"also when the person changed the same file", fun autoflush_waits_for_a_part/1},
                 {"a file in conflict holds up no other", fun others_are_saved/1},
+                {"nor one that another file of the save closes", fun closed_by_the_save/1},
+                {"nor the removal of a class", fun class_goes_beside_a_conflict/1},
                 {"dirty methods have no files", fun not_a_dirty_method/1},
                 {"what is not text", fun not_text/1},
                 {"names that are closed", fun closed_names/1},
@@ -237,10 +239,7 @@ not_put_back(Ctx) ->
 
 saved_with_code(Ctx) ->
     write(Ctx, "guide.md", <<"one\n">>),
-    write(Ctx, "FileKindDemo.bt", <<"Value subclass: FileKindDemo\n  v => 1\n">>),
-    {ok, _, _, _} = beamtalk_edited_project:request(?PERSON, self(), <<"load-path">>, #{
-        path => unicode:characters_to_binary(path(Ctx, "FileKindDemo.bt"))
-    }),
+    load(Ctx, <<"FileKindDemo">>),
     {value, _} = request(<<"save-method">>, #{
         class => <<"FileKindDemo">>, selector => <<"v">>, source => <<"v => 2">>
     }),
@@ -248,6 +247,14 @@ saved_with_code(Ctx) ->
     ?assertMatch(#{conflicts := [], flushed := 2}, flush()),
     ?assertEqual(<<"mine\n">>, disk(Ctx, "guide.md")),
     ?assertNotEqual(nomatch, binary:match(disk(Ctx, "FileKindDemo.bt"), <<"v => 2">>)).
+
+load(Ctx, Class) ->
+    File = <<Class/binary, ".bt">>,
+    write(Ctx, binary_to_list(File), <<"Value subclass: ", Class/binary, "\n  v => 1\n">>),
+    {ok, _, _, _} = beamtalk_edited_project:request(?PERSON, self(), <<"load-path">>, #{
+        path => unicode:characters_to_binary(path(Ctx, binary_to_list(File)))
+    }),
+    ok.
 
 %% `unsaved-files` answers whole texts to a client that may only read.
 not_an_unsaved_code_file(Ctx) ->
@@ -313,6 +320,35 @@ others_are_saved(Ctx) ->
     ?assertEqual(<<"changed\n">>, disk(Ctx, "guide.md")),
     ?assertEqual(<<"b\n">>, disk(Ctx, "b.md")),
     ?assertEqual([<<"guide.md">>], beamtalk_workspace_text_files:waiting()).
+
+closed_by_the_save(#{folder := Folder} = Ctx) ->
+    "" = os:cmd("git -C \"" ++ Folder ++ "\" init -q"),
+    load(Ctx, <<"FileKindLater">>),
+    save(?AGENT, <<".gitignore">>, <<"notes/\n">>),
+    save(?AGENT, <<"notes/a.md">>, <<"a\n">>),
+    {value, _} = request(<<"save-method">>, #{
+        class => <<"FileKindLater">>, selector => <<"v">>, source => <<"v => 2">>
+    }),
+    ?assertMatch(
+        #{conflicts := [#{reason := <<"file_closed">>}], flushed := 2, skipped := []}, flush()
+    ),
+    ?assertNotEqual(nomatch, binary:match(disk(Ctx, "FileKindLater.bt"), <<"v => 2">>)),
+    ?assertEqual([<<"notes/a.md">>], beamtalk_workspace_text_files:waiting()),
+    %% Nothing of it is left on disk.
+    ?assertEqual([], filelib:wildcard(path(Ctx, "notes/*"))).
+
+class_goes_beside_a_conflict(Ctx) ->
+    load(Ctx, <<"FileKindGone">>),
+    write(Ctx, "guide.md", <<"one\n">>),
+    save(?AGENT, <<"guide.md">>, <<"mine\n">>),
+    write(Ctx, "guide.md", <<"theirs\n">>),
+    {value, _} = request(<<"remove-class">>, #{class => <<"FileKindGone">>}),
+    {ok, Summary} = beamtalk_workspace_flush:flush_including_destructive(),
+    ?assertMatch(
+        #{conflicts := [#{reason := <<"external_edit">>}], removedClasses := 1}, Summary
+    ),
+    ?assertNot(filelib:is_file(path(Ctx, "FileKindGone.bt"))),
+    ?assertEqual(<<"theirs\n">>, disk(Ctx, "guide.md")).
 
 not_a_dirty_method(_Ctx) ->
     save(?AGENT, <<"guide.md">>, <<"mine\n">>),

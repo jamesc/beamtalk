@@ -136,7 +136,7 @@ impl BeamtalkMcp {
 impl BeamtalkMcp {
     /// Evaluate a beamtalk expression in the live REPL.
     #[tool(
-        description = "Run Beamtalk code in the live workspace and answer its value and output. It can spawn actors, change state and write files. Variables stay for the next call.",
+        description = "Run Beamtalk code in the workspace. It can change state and write files. Variables stay for the next call.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn evaluate(

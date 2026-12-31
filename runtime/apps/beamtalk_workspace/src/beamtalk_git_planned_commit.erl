@@ -23,7 +23,7 @@ the commit is compared with the plan afterwards, and what differs is in the answ
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([plan/1, commit/2]).
+-export([plan/1, commit/2, target/1]).
 -export_type([request/0, allowed/0]).
 
 -type request() :: #{
@@ -92,8 +92,8 @@ plan(Request) ->
         end
     end).
 
-%% The branch that the commit goes to.
--spec target(map()) -> binary().
+-doc "The branch that the commit goes to.".
+-spec target(allowed()) -> binary().
 target(#{new_branch := nil, branch := Branch}) -> Branch;
 target(#{new_branch := New}) -> New.
 
@@ -138,7 +138,9 @@ message(Message0) ->
 nothing_under_way(#{dir := Dir} = Project) ->
     case git([<<"rev-parse">>, <<"--absolute-git-dir">>], Project) of
         {ok, GitDir} ->
-            Marks = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"],
+            Marks = [
+                "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"
+            ],
             Within = filename:absname(native(line(GitDir)), native(Dir)),
             case lists:any(fun(Mark) -> filelib:is_file(filename:join(Within, Mark)) end, Marks) of
                 false ->
@@ -180,7 +182,9 @@ head(Project) ->
             {ok, line(Head)};
         {ok, _, _} ->
             {error,
-                refused(<<"there is no commit yet in this repository. The person has to make the first">>)};
+                refused(
+                    <<"there is no commit yet in this repository. The person has to make the first">>
+                )};
         {error, _} = Err ->
             Err
     end.
@@ -201,7 +205,8 @@ files(Files0, Project) ->
         {ok, Files}
     else
         [<<"-", _/binary>> = Option | _] ->
-            {error, refused(<<Option/binary, ": a name that begins with '-' can't be committed here">>)};
+            {error,
+                refused(<<Option/binary, ": a name that begins with '-' can't be committed here">>)};
         [Unchanged | _] ->
             {error, unchanged(Unchanged, Project)};
         {error, _} = Err ->
@@ -243,7 +248,9 @@ tree(Head, Files, #{prefix := Prefix} = Project) ->
             Tree = line(Written),
             {ok, Changes} ?= differences(Head, Tree, Project),
             Names = [Path || #{path := Path} <- Changes],
-            case Files -- [F || N <- Names, {ok, F} <- [beamtalk_git:project_relative(Prefix, N)]] of
+            case
+                Files -- [F || N <- Names, {ok, F} <- [beamtalk_git:project_relative(Prefix, N)]]
+            of
                 [] ->
                     in_the_project(Tree, Changes, Prefix);
                 %% Only its line ends differ, for one.
@@ -448,8 +455,10 @@ make_branch(nil) ->
     {ok, nil};
 make_branch(New) ->
     case beamtalk_git:git_new_branch(New) of
-        {ok, #{hook := nil}} -> {ok, nil};
-        {ok, #{hook := Text}} -> {ok, clean(Text)};
+        {ok, #{hook := nil}} ->
+            {ok, nil};
+        {ok, #{hook := Text}} ->
+            {ok, clean(Text)};
         {error, #beamtalk_error{message = {beamtalk_string, Message}} = Error} ->
             {error, beamtalk_error:with_message(Error, clean(Message))}
     end.
@@ -544,16 +553,18 @@ compare(Id, #{tree := Tree, head := Head, message := Message} = Allowed, Project
         {ok, Branch} ?= beamtalk_git:current_branch(?OP, Project),
         [Has, After] = binary:split(Output, <<"\n">>),
         [Parents, Text] = binary:split(After, <<"\n">>),
-        Expected = target(Allowed),
-        case {Has, Parents, string:trim(Text, trailing), Branch} of
-            {Tree, Head, Message, Expected} ->
+        Said = string:trim(Text, trailing),
+        case {Has, Parents, Said, Branch} =:= {Tree, Head, Message, target(Allowed)} of
+            true ->
                 {ok, nil};
-            {_, _, Said, _} ->
-                {ok, Differences} ?= differences(Tree, Has, Project),
-                {ok, #{
-                    files => [beamtalk_git:printable(P) || #{path := P} <- Differences],
-                    message => Said =/= Message
-                }}
+            false ->
+                maybe
+                    {ok, Differences} ?= differences(Tree, Has, Project),
+                    {ok, #{
+                        files => [beamtalk_git:printable(P) || #{path := P} <- Differences],
+                        message => Said =/= Message
+                    }}
+                end
         end
     end.
 
@@ -574,7 +585,9 @@ git(Args, Project) ->
         {ok, Output, Code} ->
             Told = beamtalk_git_remote:without_sign_ins(Output, Project),
             {error,
-                beamtalk_git:exit_error(?OP, Code, beamtalk_git:with_stderr(<<"git failed">>, Told))};
+                beamtalk_git:exit_error(
+                    ?OP, Code, beamtalk_git:with_stderr(<<"git failed">>, Told)
+                )};
         {error, _} = Err ->
             Err
     end.

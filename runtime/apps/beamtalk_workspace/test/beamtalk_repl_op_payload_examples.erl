@@ -540,10 +540,61 @@ examples() ->
                     }
                 ],
                 <<"skipped">> => [
-                    #{<<"class">> => <<"Gone">>, <<"reason">> => <<"destructive">>}
+                    #{
+                        <<"epoch">> => 1,
+                        <<"seq">> => 2,
+                        <<"class">> => <<"Gone">>,
+                        <<"selector">> => null,
+                        <<"side">> => null,
+                        <<"kind">> => <<"remove-class">>,
+                        <<"old_class">> => null,
+                        <<"old_selector">> => null,
+                        <<"files">> => [<<"src/gone.bt">>],
+                        <<"turn">> => null,
+                        <<"removes">> => true,
+                        <<"on_top_of">> => [],
+                        <<"reason">> => <<"destructive">>
+                    }
                 ]
             }}},
+        {<<"plan-commit">>, <<"plan-commit">>,
+            {value, #{
+                <<"branch">> => <<"fix/it">>,
+                <<"new_branch">> => true,
+                <<"on_main">> => false,
+                <<"files">> => [
+                    #{
+                        <<"path">> => <<"src/counter.bt">>,
+                        <<"change">> => <<"changed">>,
+                        <<"turns">> => [<<"5f2c">>]
+                    },
+                    #{
+                        <<"path">> => <<"README.md">>,
+                        <<"change">> => <<"added">>,
+                        <<"turns">> => null
+                    }
+                ],
+                <<"hooks">> => [<<"pre-commit">>],
+                <<"operation">> => #{
+                    <<"message">> => <<"Fix it">>,
+                    <<"files">> => [<<"README.md">>, <<"src/counter.bt">>],
+                    <<"new_branch">> => <<"fix/it">>,
+                    <<"branch">> => <<"main">>,
+                    <<"head">> => <<"9fceb02d0ae598e95dc970b74767f19372d61af8">>,
+                    <<"tree">> => <<"4b825dc642cb6eb9a060e54bf8d69288fbee4904">>
+                }
+            }}},
         {<<"agent-permit">>, <<"agent-permit">>, {value, #{<<"kind">> => <<"save">>}}},
+        {<<"use-permit-commit">>, <<"use-permit">>,
+            {value, #{
+                <<"branch">> => <<"fix/it">>,
+                <<"commit">> => <<"9fceb02d0ae598e95dc970b74767f19372d61af8">>,
+                <<"files">> => [<<"src/counter.bt">>],
+                <<"hook">> => null,
+                <<"differs">> => #{
+                    <<"files">> => [<<"README.md">>], <<"message">> => false
+                }
+            }}},
         {<<"use-permit">>, <<"use-permit">>,
             {value, #{
                 <<"flushed">> => 1,

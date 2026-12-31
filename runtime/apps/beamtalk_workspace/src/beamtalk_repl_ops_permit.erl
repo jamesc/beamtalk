@@ -6,47 +6,62 @@
 %%% **DDD Context:** Workspace Context
 
 -moduledoc """
-Op handlers by which a hosted agent saves, once for each time the person allows it (ADR 0169,
-Amendment 6): `plan-save`, `agent-permit` and `use-permit`.
+Op handlers by which a hosted agent saves and commits, once for each time the person allows it
+(ADR 0169, Amendment 6): `plan-save`, `plan-commit`, `agent-permit` and `use-permit`.
 
 The agent's connection holds `read` and `change`. So its `flush` is refused, and code that it
 evaluates can't save by one either. When its tool asks, the IDE
 
-1. asks with `plan-save` what a save would write now, and shows that to the person;
+1. asks with `plan-save` or `plan-commit` what would happen now, and shows that to the person;
 2. puts down with `agent-permit` that they allowed just this, which only `admin` may do;
 3. lets the tool go on, which sends `use-permit`.
 
 `use-permit` names only the kind. It carries out what the permit says, and nothing if that isn't
-what a save would write by now. This is no protection from code that the agent evaluates, which can
+what would happen by now. This is no protection from code that the agent evaluates, which can
 do what the person can: it keeps the tool to what was shown.
 
 ## `plan-save`
 
 Optional params: `file`, a changed file that isn't code, to save it alone, and
 `confirm_destructive`, as for `flush`. The answer is `{value, #{<<"entries">> => [Entry],
-<<"skipped">> => [#{<<"class">> => _, <<"reason">> => _}]}}`, with `skipped` as in the summary of a
+<<"skipped">> => [Entry]}}`, where one that is skipped also has a `reason`, as in the summary of a
 `flush`. An `Entry` has `epoch` and `seq`, which name it, `class`, `selector`, `side`, `kind`,
 `old_class` and `old_selector` as the entries of `changes` do, `files` (what it changes, as paths in
 the project), `turn` (the question of an agent that it was made for, or `null`), `removes` (whether
-it removes or renames a class or a method) and `on_top_of`: the `turn`s of the older unsaved changes
-of the same target, whose text went into this one.
+it removes or renames a class or a method) and `on_top_of`: the `turn`s of the older changes
+of the same target that are in no file and whose text may be in this one, tries and undone ones too.
+
+## `plan-commit`
+
+Params: `message`, `files` (paths in the project) and optionally `new_branch`, which is made
+first. The answer is `{value, #{<<"branch">> => _, <<"new_branch">> => boolean(), <<"on_main">> => _,
+<<"files">> => [#{<<"path">> => _, <<"change">> => _, <<"turns">> => _}], <<"hooks">> => [Name],
+<<"operation">> => _}}`: the branch that the commit goes to, whether that is the remote's default branch or
+may be, and what the commit does to each file, with the questions that an agent changed it for, or `null`
+if it isn't an agent's alone. `operation` is what `agent-permit` takes. See
+`beamtalk_git_planned_commit`.
 
 ## `agent-permit`
 
-`key` and `turn` as for `agent-turn`, `kind` (`save`), and `operation`: `entries`, each
-`[Epoch, Seq]`, and `file` and `confirm_destructive` as they were planned. It answers
-`{value, #{<<"kind">> => Kind}}`, and an error when the agent doesn't work on that question now.
+`key` and `turn` as for `agent-turn`, `kind` (`save` or `commit`), and `operation`. For `save` that is
+`entries`, each `[Epoch, Seq]`, and `file` and `confirm_destructive` as they were planned; for
+`commit` it is the one that `plan-commit` answered. It answers
+`{value, #{<<"kind">> => Kind}}`, and an error when the agent doesn't work on that question now, or has a permit of
+this kind that it hasn't used.
 
 ## `use-permit`
 
-`kind`. For `save` it answers what `flush` answers. `permission_denied` without a permit, or when
-something else would be written than what was allowed.
+`kind`. For `save` it answers what `flush` answers. For `commit` it answers `{value, #{<<"branch">> =>
+_, <<"commit">> => Id, <<"files">> => _, <<"hook">> => _, <<"differs">> => null | #{<<"files">> => _,
+<<"message">> => boolean()}}}`, where `differs` is what isn't as it was allowed, by a hook for one. `permission_denied` without a permit, or when
+something else would be done than what was allowed.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 -export([handle/4, handle_term/4, describe_ops/0]).
 
+-type kind() :: save | commit.
 -type save() :: #{
     file := binary() | any,
     destructive := boolean(),
@@ -69,7 +84,36 @@ handle_term(<<"plan-save">>, Params, _Msg, _SessionPid) ->
             beamtalk_workspace_flush:plan(filter(File), Destructive),
         {value, #{
             <<"entries">> => [planned(E, Under) || {E, Under} <- Entries],
-            <<"skipped">> => beamtalk_repl_wire:project(Skipped)
+            <<"skipped">> => [left_out(S) || S <- Skipped]
+        }}
+    end;
+handle_term(<<"plan-commit">>, Params, _Msg, _SessionPid) ->
+    maybe
+        {ok, Message} ?= text(<<"message">>, maps:get(<<"message">>, Params, undefined)),
+        {ok, Files} ?= texts(<<"files">>, maps:get(<<"files">>, Params, undefined)),
+        {ok, New} ?= new_branch(Params),
+        {ok, #{allowed := Allowed, files := Changes, on_main := OnMain, hooks := Hooks}} ?=
+            beamtalk_git_planned_commit:plan(#{
+                message => Message, files => Files, new_branch => New
+            }),
+        {value, #{
+            <<"branch">> => beamtalk_git_planned_commit:target(Allowed),
+            <<"new_branch">> => New =/= nil,
+            <<"on_main">> => OnMain,
+            <<"files">> => [
+                #{
+                    <<"path">> => Path,
+                    <<"change">> => atom_to_binary(Change),
+                    <<"turns">> => turns(Questions)
+                }
+             || #{path := Path, change := Change, questions := Questions} <- Changes
+            ],
+            <<"hooks">> => Hooks,
+            <<"operation">> =>
+                #{
+                    atom_to_binary(Key) => or_null(Value)
+                 || Key := Value <- Allowed
+                }
         }}
     end;
 handle_term(<<"agent-permit">>, Params, _Msg, _SessionPid) ->
@@ -86,6 +130,14 @@ handle_term(<<"agent-permit">>, Params, _Msg, _SessionPid) ->
                 invalid(
                     <<"agent-permit: the agent doesn't work on this question now">>,
                     <<"Permit something only while the question is open.">>
+                )};
+        {error, unused} ->
+            {error,
+                beamtalk_repl_errors:make(
+                    permission_denied,
+                    'Workspace',
+                    <<"Another one of this kind was allowed just now and isn't done yet.">>,
+                    <<"Do them one after the other. A permit that isn't used ends after a minute.">>
                 )};
         {error, _} = Error ->
             Error
@@ -105,7 +157,8 @@ handle_term(<<"use-permit">>, Params, _Msg, _SessionPid) ->
             Error
     end.
 
--spec carry_out(save, save()) -> beamtalk_repl_ops:op_result().
+-spec carry_out(kind(), save() | beamtalk_git_planned_commit:allowed()) ->
+    beamtalk_repl_ops:op_result().
 carry_out(save, #{file := File, destructive := Destructive, entries := Entries}) ->
     beamtalk_repl_ops_state:flushed(fun() ->
         case beamtalk_workspace_flush:flush_planned(filter(File), Destructive, Entries) of
@@ -117,7 +170,39 @@ carry_out(save, #{file := File, destructive := Destructive, entries := Entries})
             Result ->
                 Result
         end
-    end).
+    end);
+carry_out(commit, Allowed) ->
+    case beamtalk_git_planned_commit:commit(Allowed, beamtalk_refactor_support:turn()) of
+        {ok, #{branch := Branch, commit := Id, files := Files, hook := Hook, differs := Differs}} ->
+            {value, #{
+                <<"branch">> => Branch,
+                <<"commit">> => Id,
+                <<"files">> => Files,
+                <<"hook">> => or_null(Hook),
+                <<"differs">> =>
+                    case Differs of
+                        nil ->
+                            null;
+                        #{files := Other, message := Message} ->
+                            #{<<"files">> => Other, <<"message">> => Message}
+                    end
+            }};
+        {error, changed} ->
+            {error,
+                refused(<<
+                    "Nothing was committed: the files or the branch aren't what was allowed any more."
+                >>)};
+        {error, _} = Error ->
+            Error
+    end.
+
+-spec turns([binary()] | unknown) -> [binary()] | null.
+turns(unknown) -> null;
+turns(Questions) -> Questions.
+
+-spec or_null(term()) -> term().
+or_null(nil) -> null;
+or_null(Value) -> Value.
 
 -spec filter(binary() | any) -> any | {file, binary()}.
 filter(any) -> any;
@@ -151,6 +236,11 @@ planned(E, Under) ->
         <<"on_top_of">> => [turn(Older) || Older <- Under]
     }).
 
+%% What a save leaves out, as one of its entries, with the reason.
+-spec left_out({beamtalk_workspace_changelog:entry(), binary()}) -> #{binary() => term()}.
+left_out({E, Reason}) ->
+    (planned(E, []))#{<<"reason">> => Reason}.
+
 -spec turn(beamtalk_workspace_changelog:entry()) -> binary() | undefined.
 turn(E) ->
     case beamtalk_workspace_changelog:entry_save_mark(E) of
@@ -176,7 +266,8 @@ unsaved_file(Path) when is_binary(Path) ->
 unsaved_file(_Other) ->
     {error, not_a(<<"file">>, <<"a String">>)}.
 
--spec operation(save, term()) -> {ok, save()} | {error, #beamtalk_error{}}.
+-spec operation(kind(), term()) ->
+    {ok, save() | beamtalk_git_planned_commit:allowed()} | {error, #beamtalk_error{}}.
 operation(save, #{<<"entries">> := Entries} = Operation) when is_list(Entries) ->
     maybe
         {ok, Destructive} ?= destructive(Operation),
@@ -192,15 +283,51 @@ operation(save, #{<<"entries">> := Entries} = Operation) when is_list(Entries) -
         {error, _} = Error -> Error
     end;
 operation(save, _Other) ->
-    {error, not_a(<<"operation">>, <<"an object with entries">>)}.
+    {error, not_a(<<"operation">>, <<"an object with entries">>)};
+operation(commit, #{<<"head">> := _, <<"tree">> := _} = Operation) ->
+    maybe
+        {ok, Message} ?= text(<<"message">>, maps:get(<<"message">>, Operation, undefined)),
+        {ok, Files} ?= texts(<<"files">>, maps:get(<<"files">>, Operation, undefined)),
+        {ok, New} ?= new_branch(Operation),
+        {ok, Head} ?= text(<<"head">>, maps:get(<<"head">>, Operation, undefined)),
+        {ok, Tree} ?= text(<<"tree">>, maps:get(<<"tree">>, Operation, undefined)),
+        {ok, Branch} ?= text_or_nil(<<"branch">>, maps:get(<<"branch">>, Operation, undefined)),
+        {ok, #{
+            message => Message,
+            files => Files,
+            new_branch => New,
+            branch => Branch,
+            head => Head,
+            tree => Tree
+        }}
+    end;
+operation(commit, _Other) ->
+    {error, not_a(<<"operation">>, <<"what plan-commit answered">>)}.
 
 -spec is_id(term()) -> boolean().
 is_id([Epoch, Seq]) -> is_integer(Epoch) andalso is_integer(Seq);
 is_id(_) -> false.
 
--spec kind(map()) -> {ok, save} | {error, #beamtalk_error{}}.
+-spec kind(map()) -> {ok, kind()} | {error, #beamtalk_error{}}.
 kind(#{<<"kind">> := <<"save">>}) -> {ok, save};
-kind(_Params) -> {error, not_a(<<"kind">>, <<"save">>)}.
+kind(#{<<"kind">> := <<"commit">>}) -> {ok, commit};
+kind(_Params) -> {error, not_a(<<"kind">>, <<"save or commit">>)}.
+
+-spec new_branch(map()) -> {ok, binary() | nil} | {error, #beamtalk_error{}}.
+new_branch(Params) ->
+    text_or_nil(<<"new_branch">>, maps:get(<<"new_branch">>, Params, undefined)).
+
+%% A key that isn't there, or `null`, which stands for no text.
+-spec text_or_nil(binary(), term()) -> {ok, binary() | nil} | {error, #beamtalk_error{}}.
+text_or_nil(_Name, None) when None =:= undefined; None =:= null -> {ok, nil};
+text_or_nil(Name, Value) -> text(Name, Value).
+
+-spec texts(binary(), term()) -> {ok, [binary()]} | {error, #beamtalk_error{}}.
+texts(Name, Values) ->
+    case is_list(Values) andalso lists:all(fun(V) -> is_binary(V) andalso V =/= <<>> end, Values) of
+        true -> {ok, Values};
+        false -> {error, not_a(Name, <<"a list of Strings that are not empty">>)}
+    end.
 
 -spec destructive(map()) -> {ok, boolean()} | {error, #beamtalk_error{}}.
 destructive(Params) ->

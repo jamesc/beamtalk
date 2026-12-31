@@ -887,7 +887,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     view = open(conn)
 
     change = fn what, over ->
-      Map.merge(%{what: what, mine?: true, removes?: false, on_top_of: []}, Map.new(over))
+      Map.merge(%{what: what, mine?: true, removes?: false, turns: ["q"]}, Map.new(over))
     end
 
     ask = fn changes, cases, left ->
@@ -923,6 +923,54 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     assert html =~ "saves changes that aren&#39;t from this conversation"
     assert html =~ ~r/Not from this conversation.*README.*From this conversation.*Counter/s
     assert html =~ "Gone: destructive"
+  end
+
+  test "a commit shows where it goes, what is in it and what runs", %{conn: conn} do
+    view = open(conn)
+
+    operation = %{
+      kind: :commit,
+      changes: [%{what: "a.md, new", mine?: true}, %{what: "b.md", mine?: false}],
+      message: "Fix it\n\nWell",
+      branch: "fix/it",
+      new_branch?: true,
+      main?: false,
+      hooks: ["pre-commit"],
+      permit: %{}
+    }
+
+    question =
+      Map.merge(asks("commit", %{"files" => ["a.md"]}), %{
+        label: "commit files",
+        cases: ["main_branch", "others_changes"],
+        operation: operation
+      })
+
+    html = publish(view, status: :running, questions: [question])
+    assert html =~ "Commit files"
+    assert html =~ ~r/To the new branch.*fix\/it.*Message.*Fix it\s+Well/s
+    assert html =~ ~r/Not the agent.*b\.md.*From this conversation.*a\.md, new.*pre-commit/s
+    assert html =~ "main branch"
+    assert html =~ "commits changes that aren&#39;t from this conversation"
+    assert html =~ "Allow once"
+    refute html =~ "for this turn"
+  end
+
+  test "a commit that a hook changed says so on its line", %{conn: conn} do
+    view = open(conn)
+
+    step = fn result ->
+      %{id: 1, kind: :step, tool: "commit", label: "commit files", what: "", state: :ok}
+      |> Map.put(:result, result)
+    end
+
+    html = publish(view, entries: [step.("Committed 01 on work: a.md")])
+    refute html =~ "not the commit you allowed"
+
+    html =
+      publish(view, entries: [step.("Committed 01\nThe commit isn't what was allowed: a hook")])
+
+    assert html =~ "not the commit you allowed"
   end
 
   test "long texts are compared without looking for every line they share" do

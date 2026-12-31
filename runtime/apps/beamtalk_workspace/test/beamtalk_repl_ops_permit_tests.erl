@@ -30,10 +30,13 @@ permit_test_() ->
                 {"and after a minute", fun ends_with_time/1},
                 {"it is of one agent", fun of_one_agent/1},
                 {"another change since stops the save", fun changed_since/1},
+                {"a second one waits for the first", fun one_at_a_time/1},
                 {"so does one that was undone", fun undone_since/1},
                 {"a file is saved alone", fun file_alone/1},
                 {"code isn't", fun code_not_alone/1},
                 {"the plan says what is somebody else's", fun somebody_elses/1},
+                {"also when that was only a try", fun somebody_elses_try/1},
+                {"or was taken out and put back", fun somebody_elses_again/1},
                 {"and what goes", fun removals/1},
                 {"a wrong permit is refused", fun wrong_permit/1}
             ]
@@ -273,6 +276,39 @@ somebody_elses(Ctx) ->
             } <- Entries
         ]
     ).
+
+one_at_a_time(Ctx) ->
+    edit(Ctx, <<"m1">>, <<"10">>),
+    file(Ctx, <<"docs/a.md">>, <<"text\n">>),
+    {value, _} = permit(Ctx, #{}),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = permission_denied}}, permit(Ctx, #{file => <<"docs/a.md">>})
+    ),
+    %% What was allowed first is what happens.
+    ?assertMatch({value, #{<<"flushed">> := 2}}, use(Ctx)),
+    file(Ctx, <<"docs/d.md">>, <<"more\n">>),
+    ?assertMatch({value, _}, permit(Ctx, #{file => <<"docs/d.md">>})),
+    ok = file:delete(filename:join([maps:get(tmp, Ctx), "docs", "a.md"])).
+
+somebody_elses_try(Ctx) ->
+    {ok, _, _, _} = person(Ctx, <<"try-method">>, method(<<"HoldMine">>, <<"m1">>, <<"4711">>)),
+    edit(Ctx, <<"m1">>, <<"4711 + 1">>),
+    ?assertMatch(
+        {[#{<<"turn">> := <<"q1">>, <<"on_top_of">> := [null]}], _}, plan(Ctx, #{})
+    ).
+
+somebody_elses_again(Ctx) ->
+    {value, _} = person(Ctx, <<"save-method">>, method(<<"HoldMine">>, <<"m9">>, <<"4711">>)),
+    {ok, _, _, _} = agent(Ctx, <<"eval">>, #{code => <<"HoldMine removeSelector: #m9">>}),
+    edit(Ctx, <<"m9">>, <<"4711 + 1">>),
+    ?assertMatch(
+        {[#{<<"turn">> := <<"q1">>, <<"on_top_of">> := [null]}], _}, plan(Ctx, #{})
+    ),
+    %% Once it is in the file, that is over.
+    {value, _} = permit(Ctx, #{}),
+    ?assertMatch({value, #{<<"flushed">> := 1}}, use(Ctx)),
+    edit(Ctx, <<"m9">>, <<"5">>),
+    ?assertMatch({[#{<<"on_top_of">> := []}], _}, plan(Ctx, #{})).
 
 removals(Ctx) ->
     edit(Ctx, <<"m1">>, <<"10">>),

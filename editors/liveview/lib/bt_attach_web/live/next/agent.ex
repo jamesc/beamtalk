@@ -143,6 +143,16 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp allowed?(%{assigns: assigns}),
     do: assigns[:role] == :owner and match?({:on, _}, Setting.status())
 
+  # What the agent has committed is no change under Git any more, and the branch can be new.
+  defp committed(%{assigns: %{view: :changes} = now} = socket, before) do
+    if commits(now.agent) == commits(before.agent), do: socket, else: Changes.load_git(socket)
+  end
+
+  defp committed(socket, _before), do: socket
+
+  defp commits(%{entries: entries}),
+    do: for(%{tool: "commit", state: :ok, id: id} <- entries, do: id)
+
   @doc "Take over a new snapshot."
   def take(socket, snapshot) do
     if allowed?(socket) do
@@ -156,6 +166,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
       # Another page asked something: that is what counts now.
       |> update(:agent_older, &if(snapshot.status == :idle, do: &1))
       |> update(:agent_whole, &MapSet.filter(&1, fn id -> is_map_key(parts, id) end))
+      |> committed(socket.assigns)
     else
       socket
     end
@@ -543,6 +554,22 @@ defmodule BtAttachWeb.Live.Next.Agent do
           {if(others == [], do: "Goes to the files", else: "From this conversation"),
            Enum.map(mine, &visible(&1.what))},
           {"Stays unsaved", Enum.map(left, &visible("#{&1.name}: #{&1.reason}"))}
+        ],
+        lines != [],
+        do: {:text, title, lines}
+  end
+
+  defp parts(%{operation: %{kind: :commit, changes: changes} = commit}, _socket) do
+    {mine, others} = Enum.split_with(changes, & &1.mine?)
+
+    for {title, lines} <- [
+          {if(commit.new_branch?, do: "To the new branch", else: "To the branch"),
+           [visible(commit.branch)]},
+          {"Message", commit.message |> lines() |> Enum.map(&visible/1)},
+          {"Not the agent's work alone", Enum.map(others, &visible(&1.what))},
+          {if(others == [], do: "Files", else: "From this conversation"),
+           Enum.map(mine, &visible(&1.what))},
+          {"Hooks that run and can change it", Enum.map(commit.hooks, &visible/1)}
         ],
         lines != [],
         do: {:text, title, lines}
@@ -1683,6 +1710,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
       <span class={["dot", @state]} title={state(@state)}></span><span class="sr">{state(@state)}: </span>
       <span>{length(@steps)} steps</span>
       <span class="mono mute">{Enum.join(@names, ", ")}</span>
+      <span :if={Enum.any?(@steps, &other_commit?/1)} class="small amber">not the commit you allowed</span>
       <span :if={word = word(@state)} class={["small", @state == :failed && "bad"]}>{@count} {word}</span>
     </span>
     """
@@ -1698,10 +1726,17 @@ defmodule BtAttachWeb.Live.Next.Agent do
       )}: </span>
       <span>{@entry.label}</span>
       <span class="mono mute">{visible(@entry.what)}</span>
+      <span :if={other_commit?(@entry)} class="small amber">not the commit you allowed</span>
       <span :if={word = word(@entry.state)} class={["small", @entry.state == :failed && "bad"]}>{word}</span>
     </span>
     """
   end
+
+  # The answer of the tool (`crates/beamtalk-mcp/src/server/tools/flush.rs`) says what differs.
+  defp other_commit?(%{tool: "commit", state: :ok, result: result}),
+    do: result =~ "The commit isn't what was allowed"
+
+  defp other_commit?(_step), do: false
 
   defp state(:running), do: "Running"
   defp state(:ok), do: "Done"
@@ -1824,14 +1859,21 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp special(%{kind: "beamtalk_toml"}),
     do: "With another dependency, the next build runs code from it."
 
-  defp special(%{cases: [_ | _] = cases}) do
-    Enum.map_join(cases, " ", fn
-      "removals" -> "Code is gone from the files, or has another name there."
-      "others_changes" -> "It saves changes that aren't from this conversation."
-    end)
-  end
+  defp special(%{cases: [_ | _] = cases, operation: operation}),
+    do: Enum.map_join(cases, " ", &case_of(&1, operation))
 
   defp special(_question), do: nil
+
+  defp case_of("removals", _save), do: "Code is gone from the files, or has another name there."
+
+  defp case_of("others_changes", %{kind: :commit}),
+    do: "It commits changes that aren't from this conversation."
+
+  defp case_of("others_changes", _save),
+    do: "It saves changes that aren't from this conversation."
+
+  defp case_of("main_branch", _commit),
+    do: "This is the main branch, or no remote says which one is."
 
   # The servers whose texts may be behind a question. Its own is in its heading.
   defp before(%{used: used, question: question}) do

@@ -48,7 +48,7 @@ impl OfflineTools {
 impl OfflineTools {
     /// Run lint checks on a `.bt` source file or directory.
     #[tool(
-        description = "Check .bt files, and .erl in native/, for style, redundancy and type problems. Edits answer with their findings, except in protocols and native/.",
+        description = "Check .bt files, and .erl in native/, for style and type problems. Edits answer with theirs, except in protocols and native/.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn lint(

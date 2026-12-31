@@ -50,7 +50,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
 
   # The keys of what the agent can do today. Whoever builds one of the cases adds its key here:
   # a switch without effect only confuses.
-  @shown ["files", "save", "beamtalk_toml", "running_files", "removals", "others_changes"]
+  @shown ~w(files save commit beamtalk_toml running_files removals others_changes main_branch)
 
   # The tests show all of them.
   defp shown do

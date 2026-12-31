@@ -167,6 +167,37 @@ defmodule BtAttach.Agent.PermissionTest do
       assert {:deny, _} = flush(%{"save" => :allow}, [], %{"tool_input" => "x"})
     end
 
+    test "a commit has its own key and cases" do
+      waiting = {:ok, %{kind: :commit, changes: [%{what: "a.md"}]}}
+
+      commit = fn may, cases, operation ->
+        request = %{
+          "tool_name" => "mcp__beamtalk__commit",
+          "tool_input" => %{"message" => "m", "files" => ["a.md"]},
+          :operation => operation,
+          :cases => cases
+        }
+
+        Permission.decide(request, :auto, MapSet.new(["commit", "save", :code]), [], [], may)
+      end
+
+      all = %{"commit" => :allow, "main_branch" => :allow, "others_changes" => :allow}
+      assert commit.(%{"save" => :allow}, [], waiting) == {:ask, "commit"}
+      assert commit.(all, ["main_branch", "others_changes"], waiting) == :allow
+      assert {:deny, _} = commit.(%{all | "commit" => :off}, [], waiting)
+      assert commit.(all, [], {:error, "No."}) == {:deny, "No."}
+      assert Permission.once?("commit")
+
+      for {key, says} <- [{"main_branch", "new_branch"}, {"others_changes", "commit"}] do
+        assert commit.(%{all | key => :ask}, [key], waiting) == {:ask, "commit"}
+        assert {:deny, why} = commit.(%{all | key => :off}, [key], waiting)
+        assert why =~ says
+
+        assert Permission.turned_off(%{tool: "commit", cases: [key]}, %{key => :off}) ==
+                 {:deny, why}
+      end
+    end
+
     test "what was turned off since the question is refused" do
       question = %{tool: "flush", file: nil, cases: ["removals"]}
       assert Permission.turned_off(question, %{"others_changes" => :off}) == nil

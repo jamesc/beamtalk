@@ -1482,6 +1482,7 @@ fn tool_router_registers_every_tool_exactly_once() {
         "rename_class",
         "rename_method",
         "flush",
+        "commit",
         "list_changes",
         "dirty_methods",
         "precheck_method",
@@ -1758,10 +1759,17 @@ async fn commit_uses_the_permit_and_says_what_a_hook_changed() {
         ..crate::client::ConnectionTerms::default()
     };
     for (differs, words) in [
-        (serde_json::Value::Null, vec!["Committed 0123456789ab on fix/it: src/a.bt"]),
+        (
+            serde_json::Value::Null,
+            vec!["Committed 0123456789ab on fix/it: src/a.bt"],
+        ),
         (
             serde_json::json!({"files": ["src/b.bt"], "message": true}),
-            vec!["isn't what was allowed", "differ: src/b.bt.", "message is another"],
+            vec![
+                "isn't what was allowed",
+                "differ: src/b.bt.",
+                "message is another",
+            ],
         ),
     ] {
         let reply = answer(differs);

@@ -770,7 +770,7 @@ impl RequestBuilder {
     }
 
     /// Build a `use-permit` request: carry out what somebody allowed the agent of this
-    /// connection, `"save"` as of now (ADR 0169 Amendment 6). It says no more than the kind:
+    /// connection, `"save"` or `"commit"` (ADR 0169 Amendment 6). It says no more than the kind:
     /// what is done stands in the permit.
     #[must_use]
     pub fn use_permit(kind: &str) -> serde_json::Value {
@@ -2085,6 +2085,7 @@ mod tests {
             RequestBuilder::nodes(),
             RequestBuilder::flush(FlushScope::Class("C"), true),
             RequestBuilder::use_permit("save"),
+            RequestBuilder::use_permit("commit"),
             RequestBuilder::changes(),
             RequestBuilder::unsaved_files(),
             RequestBuilder::info(),

@@ -61,6 +61,20 @@ defmodule BtAttach.Agent.ProjectFile do
     end
   end
 
+  @doc """
+  Whether the file `path` of `project` may go into a commit of the agent's: what it may not read
+  it can't publish either. One whose name can't be told may be such a file.
+  """
+  @spec open?(String.t(), Path.t() | nil) :: boolean()
+  def open?(path, project) do
+    is_binary(project) and told?(path) and
+      not ClosedFiles.closed_path?(
+        project,
+        path |> parts() |> Enum.join("/"),
+        ClosedFiles.patterns()
+      )
+  end
+
   # The limits of the workspace. The patterns are compared with each folder on the way.
   defp short?(path),
     do: byte_size(path) <= 1000 and length(:binary.matches(path, "/")) < 30

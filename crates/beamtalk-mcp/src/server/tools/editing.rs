@@ -104,7 +104,7 @@ impl BeamtalkMcp {
     ///
     /// Sends `browse-method-source`, which runs no code.
     #[tool(
-        description = "Read a method as it runs now, unsaved edits included, with its version for save_method. Runs no code.",
+        description = "Read a method as it runs now, with its version for save_method. Runs no code.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn read_method(
@@ -238,7 +238,7 @@ impl BeamtalkMcp {
     /// auto-prunes on workspace restart. Promote a successful spike by calling
     /// `save_method` with the same source.
     #[tool(
-        description = "Install a method for a trial: flush never writes it, and a restart drops it. To keep it, use save_method. It replaces whatever runs: read the method first. Body: the whole method, header included: \"withdraw: amount => ...\".",
+        description = "Install a method for a trial: flush never writes it, a restart drops it. It replaces whatever runs: read the method first. Body: the whole method, header included: \"withdraw: amount => ...\".",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn try_method(
@@ -438,7 +438,7 @@ impl BeamtalkMcp {
     /// Sends the `read-file` operation. A long text comes in parts of at most
     /// [`FILE_PART_MAX`] bytes, by whole lines.
     #[tool(
-        description = "Read a text file of the project, not code, unsaved edits included, with its version for change_file.",
+        description = "Read a text file of the project, not code, as edited, with its version for change_file.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn read_file(
@@ -473,7 +473,7 @@ impl BeamtalkMcp {
     /// Sends the `save-file` operation, which appends a `ChangeLog` entry of kind `file`
     /// that a later `flush` writes.
     #[tool(
-        description = "Change or add a text file of the project, not code. Only a later flush writes it; until then programs and tests read the old text. Refused if the file is no longer the one of base_version.",
+        description = "Change or add a text file of the project, not code. Programs and tests read the old text until a flush. Refused if the file is no longer the one of base_version.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn change_file(
@@ -703,7 +703,7 @@ impl BeamtalkMcp {
     /// review, never auto-rewritten. Memory-mutating only, joining
     /// `rename-class`/`remove-class` in the same Tier 2 flush gate.
     #[tool(
-        description = "Rename a method in the running system. Of its callers, only certain self and super sends change; change the rest yourself. Files change only with a flush with confirm_destructive. Instance side only.",
+        description = "Rename a method. Of its callers, only certain self and super sends change; change the rest yourself. Files change only with a flush with confirm_destructive. Instance side only.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn rename_method(
@@ -753,7 +753,7 @@ impl BeamtalkMcp {
     /// installs and nothing is recorded to the `ChangeLog` — this is a
     /// read-only "check before save" report of would-be-stale callers.
     #[tool(
-        description = "Compile an edited method without installing it, and report which other code it would break. Instance side only. Runs no code. Body: the whole method, header included: \"withdraw: amount => ...\".",
+        description = "Report which other code an edited method would break, without installing it. Instance side only. Runs no code. Body: the whole method, header included: \"withdraw: amount => ...\".",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn precheck_method(

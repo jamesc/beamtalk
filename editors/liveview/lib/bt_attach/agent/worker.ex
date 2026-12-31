@@ -454,8 +454,8 @@ defmodule BtAttach.Agent.Worker do
       # Never logged: the input can hold anything.
       {:said, %{"type" => "permission_request", "request_id" => id} = request} ->
         # What the file is takes a look at the disk, for which the conversation doesn't wait.
-        # So does what a save would write.
-        request = request |> ProjectFile.mark(state.project) |> Operation.mark()
+        # So does what a save or a commit would do.
+        request = request |> ProjectFile.mark(state.project) |> Operation.mark(state.project)
         state = planned(state, id, request)
         # The conversation can be busy with lending, and never waits for this process.
         may = {:may, self(), request, state.reading}
@@ -510,7 +510,8 @@ defmodule BtAttach.Agent.Worker do
 
   defp planned(state, _id, _request), do: state
 
-  @no_permit "Nothing was done: the workspace didn't take the permission. Try again."
+  @no_permit "Nothing was done: the workspace didn't take the permission. Try again, and only one " <>
+               "at a time."
 
   # The workspace hears of it first: the tool goes on as soon as it has the answer.
   defp tell(state, id, answer) do

@@ -1407,10 +1407,20 @@ defmodule BtAttach.WorkspaceRpcTest do
         entry.(%{"kind" => "class", "side" => "class"}),
         entry.(%{"kind" => "file", "files" => ["README.md"], "turn" => :null}),
         entry.(%{"kind" => "remove-method", "removes" => true, "on_top_of" => ["q0", :null]}),
-        entry.(%{"kind" => "rename-class", "old_class" => "Old", "removes" => true})
+        entry.(%{
+          "kind" => "rename-class",
+          "old_class" => "Old",
+          "removes" => true,
+          "files" => ["src/Old.bt", "src/Counter.bt", "src/uses.bt"]
+        })
       ]
 
-      skipped = [%{"class" => "Gone", "reason" => "destructive"}]
+      skipped = [
+        entry.(%{"kind" => "remove-class", "class" => "Gone", "files" => ["src/gone.bt"]})
+        |> Map.put("reason", "destructive"),
+        Map.put(entry.(%{}), "reason", "new class not flushed")
+      ]
+
       plan = %{"entries" => entries, "skipped" => skipped}
       mock_rpc(decode_asserting(fn request -> send(me, request) end, {:value, plan}))
 
@@ -1418,18 +1428,24 @@ defmodule BtAttach.WorkspaceRpcTest do
                Workspace.plan_save(%{"file" => "README.md"})
 
       assert_received %{"op" => "plan-save", "file" => "README.md"}
-      assert left == [%{name: "Gone", reason: "destructive"}]
+
+      assert left == [
+               %{
+                 name: "Gone, removed with its file src/gone.bt",
+                 reason: "a removal or a new name stays out of this save"
+               },
+               %{name: "Counter » up", reason: "new class not flushed"}
+             ]
 
       assert Enum.map(changes, & &1.what) ==
                [
                  "Counter class » up",
                  "README.md",
                  "Counter » up, removed",
-                 "Counter, until now Old"
+                 "Counter, until now Old, in src/Old.bt, src/Counter.bt, src/uses.bt"
                ]
 
-      assert Enum.map(changes, & &1.turn) == ["q1", nil, "q1", "q1"]
-      assert Enum.at(changes, 2).on_top_of == ["q0", nil]
+      assert Enum.map(changes, & &1.turns) == [["q1"], [nil], ["q1", "q0", nil], ["q1"]]
 
       mock_rpc(
         decode_asserting(fn request -> send(me, request) end, {:value, %{"kind" => "save"}})
@@ -1447,6 +1463,54 @@ defmodule BtAttach.WorkspaceRpcTest do
 
       mock_rpc(%{{:beamtalk_repl_ops, :request} => {:error, :closed}})
       assert {:error, _} = Workspace.permit("k1", "q1", {:save, %{}})
+    end
+
+    test "plan_commit/1 names the files and hands on what permit/3 needs" do
+      me = self()
+      operation = %{"message" => "Fix it", "tree" => "t1", "head" => "h1"}
+
+      file = fn path, change, turns ->
+        %{"path" => path, "change" => change, "turns" => turns}
+      end
+
+      mock_rpc(
+        decode_asserting(
+          fn request -> send(me, request) end,
+          {:value,
+           %{
+             "branch" => "fix/it",
+             "new_branch" => true,
+             "on_main" => false,
+             "files" => [
+               file.("a.md", "added", ["q1"]),
+               file.("b.md", "deleted", :null),
+               file.("c.bt", "changed", ["q1", "q2"])
+             ],
+             "hooks" => ["pre-commit"],
+             "operation" => operation
+           }}
+        )
+      )
+
+      assert {:ok, plan} = Workspace.plan_commit(%{"message" => "Fix it ", "files" => ["a.md"]})
+      assert_received %{"op" => "plan-commit", "message" => "Fix it ", "files" => ["a.md"]}
+
+      assert plan == %{
+               changes: [
+                 %{what: "a.md, new", turns: ["q1"]},
+                 %{what: "b.md, deleted", turns: nil},
+                 %{what: "c.bt", turns: ["q1", "q2"]}
+               ],
+               message: "Fix it",
+               branch: "fix/it",
+               new_branch?: true,
+               main?: false,
+               hooks: ["pre-commit"],
+               permit: operation
+             }
+
+      mock_rpc(%{{:beamtalk_repl_ops, :request} => {:error, :closed}})
+      assert {:error, _} = Workspace.plan_commit(%{})
     end
 
     test "revert_entries/1 sends the sequence numbers and reads what was left" do

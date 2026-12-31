@@ -44,7 +44,7 @@ impl BeamtalkMcp {
 
     /// Snapshot the live supervision tree (ADR 0092).
     #[tool(
-        description = "List the processes of the supervision tree, each with its parentPid.",
+        description = "List the processes of the supervision tree.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn supervision_tree(
@@ -82,7 +82,7 @@ impl BeamtalkMcp {
 
     /// List connected cluster nodes with shape-skew counts (ADR 0126 §8/§10).
     #[tool(
-        description = "List the connected BEAM nodes, each with how many classes differ from this node's.",
+        description = "List the connected BEAM nodes, with how many classes differ.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn nodes(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -124,7 +124,7 @@ impl BeamtalkMcp {
 
     /// Disable actor trace event capture (ADR 0069).
     #[tool(
-        description = "Stop recording actor sends. Statistics per class go on until disable_stats.",
+        description = "Stop recording actor sends. Counting goes on until disable_stats.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn disable_tracing(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -138,7 +138,7 @@ impl BeamtalkMcp {
 
     /// Record the per-class aggregates only (BT-5984).
     #[tool(
-        description = "Count and time actor sends per class and method, for actor_stats. Costs less than enable_tracing.",
+        description = "Count and time actor sends for actor_stats. Costs less than enable_tracing.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn enable_stats(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -168,7 +168,7 @@ impl BeamtalkMcp {
 
     /// Profile one expression and report its slow and hot methods (BT-6061).
     #[tool(
-        description = "Run code once and report the total time, and calls and time per method. Counts only actor sends. For tests, use test with profile.",
+        description = "Run code once and report its time, and calls and time per method. Counts only actor sends. For tests, use test with profile.",
         annotations(read_only_hint = false, destructive_hint = false),
         output_schema = rmcp::handler::server::common::schema_for_output::<ProfileRun>()
     )]

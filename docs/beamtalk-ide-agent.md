@@ -39,7 +39,8 @@ the line you click, and your comments stay.
   Asks first.
 - **When the agent asks:** what it asks you before it does it, and *Ask*, *Allow* or *Off* for
   [files and comments](#files-and-comments), `beamtalk.toml`, files that can run something, and
-  [saving](#saving), with a removal or with changes that aren't the agent's.
+  [saving](#saving) and [committing](#committing), with a removal, with changes that aren't the
+  agent's, or to the main branch.
 - **Connections:** [your own servers](#your-own-servers-linear-and-github).
 - **Closed files:** [files that the agent may not read](#files-that-hold-keys).
 - **Look:** light or dark, and the size of the text. That is kept in your browser, not in the file.
@@ -212,6 +213,10 @@ If the code is long, you have to open all of it before you can allow it. A quest
 waits as long as you like. The switch never answers it: the other mode counts from the
 next thing the agent wants to do.
 
+A turn ends after 30 minutes of work; waiting for you doesn't count, and the time starts
+over when the agent reads a message of yours. Set another limit
+in the [settings](#settings), with `turn_minutes = "60"` under `[agent]`, or with `BT_IDE_AGENT_TURN_MINUTES`.
+
 ## Files and comments
 
 The agent also changes comments of classes, and files that aren't code, such as `README.md`,
@@ -260,7 +265,8 @@ what Git ignores, `.git`, `_build`, anything outside the project or behind a lin
 The agent can save when you want that. It asks each time, in *Auto* too, and there is no *allow
 for this turn*. The question lists every change that would go to the files. A save writes all
 that waits, yours included; what isn't from this conversation stands first. If anything else
-waits by the time you answer, nothing is saved and the agent has to ask again.
+waits by the time you answer, nothing is saved and the agent has to ask again. A file that
+changed on disk meanwhile stays unsaved, while the others are saved.
 A changed file that isn't code it can save alone. So can you, with *Save* beside it under *Changes*.
 
 Three lines under `[agent.may]` decide, or three rows in the [settings](#settings):
@@ -269,14 +275,31 @@ Three lines under `[agent.may]` decide, or three rows in the [settings](#setting
 |---|---|
 | `save` | each save |
 | `removals` | a save by which a class or a method is gone from the files, or renamed |
-| `others_changes` | a save with a change that isn't from this conversation, or that was made on top of one |
+| `others_changes` | a save with a change that isn't from this conversation, or that was made on top of one, a try or an undone change included |
 
 It saves without a question only if `save` and those of the other two that apply are all on
 `"allow"`. One `"off"` refuses it.
 
-A turn ends after 30 minutes of work; waiting for you doesn't count, and the time starts
-over when the agent reads a message of yours. Set another limit
-in the [settings](#settings), with `turn_minutes = "60"` under `[agent]`, or with `BT_IDE_AGENT_TURN_MINUTES`.
+## Committing
+
+The agent can commit what is saved, and make a branch for it first. The question shows the branch,
+the message, the files, and which hooks of the repository will run. The commit has these files as they
+are on disk and no others; what you have staged stays staged. If a file, the branch or the last commit
+changes before it is made, nothing is committed and the agent has to ask again.
+
+It asks as for [saving](#saving), with these lines under `[agent.may]`:
+
+| | What it is about |
+|---|---|
+| `commit` | each commit, with its new branch |
+| `others_changes` | a commit with a file that isn't the agent's work alone: somebody else saved or edited it since the last commit, or the workspace was started again since |
+| `main_branch` | a commit to the main branch of the remote, and every commit if no remote says which branch that is |
+
+A hook can change a commit. Then the step says *not the commit you allowed*, and the answer names the
+files that differ. The commit stays.
+
+These are refused, whatever is set: changing a commit, going to another branch that exists, and a
+commit with [files that hold keys](#files-that-hold-keys). You can do that yourself.
 
 ## Model and effort
 

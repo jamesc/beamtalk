@@ -31,7 +31,8 @@ for itself. That is no protection: code that an agent evaluates can call these f
 the IDE puts down here what they allowed (`permit/4`, the operation `agent-permit`, `admin` too), and
 the agent's tool has it carried out with `use-permit`, which takes it (`use_permit/1`). So what
 happens is what stands here, and nothing that the agent sends. A permit is for one use, belongs to
-the question that is open, ends with it, and after a minute. A newer one of its kind replaces it.
+the question that is open, ends with it, and after a minute. Until then there is no second one of its
+kind: `use_permit/1` couldn't tell them apart.
 
 A new class whose definition is evaluated is no entry of the ChangeLog, so undoing a question
 leaves it. This server remembers which question it was evaluated for (`defined/0`), so that the IDE can
@@ -103,9 +104,9 @@ current(_Key, _Began) ->
 
 -doc """
 Allow the agent of `Key` to have `Operation` carried out once, while it works on `Turn`. `closed` if
-it doesn't any more.
+it doesn't any more, and `unused` if another permit of this kind is.
 """.
--spec permit(key(), turn(), atom(), operation()) -> ok | {error, closed}.
+-spec permit(key(), turn(), atom(), operation()) -> ok | {error, closed | unused}.
 permit(Key, Turn, Kind, Operation) when is_binary(Key), is_binary(Turn), is_atom(Kind) ->
     gen_server:call(?MODULE, {permit, Key, Turn, Kind, Operation}).
 
@@ -175,8 +176,13 @@ handle_call({close, Key}, _From, Permits) ->
 handle_call({permit, Key, Turn, Kind, Operation}, _From, Permits) ->
     case ets:lookup(?TABLE, Key) of
         [{_, Turn, _, _}] ->
-            Until = erlang:monotonic_time(millisecond) + ?PERMIT_MS,
-            {reply, ok, Permits#{{Turn, Kind} => {Operation, Until}}};
+            Now = erlang:monotonic_time(millisecond),
+            case Permits of
+                #{{Turn, Kind} := {_, Until}} when Now < Until ->
+                    {reply, {error, unused}, Permits};
+                _ ->
+                    {reply, ok, Permits#{{Turn, Kind} => {Operation, Now + ?PERMIT_MS}}}
+            end;
         _ ->
             {reply, {error, closed}, Permits}
     end;

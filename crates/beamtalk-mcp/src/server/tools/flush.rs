@@ -169,7 +169,7 @@ impl BeamtalkMcp {
     /// The IDE has asked the person about this very call, and `use-permit` carries out what
     /// they allowed, whatever the parameters say. Anyone else has Git itself.
     #[tool(
-        description = "Commit these saved files and no others, in the IDE. Never changes a commit or goes to an existing branch.",
+        description = "In the IDE only: commit these saved files and no others.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn commit(
@@ -243,7 +243,7 @@ impl BeamtalkMcp {
     /// `Workspace changes dirtyMethods`: the structured "what specifically has
     /// changed?" view.
     #[tool(
-        description = "List which methods have unsaved edits, by class. For the diffs, use list_changes.",
+        description = "List the methods with unsaved edits, by class.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn dirty_methods(&self) -> Result<CallToolResult, rmcp::ErrorData> {
