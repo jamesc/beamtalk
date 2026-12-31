@@ -65,7 +65,7 @@ filled_in_test() ->
             page => <<(?GITHUB)/binary, "&title=A%20%26%20b%3D%23&body=1%0A%C3%BC">>,
             text_left_out => false
         },
-        Filled(Hub, <<"A & b=#">>, <<"1\n\303\274">>)
+        Filled(Hub, <<"A & b=#">>, <<"1\nü"/utf8>>)
     ),
     ?assertEqual(#{page => ?GITHUB, text_left_out => false}, Filled(Hub, nil, nil)),
     ?assertEqual(
