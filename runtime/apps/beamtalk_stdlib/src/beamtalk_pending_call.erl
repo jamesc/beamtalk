@@ -114,14 +114,20 @@ check_no_limit(_Selector) ->
 %% receiver's error: a message that an actor only takes from itself, and a performed
 %% name with the wrong number of arguments.
 -spec check_question(term(), term()) -> ok.
-%% A `perform:` that is left after unwrapping has a name that is no Symbol.
-check_question(Selector, _Args) when
+%% A `perform:` that is left after unwrapping has a name that is no Symbol, or none at
+%% all, as in `perform: #perform:`.
+check_question(Selector, Args) when
     Selector =:= 'perform:';
     Selector =:= 'perform:withArguments:';
     Selector =:= 'perform:withArguments:timeout:'
 ->
+    Details =
+        case Args of
+            [Name | _] -> #{got => Name};
+            _ -> #{}
+        end,
     beamtalk_error:raise_type_error(
-        'Actor', 'ask:then:', <<"The message to ask with must be named by a Symbol">>
+        'Actor', 'ask:then:', <<"The message to ask with must be named by a Symbol">>, Details
     );
 check_question(Selector, Args) when is_atom(Selector), is_list(Args) ->
     Expected = beamtalk_class_builder:selector_arity(Selector),
