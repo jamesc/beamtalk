@@ -29,7 +29,7 @@ This directory contains documentation for **contributors and AI agents** working
 | [How the Language Is Built](language-internals.md) | What the compiler and runtime do behind each page of the language guide |
 | [State Threading in Codegen](state-threading.md) | How generated code carries state through loops, conditionals, handlers and folds, and what a fix there has to show |
 | [Actor State Cell](actor-state-cell.md) | How ADR 0137 keeps actor closures on live state: the sync-around-calls mechanism, `call_foreign/3`, verifier rules, costs and phase detail |
-| [Issues in Linear](issues.md) | States, labels, epics, what an agent-ready issue contains |
+| [Issues](issues.md) | Where they are, states, labels, epics, what an agent-ready issue contains |
 | [AGENTS.md](../../AGENTS.md) | The rules for every change, and which guide to read for which task |
 
 ### Language Documentation
@@ -97,7 +97,7 @@ docs/
 
 ## Questions or Feedback?
 
-- **For architecture decisions:** Open Linear issue with `Documentation` label
+- **For architecture decisions:** Open an issue of the type Documentation ([issues.md](issues.md))
 - **For DDD clarifications:** Reference [beamtalk-ddd-model.md](../beamtalk-ddd-model.md)
 - **For testing questions:** See [testing-strategy.md](testing-strategy.md)
 

@@ -14,7 +14,7 @@ CI, scripts and agents read it, so a pull request that changes it moves them all
 
 A repository is public, so anybody can write an issue or a comment. `show` says of each text whether
 its author may write to the repository, prints each line of it behind `| `, so that a text can't
-look like part of the answer, and shows characters that can't be seen as `<U+200B>`. Needs `gh` signed in, with push access to read who may write.
+look like part of the answer, and shows characters that can't be seen as `<U+200B>`. Needs `gh` signed in.
 """
 
 import argparse
@@ -71,6 +71,10 @@ REPO_RE = re.compile(r"([A-Za-z0-9-]+)/(?!\.{1,2}$)[A-Za-z0-9._-]+")
 UNSEEN = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")  # Unicode's categories without a picture
 # Characters with a category of their own that show nothing: fillers, blanks and variation selectors.
 BLANK_RE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]")
+
+
+# The languages a block of code may name. Not `math` and `mermaid`, which GitHub draws.
+LANGUAGES = ("beamtalk", "bash", "console", "diff", "elixir", "erlang", "json", "python", "rust", "sh", "text", "toml", "yaml")
 
 
 class IssueError(Exception):
@@ -237,6 +241,53 @@ def clean(text: str, mark: bool = True) -> str:
 
 def lines_of(text: str, mark: bool = True) -> list[str]:
     return [clean(line, mark) for line in re.split(r"\r\n|\r|\n", text)]
+
+
+def plain(text: str) -> str:
+    """Without the characters that can't be seen."""
+    return "\n".join(lines_of(text, mark=False))
+
+
+def harmless(text: str) -> str:
+    """A text for a public issue: nobody is mentioned, and nothing is hidden from a person who reads it.
+
+    What would hide or mention gets a space of no width. A block of code stays as it is, so that a command in it can
+    be copied. Its fences are written anew at the start of the line, so that GitHub sees the block where we do."""
+    lines, fence = [], ""
+    for line in plain(text).split("\n"):
+        mark = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
+        if fence:
+            if mark and mark.group(1).startswith(fence) and not mark.group(2).strip():
+                line, fence = fence, ""
+        elif mark and not ("`" in mark.group(2) and mark.group(1)[0] == "`"):
+            fence = mark.group(1)
+            language = mark.group(2).strip()
+            line = fence + (language if language in LANGUAGES else "")
+        else:
+            line = harmless_line(line)
+        lines.append(line)
+    return "\n".join([*lines, fence] if fence else lines)
+
+
+def harmless_line(line: str) -> str:
+    line = re.sub(r"@(?=[A-Za-z0-9])", "@\u200b", line)
+    line = re.sub(r"<(?=[A-Za-z/!?])", "<\u200b", line)  # HTML, comments
+    line = re.sub(r"&(?=#?\w+;)", "&\u200b", line)  # &#64;ann
+    # The definition of a link shows nothing, and a link or a picture hides its address and title.
+    line = re.sub(r"\](?=[:(\[])", "]\u200b", line)
+    line = re.sub(r"(?=(`{3,}|~{3,}))(?<![`~])", "\u200b", line)  # a block in a list or quote hides the words after its fence
+    if re.fullmatch(r"[\s>|:-]*-[\s|:-]*", line) and re.search("[|:]", line):
+        line = line.replace("-", "\u200b-", 1)  # the row that makes a table, which drops cells without a column
+    line = line.replace("$", "\uff04")  # maths can print in white or not at all; no space of no width stops it
+    line = re.sub(r"(?i)\bgithub(?=\.com/(?!(?:%s)/))" % "|".join(OWNERS), lambda m: m.group() + "\u200b", line)
+    # A name of somebody else's issue would leave a note there.
+    return re.sub(r"([\w.-]+)/([\w.-]+)#(?=[0-9])", lambda m: m.group() if m.group(1) in OWNERS else f"{m.group()[:-1]}\u200b#", line)
+
+
+def by_workflows(repo: Repo, which: str = "state=open") -> list[Json]:
+    """The issues that our own workflows wrote: the open ones, or `which` in GitHub's words."""
+    creator = urllib.parse.quote(WORKFLOW_BOT, safe="")
+    return [i for i in repo.pages(f"/issues?{which}&creator={creator}") if by_bot(i["user"]) and "pull_request" not in i]
 
 
 def quoted(text: str | None) -> list[str]:

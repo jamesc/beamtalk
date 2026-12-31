@@ -80,6 +80,8 @@ NOT_RUN = {
         "one link to a project; beamtalk_workspace_file_tests covers names on each platform",
     "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_sync_build_parity_tests.erl":
         "compares generated code; a subprocess only runs `beamtalk build`",
+    "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_test_runs_tests.erl":
+        "a second node, started through beamtalk_exec_port, whose own tests are run: nightly",
 }
 
 

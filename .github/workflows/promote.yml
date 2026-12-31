@@ -270,17 +270,20 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      issues: write # the Bug, when our issues are on GitHub (.github/issue-tracker.json)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
+            .github/issue-tracker.json
             scripts/ci/bt-ci
             scripts/ci/ci_tool/
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - name: File a Linear Bug
+      - name: File a Bug
         env:
+          GH_TOKEN: ${{ github.token }}
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
           TAG: ${{ github.event.client_payload.tag }}
           REFUSAL: ${{ needs.verify.outputs.refusal }}

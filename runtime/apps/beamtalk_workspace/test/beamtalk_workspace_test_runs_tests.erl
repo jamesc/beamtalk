@@ -60,6 +60,7 @@ own_program_test_() ->
          || {Title, Case} <- [
                 {"tests in a program of their own", fun own_program/1},
                 {"beside a running application they are in their own", fun beside_application/1},
+                {"it says the same of a failure as the workspace", fun same_details/1},
                 {"a program of tests that ends early", fun ended_early/1},
                 {"a stopped run ends its program", fun own_stopped/1},
                 {"without a helper it says where they can run", fun no_helper/1}
@@ -491,11 +492,6 @@ own_program(#{temp := Temp} = Workspace) ->
             },
             run(#{<<"class">> => <<"Bt7497OwnTest">>, <<"program">> => <<"own">>})
         ),
-        %% The same tests as here, with the same details.
-        One = #{<<"class">> => <<"Bt7497OneTest">>},
-        #{<<"program">> := <<"running">>, <<"tests">> := Here} = run(One),
-        #{<<"tests">> := There} = run(One#{<<"program">> => <<"own">>}),
-        ?assertEqual(untimed(Here), untimed(There)),
         ?assertEqual({ok, ["ebin"]}, file:list_dir(Temp))
     after
         unregister(bt7497_taken),
@@ -517,6 +513,11 @@ beside_application(_) ->
         Ran orelse application:stop(sasl),
         application:unset_env(beamtalk_workspace, project_application)
     end.
+same_details(_) ->
+    One = #{<<"class">> => <<"Bt7497OneTest">>},
+    #{<<"program">> := <<"running">>, <<"tests">> := Here} = run(One),
+    #{<<"tests">> := There} = run(One#{<<"program">> => <<"own">>}),
+    ?assertEqual(untimed(Here), untimed(There)).
 
 untimed(Tests) -> [maps:remove(<<"duration">>, Test) || Test <- Tests].
 
