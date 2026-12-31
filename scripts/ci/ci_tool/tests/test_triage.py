@@ -23,6 +23,7 @@ RUN_URL = "https://github.com/jamesc/shelf/actions/runs/5"
 FOOTER = f"_Automated triage by ci-triage.yml for {RUN_URL}_"
 SECRET = "very-secret-token-0123456789"
 LATELY, LONG_AGO = "2026-12-28T00:00:00Z", "2026-12-01T00:00:00Z"
+SINCE = "2026-12-30T11:00:00Z"  # after the comments of the made-up issues
 GITHUB = core.REPO_ROOT / ".github"
 
 
@@ -84,6 +85,18 @@ class Known(unittest.TestCase):
                            lists={"/issues/4/comments": [said(EVE, "evil"), said(ANN, "good"), said(None, "evil"), said(BOT, "run")]})
         self.assertEqual([i["number"] for i in found], [4])
         self.assertEqual([c["body"] for c in found[0]["comments"]], ["good", "run"])
+
+    def test_the_comments_of_other_issues_are_only_counted(self):
+        self.assertEqual(self.known(issue(1, user=ANN, comments=2))[0]["comments_not_shown"], 2)
+
+    def test_reads_the_comments_of_one_issue_without_those_of_strangers(self):
+        gh = FakeGitHub(issue(1, user=ANN), lists={"/issues/1/comments": [said(EVE, "evil"), said(None, "evil"), said(BOT, "run 5\nmore"), said(ANN, "ok")]})
+        code, out, _ = ask(gh, "read", "comments", "1", GITHUB_REPOSITORY=REPO)
+        self.assertEqual(code, 0)
+        self.assertNotIn("evil", out)
+        for text in ("| run 5\n| more\n", "| ok\n"):
+            self.assertIn(text, out)
+        self.assertEqual(gh.writes, [])
 
     def test_texts_are_cut_and_can_be_seen(self):
         found = self.known(issue(1, title="a\u202eb", body="x" * 9000 + "\u200b"))
@@ -172,13 +185,20 @@ class File(unittest.TestCase):
         self.file(gh, finding(), on(3, "reopen"))
         self.assertEqual(gh.issues[3]["state"], "open")
         for number in (3, 4):
-            gh.issues[number] |= {"state": "closed", "closed_at": LATELY, "state_reason": "completed"}
+            gh.issues[number] |= {"state": "closed", "closed_at": SINCE, "state_reason": "completed"}
         gh.writes.clear()
         self.assertEqual(self.file(gh, finding(), on(3, "reopen"))[:2],
                          (0, "- #4 was filed before: lint: regression, filed\n- #3 has the comment already: done\n"))
         self.assertEqual(gh.writes, [])
         # Another failure with the title of a closed issue is a new one.
         self.assertIn("#5 filed", self.file(gh, finding(body="Something else"))[1])
+
+    def test_a_run_opens_an_issue_again_only_once_whatever_the_agent_says(self):
+        gh = FakeGitHub(issue(3, user=BOT, state="closed", closed_at=LATELY))
+        self.file(gh, on(3, "reopen"))
+        gh.issues[3] |= {"state": "closed", "closed_at": SINCE, "state_reason": "completed"}
+        self.assertIn("it stays closed", self.file(gh, on(3, "reopen", body="In other words"))[1])
+        self.assertEqual(gh.issues[3]["state"], "closed")
 
     def test_comments_and_opens_again(self):
         gh = FakeGitHub(issue(1), issue(2, user=BOT, state="closed", closed_at=LATELY))

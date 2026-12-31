@@ -103,7 +103,7 @@ a person, so without it your comments look hand-written.
 ## Filing and finishing
 
 - Look in `triage/known-issues.json` first, for the job name, the panic text and the seed or crash hash. If a
-  known issue is about the same failure, read its `comments`. Action `nothing` when it already covers this same
+  known issue is about the same failure, read its `comments` (`triage read comments <number>` if they aren't shown). Action `nothing` when it already covers this same
   failure (same panic text, seed or crash file) or links this run: nightly runs fail the same way until the
   bug is fixed, and a repeat adds noise. `comment` only with new information, and `reopen` if the issue is
   closed but the failure is back on a commit after that. Then keep it short. Never file a duplicate.
@@ -120,7 +120,8 @@ a person, so without it your comments look hand-written.
 Your answer is a list `findings` with at least one entry: one for each failed job or distinct failure, in the fields that
 the schema gives. You can't write an issue yourself: a later job checks each entry and files it, in a
 **public** repository. Read `triage/known-issues.json` with the Read tool. It has the open issues and those closed in
-the last 7 days: `number`, `title`, `state`, `closed_at`, `labels`, `body` and, where it matters, `comments`.
+the last 7 days: `number`, `title`, `state`, `closed_at`, `labels`, `body` and
+`comments`. An issue with `comments_not_shown` has that many comments: read them with `triage read comments <number>`.
 Texts are cut, and issues by people from outside are left out.
 
 - `action`: `file` for a new issue, `comment` or `reopen` for a known one (its number in `issue`),

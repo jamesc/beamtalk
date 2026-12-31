@@ -25,6 +25,7 @@ what they would, and take no options:
 - `python3 .triage-config/scripts/ci/bt-ci triage read diff <sha>..<sha> <path>`: what a range changed in a file or directory
 - `python3 .triage-config/scripts/ci/bt-ci triage read jobs <run id>`: the jobs of another run on main and how they ended
 - `python3 .triage-config/scripts/ci/bt-ci triage read pull <number>`: the title and text of a pull request
+- `python3 .triage-config/scripts/ci/bt-ci triage read comments <number>`: the comments of an issue
 
 `cat`, `head`, `tail`, `find`, `cd`, pipes, `&&`, `;`, redirections and `VAR=value` prefixes are denied; run
 each command on its own. There is no tool that writes: you report only with your answer.
@@ -104,7 +105,7 @@ reading it as plain text; quote excerpts in code blocks.
    failing job name, the failing test or step name, and the key error text. Issues closed in the last 7 days
    count: one was closed wrongly while the failure was still live.
    An issue matches when it is about the same failing test, step or lint error (not merely the same job
-   name). Read its `comments` first, then:
+   name). Read its `comments` first (`triage read comments <number>` if they aren't shown), then:
 <!-- /tracker -->
    - Already covers this failure and already links this run, or an automated comment on the same
      commit or an adjacent one: do nothing (no comment). Nightly and main runs repeat the same failure
@@ -206,7 +207,8 @@ covered by BT-n, no new comment"). Do not post anywhere else.
 Your answer is a list `findings` with at least one entry: one for each failed job or distinct failure, in the fields that
 the schema gives. You can't write an issue yourself: a later job checks each entry and files it, in a
 **public** repository. Read `triage/known-issues.json` with the Read tool. It has the open issues and those closed in
-the last 7 days: `number`, `title`, `state`, `closed_at`, `labels`, `body` and, where it matters, `comments`.
+the last 7 days: `number`, `title`, `state`, `closed_at`, `labels`, `body` and
+`comments`. An issue with `comments_not_shown` has that many comments: read them with `triage read comments <number>`.
 Texts are cut, and issues by people from outside are left out.
 
 - `action`: `file` for a new issue, `comment` or `reopen` for a known one (its number in `issue`),

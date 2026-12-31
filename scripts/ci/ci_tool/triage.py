@@ -16,6 +16,7 @@ and `file`, in a job without an agent, checks each finding again and files it.
   read log A..B | commit SHA      what happened in the repository, for the agent: it gets neither `git` nor
   read diff A..B PATH             `gh`, as an option of theirs writes files (`git log --output`), prints the
   read jobs RUN | pull NUMBER     keys (`gh --jq env`) or sends them away (`gh api --hostname`)
+  read comments NUMBER            the comments of an issue that `known` gives only the number of
   split --execution FILE          the agent's findings into $GITHUB_OUTPUT: `findings`, without those
                                   about security, and `held`, their number
   file --run-url U --workflow W   file, comment or reopen, from the findings in $FINDINGS; exits 1 if
@@ -24,7 +25,8 @@ and `file`, in a job without an agent, checks each finding again and files it.
 The keys that `split` looks for are those that got into a text by accident. It is no protection from an
 agent that wants to hide one, so the agent must not get at a key in the first place.
 
-A repeated run writes nothing twice: what it writes ends with a line that names the triaged run.
+What is written ends with a line that names the triaged run. So the same findings are never filed twice, and
+a run opens an issue again only once, also if the agent is asked a second time and answers in other words.
 """
 
 import argparse
@@ -127,12 +129,19 @@ def known_issues(repo: Repo, now: datetime) -> tuple[list[Json], int]:
         entry = {"number": issue["number"], "title": plain(issue["title"]), "state": issue["state"],
                  "closed_at": issue.get("closed_at"), "labels": issues.label_names(issue),
                  "body": plain(issue.get("body") or "")[:MAX_KNOWN_BODY]}
-        # Only what triage files gets comments that matter here: a run, a narrower range.
+        # Triage comments mostly on what it filed. For the others, asking would take a request for each issue.
         if issue.get("comments") and (by_bot(issue["user"]) or issue["title"].startswith("Flaky:")):
             entry["comments"] = [{"at": c["created_at"], "body": plain(c["body"] or "")[:MAX_KNOWN_BODY]}
-                                 for c in repo.pages(f"/issues/{issue['number']}/comments") if issues.stays(repo, c["user"])][-MAX_COMMENTS:]
+                                 for c in comments_that_stay(repo, issue["number"])]
+        elif issue.get("comments"):
+            entry["comments_not_shown"] = issue["comments"]
         known.append(entry)
     return known, strangers
+
+
+def comments_that_stay(repo: Repo, number: int) -> list[Json]:
+    """The last comments of an issue by people who may write here and by our own workflows."""
+    return [c for c in repo.pages(f"/issues/{number}/comments") if issues.stays(repo, c["user"])][-MAX_COMMENTS:]
 
 
 # ─── The agent's answer ─────────────────────────────────────────────────────
@@ -256,9 +265,11 @@ def file_one(repo: Repo, finding: Json, footer: str, own: list[Json], now: datet
     # What a person wrote, or closed as not planned or a duplicate, a person opens again.
     if issue.get("state_reason") not in (None, "completed") or not (by_bot(issue["user"]) or issue["title"].startswith("Flaky:")):
         return comment_on(repo, number, body, "commented, a person has to reopen it", result)
-    # A run that is repeated leaves it closed if a person has closed it again.
-    if not commented(repo, number, body):
-        repo.call(f"/issues/{number}", "PATCH", {"state": "open", "state_reason": "reopened"})
+    # Closed after this run commented: a person has looked at it since, so a repeated run leaves it closed.
+    if any(by_bot(c["user"]) and (c["body"] or "").rstrip().endswith(footer) and c["created_at"] < (issue.get("closed_at") or "")
+           for c in repo.pages(f"/issues/{number}/comments")):
+        return comment_on(repo, number, body, "commented, closed since this run was here, so it stays closed", result)
+    repo.call(f"/issues/{number}", "PATCH", {"state": "open", "state_reason": "reopened"})
     return comment_on(repo, number, body, "reopened", result)
 
 
@@ -266,12 +277,8 @@ def same(there: str | None, body: str) -> bool:
     return (there or "").replace("\r\n", "\n").strip() == body.strip()
 
 
-def commented(repo: Repo, number: int, body: str) -> bool:
-    return any(by_bot(c["user"]) and same(c["body"], body) for c in repo.pages(f"/issues/{number}/comments"))
-
-
 def comment_on(repo: Repo, number: int, body: str, done: str, result: str) -> str:
-    if commented(repo, number, body):
+    if any(by_bot(c["user"]) and same(c["body"], body) for c in repo.pages(f"/issues/{number}/comments")):
         return f"#{number} has the comment already: {result}"
     repo.call(f"/issues/{number}/comments", "POST", {"body": body})
     return f"#{number} {done}: {result}"
@@ -323,6 +330,13 @@ def pull(repo: Repo, number: int) -> list[str]:
     return [f"#{number}, {merged}", *issues.quoted(found["title"]), "|", *issues.quoted(found.get("body"))]
 
 
+def comments(repo: Repo, number: int) -> list[str]:
+    lines = []
+    for said in comments_that_stay(repo, number):
+        lines += [f"{said['created_at']}, {issues.login_of(said['user'])}:", *issues.quoted(said["body"])]
+    return lines or [f"#{number} has no comment by somebody who may write here"]
+
+
 # ─── Reproducing ────────────────────────────────────────────────────────────
 
 
@@ -372,6 +386,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     diff.add_argument("path")
     look.add_parser("jobs").add_argument("number", type=int)
     look.add_parser("pull").add_argument("number", type=int)
+    look.add_parser("comments").add_argument("number", type=int)
     part = sub.add_parser("split")
     part.add_argument("--execution", required=True)
     part.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
@@ -394,9 +409,9 @@ def run(args: argparse.Namespace, gh: core.GhRunner = subprocess.run, now: datet
             known, strangers = known_issues(Repo(args.repo, gh), now)
             Path(args.out).write_text(json.dumps(known, indent=1, ensure_ascii=False), encoding="utf-8")
             core.out(f"{len(known)} known issues, {strangers} by others left out")
-        elif args.cmd == "read" and args.what in ("jobs", "pull"):
+        elif args.cmd == "read" and args.what in ("jobs", "pull", "comments"):
             repo = Repo(os.environ.get("GITHUB_REPOSITORY") or issues.DEFAULT_REPO, gh)
-            core.out(*(jobs_of if args.what == "jobs" else pull)(repo, args.number))
+            core.out(*{"jobs": jobs_of, "pull": pull, "comments": comments}[args.what](repo, args.number))
         elif args.cmd in ("read", "reproduce"):
             env = {name: value for name, value in os.environ.items() if name in KEPT}
             if args.cmd == "read":
