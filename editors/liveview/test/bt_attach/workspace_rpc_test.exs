@@ -1547,7 +1547,7 @@ defmodule BtAttach.WorkspaceRpcTest do
              "remote" => "origin",
              "address" => "https://github.com/ada/bank.git",
              "main" => "main",
-             "commits" => [commit, %{commit | "id" => "ff", "turn" => :null}],
+             "commits" => [commit, Map.merge(commit, %{"id" => "ff", "turn" => :null, "more" => true})],
              "top" => "/p",
              "prefix" => "sub/",
              "hooks" => ["pre-push"],
@@ -1562,7 +1562,7 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert plan == %{
                changes: [
                  %{id: "0123456789", what: "0123456789 Fix", turns: ["q1"], files: ["a.md"]},
-                 %{id: "ff", what: "ff Fix", turns: nil, files: ["a.md"]}
+                 %{id: "ff", what: "ff Fix, and more text", turns: nil, files: ["a.md"]}
                ],
                title: "Fix it",
                text: nil,

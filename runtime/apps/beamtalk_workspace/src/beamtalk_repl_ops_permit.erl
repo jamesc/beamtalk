@@ -146,10 +146,12 @@ handle_term(<<"plan-push">>, Params, _Msg, _SessionPid) ->
                 #{
                     <<"id">> => Id,
                     <<"subject">> => Subject,
+                    <<"more">> => More,
                     <<"turn">> => turns(Question),
                     <<"files">> => Files
                 }
-             || #{id := Id, subject := Subject, question := Question, files := Files} <- Commits
+             || #{id := Id, subject := Subject, more := More, question := Question, files := Files} <-
+                    Commits
             ],
             <<"top">> => Top,
             <<"prefix">> => Prefix,
@@ -367,6 +369,7 @@ operation(push, #{<<"head">> := Head, <<"commits">> := [Head | _] = Commits} = O
         {ok, Branch} ?= text(<<"branch">>, Given(<<"branch">>)),
         {ok, Remote} ?= text(<<"remote">>, Given(<<"remote">>)),
         {ok, Address} ?= text(<<"address">>, Given(<<"address">>)),
+        {ok, Mark} ?= text(<<"address_mark">>, Given(<<"address_mark">>)),
         {ok, Ids} ?= texts(<<"commits">>, Commits),
         {ok, Options} ?= sign_in(Operation),
         {ok, {
@@ -376,6 +379,7 @@ operation(push, #{<<"head">> := Head, <<"commits">> := [Head | _] = Commits} = O
                 branch => Branch,
                 remote => Remote,
                 address => Address,
+                address_mark => Mark,
                 head => Head,
                 commits => Ids
             },

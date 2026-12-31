@@ -83,6 +83,8 @@ with_project(Selector, Fun) ->
             env => (no_questions())#{
                 %% The first one is for git 2.45 and later. No protocol is named by "".
                 <<"GIT_NO_LAZY_FETCH">> => <<"1">>,
+                %% `git replace` would show another commit than the one that a push sends.
+                <<"GIT_NO_REPLACE_OBJECTS">> => <<"1">>,
                 <<"GIT_ALLOW_PROTOCOL">> => <<>>
             }
         })
@@ -183,10 +185,14 @@ page(true, Branch, Remote, Main, Project) ->
     hidden := [binary()],
     env := #{binary() => binary()},
     ask_ms := pos_integer(),
-    push_ms := pos_integer()
+    push_ms := pos_integer(),
+    push_options => none
 }.
-%% What the remote says now; each is left out when it doesn't.
--type theirs() :: #{main => binary(), main_commit => binary(), commit => binary()}.
+%% What the remote says now; each is left out when it doesn't. `stands_for` is the branch that a
+%% push to this one would move there, if it is only another name of it.
+-type theirs() :: #{
+    main => binary(), main_commit => binary(), commit => binary(), stands_for => binary()
+}.
 
 %%% ============================================================================
 %%% The push
@@ -221,7 +227,8 @@ push(Branch, Options, Project) ->
         %% The remote's own word: what is noted here can be old, or a guess.
         Main = maps:get(main, Theirs, nil),
         Answer = #{branch => Branch, remote => Remote, main => Main},
-        case (Main =:= nil orelse Main =:= Branch) andalso not maps:get(main_too, Options, false) of
+        ToMain = Main =:= nil orelse maps:get(stands_for, Theirs, Branch) =:= Main,
+        case ToMain andalso not maps:get(main_too, Options, false) of
             true ->
                 {ok, Answer#{pushed => false, page => nil}};
             false ->
@@ -437,6 +444,8 @@ told(Line, Ref, Acc) ->
     case binary:split(Line, <<"\t">>) of
         [<<"ref: refs/heads/", Main/binary>>, <<"HEAD">>] ->
             Acc#{main => Main};
+        [<<"ref: ", Other/binary>>, Ref] ->
+            Acc#{stands_for => iolist_to_binary(string:replace(Other, <<"refs/heads/">>, <<>>))};
         [Commit, Of] when Of =:= Ref; Of =:= <<"HEAD">> ->
             Key =
                 case Of of
@@ -499,6 +508,11 @@ fetch_only(Main, #{remote := Remote, asked := Asked} = Target, #{dir := Dir} = P
 -spec send(binary(), target(), beamtalk_git:project()) ->
     {ok, binary()} | {error, #beamtalk_error{}}.
 send(From, #{branch := Branch, remote := Remote} = Target, #{dir := Dir}) ->
+    Without =
+        case Target of
+            #{push_options := none} -> [<<"-c">>, <<"push.pushOption=">>];
+            _ -> []
+        end,
     Args = [
         <<"push">>,
         <<"--porcelain">>,
@@ -510,7 +524,8 @@ send(From, #{branch := Branch, remote := Remote} = Target, #{dir := Dir}) ->
         Remote,
         <<From/binary, ":refs/heads/", Branch/binary>>
     ],
-    case beamtalk_git:run_git_in(git_push, Args, Dir, limits(Target, maps:get(push_ms, Target))) of
+    Limits = limits(Target, maps:get(push_ms, Target)),
+    case beamtalk_git:run_git_in(git_push, Without ++ Args, Dir, Limits) of
         {ok, Output, 0} ->
             {ok, Output};
         {ok, Output, _} ->

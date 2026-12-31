@@ -565,7 +565,7 @@ impl OfflineTools {
 impl BeamtalkMcp {
     /// Get documentation for a Beamtalk class or Erlang module.
     #[tool(
-        description = "Documentation of a Beamtalk class or an Erlang module. To find a class, use search_classes.",
+        description = "Documentation of a class or an Erlang module. To find a class, use search_classes.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn docs(

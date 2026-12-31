@@ -91,7 +91,7 @@ impl OfflineTools {
 
     /// Return aggregated diagnostic counts for a Beamtalk package without per-diagnostic detail.
     #[tool(
-        description = "Count the diagnostics of .bt files by category and severity, and how much is typed.",
+        description = "Count diagnostics of .bt files by category and severity, and how much is typed.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn diagnostic_summary(

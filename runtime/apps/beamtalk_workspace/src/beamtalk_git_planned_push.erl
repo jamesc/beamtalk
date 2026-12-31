@@ -34,20 +34,27 @@ branch is at by then.
 -export([plan/2, push/2]).
 -export_type([request/0, allowed/0]).
 
+-ifdef(TEST).
+-export([address_mark/2, is_address/2]).
+-endif.
+
 -type request() :: #{title := binary() | nil, text := binary() | nil}.
 %% The request, and what it was looked at with. `commits` are the ids, the newest first.
+%% `address_mark` stands for the address with the parts that `address` leaves out.
 -type allowed() :: #{
     title := binary() | nil,
     text := binary() | nil,
     branch := binary(),
     remote := binary(),
     address := binary(),
+    address_mark => binary(),
     head := binary(),
     commits := [binary()]
 }.
 -type commit() :: #{
     id := binary(),
     subject := binary(),
+    more := boolean(),
     question := binary() | unknown,
     files := [binary()]
 }.
@@ -60,8 +67,9 @@ branch is at by then.
 
 -doc """
 What `push/2` would send now, the newest commit first. The paths of `files` are those in the
-repository, whose folder is `top`; those that begin with `prefix` are in the project. `address` is without a sign-in, and `hooks` is `pre-push` if
-the repository has one.
+repository, whose folder is `top`; those that begin with `prefix` are in the project. `address` is
+without a sign-in. `more` says whether the message of the commit goes on after its `subject`. `hooks`
+are those of a push that the repository has.
 """.
 -spec plan(request(), options()) ->
     {ok, #{
@@ -76,15 +84,20 @@ the repository has one.
 plan(Request, Options) ->
     beamtalk_git_remote:with_project(?OP, fun(Project) ->
         maybe
-            {ok, _Target, Main, Allowed} ?= look(Request, Options, Project),
+            {ok, Target, Main, Allowed} ?= look(Request, Options, Project),
             Now = beamtalk_git:renewed(Project),
             {ok, Top} ?= git([<<"rev-parse">>, <<"--show-toplevel">>], Now),
             #{commits := Ids} = Allowed,
             {ok, Subjects} ?= subjects(Ids, Now),
             {ok, Commits} ?= each(fun(Id) -> commit(Id, Subjects, Now) end, Ids),
-            {ok, Hooks} ?= beamtalk_git_planned_commit:hooks([<<"pre-push">>], Now),
+            {ok, Hooks} ?=
+                beamtalk_git_planned_commit:hooks(
+                    [<<"pre-push">>, <<"reference-transaction">>], Now
+                ),
             {ok, #{
-                allowed => Allowed,
+                allowed => Allowed#{
+                    address_mark => address_mark(Target, crypto:strong_rand_bytes(16))
+                },
                 main => Main,
                 top => line(Top),
                 prefix => maps:get(prefix, Project),
@@ -112,12 +125,14 @@ is whether the text was too long for such a link.
         text_left_out := boolean()
     }}
     | {error, changed | #beamtalk_error{}}.
-push(#{commits := Ids, head := Head} = Allowed, Options) ->
+push(#{commits := Ids, head := Head, address_mark := Mark} = Allowed, Options) ->
     Request = maps:with([title, text], Allowed),
     Result = beamtalk_git_remote:with_project(?OP, fun(Project) ->
         maybe
             {ok, Target, Main, #{commits := Now} = Found} ?= look(Request, Options, Project),
-            true ?= maps:remove(commits, Found) =:= maps:remove(commits, Allowed),
+            true ?=
+                maps:remove(commits, Found) =:= maps:without([commits, address_mark], Allowed),
+            true ?= is_address(Target, Mark),
             %% Fewer are the same push: somebody else has sent some of them meanwhile.
             [] ?= Now -- Ids,
             {ok, Output} ?= beamtalk_git_remote:send(Head, Target, Project),
@@ -145,16 +160,16 @@ note_upstream(#{branch := Branch, remote := Remote}, Project) ->
 
 -spec look(request(), options(), beamtalk_git:project()) ->
     {ok, beamtalk_git_remote:target(), binary(), allowed()} | {error, #beamtalk_error{}}.
-look(#{title := Title, text := Text}, Options, Project0) ->
-    %% `git replace` would show another commit than the one that is sent.
-    #{env := Env} = Project0,
-    Project = Project0#{env := Env#{<<"GIT_NO_REPLACE_OBJECTS">> => <<"1">>}},
+look(#{title := Title, text := Text}, Options, Project) ->
     maybe
         ok ?= short_enough(Title, ?MAX_TITLE_BYTES, <<"title">>),
         ok ?= short_enough(Text, ?MAX_TEXT_BYTES, <<"text">>),
         {ok, Branch} ?= checked_out(Project),
-        {ok, #{remote := Remote, address := Address} = Target} ?=
+        {ok, #{remote := Remote, address := Address} = Target0} ?=
             beamtalk_git_remote:target(Branch, Options, Project),
+        ok ?= clear_address(Address),
+        %% One could have the server open or merge the pull request.
+        Target = Target0#{push_options => none},
         {ok, Theirs} ?= beamtalk_git_remote:ask_remote(Target, Project),
         Now = beamtalk_git:renewed(Project),
         {ok, Main, Base} ?= not_main(Branch, Remote, Theirs),
@@ -191,6 +206,37 @@ checked_out(Project) ->
         Found -> Found
     end.
 
+%% Behind an `@` in the path another host could seem to stand: what is before it isn't shown.
+-spec clear_address(binary()) -> ok | {error, #beamtalk_error{}}.
+clear_address(Address) ->
+    maybe
+        [_Scheme, Rest] ?= binary:split(Address, <<"://">>),
+        [_Host, Path] ?= binary:split(Rest, [<<"/">>, <<"?">>, <<"#">>]),
+        true ?= binary:match(Path, <<"@">>) =/= nomatch,
+        {error,
+            refused(<<
+                "the address of the remote has an @ in its path, so it can't be shown safely. "
+                "The person can push"
+            >>)}
+    else
+        _ -> ok
+    end.
+
+%% Tells whether the address is still the same, with the parts that nobody is shown.
+-spec address_mark(#{address := binary(), _ => _}, binary()) -> binary().
+address_mark(#{address := Address}, Salt) ->
+    binary:encode_hex(<<Salt/binary, (crypto:mac(hmac, sha256, Salt, Address))/binary>>).
+
+-spec is_address(#{address := binary(), _ => _}, binary()) -> boolean().
+is_address(Target, <<Salt:32/binary, _/binary>> = Mark) ->
+    try binary:decode_hex(Salt) of
+        Bytes -> address_mark(Target, Bytes) =:= Mark
+    catch
+        error:badarg -> false
+    end;
+is_address(_Target, _Mark) ->
+    false.
+
 %% The remote's default branch, which isn't this one, and its newest commit.
 -spec not_main(binary(), binary(), map()) ->
     {ok, binary(), binary()} | {error, #beamtalk_error{}}.
@@ -201,6 +247,16 @@ not_main(Branch, Remote, #{main := Branch}) ->
             " is the main branch of ",
             (beamtalk_git:printable(Remote))/binary,
             ". Only the person pushes there. Commit to a new branch"
+        >>)};
+not_main(Branch, Remote, #{stands_for := Other}) ->
+    {error,
+        refused(<<
+            (beamtalk_git:printable(Branch))/binary,
+            " is another name of ",
+            (beamtalk_git:printable(Other))/binary,
+            " on ",
+            (beamtalk_git:printable(Remote))/binary,
+            ". Commit to a new branch"
         >>)};
 not_main(_Branch, _Remote, #{main := Main, main_commit := Commit}) ->
     {ok, Main, Commit};
@@ -255,26 +311,36 @@ commits(Head, Theirs, Project) ->
     end.
 
 -spec subjects([binary()], beamtalk_git:project()) ->
-    {ok, #{binary() => binary()}} | {error, #beamtalk_error{}}.
+    {ok, #{binary() => {binary(), More :: boolean()}}} | {error, #beamtalk_error{}}.
 subjects(Ids, Project) ->
     Args = [
         <<"log">>,
         <<"--no-walk=unsorted">>,
         <<"--no-show-signature">>,
         <<"--encoding=UTF-8">>,
-        <<"--format=%H %s">>
+        <<"-z">>,
+        <<"--format=%H %s%x00%b">>
     ],
     maybe
         {ok, Output} ?= git(Args ++ Ids ++ [<<"--">>], Project),
-        {ok,
-            #{
-                Id => string:slice(beamtalk_git:printable(Subject), 0, 200)
-             || <<Line/binary>> <- binary:split(Output, <<"\n">>, [global, trim_all]),
-                [Id, Subject] <- [binary:split(Line, <<" ">>)]
-            }}
+        {ok, maps:from_list(subjects_in(binary:split(Output, <<0>>, [global])))}
     end.
 
--spec commit(binary(), #{binary() => binary()}, beamtalk_git:project()) ->
+-spec subjects_in([binary()]) -> [{binary(), {binary(), boolean()}}].
+subjects_in([First, Body | Rest]) ->
+    [Id, Subject] = binary:split(First, <<" ">>),
+    [{Id, {shortened(beamtalk_git:printable(Subject)), Body =/= <<>>}} | subjects_in(Rest)];
+subjects_in(_End) ->
+    [].
+
+-spec shortened(binary()) -> binary().
+shortened(Text) ->
+    case string:slice(Text, 0, 200) of
+        Text -> Text;
+        Start -> <<Start/binary, "…"/utf8>>
+    end.
+
+-spec commit(binary(), #{binary() => {binary(), boolean()}}, beamtalk_git:project()) ->
     {ok, commit()} | {error, #beamtalk_error{}}.
 commit(Id, Subjects, Project) ->
     %% `-c` leaves out what a merge took from one of its parents as it was.
@@ -287,13 +353,16 @@ commit(Id, Subjects, Project) ->
         <<"--no-renames">>,
         <<"--no-commit-id">>,
         <<"--name-status">>,
+        <<"--ignore-submodules=none">>,
         Id
     ],
     maybe
         {ok, Output} ?= git([<<"-c">>, <<"diff.relative=false">> | Args], Project),
+        #{Id := {Subject, More}} = Subjects,
         {ok, #{
             id => Id,
-            subject => maps:get(Id, Subjects, <<>>),
+            subject => Subject,
+            more => More,
             question => beamtalk_workspace_agent_work:question_of_commit(Id),
             files => written(binary:split(Output, <<0>>, [global, trim_all]))
         }}

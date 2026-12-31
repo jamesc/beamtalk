@@ -1797,3 +1797,61 @@ async fn commit_uses_the_permit_and_says_what_a_hook_changed() {
     assert_eq!(result.is_error, Some(true));
     assert!(call_text(&result).contains("Use git"));
 }
+
+/// So is `push`. The answer has the page on which the person opens the pull request.
+#[tokio::test]
+async fn push_uses_the_permit_and_answers_the_page() {
+    let params = || {
+        Parameters(PushParams {
+            title: Some("Fix it".to_string()),
+            text: None,
+        })
+    };
+    let agent = crate::client::ConnectionTerms {
+        access: Some(vec!["read".to_string(), "change".to_string()]),
+        turns: Some("k1".to_string()),
+        ..crate::client::ConnectionTerms::default()
+    };
+    let page = "https://github.com/ada/bank/compare/main...fix/it?expand=1";
+    for (page, left_out, words) in [
+        (
+            serde_json::json!(page),
+            false,
+            vec![
+                "Pushed fix/it to origin at https://github.com/ada/bank.git",
+                "New commits there: 2",
+                page,
+            ],
+        ),
+        (serde_json::json!(page), true, vec![page, "too long"]),
+        (serde_json::Value::Null, false, vec!["No page"]),
+    ] {
+        let reply = serde_json::json!({"value": {
+            "branch": "fix/it", "remote": "origin", "commits": 2,
+            "address": "https://github.com/ada/bank.git",
+            "page": page, "text_left_out": left_out
+        }});
+        let fake = spawn_fake_repl(Box::new(move |req| {
+            assert_eq!(req["op"], "use-permit", "{req}");
+            assert_eq!(req["kind"], "push");
+            assert!(req.get("title").is_none(), "{req}");
+            reply.clone()
+        }))
+        .await;
+        let client =
+            ReplClient::connect_with_resume(fake.port, "test-cookie", None, None, agent.clone())
+                .await
+                .unwrap();
+        let mcp = BeamtalkMcp::new(Arc::new(client), PathPolicy::Unconfined);
+        let result = mcp.push(params()).await.unwrap();
+        for word in words {
+            assert!(call_text(&result).contains(word), "{}", call_text(&result));
+        }
+        assert_eq!(call_text(&result).contains("too long"), left_out);
+    }
+
+    let (_fake, mcp) = fake_mcp(Box::new(|req| panic!("nothing is sent: {req}"))).await;
+    let result = mcp.push(params()).await.unwrap();
+    assert_eq!(result.is_error, Some(true));
+    assert!(call_text(&result).contains("Use git"));
+}

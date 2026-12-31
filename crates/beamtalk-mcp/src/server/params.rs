@@ -376,9 +376,7 @@ pub struct SaveMethodParams {
     pub side: Option<MethodSide>,
     /// The version of the method that the edit started from.
     #[serde(default)]
-    #[schemars(
-        description = "From read_method or the last save (\"none\" for a new method). Refused if the method has changed since"
-    )]
+    #[schemars(description = "From read_method or the last save; \"none\" for a new method")]
     pub base_version: Option<String>,
 }
 

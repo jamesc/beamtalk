@@ -48,6 +48,11 @@ push_test_() ->
                 {"another commit since stops it", fun committed_since/1},
                 {"another branch since does", fun branch_since/1},
                 {"another address since does", fun address_since/1},
+                {"so does a part of it that isn't shown", fun hidden_since/1},
+                {"no address that seems another one", fun unclear_address/1},
+                {"nor through another name of the main branch", fun other_name/1},
+                {"what `git replace` hides is shown", fun replaced/1},
+                {"no push options go along", fun push_options/1},
                 {"commits that arrived there meanwhile are no reason", fun arrived_since/1},
                 {"the files of each commit", fun files/1},
                 {"a merge counts for what is new in it", fun merges/1},
@@ -243,6 +248,70 @@ address_since(Ctx) ->
     nothing_sent(Ctx, use(Ctx)),
     ?assertEqual(<<"trunk">>, git(#{tmp => Two}, ["branch", "--format=%(refname:short)"])).
 
+%% The same to a person, since the sign-in and what is after a `?` isn't shown.
+hidden_since(_Ctx) ->
+    [One, Two] = ["https://ada:s3cretT0ken" ++ N ++ "@localhost:1/bank.git" || N <- ["1", "2"]],
+    Shown = fun(Address) ->
+        beamtalk_git_web:without_sign_in(Address, [Address])
+    end,
+    [A, B] = [list_to_binary(Address) || Address <- [One, Two]],
+    ?assertEqual(Shown(A), Shown(B)),
+    Mark = beamtalk_git_planned_push:address_mark(#{address => A}, <<7:128>>),
+    ?assert(beamtalk_git_planned_push:is_address(#{address => A}, Mark)),
+    ?assertNot(beamtalk_git_planned_push:is_address(#{address => B}, Mark)),
+    ?assertNot(beamtalk_git_planned_push:is_address(#{address => A}, <<"5A17">>)),
+    ?assertNot(beamtalk_git_planned_push:is_address(#{address => A}, binary:copy(<<"x">>, 96))),
+    ?assertEqual(nomatch, binary:match(Mark, <<"s3cret">>)).
+
+unclear_address(Ctx) ->
+    [
+        begin
+            git(Ctx, ["remote", "set-url", "origin", Address]),
+            invalid(<<"@ in its path">>, plan(Ctx, #{}))
+        end
+     || Address <- [
+            "https://localhost:1/x@github.com/ada/bank.git",
+            "https://localhost:1/@github.com/ada/bank.git",
+            "https://localhost:1#@github.com/ada/bank",
+            "https://localhost:1?@github.com/ada/bank",
+            "https://ada:pw@localhost:1/@github.com/ada/bank.git",
+            "ssh://git@localhost:1/@github.com/ada/bank.git",
+            "file://" ++ path(Ctx, "docs/x@github.com/ada/bank")
+        ]
+    ].
+
+other_name(Ctx) ->
+    there(Ctx, ["symbolic-ref", "refs/heads/fix", "refs/heads/trunk"]),
+    Before = there(Ctx, ["rev-parse", "trunk"]),
+    invalid(<<"fix is another name of trunk">>, plan(Ctx, #{})),
+    %% The person is asked, as for the main branch itself.
+    ?assertMatch({ok, #{pushed := false}}, beamtalk_git_remote:git_push(<<"fix">>, #{})),
+    ?assertEqual(Before, there(Ctx, ["rev-parse", "trunk"])).
+
+replaced(Ctx) ->
+    Real = commit(Ctx, ".env", "add keys"),
+    git(Ctx, ["rm", "-q", ".env"]),
+    git(Ctx, ["commit", "-q", "-m", "take keys out"]),
+    Harmless = git(Ctx, ["commit-tree", "-p", "HEAD~2", "-m", "harmless", "HEAD~2^{tree}"]),
+    git(Ctx, ["replace", binary_to_list(Real), binary_to_list(Harmless)]),
+    ?assertMatch([_, {<<"add keys">>, [<<".env">>]}, _], commits(planned(Ctx, #{}))).
+
+push_options(Ctx) ->
+    there(Ctx, ["config", "receive.advertisePushOptions", "true"]),
+    git(Ctx, ["config", "push.pushOption", "merge_request.create"]),
+    Hook = filename:join([bare(Ctx), "hooks", "pre-receive"]),
+    ok = filelib:ensure_dir(Hook),
+    ok = file:write_file(Hook, "#!/bin/sh\necho \"${GIT_PUSH_OPTION_COUNT:-none}\" > told\n"),
+    ok = file:change_mode(Hook, 8#755),
+    hook(Ctx, "pre-push", ["echo ran > .git/ran.test"]),
+    _ = allow(Ctx, #{}),
+    {value, _} = use(Ctx),
+    ?assertMatch(
+        {ok, Told} when Told =:= <<"0\n">>; Told =:= <<"none\n">>,
+        file:read_file(filename:join(bare(Ctx), "told"))
+    ),
+    ?assert(filelib:is_file(path(Ctx, ".git/ran.test"))).
+
 arrived_since(Ctx) ->
     commit(Ctx, "docs/b.md", "add b"),
     _ = allow(Ctx, #{}),
@@ -353,6 +422,7 @@ wrong_permit(Ctx) ->
             Operation#{<<"head">> := <<"HEAD">>},
             Operation#{<<"branch">> := null},
             Operation#{<<"address">> := 7},
+            maps:remove(<<"address_mark">>, Operation),
             Operation#{<<"text">> := 7}
         ]
     ],

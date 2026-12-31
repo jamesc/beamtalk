@@ -1235,7 +1235,9 @@ git_args([Command | _] = Args) when
     Command =:= <<"commit">>; Command =:= <<"switch">>; Command =:= <<"push">>
 ->
     [?LITERAL_PATHSPECS | Args];
-git_args([<<"-c">>, Setting | [<<"commit">> | _] = Args]) ->
+git_args([<<"-c">>, Setting | [Command | _] = Args]) when
+    Command =:= <<"commit">>; Command =:= <<"push">>
+->
     [<<"-c">>, Setting | git_args(Args)];
 %% It takes no pathspecs and refuses the option. `./` in front keeps a `:` from having a meaning.
 git_args([<<"check-ignore">> | _] = Args) ->

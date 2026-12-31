@@ -24,8 +24,8 @@ defmodule BtAttach.Agent.Operation do
   whatever is set. The workspace refuses a push to the main branch.
   """
 
-  alias BtAttach.Agent.ProjectFile
-  alias BtAttach.{ErrorMessage, Workspace}
+  alias BtAttach.Agent.{Permission, ProjectFile}
+  alias BtAttach.{ErrorMessage, IdeConfig, Workspace}
 
   # The limit of the workspace, before each name is looked at.
   @max_files 100
@@ -78,6 +78,8 @@ defmodule BtAttach.Agent.Operation do
     operation =
       cond do
         not is_map(input) -> {:error, "The input is no object."}
+        # A push would ask the remote first, with the person's sign-in.
+        off = Permission.turned_off(%{tool: tool}, IdeConfig.agent_may()) -> off_as_error(off)
         tool == "flush" -> input |> given() |> save()
         tool == "commit" -> input |> given() |> commit(project)
         true -> input |> given() |> push(project)
@@ -87,6 +89,8 @@ defmodule BtAttach.Agent.Operation do
   end
 
   def mark(request, _project), do: request
+
+  defp off_as_error({:deny, why}), do: {:error, why}
 
   defp given(input), do: Map.reject(input, fn {_name, value} -> value == nil end)
 

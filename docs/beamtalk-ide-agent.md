@@ -306,9 +306,10 @@ isn't finished. You can do that yourself.
 ## Pushing
 
 The agent can push the branch and prepare a pull request. The question shows the address it goes to,
-the branch, every commit that is sent, and the title and text for the pull request. If the branch, its
+the branch, every commit that is sent with the first line of its message, and the title and text for the pull request. If the branch, its
 last commit or the address changes before you answer, nothing is pushed and the agent has to ask again.
-It is your own `git push`, with your sign-in for Git and the repository's `pre-push` hook.
+It is your own `git push`, with your sign-in for Git and the repository's hooks. The remote is asked
+before the question too, so your sign-in is used for that.
 
 You open the pull request yourself: the agent answers with the link to the page for it, on GitHub and
 GitLab with the title and the text filled in. A long text stays out of the link.
@@ -324,9 +325,10 @@ With `"allow"` for both, commits leave your machine without anybody looking at t
 
 These are refused, whatever is set:
 
-- a push to the remote's main branch, or when the remote doesn't say which one that is
+- a push to the remote's main branch, also under another name, or when the remote doesn't say which
+  one that is
 - a push that would replace commits on the remote, or delete a branch there
-- a push to a remote with more than one address
+- a push to a remote with more than one address, or with an `@` in the path of its address
 - a push of more than 100 commits
 - a push with a commit that adds or changes a [file that holds keys](#files-that-hold-keys), also when a
   later commit takes that file out again

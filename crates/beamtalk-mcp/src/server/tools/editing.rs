@@ -70,7 +70,7 @@ fn append_recorded_source(text: &mut String, value: Option<&serde_json::Value>) 
 impl BeamtalkMcp {
     /// Hot-reload a class, migrating running actors to the new code.
     #[tool(
-        description = "Recompile a class from its file and load it. Running actors move to the new code.",
+        description = "Recompile and load a class from its file. Running actors move to it.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn reload_class(
@@ -349,7 +349,7 @@ impl BeamtalkMcp {
     ///
     /// Sends `browse-class-definition`, which runs no code.
     #[tool(
-        description = "Read a class's header, fields and comment, with the comment's version for change_class_comment. Runs no code.",
+        description = "Read a class's header, fields and comment, with its version for change_class_comment. Runs no code.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn read_class(
@@ -600,7 +600,7 @@ impl BeamtalkMcp {
     /// already establishes, applied here to memory-removal vs. disk-deletion
     /// instead of ephemeral-vs-durable intent.
     #[tool(
-        description = "Remove a class and stop its actors. Its file is deleted only by a later flush with confirm_destructive.",
+        description = "Remove a class and stop its actors. A flush with confirm_destructive deletes its file.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn remove_class(

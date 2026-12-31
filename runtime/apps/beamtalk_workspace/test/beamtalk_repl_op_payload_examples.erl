@@ -594,6 +594,7 @@ examples() ->
                     #{
                         <<"id">> => <<"9fceb02d0ae598e95dc970b74767f19372d61af8">>,
                         <<"subject">> => <<"Fix it">>,
+                        <<"more">> => false,
                         <<"turn">> => null,
                         <<"files">> => [<<"src/counter.bt">>]
                     }
@@ -607,6 +608,7 @@ examples() ->
                     <<"branch">> => <<"fix/it">>,
                     <<"remote">> => <<"origin">>,
                     <<"address">> => <<"https://github.com/ada/bank.git">>,
+                    <<"address_mark">> => <<"5A17">>,
                     <<"head">> => <<"9fceb02d0ae598e95dc970b74767f19372d61af8">>,
                     <<"commits">> => [<<"9fceb02d0ae598e95dc970b74767f19372d61af8">>]
                 }

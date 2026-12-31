@@ -197,7 +197,7 @@ impl BeamtalkMcp {
     /// Push the branch and prepare a pull request, for the agent of an IDE (ADR 0169 Amendment 6),
     /// as `commit` commits.
     #[tool(
-        description = "In the IDE only: push the branch, and answer the link where the person opens a pull request.",
+        description = "In the IDE only: push the branch. Answers the link to open a pull request.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn push(
@@ -227,7 +227,7 @@ impl BeamtalkMcp {
     /// `Workspace changes` holds. Pair with `dirty_methods` for the per-class
     /// breakdown.
     #[tool(
-        description = "List the edits that are not on disk yet, each with its author and, for code, its diff.",
+        description = "List the edits not on disk yet, with author and, for code, diff.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn list_changes(&self) -> Result<CallToolResult, rmcp::ErrorData> {

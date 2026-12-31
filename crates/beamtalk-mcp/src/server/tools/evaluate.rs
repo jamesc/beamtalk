@@ -268,7 +268,7 @@ impl BeamtalkMcp {
 
     /// Load all `.bt` source files from a project in dependency order.
     #[tool(
-        description = "Load all source files of a project. Answers the classes and the errors per file.",
+        description = "Load a project's source files. Answers classes and errors per file.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn load_project(
@@ -430,7 +430,7 @@ impl BeamtalkMcp {
 
     /// Unload a class from the workspace.
     #[tool(
-        description = "Remove a class and stop its running actors. A later flush with confirm_destructive deletes its file.",
+        description = "Remove a class and stop its running actors. A flush with confirm_destructive deletes its file.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn unload(
