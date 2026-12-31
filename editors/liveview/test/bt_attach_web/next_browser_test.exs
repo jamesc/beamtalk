@@ -1051,6 +1051,26 @@ defmodule BtAttachWeb.NextBrowserTest do
     end
   end
 
+  @tag browser_context_opts: [viewport: %{width: 320, height: 800}]
+  test "the open tab stays in view when the numbers on the tabs grow", %{conn: conn} do
+    seen = """
+    new Promise((done) => setTimeout(() => {
+      const [tabs, tab] = [".tabs", ".tab.on"].map((e) => document.querySelector(e).getBoundingClientRect())
+      done(tab.left >= tabs.left - 1 && tab.right <= tabs.right + 1)
+    }, 300))
+    """
+
+    conn
+    |> visit("/next/tests")
+    |> assert_has(".phx-connected .tab.on", text: "Tests")
+    |> evaluate(seen, &assert/1)
+    |> evaluate("""
+      document.querySelector(".tab")
+        .insertAdjacentHTML("beforeend", '<span class="count">123456789</span>')
+    """)
+    |> evaluate(seen, &assert/1)
+  end
+
   # Texts for screen readers are placed, and once made the window longer from far down in a
   # pane (BT-7458). One is put there here, as no workspace has a long list on each screen.
   for {where, width} <- [{"beside each other", 1280}, {"on a phone", 390}] do
@@ -1668,6 +1688,10 @@ defmodule BtAttachWeb.NextBrowserTest do
         |> evaluate("document.querySelector('.may form button').click()")
         |> refute_has(".ask.may")
         |> assert_has("#agent-send")
+        |> evaluate(
+          "(({ scrollHeight, clientHeight }) => scrollHeight - clientHeight)(document.getElementById('work-log'))",
+          &assert(&1 > 100)
+        )
         |> evaluate("document.getElementById('work-log').scrollTop = 0")
         |> evaluate(
           "new Promise((done) => setTimeout(() => done(document.getElementById('work-log').scrollTop), 300))",

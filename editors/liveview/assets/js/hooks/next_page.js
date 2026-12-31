@@ -16,11 +16,13 @@ export const NextPage = {
     giveTyped(this)
   },
 
-  // On a phone the tabs can be wider than the window. The one that is open is in view.
+  // On a phone the tabs can be wider than the window. The one that is open is in view, also
+  // when the number on a tab before it or on itself grows. Moved by hand they stay.
   showTab() {
     const tab = this.el.querySelector(".tab.on")
-    if (tab !== this.tab) tab?.scrollIntoView({ block: "nearest", inline: "nearest" })
-    this.tab = tab
+    const place = tab && `${tab.id || tab.getAttribute("href")} ${tab.offsetLeft} ${tab.offsetWidth}`
+    if (place !== this.tabPlace) tab?.scrollIntoView({ block: "nearest", inline: "nearest" })
+    this.tabPlace = place
   },
 
   mounted() {
