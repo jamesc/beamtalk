@@ -17,7 +17,7 @@ use super::{TestPipeline, util};
 use crate::commands::repl::color::Painter;
 use beamtalk_cli::env::Env;
 use beamtalk_codegen::core_erlang::escape_atom_chars;
-use beamtalk_process::errln;
+use beamtalk_process::{errln, styled::Styled};
 use camino::Utf8Path;
 use miette::{Context, IntoDiagnostic, Result};
 use std::collections::HashSet;
@@ -52,7 +52,7 @@ pub(super) struct BunitResult {
 impl BunitResult {
     /// The failures, each with what its test logged, and then the log that no
     /// failure took: of a test whose class was killed.
-    pub(super) fn take_failures(&mut self, painter: Painter) -> Vec<String> {
+    pub(super) fn take_failures(&mut self, painter: Painter) -> Vec<Styled> {
         let mut shown = Vec::new();
         for test in self.tests.iter().filter(|test| test.status == "fail") {
             let Some(error) = &test.error else { continue };
@@ -77,7 +77,7 @@ impl BunitResult {
 
 /// The log that no failure took: of a native module that failed, or of a test
 /// whose class was killed.
-pub(super) fn unfinished_log(log: &mut RunLog, painter: Painter) -> Option<String> {
+pub(super) fn unfinished_log(log: &mut RunLog, painter: Painter) -> Option<Styled> {
     let rest = log.take_rest();
     (!rest.is_empty()).then(|| paint_log(painter, rest.trim_end()))
 }
@@ -174,14 +174,14 @@ fn show_failures(pipeline: &TestPipeline, bunit: Option<&mut BunitResult>) {
 
 /// Print `failures` to stderr, an empty line between two. The output of native
 /// modules brings its own.
-pub(super) fn print_failures(failures: &[String]) {
+pub(super) fn print_failures(failures: &[Styled]) {
     let mut separate = false;
     for failure in failures {
         if separate {
             errln!();
         }
         errln!("{failure}");
-        separate = !failure.ends_with('\n');
+        separate = !failure.to_string().ends_with('\n');
     }
 }
 

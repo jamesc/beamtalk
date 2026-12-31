@@ -18,7 +18,7 @@
 
 use beamtalk_cli::env::BeamtalkPaths;
 use beamtalk_cli::env::Env;
-use beamtalk_process::{errln, out};
+use beamtalk_process::{errln, out, styled::AsIs};
 use std::ffi::OsString;
 use std::process::Stdio;
 
@@ -534,7 +534,7 @@ fn run_connected(
     // Streaming already printed incremental `Console` output; a non-streamed
     // reply may still carry buffered output in `output`.
     if let Some(out) = &response.output {
-        out!("{out}");
+        out!("{}", AsIs(out));
         let _ = std::io::Write::flush(&mut std::io::stdout());
     }
 

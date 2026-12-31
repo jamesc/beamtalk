@@ -127,7 +127,7 @@ See [ADR 0069](ADR/0069-actor-observability-and-tracing.md) for the design of tr
 
 - The class-side methods of `Logger` configure the log: `logLevel:`, `logFormat:`, `enableDebug:`, `disableDebug:`, `disableAllDebug`, `debugTargets`, `activeDebugTargets` and `loggerInfo`.
 - The log goes to `workspace.log` in a workspace, and to stderr in a program (`beamtalk run Class selector`, an escript). `beamtalk test` shows the log of the tests that fail. See [Tooling](beamtalk-tooling.md).
-- What a program logs can't change the line around it. A key of the metadata that the log uses itself, such as `#level`, `#time` or `#pid`, gets the prefix `meta_`: `metadata: #{#level => 3}` is `"meta_level":"3"` in JSON. A control character is written as an escape, in text (`\r`, `\e`) and in JSON (`\r`, `\u001B`). On stderr and in the output of a release in the foreground every further line of a message is indented.
+- What a program logs can't change the line around it. A key of the metadata that the log uses itself, such as `#level`, `#time`, `#pid` or `#class`, gets the prefix `meta_`: `metadata: #{#level => 3}` is `"meta_level":"3"` in JSON. A control character is written as an escape, in text (`\r`, `\e`) and in JSON (`\r`, `\u001B`). On stderr and in the output of a release in the foreground every further line of a message is indented.
 
 ### Log Files of Your Own
 

@@ -1005,8 +1005,10 @@ fn write_journal(release_dir: &Utf8Path, journal: &SwapJournal) -> Result<()> {
         yes_no(journal.had_dir),
         yes_no(journal.had_tarball)
     );
+    // One that was left behind, or a link that a project came with.
+    let _ = std::fs::remove_file(tmp.as_std_path());
     let write = || -> std::io::Result<()> {
-        let mut file = std::fs::File::create(tmp.as_std_path())?;
+        let mut file = std::fs::File::create_new(tmp.as_std_path())?;
         std::io::Write::write_all(&mut file, content.as_bytes())?;
         file.sync_all()?;
         std::fs::rename(tmp.as_std_path(), path.as_std_path())
@@ -2434,6 +2436,21 @@ mod tests {
         assert!(!journal_path(&target).exists());
         recover_interrupted_release(&target, &tarball).unwrap();
         assert!(target.join("old.txt").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_journal_is_not_written_through_a_link() {
+        let temp = TempDir::new().unwrap();
+        let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        let notes = root.join("notes.txt");
+        fs::write(&notes, "mine").unwrap();
+        let release_dir = root.join("dist");
+        let journal_tmp = format!("{}.tmp", journal_path(&release_dir));
+        std::os::unix::fs::symlink(&notes, journal_tmp).unwrap();
+        let (swap, ..) = swap_with_new_release(&root);
+        swap.commit().unwrap();
+        assert_eq!(fs::read(&notes).unwrap(), b"mine");
     }
 
     /// BT-5187 (review): the journal names the tarball of the run that wrote

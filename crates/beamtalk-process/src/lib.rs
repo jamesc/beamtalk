@@ -68,6 +68,7 @@ pub mod ssh;
 pub mod ssh_run;
 pub mod ssh_stdout_guard;
 pub mod std_handles;
+pub mod styled;
 pub mod tether;
 pub mod utf8_path;
 #[cfg(unix)]

@@ -65,49 +65,7 @@ fn a_pipe_gets_plain_text() {
 #[cfg(unix)]
 mod on_a_terminal {
     use super::{piped, project};
-    use crate::cli_common;
-    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
-    use std::io::Read;
-    use std::path::Path;
-
-    /// What a terminal shows of the shell command `script`, in which `"$0"` is
-    /// `beamtalk`.
-    fn shown(project: &Path, script: &str, env: &[(&str, &str)]) -> String {
-        let pair = native_pty_system()
-            .openpty(PtySize {
-                rows: 40,
-                cols: 200,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .expect("open a pseudo terminal");
-        let mut cmd = CommandBuilder::new("sh");
-        cmd.args(["-c", script]);
-        cmd.arg(cli_common::beamtalk_binary());
-        cmd.cwd(project);
-        cmd.env_remove("NO_COLOR");
-        cmd.env_remove("RUST_LOG");
-        cmd.env("TERM", "xterm");
-        for (key, value) in cli_common::test_env() {
-            if key != "NO_COLOR" {
-                cmd.env(key, value);
-            }
-        }
-        for (key, value) in env {
-            cmd.env(key, value);
-        }
-        let mut child = pair.slave.spawn_command(cmd).expect("start the shell");
-        drop(pair.slave);
-        let mut reader = pair.master.try_clone_reader().expect("terminal reader");
-        let mut shown = Vec::new();
-        let mut chunk = [0u8; 4096];
-        // Linux ends the output of a closed terminal with an error.
-        while let Ok(read @ 1..) = reader.read(&mut chunk) {
-            shown.extend_from_slice(&chunk[..read]);
-        }
-        child.wait().expect("wait for the shell");
-        String::from_utf8_lossy(&shown).replace("\r\n", "\n")
-    }
+    use crate::cli_common::terminal::shown;
 
     const FAIL: &str = "\x1b[1;31mFAIL\x1b[0m \x1b[1mColorTest\x1b[0m \x1b[1mtestAssert\x1b[0m: Expected \x1b[32m2\x1b[0m, got \x1b[31m1\x1b[0m\n";
 

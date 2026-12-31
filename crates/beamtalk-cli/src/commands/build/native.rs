@@ -698,6 +698,8 @@ fn apply_rebar3_env_from(
             passed.push(*var);
         }
     }
+    // It writes colours to a pipe, too, and its output is shown in our messages.
+    cmd.env("TERM", "dumb");
     passed
 }
 
@@ -1759,7 +1761,10 @@ mod rebar3_env_tests {
     fn toolchain_location_variables_reach_the_build_step() {
         // A fake build step that prints what it sees (BT-5103).
         let mut cmd = std::process::Command::new("sh");
-        cmd.args(["-c", "echo \"$CARGO_HOME|$GOPATH|$HEX_API_KEY|$AWS_X\""]);
+        cmd.args([
+            "-c",
+            "echo \"$CARGO_HOME|$GOPATH|$HEX_API_KEY|$AWS_X|$TERM\"",
+        ]);
         let lookup = |k: &str| match k {
             "CARGO_HOME" => Some(OsString::from("/c")),
             "GOPATH" => Some(OsString::from("/g")),
@@ -1769,7 +1774,7 @@ mod rebar3_env_tests {
         };
         let passed = apply_rebar3_env_from(&mut cmd, lookup);
         let out = cmd.output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "/c|/g||");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "/c|/g|||dumb");
         assert!(passed.contains(&"CARGO_HOME") && !passed.contains(&"HEX_API_KEY"));
     }
 

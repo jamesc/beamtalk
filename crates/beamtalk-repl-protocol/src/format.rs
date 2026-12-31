@@ -19,6 +19,10 @@
 //!   and snapshot tests.
 //! * [`OutputMode::Ansi`] — ANSI colour escapes for interactive terminals.
 //!
+//! In both, the text of a value or a message is as it was sent. The result is a
+//! [`Styled`], so that the CLI's console can tell its own colours from control
+//! characters in that text.
+//!
 //! Surface-specific decoration (prompts, leading bullets, trailing newlines)
 //! stays at the call site; only the value-shape rendering is shared.
 //!
@@ -31,6 +35,8 @@
 //! Including LSP would force a `beamtalk-language-service` (and transitively
 //! `beamtalk-core`) dependency on this crate and is deliberately out of
 //! scope here.
+
+use beamtalk_process::styled::Styled;
 
 use crate::response::{ActorInfo, ClassInfo};
 
@@ -60,19 +66,19 @@ impl OutputMode {
 // ANSI colour codes (kept private — surfaces use the formatters, not the codes)
 // ---------------------------------------------------------------------------
 
-const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const RED: &str = "\x1b[31m";
+const BOLD_RED: &str = "\x1b[1m\x1b[31m";
 const GREEN: &str = "\x1b[32m";
 const YELLOW: &str = "\x1b[33m";
 const CYAN: &str = "\x1b[36m";
 const BOLD_BLUE: &str = "\x1b[1;34m";
 
-fn paint(mode: OutputMode, color: &str, text: &str) -> String {
+fn paint(mode: OutputMode, color: &'static str, text: impl Into<Styled>) -> Styled {
     if mode.is_ansi() {
-        format!("{color}{text}{RESET}")
+        Styled::default().paint(color, text)
     } else {
-        text.to_string()
+        text.into()
     }
 }
 
@@ -115,7 +121,7 @@ pub fn strip_ansi(s: &str) -> String {
 /// * Arrays render as Beamtalk list literals: `#(a, b, c)`.
 /// * Objects render as `{k: v, ...}`.
 #[must_use]
-pub fn format_value(value: &serde_json::Value, mode: OutputMode) -> String {
+pub fn format_value(value: &serde_json::Value, mode: OutputMode) -> Styled {
     format_value_typed(value, None, mode)
 }
 
@@ -133,7 +139,7 @@ pub fn format_value_typed(
     value: &serde_json::Value,
     value_type: Option<&str>,
     mode: OutputMode,
-) -> String {
+) -> Styled {
     match value {
         serde_json::Value::String(s) => {
             let color = match value_type {
@@ -152,7 +158,7 @@ pub fn format_value_typed(
     }
 }
 
-fn format_value_heuristic(value: &serde_json::Value, mode: OutputMode) -> String {
+fn format_value_heuristic(value: &serde_json::Value, mode: OutputMode) -> Styled {
     match value {
         serde_json::Value::String(s) => {
             if (s.starts_with('#') && s.contains('<')) || s == "Block" || s.starts_with("Block/") {
@@ -163,19 +169,18 @@ fn format_value_heuristic(value: &serde_json::Value, mode: OutputMode) -> String
                 paint(mode, GREEN, s)
             }
         }
-        serde_json::Value::Number(n) => paint(mode, YELLOW, &n.to_string()),
-        serde_json::Value::Bool(b) => paint(mode, BOLD_BLUE, &b.to_string()),
+        serde_json::Value::Number(n) => paint(mode, YELLOW, n.to_string()),
+        serde_json::Value::Bool(b) => paint(mode, BOLD_BLUE, b.to_string()),
         serde_json::Value::Null => paint(mode, BOLD_BLUE, "nil"),
         serde_json::Value::Array(arr) => {
-            let items: Vec<String> = arr.iter().map(|v| format_value(v, mode)).collect();
-            format!("#({})", items.join(", "))
+            let items = arr.iter().map(|v| format_value(v, mode));
+            Styled::from("#(").then(Styled::join(items, ", ")).then(")")
         }
         serde_json::Value::Object(obj) => {
-            let pairs: Vec<String> = obj
+            let pairs = obj
                 .iter()
-                .map(|(k, v)| format!("{k}: {}", format_value(v, mode)))
-                .collect();
-            format!("{{{}}}", pairs.join(", "))
+                .map(|(k, v)| Styled::from(format!("{k}: ")).then(format_value(v, mode)));
+            Styled::from("{").then(Styled::join(pairs, ", ")).then("}")
         }
     }
 }
@@ -231,20 +236,14 @@ impl<'a> Diagnostic<'a> {
 /// This shape is shared by the CLI REPL (`format_error`) and MCP tool
 /// responses (`evaluate` error path).
 #[must_use]
-pub fn format_diagnostic(diag: &Diagnostic<'_>, mode: OutputMode) -> String {
-    use std::fmt::Write as _;
-
-    let mut out = if mode.is_ansi() {
-        format!("{BOLD}{RED}Error:{RESET} {}", diag.message)
-    } else {
-        format!("Error: {}", diag.message)
-    };
+pub fn format_diagnostic(diag: &Diagnostic<'_>, mode: OutputMode) -> Styled {
+    let mut out = paint(mode, BOLD_RED, "Error:").then(format!(" {}", diag.message));
 
     if let Some(line) = diag.line {
-        let _ = write!(out, "\nLine: {line}");
+        out.push(format!("\nLine: {line}"));
     }
     if let Some(hint) = diag.hint {
-        let _ = write!(out, "\nHint: {hint}");
+        out.push(format!("\nHint: {hint}"));
     }
 
     out
@@ -260,12 +259,12 @@ pub fn format_diagnostic(diag: &Diagnostic<'_>, mode: OutputMode) -> String {
 ///   Error: <msg> in <path> at line <N> (<hint>)
 /// ```
 #[must_use]
-pub fn format_file_diagnostic(err: &serde_json::Value, mode: OutputMode) -> Option<String> {
+pub fn format_file_diagnostic(err: &serde_json::Value, mode: OutputMode) -> Option<Styled> {
     // Non-object entries (raw strings or arbitrary JSON) — surface them rather
     // than silently dropping. They have no path/line/hint to attach.
     if !err.is_object() {
         let raw = err.as_str().map_or_else(|| err.to_string(), str::to_owned);
-        return Some(format!("  {}", paint(mode, RED, &format!("Error: {raw}"))));
+        return Some(Styled::from("  ").then(paint(mode, RED, format!("Error: {raw}"))));
     }
 
     let msg = err
@@ -279,14 +278,14 @@ pub fn format_file_diagnostic(err: &serde_json::Value, mode: OutputMode) -> Opti
     let line = err.get("line").and_then(serde_json::Value::as_u64);
     let hint = err.get("hint").and_then(serde_json::Value::as_str);
 
-    let painted = paint(mode, RED, &format!("Error: {msg}"));
+    let painted = paint(mode, RED, format!("Error: {msg}"));
     let suffix = match (line, hint) {
         (Some(ln), Some(h)) => format!(" in {path} at line {ln} ({h})"),
         (Some(ln), None) => format!(" in {path} at line {ln}"),
         (None, Some(h)) => format!(" in {path} ({h})"),
         (None, None) => format!(" in {path}"),
     };
-    Some(format!("  {painted}{suffix}"))
+    Some(Styled::from("  ").then(painted).then(suffix))
 }
 
 /// Format a compilation warning consistently across surfaces.
@@ -294,10 +293,10 @@ pub fn format_file_diagnostic(err: &serde_json::Value, mode: OutputMode) -> Opti
 /// CLI uses `Warning: <msg>` (yellow); MCP/REPL eval uses `⚠ <msg>` for
 /// stdout-friendly output. The output style is selected via `style`.
 #[must_use]
-pub fn format_warning(msg: &str, mode: OutputMode, style: WarningStyle) -> String {
+pub fn format_warning(msg: &str, mode: OutputMode, style: WarningStyle) -> Styled {
     match style {
-        WarningStyle::Prefixed => paint(mode, YELLOW, &format!("Warning: {msg}")),
-        WarningStyle::Bullet => paint(mode, YELLOW, &format!("⚠ {msg}")),
+        WarningStyle::Prefixed => paint(mode, YELLOW, format!("Warning: {msg}")),
+        WarningStyle::Bullet => paint(mode, YELLOW, format!("⚠ {msg}")),
     }
 }
 
@@ -319,17 +318,14 @@ pub fn format_warning_entry(
     warning: &crate::Warning,
     mode: OutputMode,
     style: WarningStyle,
-) -> String {
+) -> Styled {
     let mut out = format_warning(&warning.message, mode, style);
     if let Some(hint) = &warning.hint {
         let indent = match style {
             WarningStyle::Prefixed => "",
             WarningStyle::Bullet => "  ",
         };
-        out.push('\n');
-        out.push_str(indent);
-        out.push_str("Hint: ");
-        out.push_str(hint);
+        out.push(format!("\n{indent}Hint: {hint}"));
     }
     out
 }
@@ -356,12 +352,12 @@ pub enum WarningStyle {
 /// <src> => <value>
 /// ```
 #[must_use]
-pub fn format_trace_step(step: &serde_json::Value, mode: OutputMode) -> String {
+pub fn format_trace_step(step: &serde_json::Value, mode: OutputMode) -> Styled {
     let src = step.get("src").and_then(|v| v.as_str()).unwrap_or("?");
     let val = step
         .get("value")
-        .map_or_else(|| "nil".to_string(), |v| format_value(v, mode));
-    format!("{src} => {val}")
+        .map_or_else(|| Styled::from("nil"), |v| format_value(v, mode));
+    Styled::from(format!("{src} => ")).then(val)
 }
 
 // ---------------------------------------------------------------------------
@@ -449,11 +445,7 @@ pub fn format_flush_result(value: &serde_json::Value) -> FlushReport {
         .iter()
         .filter_map(serde_json::Value::as_str)
     {
-        lines.push(format_warning(
-            warning,
-            OutputMode::Plain,
-            WarningStyle::Prefixed,
-        ));
+        lines.push(format_warning(warning, OutputMode::Plain, WarningStyle::Prefixed).to_string());
     }
     FlushReport {
         text: lines.join("\n"),
@@ -477,7 +469,7 @@ pub fn format_test_result(results: &serde_json::Value, _mode: OutputMode) -> Str
 }
 
 /// A class name as the actor listings colour it.
-pub(crate) fn paint_class(class: &str, mode: OutputMode) -> String {
+pub(crate) fn paint_class(class: &str, mode: OutputMode) -> Styled {
     paint(mode, CYAN, class)
 }
 
@@ -491,24 +483,20 @@ pub(crate) fn paint_class(class: &str, mode: OutputMode) -> String {
 /// `attach` startup banners ("Available actors:"), the MCP `list_actors` tool
 /// and the `.btscript` `:actors` harness.
 #[must_use]
-pub fn format_actor_summary(actor: &ActorInfo, mode: OutputMode) -> String {
+pub fn format_actor_summary(actor: &ActorInfo, mode: OutputMode) -> Styled {
     let class = paint_class(&actor.class, mode);
     let marker = if actor.system { " [system]" } else { "" };
-    format!("{class} ({}){marker}", actor.pid)
+    class.then(format!(" ({}){marker}", actor.pid))
 }
 
 /// Format a list of actors as one summary per line. Returns `"No actors running"`
 /// when the list is empty.
 #[must_use]
-pub fn format_actor_list(actors: &[ActorInfo], mode: OutputMode) -> String {
+pub fn format_actor_list(actors: &[ActorInfo], mode: OutputMode) -> Styled {
     if actors.is_empty() {
-        return "No actors running".to_string();
+        return "No actors running".into();
     }
-    actors
-        .iter()
-        .map(|a| format_actor_summary(a, mode))
-        .collect::<Vec<_>>()
-        .join("\n")
+    Styled::join(actors.iter().map(|a| format_actor_summary(a, mode)), "\n")
 }
 
 // ---------------------------------------------------------------------------
@@ -520,7 +508,7 @@ pub fn format_actor_list(actors: &[ActorInfo], mode: OutputMode) -> String {
 /// Renders as `<Name> < <Super>[ [sealed, abstract]] — <doc>`, with the
 /// dash + doc suffix omitted when no documentation is present.
 #[must_use]
-pub fn format_class_summary(class: &ClassInfo, mode: OutputMode) -> String {
+pub fn format_class_summary(class: &ClassInfo, mode: OutputMode) -> Styled {
     let super_str = class.superclass.as_deref().unwrap_or("(root)");
     let doc_str = class
         .doc
@@ -545,24 +533,21 @@ pub fn format_class_summary(class: &ClassInfo, mode: OutputMode) -> String {
         }
     };
     let name = paint(mode, BOLD, &class.name);
+    let name = name.then(format!(" < {super_str}{modifiers}"));
     if doc_str.is_empty() {
-        format!("{name} < {super_str}{modifiers}")
+        name
     } else {
-        format!("{name} < {super_str}{modifiers} — {doc_str}")
+        name.then(format!(" — {doc_str}"))
     }
 }
 
 /// Format a class list, returning `"No classes found"` for an empty list.
 #[must_use]
-pub fn format_class_list(classes: &[ClassInfo], mode: OutputMode) -> String {
+pub fn format_class_list(classes: &[ClassInfo], mode: OutputMode) -> Styled {
     if classes.is_empty() {
-        return "No classes found".to_string();
+        return "No classes found".into();
     }
-    classes
-        .iter()
-        .map(|c| format_class_summary(c, mode))
-        .collect::<Vec<_>>()
-        .join("\n")
+    Styled::join(classes.iter().map(|c| format_class_summary(c, mode)), "\n")
 }
 
 // ---------------------------------------------------------------------------
@@ -726,7 +711,7 @@ mod tests {
     #[test]
     fn value_string_ansi_is_green() {
         let v = serde_json::json!("hello");
-        let out = format_value(&v, OutputMode::Ansi);
+        let out = format_value(&v, OutputMode::Ansi).to_string();
         assert!(out.contains(GREEN), "expected GREEN colour, got {out:?}");
         assert_eq!(strip_ansi(&out), "hello");
     }
@@ -753,7 +738,7 @@ mod tests {
     #[test]
     fn diagnostic_ansi_includes_red() {
         let d = Diagnostic::new("oops");
-        let out = format_diagnostic(&d, OutputMode::Ansi);
+        let out = format_diagnostic(&d, OutputMode::Ansi).to_string();
         assert!(out.contains(RED));
         assert_eq!(strip_ansi(&out), "Error: oops");
     }
@@ -766,7 +751,9 @@ mod tests {
             "line": 12,
             "hint": "missing ]"
         });
-        let out = format_file_diagnostic(&err, OutputMode::Plain).unwrap();
+        let out = format_file_diagnostic(&err, OutputMode::Plain)
+            .unwrap()
+            .to_string();
         assert_eq!(
             out,
             "  Error: parse error in src/foo.bt at line 12 (missing ])"
@@ -776,7 +763,9 @@ mod tests {
     #[test]
     fn file_diagnostic_no_message_falls_back_to_raw_json() {
         let err = serde_json::json!({"path": "x.bt"});
-        let out = format_file_diagnostic(&err, OutputMode::Plain).unwrap();
+        let out = format_file_diagnostic(&err, OutputMode::Plain)
+            .unwrap()
+            .to_string();
         assert!(out.contains("x.bt"));
         assert!(out.contains("Error:"));
     }
@@ -784,14 +773,18 @@ mod tests {
     #[test]
     fn file_diagnostic_string_entry_surfaces_text() {
         let err = serde_json::json!("disk full");
-        let out = format_file_diagnostic(&err, OutputMode::Plain).unwrap();
+        let out = format_file_diagnostic(&err, OutputMode::Plain)
+            .unwrap()
+            .to_string();
         assert_eq!(out, "  Error: disk full");
     }
 
     #[test]
     fn file_diagnostic_unknown_path() {
         let err = serde_json::json!({"message": "boom"});
-        let out = format_file_diagnostic(&err, OutputMode::Plain).unwrap();
+        let out = format_file_diagnostic(&err, OutputMode::Plain)
+            .unwrap()
+            .to_string();
         assert_eq!(out, "  Error: boom in unknown");
     }
 

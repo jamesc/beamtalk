@@ -21,6 +21,8 @@ serde_json.workspace = true
 # SHA-256 over the port-file nonce and a client challenge, shared by every
 # client that verifies a workspace before sending it the cookie.
 sha2.workspace = true
+# why: `Styled`, which tells the formatters' colours from the text of a value
+beamtalk-process.workspace = true
 # why: BT-5188 — `hex_encode`, the shared hash-to-hex leaf, for the identity
 # proof (no duplicate encoder).
 beamtalk-workspace.workspace = true

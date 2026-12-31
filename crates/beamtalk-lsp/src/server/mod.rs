@@ -1035,6 +1035,7 @@ fn command_warnings(
                 beamtalk_repl_protocol::format::WarningStyle::Prefixed,
             )
         })
+        .map(String::from)
         .collect()
 }
 

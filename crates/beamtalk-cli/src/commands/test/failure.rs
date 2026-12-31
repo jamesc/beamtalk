@@ -13,6 +13,8 @@
 //! **DDD Context:** CLI / Test System
 
 use crate::commands::OutputFormat;
+use beamtalk_process::styled::Styled;
+
 use crate::commands::repl::color::{self, Painter};
 use beamtalk_cli::env::Env;
 use std::io::IsTerminal;
@@ -58,36 +60,36 @@ pub(super) struct Failure<'a> {
 }
 
 impl Failure<'_> {
-    pub(super) fn render(&self, painter: Painter) -> String {
-        let bold = |text| painter.paint(color::BOLD, text);
-        let mut shown = painter.paint(color::BOLD_RED, "FAIL") + " ";
+    pub(super) fn render(&self, painter: Painter) -> Styled {
+        let bold = |text: &str| painter.paint(color::BOLD, text);
+        let mut shown = painter.paint(color::BOLD_RED, "FAIL").then(" ");
         if let Some(class) = self.class {
-            shown.push_str(&bold(class));
-            shown.push(' ');
+            shown.push(bold(class));
+            shown.push(" ");
         }
-        shown.push_str(&bold(self.test));
-        shown.push_str(": ");
+        shown.push(bold(self.test));
+        shown.push(": ");
 
         let lines: Vec<&str> = self.error.split('\n').collect();
         let (message, trace) = lines.split_at(trace_start(&lines, self.frames));
-        shown.push_str(&paint_message(painter, &message.join("\n")));
+        shown.push(paint_message(painter, &message.join("\n")));
         for (i, line) in trace.iter().enumerate() {
             if i > 0 || !message.is_empty() {
-                shown.push('\n');
+                shown.push("\n");
             }
-            shown.push_str(&self.paint_trace_line(painter, line));
+            shown.push(self.paint_trace_line(painter, line));
         }
         let log = self.log.trim_end();
         if !log.is_empty() {
-            shown.push('\n');
-            shown.push_str(&paint_log(painter, log));
+            shown.push("\n");
+            shown.push(paint_log(painter, log));
         }
         shown
     }
 
-    fn paint_trace_line(&self, painter: Painter, line: &str) -> String {
+    fn paint_trace_line(&self, painter: Painter, line: &str) -> Styled {
         match TraceLine::of(line) {
-            Some(TraceLine::At(place)) if self.is_own(place) => line.to_string(),
+            Some(TraceLine::At(place)) if self.is_own(place) => line.into(),
             Some(TraceLine::Source { failing: true }) => painter.paint(color::BOLD, line),
             _ => painter.paint(color::DIM, line),
         }
@@ -158,37 +160,31 @@ fn trace_start(lines: &[&str], frames: Option<usize>) -> usize {
 
 /// `message`, with the values of `Expected ..., got ...` in green and red. Only if
 /// `, got ` is there once: a value can contain it too.
-fn paint_message(painter: Painter, message: &str) -> String {
+fn paint_message(painter: Painter, message: &str) -> Styled {
     let values = message
         .strip_prefix("Expected ")
         .filter(|rest| !rest.contains('\n'))
         .and_then(|rest| rest.split_once(", got "))
         .filter(|(_, actual)| !actual.contains(", got "));
     match values {
-        Some((expected, actual)) => format!(
-            "Expected {}, got {}",
-            painter.paint(color::GREEN, expected),
-            painter.paint(color::RED, actual)
-        ),
-        None => message.to_string(),
+        Some((expected, actual)) => Styled::from("Expected ")
+            .then(painter.paint(color::GREEN, expected))
+            .then(", got ")
+            .then(painter.paint(color::RED, actual)),
+        None => message.into(),
     }
 }
 
 /// What tests logged: dim, with the level of an error in red.
-pub(super) fn paint_log(painter: Painter, log: &str) -> String {
-    let lines: Vec<String> = log
-        .split('\n')
-        .map(|line| match error_level(line) {
-            Some((before, level, after)) => [
-                painter.paint(color::DIM, before),
-                painter.paint(color::RED, level),
-                painter.paint(color::DIM, after),
-            ]
-            .concat(),
-            None => painter.paint(color::DIM, line),
-        })
-        .collect();
-    lines.join("\n")
+pub(super) fn paint_log(painter: Painter, log: &str) -> Styled {
+    let lines = log.split('\n').map(|line| match error_level(line) {
+        Some((before, level, after)) => painter
+            .paint(color::DIM, before)
+            .then(painter.paint(color::RED, level))
+            .then(painter.paint(color::DIM, after)),
+        None => painter.paint(color::DIM, line),
+    });
+    Styled::join(lines, "\n")
 }
 
 /// Split `  TIME [error] text` around its level, if that is an error or worse.
@@ -260,7 +256,7 @@ mod tests {
         let mut shown = failure(ERROR, Some(3));
         shown.log = LOG;
         assert_eq!(
-            named(&shown.render(Painter::COLOR)),
+            named(&shown.render(Painter::COLOR).to_string()),
             "<bold red>FAIL</> <bold>DiffTest</> <bold>testDiff</>: resource_error in 'checkout:'\n\
              Hint: git said\n\
              \x20 at no lock\n\
@@ -298,7 +294,7 @@ mod tests {
             for frames in [None, Some(0), Some(1), Some(9)] {
                 let mut shown = failure(error, frames);
                 shown.log = LOG;
-                let mut stripped = shown.render(Painter::COLOR);
+                let mut stripped = shown.render(Painter::COLOR).to_string();
                 for code in [
                     color::BOLD_RED,
                     color::BOLD,
@@ -309,7 +305,7 @@ mod tests {
                 ] {
                     stripped = stripped.replace(code, "");
                 }
-                assert_eq!(stripped, shown.render(Painter::PLAIN));
+                assert_eq!(stripped, shown.render(Painter::PLAIN).to_string());
                 assert_eq!(
                     stripped,
                     format!("FAIL DiffTest testDiff: {error}\n{}", LOG.trim_end())
@@ -320,7 +316,7 @@ mod tests {
 
     #[test]
     fn the_two_values_have_a_colour_only_if_they_can_be_told_apart() {
-        let paint = |message| named(&paint_message(Painter::COLOR, message));
+        let paint = |message| named(&paint_message(Painter::COLOR, message).to_string());
         assert_eq!(
             paint("Expected a, b, got c"),
             "Expected <green>a, b</>, got <red>c</>"

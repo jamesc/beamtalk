@@ -27,6 +27,7 @@ cat > "$T/install.sh" <<'INST'
 prefix=""
 while [ $# -gt 0 ]; do [ "$1" = "--prefix" ] && prefix="$2"; shift; done
 echo run >> "$prefix/installer-calls"
+echo "${BEAMTALK_RELEASES_URL-unset}" > "$prefix/installer-releases-url"
 printf '%s  %s\n' "$FAKE_SUM" "beamtalk-edge-linux-x86_64.tar.gz" > "$prefix/.beamtalk-build.sha256"
 INST
 
@@ -266,6 +267,12 @@ check "CLAUDE_CODE_REMOTE=true: fetches keep --proto =https" "$(! grep -qv -- '-
 run_case notcloud "$OLD" CLAUDE_CODE_REMOTE=false BEAMTALK_INSTALLER= BEAMTALK_INSTALLER_URL="file://$T/release/install.sh"
 check "CLAUDE_CODE_REMOTE=false: URL overrides honoured, no warning" \
   "$([ "$RC" -eq 0 ] && [ "$CALLS" -eq 1 ] && ! grep -q 'ignored' "$T/notcloud.err"; echo $?)"
+
+# BT-7553: install.sh takes the build from GitHub, which the marker is compared with, and not
+# from the address that is set for the installer.
+run_case releasesurl "$OLD" BEAMTALK_RELEASES_URL="file://$T/elsewhere"
+check "BEAMTALK_RELEASES_URL is not passed on to the installer, with a warning" \
+  "$([ "$RC" -eq 0 ] && [ "$CALLS" -eq 1 ] && [ "$(cat "$P/installer-releases-url")" = unset ] && grep -q 'BEAMTALK_RELEASES_URL is ignored' "$T/releasesurl.err"; echo $?)"
 
 # marker mismatch after a reinstall is visible on stdout
 run_case mismatch "$OLD" FAKE_SUM="$OLD"

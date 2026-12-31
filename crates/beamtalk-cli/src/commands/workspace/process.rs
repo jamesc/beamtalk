@@ -672,6 +672,12 @@ pub(super) fn settle_cut_off_start(paths: &BeamtalkPaths, workspace_id: &str) ->
     Ok(cut_off)
 }
 
+/// Whether a node of the workspace may boot that has no PID on record, of a start that goes
+/// on or was cut off. Yes, if that can't be told.
+pub(super) fn has_unrecorded_node(paths: &BeamtalkPaths, workspace_id: &str) -> bool {
+    workspace_dir(paths, workspace_id).is_ok_and(|dir| permit::is_granted(&dir).unwrap_or(true))
+}
+
 /// The workspace's node. One that still starts, although its start was killed, is waited
 /// for until `is_up`, or until it has failed or taken longer than a start may. A start that
 /// gave up on its node has recorded it in `node.info`, and nobody knows whether such a node

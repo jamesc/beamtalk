@@ -50,6 +50,7 @@ log_files_test_() ->
                 fun other_handlers_get_no_more_than_before/1,
                 fun secrets_under_a_key_of_loggers_own/1,
                 fun metadata_cannot_forge_a_line/1,
+                fun metadata_cannot_fill_an_empty_field/1,
                 fun control_characters_are_escaped/1,
                 fun crash_reports_are_as_in_the_nodes_log/1,
                 fun transcript_output_is_no_line/1,
@@ -483,6 +484,28 @@ metadata_cannot_forge_a_line(Dir) ->
     ),
     ?assertEqual(list_to_binary(pid_to_list(self())), maps:get(<<"pid">>, Decoded)),
     ?assertNotMatch(<<"1999", _/binary>>, maps:get(<<"time">>, Decoded)).
+
+%% BT-7529: a send in the REPL has no class and no selector of its own.
+metadata_cannot_fill_an_empty_field(Dir) ->
+    Requests = add(Dir, requests, #{}),
+    nil = beamtalk_logging_config:log(warning, {beamtalk_string, <<"real">>}, #{
+        domain => [beamtalk, user],
+        log => requests,
+        class => 'Bank',
+        selector => 'transfer:',
+        {beamtalk_string, <<"mfa">>} => 4
+    }),
+    [Line] = lines(Requests),
+    Decoded = json:decode(Line),
+    ?assertMatch(
+        #{
+            <<"meta_class">> := <<"Bank">>,
+            <<"meta_selector">> := <<"transfer:">>,
+            <<"meta_mfa">> := <<"4">>
+        },
+        Decoded
+    ),
+    ?assertEqual([], [K || K <- [<<"class">>, <<"selector">>, <<"mfa">>], is_map_key(K, Decoded)]).
 
 control_characters_are_escaped(Dir) ->
     Text = add(Dir, text, #{format => text}),
