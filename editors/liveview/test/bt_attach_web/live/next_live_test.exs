@@ -5505,7 +5505,7 @@ defmodule BtAttachWeb.NextLiveTest do
       assert page_text(view) =~ "Last run: 0.1 s, in the running program."
 
       # An application of Erlang alone has no supervisor of the project.
-      Stub.put_tree("default", [])
+      Stub.put_tree([])
       click_run(view, @all)
       assert has_element?(view, "#ask-tests", "The application is running here.")
       click_run(view, "#ask-tests button[phx-click=run_tests_apart]")
