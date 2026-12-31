@@ -10,7 +10,7 @@ The [changelog](https://github.com/jamesc/beamtalk/blob/main/CHANGELOG.md) has t
 
 1. **With 0.11, run `beamtalk lint`** and look for `class-method-process-resource` at a constructor. See [Constructors run in their caller](#constructors-run-in-their-caller).
 2. **Save your live edits and stop every workspace:** `Workspace flush` in each project's REPL, then `beamtalk workspace list` and `beamtalk workspace stop <id>`.
-3. **Install 0.12** ([Installation](beamtalk-installation.md)).
+3. **Install 0.12** ([Installation](beamtalk-installation.md)). There is no 0.12 for Windows, and 0.11.2 is the last release with a Windows build: install it [in WSL](beamtalk-installation.md#windows).
 4. **Run `beamtalk check` and `beamtalk test`.** They find most of what [Messages between actors](#messages-between-actors), [Internal classes and methods of another package](#internal-classes-and-methods-of-another-package), [Classes written with their package](#classes-written-with-their-package) and [`nil`, `true` and `false` in patterns and names](#nil-true-and-false-in-patterns-and-names) describe, and methods named [`error:`](#smaller-changes-in-the-language). Your tests also show where they compare the [text of an error](#texts-of-errors). Search your `match:` arms by hand for what [Patterns for classes and maps](#patterns-for-classes-and-maps) says.
 
 ## Constructors run in their caller
@@ -113,6 +113,7 @@ An `@expect unresolved_class` before a name with a package has no effect any mor
 - **A class as the value matches `_ :: Class`, `_ :: Behaviour` and `_ :: Object`.** It used to match no type pattern. If a `match:` relies on a class falling through `_ :: Object`, put an arm `_ :: Class` before it.
 - **`#{}` matches a `Dictionary` only, and no map pattern matches an `Array`, a `Set` or a `Bag`.** Write a type pattern for these, such as `_ :: Array`.
 - **`#{#a => _} := v` raises `#key_error` if `v` has no `#a`.** It wasn't checked. Leave out a key that may be missing. If `v` is no map, or is an `Array`, a `Set` or a `Bag`, the error is `#type_error`. `#{} := v` raises `#type_error` unless `v` is a `Dictionary`.
+- **A map pattern reads only the fields that a class declares.** `#{#year => y}` no longer matches a `DateTime`, nor `#{#error => e}` an exception: the arm is skipped, and with `:=` it raises `#key_error`. Send a message instead, such as `aDate year`, or match the class with `x :: DateTime`.
 
 ## Smaller changes in the language
 
@@ -120,7 +121,7 @@ An `@expect unresolved_class` before a name with a package has no effect any mor
 - **`"{$a}"` is `"a"`, and `$a displayString` answers `"a"`.** Both gave `"97"`. Write `{$a asInteger}` for the number. A character in a variable still shows as a number.
 - **A `^` in a block whose method has ended raises a `RuntimeError`.** A test that expects the kind `#erlang_throw` there has to expect `#runtime_error`.
 - **`beamtalk check` also reports what only code generation refuses,** such as a field that a `TestCase` assigns in a stored block. `beamtalk build` or `beamtalk test` refused it already.
-- **The compiler knows the type of more values,** such as `b value` for a `b :: Block(T) | Nil`, or the elements of a `List(A) | List(B)`. So it can report a send that it let pass before. That fails a build with `--warnings-as-errors`, and every build if the send calls an `internal` method of another package. Correct the send, or declare the type you mean.
+- **The compiler knows the type of more values,** such as `b value` for a `b :: Block(T) | Nil`, or the elements of a `List(A) | List(B)`. So it can report a send that it let pass before. That fails a build with `--warnings-as-errors`, and every build if the send calls an `internal` method of another package. It also checks what you write to a field inherited from a generic class: with `state: item :: T` in `Slot(T)`, `self.item := 42` in `Slot(Template) subclass: Box` is a warning now. Correct the send or the value, or declare the type you mean.
 
 ## Texts of errors
 
@@ -128,7 +129,9 @@ Many errors have new words: ``Account has no `depositt:`.`` instead of `Account 
 
 ## The IDE has new screens
 
-`/` leads to the new screens at `/next`, and those of 0.11 are gone. Change a script that uses them. [The IDE guide](deployment/remote-liveview-ide.md#the-screens) says what is where now, and what the new ones don't have: Erlang source, a class's definition and its sections are changed in the file, or a definition by evaluating it in the Workspace panel.
+`/` leads to the new screens at `/next`, and those of 0.11 are gone. Change a script that uses them. [The IDE guide](deployment/remote-liveview-ide.md#the-screens) says what is where now, and what the new ones don't have: Erlang source, a class's definition and its sections are changed in the file, or a definition by evaluating it in the Workspace panel. Also gone are tabs for several classes, running only a selection, floating inspector windows, freezing a live value, the processes of other nodes, and the settings for theme, font and density.
+
+**`ide.toml` is read more strictly.** The IDE doesn't start, and names the line, for a key with a dot (`oidc.issuer = "..."`), a key or a table name in quotes (`["oidc"]`) or with other characters than letters, digits, `_` and `-`, a key or a table that is there twice, an escape that TOML doesn't have, and control characters, also in a comment. Write `[oidc]` and `issuer = "..."` below it, each key once.
 
 ## Handlers for missing actors
 

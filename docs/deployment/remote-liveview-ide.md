@@ -119,8 +119,11 @@ line above every page says so. Without a project it opens on the first class.
   changed since; the method itself says so too. The page also says when an accepted edit goes to its
   file: at once if autoflush is on, or else when you save it.
 - **Tests:** ▶ beside the name of a test class runs it, and its result is shown there, with
-  a link to each test that failed. *Tests* in the list of classes and in Changes leads to
-  the page of all test classes, where you can run one or all of them, or load them from disk.
+  a link to each test that failed. The tab *Tests* has the number of failed tests and lists
+  the test classes by folder, the failed ones first. Run all of them, one class, or only the
+  classes with failed tests, or load them from disk. After an edit, earlier results are
+  marked as old. The tab shows what you ran on this page, not the runs of the agent or of a
+  terminal.
   The project opens without loading them, but the list, *Go to anything* and the senders of
   a message have them from the start, and running one loads it first. The page of a class
   lists the tests that name it, to be run from there. Loading says how far it is, goes on
@@ -164,7 +167,10 @@ seconds, then less and less often, down to twice a minute. An edit you have open
 - editing a class's definition (its header and fields) in place: evaluate the changed one
   in the Workspace panel, or change the file;
 - adding and renaming the sections of a class: change the file;
-- the processes of connected nodes, and the settings for themes and fonts.
+- tabs for several classes, running only a selection, floating inspector windows, and
+  freezing a live value;
+- the processes of connected nodes, and the choice of themes, fonts and density. Light or
+  dark and the size of the text are in the [settings](../beamtalk-ide-agent.md#settings).
 
 **Tell us what you think:** open an issue at
 [github.com/jamesc/beamtalk/issues](https://github.com/jamesc/beamtalk/issues) and say
@@ -173,7 +179,7 @@ that it is about `/next`.
 ## Pushing from the IDE
 
 *Push* in Changes runs your own `git push`, with your Git configuration and the sign-in that
-Git has on this machine: a credential helper (as on macOS and Windows, or the one that
+Git has on this machine: a credential helper (as on macOS, or the one that
 `gh auth login` sets up), a key without a passphrase, or an ssh agent. It runs the
 repository's `pre-push` hook, for at most 15 minutes, and shows what a failed one printed.
 

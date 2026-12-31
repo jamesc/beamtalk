@@ -221,6 +221,8 @@ files = "ask"
 
 After [a server of yours](#your-own-servers-linear-and-github) was used, `"allow"` asks as well,
 unless you trust that server.
+You can change a comment yourself with *Edit comment* on the page of the class. Either way it
+is an edit like that of a method, and is listed in *Changes*.
 A value that the IDE doesn't know, or a file that it can't read, asks in both modes. A change
 of the setting counts from the next step on, and `"off"` also for a question that is open. `"off"` closes the agent's tool for
 comments. Code that it runs could still change one.
