@@ -73,8 +73,8 @@ pub(crate) use native::{
     compile_own_native_for_check,
 };
 pub(crate) use outputs::{
-    PackageBuildOutputs, build_alias_metadata, build_class_metadata, generate_package_corpus,
-    generate_package_outputs,
+    CLASS_CORPUS_FILE, EXAMPLE_CORPUS_FILE, PackageBuildOutputs, build_alias_metadata,
+    build_class_metadata, generate_package_corpus, generate_package_outputs,
 };
 pub(crate) use package_inputs::{
     MergedPackageInputs, NativeScope, PackageCompileInputs, PackageSurface, resolve_native_registry,

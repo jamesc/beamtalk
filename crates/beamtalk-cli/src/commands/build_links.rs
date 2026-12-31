@@ -13,6 +13,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use tracing::debug;
 
+use super::build::{CLASS_CORPUS_FILE, EXAMPLE_CORPUS_FILE};
 use beamtalk_cli::path_util::is_symlink;
 
 /// Refuse a link in the place of a directory that a command writes to in the
@@ -22,7 +23,6 @@ pub(crate) fn refuse_project_links(layout: &BuildLayout) -> Result<()> {
         refuse_link_to(&dir)?;
     }
     refuse_link_to(&layout.release_root())?;
-    refuse_link_to(&layout.registry_dir())?;
     for dir in rebar_dirs(layout)? {
         refuse_link_to(&dir)?;
     }
@@ -64,31 +64,45 @@ fn subdirs(dir: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
         .collect())
 }
 
-fn dirs_with_files(layout: &BuildLayout) -> [Utf8PathBuf; 10] {
-    [
+fn dirs_with_files(layout: &BuildLayout) -> Vec<Utf8PathBuf> {
+    let mut dirs = vec![
         layout.profile_dir(),
         layout.ebin_dir(),
         layout.native_dir(),
         layout.native_ebin_dir(),
         layout.native_include_dir(),
         layout.rebar_profile_dir(),
-        layout.native_test_ebin_dir(),
-        layout.test_fixtures_ebin_dir(),
+        layout.registry_dir(),
         layout.type_cache_dir(),
         layout.deps_dir(),
-    ]
+    ];
+    // Next to these is what says whether they are fresh.
+    for ebin in [
+        layout.native_test_ebin_dir(),
+        layout.test_fixtures_ebin_dir(),
+    ] {
+        dirs.extend(ebin.parent().map(Utf8Path::to_owned));
+        dirs.push(ebin);
+    }
+    dirs
 }
 
-/// The same for the `ebin/` and the stamp of the dependency `name`. The `ebin/`
-/// also loses each `.app` file but the dependency's own. In the checkout of a
+/// The same for the `ebin/` of the dependency `name` and what a build writes next to
+/// it. Other links there are the package's own. The `ebin/` also loses each `.app` file but the dependency's own. In the checkout of a
 /// fetched package it can be the package that put one there, and OTP would find
 /// another application by it.
 pub(crate) fn check_dependency_ebin(layout: &BuildLayout, name: &str) -> Result<()> {
     let ebin = layout.dep_ebin_dir(name);
     refuse_link_to(&ebin)?;
-    let stamp = layout.dep_stamp_path(name);
-    if is_symlink(&stamp)? {
-        remove(&stamp)?;
+    let dir = layout.dep_checkout_dir(name);
+    for file in [
+        layout.dep_stamp_path(name),
+        dir.join(CLASS_CORPUS_FILE),
+        dir.join(EXAMPLE_CORPUS_FILE),
+    ] {
+        if is_symlink(&file)? {
+            remove(&file)?;
+        }
     }
     remove_foreign_files(&ebin, Some(&format!("{name}.app")))
 }
@@ -220,6 +234,7 @@ mod tests {
             ("_build/dev/native/default/plugins/foo/ebin", true),
             ("_build/release", true),
             ("_build/registry", true),
+            ("_build/registry/index", true),
             ("_build/type_cache", true),
             ("_build/deps", true),
         ] {
@@ -246,6 +261,12 @@ mod tests {
         let links = [
             layout.dep_ebin_dir("lib").join("lib.app"),
             layout.dep_stamp_path("lib"),
+            layout.dep_checkout_dir("lib").join(CLASS_CORPUS_FILE),
+            layout.dep_checkout_dir("lib").join(EXAMPLE_CORPUS_FILE),
+            layout
+                .profile_dir()
+                .join("native_test/.beamtalk-native-beams.json"),
+            layout.profile_dir().join("test_fixtures/.beamtalk-stamp"),
             layout.ebin_dir().join("app.app"),
             layout.stamp_path(),
             layout.native_dir().join("rebar.config"),

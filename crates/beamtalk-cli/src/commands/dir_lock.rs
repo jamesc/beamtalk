@@ -190,6 +190,7 @@ pub(crate) fn project_build_lock_path(project_root: &Utf8Path) -> camino::Utf8Pa
 /// if there is a link in the place of a directory in it
 /// ([`build_links`](crate::commands::build_links)).
 pub(crate) fn lock_project_build(env: &Env, project_root: &Utf8Path) -> Result<ProjectBuildLock> {
+    crate::commands::build_links::refuse_link_to(&project_build_lock_path(project_root))?;
     let lock = lock_project_build_to_clean(env, project_root)?;
     crate::commands::build_links::check_project_dirs(&BuildLayout::new(project_root))?;
     Ok(lock)
