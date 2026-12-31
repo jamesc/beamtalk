@@ -1788,8 +1788,9 @@ defmodule BtAttachWeb.NextLiveTest do
 
       view = open(conn, "/next/objects")
       assert has_element?(view, ".list .item", "c")
-      assert has_element?(view, ".list .item", "0.902.0")
-      refute has_element?(view, ".list .item", "0.901.0")
+      assert has_element?(view, ~s|.list a[href="/next/objects/0.902.0"]|, "Clock")
+      assert has_element?(view, ~s|#running a[href="/next/objects/c"]|, "Counter")
+      refute has_element?(view, ~s|.list a[href="/next/objects/0.901.0"]|)
       refute has_element?(view, ".list", "_error")
     end
 
@@ -1877,6 +1878,8 @@ defmodule BtAttachWeb.NextLiveTest do
     test "actors that ended with an error are listed, the newest first", %{conn: conn} do
       view = open(conn, "/next/objects")
       refute has_element?(view, "h2", "Ended with an error")
+      assert has_element?(view, "#fine", "No actor has ended with an error.")
+      refute has_element?(view, "h2", "Needs a look")
 
       Stub.put_crashes([
         crash(%{
@@ -1891,11 +1894,18 @@ defmodule BtAttachWeb.NextLiveTest do
       ])
 
       view = open(conn, "/next/objects")
-      assert [first, second, third] = code(view, "#ended .slot")
-      assert first =~ ~r/tally.* 3×.*blown and 2 other reasons/
-      assert second =~ ~r/Counter.*an error/
-      assert third =~ ~r/Counter.*TypeError/
-      assert has_element?(view, ~s|#ended a[href="/next/objects/0.950.0"]|)
+      assert [first, second, third] = code(view, "#look .slot")
+      assert first =~ ~r/Counter.*tally/s
+
+      assert first =~
+               ~r/Ended with an error 3 times, last at \d\d:\d\d: blown and 2 other reasons/
+
+      assert first =~ "Counter » increment"
+      assert second =~ ~r/Counter.*Ended with an error at \d\d:\d\d: an error/s
+      assert third =~ ~r/Counter.*TypeError/s
+      assert has_element?(view, ~s|#look a[href="/next/objects/0.950.0"]|)
+      assert has_element?(view, ~s|#look a[href="/next/code/Counter/instance/increment"]|)
+      refute has_element?(view, "#fine")
       assert has_element?(view, ~s|#ended-list a[href="/next/objects/0.901.0"]|, "Counter")
       # The list beside the page is narrow.
       assert has_element?(view, "#ended-list .why", "blown")
@@ -2195,23 +2205,24 @@ defmodule BtAttachWeb.NextLiveTest do
       Stub.put_actors([row])
       Stub.put_bindings([{"a", term}, {"b", term}, {"old", stopped}])
       view = open(conn, "/next/objects")
-      assert [running] = code(view, "#running .slot")
-      assert running =~ "a"
-      assert [_, _] = code(view, "#named .slot")
-      assert has_element?(view, ~s|#named a[href="/next/objects/b"]|)
-      assert has_element?(view, ~s|#named a[href="/next/objects/old"]|)
+      assert has_element?(view, ~s|#running a[href="/next/objects/a"]|, "Counter")
+      assert [_, _, _] = code(view, "#values .item")
+      assert has_element?(view, ~s|#values a[href="/next/objects/a"]|, "Counter")
+      assert has_element?(view, ~s|#values a[href="/next/objects/b"]|)
+      assert has_element?(view, ~s|#values a[href="/next/objects/old"]|)
     end
 
-    test "an actor that stops while the first page is open keeps its text", %{conn: conn} do
+    test "an actor that stops leaves the tree, and its name stays", %{conn: conn} do
       {term, row} = actor("Counter")
       Stub.put_actors([row])
       Stub.put_bindings([{"c", term}])
       view = open(conn, "/next/objects")
-      refute has_element?(view, "#named")
+      assert has_element?(view, "#running .item", "Counter")
 
       Stub.put_actors([])
       send(view.pid, :next_actors)
-      assert has_element?(view, "#named .slot .short", "Counter")
+      refute has_element?(view, "#running .item")
+      assert has_element?(view, "#values .item", "Counter")
     end
 
     test "an actor with a name, reached another way, leads to the page of its name",
@@ -2232,46 +2243,288 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ~s|#its-name a[href="/next/objects/w"]|, "w")
     end
 
-    test "actors with something to do come first, and stay in place", %{conn: conn} do
-      {_, idle} = actor("Counter")
-      {busy_term, busy} = actor("Clock", 2)
-      busy = Map.merge(busy, %{queue_depth: 3, doing: "gen:do_call/4"})
-      Stub.put_actors([idle, busy])
-      Stub.put_bindings([{"n", 41}])
-      Stub.set_supervision({:ok, %{name: nil, supervisor: "Shop", starts_again: true}})
+    # A supervisor with two actors of one class and one of another, and an actor without one.
+    defp shop do
+      {shop, row} = actor("Shop", 1)
+      sup = %{row | pid: elem(shop, 3)} |> Map.delete(:system)
+      sup = Map.merge(sup, %{kind: :supervisor, parent: :null, name: :null})
+
+      running = fn {_term, row}, parent, over ->
+        %{kind: :actor, parent: parent, name: :null, place: :null, doing: :null}
+        |> Map.merge(%{queue_depth: 0, waits: false, memory: 3000})
+        |> Map.merge(row)
+        |> Map.merge(over)
+      end
+
+      place = %{class: "Counter", class_side: false, selector: "increment", line: 8}
+      stuck = %{queue_depth: 14, waits: true, doing: "gen:do_call/4", place: place}
+
+      %{
+        shop: sup,
+        clock: running.(actor("Clock", 2), "<0.901.0>", %{}),
+        one: running.(actor("Counter", 3), "<0.901.0>", %{memory: 3 * 1024 * 1024}),
+        two: running.(actor("Counter", 4), "<0.901.0>", %{}),
+        stuck: stuck,
+        alone: running.(actor("Gate", 5), :null, %{doing: "prim_inet:accept0/3"})
+      }
+    end
+
+    defp put_shop(shop), do: shop |> Map.delete(:stuck) |> Map.values() |> Stub.put_running()
+
+    defp lines(view, selector),
+      do: view |> code(selector) |> Enum.map(&(&1 |> String.split() |> Enum.join(" ")))
+
+    defp fold(view, name), do: view |> element("#running .fold", name) |> render_click()
+
+    test "what runs is a tree, with brothers of a class in one line", %{conn: conn} do
+      shop = shop()
+      put_shop(shop)
       view = open(conn, "/next/objects")
 
-      assert [first, second] = code(view, "#running .slot")
-      assert first =~ "Clock" and first =~ "Busy, 3 messages waiting"
-      assert second =~ "Counter" and second =~ "Idle"
-      assert has_element?(view, "#named .slot", "41")
-      refute has_element?(view, "#named .slot", "Counter")
+      assert ["Shop", "Clock", counters] = lines(view, "#running .item")
+      assert counters =~ ~r/Counter\s*2/
+      assert ["Gate"] = lines(view, "#alone .item")
+      assert has_element?(view, "#alone h2", "Without a supervisor")
+      # Nothing says that an actor waits for a connection, as if that were wrong.
+      refute has_element?(view, ".list .amber")
+      refute render(view) =~ ~r/\b(Busy|Idle)\b/
 
-      # Read again while it is on the page: what each does changes, not the order.
-      Stub.put_actors([
-        Map.merge(idle, %{queue_depth: 1, doing: :null}),
-        Map.merge(busy, %{queue_depth: 0, doing: :null})
-      ])
-
+      fold(view, "Counter")
+      assert ["Shop", "Clock", _, "0.903.0", "0.904.0"] = lines(view, "#running .item")
+      # It stays so while the tree is read again, also when one of them was started anew.
+      {_, new} = actor("Counter", 9)
+      put_shop(%{shop | one: Map.merge(shop.one, new)})
       send(view.pid, :next_actors)
-      assert [first, second] = code(view, "#running .slot")
-      assert first =~ "Clock" and first =~ "Idle"
-      assert second =~ "Counter" and second =~ "1 message waiting"
+      assert ["Shop", "Clock", _, _, _] = lines(view, "#running .item")
+      assert has_element?(view, "#running .item", "0.909.0")
 
-      Stub.put_actors([idle, busy])
-      Stub.put_bindings([{"c", busy_term}])
-      view = open(conn, "/next/objects/c")
-      assert has_element?(view, ".does", "Busy, 3 messages waiting")
-      assert has_element?(view, ".does", "gen:do_call/4")
+      fold(view, "Counter")
+      view |> element(~s|#running .fold[aria-label="Children of Shop"]|) |> render_click()
+      assert ["Shop"] = lines(view, "#running .item")
+    end
+
+    test "messages that wait are marked, also on a folded line", %{conn: conn} do
+      shop = shop()
+      put_shop(%{shop | two: Map.merge(shop.two, shop.stuck)})
+      view = open(conn, "/next/objects")
+      assert has_element?(view, "#running .item .amber", "14 waiting")
+
+      fold(view, "Counter")
+      assert [_, _, counters, one, two] = lines(view, "#running .item")
+      refute counters <> one =~ "waiting"
+      assert two =~ "14 waiting"
+
+      view |> element(~s|#running .fold[aria-label="Children of Shop"]|) |> render_click()
+      assert has_element?(view, "#running .item", "14 waiting")
+
+      assert [look] = code(view, "#look .slot")
+      assert look =~ "Counter"
+      assert look =~ "14 messages waiting, in"
+      assert has_element?(view, ~s|#look a[href="/next/objects/0.904.0"]|)
+      assert has_element?(view, ~s|#look a[href="/next/code/Counter/instance/increment"]|)
+      refute has_element?(view, "#fine")
+
+      Stub.set_supervision({:ok, %{name: nil, supervisor: "Shop", starts_again: true}})
+      view = open(conn, "/next/objects/0.904.0")
+      assert has_element?(view, ".does .amber", "14 messages waiting")
+      assert has_element?(view, ".does a", "Counter » increment")
       assert has_element?(view, ".does", "Supervised by Shop.")
+
+      # One that waits for something else than a message: only what it does.
+      view = open(conn, "/next/objects/0.905.0")
+      refute has_element?(view, ".does .amber")
+      assert has_element?(view, ".does", "prim_inet:accept0/3")
+    end
+
+    test "the overview has numbers and what uses the most memory", %{conn: conn} do
+      put_shop(shop())
+      view = open(conn, "/next/objects")
+      assert has_element?(view, "h1", "Overview")
+      assert has_element?(view, "#numbers", "4 actors, 3.0 MB")
+      assert has_element?(view, "#fine", "No messages are waiting.")
+      assert [first | _] = code(view, "#memory .slot")
+      assert first =~ ~r/Counter.*3\.0 MB/s
+      assert has_element?(view, ~s|#memory a[href="/next/objects/0.903.0"]|)
+    end
+
+    test "a search finds by class, name and pid, with what is above", %{conn: conn} do
+      shop = shop()
+      put_shop(%{shop | clock: %{shop.clock | name: "wall_clock"}})
+      Stub.put_bindings([{"n", 41}, {"clocks", 2}])
+      Stub.put_crashes([crash(%{class: "Clock"}), crash(%{id: 2, class: "Bank"})])
+      view = open(conn, "/next/objects")
+      find = fn q -> view |> element("#find-object") |> render_change(%{q: q}) end
+
+      find.("CLOCK")
+      assert ["Shop", clock] = lines(view, "#running .item")
+      assert clock =~ "Clock"
+      assert has_element?(view, "#values .item", "clocks")
+      assert [_] = code(view, "#values .item")
+      assert [_] = code(view, "#ended-list .item")
+      refute has_element?(view, "#alone")
+
+      find.("wall_")
+      assert ["Shop", _] = lines(view, "#running .item")
+      find.("0.904")
+      assert ["Shop", counter] = lines(view, "#running .item")
+      assert counter =~ "Counter"
+      # All of the class: they stay one line.
+      find.("count")
+      assert ["Shop", counters] = lines(view, "#running .item")
+      assert counters =~ ~r/Counter\s*2/
+      find.("nope")
+      assert has_element?(view, ".list p", "Nothing matches.")
+      find.("")
+      assert [_, _, _] = lines(view, "#running .item")
+    end
+
+    test "the actor on the page is unfolded and marked, and can be folded again", %{conn: conn} do
+      put_shop(shop())
+      view = open(conn, "/next/objects/0.904.0")
+      assert has_element?(view, "#running .item.on", "0.904.0")
+      assert has_element?(view, "#running .item", "0.903.0")
+
+      # A folded line stands for it then, and a new read doesn't open it.
+      fold(view, "Counter")
+      send(view.pid, :next_actors)
+      assert has_element?(view, "#running .item.on", "Counter")
+      refute has_element?(view, "#running .item", "0.904.0")
+    end
+
+    test "a supervisor of the tree has its page", %{conn: conn} do
+      put_shop(shop())
+      view = open(conn, "/next/objects")
+      view |> element("#running a", "Shop") |> render_click()
+      assert_patch(view, "/next/objects/0.901.0")
+      assert has_element?(view, "#running .item.on", "Shop")
+      refute has_element?(view, "p", "not there any more")
+    end
+
+    test "the owner can list what the system runs", %{conn: conn} do
+      shop = shop()
+      put_shop(shop)
+      kernel = %{pid: self(), pid_text: "<0.50.0>", kind: :supervisor, parent: :null}
+      kernel = Map.merge(kernel, %{class: :null, module: :kernel, name: "kernel_sup"})
+      Stub.put_running([kernel | shop |> Map.delete(:stuck) |> Map.values()], :system)
+      view = open(conn, "/next/objects")
+      refute has_element?(view, "#running .item", "kernel_sup")
+
+      view |> element("#running button", "System's too") |> render_click()
+      assert has_element?(view, "#running .item", "kernel_sup")
+      # The runtime's own have no page.
+      refute has_element?(view, "#running a", "kernel_sup")
+      view |> element("#running button", "Only yours") |> render_click()
+      refute has_element?(view, "#running .item", "kernel_sup")
+    end
+
+    test "an older workspace has the actors, without a tree", %{conn: conn} do
+      {_, idle} = actor("Counter")
+      {_, waits} = actor("Clock", 2)
+      Stub.fail_running({:error, :workspace_too_old})
+      Stub.put_actors([idle, Map.merge(waits, %{queue_depth: 3, doing: "gen:do_call/4"})])
+      view = open(conn, "/next/objects")
+
+      assert [clock, "Counter"] = lines(view, "#running .item")
+      assert clock =~ "3 waiting"
+      refute has_element?(view, "#alone")
+      refute has_element?(view, "button", "System's too")
+      refute has_element?(view, "h2", "Uses the most memory")
+      assert has_element?(view, "#numbers", "2 actors")
+      assert has_element?(view, "#look .slot", "3 messages waiting")
+      assert has_element?(open(conn, "/next/objects/0.901.0"), "h1", "0.901.0")
+    end
+
+    test "what can't be read is said, and nobody says then that all is well", %{conn: conn} do
+      Stub.fail_running({:error, {:unreachable, :timeout}})
+      view = open(conn, "/next/objects")
+      assert has_element?(view, "#page .trouble")
+      refute has_element?(view, "#fine")
+    end
+
+    test "nor once it can't be read any more, while the overview is open", %{conn: conn} do
+      view = open(conn, "/next/objects")
+      assert has_element?(view, "#fine")
+
+      Stub.fail_running({:error, {:unreachable, :timeout}})
+      send(view.pid, :next_actors)
+      assert has_element?(view, "#page .trouble")
+      refute has_element?(view, "#fine")
+    end
+
+    test "the overview comes back once the workspace answers again", %{conn: conn} do
+      Stub.fail_running({:error, {:unreachable, :timeout}})
+      view = open(conn, "/next/objects")
+      assert has_element?(view, "#page .trouble")
+      send(view.pid, :next_actors)
+      assert has_element?(view, "#page .trouble")
+
+      Stub.fail_running(nil)
+      send(view.pid, :next_actors)
+      assert has_element?(view, "#numbers")
+      refute has_element?(view, "#page .trouble")
+    end
+
+    test "a workspace that fails late is asked less often", %{conn: conn} do
+      view = open(conn, "/next/objects")
+      late = 200
+
+      Stub.fail_running(fn ->
+        Process.sleep(late)
+        {:error, {:unreachable, :timeout}}
+      end)
+
+      took = fn ->
+        send(view.pid, :next_actors)
+        :sys.get_state(view.pid).socket.assigns.actors_took
+      end
+
+      took_running = took.()
+      assert took_running >= late
+
+      # After an error the names are read first, and they can fail late as well.
+      Stub.fail_running(nil)
+
+      Stub.fail_bindings(fn ->
+        Process.sleep(late)
+        {:error, :unreachable}
+      end)
+
+      took = took.()
+      assert took >= late
+      assert has_element?(view, "#page .trouble")
+
+      assert Objects.pause(:actors, took) >= 20 * late
+      assert Objects.pause(:actors, 5) == 3000
+      assert Objects.pause(:object, 5) == 100
+      # It is asked again a minute after a read that ran out of time.
+      assert Objects.pause(:actors, 10_000) == 60_000
+    end
+
+    # A click can be on its way when the connection goes, after a read that failed.
+    test "the system's actors aren't asked for without a session", %{conn: conn} do
+      view = open(conn, "/next/objects")
+      Stub.fail_running({:error, :unreachable})
+      send(view.pid, :next_actors)
+      assert has_element?(view, "#page .trouble")
+      lose_session(view)
+      render_click(view, "system_processes")
+      assert Process.alive?(view.pid)
+    end
+
+    test "the page of the processes leads to the overview", %{conn: conn} do
+      assert {:error, {:live_redirect, %{to: "/next/objects"}}} = live(conn, "/next/processes")
+      view = open(conn, "/next")
+      render_patch(view, "/next/processes")
+      assert_patch(view, "/next/objects")
+      assert has_element?(view, "h1", "Overview")
     end
 
     test "a value that gets its name while the page is open is shown", %{conn: conn} do
       view = open(conn, "/next/objects")
-      refute has_element?(view, "#named")
+      refute has_element?(view, "#values")
       Stub.put_bindings([{"n", 41}])
       send(view.pid, {:beamtalk_announcement, nil, :BindingChanged, nil, %{}})
-      assert has_element?(view, "#named .slot .short", "41")
+      assert has_element?(view, "#values .item", "n")
     end
 
     test "a busy actor is not asked what it holds until it is free", %{conn: conn} do
@@ -2284,9 +2537,15 @@ defmodule BtAttachWeb.NextLiveTest do
 
       view = open(conn, "/next/objects/c")
       assert has_element?(view, "section", "cannot be read yet")
-      assert has_element?(view, ".does", "Busy")
+      assert has_element?(view, ".does", "timer:sleep/1")
       refute has_element?(view, ".slot")
-      assert has_element?(open(conn, "/next/objects/c/value"), "p", "c is busy")
+
+      assert has_element?(
+               open(conn, "/next/objects/c/value"),
+               "p",
+               "c takes no message at the moment"
+             )
+
       assert asked.() == 0
 
       Stub.put_actors([row])
@@ -2314,8 +2573,14 @@ defmodule BtAttachWeb.NextLiveTest do
 
       view = open(conn, "/next/objects/b/worker")
       assert has_element?(view, "section", "cannot be read yet")
-      assert has_element?(view, ".does", "Busy")
-      assert has_element?(open(conn, "/next/objects/b/worker/value"), "p", "worker is busy")
+      assert has_element?(view, ".does", "timer:sleep/1")
+
+      assert has_element?(
+               open(conn, "/next/objects/b/worker/value"),
+               "p",
+               "worker takes no message at the moment"
+             )
+
       assert asked.() == 0
 
       Stub.put_actors([outer_row, inner_row])
@@ -2325,26 +2590,38 @@ defmodule BtAttachWeb.NextLiveTest do
       Stub.put_actors([outer_row, busy])
       before = asked.()
       send(view.pid, :next_object)
-      assert has_element?(view, "p", "It is busy. This is what it held before.")
+
+      assert has_element?(
+               view,
+               "p",
+               "It takes no message at the moment. This is what it held before."
+             )
+
       assert asked.() == before
 
-      # Now the outer one is: the page names it, and does not call this one busy.
+      # Now the outer one is: the page names it, and does not say it of this one.
       Stub.put_actors([
         Map.merge(outer_row, %{queue_depth: 0, doing: "timer:sleep/1"}),
         inner_row
       ])
 
       send(view.pid, :next_actors)
-      assert has_element?(view, "p", "b is busy. This is what worker held before.")
-      assert has_element?(view, ".does", "Idle")
+
+      assert has_element?(
+               view,
+               "p",
+               "b takes no message at the moment. This is what worker held before."
+             )
+
+      refute has_element?(view, ".does", "timer:sleep/1")
     end
 
     test "what the actors do is not read on another page", %{conn: conn} do
       view = open(conn, "/next")
-      before = Enum.count(Stub.calls(), &(&1 == :actors))
+      before = Enum.count(Stub.calls(), &match?({:running, _}, &1))
       send(view.pid, :next_actors)
       render(view)
-      assert Enum.count(Stub.calls(), &(&1 == :actors)) == before
+      assert Enum.count(Stub.calls(), &match?({:running, _}, &1)) == before
     end
 
     test "the messages an object understands are written into its box", %{conn: conn} do
@@ -3346,10 +3623,10 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".slot", "4")
       assert has_element?(view, ".list .item", "d")
 
-      view = open(conn, "/next/processes")
-      Stub.put_tree("default", [%{"pid" => "0.77.0", "class" => "Late", "kind" => "actor"}])
+      {_, late} = actor("Late", 2)
+      Stub.put_actors([row, late])
       run.(view)
-      assert has_element?(view, ".proc", "Late")
+      assert has_element?(view, "#running .item", "Late")
 
       view = open(conn, "/next/changes")
       file = %{path: "notes.md", index: :unmodified, worktree: :untracked}
@@ -3367,21 +3644,6 @@ defmodule BtAttachWeb.NextLiveTest do
       render_patch(view, "/next/objects/0.901.0")
       assert_patch(view, "/next/objects/c")
       assert has_element?(view, "h1", "c")
-    end
-
-    test "a process without a name or class is shown by its pid", %{conn: conn} do
-      Stub.put_tree("default", [
-        %{
-          "pid" => "<0.77.0>",
-          "parentPid" => nil,
-          "registeredName" => nil,
-          "class" => nil,
-          "kind" => "otpProcess"
-        }
-      ])
-
-      html = conn |> open("/next/processes") |> element(".proc") |> render()
-      assert html =~ "&lt;0.77.0&gt;"
     end
 
     test "the transcript comes in as it is written", %{conn: conn} do
@@ -5171,7 +5433,7 @@ defmodule BtAttachWeb.NextLiveTest do
     end
 
     defp app_runs(over \\ %{}) do
-      Stub.put_tree("default", [
+      Stub.put_tree([
         Map.merge(
           %{
             "class" => "ShopSup",
@@ -5244,7 +5506,7 @@ defmodule BtAttachWeb.NextLiveTest do
       top = %{"class" => "ShopSup", "isSupervisor" => true, "pid" => "<0.9.0>"}
       below = %{top | "class" => "CartSup", "pid" => "<0.10.0>"}
 
-      Stub.put_tree("default", [
+      Stub.put_tree([
         Map.put(top, "parentPid", nil),
         Map.put(below, "parentPid", "<0.9.0>")
       ])
@@ -5253,7 +5515,7 @@ defmodule BtAttachWeb.NextLiveTest do
       click_run(view, @all)
       assert has_element?(view, "#ask-tests", "ShopSup is running here.")
 
-      Stub.put_tree("default", [], true)
+      Stub.put_tree([], true)
       click_run(view, @all)
       assert has_element?(view, "#ask-tests", "could not be read")
       refute ran?()
@@ -5918,7 +6180,7 @@ defmodule BtAttachWeb.NextLiveTest do
       assert row(view, "Application") == nil
 
       changed.(view, application)
-      assert row(view, "Application") == [{"Processes", "/next/processes"}]
+      assert row(view, "Application") == [{"Inspector", "/next/objects"}]
       assert has_element?(view, ".facts .sec", "Running")
       refute has_element?(view, ".banner.app")
 
