@@ -9,42 +9,61 @@ name. In a permissions file or a definition of your own, `jamesc/beamtalk-factor
 | Stage | Who | What happens | Asks you |
 |---|---|---|---|
 | triage | triager, then the service | Is it one clear task, and still open? Then the issue in Linear is set to In Progress and gets missing labels, or is closed as a duplicate | if it looks like a duplicate, isn't clear, is too large, or a larger issue covers it |
-| plan | planner, then the service | The cause or the design, the files, the tests. After your yes the plan becomes a comment on the issue | always: you approve the plan, or say what has to change |
+| plan | planner, then the service | The cause or the design, the files, the tests. After your yes the plan becomes a comment on the issue | always: you approve the plan, or say what has to change. [A small fix](#small-fixes) has no plan |
 | build | the service, coder, then the service | The service runs `just check-tools`, `just build` and `just lint` on the untouched code. Then the coder writes code and tests, runs the tests of what it changed, and commits. The service runs `just build` and `just lint` on that. Then the push, and the pull request, a draft, if there is none yet | before a push that changes [certain files](#pushes-that-ask-you) that the plan didn't name, or before each if you set it so |
-| verify | reviewer, then the service | Looks for mistakes in the open pull request. Then the service waits for the pipeline, marks the pull request as ready, and waits for the review on GitHub; back to build if one of them fails, or if there are mistakes. Then it waits for the merge | always: you merge the pull request, or say what has to change |
-| ship | the service, reviewer if `main` is red | The service waits for the pipeline of `main` with your merge in it. If it passes, the task ends. If it fails, the reviewer finds out whether this change is the cause | only if `main` is red: start a task that fixes it, one that reverts it, or neither |
+| verify | reviewer, then the service | Looks for mistakes in the open pull request. Then the service waits for the pipeline, marks the pull request as ready, and waits for the review on GitHub; back to build if one of them fails, or if there are mistakes. Then it merges | [if something about the merge isn't certain](#the-merge) |
+| ship | the service, reviewer if `main` is red | The service waits for the pipeline of `main` with the merge in it. If it passes, the task ends. If it fails, the reviewer finds out whether this change is the cause | only if `main` is red: start a task that fixes it, one that reverts it, or neither |
 
 **The plan is where you steer.** It begins with what you have to know or decide. *Yes*, *approved* or the button accepts it,
 with what it suggests; "Yes, but call it X" does too, and the next stages get your words. Anything else sends it back to the
 planner, and you are asked again. The files that an approved plan names aren't asked about at the push. If the work comes back
 from `verify`, the yes still holds. A new plan is shown again.
 
-What verify or you want changed becomes another commit on the same pull request. When you are asked to merge, it was green a
-moment ago, and the service goes on looking every 15 minutes: if a check fails or `main` brings a conflict, the question
-says so and has a button to send it back. Merge it, and the task goes on by itself within about a minute. Or say what has to change, and the task goes
-back to build. If you close the pull request without merging it, the task says so and asks how it goes on.
+<a id="small-fixes"></a>**A small fix goes without a plan,** and so without your yes to one. All of this has to be true:
+
+- Triage says that there is one obvious way to do it, that nobody has to decide anything, and that nothing changes for users but
+  that the mistake is gone.
+- The issue has the size `S`, or triage proposes it.
+- It changes at most 5 files and 100 lines, tests included. The service counts before each push. If it is more, nothing is pushed,
+  and the task goes to `plan`. It counts once more before the merge, and asks you if it is more by then.
+- Your permissions have `withoutApproval` for the repository. Without that line every task has a plan.
+
+The task's page shows the stage as skipped, and why. Files of the list `askFor` still ask you before the push.
+
+<a id="the-merge"></a>**The service merges the pull request itself,** with a squash, if your permissions let it. Nobody is asked if all of
+this holds for the last commit: the reviewer found nothing to fix, all checks passed, no review thread is open, a review on GitHub is
+there and good, you have said yes to its files on the list `askFor`, and `main` isn't red. If one of these isn't certain, it asks you and
+says why (*You are asked because …*). Willow's
+[merging.md](https://github.com/jamesc/beamtalk-willow/blob/main/docs/merging.md#without-a-yes) has all the rules.
+
+**For now it asks before each merge here.** The review on GitHub is written by a workflow, as `github-actions[bot]`. Willow doesn't
+count an approval by that account, since code in a pull request could write one if a workflow ran it. So the question says that nobody
+has reviewed the commit.
+
+What verify or you want changed becomes another commit on the same pull request. While you are asked, the service goes on looking every
+15 minutes: if a check fails or `main` brings a conflict, the question says so and has a button to send it back. If you merge on GitHub,
+the task goes on by itself within about a minute. If you close the pull request without merging it, the task says so and asks how it goes on.
 
 **Green** means that the required checks have passed, no review thread is open, no review asks for changes,
-and there is no conflict with `main`. The service looks at that itself after `verify`, with no agent running,
+and there is no conflict with `main`. The service looks at that itself after `review`, with no agent running,
 and waits for the end of CI also if the reviewer has found something. If
 something is wrong, the coder gets it: the end of the failed logs, the comments with file and line, or the
 commits of `main` to merge. The next push goes to the same pull
 request.
 
-- **You resolve the review threads** on GitHub, also those that the coder has dealt with: until then the task
-  waits, and `willow status` says so. The coder can't answer there; what it says is in the output of `code`. If you
-  add a comment to the thread, it goes to the coder once more. `resolve: true` in the permissions lets the
-  service resolve them, in your name.
-- **Whose comments count:** those of people who may write to the repository, and the review's in CI. Others reach
-  no agent; `willow status` says how many there were.
+- **The review threads:** with `resolve: true` in the permissions the service resolves those that the coder has dealt with, in your name,
+  and writes there what the coder says about it. You resolve the others on GitHub: those in which a person has written, and those for which the coder
+  changed nothing. Until then the task waits, and `willow status` says so. If you add a comment to a thread, it goes to the coder once more.
+- **Whose comments count:** those of people who may write to the repository, and those of the accounts under `bots` in the permissions. The
+  example has the review's in CI there. Others reach no agent; `willow status` says how many there were.
 - **After three times in a row** without green, 24 hours without a result of the pipeline, or 48 more without one of the review, the task is held. `willow retry <task>`
   looks again.
 - **You can merge or close it at any time.** If you merge while the service waits, the task goes on to `ship`, and mistakes
-  that were found are not fixed. If you close it, the task is held, or asks you how it goes on if it has already asked for the merge. The factory never merges.
+  that were found are not fixed. If you close it, the task is held, or asks you how it goes on if it has already asked for the merge.
 - **You can commit to the branch.** The coder merges your commits before its next push. Don't rewrite the branch: then
   the task is held.
 
-**After the merge** the service looks at the pipelines of `main`. The first run that finishes and has your merge in it decides,
+**After the merge** the service looks at the pipelines of `main`. The first run that finishes and has the merge in it decides,
 also if a later merge started it. A cancelled one doesn't count. If none begins within 15 minutes, as after a change of the
 docs only, the task ends. What counts are the checks that a merge needs, here `ci-ok`. The others on `main`, such as the corpus
 or the edge build, are not looked at. A check that a merge needs and that `main` doesn't run, such as the review, is waited for
@@ -65,7 +84,8 @@ request is a draft, and the review on GitHub leaves it alone.
 `check-release-build`, `test-cluster` and `test-install`. They run on `main` after the merge, and `ship` looks only at
 `check-release-build` there, as the others aren't part of `ci-ok`. For these you have the coder's word: it runs those
 that `just slow-suites` names, and the reviewer looks that it names their results. To have the
-first one run on GitHub before you merge, give the pull request the label `ci:corpus`, and `ci:uat` for the second.
+first one run on GitHub before the merge, give the pull request the label `ci:corpus`, and `ci:uat` for the second. If the service
+merges without asking, there may be no time for that: set `withoutApproval: false` below `merge` and restart the service before you start such a task.
 
 **If a check of the service fails**, the coder gets the end of the output, and the check runs again after it. After three
 failures in a row the task is held, and so it is at once if the check could not run, for example because it took more
@@ -105,6 +125,9 @@ If you delete the comment, the task doesn't write it again.
   a command that would write one is refused, also a listed `git log`, `git diff` or `git show` with
   `--output`. That too prevents accidents and is no sandbox, and such an agent can read whatever your
   user can. Triager and planner read issues: don't start a task on an issue with text you don't trust.
+- **Nobody looks at each change before it is in `main`.** Agents write it and agents review it, and one text can mislead all of them. What
+  is left are the checks, the rules of GitHub, the list `askFor`, and your yes to the plan where there is one. If you want to look at each,
+  set `withoutApproval: false` below `merge` in the permissions, or leave `merge` out.
 - **No agent is given the key that can write to Linear.** Only the service has it, and it can only do what is said
   above. But text in an issue can reach the triager and the planner, and with that the labels that are proposed and the
   plan in the comment. In the comment nobody is mentioned, and the secrets that the service knows are masked.
@@ -134,7 +157,7 @@ If you delete the comment, the task doesn't write it again.
 
 1. **Set up the factory** as "Try it" and "The command `willow`" in
    [its README](https://github.com/jamesc/beamtalk-willow#try-it) say, up to a finished task. It
-   has to include [#343](https://github.com/jamesc/beamtalk-willow/pull/343). An older one refuses this definition and starts no new task. The machine
+   has to include [#475](https://github.com/jamesc/beamtalk-willow/pull/475). An older one refuses this definition and starts no new task. The machine
    also needs what the build and the tests need here, see
    [CONTRIBUTING.md](../../CONTRIBUTING.md#without-devcontainer). **Before the first task, run
    `just check-tools`** in a checkout of this repository: it names each missing tool with the command
@@ -270,6 +293,15 @@ In this order, as a new definition can need a newer factory:
    ```
 
    The service reads that file only when it starts, so restart it if you changed something.
+
+**To the definition that merges by itself**, once, from the one whose `verify` asked you to merge:
+
+- Update the factory first, then pull this one.
+- Take over four things from the example of the permissions, all below `push:` and `jamesc/beamtalk:`, and restart the service: `withoutApproval`,
+  the block `merge`, `resolve: true`, and the entries of `askFor` for this guide and for the example itself. Each key may be there only
+  once, or the service doesn't start.
+- **Without them** all goes on too: every task has a plan that you approve, and you merge on GitHub, as before.
+- **Open tasks keep the stages that they began with.** They still ask you to merge.
 
 **To the definition with approvals**, once, from the one whose last stage was a question at `ship`:
 

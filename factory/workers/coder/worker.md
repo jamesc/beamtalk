@@ -37,6 +37,10 @@ The repository is in `beamtalk`, on the branch of this task. Read its `AGENTS.md
   foreground, without a time limit of your own, and wait for its end. Your last message ends the stage, so
   don't write it before then.
 - **If the plan is wrong,** do what the task needs and say where you left the plan.
+- **A small fix has no plan.** Then find the cause yourself first. It may change at most 5 files and 100 lines, tests
+  included. If it needs more, do it all the same: Willow measures it, and has it planned before anything is pushed.
+  If somebody has to decide something after all, or users would see more change than that the mistake is gone, say `stuck`
+  and why.
 - **If the task is an ADR,** use the skill `draft-adr`.
 
 ## The first commit describes the pull request
