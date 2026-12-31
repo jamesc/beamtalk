@@ -2964,7 +2964,7 @@ as_agent(Fun) ->
     end.
 
 revert_agent_edits() ->
-    beamtalk_workspace_revert_set:revert_entries([
+    beamtalk_test_undo:set([
         beamtalk_workspace_changelog:entry_seq(E)
      || E <- beamtalk_workspace_changelog:entries(),
         beamtalk_workspace_changelog:entry_author_kind(E) =:= agent

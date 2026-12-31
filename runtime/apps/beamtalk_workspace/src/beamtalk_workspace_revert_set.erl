@@ -29,6 +29,7 @@ they had. The ChangeLog gets an entry for each, and the undone ones stay undone.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("kernel/include/logger.hrl").
 
 -export([changeLogRevertAll/1, revert_entries/1, put_back_entries/1, undo_edits/2, undo_removal/3]).
 
@@ -208,7 +209,7 @@ put_back_method(Edits, UndoneAt) ->
         [_ | _] ->
             {left, edited(<<"it was edited after the undo">>, Last, Since)};
         [] ->
-            make_again(to_make_again(Edits))
+            make_again(to_make_again(Edits), lists:append([with_its_undo(E) || E <- Edits]))
     end.
 
 %% Loading the file retires the edit that is in it, together with `Last` that was undone before.
@@ -234,12 +235,38 @@ to_make_again(Edits) ->
     ),
     lists:sublist(Others, 1) ++ lists:sublist(Tries, 1).
 
-%% All are read before the first is installed, so that what can't be read changes nothing.
--spec make_again([entry(), ...]) -> ok | {left, reason()}.
-make_again(Edits) ->
-    case guarded(fun() -> [{Edit, install_of(Edit)} || Edit <- Edits] end) of
-        {ok, Installs} -> install_again(Installs, <<>>);
-        {error, Error} -> {left, message(Error)}
+%% The numbers of an edit that still stands in the log and of the edit that undid it. Together
+%% they changed nothing.
+-spec with_its_undo(entry()) -> [non_neg_integer()].
+with_its_undo(Edit) ->
+    case ?LOG:entry_cancelled(Edit) orelse next_edit(Edit) of
+        true ->
+            [];
+        Undo ->
+            case ?LOG:entry_flushed(Edit) orelse ?LOG:entry_flushed(Undo) of
+                true -> [];
+                false -> [?LOG:entry_seq(Edit), ?LOG:entry_seq(Undo)]
+            end
+    end.
+
+%% All are read before the first is installed, so that what can't be read changes nothing. The
+%% `Settled` are retired before that: an undo that stood behind the edit would count as an edit
+%% that somebody made since, and the edit couldn't be undone with others any more.
+-spec make_again([entry(), ...], [non_neg_integer()]) -> ok | {left, reason()}.
+make_again(Edits, Settled) ->
+    maybe
+        {ok, Installs} ?= guarded(fun() -> [{Edit, install_of(Edit)} || Edit <- Edits] end),
+        ok ?= ?LOG:retire_entries(Settled),
+        install_again(Installs, <<>>)
+    else
+        {error, #beamtalk_error{} = Error} ->
+            {left, message(Error)};
+        {error, Reason} ->
+            ?LOG_ERROR(
+                "What was undone can't be put back: the ChangeLog isn't written",
+                #{reason => Reason, domain => [beamtalk, runtime]}
+            ),
+            {left, <<"the list of changes could not be written">>}
     end.
 
 %% `Done` stands before the reason of what comes after the first.

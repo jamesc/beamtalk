@@ -732,7 +732,7 @@ set_with_header_from_before_the_load(#{name := N} = Ctx) ->
     ?assertEqual({ok, #{reverted => 1, left => []}}, revert_set(seqs(N) -- Older)),
     ?assertMatch({42, _}, eval([N, " new double"])).
 
-revert_set(Seqs) -> beamtalk_workspace_revert_set:revert_entries(Seqs).
+revert_set(Seqs) -> beamtalk_test_undo:set(Seqs).
 
 seqs(Name) -> lists:sort([beamtalk_workspace_changelog:entry_seq(E) || E <- pending(Name)]).
 

@@ -85,6 +85,8 @@ edit_ops_test_() ->
         end},
         {"put-back-entries leaves alone what was undone by itself before (BT-7555)",
             fun put_back_leaves_what_was_undone_before/0},
+        {"an edit that was put back can be undone with others (BT-7555)",
+            fun put_back_one_undone_with_others/0},
         {"put-back-entries leaves a method alone that was edited since revert-method (BT-7555)",
             fun put_back_one_edited_since/0},
         {"put-back-entries takes no edit that is not undone (BT-7555)", fun put_back_not_undone/0},
@@ -987,6 +989,26 @@ put_back_leaves_what_was_undone_before() ->
         request(<<"put-back-entries">>, #{<<"seqs">> => Undone})
     ),
     ?assertEqual({V, W}, {Version(<<"v">>), Version(<<"w">>)}).
+
+%% It is the agent's only edit of the method again, over what was there before it.
+put_back_one_undone_with_others() ->
+    Name = <<"EditOpsPutBackOthers">>,
+    define_class(Name),
+    save_as(Name, <<"v">>, <<"4">>, <<"human">>),
+    Before = version(Name, <<"instance">>, <<"v">>),
+    save_as(Name, <<"v">>, <<"5">>, <<"agent">>),
+    save_as(Name, <<"w">>, <<"5">>, <<"agent">>),
+    Edited = version(Name, <<"instance">>, <<"v">>),
+    Undone = undo_one(Name, <<"v">>),
+    {value, #{<<"put_back">> := 1}} = request(<<"put-back-entries">>, #{<<"seqs">> => Undone}),
+    ?assertEqual(Edited, version(Name, <<"instance">>, <<"v">>)),
+    Seqs = agent_seqs(Name),
+    ?assertMatch([_, _], Seqs),
+    ?assertMatch(
+        {value, #{<<"reverted">> := 2, <<"left">> := []}},
+        request(<<"revert-entries">>, #{<<"seqs">> => Seqs})
+    ),
+    ?assertEqual(Before, version(Name, <<"instance">>, <<"v">>)).
 
 put_back_one_edited_since() ->
     [
