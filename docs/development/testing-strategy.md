@@ -777,6 +777,9 @@ became blocking in BT-4962, after 30 fresh seeds in a row were clean on `main`.
 `reverse`, `random`, `forward` and `groups` fail a module that leaves actors running, and print
 `LEAK after M:` with their classes (BT-7331): stop them in the test's teardown, with
 `beamtalk_test_proc:stop/1`. `just test-isolation forward --only M` shows it for one module.
+They also print `CLASS MODULES left by M:` for a module after which more class modules without a class are
+loaded (BT-7498). It fails nothing, but each one makes later suites slower: `beamtalk_test_class:remove_since/1` or
+`unload_unused/0` in the teardown unloads them.
 Reproduce a failing seed with `just test-isolation random --seed S`, list its
 order with `--print-order`, and shrink it with `forward --order <modules>`
 (`--order` runs exactly those modules, in that order, in one node) or

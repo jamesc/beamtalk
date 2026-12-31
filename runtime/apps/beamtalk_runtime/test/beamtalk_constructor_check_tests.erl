@@ -12,6 +12,7 @@ compiled by `beamtalk build` without `--optimize`, so these tests cover the gene
 They run on a node of their own. The check compares the number of ETS tables of the whole node, so
 it misses a table when another process deletes one meanwhile, and names an older one when another
 process creates one (its documented limits). On the node of the suite, others do both.
+On this one only the tests do, so each waits until the processes it started that own a table are gone.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -309,9 +310,10 @@ tests() ->
         end}
     ].
 
+%% Waits for the end: a process that is killed may own a table, and when that one goes during the check
+%% of a later test, the check misses the new table (BT-7531).
 stop(Pid) ->
-    true = unlink(Pid),
-    exit(Pid, kill).
+    beamtalk_test_proc:kill_and_wait(Pid).
 
 %% A linked process that ends with the calling one, whose normal exit does not end it.
 start_linked() ->

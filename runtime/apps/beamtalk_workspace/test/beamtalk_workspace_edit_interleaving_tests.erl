@@ -135,14 +135,17 @@ setup() ->
     }.
 
 teardown(#{changelog_ws := ChangelogWs, sup := Sup, executor := Executor, classes := Classes}) ->
-    ok = beamtalk_test_class:remove_since(Classes),
-    beamtalk_compiler_server:clear_classes(),
-    beamtalk_test_proc:shutdown(Executor),
-    beamtalk_test_proc:shutdown(Sup),
-    beamtalk_test_fs:stop_changelog_workspace(ChangelogWs),
-    ok = beamtalk_workspace_callback:unregister(),
-    ok = beamtalk_capability:clear(),
-    beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
+    try
+        ok = beamtalk_test_class:remove_since(Classes)
+    after
+        beamtalk_compiler_server:clear_classes(),
+        beamtalk_test_proc:shutdown(Executor),
+        beamtalk_test_proc:shutdown(Sup),
+        beamtalk_test_fs:stop_changelog_workspace(ChangelogWs),
+        ok = beamtalk_workspace_callback:unregister(),
+        ok = beamtalk_capability:clear(),
+        beamtalk_test_proc:stop_registered(beamtalk_workspace_meta)
+    end,
     ok.
 
 %%% One scenario

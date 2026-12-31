@@ -384,13 +384,12 @@ stall_report_names_the_part_and_the_process_test() ->
     ),
     [exit(P, kill) || P <- [Holder | Idle]],
     [
-        ?assertNotEqual(nomatch, string:find(Report, Part), Report)
+        ?assertNotEqual({Part, nomatch}, {Part, string:find(Report, Part)}, Report)
      || Part <- [
             "load: 300 ms",
             "clean_up: ",
             " 7 ms of CPU time",
             "31 times test at a_module:a_call/1 line 5",
-            "to write one and sync it (ok)",
             pid_to_list(Holder),
             "beamtalk_test_support_helpers_tests:held_up/0",
             " more like it"
@@ -402,6 +401,10 @@ held_up() ->
     receive
         go_on -> ok
     end.
+
+stall_disk_times_a_write_test() ->
+    Text = lists:flatten(beamtalk_test_stall:disk()),
+    ?assertNotEqual(nomatch, string:find(Text, "to write one and sync it (ok)"), Text).
 
 stall_watch_answers_what_the_test_answers_test() ->
     ?assertEqual(

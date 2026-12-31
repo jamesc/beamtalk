@@ -94,7 +94,8 @@ stop_classes(ClassNames) ->
             purge_xref_rows(ClassName)
         end,
         ClassNames
-    ).
+    ),
+    beamtalk_test_class:unload_unused().
 
 stop_meta() ->
     ok = beamtalk_workspace_callback:unregister(),

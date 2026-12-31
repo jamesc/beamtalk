@@ -84,6 +84,8 @@ teardown(#{proj_dir := ProjDir, changelog_ws := ChangelogWs}) ->
         end,
         fixture_classes()
     ),
+    %% Theirs, and those that they were renamed or redefined from (BT-7498).
+    ok = beamtalk_test_class:unload_unused(),
     beamtalk_test_fs:stop_changelog_workspace(ChangelogWs),
     ok = beamtalk_workspace_callback:unregister(),
     ok = beamtalk_capability:clear(),
