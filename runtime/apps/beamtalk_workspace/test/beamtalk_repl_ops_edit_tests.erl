@@ -80,6 +80,12 @@ edit_ops_test_() ->
             with_workspace_callback(fun put_back_under_a_try/0)
         end},
         {"put-back-entries after two undos in a row (BT-7507)", fun put_back_after_two_undos/0},
+        {"put-back-entries makes an edit undone by revert-method again (BT-7555)", fun() ->
+            with_workspace_callback(fun put_back_one_undo/0)
+        end},
+        {"put-back-entries leaves a method alone that was edited since revert-method (BT-7555)",
+            fun put_back_one_edited_since/0},
+        {"put-back-entries takes no edit that is not undone (BT-7555)", fun put_back_not_undone/0},
         {"put-back-entries leaves alone what can't be read, and goes on (BT-7507)", fun() ->
             with_workspace_callback(fun put_back_unreadable/0)
         end},
@@ -906,6 +912,128 @@ put_back_after_two_undos() ->
         request(<<"put-back-entries">>, #{<<"seqs">> => First})
     ),
     ?assertEqual(Version, version(Name, <<"instance">>, <<"v">>)).
+
+%% An edited, an added and a removed method, and a try over an edit.
+put_back_one_undo() ->
+    Name = <<"EditOpsPutBackOne">>,
+    define_class(Name),
+    Version = fun(Selector) -> version(Name, <<"instance">>, Selector) end,
+    InFile = Version(<<"v">>),
+    Asked = fun(Fun) ->
+        beamtalk_refactor_support:with_save_mark({no_save, <<"a question">>}, Fun)
+    end,
+    PutBack = fun(Selector) ->
+        Now = Version(Selector),
+        Seqs = undo_one(Name, Selector),
+        ?assertNotEqual(Now, Version(Selector)),
+        ?assertEqual(
+            {value, #{<<"put_back">> => 1, <<"left">> => []}},
+            request(<<"put-back-entries">>, #{<<"seqs">> => Seqs})
+        ),
+        ?assertEqual(Now, Version(Selector)),
+        Edit = newest_edit(Name, Selector),
+        {
+            beamtalk_workspace_changelog:entry_author(Edit),
+            beamtalk_workspace_changelog:entry_author_kind(Edit),
+            beamtalk_workspace_changelog:entry_save_mark(Edit),
+            beamtalk_workspace_changelog:entry_intent(Edit)
+        }
+    end,
+    Mark = {no_save, <<"a question">>},
+    Asked(fun() -> save_as(Name, <<"v">>, <<"5">>, <<"agent">>) end),
+    ?assertEqual({<<"someone">>, agent, Mark, durable}, PutBack(<<"v">>)),
+    %% It can be undone and put back once more.
+    ?assertEqual({<<"someone">>, agent, Mark, durable}, PutBack(<<"v">>)),
+    Asked(fun() -> save_as(Name, <<"putBackAdded">>, <<"1">>, <<"agent">>) end),
+    ?assertEqual({<<"someone">>, agent, Mark, durable}, PutBack(<<"putBackAdded">>)),
+    {ok, _, _, _} = request(<<"try-method">>, #{
+        <<"class">> => Name,
+        <<"selector">> => <<"v">>,
+        <<"source">> => <<"7">>,
+        <<"author">> => <<"someone">>,
+        <<"author_kind">> => <<"human">>
+    }),
+    ?assertEqual({<<"someone">>, human, may_save, ephemeral}, PutBack(<<"v">>)),
+    _ = undo_one(Name, <<"v">>),
+    _ = undo_one(Name, <<"v">>),
+    ?assertEqual(InFile, Version(<<"v">>)),
+    {value, _} = request(<<"remove-method">>, #{
+        <<"class">> => Name,
+        <<"selector">> => <<"v">>,
+        <<"author">> => <<"someone">>,
+        <<"author_kind">> => <<"human">>
+    }),
+    ?assertEqual({<<"someone">>, human, may_save, durable}, PutBack(<<"v">>)),
+    ?assertEqual(<<"none">>, Version(<<"v">>)).
+
+put_back_one_edited_since() ->
+    Name = <<"EditOpsPutBackSince">>,
+    define_class(Name),
+    [
+        begin
+            save_as(Name, Selector, <<"5">>, <<"agent">>),
+            Seqs = undo_one(Name, Selector),
+            save_as(Name, Selector, <<"6">>, <<"human">>),
+            Now = version(Name, <<"instance">>, Selector),
+            %% What a save of the later edit does to the earlier ones.
+            [
+                ok = beamtalk_workspace_changelog:retire_entries(Seqs)
+             || Selector =:= <<"v">>
+            ],
+            ?assertMatch(
+                {value, #{
+                    <<"put_back">> := 0,
+                    <<"left">> := [
+                        #{
+                            <<"selector">> := Selector,
+                            <<"reason">> := <<"it was edited after the undo">>,
+                            <<"edited_by">> := <<"human">>
+                        }
+                    ]
+                }},
+                request(<<"put-back-entries">>, #{<<"seqs">> => Seqs})
+            ),
+            ?assertEqual(Now, version(Name, <<"instance">>, Selector))
+        end
+     || Selector <- [<<"v">>, <<"putBackSince">>]
+    ].
+
+put_back_not_undone() ->
+    Name = <<"EditOpsPutBackNot">>,
+    define_class(Name),
+    save_as(Name, <<"v">>, <<"5">>, <<"agent">>),
+    save_as(Name, <<"v">>, <<"6">>, <<"agent">>),
+    Now = version(Name, <<"instance">>, <<"v">>),
+    [
+        ?assertMatch(
+            {error, #beamtalk_error{}}, request(<<"put-back-entries">>, #{<<"seqs">> => [Seq]})
+        )
+     || Seq <- agent_seqs(Name)
+    ],
+    ?assertEqual(Now, version(Name, <<"instance">>, <<"v">>)).
+
+%% Undo the newest change of a method, and answer what puts it back.
+undo_one(Name, Selector) ->
+    {value, #{<<"put_back">> := [_ | _] = Seqs}} = request(<<"revert-method">>, #{
+        <<"class">> => Name, <<"selector">> => Selector, <<"side">> => <<"instance">>
+    }),
+    Seqs.
+
+newest_edit(Name, Selector) ->
+    lists:last(
+        lists:sort(
+            fun(A, B) ->
+                beamtalk_workspace_changelog:entry_seq(A) =<
+                    beamtalk_workspace_changelog:entry_seq(B)
+            end,
+            [
+                E
+             || E <- beamtalk_workspace_changelog:entries(),
+                beamtalk_workspace_changelog:entry_class(E) =:= Name,
+                beamtalk_workspace_changelog:entry_selector(E) =:= Selector
+            ]
+        )
+    ).
 
 %% The text of the try can't be compiled: the edit under it isn't made again either, and the
 %% other method is.

@@ -47,7 +47,7 @@ defmodule BtAttach.FacadeTest do
     def save_class_comment(c, text, base, author),
       do: record({:save_class_comment, c, text, base, author}) && {:ok, c}
 
-    def revert(c, s, side), do: record({:revert, c, s, side}) && {:ok, c}
+    def revert(c, s, side), do: record({:revert, c, s, side}) && {:ok, c, [7]}
     def put_back_entries(seqs), do: record({:put_back_entries, seqs}) && {:ok, length(seqs), []}
     def revert_entries(seqs), do: record({:revert_entries, seqs}) && {:ok, length(seqs), []}
     # BT-5728: the structural refactors. Each records its ChangeLog author
@@ -1174,7 +1174,8 @@ defmodule BtAttach.FacadeTest do
       assert Facade.dispatch(:new_class, %{source: "Object subclass: G", path: "src/g.bt"}) ==
                {:ok, "src/g.bt"}
 
-      assert Facade.dispatch(:revert, %{class: "Counter", selector: "value"}) == {:ok, "Counter"}
+      assert Facade.dispatch(:revert, %{class: "Counter", selector: "value"}) ==
+               {:ok, "Counter", [7]}
 
       assert {:new_class, "Object subclass: G", "src/g.bt", "liveview"} in RecordingClient.calls()
       # No `side` key in params — the client sees `nil` (the old side-agnostic
@@ -1184,7 +1185,7 @@ defmodule BtAttach.FacadeTest do
 
     test "revert threads a `side` param through to the client (ADR 0112, BT-3187)" do
       assert Facade.dispatch(:revert, %{class: "Counter", selector: "foo", side: "instance"}) ==
-               {:ok, "Counter"}
+               {:ok, "Counter", [7]}
 
       assert {:revert, "Counter", "foo", "instance"} in RecordingClient.calls()
     end

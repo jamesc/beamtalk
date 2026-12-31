@@ -2113,7 +2113,8 @@ defmodule BtAttach.Workspace do
   Dispatches the `revert-method` operation. `class` and `selector` are the
   binaries carried by a `change_history/0` row.
 
-  Returns `{:ok, class}` on a successful revert, or `{:error, reason_term}` for
+  Returns `{:ok, class, seqs}` on a successful revert, with what `put_back_entries/1` takes
+  to make the undone edit again (none for a whole class or a rename), or `{:error, reason_term}` for
   an entry that cannot be reverted (no recoverable prior source, no active entry,
   or an edit made since would be lost) / an unreachable workspace.
   """
@@ -2127,7 +2128,7 @@ defmodule BtAttach.Workspace do
       |> maybe_put_param("side", side_param(side))
 
     case dispatch_browse("revert-method", params) do
-      {:value, %{"class" => class_bin}} -> {:ok, to_string(class_bin)}
+      {:value, %{"class" => class_bin, "put_back" => seqs}} -> {:ok, to_string(class_bin), seqs}
       other -> edit_error(other)
     end
   end

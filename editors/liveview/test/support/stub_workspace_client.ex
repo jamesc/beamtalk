@@ -787,7 +787,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       before ++ Enum.drop(rest, 1)
     end)
 
-    {:ok, class}
+    # As in the workspace, only an edit of a method can be put back.
+    {:ok, class,
+     if(selector =~ ~r/^(new-class|class-def|re(name|move)-class)$/, do: [], else: [7])}
   end
 
   # Rows by an agent go, except the ones `put_left/1` says were left alone.

@@ -187,7 +187,8 @@ instead*. Nothing happens until you click.
   Only a try of what the file says anyway is taken back too. While your try of something
   else runs, saving still writes the agent's edit under it. If you don't want that edit,
   undo your try first, then the agent's changes. If you switched autoflush on, it waits
-  until the agent's changes are saved or undone.
+  until the agent's changes are saved or undone. *Put back* takes back the undo of one change,
+  too.
 
 ## Asks first and Auto
 

@@ -1395,11 +1395,11 @@ defmodule BtAttach.WorkspaceRpcTest do
                      "selector" => "increment"
                    }
           end,
-          {:value, %{"class" => "Counter", "selector" => "increment"}}
+          {:value, %{"class" => "Counter", "selector" => "increment", "put_back" => [7]}}
         )
       )
 
-      assert Workspace.revert("Counter", "increment") == {:ok, "Counter"}
+      assert Workspace.revert("Counter", "increment") == {:ok, "Counter", [7]}
     end
 
     test "revert/3 threads the side through and returns the structured error" do
@@ -1419,11 +1419,11 @@ defmodule BtAttach.WorkspaceRpcTest do
       mock_rpc(
         decode_asserting(
           fn request -> assert request["side"] == "instance" end,
-          {:value, %{"class" => "Counter", "selector" => "increment"}}
+          {:value, %{"class" => "Counter", "selector" => "increment", "put_back" => []}}
         )
       )
 
-      assert Workspace.revert("Counter", "increment", :instance) == {:ok, "Counter"}
+      assert Workspace.revert("Counter", "increment", :instance) == {:ok, "Counter", []}
     end
 
     test "revert/3 surfaces a badrpc as unreachable" do

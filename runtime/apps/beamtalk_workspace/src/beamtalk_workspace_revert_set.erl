@@ -23,9 +23,9 @@ before anything is undone.
 A flush is not an edit and can run meanwhile, so what is saved is looked up again
 for each class, and one that was saved by then is left alone.
 
-`put_back_entries/1` is the way back: the edits of methods that were undone are made again,
-by the author and for the question they had. The ChangeLog gets an entry for each, and the
-undone ones stay undone.
+`put_back_entries/1` is the way back, also for what `beamtalk_workspace_revert:undo_method/3`
+undid: the edits of methods that were undone are made again, by the author and for the question
+they had. The ChangeLog gets an entry for each, and the undone ones stay undone.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
@@ -122,14 +122,18 @@ put_back_entries(Seqs) ->
 -spec put_back_in_edit([non_neg_integer()]) ->
     {ok, #{put_back := non_neg_integer(), left := [left()]}} | {error, #beamtalk_error{}}.
 put_back_in_edit(Seqs) ->
-    Set = by_seq([E || E <- entries_with(Seqs), ?LOG:entry_cancelled(E)]),
+    UndoneAt = maps:from_list([
+        {E, At}
+     || E <- entries_with(Seqs), At <- [undone_at(E)], At =/= undefined
+    ]),
+    Set = by_seq(maps:keys(UndoneAt)),
     {Edits, Others} = lists:partition(fun is_method_edit/1, Set),
     Methods = maps:values(
         maps:groups_from_list(
             fun(E) -> {?LOG:entry_class(E), ?LOG:entry_selector(E), ?LOG:entry_side(E)} end, Edits
         )
     ),
-    Results = [{lists:last(Method), put_back_method(Method, Set)} || Method <- Methods],
+    Results = [{lists:last(Method), put_back_method(Method, UndoneAt)} || Method <- Methods],
     case Set of
         [] ->
             {error, ?REVERT:revert_state_error(<<"There is nothing to put back">>)};
@@ -141,16 +145,55 @@ put_back_in_edit(Seqs) ->
             }}
     end.
 
-%% `Edits` are those of one method, oldest first, and `Set` is all that is to be put back.
--spec put_back_method([entry(), ...], [entry()]) -> ok | {left, reason()}.
-put_back_method(Edits, Set) ->
+%% The number that the next edit after the undo of `Edit` got, or `undefined` when the edit was
+%% not undone. An undone edit is cancelled, or the undo made the text from before again as an edit
+%% that followed it. A flush can cancel the undone one later, which is not when it was undone.
+-spec undone_at(entry()) -> non_neg_integer() | undefined.
+undone_at(Edit) ->
+    Cancelled = ?LOG:entry_cancelled_at(Edit),
+    case is_method_edit(Edit) andalso next_edit(Edit) of
+        false ->
+            Cancelled;
+        undefined ->
+            Cancelled;
+        Next ->
+            case ?REVERT:is_undo(Next) of
+                %% A number is less than an atom.
+                true -> min(?LOG:entry_seq(Next) + 1, Cancelled);
+                false -> Cancelled
+            end
+    end.
+
+%% The edit of the same method that followed `Edit` and was not cancelled.
+-spec next_edit(entry()) -> entry() | undefined.
+next_edit(Edit) ->
+    {Seq, ClassNameBin} = {?LOG:entry_seq(Edit), ?LOG:entry_class(Edit)},
+    {Selector, Side} = {?LOG:entry_selector(Edit), ?LOG:entry_side(Edit)},
+    Later = [
+        E
+     || E <- ?LOG:entries(),
+        ?LOG:entry_seq(E) > Seq,
+        ?LOG:entry_class(E) =:= ClassNameBin,
+        is_method_edit(E),
+        is_edit_of(E, Selector, Side),
+        not ?LOG:entry_cancelled(E)
+    ],
+    case by_seq(Later) of
+        [Next | _] -> Next;
+        [] -> undefined
+    end.
+
+%% `Edits` are those of one method, oldest first. `UndoneAt` has all that is to be put back, with
+%% its `undone_at/1`.
+-spec put_back_method([entry(), ...], #{entry() => non_neg_integer()}) -> ok | {left, reason()}.
+put_back_method(Edits, UndoneAt) ->
     Last = lists:last(Edits),
     {ClassNameBin, Selector, Side} =
         {?LOG:entry_class(Last), ?LOG:entry_selector(Last), ?LOG:entry_side(Last)},
-    Undone = lists:max([?LOG:entry_cancelled_at(E) || E <- Edits]),
+    Undone = lists:max([maps:get(E, UndoneAt) || E <- Edits]),
     Since = [
         E
-     || E <- edits_of(ClassNameBin) -- Set,
+     || E <- edits_of(ClassNameBin) -- maps:keys(UndoneAt),
         %% The next edit after the undo has this number.
         ?LOG:changed_code_since(E, Undone - 1),
         not was_undone_before(E, Last, Undone),

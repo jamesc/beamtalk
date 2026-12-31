@@ -460,13 +460,13 @@ defmodule BtAttachWeb.Live.Next.Changes do
   defp undo_change(socket, %{hidden_with: [_ | _] = seqs, name: name} = change),
     do: undo_entries(socket, seqs, "Undone: #{name}.", [change])
 
-  defp undo_change(socket, %{class: class, undo: selector, side: side, name: name}) do
+  defp undo_change(socket, %{class: class, undo: selector, side: side, name: name} = change) do
     params = %{class: class, selector: selector, side: side}
 
     case Facade.dispatch(:revert, params, RequestContext.build(socket)) do
-      {:ok, _class} ->
+      {:ok, _class, seqs} ->
         socket
-        |> tell(undone: "Undone: #{name}.")
+        |> tell(undone: "Undone: #{name}.", put_back: to_put_back([change], seqs, nil))
         |> Code.load_rows()
         |> load()
 
@@ -647,6 +647,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
   end
 
   # Only edits of methods can be put back.
+  defp to_put_back(_undone, [], _turn), do: nil
+
   defp to_put_back(undone, seqs, turn) do
     case Enum.filter(undone, & &1.selector) do
       [] -> nil

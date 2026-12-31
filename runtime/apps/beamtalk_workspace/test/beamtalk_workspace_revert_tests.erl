@@ -221,6 +221,7 @@ revert_e2e_test_() ->
             fun revert_remove_class_entry_with_a_pending_rename/1,
             fun revert_remove_class_entry_detects_file_deleted_externally/1,
             fun revert_remove_method_entry_after_flush_is_unsupported/1,
+            fun an_undone_edit_is_put_back_after_a_save/1,
             fun revert_remove_class_entry_after_flush_is_unsupported/1,
             %% `"remove-method"` revert on an eval-defined class (no
             %% on-disk `sources/` file at all) — the `do_revert/3`
@@ -4452,6 +4453,36 @@ revert_remove_method_entry_after_flush_is_unsupported(#{tmp := Tmp, unique := U}
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(ClassName, <<"greet">>),
     [
         ?_assertMatch({error, #beamtalk_error{}}, RevertResult)
+    ].
+
+%% BT-7555: a save between the undo and the way back changes nothing, unless it wrote a later edit.
+an_undone_edit_is_put_back_after_a_save(#{tmp := Tmp, unique := U}) ->
+    {Name, Path, Source} = saved_class(Tmp, "PutBackSaved" ++ U),
+    Undo = fun() ->
+        {ok, Seqs} = beamtalk_workspace_revert:undo_method(Name, <<"f">>, instance),
+        Seqs
+    end,
+    PutBack = fun(Seqs) ->
+        {ok, #{put_back := Count}} = beamtalk_workspace_revert_set:put_back_entries(Seqs),
+        {ok, _} = beamtalk_workspace_flush:flush(),
+        {Count, file:read_file(Path)}
+    end,
+    ok = edit(Name, <<"f">>, <<"f => 22">>),
+    First = Undo(),
+    {ok, _} = beamtalk_workspace_flush:flush(),
+    AfterUndo = file:read_file(Path),
+    Back = PutBack(First),
+    ok = edit(Name, <<"f">>, <<"f => 33">>),
+    Second = Undo(),
+    ok = edit(Name, <<"f">>, <<"f => 44">>),
+    {ok, _} = beamtalk_workspace_flush:flush(),
+    {ok, Later} = file:read_file(Path),
+    [
+        ?_assertEqual({ok, Source}, AfterUndo),
+        ?_assertMatch({1, {ok, _}}, Back),
+        ?_assertNotEqual(nomatch, binary:match(element(2, element(2, Back)), <<"f => 22">>)),
+        ?_assertNotEqual(nomatch, binary:match(Later, <<"f => 44">>)),
+        ?_assertEqual({0, {ok, Later}}, PutBack(Second))
     ].
 
 %% Same "nothing to revert" degrade for a `"remove-class"` entry once
