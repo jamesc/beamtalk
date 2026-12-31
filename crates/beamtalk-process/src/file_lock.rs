@@ -383,4 +383,153 @@ mod tests {
             assert!(!is_contention(&io::Error::from(other)));
         }
     }
+
+    fn env_with(value: Option<&str>) -> Env {
+        Env::from_pairs(value.map(|v| (NO_BUILD_LOCK_ENV, v)))
+    }
+
+    #[test]
+    fn locking_disabled_reads_the_env_var() {
+        assert!(!locking_disabled(&env_with(None)), "unset keeps locks on");
+        assert!(
+            !locking_disabled(&env_with(Some(""))),
+            "empty keeps locks on"
+        );
+        assert!(!locking_disabled(&env_with(Some("0"))), "0 keeps locks on");
+        assert!(locking_disabled(&env_with(Some("1"))));
+        assert!(locking_disabled(&env_with(Some("yes"))));
+    }
+
+    fn lock_error(step: LockStep) -> LockError {
+        LockError {
+            step,
+            what: "build".to_string(),
+            path: PathBuf::from("some/dir"),
+            cause: io::Error::other("boom"),
+        }
+    }
+
+    #[test]
+    fn lock_error_display_names_the_step_and_path() {
+        let text = |step| lock_error(step).to_string();
+        assert_eq!(
+            text(LockStep::CreateDirectory),
+            "Failed to create build lock directory 'some/dir'"
+        );
+        assert_eq!(
+            text(LockStep::Open),
+            "Failed to open build lock file 'some/dir'"
+        );
+        assert_eq!(
+            text(LockStep::Wait),
+            "Failed to acquire build lock 'some/dir'"
+        );
+        let take = text(LockStep::Take);
+        assert!(take.starts_with("Failed to take the build lock 'some/dir': boom"));
+        assert!(
+            take.contains(NO_BUILD_LOCK_ENV),
+            "names the escape hatch: {take}"
+        );
+    }
+
+    #[test]
+    fn lock_error_source_is_the_cause_except_for_take() {
+        for step in [LockStep::CreateDirectory, LockStep::Open, LockStep::Wait] {
+            let err = lock_error(step);
+            assert_eq!(
+                err.source().map(ToString::to_string).as_deref(),
+                Some("boom")
+            );
+        }
+        // `Take` already prints its cause.
+        assert!(lock_error(LockStep::Take).source().is_none());
+    }
+
+    #[test]
+    fn open_and_lock_creates_missing_directories_and_does_not_announce() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a").join("b").join("build.lock");
+        let mut announced = false;
+        let lock = open_and_lock(&path, "build", || announced = true).unwrap();
+        assert!(path.is_file());
+        assert!(!announced, "an uncontended lock is not announced");
+        assert!(still_names_locked_file(&path, &lock));
+        assert!(lock.file().metadata().unwrap().is_file());
+    }
+
+    #[test]
+    fn open_and_lock_reports_a_parent_that_is_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, b"").unwrap();
+        let err = open_and_lock(&blocker.join("build.lock"), "build", || {}).unwrap_err();
+        assert_eq!(err.step, LockStep::CreateDirectory);
+        assert_eq!(err.path, blocker);
+        assert_eq!(err.what, "build");
+    }
+
+    // Windows reports a directory as access denied, which `open_and_lock` retries for ~5 s.
+    #[cfg(unix)]
+    #[test]
+    fn open_and_lock_reports_a_path_that_is_a_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = open_and_lock(dir.path(), "build", || {}).unwrap_err();
+        assert_eq!(err.step, LockStep::Open);
+        assert_eq!(err.path, dir.path());
+    }
+
+    #[test]
+    fn open_and_lock_waits_for_the_holder_and_announces() {
+        use std::sync::mpsc;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("build.lock");
+        let holder = open_and_lock(&path, "build", || {}).unwrap();
+
+        let (announced_tx, announced_rx) = mpsc::channel();
+        let (locked_tx, locked_rx) = mpsc::channel();
+        let waiter_path = path.clone();
+        let waiter = std::thread::spawn(move || {
+            let lock = open_and_lock(&waiter_path, "build", || {
+                announced_tx.send(()).unwrap();
+            })
+            .unwrap();
+            locked_tx.send(()).unwrap();
+            drop(lock);
+        });
+
+        // The waiter announces, then blocks on the lock we still hold.
+        announced_rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the contended waiter announces");
+        // A short bounded wait, so a waiter that wrongly got the lock has time to say so.
+        assert!(
+            locked_rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "the waiter must not hold the lock while we do"
+        );
+        drop(holder);
+        locked_rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the waiter gets the lock once it is released");
+        waiter.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn still_names_locked_file_is_false_once_the_file_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("build.lock");
+        let lock = open_and_lock(&path, "build", || {}).unwrap();
+        assert!(still_names_locked_file(&path, &lock));
+
+        // Unlinked, as `clean --all` does while holding the lock.
+        std::fs::remove_file(&path).unwrap();
+        assert!(!still_names_locked_file(&path, &lock), "path names nothing");
+
+        // Recreated: the path now names a different inode.
+        std::fs::write(&path, b"").unwrap();
+        assert!(
+            !still_names_locked_file(&path, &lock),
+            "path names a new file"
+        );
+    }
 }
