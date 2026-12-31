@@ -892,6 +892,11 @@ arithmetic_failure_names_the_cause_test_() ->
         {fun(Float) -> 7 rem Float end, 1.5, <<"an operand of '%' is Float, not Integer">>},
         {fun(Large) -> Large * Large end, 1.0e200, <<"the result is outside the Float range">>},
         {
+            fun(Zero) -> (1 bsl 2000) * Zero end,
+            0.0,
+            <<"the result is outside the Float range">>
+        },
+        {
             fun(Zero) -> beamtalk_message_dispatch:raise_division(1, Zero, Frames) end,
             0,
             <<"division by zero">>

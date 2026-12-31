@@ -51,17 +51,21 @@ defmodule BtAttachWeb.Live.Next.Find do
     ctx = RequestContext.build(socket)
     # Those of the test files that are not loaded, which the workspace leaves out.
     tests = Enum.filter(rows, &TestFiles.unloaded?/1)
+    protocols = for %{"is_protocol" => true, "name" => name} <- rows, into: MapSet.new(), do: name
 
     socket
     |> assign(:find_index, nil)
-    |> start_async(:find_index, fn -> read(others, tests, ctx) end)
+    |> start_async(:find_index, fn -> read(others, tests, protocols, ctx) end)
   end
 
-  defp read(others, tests, ctx) do
+  defp read(others, tests, protocols, ctx) do
     {index, error} =
       case Facade.dispatch(:symbols, %{scope: "all"}, ctx) do
-        {:value, %{"classes" => classes}} when is_list(classes) -> {index(classes ++ tests), nil}
-        other -> {index(tests), Code.error_text(other)}
+        {:value, %{"classes" => classes}} when is_list(classes) ->
+          {index(classes ++ tests, protocols), nil}
+
+        other ->
+          {index(tests), Code.error_text(other)}
       end
 
     {index ++ other_index(others), error || Code.others_error(others)}
@@ -108,13 +112,16 @@ defmodule BtAttachWeb.Live.Next.Find do
     {List.first(socket.assigns.hits)[:to], socket}
   end
 
-  @doc "The searchable entries of a `symbols` answer: every class, and every selector once."
-  def index(classes) do
+  @doc """
+  The searchable entries of a `symbols` answer: every class, and every selector once.
+  `protocols` are the names of those that are protocols, which the answer doesn't say.
+  """
+  def index(classes, protocols \\ MapSet.new()) do
     class_entries =
       for %{"name" => name} = class when is_binary(name) <- classes,
           do:
             :class
-            |> entry(name, "Class", Paths.class(name), distance(class))
+            |> entry(name, kind(name, protocols), Paths.class(name), distance(class))
             |> Map.put(:package, Map.get(class, "package"))
 
     selector_entries =
@@ -149,6 +156,8 @@ defmodule BtAttachWeb.Live.Next.Find do
 
     class_entries ++ selector_entries
   end
+
+  defp kind(name, protocols), do: if(name in protocols, do: "Protocol", else: "Class")
 
   # The project's own, then what it uses, then what every project has.
   defp distance(class), do: class |> Code.origin() |> Code.place()

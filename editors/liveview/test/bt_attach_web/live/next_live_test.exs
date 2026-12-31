@@ -776,6 +776,34 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".list", "Nothing matches")
     end
 
+    test "a class names what it conforms to, also once that changes", %{observer: conn} do
+      on_exit(fn -> Stub.set_protocols([]) end)
+      view = open(conn, "/next/code/Counter")
+      refute has_element?(view, "#conforms-to")
+
+      told = fn protocols ->
+        Stub.set_protocols(protocols)
+        send(view.pid, :next_code)
+        render_async(view)
+      end
+
+      told.([
+        %{"name" => "Comparable", "used" => true},
+        %{"name" => "Printable", "used" => false}
+      ])
+
+      assert has_element?(
+               view,
+               "#conforms-to",
+               "Conforms to: Comparable (in uses:), Printable"
+             )
+
+      assert has_element?(view, "#conforms-to a[href='/next/code/Printable']")
+
+      told.([])
+      refute has_element?(view, "#conforms-to")
+    end
+
     test "a protocol says when its classes could not be read", %{observer: conn} do
       Stub.fail_lists(true)
       on_exit(fn -> Stub.fail_lists(false) end)

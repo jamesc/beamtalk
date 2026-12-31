@@ -1612,6 +1612,48 @@ browse_tests(#{class_name := Class}) ->
                 end
             end
         end},
+        {"browse-class-definition names the protocols, and those of the class's uses:", fun() ->
+            Uniq = beamtalk_test_unique:id(),
+            [Used, Met, Unmet] =
+                Names = [
+                    binary_to_atom(<<Prefix/binary, (list_to_binary(Uniq))/binary>>)
+                 || Prefix <- [<<"BrowseUsed">>, <<"BrowseMet">>, <<"BrowseUnmet">>]
+                ],
+            ClassName = binary_to_existing_atom(Class),
+            [
+                ok = beamtalk_protocol_registry:register_protocol(#{
+                    name => Name, required_methods => Required, type_params => []
+                })
+             || {Name, Required} <- [
+                    {Used, []},
+                    {Met, []},
+                    {Unmet, [#{selector => browseNobodyHasThis, arity => 0}]}
+                ]
+            ],
+            ok = beamtalk_protocol_registry:register_uses(ClassName, [Used]),
+            try
+                Value = decode_value(
+                    beamtalk_repl_ops_browse:handle(
+                        <<"browse-class-definition">>,
+                        #{<<"class">> => Class},
+                        beamtalk_test_repl:make_msg(<<"browse">>, <<"t1">>, <<"s1">>),
+                        self()
+                    )
+                ),
+                %% Other protocols can be registered in the same node.
+                Told =
+                    #{
+                        binary_to_atom(Name) => IsUsed
+                     || #{<<"name">> := Name, <<"used">> := IsUsed} <- maps:get(
+                            <<"protocols">>, Value
+                        )
+                    },
+                ?assertEqual(#{Used => true, Met => false}, maps:with(Names, Told))
+            after
+                ok = beamtalk_protocol_registry:unregister_uses(ClassName),
+                [ok = beamtalk_protocol_registry:unregister_protocol(Name) || Name <- Names]
+            end
+        end},
         {"browse-class-definition reports is_protocol=false for an ordinary class", fun() ->
             %% op 4 surfaces is_protocol (runtime reflection, not a header
             %% string-sniff) so the def tab can gate the protocol action row. A

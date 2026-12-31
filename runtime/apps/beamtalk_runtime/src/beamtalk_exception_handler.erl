@@ -723,7 +723,7 @@ arithmetic_failure(Op, Left, Right) ->
             Needs(Left);
         {true, false} ->
             Needs(Right);
-        {true, true} when Right == 0 ->
+        {true, true} when Right == 0, (Op =:= '/' orelse IsWhole) ->
             {<<"division by zero">>, <<"Test whether the divisor is 0 before you divide.">>};
         {true, true} ->
             {<<"the result is outside the Float range">>,

@@ -316,9 +316,16 @@ defmodule BtAttachWeb.Live.Next.Code do
       conforming:
         if(definition["is_protocol"] == true, do: conforming(rows, class, ctx), else: {:ok, []}),
       protocol?: definition["is_protocol"] == true,
+      protocols: protocols(definition),
       sections: sections,
       inherited: []
     }
+  end
+
+  # What the class conforms to. A workspace of an earlier version doesn't say.
+  defp protocols(definition) do
+    for %{"name" => name, "used" => used} <- definition["protocols"] || [],
+        do: %{name: name, used?: used == true}
   end
 
   # Which tests name the class, or for a test which classes of the project it names. Only
