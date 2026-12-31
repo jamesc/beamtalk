@@ -360,6 +360,7 @@ rotation_keeps_the_older_files(Dir) ->
 
 %% OTP's default drops what comes after 500 lines in a second. Not many more than that:
 %% each line costs a few file calls, and 2,000 lines took over 5 s on a busy macOS runner.
+%% A machine that needs over a second for 600 would not notice OTP's limit; others do.
 many_lines_at_once_are_all_there(Dir) ->
     Requests = add(Dir, requests, #{}),
     Lines = [integer_to_binary(N) || N <- lists:seq(1, 600)],
@@ -368,6 +369,8 @@ many_lines_at_once_are_all_there(Dir) ->
 
 %% OTP's default drops a line that is sent while 200 wait. The handler stands still until
 %% 300 do, so that this needs no more lines than that on any machine.
+%% The second lines are the ones that would be dropped, if the handler has taken a first
+%% one before they are sent. Nothing here makes it: a wrong limit is found nearly always.
 many_senders_at_once_lose_nothing(Dir) ->
     Requests = add(Dir, requests, #{}),
     Handler = requests_process(),
