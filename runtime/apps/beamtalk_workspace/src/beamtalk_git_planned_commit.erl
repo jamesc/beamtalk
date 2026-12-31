@@ -79,7 +79,7 @@ branch, or that isn't known. `hooks` names the hooks that will run.
     }}
     | {error, #beamtalk_error{}}.
 plan(Request) ->
-    beamtalk_git:with_project(?OP, fun(Project) ->
+    with_project(fun(Project) ->
         maybe
             {ok, #{changes := Changes} = Allowed} ?= look(Request, Project),
             {ok, Files} ?= each(fun(Change) -> whose(Change, Project) end, Changes),
@@ -281,7 +281,8 @@ tree(Head, Files, #{prefix := Prefix} = Project) ->
     Name = <<"beamtalk-commit-", (binary:encode_hex(crypto:strong_rand_bytes(12)))/binary>>,
     {beamtalk_string, Temp} = beamtalk_file:'tempDirectory'(),
     Index = filename:join(Temp, Name),
-    Apart = Project#{env => #{<<"GIT_INDEX_FILE">> => Index}},
+    #{env := Env} = Project,
+    Apart = Project#{env := Env#{<<"GIT_INDEX_FILE">> => Index}},
     try
         maybe
             {ok, _} ?= git([<<"read-tree">>, Head], Apart),
@@ -338,7 +339,16 @@ in_the_project(Tree, Changes, Prefix) ->
 -spec differences(binary(), binary(), beamtalk_git:project()) ->
     {ok, [map()]} | {error, #beamtalk_error{}}.
 differences(From, To, Project) ->
-    Args = [<<"diff-tree">>, <<"-r">>, <<"-z">>, <<"--raw">>, <<"--no-renames">>, From, To],
+    Args = [
+        <<"diff-tree">>,
+        <<"-r">>,
+        <<"-z">>,
+        <<"--raw">>,
+        <<"--no-renames">>,
+        <<"--ignore-submodules=none">>,
+        From,
+        To
+    ],
     maybe
         {ok, Output} ?= git([<<"-c">>, <<"diff.relative=false">> | Args], Project),
         {ok, raw(binary:split(Output, <<0>>, [global, trim_all]))}
@@ -426,6 +436,13 @@ hooks(#{new_branch := New}, #{dir := Dir} = Project) ->
         ]}
     end.
 
+%% `git replace` would show another commit than the one that is there.
+-spec with_project(fun((beamtalk_git:project()) -> A)) -> A | {error, #beamtalk_error{}}.
+with_project(Fun) ->
+    beamtalk_git:with_project(?OP, fun(Project) ->
+        Fun(Project#{env => #{<<"GIT_NO_REPLACE_OBJECTS">> => <<"1">>}})
+    end).
+
 %% Hooks can be in the configuration, too: `hook.<name>.event`.
 -spec config_hooks(beamtalk_git:project()) -> {ok, [binary()]} | {error, #beamtalk_error{}}.
 config_hooks(Project) ->
@@ -466,7 +483,7 @@ commit(#{new_branch := New, tree := Tree, head := Head, files := Files} = Allowe
         ok ?= still(Allowed),
         {ok, Hook} ?= make_branch(New),
         %% With the time of an operation of its own, as the hooks of a commit can need it.
-        beamtalk_git:with_project(?OP, fun(Project) ->
+        with_project(fun(Project) ->
             maybe
                 {ok, Tree, _} ?= tree(Head, Files, Project),
                 {ok, Id} ?= made(Allowed, Project),
@@ -500,7 +517,7 @@ differs(Id, Allowed, Project) ->
 -spec still(allowed()) -> ok | {error, changed | #beamtalk_error{}}.
 still(Allowed) ->
     Request = maps:with([message, files, new_branch], Allowed),
-    Now = beamtalk_git:with_project(?OP, fun(Project) -> look(Request, Project) end),
+    Now = with_project(fun(Project) -> look(Request, Project) end),
     case Now of
         {ok, Found} ->
             case maps:remove(changes, Found) =:= Allowed of
@@ -618,7 +635,7 @@ not_made({error, Error}, _Project) ->
 
 -spec clean(binary()) -> binary().
 clean(Text) ->
-    Cleaned = beamtalk_git:with_project(?OP, fun(Project) ->
+    Cleaned = with_project(fun(Project) ->
         {ok, beamtalk_git_remote:without_sign_ins(Text, Project)}
     end),
     case Cleaned of

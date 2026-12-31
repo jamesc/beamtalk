@@ -38,6 +38,7 @@ commit_test_() ->
                 {"one that is staged with something else", fun staged_apart/1},
                 {"nor what brings another change along", fun file_and_folder/1},
                 {"nothing before a squash is committed", fun after_squash/1},
+                {"nor what `git replace` hides", fun replaced/1},
                 {"somebody else's commit isn't the agent's", fun commit_meanwhile/1},
                 {"what can't be a message", fun refused_messages/1},
                 {"what can't be a branch", fun refused_branches/1},
@@ -373,6 +374,20 @@ file_and_folder(Ctx) ->
     write(Ctx, "docs/a/.env", "key\n"),
     ?assertMatch({error, #beamtalk_error{}}, plan(Ctx, #{files => [<<"docs/a">>]})),
     invalid(<<"without docs/a">>, plan(Ctx, #{files => [<<"docs/a/.env">>]})).
+
+%% As this tree reads, a file with keys is in the last commit, and so it would be in the next one.
+replaced(Ctx) ->
+    Real = git(Ctx, ["rev-parse", "HEAD^{tree}"]),
+    write(Ctx, ".env", "key\n"),
+    git(Ctx, ["add", "--force", ".env"]),
+    Other = git(Ctx, ["write-tree"]),
+    git(Ctx, ["replace", binary_to_list(Real), binary_to_list(Other)]),
+    append(Ctx, ?MINE),
+    {value, #{<<"differs">> := null}} = commit(Ctx, #{files => [?MINE]}),
+    ?assertEqual(
+        <<"src/HoldMine.bt">>,
+        git(Ctx, ["--no-replace-objects", "diff-tree", "-r", "--name-only", "HEAD~1", "HEAD"])
+    ).
 
 after_squash(Ctx) ->
     git(Ctx, ["switch", "-q", "-c", "other"]),

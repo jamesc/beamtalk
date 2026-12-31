@@ -931,8 +931,8 @@ mutate(Selector, Args, FailMsg, Project) ->
 %% `mutate/4` for a caller that reads git's exit status and output itself.
 -spec run_mutation(atom(), [binary()], project()) ->
     {ok, binary(), non_neg_integer()} | {error, #beamtalk_error{}}.
-run_mutation(Selector, Args, #{dir := Dir, deadline := Deadline}) ->
-    run_git_in(Selector, Args, Dir, #{
+run_mutation(Selector, Args, #{dir := Dir, deadline := Deadline} = Project) ->
+    run_git_in(Selector, Args, Dir, (maps:with([env], Project))#{
         deadline => Deadline + ?GIT_MUTATE_EXTRA_MS,
         max_bytes => ?MAX_OUTPUT_BYTES,
         overflow => drop
