@@ -36,8 +36,9 @@ there and good, you have said yes to its files on the list `askFor`, and `main` 
 says why (*You are asked because …*). Willow's
 [merging.md](https://github.com/jamesc/beamtalk-willow/blob/main/docs/merging.md#without-a-yes) has all the rules.
 
-**The review on GitHub** is the required check `Claude BeamTalk Review`, which your permissions name with `reviewCheck`. It passes only if
-the review was finished and found no blocker. The approval that the same workflow writes as `github-actions[bot]` doesn't count, since code
+**The review on GitHub** is the required check `Claude BeamTalk Review`, which your permissions name with `reviewCheck`. It fails if
+the review finds a blocker or breaks off. The workflow reads the review's answer from the file `.claude-verdict`, so keep that on the list
+`askFor`: a commit that brings one could pass without a review. The approval that the same workflow writes as `github-actions[bot]` doesn't count, since code
 in a pull request could write one if a workflow ran it. Without `reviewCheck` the service asks before each merge and says that nobody has
 reviewed the commit.
 
@@ -158,7 +159,7 @@ If you delete the comment, the task doesn't write it again.
 
 1. **Set up the factory** as "Try it" and "The command `willow`" in
    [its README](https://github.com/jamesc/beamtalk-willow#try-it) say, up to a finished task. It
-   has to include [#475](https://github.com/jamesc/beamtalk-willow/pull/475). An older one refuses this definition and starts no new task. The machine
+   has to include [#486](https://github.com/jamesc/beamtalk-willow/pull/486). An older one refuses this definition or these permissions. The machine
    also needs what the build and the tests need here, see
    [CONTRIBUTING.md](../../CONTRIBUTING.md#without-devcontainer). **Before the first task, run
    `just check-tools`** in a checkout of this repository: it names each missing tool with the command
@@ -297,7 +298,7 @@ In this order, as a new definition can need a newer factory:
 
 **To the definition that merges by itself**, once, from the one whose `verify` asked you to merge:
 
-- Update the factory first, then pull this one.
+- Update the factory first, then pull this one. An older factory doesn't start with `reviewCheck` in the permissions.
 - Take over four things from the example of the permissions, all below `push:` and `jamesc/beamtalk:`, and restart the service: `withoutApproval`,
   the block `merge` with `reviewCheck`, `resolve: true`, and the entries of `askFor` for this guide, for the example itself and for `.claude-verdict`. Each key may be there only
   once, or the service doesn't start.
