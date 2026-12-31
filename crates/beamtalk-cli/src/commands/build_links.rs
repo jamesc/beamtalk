@@ -22,8 +22,9 @@ pub(crate) fn refuse_project_links(layout: &BuildLayout) -> Result<()> {
         refuse_link_to(&dir)?;
     }
     refuse_link_to(&layout.release_root())?;
-    for package in entries(&layout.rebar_lib_dir())? {
-        refuse_link_to(&package.path().join("ebin"))?;
+    refuse_link_to(&layout.registry_dir())?;
+    for ebin in native_package_ebins(layout)? {
+        refuse_link_to(&ebin)?;
     }
     Ok(())
 }
@@ -34,7 +35,20 @@ pub(crate) fn check_project_dirs(layout: &BuildLayout) -> Result<()> {
     for dir in dirs_with_files(layout) {
         remove_foreign_files(&dir, None)?;
     }
+    for ebin in native_package_ebins(layout)? {
+        remove_foreign_files(&ebin, None)?;
+    }
     Ok(())
+}
+
+/// The `ebin/` of each package that rebar3 builds.
+fn native_package_ebins(layout: &BuildLayout) -> Result<Vec<Utf8PathBuf>> {
+    let packages = entries(&layout.rebar_lib_dir())?;
+    Ok(packages
+        .iter()
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.path().join("ebin"))
+        .collect())
 }
 
 fn dirs_with_files(layout: &BuildLayout) -> [Utf8PathBuf; 10] {
@@ -154,6 +168,10 @@ mod tests {
         let (_dir, layout) = project();
         check_dependency_ebin(&layout, "new").unwrap();
         check_project_dirs(&layout).unwrap();
+        // A file that a file manager leaves isn't a package.
+        fs::create_dir_all(layout.rebar_lib_dir()).unwrap();
+        fs::write(layout.rebar_lib_dir().join(".DS_Store"), "").unwrap();
+        check_project_dirs(&layout).unwrap();
     }
 
     #[cfg(unix)]
@@ -170,6 +188,7 @@ mod tests {
             ("_build/dev/native/default/lib/cowboy", true),
             ("_build/dev/native/default/lib/cowboy/ebin", true),
             ("_build/release", true),
+            ("_build/registry", true),
             ("_build/type_cache", true),
             ("_build/deps", true),
         ] {
@@ -201,6 +220,7 @@ mod tests {
             layout.native_dir().join("rebar.config"),
             layout.native_dir().join("rebar.lock"),
             layout.native_include_dir().join("beamtalk_classes.hrl"),
+            layout.rebar_lib_dir().join("cowboy/ebin/cowboy.beam"),
             layout.type_cache_dir().join("lists.json"),
             layout.dep_graph_path(),
         ];

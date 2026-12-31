@@ -351,7 +351,7 @@ All build output goes under `_build/` in the project root. The `BuildLayout` str
 
 If a workspace of another Beamtalk version runs from the project, `beamtalk build`, `test`, `check`, `lint`, `type-coverage`, `run <Class> <selector>`, `release`, `publish` and `deps` leave its files alone. They write to `_build/separate/` and say so. The workspace doesn't load anything from there, and the editor and `beamtalk-mcp` don't read it either: to take up a new dependency, stop it and start it with the version you use. `beamtalk clean` empties both places. A release always goes to `_build/release/`.
 
-`_build` itself may be a link, for example to another disk. A build fails if a directory in it that it writes to is one, such as `_build/dev/ebin`: a project can come with such a link, and the build would write where it leads. Remove the link and build again. A link in the place of a file in these directories is removed; the file that it leads to stays.
+`_build` itself may be a link, for example to another disk. `build`, `test`, `check`, `lint`, `release` and `deps` fail if a directory in it that Beamtalk writes to is one, such as `_build/dev/ebin`: a project can come with such a link, and the command would write or delete where it leads. Remove the link and try again; `beamtalk clean` works with it and follows no link. A link in the place of a file in these directories is removed; the file that it leads to stays.
 
 The `ebin/` of a dependency has no `.app` file but the dependency's own. The build removes any other that a package brings along, because Erlang/OTP would find another application by it.
 
