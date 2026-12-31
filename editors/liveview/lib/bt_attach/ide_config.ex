@@ -196,10 +196,9 @@ defmodule BtAttach.IdeConfig do
   @spec agent_mcp_trusted(String.t()) :: [String.t()]
   def agent_mcp_trusted(path \\ default_path()), do: names(agent_table(path)["mcp_trusted"])
 
-  @may ~w(files save commit push)
-  # Cases of them that ask in Auto and with "allow" too (ADR 0169, Amendment 6).
-  @special ~w(beamtalk_toml running_files removals others_changes main_branch)
-  @rights @may ++ @special
+  # The second line: cases that ask in Auto and with "allow" too (ADR 0169, Amendment 6).
+  @may ~w(files save commit push) ++
+         ~w(beamtalk_toml running_files removals others_changes main_branch)
 
   @doc """
   What the agent may do besides code, from `[agent.may]`: `:ask`, `:allow` or `:off` for each of
@@ -214,10 +213,10 @@ defmodule BtAttach.IdeConfig do
   end
 
   @doc """
-  What counts for the agent now, `agent_may/1` with its special cases and its doubts: also
-  `:unknown`, which asks in Auto too, where `:ask` for `files` doesn't. What can't be read could be an `:off`, so it is `:unknown`: a
-  value that is none of the three; and all but an `:off` when the file can't be read, or a name
-  in `[agent.may]` is none of these. Read before each question, as `agent_mcp/1`.
+  What counts for the agent now, `agent_may/1` with its doubts: also `:unknown`, which asks in
+  Auto too, where `:ask` for `files` doesn't. What can't be read could be an `:off`, so it is
+  `:unknown`: a value that is none of the three; and all but an `:off` when the file can't be
+  read, or a name in `[agent.may]` is none of these. Read before each question, as `agent_mcp/1`.
   """
   @spec agent_rights(String.t()) :: %{String.t() => :ask | :allow | :off | :unknown}
   def agent_rights(path \\ default_path()) do
@@ -228,9 +227,9 @@ defmodule BtAttach.IdeConfig do
            do: may,
            else: (_ -> nil)
 
-    clear? = may != nil and Map.keys(may) -- @rights == []
+    clear? = may != nil and Map.keys(may) -- @may == []
 
-    Map.new(@rights, fn key ->
+    Map.new(@may, fn key ->
       value = Map.get(may || %{}, key, "ask")
       sure? = value == "off" or (clear? and known?(:may, key, value))
       {key, if(sure?, do: choice(value), else: :unknown)}
@@ -305,7 +304,7 @@ defmodule BtAttach.IdeConfig do
     do: is_binary(value)
 
   defp known?(:agent, key, value) when key in ~w(mcp mcp_trusted deny_read), do: texts?(value)
-  defp known?(:may, key, value) when key in @rights, do: value in @choices
+  defp known?(:may, key, value) when key in @may, do: value in @choices
   defp known?(:tools, "others", value), do: value in @choices
   defp known?(:tools, key, value) when key in @choices, do: texts?(value)
   defp known?(_table, _key, _value), do: false

@@ -490,7 +490,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
   end
 
   defp undo_change(socket, %{undo: "file", kind: "file", file_seqs: seqs, name: name}),
-    do: undo_entries(socket, seqs, "Undone: #{name}.")
+    do: undo_entries(socket, seqs, "Undone: #{name}.", [])
 
   # The tries that hide the change go with it.
   defp undo_change(socket, %{hidden_with: [_ | _] = seqs, name: name} = change),

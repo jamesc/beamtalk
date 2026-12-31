@@ -7,7 +7,8 @@
 
 -moduledoc """
 The files as a flush of everything would leave them, without writing any (BT-7491): what
-`lint` checks when it is asked for the unsaved edits.
+`lint` checks when it is asked for the unsaved edits. Only files with code: a text file of the
+project can hold what a client that may only read, or the IDE's agent, is not to see (BT-7490).
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
@@ -22,14 +23,17 @@ The files as a flush of everything would leave them, without writing any (BT-749
 -type state() :: {ok, binary()} | deleted | {error, binary()}.
 
 -doc """
-Every file that a flush would change, new files too: the text it would get, `deleted` for the
+Every file with code that a flush would change, new files too: the text it would get, `deleted` for the
 file of a removed class and the old one of a renamed class, or why there is no answer. Each
 file once: one that two changes want, or that something else has taken, can't be written
 (BT-7538).
 """.
 -spec files() -> [{binary(), state()}].
 files() ->
-    Pending = ?RENAMED:newest(?LOG:flushable_pending()),
+    Pending = ?RENAMED:newest([
+        E
+     || E <- ?LOG:flushable_pending(), ?LOG:entry_kind(E) =/= file
+    ]),
     Files = lists:usort(lists:flatmap(fun touched/1, Pending)),
     States = lists:flatmap(fun(File) -> file(File, Pending) end, Files),
     [{File, only(File, Of, Pending)} || {File, Of} <- maps:to_list(by_file(States))].

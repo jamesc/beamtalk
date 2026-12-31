@@ -35,8 +35,10 @@ files_test_() ->
                 {"the same text outside", fun same_text_outside/1},
                 {"undo of one question", fun undo_of_a_set/1},
                 {"undo leaves what somebody changed after it", fun undo_leaves_a_later_one/1},
+                {"a file can't be put back", fun not_put_back/1},
                 {"revert: takes the whole file back", fun revert_the_entry/1},
                 {"code and files are saved together", fun saved_with_code/1},
+                {"the files of a save are answered without it", fun not_an_unsaved_code_file/1},
                 {"one file alone", fun one_file_alone/1},
                 {"autoflush waits for the agent's", fun autoflush_waits/1},
                 {"dirty methods have no files", fun not_a_dirty_method/1},
@@ -220,6 +222,17 @@ revert_the_entry(Ctx) ->
         #{error := #beamtalk_error{}}, beamtalk_workspace_revert:changeLogRevert(Newest)
     ).
 
+not_put_back(Ctx) ->
+    write(Ctx, "guide.md", <<"one\n">>),
+    save(?AGENT, <<"guide.md">>, <<"mine\n">>),
+    Seqs = seqs(),
+    {value, #{<<"left">> := []}} = undo(Seqs),
+    ?assertMatch(
+        {value, #{<<"put_back">> := 0, <<"left">> := [#{<<"file">> := <<"guide.md">>}]}},
+        request(<<"put-back-entries">>, #{seqs => Seqs})
+    ),
+    ?assertMatch(#{<<"text">> := <<"one\n">>}, read(<<"guide.md">>)).
+
 saved_with_code(Ctx) ->
     write(Ctx, "guide.md", <<"one\n">>),
     write(Ctx, "FileKindDemo.bt", <<"Value subclass: FileKindDemo\n  v => 1\n">>),
@@ -233,6 +246,20 @@ saved_with_code(Ctx) ->
     ?assertMatch(#{conflicts := [], flushed := 2}, flush()),
     ?assertEqual(<<"mine\n">>, disk(Ctx, "guide.md")),
     ?assertNotEqual(nomatch, binary:match(disk(Ctx, "FileKindDemo.bt"), <<"v => 2">>)).
+
+%% `unsaved-files` answers whole texts to a client that may only read.
+not_an_unsaved_code_file(Ctx) ->
+    write(Ctx, "FileKindUnsaved.bt", <<"Value subclass: FileKindUnsaved\n  v => 1\n">>),
+    {ok, _, _, _} = beamtalk_edited_project:request(?PERSON, self(), <<"load-path">>, #{
+        path => unicode:characters_to_binary(path(Ctx, "FileKindUnsaved.bt"))
+    }),
+    {value, _} = request(<<"save-method">>, #{
+        class => <<"FileKindUnsaved">>, selector => <<"v">>, source => <<"v => 2">>
+    }),
+    save(?PERSON, <<"guide.md">>, <<"mine\n">>),
+    {value, #{<<"files">> := [#{<<"path">> := Path}]}} =
+        beamtalk_edited_project:request([read], self(), <<"unsaved-files">>, #{}),
+    ?assertEqual(<<"FileKindUnsaved.bt">>, filename:basename(Path)).
 
 one_file_alone(Ctx) ->
     save(?PERSON, <<"a.md">>, <<"a\n">>),

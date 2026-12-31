@@ -368,10 +368,11 @@ test_results_json(
         <<"tests">> => [encode_test_entry(T) || T <- Tests]
     },
     %% BT-6061: a profiled run carries its report, encoded as everywhere else.
-    Profile = #{
-        <<"profile">> => beamtalk_tracing:profile_json(Report)
-     || #{profile := Report} <- [Result]
-    },
+    Profile =
+        #{
+            <<"profile">> => beamtalk_tracing:profile_json(Report)
+         || #{profile := Report} <- [Result]
+        },
     %% BT-7490: the tests read the old text of these.
     Unsaved = #{<<"unsaved_files">> => Files || #{unsaved_files := Files} <- [Result]},
     maps:merge(ResultMap, maps:merge(Profile, Unsaved)).

@@ -124,7 +124,7 @@ impl BeamtalkMcp {
 
     /// Disable actor trace event capture (ADR 0069).
     #[tool(
-        description = "Stop recording actor sends and drop the statistics per actor. Those per class go on until disable_stats.",
+        description = "Stop recording actor sends. Statistics per class go on until disable_stats.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn disable_tracing(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -210,7 +210,7 @@ impl BeamtalkMcp {
 
     /// Get captured trace events with optional filtering (ADR 0069).
     #[tool(
-        description = "Show recorded actor sends, newest first. Needs enable_tracing first.",
+        description = "Show recorded actor sends, newest first. Needs enable_tracing.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn get_traces(
@@ -257,7 +257,7 @@ impl BeamtalkMcp {
 
     /// Export trace events to a JSON file with optional filtering (ADR 0069).
     #[tool(
-        description = "Write recorded actor sends to a JSON file. Needs enable_tracing first.",
+        description = "Write recorded actor sends to a JSON file. Needs enable_tracing.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn export_traces(

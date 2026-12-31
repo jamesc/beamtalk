@@ -169,6 +169,9 @@ struct KeptRun {
     skipped: u64,
     #[serde(default)]
     profile: Option<Profile>,
+    /// As of [`TestRun::unsaved_files`].
+    #[serde(default)]
+    unsaved_files: Vec<String>,
 }
 
 impl KeptRun {
@@ -384,6 +387,7 @@ impl BeamtalkMcp {
             skipped: run.skipped,
             tests: run.tests,
             profile: run.profile,
+            unsaved_files: run.unsaved_files,
             run: Some(number),
             state: Some(run.state),
             planned: Some(run.planned),
@@ -405,7 +409,13 @@ impl BeamtalkMcp {
         if run.state == TestRunState::Failed {
             result.is_error = Some(true);
         }
-        let notes = heading.into_iter().chain(left_out);
+        let unsaved = (!results.unsaved_files.is_empty()).then(|| {
+            format!(
+                "Changed, but not saved: {}. The tests read the text on disk.",
+                results.unsaved_files.join(", ")
+            )
+        });
+        let notes = heading.into_iter().chain(left_out).chain(unsaved);
         for (at, note) in notes.enumerate() {
             result.content.insert(at, ContentBlock::text(note));
         }

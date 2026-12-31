@@ -102,10 +102,7 @@ revert_entries(Seqs) ->
     ),
     %% The caller's: resolved outside the job the edit runs in.
     Author = beamtalk_refactor_support:current_author_context(),
-    Classes = lists:usort([
-        ?LOG:entry_class(E)
-     || E <- entries_with(Seqs), ?LOG:entry_kind(E) =/= file
-    ]),
+    Classes = classes_of(Seqs),
     beamtalk_repl_loader_support:edit_module_classes(
         Classes, fun() -> revert_in_edit(Seqs, Author) end, fun(Busy) -> {error, Busy} end
     ).
@@ -122,10 +119,15 @@ put_back_entries(Seqs) ->
     ok = beamtalk_capability:require(
         'changes revert:', 'Workspace', <<"put back what was undone">>
     ),
-    Classes = lists:usort([?LOG:entry_class(E) || E <- entries_with(Seqs)]),
+    Classes = classes_of(Seqs),
     beamtalk_repl_loader_support:edit_module_classes(
         Classes, fun() -> put_back_in_edit(Seqs) end, fun(Busy) -> {error, Busy} end
     ).
+
+%% The changed file of the project has none.
+-spec classes_of([non_neg_integer()]) -> [binary()].
+classes_of(Seqs) ->
+    lists:usort([?LOG:entry_class(E) || E <- entries_with(Seqs), ?LOG:entry_kind(E) =/= file]).
 
 -spec put_back_in_edit([non_neg_integer()]) ->
     {ok, #{put_back := non_neg_integer(), left := [left()]}} | {error, #beamtalk_error{}}.

@@ -56,7 +56,10 @@ defmodule BtAttachWeb.Live.Next.Texts do
         {:ok, %{text: text} = read} ->
           crlf = String.contains?(text, "\r\n")
           source = String.replace(text, "\r\n", "\n")
-          known = Map.merge(%{source: source, crlf: crlf}, Map.take(read, [:path, :version, :unsaved]))
+
+          known =
+            Map.merge(%{source: source, crlf: crlf}, Map.take(read, [:path, :version, :unsaved]))
+
           shown(%{Map.merge(file, known) | text: text})
 
         {:error, reason} when elem(reason, 1) == :file_not_found ->

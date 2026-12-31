@@ -158,7 +158,7 @@ impl BeamtalkMcp {
     /// in memory and appends a durable `ChangeLog` entry that can be written to
     /// disk by a subsequent `flush`.
     #[tool(
-        description = "Install a method in the running class. The file changes only with a later flush. Read the method first and pass its version as base_version, or you may overwrite somebody's edit. Body: the whole method, header included: \"withdraw: amount => ...\".",
+        description = "Install a method in the running class. The file changes only with a later flush. Pass the version from read_method as base_version, or you may overwrite somebody's edit. Body: the whole method, header included: \"withdraw: amount => ...\".",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn save_method(

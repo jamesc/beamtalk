@@ -86,7 +86,7 @@ pub struct DocsParams {
     #[schemars(description = "Give this or erlang_module")]
     pub class: Option<String>,
     /// Erlang module name to get documentation for.
-    #[schemars(description = "E.g. \"lists\"")]
+    #[schemars(description = "")]
     pub erlang_module: Option<String>,
     /// Optional selector to get docs for a specific method or function.
     #[schemars(description = "One method or function only")]
@@ -314,7 +314,7 @@ pub struct ListPackagesParams {
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct PackageClassesParams {
     /// Name of the package to list classes for (e.g. "stdlib").
-    #[schemars(description = "E.g. \"stdlib\"")]
+    #[schemars(description = "")]
     pub package: String,
 }
 
@@ -339,9 +339,7 @@ pub struct PrecheckMethodParams {
     #[schemars(description = "")]
     pub selector: String,
     /// Pending method source as a String value.
-    #[schemars(
-        description = "The whole method, header included (\"withdraw: amount => ...\"). For a unary selector the part after \"=>\" is enough."
-    )]
+    #[schemars(description = "Whole, header included: \"withdraw: amount => ...\".")]
     pub body: String,
 }
 
@@ -369,7 +367,7 @@ pub struct SaveMethodParams {
     pub selector: String,
     /// Method source as a String value.
     #[schemars(
-        description = "The whole method, header included (\"withdraw: amount => ...\"). For a unary selector the part after \"=>\" is enough. A `///` comment or `@expect` that you leave out stays, except in a whole method with base_version."
+        description = "Whole, header included: \"withdraw: amount => ...\". A `///` comment or `@expect` that you leave out stays, except in a whole method with base_version."
     )]
     pub body: String,
     /// Which side of the class the method belongs to.
@@ -465,9 +463,7 @@ pub struct TryMethodParams {
     #[schemars(description = "")]
     pub selector: String,
     /// Method source as a String value.
-    #[schemars(
-        description = "The whole method, header included (\"withdraw: amount => ...\"). For a unary selector the part after \"=>\" is enough. A `///` comment or `@expect` that you leave out stays."
-    )]
+    #[schemars(description = "Whole, header included: \"withdraw: amount => ...\".")]
     pub body: String,
     /// Which side of the class the method belongs to.
     #[serde(default)]
