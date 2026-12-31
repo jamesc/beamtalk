@@ -43,6 +43,9 @@ const idle = (tab) => tab.locator("#agent-stop").waitFor({ state: "hidden", time
 
 async function run(tab, code) {
   const box = tab.locator("#work-cm .cm-content")
+  // On a phone the Workspace starts folded.
+  const folded = tab.locator('.fold[aria-controls="work-in"][aria-expanded="false"]')
+  if (await folded.count()) await folded.click()
   const before = await tab.locator(".entry").count()
   await box.fill(code)
   await box.press("Control+Enter")

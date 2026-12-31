@@ -89,6 +89,7 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"work_near", %{"id" => "1", "name" => "size"}},
     {"work_clear", %{}},
     {"work_fold", %{}},
+    {"work_show", %{}},
     {"box_switch", %{}},
     {"box", %{"mode" => "run"}},
     {"run_said", %{"id" => "1"}},

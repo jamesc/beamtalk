@@ -596,6 +596,12 @@ defmodule BtAttachWeb.NextLiveTest do
       assert {:start_application} in Stub.calls()
     end
 
+    test "on a phone it is said on the first page only", %{conn: conn} do
+      Stub.set_application(@failed)
+      assert has_element?(open(conn, "/next"), ".banner.app:not(.on-wide)")
+      assert has_element?(open(conn, "/next/changes"), ".banner.app.on-wide")
+    end
+
     test "the command names a workspace that was opened by a name", %{conn: conn} do
       Stub.set_application(Map.put(@failed, :workspace, "staging"))
       view = open(conn, "/next")

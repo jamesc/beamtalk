@@ -105,7 +105,7 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 /* What scrolls or is cut off is the reference for what is placed in it. Without that, an `.sr`
    far down in it does not move along, and makes what is around it longer (BT-7458). */
 :where(
-  .list, .page, .work-log, .older, .over-box, .dialog, .given, .quoted, .guide-text, .todo ol, .next-up, .outcome,
+  .tabs, .list, .page, .work-log, .older, .over-box, .dialog, .given, .quoted, .guide-text, .todo ol, .next-up, .outcome,
   .banner pre, .running .bt-code, .cm-hover-doc, .doc-table, .short, .failed pre
 ) { position: relative; }
 /* The size of the text. Not on the root, where it would stretch what is as high as the window. */
@@ -731,19 +731,21 @@ a.slot:hover { background: var(--side); }
 
 @media (max-width: 900px) {
   .bar { flex-wrap: wrap; padding: 8px 12px; gap: 6px 8px; }
-  .project { flex: 1 1 60px; }
+  .project { flex: 1 1 0; }
   .project.in-app { margin-right: auto; }
-  /* A phone has the tabs with their counts in a line of their own. */
-  .tabs { order: 1; flex: 1 1 auto; flex-wrap: wrap; gap: 0; }
-  .tab { padding: 0 8px; }
+  /* Two lines at most: a phone has the tabs with their counts in one of their own. Tabs that
+     don't fit into it can be moved sideways. */
+  .tabs { order: 1; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; gap: 0; }
+  .tab { flex: none; padding: 0 8px; outline-offset: -2px; }
   .phone { display: inline-flex; }
   /* "Look only" takes the room above. */
-  .phone:has(+ .mute) { order: 2; }
+  .bar:has(> .mute) .anything { display: none; }
   .find kbd, .on-wide { display: none; }
   .on-narrow { display: revert; }
   :is(.banner, .lost) { padding: 6px 12px; }
   .body, .body:is(.changes, .setup), .body.shut, .body:is(.changes, .setup).shut { grid-template: minmax(0, 1fr) minmax(0, auto) / minmax(0, 1fr); }
-  .work { --work: 100vw; grid-column: 1 / -1; height: 45dvh; max-height: 100%; border-left: 0; border-top: 1px solid var(--edge); }
+  /* A question can take all the room of a low window. The page then lies under it, with its cross. */
+  .work { z-index: 2; --work: 100vw; grid-column: 1 / -1; height: 45dvh; max-height: 100%; border-left: 0; border-top: 1px solid var(--edge); }
   /* In a low window, too, a question with pictures has its button. */
   .work:has(.pictures) { height: max(45dvh, 250px); }
   .work.folded { height: auto; }
