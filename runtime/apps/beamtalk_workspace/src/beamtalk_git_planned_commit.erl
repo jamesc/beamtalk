@@ -81,12 +81,13 @@ branch, or that isn't known. `hooks` names the hooks that will run.
 plan(Request) ->
     with_project(fun(Project) ->
         maybe
-            {ok, #{changes := Changes} = Allowed} ?= look(Request, Project),
+            {ok, #{changes := Changes} = Looked} ?= look(Request, Project),
+            Allowed = maps:remove(changes, Looked),
             {ok, Files} ?= each(fun(Change) -> whose(Change, Project) end, Changes),
             {ok, #{main := Main}} ?= beamtalk_git_remote:git_branch(),
             {ok, Hooks} ?= hooks(Request, Project),
             {ok, #{
-                allowed => maps:remove(changes, Allowed),
+                allowed => Allowed,
                 files => Files,
                 on_main => Main =:= nil orelse Main =:= target(Allowed),
                 hooks => Hooks

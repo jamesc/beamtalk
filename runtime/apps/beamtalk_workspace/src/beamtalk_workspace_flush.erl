@@ -1686,7 +1686,9 @@ phase_b_loop(Replacer, [P | Rest], Shadowed, Committed, Failed, Skipped, RenameE
     end.
 
 %% The files that `commit/2` changes, each with where its text is now.
--spec places(#prepared{}) -> [{binary(), file:filename_all()}].
+-spec places(#prepared{}) -> [
+    {binary(), file:filename_all() | undefined, file:filename_all() | none | undefined}
+].
 places(#prepared{op = delete, tmp = Tmp, file = File}) ->
     [{File, Tmp, none}];
 places(#prepared{op = move, tmp = Tmp, file = File, old_file = Old}) ->
