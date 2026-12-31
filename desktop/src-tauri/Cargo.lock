@@ -402,6 +402,7 @@ name = "beamtalk-repl-protocol"
 version = "0.12.0"
 dependencies = [
  "beamtalk-build",
+ "beamtalk-process",
  "beamtalk-workspace",
  "rand",
  "serde",
