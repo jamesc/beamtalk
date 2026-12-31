@@ -812,8 +812,9 @@ https://github.com"; do
     run_from "$bad" "$P" --edge; rc=$?
     [ $rc -ne 0 ] && [ ! -e "$P" ] && [ ! -s "$T/from-curl.log" ] \
         && grep -q "BEAMTALK_RELEASES_URL is not an address to install from" "$T/out" && grep -q "Nothing has been installed" "$T/out" \
-        && { [ -z "$bad" ] || ! grep -qF -- "$bad" "$T/out"; }
-    check "BEAMTALK_RELEASES_URL='$(printf '%s' "$bad" | tr '\n' ' ')' is refused before any download" $?
+        && ! grep -qF -- "mirror.example.com" "$T/out"
+    status=$? # taken here: the $(...) in the name below sets $? too
+    check "BEAMTALK_RELEASES_URL='$(printf '%s' "$bad" | tr '\n' ' ')' is refused before any download, and not printed" $status
 done
 
 P="$T/p15-half"

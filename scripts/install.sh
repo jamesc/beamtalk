@@ -528,6 +528,8 @@ latest_tag_from_redirect() {
 # BT-5185: downloads must stay on https, redirects included. GNU wget has
 # --https-only; BusyBox wget (Alpine) does not and would fail with an
 # unrelated-looking usage error, so say what is missing instead.
+# BT-7564: wget minds the option in recursive downloads only, so a redirect of
+# these can still leave https. curl's --proto-redir does stop it.
 wget_has_https_only() {
     wget --help 2>&1 | grep -q -- '--https-only'
 }
