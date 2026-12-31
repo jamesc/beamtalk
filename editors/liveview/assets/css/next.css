@@ -450,6 +450,15 @@ span.step .mono { min-width: 0; display: -webkit-box; -webkit-box-orient: vertic
 .item .note { margin-left: auto; color: var(--mute); font-size: 12.5px; font-weight: 400; white-space: nowrap; }
 .item .note.bad { color: var(--bad); }
 .item .note.good { color: var(--good); }
+/* What runs. The arrow has the place that is left free where there is none. */
+.item > .fold { flex: 0 1 auto; min-width: 0; gap: 4px; margin-left: -4px; }
+.item > .fold .tally { margin-left: 4px; font-weight: 400; }
+.item > .fold.only { flex: none; margin-right: -4px; }
+.item > .leaf { padding-left: 10px; }
+.item a.cut { flex: 0 1 auto; }
+.item .note .dot { display: inline-block; margin-right: 5px; }
+.item .note.amber { color: var(--amberink); }
+.dot.look { background: var(--amber); }
 .order { margin: 8px 0 0 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; }
 .order .seg button { padding: 0 5px; font-size: 13px; }
 .order .end > .link + .link { margin-left: 8px; }
@@ -610,9 +619,11 @@ span.step .mono { min-width: 0; display: -webkit-box; -webkit-box-orient: vertic
 /* Objects */
 .rows { margin-top: 8px; border-bottom: 1px solid var(--line); }
 .slot { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 16px; align-items: center; min-height: 28px; padding: 3px 0; border-top: 1px solid var(--line); }
-.slot > *, .proc > * { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.slot > * { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .slot.three { grid-template-columns: 150px 130px minmax(0, 1fr); }
 .slot.asks { grid-template-columns: 150px minmax(0, 1fr) auto; }
+.slot.look { grid-template-columns: 220px minmax(0, 1fr); }
+.who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
 .slot > .to-ask { overflow-wrap: normal; white-space: normal; }
 /* With a mouse it shows on the row that one points at. */
 @media (hover: hover) {
@@ -625,7 +636,6 @@ span.step .mono { min-width: 0; display: -webkit-box; -webkit-box-orient: vertic
 a.slot:hover { background: var(--side); }
 .printed { padding-top: 6px; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .after { padding-top: 10px; }
-.proc { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; gap: 16px; align-items: center; min-height: 28px; border-top: 1px solid var(--line); padding-left: calc(var(--d, 0) * 18px); }
 .log { margin-top: 8px; padding: 8px 0; border-top: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
 .outcome { display: flex; flex-wrap: wrap; gap: 0 16px; padding: 4px 0; max-height: 30vh; overflow-y: auto; }
 .outcome > * { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
@@ -701,7 +711,7 @@ a.slot:hover { background: var(--side); }
   :is(.work, .doc) .icon::after, .to-ask::after, .round::after, .run::after { inset: -10px; }
   /* The room around it ends where the link before it does. */
   .title > .to-ask { margin-left: -4px; }
-  .field, .proc { min-height: 40px; }
+  .field { min-height: 40px; }
   .tab, .fold, .file, .def summary, .seg button { min-height: 36px; }
   .list .fold, .to { min-height: 44px; }
   /* The lines of a change stand close, and what is tapped there reaches a little into the next one. */
@@ -757,6 +767,7 @@ a.slot:hover { background: var(--side); }
   .facts > .sec { grid-template-columns: 110px minmax(0, 1fr); align-items: center; }
   .slot { grid-template-columns: 110px minmax(0, 1fr); }
   .slot.asks { grid-template-columns: 110px minmax(0, 1fr) auto; }
+  .slot.look { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .slot.three { grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; }
   .slot.three > :last-child { grid-column: 1 / -1; }
   .field, .edit .cm-scroller { font-size: 16px; }

@@ -128,8 +128,10 @@ defmodule BtAttachWeb.Live.Next.Crashes do
   end
 
   @doc "The address of its page."
-  def path(%{pids: [pid | _]}),
-    do: Paths.object([pid |> String.trim_leading("<") |> String.trim_trailing(">")])
+  def path(crash), do: Paths.object([bare(crash)])
+
+  defp bare(%{pids: [pid | _]}),
+    do: pid |> String.trim_leading("<") |> String.trim_trailing(">")
 
   @doc "What it is called: its registered name, or its class."
   def called(%{name: nil, class: class}), do: class
@@ -158,9 +160,6 @@ defmodule BtAttachWeb.Live.Next.Crashes do
   defp others(%{other_reasons: 1}, before), do: before <> "1 other reason"
   defp others(%{other_reasons: count}, before), do: before <> "#{count} other reasons"
 
-  defp times(1), do: nil
-  defp times(count), do: "#{count}×"
-
   attr :crashes, :list, required: true
   attr :seen, :integer, required: true
 
@@ -184,6 +183,7 @@ defmodule BtAttachWeb.Live.Next.Crashes do
   end
 
   attr :crashes, :list, required: true
+  attr :more, :integer, required: true, doc: "how many the list leaves out"
   attr :object, :any, required: true, doc: "what is on the page, nil if the page is closed"
 
   @doc "The group in the list beside the page: it has room for one reason only."
@@ -200,26 +200,43 @@ defmodule BtAttachWeb.Live.Next.Crashes do
         <span class={["cut", crash.name && "mono"]}>{called(crash)}</span>
         <span class="note why">{clock(div(crash.at, 1000))} {reason(crash) || "an error"}</span>
       </.link>
+      <.link :if={@more > 0} patch={Paths.objects()} class="item mute small">and {@more} more</.link>
     </div>
     """
   end
 
-  attr :crashes, :list, required: true
+  attr :crash, :map, required: true
 
-  @doc "The same on the first page of the Inspector."
-  def rows(assigns) do
+  @doc "One of them on the overview, with the method that it happened in."
+  def row(assigns) do
+    assigns = assign(assigns, :method, method(assigns.crash))
+
     ~H"""
-    <div :if={@crashes != []}>
-      <h2 class="part">Ended with an error</h2>
-      <div class="rows" id="ended">
-        <.link :for={crash <- @crashes} patch={path(crash)} class="slot three">
-          <span class={crash.name && "mono"}>{called(crash)}</span>
-          <span class="mute">{String.trim("#{clock(div(crash.at, 1000))} #{times(crash.count)}")}</span>
-          <span class="short">{short(crash)}</span>
-        </.link>
-      </div>
+    <div class="slot look">
+      <span class="who">
+        <.link patch={path(@crash)} class="link">{@crash.class}</.link>
+        <span class="mono mute">{@crash.name || bare(@crash)}</span>
+      </span>
+      <span class="short">
+        {happened(@crash)}: {short(@crash)}<span :if={@method}>, in
+        <.link
+          patch={Paths.method(@method.class, @method.side, @method.selector)}
+          class="link mono"
+        >{About.name(@method)}</.link></span>
+      </span>
     </div>
     """
+  end
+
+  defp happened(%{count: 1} = crash), do: "Ended with an error #{at(crash)}"
+
+  defp happened(%{count: count} = crash),
+    do: "Ended with an error #{count} times, last #{at(crash)}"
+
+  # `at 10:09`, or the day: `on 3 Dec`.
+  defp at(crash) do
+    clock = clock(div(crash.at, 1000))
+    if clock =~ ":", do: "at " <> clock, else: "on " <> clock
   end
 
   attr :object, :map, required: true

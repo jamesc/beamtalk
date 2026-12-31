@@ -28,16 +28,17 @@ defmodule BtAttachWeb.Live.Values do
   """
   def stat_reductions(stats) when is_map(stats) do
     case Map.get(stats, "reductions") do
-      n when is_integer(n) -> format_thousands(n)
+      n when is_integer(n) -> thousands(n)
       _ -> nil
     end
   end
 
   def stat_reductions(_), do: nil
 
-  defp format_thousands(n) when is_integer(n) and n < 0, do: "-" <> format_thousands(-n)
+  @doc "A number with a comma between thousands."
+  def thousands(n) when is_integer(n) and n < 0, do: "-" <> thousands(-n)
 
-  defp format_thousands(n) when is_integer(n) do
+  def thousands(n) when is_integer(n) do
     n
     |> Integer.to_string()
     |> String.graphemes()

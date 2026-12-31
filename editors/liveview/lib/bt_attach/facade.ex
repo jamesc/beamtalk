@@ -93,14 +93,15 @@ defmodule BtAttach.Facade do
     # declared secret is left out there, so it is an Observer read, like `actors`.
     crashes: :read,
     subscribe_crashes: :read,
-    # BT-5825 (ADR 0092): the Processes page. `processes` is the
-    # default-scope supervision-tree snapshot (runtime plumbing filtered), a
-    # read of process structure that runs no user code, scoped like `actors`.
-    # `processes_system` is the whole-node view (runtime internals, other
-    # sessions' supervisors, foreign processes), so it is `:change`:
-    # Owner-only, as the workspace's own access class for it is.
+    # BT-7572: what runs, for the Inspector: the actors with the supervisors above them, how
+    # many messages wait for each, the method it is in and its memory. No value of a field, so
+    # it is an Observer read, like `actors`. `running_system` has the runtime's own processes
+    # too, and is `:change`: Owner-only, as `process-tree-system` is in the workspace.
+    running: :read,
+    running_system: :change,
+    # BT-5825 (ADR 0092): the default-scope supervision-tree snapshot (runtime plumbing
+    # filtered), a read of process structure that runs no user code, scoped like `actors`.
     processes: :read,
-    processes_system: :change,
     complete: :read,
     # BT-2555: live-image hover docs for the editors. Like `complete`,
     # it triggers no user code (pure reflection over the live class registry +
@@ -303,8 +304,9 @@ defmodule BtAttach.Facade do
     forget_runs: :local,
     actors: ["actors"],
     crashes: :local,
+    running: :local,
+    running_system: :local,
     processes: ["process-tree"],
-    processes_system: ["process-tree-system"],
     complete: ["complete"],
     hover: ["hover"],
     diagnostics: ["diagnostics"],
@@ -456,7 +458,8 @@ defmodule BtAttach.Facade do
   # BT-5825 (ADR 0092): the Processes pane's supervision tree, each scope its
   # own wire op (`process-tree`, `process-tree-system`).
   defp invoke(:processes, _params, _ctx), do: client().supervision_tree()
-  defp invoke(:processes_system, _params, _ctx), do: client().system_supervision_tree()
+  defp invoke(:running, _params, _ctx), do: client().running()
+  defp invoke(:running_system, _params, _ctx), do: client().running_system()
 
   # ADR 0105 Phase 1 (BT-2779): current live snapshot of reload-induced
   # findings — the page's first-load

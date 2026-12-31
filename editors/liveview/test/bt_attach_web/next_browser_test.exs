@@ -2047,8 +2047,8 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> assert_has(".said.step .given", text: "2")
       # It is not among the person's names.
       |> visit("/next/objects")
-      |> assert_has(".phx-connected #named", text: "held")
-      |> refute_has("#named", text: "asked_")
+      |> assert_has(".phx-connected #values", text: "held")
+      |> refute_has("#values", text: "asked_")
     end
 
     @tag browser_context_opts: [viewport: %{width: 390, height: 800}, has_touch: true]
