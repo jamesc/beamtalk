@@ -46,6 +46,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Packages
   alias BtAttachWeb.Live.Next.Panel
   alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.Running
   alias BtAttachWeb.Live.Next.ProjectApplication
   alias BtAttachWeb.Live.Next.Review
   alias BtAttachWeb.Live.Next.Settings
@@ -76,7 +77,6 @@ defmodule BtAttachWeb.NextLive do
     uses: :code,
     objects: :objects,
     object: :objects,
-    processes: :objects,
     transcript: :objects,
     changes: :changes,
     # Not `:settings` and `:tests`: the view is a class of the page's body, and those are
@@ -225,6 +225,10 @@ defmodule BtAttachWeb.NextLive do
   # `?page=closed` is the same place without its page, so Back brings the page back and a
   # reload keeps it closed. Nothing on the page is read again or given up.
   @impl true
+  # What was a page of its own, and is in the list of the Inspector now (BT-7572).
+  def handle_params(_params, _uri, %{assigns: %{live_action: :processes}} = socket),
+    do: {:noreply, push_patch(socket, to: Paths.objects(), replace: true)}
+
   def handle_params(params, uri, socket) do
     {closed, params} = Map.pop(params, "page")
     %{path: path, query: query} = URI.parse(uri)
@@ -279,8 +283,7 @@ defmodule BtAttachWeb.NextLive do
         package: nil,
         text: nil,
         uses: nil,
-        object: nil,
-        processes: nil
+        object: nil
       )
 
   defp settings(socket, :settings), do: socket |> Settings.show() |> title("Settings")
@@ -373,11 +376,10 @@ defmodule BtAttachWeb.NextLive do
   defp read(socket, :object, %{"path" => [_ | _] = path}),
     do: read_object(socket, path, Objects.by_name(socket.assigns, path))
 
-  defp read(socket, :processes, _params),
-    do: socket |> Objects.load_processes() |> title("Processes")
-
   defp read(socket, :settings, _params), do: socket
-  defp read(socket, :transcript, _params), do: title(socket, "Transcript")
+
+  defp read(socket, :transcript, _params),
+    do: socket |> Objects.follow() |> title("Transcript")
 
   defp read(socket, :changes, _params),
     do:
@@ -389,7 +391,7 @@ defmodule BtAttachWeb.NextLive do
       |> title("Changes")
 
   defp read(socket, _objects, _params),
-    do: socket |> Objects.show_all() |> Objects.follow() |> title("Inspector")
+    do: socket |> Objects.follow() |> title("Inspector")
 
   # An actor with a name has one page, whichever way it was opened.
   defp read_object(socket, path, path),
@@ -694,11 +696,14 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("keep_object", _params, socket), do: {:noreply, Objects.keep(socket)}
   def handle_event("stop_object", _params, socket), do: {:noreply, Objects.stop(socket)}
 
-  def handle_event("system_processes", _params, socket) do
-    {:noreply, socket |> update(:system_processes, &(not &1)) |> Objects.load_processes()}
-  end
+  def handle_event("system_processes", _params, %{assigns: %{role: :owner}} = socket),
+    do: {:noreply, Objects.toggle_system(socket)}
 
-  def handle_event("refresh", _params, socket), do: {:noreply, read(socket)}
+  def handle_event("find_running", %{"q" => q}, socket) when is_binary(q),
+    do: {:noreply, Objects.find(socket, q)}
+
+  def handle_event("toggle_running", %{"key" => key}, socket) when is_binary(key),
+    do: {:noreply, Objects.toggle(socket, key)}
 
   def handle_event("clear_transcript", _params, socket),
     do: {:noreply, assign(socket, :transcript, [])}
@@ -1033,10 +1038,7 @@ defmodule BtAttachWeb.NextLive do
   end
 
   # What ran may have changed what is on the page. Changed classes and unsaved
-  # changes are announced by the workspace; objects, processes and files are not.
-  defp after_run(%{assigns: %{place: :processes}} = socket),
-    do: socket |> Objects.refresh() |> Objects.load_processes()
-
+  # changes are announced by the workspace; objects and files are not.
   defp after_run(%{assigns: %{view: :objects}} = socket), do: Objects.refresh(socket)
 
   defp after_run(%{assigns: %{view: :changes}} = socket),
@@ -1634,14 +1636,6 @@ defmodule BtAttachWeb.NextLive do
         />
       </div>
     </div>
-    """
-  end
-
-  attr :actor, :map, required: true
-
-  defp actor_state(assigns) do
-    ~H"""
-    <span class={["state", Objects.state(@actor) != "Idle" && "amber"]}>{Objects.state(@actor)}</span>
     """
   end
 

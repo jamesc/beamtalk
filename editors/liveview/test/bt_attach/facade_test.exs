@@ -29,8 +29,8 @@ defmodule BtAttach.FacadeTest do
     # BT-5825: the Processes pane's tree (per scope) and node list.
     def supervision_tree, do: record({:supervision_tree, "default"}) && {:ok, [], false}
 
-    def system_supervision_tree,
-      do: record({:supervision_tree, "system"}) && {:ok, [], false}
+    def running, do: record({:running, :default}) && {:ok, %{rows: []}}
+    def running_system, do: record({:running, :system}) && {:ok, %{rows: []}}
 
     def flush(opts \\ []), do: record({:flush, opts}) && {:ok, %{}}
 
@@ -333,15 +333,17 @@ defmodule BtAttach.FacadeTest do
       assert RecordingClient.calls() == []
     end
 
-    test "the Processes pane: an Observer reads the default tree, not the system tree (BT-5825)" do
+    test "an Observer reads what the project runs, not what the system does (BT-7572)" do
       observer = %{role: :observer}
+      assert Facade.dispatch(:running, %{}, observer) == {:ok, %{rows: []}}
+      assert Facade.dispatch(:running_system, %{}, observer) == {:error, :unauthorized}
+      assert Facade.dispatch(:running_system, %{}, %{role: :owner}) == {:ok, %{rows: []}}
       assert Facade.dispatch(:processes, %{}, observer) == {:ok, [], false}
-      assert Facade.dispatch(:processes_system, %{}, observer) == {:error, :unauthorized}
-      assert Facade.dispatch(:processes_system, %{}, %{role: :owner}) == {:ok, [], false}
 
       assert Enum.reverse(RecordingClient.calls()) == [
-               {:supervision_tree, "default"},
-               {:supervision_tree, "system"}
+               {:running, :default},
+               {:running, :system},
+               {:supervision_tree, "default"}
              ]
     end
 
