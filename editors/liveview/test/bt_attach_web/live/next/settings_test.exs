@@ -31,7 +31,7 @@ defmodule BtAttachWeb.Live.Next.SettingsTest do
   push = "off"
   """
 
-  setup %{conn: conn, tmp_dir: dir} = context do
+  setup %{conn: conn, tmp_dir: dir} do
     directory = workspace_directory(dir)
     File.write!(Path.join(directory, "metadata.json"), Jason.encode!(%{project_path: dir}))
     names = ~w(BT_IDE_CONFIG CLAUDE_CONFIG_DIR BT_IDE_AGENT_MODEL)

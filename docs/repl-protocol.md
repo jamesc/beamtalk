@@ -1192,6 +1192,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `agent-turn` | `key` | `turn`, `owner` | `workspace` | `admin` | `beamtalk_repl_ops_state` |
 | `plan-save` | — | `file`, `confirm_destructive` | `always` | `read` | `beamtalk_repl_ops_permit` |
 | `plan-commit` | `message`, `files` | `new_branch` | `workspace` | `save` | `beamtalk_repl_ops_permit` |
+| `plan-push` | — | `title`, `text`, `ssh_auth_sock` | `workspace` | `save` | `beamtalk_repl_ops_permit` |
 | `agent-permit` | `key`, `turn`, `kind`, `operation` | — | `workspace` | `admin` | `beamtalk_repl_ops_permit` |
 | `use-permit` | `kind` | — | `workspace` | `change` | `beamtalk_repl_ops_permit` |
 | `info` | — | — | `always` | `read` | `beamtalk_repl_ops_state` |

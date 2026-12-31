@@ -136,7 +136,7 @@ handle_term(<<"plan-push">>, Params, _Msg, _SessionPid) ->
             beamtalk_git_planned_push:plan(#{title => Title, text => Text}, Options),
         #{branch := Branch, remote := Remote, address := Address} = Allowed,
         #{main := Main, top := Top, prefix := Prefix, hooks := Hooks} = Plan,
-        Operation = named(Allowed),
+        Operation = maps:merge(named(Allowed), named(Options)),
         {value, #{
             <<"branch">> => Branch,
             <<"remote">> => Remote,
@@ -154,7 +154,7 @@ handle_term(<<"plan-push">>, Params, _Msg, _SessionPid) ->
             <<"top">> => Top,
             <<"prefix">> => Prefix,
             <<"hooks">> => Hooks,
-            <<"operation">> => maps:merge(Operation, maps:with([<<"ssh_auth_sock">>], Params))
+            <<"operation">> => Operation
         }}
     end;
 handle_term(<<"agent-permit">>, Params, _Msg, _SessionPid) ->

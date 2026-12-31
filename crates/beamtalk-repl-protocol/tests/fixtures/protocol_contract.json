@@ -491,6 +491,15 @@
         "new_branch"
       ]
     },
+    "plan-push": {
+      "access": "save",
+      "required": [],
+      "optional": [
+        "ssh_auth_sock",
+        "text",
+        "title"
+      ]
+    },
     "plan-save": {
       "access": "read",
       "required": [],
@@ -1628,6 +1637,37 @@
       "value.operation.new_branch": "string",
       "value.operation.tree": "string"
     },
+    "plan-push": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.address": "string",
+      "value.branch": "string",
+      "value.commits": "array",
+      "value.commits[]": "object",
+      "value.commits[].files": "array",
+      "value.commits[].files[]": "string",
+      "value.commits[].id": "string",
+      "value.commits[].subject": "string",
+      "value.commits[].turn": "null",
+      "value.hooks": "array",
+      "value.hooks[]": "string",
+      "value.main": "string",
+      "value.operation": "object",
+      "value.operation.address": "string",
+      "value.operation.branch": "string",
+      "value.operation.commits": "array",
+      "value.operation.commits[]": "string",
+      "value.operation.head": "string",
+      "value.operation.remote": "string",
+      "value.operation.text": "null",
+      "value.operation.title": "string",
+      "value.prefix": "string",
+      "value.remote": "string",
+      "value.top": "string"
+    },
     "plan-save": {
       "id": "string",
       "session": "string",
@@ -2027,6 +2067,19 @@
       "value.files": "array",
       "value.files[]": "string",
       "value.hook": "null"
+    },
+    "use-permit-push": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.address": "string",
+      "value.branch": "string",
+      "value.commits": "number",
+      "value.page": "string",
+      "value.remote": "string",
+      "value.text_left_out": "boolean"
     }
   }
 }
