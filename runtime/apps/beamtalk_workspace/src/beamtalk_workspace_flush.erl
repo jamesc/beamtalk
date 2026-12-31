@@ -374,10 +374,11 @@ the failure are flushed; the failing file and any later ones report
 one under another name gives `reason: "old_file_kept"`: nothing is deleted then (BT-7024).
 
 Two conflicts do not stop the others: a file that cannot be read
-(`reason: "source_file_unreadable"`), and any with a file that isn't code (kind `file`). The
-first may never come back, and the edits of either need none of the other files (BT-6996). Work that belongs together stays together: a rename whose
-files include such a file stops the flush, and so does such a file in a flush that
-removes a class, since its edits may be what makes the removal safe.
+(`reason: "source_file_unreadable"`), and any with a file that isn't code (kind `file`),
+also when only Phase B finds it. The first may never come back, and the edits of either need none of
+the other files (BT-6996). Work that belongs together stays together: a rename whose
+files include one that cannot be read stops the flush, and so does such a source file in a flush
+that removes a class, since its edits may be what makes the removal safe.
 
 ## One edit
 
@@ -1086,37 +1087,46 @@ group_by_file(Entries) ->
 phase_a(Groups) ->
     phase_a_loop(Groups, [], [], []).
 
-phase_a_loop([], Prepared, [], Unreadable) ->
+%% `Apart` has the conflicts that hold up no other file: `{text, _}` of one that isn't code,
+%% `{source, _}` of one that can't be read.
+phase_a_loop([], Prepared, [], Apart) ->
     %% A `noop` deletes nothing: that class's file is gone already.
     Removes = lists:any(fun(#prepared{op = Op}) -> Op =:= delete end, Prepared),
-    case Removes andalso Unreadable =/= [] of
-        true -> phase_a_loop([], Prepared, Unreadable, []);
-        false -> {{ok, lists:reverse(Prepared)}, lists:reverse(Unreadable)}
+    %% The edits of a source file may be what makes the removal safe. A file that isn't
+    %% code says nothing about that.
+    case [Map || {source, Map} <- Apart] of
+        [_ | _] = Sources when Removes ->
+            phase_a_loop([], Prepared, Sources, [C || {text, _} = C <- Apart]);
+        _ ->
+            {{ok, lists:reverse(Prepared)}, apart(Apart)}
     end;
-phase_a_loop([], Prepared, Conflicts, Unreadable) ->
+phase_a_loop([], Prepared, Conflicts, Apart) ->
     %% Any other Phase A conflict aborts the whole flush — clean up tmps already
     %% written (a partial commit is *worse* than a conflict report).
     beamtalk_workspace_flush_support:cleanup_tmps(Prepared),
-    {{conflict, lists:reverse(Conflicts)}, lists:reverse(Unreadable)};
-phase_a_loop([{File, Entries} | Rest], Prepared, Conflicts, Unreadable) ->
-    case prepare_file(File, Entries) of
-        {ok, Rec} ->
-            phase_a_loop(Rest, [Rec | Prepared], Conflicts, Unreadable);
-        {conflict, #{reason := <<"source_file_unreadable">>} = ConflictMap} ->
+    {{conflict, lists:reverse(Conflicts)}, apart(Apart)};
+phase_a_loop([{File, Entries} | Rest], Prepared, Conflicts, Apart) ->
+    case {prepare_file(File, Entries), is_text_file(Entries)} of
+        {{ok, Rec}, _} ->
+            phase_a_loop(Rest, [Rec | Prepared], Conflicts, Apart);
+        {{conflict, ConflictMap}, true} ->
+            %% Code doesn't need a file that isn't code (BT-7490).
+            phase_a_loop(Rest, Prepared, Conflicts, [{text, ConflictMap} | Apart]);
+        {{conflict, #{reason := <<"source_file_unreadable">>} = ConflictMap}, false} ->
             %% The user may never get this file back (a class deleted in git, say), and
             %% its edits need none of the other files, so those are written (BT-6996).
             %% A rename goes through `phase_a_renames/2`: its files belong together.
-            phase_a_loop(Rest, Prepared, Conflicts, [ConflictMap | Unreadable]);
-        {conflict, ConflictMap} ->
-            case is_text_file(Entries) of
-                %% Nor does code need a file that isn't code (BT-7490).
-                true -> phase_a_loop(Rest, Prepared, Conflicts, [ConflictMap | Unreadable]);
-                false -> phase_a_loop(Rest, Prepared, [ConflictMap | Conflicts], Unreadable)
-            end;
-        {error, _} = Err ->
+            phase_a_loop(Rest, Prepared, Conflicts, [{source, ConflictMap} | Apart]);
+        {{conflict, ConflictMap}, false} ->
+            phase_a_loop(Rest, Prepared, [ConflictMap | Conflicts], Apart);
+        {{error, _} = Err, _} ->
             beamtalk_workspace_flush_support:cleanup_tmps(Prepared),
-            {Err, lists:reverse(Unreadable)}
+            {Err, apart(Apart)}
     end.
+
+-spec apart([{text | source, map()}]) -> [map()].
+apart(Apart) ->
+    [Map || {_, Map} <- lists:reverse(Apart)].
 
 %% One file's entries become one `<file>.tmp`, ready to be renamed in Phase B:
 %% a removal, a new class, or splices into the file that is there.
@@ -1502,6 +1512,19 @@ phase_b_loop(Replacer, [P | Rest], Shadowed, Committed, Failed, Skipped, RenameE
             phase_b_loop(
                 Replacer, Rest, Shadowed, [P | Committed], Failed, Skipped, RenameExpectedFiles
             );
+        {error, {conflict, _, _} = Conflict} ->
+            %% A file that isn't code changed meanwhile, or was closed by a file before it, as
+            %% with a new `.gitignore`. Nothing else needs it.
+            beamtalk_workspace_flush_support:cleanup_tmps([P]),
+            phase_b_loop(
+                Replacer,
+                Rest,
+                Shadowed,
+                Committed,
+                [failed_file(P, Conflict) | Failed],
+                Skipped,
+                RenameExpectedFiles
+            );
         {error, Reason} ->
             ?LOG_ERROR(
                 "Workspace flush: Phase B commit failed",
@@ -1513,13 +1536,6 @@ phase_b_loop(Replacer, [P | Rest], Shadowed, Committed, Failed, Skipped, RenameE
                 }
             ),
             %% A Phase B failure: stop, but keep the already-committed files.
-            {ReasonBin, Detail} = commit_failure(Reason),
-            FailedHere = #{
-                file => P#prepared.file,
-                reason => ReasonBin,
-                seqs => [beamtalk_workspace_flush_support:seq(E) || E <- P#prepared.entries],
-                detail => Detail
-            },
             %% Clean up any unattempted tmps so we do not leave stale files
             %% behind for the next flush to trip over.
             beamtalk_workspace_flush_support:cleanup_tmps([P | Rest]),
@@ -1528,11 +1544,24 @@ phase_b_loop(Replacer, [P | Rest], Shadowed, Committed, Failed, Skipped, RenameE
                 [],
                 Shadowed,
                 Committed,
-                [FailedHere | Failed],
+                [failed_file(P, Reason) | Failed],
                 Skipped,
                 RenameExpectedFiles
             )
     end.
+
+%% A file that `commit/2` did not write, as a conflict of the summary.
+-spec failed_file(
+    #prepared{}, atom() | {old_file_kept, binary()} | {conflict, binary(), binary()}
+) -> map().
+failed_file(#prepared{file = File, entries = Entries}, Why) ->
+    {Reason, Detail} = commit_failure(Why),
+    #{
+        file => File,
+        reason => Reason,
+        seqs => [beamtalk_workspace_flush_support:seq(E) || E <- Entries],
+        detail => Detail
+    }.
 
 %% Phase B's commit action, dispatched by `P#prepared.op`:
 %%   - `write`  — rename `tmp` (the freshly-written `<file>.tmp`) into `file`.
@@ -1555,8 +1584,7 @@ phase_b_loop(Replacer, [P | Rest], Shadowed, Committed, Failed, Skipped, RenameE
 -spec commit(beamtalk_file_replace:replacer(), #prepared{}) ->
     ok | {error, atom() | {old_file_kept, binary()} | {conflict, binary(), binary()}}.
 commit(Replacer, #prepared{op = write, tmp = Tmp, file = File, entries = [First | _] = Entries}) ->
-    %% What this finds is reported as a failed rename is: the files before it are written,
-    %% and those after it stay pending.
+    %% What this finds leaves out this file only.
     IsText = beamtalk_workspace_changelog:entry_kind(First) =:= file,
     case IsText andalso beamtalk_workspace_text_files:check_again(Entries) of
         {conflict, _, _} = Conflict ->
