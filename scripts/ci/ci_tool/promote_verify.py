@@ -681,7 +681,7 @@ def file_bug(tag: str, run_url: str, refusal: list[str], gql: Gql) -> str:
 def file_bug_on_github(tag: str, run_url: str, refusal: list[str], repo: issues.Repo) -> str:
     """The same on GitHub. Only an issue that our own workflows wrote is taken for the open Bug."""
     title, body = bug_report(tag, run_url, refusal)
-    for found in issues.open_by_workflows(repo):
+    for found in issues.by_workflows(repo):
         if bug_marker(tag) in (found.get("body") or ""):
             repo.call(f"/issues/{found['number']}/comments", "POST", {"body": issues.harmless(body)})
             return f"#{found['number']}"

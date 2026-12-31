@@ -14,7 +14,7 @@ CI, scripts and agents read it, so a pull request that changes it moves them all
 
 A repository is public, so anybody can write an issue or a comment. `show` says of each text whether
 its author may write to the repository, prints each line of it behind `| `, so that a text can't
-look like part of the answer, and shows characters that can't be seen as `<U+200B>`. Needs `gh` signed in, with push access to read who may write.
+look like part of the answer, and shows characters that can't be seen as `<U+200B>`. Needs `gh` signed in.
 """
 
 import argparse
@@ -284,10 +284,10 @@ def harmless_line(line: str) -> str:
     return re.sub(r"([\w.-]+)/([\w.-]+)#(?=[0-9])", lambda m: m.group() if m.group(1) in OWNERS else f"{m.group()[:-1]}\u200b#", line)
 
 
-def open_by_workflows(repo: Repo) -> list[Json]:
-    """The open issues that our own workflows wrote."""
+def by_workflows(repo: Repo, which: str = "state=open") -> list[Json]:
+    """The issues that our own workflows wrote: the open ones, or `which` in GitHub's words."""
     creator = urllib.parse.quote(WORKFLOW_BOT, safe="")
-    return [i for i in repo.pages(f"/issues?state=open&creator={creator}") if by_bot(i["user"]) and "pull_request" not in i]
+    return [i for i in repo.pages(f"/issues?{which}&creator={creator}") if by_bot(i["user"]) and "pull_request" not in i]
 
 
 def quoted(text: str | None) -> list[str]:

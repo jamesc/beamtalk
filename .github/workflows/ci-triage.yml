@@ -197,7 +197,7 @@ jobs:
             echo ""
             echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${RUN_ID}"
             echo ""
-            echo "The report is in the issue tracker (comments end with an \"Automated triage\" line); the agent's tool calls and denials are in the \"Show permission denials\" step and the execution-output artifact."
+            echo "The report is in the issue tracker (comments end with an \"Automated triage\" line); the agent's tool calls and denials are in the \"Show permission denials\" step and the execution-output artifact, if our issues are in Linear. On GitHub there is no artifact, and the step only runs if nothing was held back."
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Only when our issues are on GitHub: the job that writes has no agent in it.

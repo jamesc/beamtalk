@@ -108,11 +108,15 @@ def closed_lately(issue: Json, now: datetime) -> bool:
     return bool(closed) and now - datetime.fromisoformat(closed) <= timedelta(days=CLOSED_DAYS)
 
 
+def closed_since(now: datetime) -> str:
+    """The query for the issues that `closed_lately` can be true for."""
+    return f"state=closed&since={(now - timedelta(days=CLOSED_DAYS)).strftime('%Y-%m-%dT%H:%M:%SZ')}"
+
+
 def known_issues(repo: Repo, now: datetime) -> tuple[list[Json], int]:
     """(the issues an agent may read, how many were left out since a stranger wrote them)."""
-    since = (now - timedelta(days=CLOSED_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     found = [*repo.pages("/issues?state=open"),
-             *(i for i in repo.pages(f"/issues?state=closed&since={since}") if closed_lately(i, now))]
+             *(i for i in repo.pages(f"/issues?{closed_since(now)}") if closed_lately(i, now))]
     known, strangers = [], 0
     for issue in found:
         if "pull_request" in issue:
@@ -213,7 +217,7 @@ def split(answer: Json, secrets: Sequence[str]) -> tuple[list[Json], int]:
 def file_findings(repo: Repo, findings: list[Json], workflow: str, run_url: str, now: datetime) -> tuple[list[str], list[str]]:
     """(a line for each finding that was filed, a line for each that could not be)."""
     footer = f"_Automated triage by {workflow} for {run_url}_"
-    own = issues.open_by_workflows(repo)
+    own = issues.by_workflows(repo) + issues.by_workflows(repo, closed_since(now))
     done, failed = [], []
     for finding in findings:
         try:
@@ -231,14 +235,16 @@ def file_one(repo: Repo, finding: Json, footer: str, own: list[Json], now: datet
     body = f"{harmless(finding['body'])}\n\n{footer}"
     if action == "file":
         title = " ".join(harmless(finding["title"]).split())
-        there = next((i for i in own if i["title"] == title), None)
-        if there and same(there.get("body"), body):
-            return f"#{there['number']} was filed before: {result}"
+        alike = [i for i in own if i["title"] == title]
+        before = next((i for i in alike if same(i.get("body"), body)), None)
+        if before:  # also if a person has closed it meanwhile
+            return f"#{before['number']} was filed before: {result}"
+        there = next((i for i in alike if i["state"] == "open"), None)
         if there:
             return comment_on(repo, there["number"], body, "has this title already, commented", result)
         labels = [finding["area"], finding["size"], f"P{finding['priority']}", "needs-spec"]
         made = repo.call("/issues", "POST", {"title": title, "body": body, "type": finding["type"], "labels": labels})
-        own.append({"number": made["number"], "title": title, "body": body})
+        own.append({"number": made["number"], "title": title, "body": body, "state": "open"})
         return f"#{made['number']} filed: {result}"
     number = finding["issue"]
     issue = repo.call(f"/issues/{number}")
@@ -250,7 +256,9 @@ def file_one(repo: Repo, finding: Json, footer: str, own: list[Json], now: datet
     # What a person wrote, or closed as not planned or a duplicate, a person opens again.
     if issue.get("state_reason") not in (None, "completed") or not (by_bot(issue["user"]) or issue["title"].startswith("Flaky:")):
         return comment_on(repo, number, body, "commented, a person has to reopen it", result)
-    repo.call(f"/issues/{number}", "PATCH", {"state": "open", "state_reason": "reopened"})
+    # A run that is repeated leaves it closed if a person has closed it again.
+    if not commented(repo, number, body):
+        repo.call(f"/issues/{number}", "PATCH", {"state": "open", "state_reason": "reopened"})
     return comment_on(repo, number, body, "reopened", result)
 
 
@@ -258,8 +266,12 @@ def same(there: str | None, body: str) -> bool:
     return (there or "").replace("\r\n", "\n").strip() == body.strip()
 
 
+def commented(repo: Repo, number: int, body: str) -> bool:
+    return any(by_bot(c["user"]) and same(c["body"], body) for c in repo.pages(f"/issues/{number}/comments"))
+
+
 def comment_on(repo: Repo, number: int, body: str, done: str, result: str) -> str:
-    if any(by_bot(c["user"]) and same(c["body"], body) for c in repo.pages(f"/issues/{number}/comments")):
+    if commented(repo, number, body):
         return f"#{number} has the comment already: {result}"
     repo.call(f"/issues/{number}/comments", "POST", {"body": body})
     return f"#{number} {done}: {result}"

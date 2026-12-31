@@ -167,6 +167,19 @@ class File(unittest.TestCase):
         self.assertEqual(self.file(gh, finding(), on(3))[:2], (0, "- #4 was filed before: lint: regression, filed\n- #3 has the comment already: done\n"))
         self.assertEqual(gh.writes, [])
 
+    def test_a_second_run_leaves_closed_what_a_person_closed_meanwhile(self):
+        gh = FakeGitHub(issue(3, user=BOT, state="closed", closed_at=LATELY))
+        self.file(gh, finding(), on(3, "reopen"))
+        self.assertEqual(gh.issues[3]["state"], "open")
+        for number in (3, 4):
+            gh.issues[number] |= {"state": "closed", "closed_at": LATELY, "state_reason": "completed"}
+        gh.writes.clear()
+        self.assertEqual(self.file(gh, finding(), on(3, "reopen"))[:2],
+                         (0, "- #4 was filed before: lint: regression, filed\n- #3 has the comment already: done\n"))
+        self.assertEqual(gh.writes, [])
+        # Another failure with the title of a closed issue is a new one.
+        self.assertIn("#5 filed", self.file(gh, finding(body="Something else"))[1])
+
     def test_comments_and_opens_again(self):
         gh = FakeGitHub(issue(1), issue(2, user=BOT, state="closed", closed_at=LATELY))
         self.assertEqual(self.file(gh, on(1), on(2, "reopen"))[0], 0)
