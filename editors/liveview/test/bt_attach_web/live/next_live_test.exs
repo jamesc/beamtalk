@@ -2313,6 +2313,22 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ~s|#successor a[href="/next/objects/0.907.0"]|, "0.907.0")
     end
 
+    test "the page of an actor that was stopped here leads to the one in its place",
+         %{conn: conn} do
+      shop = shop()
+      put_shop(shop)
+      view = open(conn, "/next/objects/0.904.0")
+      render_click(view, "ask_stop_object")
+
+      {_term, next} = actor("Counter", 7)
+      put_shop(%{shop | two: Map.merge(shop.two, Map.take(next, [:pid, :pid_text]))})
+      render_click(view, "stop_object")
+
+      assert has_element?(view, "p", "This Counter has ended (")
+      assert has_element?(view, "#successor", "Its supervisor has started another Counter since:")
+      assert has_element?(view, ~s|#successor a[href="/next/objects/0.907.0"]|, "0.907.0")
+    end
+
     test "every name is listed: a second one, and one of a stopped actor", %{conn: conn} do
       {term, row} = actor("Counter")
       {stopped, _row} = actor("Clock", 2)

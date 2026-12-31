@@ -33,11 +33,11 @@ defmodule BtAttachWeb.Live.Next.Objects do
   @value_shown 2000
   @transcript_kept 500
 
-  # How often what the actors do is read again while it is on the page. An actor
-  # announces a change of what it holds, not that messages wait for it.
   # What was sent and named on a page belongs to that page.
   @untouched [sent: nil, name_typed: nil, name_error: nil, name_taken: nil]
 
+  # How often what the actors do is read again while it is on the page. An actor
+  # announces a change of what it holds, not that messages wait for it.
   @actors_read_ms 3000
   # After a change of what the actor on the page holds, how long others are collected.
   @object_read_ms 100
@@ -809,7 +809,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
         %{
           assigns: %{
             stopping: asked,
-            object: %{actor: true, path: path, what: what},
+            object: %{actor: true, path: path, what: what} = shown,
             watched: term
           }
         } = socket
@@ -820,7 +820,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
     case Facade.dispatch(:kill, %{term: term}, RequestContext.build(socket)) do
       :ok ->
         pid = term |> pid() |> Work.pid_text() |> bare()
-        object = %{path: path, gone: true, what: what, pid: pid}
+        object = %{path: path, gone: true, what: what, pid: pid, family: shown[:family]}
         socket |> watch(nil) |> load() |> assign(:object, object)
 
       other ->

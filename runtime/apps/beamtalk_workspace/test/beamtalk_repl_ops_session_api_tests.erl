@@ -221,6 +221,11 @@ a_message_goes_to_a_term(_) ->
         ?assertMatch({ok, 7, _, _}, Send(5, <<"+ k">>)),
         ?assertMatch({ok, 6, _, _}, Send(5, <<"+ k\nm := 6">>)),
         ?assertEqual({ok, #{k => 2, m => 6}}, beamtalk_repl_ops:session_bindings(Session)),
+        %% One character of two bytes, one of three and one of four.
+        ?assertMatch(
+            {ok, {beamtalk_string, <<"5 é€🙂"/utf8>>}, _, _},
+            Send({beamtalk_string, <<"5 ">>}, <<"++ \"é€🙂\""/utf8>>)
+        ),
         %% Nor does a message that fails leave one.
         ?assertMatch({error, #beamtalk_error{}, _, _}, Send(5, <<"noSuchMessage">>)),
         {ok, Left} = beamtalk_repl_ops:session_bindings(Session),

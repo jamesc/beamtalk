@@ -74,9 +74,8 @@ Send the message `Message` to `Receiver` in the session. The result is that of `
 """.
 -spec send(pid(), term(), binary()) -> beamtalk_repl_ops:op_result().
 send(SessionPid, Receiver, Message) ->
-    evaluated(
-        beamtalk_repl_shell:send(SessionPid, Receiver, unicode:characters_to_list(Message))
-    ).
+    %% The bytes of the UTF-8 text, as `validate/1` hands them on for `eval`.
+    evaluated(beamtalk_repl_shell:send(SessionPid, Receiver, binary_to_list(Message))).
 
 %% BT-4167 Character tagging happens inside `beamtalk_repl_eval:do_eval/3` (shared by this
 %% sync path and the streaming `handle_async/5` path), so a result is already tagged here
