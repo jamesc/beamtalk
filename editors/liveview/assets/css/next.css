@@ -105,7 +105,7 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 /* What scrolls or is cut off is the reference for what is placed in it. Without that, an `.sr`
    far down in it does not move along, and makes what is around it longer (BT-7458). */
 :where(
-  .list, .page, .work-log, .older, .over-box, .dialog, .given, .quoted, .guide-text, .todo ol, .next-up, .outcome,
+  .tabs, .list, .page, .work-log, .older, .over-box, .dialog, .given, .quoted, .guide-text, .todo ol, .next-up, .outcome,
   .banner pre, .running .bt-code, .cm-hover-doc, .doc-table, .short, .failed pre
 ) { position: relative; }
 /* The size of the text. Not on the root, where it would stretch what is as high as the window. */
@@ -232,6 +232,9 @@ html[data-mac] .key-ctrl, html:not([data-mac]) .key-cmd { display: none; }
 
 /* The box code is written in, with its one button on the last line. */
 .work-form { flex: none; padding: 0 10px 10px; }
+/* To name an object is beside the point of its page: a small line below the box. */
+#name-form { margin-top: 10px; flex-wrap: nowrap; }
+#name-form .field { flex: 0 1 18ch; min-width: 0; }
 .run-box .cm-wrap { display: flex; align-items: end; border: 1px solid var(--edge); border-radius: 10px; }
 .run-box .cm-wrap:has(.cm-focused) { border-color: var(--amberink); }
 .run-box .cm-host { flex: 1; min-width: 0; }
@@ -613,6 +616,11 @@ span.step .mono { min-width: 0; display: -webkit-box; -webkit-box-orient: vertic
 .cm-tooltip .cm-hover-doc .doc-h { font-size: 14px; font-weight: 600; }
 .cm-tooltip .cm-hover-doc pre { margin: 0; white-space: pre-wrap; font-family: var(--mono); font-size: 12px; }
 .cm-tooltip-autocomplete.cm-tooltip > ul { font-family: var(--mono); font-size: 12.5px; }
+.cm-tooltip-autocomplete.cm-tooltip { box-shadow: 0 6px 20px rgba(0, 0, 0, .18); }
+/* The line below the box is for the name of the object. A short list covers all of it, and no
+   letter or half a field looks out beside it. */
+#send-form .cm-tooltip-autocomplete { margin-left: -10px; }
+#send-form .cm-tooltip-autocomplete > ul { min-width: 312px; min-height: 52px; }
 /* What is offered in the box stays in its panel, and what is too long for it is cut. */
 .work .cm-tooltip-autocomplete.cm-tooltip > ul { max-width: calc(var(--work) - 24px); }
 .cm-tooltip-autocomplete .cm-completionDetail { font: 13px Inter, system-ui, sans-serif; color: var(--mute); }
@@ -718,6 +726,7 @@ a.slot:hover { background: var(--side); }
   /* The room around it ends where the link before it does. */
   .title > .to-ask { margin-left: -4px; }
   .field { min-height: 40px; }
+  #send-form .cm-tooltip-autocomplete > ul { min-height: 72px; }
   .tab, .fold, .file, .def summary, .seg button { min-height: 36px; }
   .list .fold, .to { min-height: 44px; }
   /* The lines of a change stand close, and what is tapped there reaches a little into the next one. */
@@ -731,19 +740,21 @@ a.slot:hover { background: var(--side); }
 
 @media (max-width: 900px) {
   .bar { flex-wrap: wrap; padding: 8px 12px; gap: 6px 8px; }
-  .project { flex: 1 1 60px; }
+  .project { flex: 1 1 0; }
   .project.in-app { margin-right: auto; }
-  /* A phone has the tabs with their counts in a line of their own. */
-  .tabs { order: 1; flex: 1 1 auto; flex-wrap: wrap; gap: 0; }
-  .tab { padding: 0 8px; }
+  /* Two lines at most: a phone has the tabs with their counts in one of their own. Tabs that
+     don't fit into it can be moved sideways. */
+  .tabs { order: 1; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; gap: 0; }
+  .tab { flex: none; padding: 0 8px; outline-offset: -2px; }
   .phone { display: inline-flex; }
   /* "Look only" takes the room above. */
-  .phone:has(+ .mute) { order: 2; }
+  .bar:has(> .mute) .anything { display: none; }
   .find kbd, .on-wide { display: none; }
   .on-narrow { display: revert; }
   :is(.banner, .lost) { padding: 6px 12px; }
   .body, .body:is(.changes, .setup), .body.shut, .body:is(.changes, .setup).shut { grid-template: minmax(0, 1fr) minmax(0, auto) / minmax(0, 1fr); }
-  .work { --work: 100vw; grid-column: 1 / -1; height: 45dvh; max-height: 100%; border-left: 0; border-top: 1px solid var(--edge); }
+  /* A question can take all the room of a low window. The page then lies under it, with its cross. */
+  .work { z-index: 2; --work: 100vw; grid-column: 1 / -1; height: 45dvh; max-height: 100%; border-left: 0; border-top: 1px solid var(--edge); }
   /* In a low window, too, a question with pictures has its button. */
   .work:has(.pictures) { height: max(45dvh, 250px); }
   .work.folded { height: auto; }
@@ -776,6 +787,7 @@ a.slot:hover { background: var(--side); }
   .slot.look { grid-template-columns: minmax(0, 1fr); gap: 0; }
   #memory .slot { grid-template-columns: minmax(0, 1fr) auto; }
   .told { padding-bottom: 6px; }
+  #send-form .cm-tooltip-autocomplete > ul { min-width: calc(100vw - 102px); }
   .slot.three { grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; }
   .slot.three > :last-child { grid-column: 1 / -1; }
   .field, .edit .cm-scroller { font-size: 16px; }

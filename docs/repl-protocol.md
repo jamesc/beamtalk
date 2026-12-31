@@ -782,14 +782,27 @@ workspace runs the tests in a process of its own and keeps what they find; `test
 
 `run` is required: a name of the client's own, as for `test`, with which
 `cancel-tests` stops the run, as it does for `test`. `class`, `file`, `profile` and the property
-options are those of `test`. With `"stop_with_connection": true` the run also ends when the
+options are those of `test`. `program` says where the tests run (BT-7485):
+
+- `running`, the default: in the workspace, as `test` does. The tests meet the registered names, ports
+  and files of an application that runs there.
+- `own`: in a second node that the workspace starts for the run. It has the same code and classes as
+  the workspace, changes that are not saved included, and the project's native packages are started,
+  but not its application. What is outside a node is still shared: a port that the running application
+  listens on is taken, and the home directory and the files are the same. If a class of the project
+  can't be loaded there, the run ends as `failed`. `Transcript` output of the tests goes to the workspace's, and their log to
+  `workspace.log`. A test that ends the node, or a node that can't start, ends the run as `failed`.
+  In this node the tests are run as `test` runs them, so a cast to an actor without a method for it
+  fails no test.
+
+With `"stop_with_connection": true` the run also ends when the
 connection that sent the request does.
 
 ```json
 {"id": "msg-055", "session": "…", "status": ["done"],
  "value": {"already": false,
            "test_run": {"number": 3, "run": "q3Vt8kR2", "of": ["CounterTest"],
-                        "state": "running", "planned": 5, "total": 0, "passed": 0, "failed": 0,
+                        "program": "running", "state": "running", "planned": 5, "total": 0, "passed": 0, "failed": 0,
                         "skipped": 0, "duration": 0.0, "tests": []}}}
 ```
 
@@ -798,13 +811,14 @@ connection that sent the request does.
 | `number` | The run's number, for `test-runs` |
 | `of` | Its classes, or `null` for all tests. With `propertyReplay`, the one test: `CounterTest>>testAdd` |
 | `state` | `running`, `finished`, `stopped` or `failed`. A `failed` one broke and has an `error` |
+| `program` | `own` or `running`: where its tests run |
 | `planned` | How many tests it was started for |
 | `total`, `passed`, `failed`, `skipped`, `tests`, `duration`, `profile` | As in the results of `test`, of the tests that have ended |
 
 While a run of the same classes goes on, no other is started: `already` is `true` and `test_run` is
 the one that goes on, with its own `run`. With `stop_with_connection` it now ends when the last of
-these connections has ended; without, it goes on whoever ends. A request for the same classes with another `profile` or
-property option is refused with the error `tests_running`, which names the run. A class that doesn't exist is an error; what else can be
+these connections has ended; without, it goes on whoever ends. A request for the same classes with another `program`,
+`profile` or property option is refused with the error `tests_running`, which names the run. A class that doesn't exist is an error; what else can be
 wrong with the request ends the run as `failed`.
 
 #### `test-runs` — Read the Kept Test Runs (BT-7497)
@@ -1143,7 +1157,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `stdin` | `value` | — | `always` | `change` | `beamtalk_ws_handler` |
 | `run-entry` | `class`, `selector` | `args` | `always` | `change` | `beamtalk_ws_handler` |
 | `interrupt` | — | `target` | `always` | `change` | `beamtalk_repl_ops_actors` |
-| `complete` | `code` | `cursor` | `always` | `read` | `beamtalk_repl_ops_dev` |
+| `complete` | `code` | `cursor`, `class`, `side` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `hover` | `code` | `before`, `suffix`, `class`, `side` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `diagnostics` | `code` | `mode`, `source_path` | `compiler` | `read` | `beamtalk_repl_ops_dev` |
 | `statements` | `code` | — | `compiler` | `read` | `beamtalk_repl_ops_dev` |
@@ -1158,7 +1172,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `package-readme` | `package` | — | `always` | `read` | `beamtalk_repl_ops_tools` |
 | `test` | — | `class`, `file`, `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `test-all` | — | `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
-| `start-tests` | `run` | `class`, `file`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay`, `stop_with_connection` | `workspace` | `change` | `beamtalk_repl_ops_test_runs` |
+| `start-tests` | `run` | `class`, `file`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay`, `program`, `stop_with_connection` | `workspace` | `change` | `beamtalk_repl_ops_test_runs` |
 | `test-runs` | — | `number`, `wait` | `workspace` | `read` | `beamtalk_repl_ops_test_runs` |
 | `list-tests` | — | — | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `project-tests` | `kind` | `selector`, `class` | `workspace` | `read` | `beamtalk_repl_ops_test_files` |
@@ -1332,6 +1346,7 @@ distribution-attached caller never calls it and never sees JSON.
 | `beamtalk_repl_ops:start_session(SessionId, Meta)` | **Start a session** (BT-5202): the one implementation behind a WebSocket auth and a LiveView mount. Starts the shell under `beamtalk_session_sup`; returns `{ok, SessionPid}` or `{error, #beamtalk_error{}}`. It does **not** register the id in `beamtalk_session_table`, the table `resume`, `close` with a `session` field and `Session withId:` look ids up in: the WebSocket handler inserts that row itself once the session has started (`beamtalk_ws_handler:create_session/3`). Nothing registers a distribution-attached caller's session, so a LiveView session is private to its front (which keeps its own id → pid registry) and those lookups do not find it. A session is not an op: it exists before any op can run in it. |
 | `beamtalk_repl_ops:attach_session(SessionPid, OwnerPid)` | **Attach an owner** (BT-5202): the shell monitors `OwnerPid` and never idles out while one is attached. Returns `ok`, `gone` (the shell stopped first) or `timeout` (a busy shell did not answer in 5 s; it is alive, keep it). |
 | `beamtalk_repl_ops:session_bind(SessionPid, Name, Value)` | **Name a live term** in the session, as `name := value` does, without evaluating anything: `ok` or `{error, #beamtalk_error{}}` (`type_error` for text that is no name, `session_busy` while the session evaluates). Term-only, like `session_bindings/1`; other surfaces assign with `eval`. |
+| `beamtalk_repl_ops:session_send(SessionPid, Receiver, Message)` | **Send a message to a live term** in the session, as `eval` does with a name of the term in front: `Message` is the text of the message, `at: 1 put: x`. The session gets no name for the receiver. Returns the result of `eval`, and is refused where `eval` is. Term-only, like `session_bind/3`. |
 | `beamtalk_repl_ops:session_bindings(SessionPid)` | **Read the live bindings** (BT-5202): `{ok, #{atom() => term()}}` or `{error, #beamtalk_error{}}`. A term-only API, not a wire op (BT-2369 removed the `bindings` op; other surfaces read them with `eval`). |
 | `beamtalk_repl_ops:render(Kind, Term)` | The one rendering function: display text for a live term or an error (see below). |
 | `beamtalk_repl_subscriptions:*` | Push streams (see Push Messages). |

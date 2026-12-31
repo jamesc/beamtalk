@@ -478,6 +478,21 @@ fn mark_inherited_fds_cloexec(highest_fd: libc::c_int) {
 mod tests {
     use super::*;
 
+    /// A workspace starts nodes too (`beamtalk_workspace_test_node`, BT-7485).
+    #[test]
+    fn flags_match_the_shared_fixture() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../runtime/apps/beamtalk_runtime/test/fixtures/erl_flags_conformance.json");
+        let fixture: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let ours: Vec<&str> = [UTF8_NAMES_ARG]
+            .into_iter()
+            .chain(UTF8_STDIO_ARGS)
+            .chain(HALT_FLUSH_ARGS)
+            .collect();
+        assert_eq!(fixture["flags"], serde_json::json!(ours));
+    }
+
     fn args(cmd: &Command) -> Vec<String> {
         cmd.get_args()
             .map(|a| a.to_string_lossy().into_owned())

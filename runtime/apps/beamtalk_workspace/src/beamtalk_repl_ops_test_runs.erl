@@ -13,7 +13,8 @@ Op handlers for the test runs that the workspace keeps (BT-7497, `beamtalk_works
   Without `number` it lists the last runs.
 
 Both answer `{value, _}`. A run is `{number, run, of, state, planned, total, passed, failed, skipped,
-duration}`: `of` has its classes, or is `null` for all; `state` is `running`, `finished`, `stopped`
+duration, program}`: `of` has its classes, or is `null` for all; `program` is `own` for tests that run
+in a program of their own (`beamtalk_workspace_test_node`) and else `running`; `state` is `running`, `finished`, `stopped`
 or `failed`, and a failed one has `error`; the counts are of the tests that have ended, of `planned`.
 Where one run is told, `tests` has these tests as `test` answers them, and `profile` its report.
 """.
@@ -28,9 +29,10 @@ handle(Op, Params, Msg, SessionPid) ->
 
 -spec handle_term(binary(), map(), beamtalk_repl_protocol:protocol_msg(), pid()) ->
     beamtalk_repl_ops:op_result().
-handle_term(<<"start-tests">>, Params, Msg, SessionPid) ->
+handle_term(<<"start-tests">>, Params, _Msg, _SessionPid) ->
     maybe
         {ok, Run} ?= beamtalk_repl_test_runs:run_id(maps:get(<<"run">>, Params, undefined)),
+        {ok, Program} ?= program(Params),
         {ok, Of, Plan} ?= scope(Params),
         %% Without the `run`: the work is under one already.
         Test = given([
@@ -42,11 +44,25 @@ handle_term(<<"start-tests">>, Params, Msg, SessionPid) ->
             {<<"propertyReplay">>, maps:find(<<"propertyReplay">>, Params)}
         ]),
         Work = fun(Listener) ->
-            beamtalk_test_case:with_listener(Listener, fun() ->
-                beamtalk_repl_ops_dev:handle_term(<<"test">>, Test, Msg, SessionPid)
-            end)
+            Result =
+                case Program of
+                    own ->
+                        beamtalk_workspace_test_node:run(Test, Listener);
+                    running ->
+                        beamtalk_test_case:with_listener(Listener, fun() ->
+                            beamtalk_repl_ops_dev:run_tests(Test)
+                        end)
+                end,
+            beamtalk_repl_ops_dev:tested_with_unsaved_files(Result)
         end,
-        Asked = #{run => Run, 'of' => Of, plan => Plan, options => options(Test), work => Work},
+        Asked = #{
+            run => Run,
+            'of' => Of,
+            plan => Plan,
+            options => options(Test),
+            program => Program,
+            work => Work
+        },
         case beamtalk_workspace_test_runs:start(with_owner(Params, Asked)) of
             {refused, Refusal} -> {error, Refusal};
             {How, Started} -> {value, told(How, Started)}
@@ -81,6 +97,14 @@ handle_term(<<"test-runs">>, #{<<"number">> := _}, _Msg, _SessionPid) ->
 handle_term(<<"test-runs">>, _Params, _Msg, _SessionPid) ->
     Rows = [maps:remove(<<"tests">>, row(Run)) || Run <- beamtalk_workspace_test_runs:known()],
     {value, #{<<"test_runs">> => Rows}}.
+
+%% Where the tests are to run.
+-spec program(map()) ->
+    {ok, beamtalk_workspace_test_runs:program()} | {error, #beamtalk_error{}}.
+program(#{<<"program">> := <<"own">>}) -> {ok, own};
+program(#{<<"program">> := <<"running">>}) -> {ok, running};
+program(#{<<"program">> := _}) -> invalid(<<"start-tests: 'program' must be 'own' or 'running'">>);
+program(_Params) -> {ok, running}.
 
 -spec given([{binary(), {ok, term()} | error}]) -> map().
 given(Params) -> #{Key => Value || {Key, {ok, Value}} <- Params}.
@@ -135,7 +159,7 @@ plan(Classes) ->
 
 -spec row(beamtalk_workspace_test_runs:run()) -> map().
 row(#{number := Number, run := Id, 'of' := Of, planned := Planned, state := State} = Run) ->
-    #{result := Result} = Run,
+    #{result := Result, program := Program} = Run,
     Row = (beamtalk_repl_protocol:test_results_json(Result))#{
         <<"number">> => Number,
         <<"run">> => Id,
@@ -144,6 +168,7 @@ row(#{number := Number, run := Id, 'of' := Of, planned := Planned, state := Stat
                 all -> null;
                 Classes -> Classes
             end,
+        <<"program">> => atom_to_binary(Program),
         <<"planned">> => Planned,
         <<"state">> => atom_to_binary(State)
     },

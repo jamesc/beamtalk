@@ -82,10 +82,18 @@ ops() ->
         e(<<"run-entry">>, ?WS, [<<"class">>, <<"selector">>], [<<"args">>], always, change),
         e(<<"interrupt">>, beamtalk_repl_ops_actors, [], [<<"target">>], always, change),
         %% --- Editor support ---
-        e(<<"complete">>, beamtalk_repl_ops_dev, [<<"code">>], [<<"cursor">>], always, read),
+        %% `class` + `side` (`instance` | `class`), sent together, give `self` its type:
+        %% in a method that is edited, and in a message to an object without a name.
+        e(
+            <<"complete">>,
+            beamtalk_repl_ops_dev,
+            [<<"code">>],
+            [<<"cursor">>, <<"class">>, <<"side">>],
+            always,
+            read
+        ),
         %% Live-image hover docs; optional `before`/`suffix` resolve keyword
-        %% selectors; `class` + `side` (`instance` | `class`), sent together by
-        %% method editors, give `self` its type.
+        %% selectors; `class` + `side` as for `complete`.
         e(
             <<"hover">>,
             beamtalk_repl_ops_dev,
@@ -237,11 +245,12 @@ ops() ->
                 <<"propertySeed">>,
                 <<"propertyCases">>,
                 <<"propertyReplay">>,
+                <<"program">>,
                 <<"stop_with_connection">>
             ],
             workspace,
             change,
-            <<"Start what `test` runs, and answer at once with the run's number. The workspace keeps the run and its result (`test-runs`). `run`: an id that `cancel-tests` can stop it by. With `stop_with_connection` true it stops when the connection ends.">>
+            <<"Start what `test` runs, and answer at once with the run's number. The workspace keeps the run and its result (`test-runs`). `run`: an id that `cancel-tests` can stop it by. With `stop_with_connection` true it stops when the connection ends. `program`: `own` to run the tests in a program of their own, without the project's application, or `running` for the workspace.">>
         ),
         e(
             <<"test-runs">>,

@@ -136,7 +136,7 @@ defmodule BtAttach.FacadeTest do
       do: record({:symbol_index, scope}) && {:value, %{"classes" => []}}
 
     # BT-2544: backend-driven autocomplete for the CodeMirror editors.
-    def complete(pid, code),
+    def complete(pid, code, _self),
       do: record({:complete, pid, code}) && {:ok, ["size", "sizeWith:"]}
 
     # BT-2555: live-image hover docs for the CodeMirror editors.

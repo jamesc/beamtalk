@@ -25,6 +25,14 @@ eval_with_self_returns_bound_self_test_() ->
     {setup, fun compiler_setup/0, fun(_) -> ok end,
         ?_assertEqual({ok, 42}, beamtalk_repl_eval:eval_with_self(42, <<"self">>))}.
 
+%% One character of two bytes, one of three and one of four.
+eval_with_self_takes_every_character_test_() ->
+    {setup, fun compiler_setup/0, fun(_) -> ok end,
+        ?_assertEqual(
+            {ok, {beamtalk_string, <<"é€🙂"/utf8>>}},
+            beamtalk_repl_eval:eval_with_self(nil, <<"\"é€🙂\""/utf8>>)
+        )}.
+
 %% `eval_with_self/2` always rejects a class-definition-shaped
 %% source via `eval_not_an_expression_error/0` — it must not register (or,
 %% worse, clobber) a `beamtalk_alias_xref` edge along the way, since nothing

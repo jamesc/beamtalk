@@ -17,7 +17,7 @@ defmodule BtAttachWeb.Live.Next.EditorTest do
   defmodule Asked do
     use BtAttachWeb.StubClientOverrides
 
-    def complete(_pid, code), do: told({:complete, code}, [%{"label" => "increment"}])
+    def complete(_pid, code, _self), do: told({:complete, code}, [%{"label" => "increment"}])
     def diagnostics(_pid, code, mode), do: told({:diagnostics, code, mode}, [%{"from" => 0}])
 
     def diagnostics(_pid, code, mode, path),

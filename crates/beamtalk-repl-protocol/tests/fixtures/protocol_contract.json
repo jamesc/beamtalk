@@ -127,7 +127,9 @@
         "code"
       ],
       "optional": [
-        "cursor"
+        "class",
+        "cursor",
+        "side"
       ]
     },
     "describe": {
@@ -721,6 +723,7 @@
         "class",
         "file",
         "profile",
+        "program",
         "propertyCases",
         "propertyReplay",
         "propertySeed",
@@ -1777,6 +1780,7 @@
       "value.test_run.of[]": "string",
       "value.test_run.passed": "number",
       "value.test_run.planned": "number",
+      "value.test_run.program": "string",
       "value.test_run.run": "string",
       "value.test_run.skipped": "number",
       "value.test_run.state": "string",
@@ -1830,6 +1834,7 @@
       "value.test_run.of[]": "string",
       "value.test_run.passed": "number",
       "value.test_run.planned": "number",
+      "value.test_run.program": "string",
       "value.test_run.run": "string",
       "value.test_run.skipped": "number",
       "value.test_run.state": "string",
@@ -1856,6 +1861,7 @@
       "value.test_runs[].of[]": "string",
       "value.test_runs[].passed": "number",
       "value.test_runs[].planned": "number",
+      "value.test_runs[].program": "string",
       "value.test_runs[].run": "string",
       "value.test_runs[].skipped": "number",
       "value.test_runs[].state": "string",

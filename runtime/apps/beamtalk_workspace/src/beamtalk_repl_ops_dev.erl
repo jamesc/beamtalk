@@ -13,7 +13,7 @@ Extracted from beamtalk_repl_server.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([handle/4, handle_term/4]).
+-export([handle/4, handle_term/4, run_tests/1, tested_with_unsaved_files/1]).
 
 -include_lib("kernel/include/logger.hrl").
 
@@ -100,9 +100,7 @@ handle_term(<<"list-classes">>, Params, _Msg, _SessionPid) ->
 handle_term(<<"test">>, Params, _Msg, _SessionPid) ->
     %% BT-5728: with a `run` id the run is stoppable through `cancel-tests`.
     beamtalk_repl_test_runs:run(run_param(Params), fun() ->
-        property_options(Params, fun() ->
-            tested_with_unsaved_files(profiled(Params, fun() -> handle_test(Params) end))
-        end)
+        tested_with_unsaved_files(run_tests(Params))
     end);
 handle_term(<<"test-all">>, Params, _Msg, _SessionPid) ->
     beamtalk_repl_test_runs:run(run_param(Params), fun() ->
@@ -191,7 +189,9 @@ handle_complete(Params, Msg, SessionPid) ->
                 %% + current-turn `type Name = ...` declarations), offered alongside
                 %% class/protocol names in type-annotation position.
                 AliasNames = get_session_alias_names(BindingPid),
-                beamtalk_repl_ops_dev_complete:get_context_completions(Code, Bindings, AliasNames);
+                beamtalk_repl_ops_dev_complete:get_context_completions(
+                    Code, Bindings, AliasNames, self_context(Params)
+                );
             false ->
                 beamtalk_repl_ops_dev_complete:get_completions(Code)
         end,
@@ -685,8 +685,10 @@ property_overrides([{Option, Key, {ok, Value}, Valid, Expected} | Rest], Acc) ->
                 )}
     end.
 
-%% BT-7490: the tests read a file from the disk, so the run names the files whose change
-%% isn't saved yet.
+-doc """
+`Result` with the files whose change isn't saved yet (BT-7490): the tests read a file from the disk.
+Only the workspace knows them, not a second node that runs tests.
+""".
 -spec tested_with_unsaved_files(beamtalk_repl_ops:op_result()) -> beamtalk_repl_ops:op_result().
 tested_with_unsaved_files({test_results, Result}) ->
     case beamtalk_workspace_text_files:waiting() of
@@ -723,6 +725,13 @@ profiled(Params, Run) ->
                     ])
                 )}
     end.
+
+-doc "The work of the `test` op, in the calling process.".
+-spec run_tests(map()) -> beamtalk_repl_ops:op_result().
+run_tests(Params) ->
+    property_options(Params, fun() ->
+        profiled(Params, fun() -> handle_test(Params) end)
+    end).
 
 -spec handle_test(map()) -> beamtalk_repl_ops:op_result().
 handle_test(Params) ->

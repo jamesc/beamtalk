@@ -334,7 +334,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper: the four-element reply every later `eval/2` gives."
   def put_eval_result(reply) when tuple_size(reply) == 4, do: put(:eval_result, reply)
 
-  @doc "Test helper: the reply `eval/2` gives for each of these texts."
+  @doc "Test helper: the reply `eval/2` or `send_message/3` gives for each of these texts."
   def put_eval_results(replies) when is_map(replies), do: put(:eval_results, replies)
 
   @doc """
@@ -364,6 +364,16 @@ defmodule BtAttachWeb.StubWorkspaceClient do
         refused
     end
   end
+
+  def send_message(pid, term, message) when is_pid(pid) do
+    record({:send_message, term, message})
+
+    get(:too_old_to_send) || Map.get(get(:eval_results) || %{}, message) || get(:eval_result) ||
+      {:ok, "stub-result", "", []}
+  end
+
+  @doc "Test helper: a workspace that can't send a message to an object without a name."
+  def too_old_to_send, do: put(:too_old_to_send, {:error, :workspace_too_old, "", []})
 
   def lend(owner, lent) when is_pid(owner) do
     record({:lend, lent})
@@ -2008,7 +2018,10 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper: seed the classes `symbol_index/1` answers."
   def set_symbols(classes) when is_list(classes), do: put(:symbols, classes)
 
-  def complete(_pid, code), do: record({:complete, code}) && {:ok, []}
+  def complete(_pid, code, self) do
+    record(if self == %{}, do: {:complete, code}, else: {:complete, code, self})
+    {:ok, []}
+  end
 
   # BT-2555: live-image hover docs for the CodeMirror editors. The stub returns
   # docs for a known class name so the UI flow can be exercised, and "" otherwise

@@ -108,8 +108,9 @@ instead*. Nothing happens until you click.
 - **The page beside it can go.** The cross at its top, or Esc on the page, closes it, and the
   conversation has the room. Open anything, or go back in the browser, and the page is there
   again. The line between the two can be moved; a double click puts it back.
-- **On a phone** the conversation is below the page, and has more room while the agent asks for
-  permission. Closing the page gives it the whole screen.
+- **On a phone** the conversation is below the page and starts folded to one line. It opens when
+  you press the line, and by itself when the agent asks for permission; then it also has more
+  room. Closing the page gives it the whole screen.
 
 ## Work with it
 

@@ -75,10 +75,10 @@ export function backendHover(requestHover) {
 // correct fix when it matters is a shared per-hook cancel signal, not a local
 // try/catch — left uncancelled deliberately.
 //
-// `tabId` (BT-4463) says that the text is the method that is edited. The server
-// resolves it to the edited class and side, so a hovered `self` / `super`
-// receiver resolves against that class; the client never sends a class name.
-// The boxes that take code have none and send none.
+// `tabId` (BT-4463) says that the text is the method that is edited, or a message to the
+// object on the page. The server resolves it to the class and side of that, so a hovered
+// `self` / `super` receiver resolves; the client never sends a class name. The boxes that
+// take any code have none and send none.
 export function hoverQuery(pushEvent, tabId = null) {
   return (payload) =>
     new Promise((resolve) => {
