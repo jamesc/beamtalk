@@ -74,6 +74,8 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
     field_defaults/1,
     compiled_method/3,
     is_protocol/1,
+    protocols_for_class/1,
+    used_protocols/1,
     protocol_info/1
 ]).
 
@@ -339,6 +341,16 @@ compiled_method(Class, Side, Selector) ->
 -spec is_protocol(atom()) -> boolean().
 is_protocol(ClassName) ->
     beamtalk_protocol_registry:is_protocol(ClassName).
+
+-doc "The protocols that a class conforms to, by name.".
+-spec protocols_for_class(atom()) -> [atom()].
+protocols_for_class(ClassName) ->
+    beamtalk_protocol_registry:protocols_for_class(ClassName).
+
+-doc "The protocols that a class's own `uses:` names.".
+-spec used_protocols(atom()) -> [atom()].
+used_protocols(ClassName) ->
+    beamtalk_protocol_registry:used_protocols(ClassName).
 
 -doc """
 Full protocol metadata for a registered protocol, or `undefined` (ADR 0068).

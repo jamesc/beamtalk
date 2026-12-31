@@ -604,6 +604,36 @@ defmodule BtAttachWeb.NextBrowserTest do
     end
   end
 
+  test "a class says what it conforms to, also after an edit elsewhere", %{conn: conn} do
+    class = "ConformProbe#{System.unique_integer([:positive])}"
+    session = BtAttach.Workspace.start_session(class)
+    run = &({:ok, _, _, _} = BtAttach.Workspace.eval(session, &1))
+    run.("Object subclass: #{class}")
+
+    on_exit(fn ->
+      BtAttach.Workspace.eval(session, "#{class} removeFromSystem")
+      BtAttach.Workspace.close_session(session)
+    end)
+
+    conn =
+      conn
+      |> visit("/next/code/" <> class)
+      |> assert_has(".phx-connected h1", text: class)
+      |> refute_has("#conforms-to")
+
+    run.(~s(#{class} compile: #asJson source: "asJson => 1"))
+    conn = assert_has(conn, "#conforms-to a", text: "JsonRepresentable", timeout: 10_000)
+
+    run.("#{class} removeSelector: #asJson")
+
+    conn
+    |> refute_has("#conforms-to", timeout: 10_000)
+    |> visit("/next/code/String")
+    |> assert_has("#conforms-to", text: "Comparable (in uses:)")
+    |> type("#class-filter input", "JsonRepr")
+    |> assert_has(".item .note", text: "Protocol")
+  end
+
   test "a method is checked as a method, and accepted with the keyboard", %{conn: conn} do
     write = fn source ->
       """
