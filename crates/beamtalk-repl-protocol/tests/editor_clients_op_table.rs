@@ -317,8 +317,10 @@ fn scan_liveview(text: &str) -> Vec<Sent> {
                 elixir_map_keys(&text[open..=close])
             } else {
                 // Variable params map: the literal and `maybe_put_param`
-                // additions sit in the lines just above the call.
+                // additions sit in the lines just above the call. The end of a doc text
+                // among them has an odd number of quotes, and no key is above it.
                 let window = lines_before(at, 10);
+                let window = window.rsplit("\"\"\"").next().unwrap_or(window);
                 let mut k = elixir_map_keys(window);
                 k.extend(elixir_added_keys(window));
                 k
