@@ -839,7 +839,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       before ++ Enum.drop(rest, 1)
     end)
 
-    {:ok, class}
+    # As in the workspace, only an edit of a method can be put back.
+    {:ok, class,
+     if(selector =~ ~r/^(new-class|class-def|re(name|move)-class)$/, do: [], else: [7])}
   end
 
   # Rows by an agent go, except the ones `put_left/1` says were left alone.
@@ -854,8 +856,11 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
     if get(:revert_unanswered),
       do: {:error, {:unreachable, :timeout}},
-      else: {:ok, length(seqs) - length(left), left}
+      else: {:ok, length(seqs) - length(left), left, get(:undone) || seqs}
   end
+
+  @doc "Test helper: which entries `revert_entries/1` says it undid, if not all."
+  def put_undone(seqs), do: put(:undone, seqs)
 
   def put_back_entries(seqs) do
     record({:put_back_entries, seqs})

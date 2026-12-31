@@ -176,7 +176,8 @@ instead*. Nothing happens until you click.
   is restarted, changes that aren't saved are gone, and the line says so.
 - **An undo can be taken back** with *Put back*, beside what was undone, as long as you don't
   leave the page. The methods run again as the agent wrote them, not saved, as before. A
-  method that was edited after the undo stays as it is.
+  method that was edited after the undo stays as it is. If the project didn't answer in time
+  what it undid, there is no *Put back*.
 - **"1 more change by an agent then"** means that a change was made in this time of which the
   IDE can't say for certain what it was for. It is not undone with the question. Look at it
   in *Changes*.
@@ -187,7 +188,8 @@ instead*. Nothing happens until you click.
   Only a try of what the file says anyway is taken back too. While your try of something
   else runs, saving still writes the agent's edit under it. If you don't want that edit,
   undo your try first, then the agent's changes. If you switched autoflush on, it waits
-  until the agent's changes are saved or undone.
+  until the agent's changes are saved or undone. *Put back* takes back the undo of one change,
+  too.
 
 ## Asks first and Auto
 

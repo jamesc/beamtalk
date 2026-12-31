@@ -772,7 +772,7 @@ defmodule BtAttach.Agent.ConversationTest do
       assert turns().open == []
 
       {:ok, seqs} = BtAttach.Agent.Turns.undoing(turns(), first)
-      assert {:ok, 1, []} = Workspace.revert_entries(seqs)
+      assert {:ok, 1, [], ^seqs} = Workspace.revert_entries(seqs)
       values = "\#(#{class} one, #{class} two, #{class} three)"
       assert {:ok, [1, 20, 30], _, _} = Workspace.eval(session, values)
       assert [%{state: :undone}] = turns().of[first]
@@ -797,7 +797,7 @@ defmodule BtAttach.Agent.ConversationTest do
       assert names(turn) == ["#{class} class » one", "#{class} class » two"]
 
       {:ok, seqs} = BtAttach.Agent.Turns.undoing(turns(), turn)
-      assert {:ok, 2, []} = Workspace.revert_entries(seqs)
+      assert {:ok, 2, [], _undone} = Workspace.revert_entries(seqs)
       assert {:ok, [1, 2], _, _} = Workspace.eval(session, "\#(#{class} one, #{class} two)")
     end
 
@@ -828,7 +828,7 @@ defmodule BtAttach.Agent.ConversationTest do
         assert targets |> Enum.map(& &1.since) |> Enum.reject(&is_nil/1) == stays, name
 
         {:ok, seqs} = Turns.undoing(turns(), turn)
-        {:ok, _count, left} = Workspace.revert_entries(seqs)
+        {:ok, _count, left, _undone} = Workspace.revert_entries(seqs)
         predicted = for %{since: since} = t when since != nil <- targets, do: t.selector
         assert left |> Enum.map(& &1.selector) |> Enum.uniq() == predicted, name
         by = %{person: "human", agent: "agent", try: nil}

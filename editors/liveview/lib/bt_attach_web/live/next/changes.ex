@@ -460,13 +460,13 @@ defmodule BtAttachWeb.Live.Next.Changes do
   defp undo_change(socket, %{hidden_with: [_ | _] = seqs, name: name} = change),
     do: undo_entries(socket, seqs, "Undone: #{name}.", [change])
 
-  defp undo_change(socket, %{class: class, undo: selector, side: side, name: name}) do
+  defp undo_change(socket, %{class: class, undo: selector, side: side, name: name} = change) do
     params = %{class: class, selector: selector, side: side}
 
     case Facade.dispatch(:revert, params, RequestContext.build(socket)) do
-      {:ok, _class} ->
+      {:ok, _class, seqs} ->
         socket
-        |> tell(undone: "Undone: #{name}.")
+        |> tell(undone: "Undone: #{name}.", put_back: to_put_back([change], seqs, nil))
         |> Code.load_rows()
         |> load()
 
@@ -533,7 +533,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
     # Read again, as the page may show less than there is now.
     with {:ok, _rows, false, before} <- Facade.dispatch(:changes, %{turns: true}, ctx),
          {:ok, seqs} <- Turns.undoing(before, turn),
-         {:ok, undone, left, later} <- seqs |> revert(ctx) |> became(before, turn, ctx) do
+         reverted = revert(seqs, ctx),
+         {:ok, undone, left, later} <- became(reverted, before, turn, ctx) do
       left = left ++ Turns.saved(before, turn) ++ Turns.only_defined(later, turn)
       if undone != [] or left != [], do: note(turn, undone, left)
 
@@ -542,7 +543,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
         |> tell(
           undone: if(undone != [], do: "Undone: #{names(undone)}."),
           left: Enum.map(left, &Workspace.left_text/1),
-          put_back: to_put_back(undone, seqs, turn)
+          put_back: to_put_back(undone, seqs_undone(reverted), turn)
         )
         |> Code.load_rows()
         |> load()
@@ -554,10 +555,14 @@ defmodule BtAttachWeb.Live.Next.Changes do
     end
   end
 
+  # Not known when the answer didn't come.
+  defp seqs_undone({:ok, _count, _left, seqs}), do: seqs
+  defp seqs_undone(_no_answer), do: []
+
   # What was undone and what was left, both from one look at the list.
 
   # The undo has happened, so it is told also when the list can't be read in full again.
-  defp became({:ok, count, left}, before, turn, ctx) do
+  defp became({:ok, count, left, _seqs}, before, turn, ctx) do
     case Facade.dispatch(:changes, %{turns: true}, ctx) do
       {:ok, _rows, false, later} -> {:ok, Turns.gone(before, later, turn), left, later}
       _ when count > 0 -> {:ok, Turns.not_left(before, left, turn), left, before}
@@ -577,7 +582,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
   defp became(refused, _before, _turn, _ctx), do: refused
 
-  defp revert([], _ctx), do: {:ok, 0, []}
+  defp revert([], _ctx), do: {:ok, 0, [], []}
   defp revert(seqs, ctx), do: Facade.dispatch(:revert_entries, %{seqs: seqs}, ctx)
 
   defp not_undone({:error, :working}), do: "The agent still works on this. Stop it first."
@@ -647,6 +652,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
   end
 
   # Only edits of methods can be put back.
+  defp to_put_back(_undone, [], _turn), do: nil
+
   defp to_put_back(undone, seqs, turn) do
     case Enum.filter(undone, & &1.selector) do
       [] -> nil
@@ -665,12 +672,12 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
   defp undo_entries(socket, seqs, undone, targets) do
     case Facade.dispatch(:revert_entries, %{seqs: seqs}, RequestContext.build(socket)) do
-      {:ok, reverted, left} ->
+      {:ok, reverted, left, undone_seqs} ->
         socket
         |> tell(
           undone: if(reverted > 0, do: undone),
           left: Enum.map(left, &Workspace.left_text/1),
-          put_back: if(reverted > 0, do: to_put_back(targets, seqs, nil))
+          put_back: if(reverted > 0, do: to_put_back(targets, undone_seqs, nil))
         )
         |> Code.load_rows()
         |> load()
