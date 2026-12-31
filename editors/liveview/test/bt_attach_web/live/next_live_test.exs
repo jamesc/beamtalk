@@ -2441,6 +2441,19 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "#fine")
     end
 
+    test "the overview comes back once the workspace answers again", %{conn: conn} do
+      Stub.fail_running({:error, {:unreachable, :timeout}})
+      view = open(conn, "/next/objects")
+      assert has_element?(view, "#page .trouble")
+      send(view.pid, :next_actors)
+      assert has_element?(view, "#page .trouble")
+
+      Stub.fail_running(nil)
+      send(view.pid, :next_actors)
+      assert has_element?(view, "#numbers")
+      refute has_element?(view, "#page .trouble")
+    end
+
     test "a workspace that fails late is asked less often", %{conn: conn} do
       view = open(conn, "/next/objects")
       late = 200

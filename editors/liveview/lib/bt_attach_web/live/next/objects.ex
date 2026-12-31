@@ -40,7 +40,9 @@ defmodule BtAttachWeb.Live.Next.Objects do
   @object_read_ms 100
   # A read goes over every process of the project's node. The pause before the next one is
   # this many times as long as the last one took, so that a big project is read less often:
-  # by the clock at most a twentieth of the time, and a tenth while an actor keeps changing.
+  # about a twentieth of the time, and a tenth while an actor keeps changing. It is more for
+  # a read of over 3 s, by the limit below, and while the page is on a busy actor, for which
+  # one round can read up to three times.
   @actors_pause 20
   @object_pause 10
   # But no longer than this, so that the page follows again soon after a workspace that
@@ -211,7 +213,11 @@ defmodule BtAttachWeb.Live.Next.Objects do
       else: socket
   end
 
-  # Without the names, which announce their changes: they bring what they hold along.
+  # Without the names, which announce their changes: they bring what they hold along. After an
+  # error all of it is read, so that the error goes once the workspace answers again.
+  defp load_actors(%{assigns: %{objects_error: error}} = socket) when error != nil,
+    do: load(socket)
+
   defp load_actors(%{assigns: %{names: names}} = socket) do
     case load_running(socket, names) do
       {:ok, socket} -> socket
