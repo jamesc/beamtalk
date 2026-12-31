@@ -57,10 +57,11 @@ Subcommands (`bt-ci promote-verify <subcommand>`):
                                   latest: the tag, the pre-release state, the asset
                                   set and GitHub's digests still match. Exit 1 if not.
   file-bug --tag T --run-url U --refusal-file F
-                                  file (or add to) a Linear Bug for a refusal.
+                                  file (or add to) a Bug for a refusal, in Linear or on
+                                  GitHub, as .github/issue-tracker.json says.
 
 Needs: gh authenticated (GH_TOKEN), docker (buildx imagetools) for the image
-check, and LINEAR_API_KEY for file-bug. UAT_ACTIONS_READ_TOKEN, when set, is used
+check, and for file-bug LINEAR_API_KEY, or GH_TOKEN with `issues: write`. UAT_ACTIONS_READ_TOKEN, when set, is used
 instead of GH_TOKEN for uat's run and artifacts (actions: read on beamtalk-uat). Tests: ci_tool/tests/test_promote_verify.py.
 """
 
@@ -77,7 +78,7 @@ import zipfile
 from datetime import datetime
 from typing import IO, Any, Callable, Sequence
 
-from . import core
+from . import core, issues
 from .core import gh_http_status
 
 UAT_REPO = "jamesc/beamtalk-uat"
@@ -677,6 +678,18 @@ def file_bug(tag: str, run_url: str, refusal: list[str], gql: Gql) -> str:
     return ident
 
 
+def file_bug_on_github(tag: str, run_url: str, refusal: list[str], repo: issues.Repo) -> str:
+    """The same on GitHub. Only an issue that our own workflows wrote is taken for the open Bug."""
+    title, body = bug_report(tag, run_url, refusal)
+    for found in issues.open_by_workflows(repo):
+        if bug_marker(tag) in (found.get("body") or ""):
+            repo.call(f"/issues/{found['number']}/comments", "POST", {"body": issues.harmless(body)})
+            return f"#{found['number']}"
+    created = repo.call("/issues", "POST", {"title": issues.harmless(title), "body": issues.harmless(body), "type": "Bug",
+                                            "labels": ["needs-spec", "P2"]})
+    return f"#{created['number']}"
+
+
 def linear_gql(api_key: str) -> Gql:
     def gql(query: str, variables: Json) -> Json:
         req = urllib.request.Request(
@@ -730,6 +743,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     bug.add_argument("--tag", required=True)
     bug.add_argument("--run-url", required=True)
     bug.add_argument("--refusal-file", required=True)
+    bug.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY") or issues.DEFAULT_REPO)
     parser.set_defaults(promote_parser=parser)
 
 
@@ -742,13 +756,16 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def run(args: argparse.Namespace) -> int:
     if args.cmd == "file-bug":
-        key = os.environ.get("LINEAR_API_KEY")
-        if not key:
-            print("::error::LINEAR_API_KEY is not set: the refusal was not filed as a Linear Bug")
-            return core.EXIT_FAIL
         with open(args.refusal_file, encoding="utf-8") as f:
             refusal = json.load(f)
-        ident = file_bug(args.tag, args.run_url, refusal, linear_gql(key))
+        if issues.tracker() == "github":
+            ident = file_bug_on_github(args.tag, args.run_url, refusal, issues.Repo(args.repo))
+        else:
+            key = os.environ.get("LINEAR_API_KEY")
+            if not key:
+                print("::error::LINEAR_API_KEY is not set: the refusal was not filed as a Linear Bug")
+                return core.EXIT_FAIL
+            ident = file_bug(args.tag, args.run_url, refusal, linear_gql(key))
         print(f"Filed the refusal as {ident}.")
         return core.EXIT_OK
 

@@ -2,16 +2,25 @@
 # SPDX-License-Identifier: Apache-2.0
 name: Claude triage agent
 description: >-
-  Shared tail of the *-triage workflows (fuzz-triage.yml, ci-triage.yml): write the
-  Linear MCP config, run Claude with a fixed tool allowlist, delete the config, and
-  surface the agent's permission denials and execution output for debugging.
+  Shared tail of the *-triage workflows (fuzz-triage.yml, ci-triage.yml): run Claude with
+  a fixed tool allowlist and surface its permission denials and execution output for
+  debugging. With the tracker `linear` Claude files in Linear itself, through MCP. With
+  `github` it can write nothing: it answers with findings, which triage-file.yml files.
 
 inputs:
+  tracker:
+    description: Where our issues are, `linear` or `github` (.github/issue-tracker.json)
+    required: true
+  json-schema:
+    description: JSON schema of the findings, used with the tracker `github`
+    required: true
   claude-oauth-token:
     description: Claude subscription OAuth token
     required: true
   linear-api-key:
-    description: Linear API key, exposed only to the claude step as LINEAR_API_KEY
+    description: >-
+      Linear API key, exposed only to the claude step as LINEAR_API_KEY, and only with the
+      tracker `linear`
     required: true
   github-token:
     description: >-
@@ -37,12 +46,21 @@ inputs:
     description: Name of the uploaded execution-output artifact
     required: true
 
+outputs:
+  findings:
+    description: With the tracker `github`, the findings as JSON, without those about security
+    value: ${{ steps.split.outputs.findings }}
+  held:
+    description: With the tracker `github`, how many findings about security were held back
+    value: ${{ steps.split.outputs.held }}
+
 runs:
   using: composite
   steps:
     # The key is referenced as ${LINEAR_API_KEY} (Claude Code expands env vars in
     # MCP headers) and set only on the claude step, so it is not written to disk.
     - name: Write Linear MCP config
+      if: inputs.tracker == 'linear'
       shell: bash
       run: |
         cat > "${RUNNER_TEMP}/linear-mcp.json" <<'JSON'
@@ -60,14 +78,14 @@ runs:
     - name: Triage with Claude
       uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
       env:
-        LINEAR_API_KEY: ${{ inputs.linear-api-key }}
+        LINEAR_API_KEY: ${{ inputs.tracker == 'linear' && inputs.linear-api-key || '' }}
       with:
         claude_code_oauth_token: ${{ inputs.claude-oauth-token }}
         github_token: ${{ inputs.github-token }}
         claude_args: >-
           --max-turns ${{ inputs.max-turns }}
-          --mcp-config ${{ runner.temp }}/linear-mcp.json
-          --allowedTools "${{ inputs.allowed-tools }}"
+          ${{ inputs.tracker == 'linear' && format('--mcp-config {0}/linear-mcp.json', runner.temp) || format('--json-schema ''{0}''', inputs.json-schema) }}
+          --allowedTools "${{ inputs.allowed-tools }}${{ inputs.tracker == 'linear' && ',mcp__linear__list_issues,mcp__linear__get_issue,mcp__linear__list_comments,mcp__linear__save_issue,mcp__linear__save_comment,mcp__linear__list_issue_labels,mcp__linear__list_issue_statuses,mcp__linear__list_teams' || '' }}"
           --disallowedTools "${{ inputs.disallowed-tools }}"
         prompt: ${{ inputs.prompt }}
 
@@ -76,11 +94,23 @@ runs:
       shell: bash
       run: rm -f "${RUNNER_TEMP}/linear-mcp.json"
 
+    # The findings about security stay here: only their number leaves this job. Reads the
+    # answer from the file, since the variables of a step are printed in the public log.
+    - name: Split the findings
+      id: split
+      if: inputs.tracker == 'github'
+      shell: bash
+      env:
+        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-oauth-token }}
+      run: python3 "${GITHUB_ACTION_PATH}/../../../scripts/ci/bt-ci" triage split --execution "${RUNNER_TEMP}/claude-execution-output.json"
+
     # Print the denied tool calls into the job log so they are readable without
     # downloading the artifact below: tool name plus the first 400 characters of
     # the input (a denied command or path). Best-effort; never fails the job.
+    # With the tracker `github` this and the next step only run if nothing was held back:
+    # the log and the artifacts of a public repository are public.
     - name: Show permission denials
-      if: always()
+      if: always() && (inputs.tracker == 'linear' || steps.split.outputs.held == '0')
       continue-on-error: true
       shell: bash
       run: |
@@ -95,7 +125,7 @@ runs:
     # they are only in this file. Upload it so a "green but did nothing" run can
     # be diagnosed. Best-effort.
     - name: Upload Claude execution output
-      if: always()
+      if: always() && (inputs.tracker == 'linear' || steps.split.outputs.held == '0')
       continue-on-error: true
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:

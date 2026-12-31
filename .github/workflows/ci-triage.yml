@@ -3,8 +3,8 @@
 name: CI Triage
 
 # When "CI" fails on main, or a "Nightly" platform or coverage run fails, have Claude read
-# the failed jobs' logs, find the culprit commit range, and file (or update) a
-# Linear issue. Triage only: no reproduction, no code, no re-runs.
+# the failed jobs' logs, find the culprit commit range, and file (or update) an
+# issue: in Linear or on GitHub, as .github/issue-tracker.json says (BT-7559). Triage only: no reproduction, no code, no re-runs.
 #
 # `workflow_run` workflows run from the default branch, so this only takes effect
 # once merged. Test it with a manual dispatch against a past failed main run:
@@ -13,7 +13,8 @@ name: CI Triage
 # Secrets (Claude OAuth, Linear key) are exposed to the triage job only for runs of
 # this repo's own main branch (any event but pull_request) or a manual dispatch, never
 # for PR or fork runs. The agent reads logs written by arbitrary merged code, so the
-# prompt treats them as untrusted data and the tool list is read-only plus Linear.
+# prompt treats them as untrusted data and the tool list is read-only plus Linear. When our
+# issues are on GitHub the agent can write nothing at all: the job `file` files its findings.
 
 on:
   workflow_run:
@@ -61,7 +62,13 @@ jobs:
       id-token: write       # OIDC token exchange for the OAuth subscription auth
       contents: read        # checkout the failed run's commit
       actions: read         # read the failed run's jobs, logs and artifacts
+      issues: read          # what is known already, when our issues are on GitHub
       pull-requests: read   # map commits to PRs
+
+    outputs:
+      tracker: ${{ steps.load_prompt.outputs.tracker }}
+      findings: ${{ steps.triage.outputs.findings }}
+      held: ${{ steps.triage.outputs.held }}
 
     env:
       RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
@@ -105,6 +112,9 @@ jobs:
           sparse-checkout: |
             .github/claude-ci-triage-prompt.md
             .github/actions/claude-triage/action.yml
+            .github/issue-tracker.json
+            scripts/ci/bt-ci
+            scripts/ci/ci_tool/
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -133,13 +143,21 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id || inputs.run_id }}
         run: |
           prompt_file="${RUNNER_TEMP}/ci-triage-prompt.txt"
+          tool=.triage-config/scripts/ci/bt-ci
+          tracker="$(python3 "${tool}" issues tracker)"
+          python3 "${tool}" triage prompt .triage-config/.github/claude-ci-triage-prompt.md > "${prompt_file}.raw"
           sed -e "s|@RUN_ID@|${RUN_ID}|g" \
               -e "s|@RUN_URL@|${RUN_URL}|g" \
               -e "s|@SHA@|${SHA}|g" \
               -e "s|@WORKFLOW@|${WORKFLOW}|g" \
               -e "s|@REPO@|${REPO}|g" \
-              .triage-config/.github/claude-ci-triage-prompt.md > "${prompt_file}"
+              "${prompt_file}.raw" > "${prompt_file}"
+          if [ "${tracker}" = github ]; then
+            python3 "${tool}" triage known --out triage/known-issues.json
+          fi
           {
+            echo "tracker=${tracker}"
+            echo "schema=$(python3 "${tool}" triage schema)"
             echo 'prompt<<__BTPROMPTEOF__'
             cat "${prompt_file}"
             echo '__BTPROMPTEOF__'
@@ -148,22 +166,25 @@ jobs:
       # Trust boundary: the logs are untrusted (merged code can print anything), so the
       # tool list is read-only: Read/Grep/Glob, `gh run`/`gh pr` reads, `gh api` GETs of
       # the actions runs/jobs, commits and pulls endpoints, read-only git, and the
-      # Linear issue and comment tools. No Write/Edit, no cargo or tests, no web, no
+      # Linear issue and comment tools if our issues are there. No Write/Edit, no cargo or tests, no web, no
       # other shell. The allowlist is a command prefix, so it cannot by itself stop
       # `gh api <allowed path> -X PATCH`; the guarantee is the token: `github-token`
       # is the job's read-only github.token, passed explicitly so claude-code-action
       # never mints its write-capable App token via OIDC (id-token: write is for the
       # Claude OAuth exchange only). A write attempt gets 403.
       - name: Triage with Claude
+        id: triage
         uses: ./.triage-config/.github/actions/claude-triage
         with:
           claude-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          linear-api-key: ${{ secrets.LINEAR_API_KEY }}
+          tracker: ${{ steps.load_prompt.outputs.tracker }}
+          json-schema: ${{ steps.load_prompt.outputs.schema }}
+          linear-api-key: ${{ steps.load_prompt.outputs.tracker == 'linear' && secrets.LINEAR_API_KEY || 'unused' }}
           github-token: ${{ github.token }}
           prompt: ${{ steps.load_prompt.outputs.prompt }}
           max-turns: "40"
           artifact-name: ci-triage-execution-${{ github.run_id }}
-          allowed-tools: "Read,Grep,Glob,Bash(gh run list:*),Bash(gh run view:*),Bash(gh pr list:*),Bash(gh pr view:*),Bash(gh api repos/${{ github.repository }}/actions/runs/:*),Bash(gh api repos/${{ github.repository }}/actions/jobs/:*),Bash(gh api repos/${{ github.repository }}/commits/:*),Bash(gh api repos/${{ github.repository }}/pulls/:*),Bash(git log:*),Bash(git show:*),Bash(git diff:*),Bash(git status:*),Bash(ls:*),mcp__linear__list_issues,mcp__linear__get_issue,mcp__linear__list_comments,mcp__linear__save_issue,mcp__linear__save_comment,mcp__linear__list_issue_labels,mcp__linear__list_issue_statuses,mcp__linear__list_teams"
+          allowed-tools: "Read,Grep,Glob,Bash(gh run list:*),Bash(gh run view:*),Bash(gh pr list:*),Bash(gh pr view:*),Bash(gh api repos/${{ github.repository }}/actions/runs/:*),Bash(gh api repos/${{ github.repository }}/actions/jobs/:*),Bash(gh api repos/${{ github.repository }}/commits/:*),Bash(gh api repos/${{ github.repository }}/pulls/:*),Bash(git log:*),Bash(git show:*),Bash(git diff:*),Bash(git status:*),Bash(ls:*)"
 
       - name: Add to job summary
         if: always()
@@ -173,5 +194,20 @@ jobs:
             echo ""
             echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${RUN_ID}"
             echo ""
-            echo "The agent reports in Linear (comments end with an \"Automated triage\" line); its tool calls and denials are in the \"Show permission denials\" step and the execution-output artifact."
+            echo "The report is in the issue tracker (comments end with an \"Automated triage\" line); the agent's tool calls and denials are in the \"Show permission denials\" step and the execution-output artifact."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Only when our issues are on GitHub: the job that writes has no agent in it.
+  file:
+    name: File the findings
+    needs: triage
+    if: needs.triage.outputs.tracker == 'github'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/triage-file.yml
+    with:
+      workflow: ci-triage.yml
+      run-url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id || inputs.run_id }}
+      findings: ${{ needs.triage.outputs.findings }}
+      held: ${{ needs.triage.outputs.held }}

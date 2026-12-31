@@ -239,6 +239,22 @@ def lines_of(text: str, mark: bool = True) -> list[str]:
     return [clean(line, mark) for line in re.split(r"\r\n|\r|\n", text)]
 
 
+def plain(text: str) -> str:
+    """Without the characters that can't be seen."""
+    return "\n".join(lines_of(text, mark=False))
+
+
+def harmless(text: str) -> str:
+    """A text for a public issue: nobody is mentioned, and nothing is hidden from a person who reads it."""
+    return re.sub(r"@(?=[A-Za-z0-9])", "@\u200b", plain(text).replace("<!--", "&lt;!--"))
+
+
+def open_by_workflows(repo: Repo) -> list[Json]:
+    """The open issues that our own workflows wrote."""
+    creator = urllib.parse.quote(WORKFLOW_BOT, safe="")
+    return [i for i in repo.pages(f"/issues?state=open&creator={creator}") if by_bot(i["user"]) and "pull_request" not in i]
+
+
 def quoted(text: str | None) -> list[str]:
     return [f"| {line}" for line in lines_of(text or "(empty)")]
 

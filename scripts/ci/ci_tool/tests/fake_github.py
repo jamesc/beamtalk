@@ -78,7 +78,7 @@ class FakeGitHub:
         elif path == "/issues":
             asked = dict(p.split("=") for p in query.split("&"))
             entries = [i for i in self.issues.values() if asked.get("state") in ("all", i["state"])
-                       and unquote(asked.get("creator", i["user"]["login"])) == i["user"]["login"]]
+                       and ("creator" not in asked or (i["user"] or {}).get("login") == unquote(asked["creator"]))]
         elif path.count("/") == 2:
             return self.issues.get(int(path.split("/")[2]))
         else:
