@@ -358,32 +358,42 @@ rotation_keeps_the_older_files(Dir) ->
     Files = lists:sort(filelib:wildcard(Requests ++ "*")),
     ?assertEqual([Requests, Requests ++ ".0", Requests ++ ".1"], Files).
 
-%% OTP's default drops what comes after 500 lines in a second.
+%% OTP's default drops what comes after 500 lines in a second. Not many more than that:
+%% each line costs a few file calls, and 2,000 lines took over 5 s on a busy macOS runner.
 many_lines_at_once_are_all_there(Dir) ->
     Requests = add(Dir, requests, #{}),
-    [send(info, integer_to_binary(N), #{log => requests}) || N <- lists:seq(1, 2000)],
-    ?assertEqual([integer_to_binary(N) || N <- lists:seq(1, 2000)], messages(Requests)).
+    Lines = [integer_to_binary(N) || N <- lists:seq(1, 600)],
+    [send(info, Line, #{log => requests}) || Line <- Lines],
+    ?assertEqual(Lines, messages(Requests)).
 
-%% More senders at once than OTP's handler lets wait before it drops lines. Two lines of
-%% each are enough: every line waits for a write, and 10 each took over 5 s on macOS.
+%% OTP's default drops a line that is sent while 200 wait. The handler stands still until
+%% 300 do, so that this needs no more lines than that on any machine.
 many_senders_at_once_lose_nothing(Dir) ->
     Requests = add(Dir, requests, #{}),
+    Handler = requests_process(),
+    true = erlang:suspend_process(Handler),
     Senders = [
         spawn_monitor(fun() ->
-            [
-                send(info, integer_to_binary(S * 100 + N), #{log => requests})
-             || N <- [0, 1]
-            ]
+            send(info, integer_to_binary(S), #{log => requests}),
+            receive
+                go -> send(info, integer_to_binary(1000 + S), #{log => requests})
+            end
         end)
-     || S <- lists:seq(1, 1000)
+     || S <- lists:seq(1, 300)
     ],
+    ok = beamtalk_test_wait:until(fun() ->
+        {message_queue_len, Waiting} = process_info(Handler, message_queue_len),
+        Waiting >= 300
+    end),
+    true = erlang:resume_process(Handler),
+    [Pid ! go || {Pid, _} <- Senders],
     [
         receive
             {'DOWN', Ref, process, Pid, Reason} -> ?assertEqual(normal, Reason)
         end
      || {Pid, Ref} <- Senders
     ],
-    Expected = [integer_to_binary(S * 100 + N) || S <- lists:seq(1, 1000), N <- [0, 1]],
+    Expected = [integer_to_binary(Base + S) || Base <- [0, 1000], S <- lists:seq(1, 300)],
     ?assertEqual(lists:sort(Expected), lists:sort(messages(Requests))).
 
 %% `Log.0` would be overwritten when `Log` is full.
