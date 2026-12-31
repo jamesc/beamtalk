@@ -86,7 +86,7 @@ ask(Self, Actor, Answer, Extra, Selector0, Args0) ->
     ok = beamtalk_actor_waits:check_self(Self, 'ask:then:'),
     is_list(Extra) orelse
         beamtalk_error:raise_type_error(
-            'Actor', 'ask:then:withArguments:', <<"The arguments must be a List">>
+            'Actor', 'ask:then:withArguments:', <<"The arguments must be a List">>, #{got => Extra}
         ),
     ok = beamtalk_actor_waits:check_answer_selector(Answer, length(Extra)),
     ok = check_no_limit(Selector0),

@@ -282,8 +282,8 @@ later(#beamtalk_object{pid = Pid} = Self, Ms, Selector0, Args0) when
     ok = check_later(Self, Selector, Args),
     {Ref, TRef} = beamtalk_actor_waits:later(Ms, Selector, Args),
     #{?BT_CLASS_TAG_KEY => 'Timer', later => Ref, tref => TRef, actor => Pid};
-later(_Self, _Ms, _Selector, _Args) ->
-    raise_after_delay().
+later(_Self, Ms, _Selector, _Args) ->
+    raise_after_delay(Ms).
 
 -doc """
 The body of `Actor >> after:`. Only a send that is not the form gets here: to
@@ -456,10 +456,13 @@ is_answered_without_mailbox(Self, Selector, Args) ->
 after_error(Kind, Message) ->
     beamtalk_error:with_message(beamtalk_error:new(Kind, 'Actor', 'after:'), Message).
 
--spec raise_after_delay() -> no_return().
-raise_after_delay() ->
+-spec raise_after_delay(term()) -> no_return().
+raise_after_delay(Ms) ->
     beamtalk_error:raise_type_error(
-        'Actor', 'after:', <<"Delay must be an Integer or a Duration from 0 to 4294967295 ms">>
+        'Actor',
+        'after:',
+        <<"Delay must be an Integer or a Duration from 0 to 4294967295 ms">>,
+        #{got => Ms}
     ).
 
 %% Only the actor can reach its own table.

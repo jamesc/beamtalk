@@ -1401,9 +1401,10 @@ dispatch(Intrinsic, Args, #beamtalk_object{class = Class, pid = Pid}) ->
             sync_send(Pid, Selector, Args)
     end.
 
-%% Every selector here must have its own sync_send/3 clause ahead of the
-%% generic Layer 1 self-send clause; otherwise a self-send would re-enter the
-%% same Actor method through self_dispatch/2 and loop. The eunit test
+%% Every selector here must be taken by a clause of
+%% beamtalk_actor_send:sync_send_pid/4 ahead of the generic Layer 1 self-send
+%% clause; otherwise a self-send would re-enter the same Actor method through
+%% self_dispatch/2 and loop. The eunit test
 %% bt3967_every_actor_intrinsic_is_mapped_test checks actor.bt against this.
 -spec intrinsic_selector(atom()) -> atom() | undefined.
 intrinsic_selector(actorStop) -> stop;
