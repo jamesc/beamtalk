@@ -629,7 +629,7 @@ defmodule BtAttachWeb.NextBrowserTest do
     conn
     |> refute_has("#conforms-to", timeout: 10_000)
     |> visit("/next/code/String")
-    |> assert_has("#conforms-to", text: "Comparable (in uses:)")
+    |> assert_has("#conforms-to", text: "Comparable (declared)")
     |> type("#class-filter input", "JsonRepr")
     |> assert_has(".item .note", text: "Protocol")
   end
@@ -1491,6 +1491,36 @@ defmodule BtAttachWeb.NextBrowserTest do
         |> visit("/next/changes?turn=" <> undone_turn())
         |> assert_has("#of-question", text: "1 change in #{class}, undone")
       end
+    end
+
+    test "the undo of a single change is put back with one click", %{conn: conn} do
+      class = "SingleUndo#{System.unique_integer([:positive])}"
+      conn = conn |> visit("/next") |> assert_has(".phx-connected #box")
+      session = BtAttach.Workspace.start_session(class)
+      {:ok, _, _, _} = BtAttach.Workspace.eval(session, "Object subclass: #{class}")
+
+      on_exit(fn ->
+        BtAttach.Workspace.eval(session, "#{class} removeFromSystem")
+        BtAttach.Workspace.close_session(session)
+      end)
+
+      for body <- ["1", "2"] do
+        code = ~s(#{class} compile: #one source: "one => #{body}")
+        {:ok, _, _, _} = BtAttach.Workspace.eval(session, code)
+      end
+
+      change = ~s{.change[data-from="the change to #{class} » one"]}
+
+      conn
+      |> visit("/next/changes")
+      |> assert_has(change)
+      |> click(change <> " button[phx-click=undo]")
+      |> assert_has("[role=status]", text: "Undone: #{class} » one.")
+      |> refute_has(change <> " .diff", text: "one => 2")
+      |> click("#put-back")
+      |> assert_has("[role=status]", text: "Put back: #{class} » one.")
+      |> assert_has(change <> " .diff", text: "one => 2")
+      |> refute_has("#put-back")
     end
 
     test "a question that failed is asked again from under its failure", %{conn: conn} do

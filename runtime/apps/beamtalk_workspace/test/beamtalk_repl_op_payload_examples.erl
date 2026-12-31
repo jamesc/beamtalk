@@ -444,10 +444,15 @@ examples() ->
                 <<"unsaved">> => true
             }}},
         {<<"revert-method">>, <<"revert-method">>,
-            {value, #{<<"class">> => <<"Counter">>, <<"selector">> => <<"increment">>}}},
+            {value, #{
+                <<"class">> => <<"Counter">>,
+                <<"selector">> => <<"increment">>,
+                <<"put_back">> => [7]
+            }}},
         {<<"revert-entries">>, <<"revert-entries">>,
             {value, #{
                 <<"reverted">> => 3,
+                <<"put_back">> => [4, 5, 7],
                 <<"left">> => [
                     #{
                         <<"class">> => <<"Counter">>,

@@ -52,9 +52,12 @@ defmodule BtAttach.FacadeTest do
     def save_file(path, text, base, author),
       do: record({:save_file, path, text, base, author}) && {:ok, path}
 
-    def revert(c, s, side), do: record({:revert, c, s, side}) && {:ok, c}
-    def put_back_entries(seqs), do: record({:put_back_entries, seqs}) && {:ok, length(seqs), []}
-    def revert_entries(seqs), do: record({:revert_entries, seqs}) && {:ok, length(seqs), []}
+    def revert(c, s, side), do: record({:revert, c, s, side}) && {:ok, c, [7]}
+
+    def put_back_entries(seqs),
+      do: record({:put_back_entries, seqs}) && {:ok, length(seqs), []}
+
+    def revert_entries(seqs), do: record({:revert_entries, seqs}) && {:ok, length(seqs), [], seqs}
     # BT-5728: the structural refactors. Each records its ChangeLog author
     # last, as the save calls above do.
     def remove_method(c, s, side, author),
@@ -1184,7 +1187,8 @@ defmodule BtAttach.FacadeTest do
       assert Facade.dispatch(:new_class, %{source: "Object subclass: G", path: "src/g.bt"}) ==
                {:ok, "src/g.bt"}
 
-      assert Facade.dispatch(:revert, %{class: "Counter", selector: "value"}) == {:ok, "Counter"}
+      assert Facade.dispatch(:revert, %{class: "Counter", selector: "value"}) ==
+               {:ok, "Counter", [7]}
 
       assert {:new_class, "Object subclass: G", "src/g.bt", "liveview"} in RecordingClient.calls()
       # No `side` key in params — the client sees `nil` (the old side-agnostic
@@ -1194,16 +1198,19 @@ defmodule BtAttach.FacadeTest do
 
     test "revert threads a `side` param through to the client (ADR 0112, BT-3187)" do
       assert Facade.dispatch(:revert, %{class: "Counter", selector: "foo", side: "instance"}) ==
-               {:ok, "Counter"}
+               {:ok, "Counter", [7]}
 
       assert {:revert, "Counter", "foo", "instance"} in RecordingClient.calls()
     end
 
-    for op <- [:revert_entries, :put_back_entries] do
+    for {op, answer} <- [
+          revert_entries: {:ok, 2, [], [4, 7]},
+          put_back_entries: {:ok, 2, []}
+        ] do
       test "#{op} takes a list of numbers, from an owner" do
         op = unquote(op)
         assert Facade.capability(op) == :change
-        assert Facade.dispatch(op, %{seqs: [4, 7]}) == {:ok, 2, []}
+        assert Facade.dispatch(op, %{seqs: [4, 7]}) == unquote(Macro.escape(answer))
         assert RecordingClient.calls() == [{op, [4, 7]}]
 
         for bad <- [[], ["4"], nil],

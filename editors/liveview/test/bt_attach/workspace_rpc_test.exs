@@ -1406,6 +1406,7 @@ defmodule BtAttach.WorkspaceRpcTest do
           {:value,
            %{
              "reverted" => 1,
+             "put_back" => [7],
              "left" => [
                %{
                  "class" => "Counter",
@@ -1418,7 +1419,18 @@ defmodule BtAttach.WorkspaceRpcTest do
       )
 
       assert Workspace.revert_entries([4, 7]) ==
-               {:ok, 1, [%{class: "Counter", selector: nil, reason: "it was edited after that"}]}
+               {:ok, 1, [%{class: "Counter", selector: nil, reason: "it was edited after that"}],
+                [7]}
+
+      # A workspace of before undid it as well, but doesn't say what.
+      mock_rpc(%{
+        {:beamtalk_repl_ops, :request} => {:value, %{"reverted" => 1, "left" => []}}
+      })
+
+      assert Workspace.revert_entries([4]) == {:ok, 1, [], []}
+
+      mock_rpc(%{{:beamtalk_repl_ops, :request} => {:value, %{"class" => "Counter"}}})
+      assert Workspace.revert("Counter", "increment") == {:ok, "Counter", []}
 
       mock_rpc(%{
         {:beamtalk_repl_ops, :request} => {:error, {:beamtalk_error, :revert_not_possible}}
@@ -1451,11 +1463,11 @@ defmodule BtAttach.WorkspaceRpcTest do
                      "selector" => "increment"
                    }
           end,
-          {:value, %{"class" => "Counter", "selector" => "increment"}}
+          {:value, %{"class" => "Counter", "selector" => "increment", "put_back" => [7]}}
         )
       )
 
-      assert Workspace.revert("Counter", "increment") == {:ok, "Counter"}
+      assert Workspace.revert("Counter", "increment") == {:ok, "Counter", [7]}
     end
 
     test "revert/3 threads the side through and returns the structured error" do
@@ -1475,11 +1487,11 @@ defmodule BtAttach.WorkspaceRpcTest do
       mock_rpc(
         decode_asserting(
           fn request -> assert request["side"] == "instance" end,
-          {:value, %{"class" => "Counter", "selector" => "increment"}}
+          {:value, %{"class" => "Counter", "selector" => "increment", "put_back" => []}}
         )
       )
 
-      assert Workspace.revert("Counter", "increment", :instance) == {:ok, "Counter"}
+      assert Workspace.revert("Counter", "increment", :instance) == {:ok, "Counter", []}
     end
 
     test "revert/3 surfaces a badrpc as unreachable" do
