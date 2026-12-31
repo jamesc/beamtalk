@@ -269,6 +269,7 @@ class Workflows(unittest.TestCase):
         self.assertEqual(steps["Show permission denials"]["if"], "always() && (inputs.tracker == 'linear' || steps.split.outputs.held == '0')")
         self.assertEqual(steps["Upload Claude execution output"]["if"], "always() && inputs.tracker == 'linear'")
         self.assertEqual(steps["Write Linear MCP config"]["if"], "inputs.tracker == 'linear'")
+        self.assertIn("|| format('--setting-sources user --json-schema ", steps["Triage with Claude"]["with"]["claude_args"])
         self.assertIn("${{ inputs.tracker == 'github' && ',Bash(git:*),Bash(gh:*)' || '' }}", steps["Triage with Claude"]["with"]["claude_args"])
 
     def test_on_github_the_agents_have_only_commands_without_options(self):
