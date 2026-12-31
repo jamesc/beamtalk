@@ -23,8 +23,8 @@ pub(crate) fn refuse_project_links(layout: &BuildLayout) -> Result<()> {
     }
     refuse_link_to(&layout.release_root())?;
     refuse_link_to(&layout.registry_dir())?;
-    for ebin in native_package_ebins(layout)? {
-        refuse_link_to(&ebin)?;
+    for dir in rebar_dirs(layout)? {
+        refuse_link_to(&dir)?;
     }
     Ok(())
 }
@@ -35,23 +35,36 @@ pub(crate) fn check_project_dirs(layout: &BuildLayout) -> Result<()> {
     for dir in dirs_with_files(layout) {
         remove_foreign_files(&dir, None)?;
     }
-    for ebin in native_package_ebins(layout)? {
-        remove_foreign_files(&ebin, None)?;
+    for dir in rebar_dirs(layout)? {
+        remove_foreign_files(&dir, None)?;
     }
     Ok(())
 }
 
-/// The `ebin/` of each package that rebar3 builds.
-fn native_package_ebins(layout: &BuildLayout) -> Result<Vec<Utf8PathBuf>> {
-    let packages = entries(&layout.rebar_lib_dir())?;
-    Ok(packages
-        .iter()
-        .filter(|entry| entry.path().is_dir())
-        .map(|entry| entry.path().join("ebin"))
+/// Where rebar3 puts packages (`lib/`, `plugins/` and whatever else it has next to
+/// them) and the `ebin/` of each package there. Links next to that `ebin/` are the
+/// package's own, as in its repository.
+fn rebar_dirs(layout: &BuildLayout) -> Result<Vec<Utf8PathBuf>> {
+    let mut dirs = Vec::new();
+    for packages in subdirs(&layout.rebar_profile_dir())? {
+        for package in subdirs(&packages)? {
+            dirs.push(package.join("ebin"));
+        }
+        dirs.push(packages);
+    }
+    Ok(dirs)
+}
+
+/// The directories in `dir`, links to one too.
+fn subdirs(dir: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
+    Ok(entries(dir)?
+        .into_iter()
+        .map(camino::Utf8DirEntry::into_path)
+        .filter(|path| path.is_dir())
         .collect())
 }
 
-fn dirs_with_files(layout: &BuildLayout) -> [Utf8PathBuf; 11] {
+fn dirs_with_files(layout: &BuildLayout) -> [Utf8PathBuf; 10] {
     [
         layout.profile_dir(),
         layout.ebin_dir(),
@@ -59,7 +72,6 @@ fn dirs_with_files(layout: &BuildLayout) -> [Utf8PathBuf; 11] {
         layout.native_ebin_dir(),
         layout.native_include_dir(),
         layout.rebar_profile_dir(),
-        layout.rebar_lib_dir(),
         layout.native_test_ebin_dir(),
         layout.test_fixtures_ebin_dir(),
         layout.type_cache_dir(),
@@ -177,6 +189,21 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn the_links_in_a_native_package_s_repository_stay() {
+        let (_dir, layout) = project();
+        let package = layout.rebar_lib_dir().join("cowboy");
+        fs::create_dir_all(package.join("docs")).unwrap();
+        fs::write(package.join("docs/README.md"), "").unwrap();
+        for (target, link) in [("docs/README.md", "README.md"), ("docs", "doc")] {
+            std::os::unix::fs::symlink(target, package.join(link)).unwrap();
+        }
+        check_project_dirs(&layout).unwrap();
+        assert!(is_symlink(&package.join("README.md")).unwrap());
+        assert!(is_symlink(&package.join("doc")).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_link_below_the_build_directory_is_refused_and_itself_may_be_one() {
         use std::os::unix::fs::symlink;
         for (linked, refused) in [
@@ -189,6 +216,8 @@ mod tests {
             ("_build/dev/native/default/plugins", true),
             ("_build/dev/native/default/lib/cowboy", true),
             ("_build/dev/native/default/lib/cowboy/ebin", true),
+            ("_build/dev/native/default/plugins/foo", true),
+            ("_build/dev/native/default/plugins/foo/ebin", true),
             ("_build/release", true),
             ("_build/registry", true),
             ("_build/type_cache", true),
