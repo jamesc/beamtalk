@@ -25,7 +25,7 @@ from `verify`, the yes still holds. A new plan is shown again.
   that the mistake is gone.
 - The issue has the size `S`, or triage proposes it.
 - It changes at most 5 files and 100 lines, tests included. The service counts before each push. If it is more, nothing is pushed,
-  and the task goes to `plan`.
+  and the task goes to `plan`. It counts once more before the merge, and asks you if it is more by then.
 - Your permissions have `withoutApproval` for the repository. Without that line every task has a plan.
 
 The task's page shows the stage as skipped, and why. Files of the list `askFor` still ask you before the push.
@@ -45,7 +45,7 @@ What verify or you want changed becomes another commit on the same pull request.
 the task goes on by itself within about a minute. If you close the pull request without merging it, the task says so and asks how it goes on.
 
 **Green** means that the required checks have passed, no review thread is open, no review asks for changes,
-and there is no conflict with `main`. The service looks at that itself after `verify`, with no agent running,
+and there is no conflict with `main`. The service looks at that itself after `review`, with no agent running,
 and waits for the end of CI also if the reviewer has found something. If
 something is wrong, the coder gets it: the end of the failed logs, the comments with file and line, or the
 commits of `main` to merge. The next push goes to the same pull
@@ -297,8 +297,9 @@ In this order, as a new definition can need a newer factory:
 **To the definition that merges by itself**, once, from the one whose `verify` asked you to merge:
 
 - Update the factory first, then pull this one.
-- Take over three things from the example of the permissions, all below `push:` and `jamesc/beamtalk:`, and restart the service: `withoutApproval`,
-  the block `merge`, and `resolve: true`. Each key may be there only once, or the service doesn't start.
+- Take over four things from the example of the permissions, all below `push:` and `jamesc/beamtalk:`, and restart the service: `withoutApproval`,
+  the block `merge`, `resolve: true`, and the entries of `askFor` for this guide and for the example itself. Each key may be there only
+  once, or the service doesn't start.
 - **Without them** all goes on too: every task has a plan that you approve, and you merge on GitHub, as before.
 - **Open tasks keep the stages that they began with.** They still ask you to merge.
 
