@@ -212,7 +212,8 @@ log(Level, Message, Meta) ->
     nil.
 
 %% BT-7500: OTP and the formatters read these keys of the metadata as their own, so a
-%% program that sets one gets another. The compiler's `domain`, `beamtalk_class` and
+%% program that sets one gets another. `class` and `selector` are what the runtime's own
+%% events say of themselves (`beamtalk_json_formatter`). The compiler's `domain`, `beamtalk_class` and
 %% `beamtalk_selector` replace the program's already. Strings are unwrapped here too.
 -spec program_meta(map()) -> map().
 program_meta(Meta0) ->
@@ -232,7 +233,7 @@ program_meta(Meta0) ->
             end
         end,
         beamtalk_primitive:deep_unwrap_strings(Meta0),
-        beamtalk_log_format:logger_keys()
+        [class, selector | beamtalk_log_format:logger_keys()]
     ).
 
 %% Log without a second look at the primary level. OTP's contract asks for the

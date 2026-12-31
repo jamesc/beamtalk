@@ -666,6 +666,56 @@ fn error_handler_opts(wrap_lines: bool) -> miette::MietteHandlerOpts {
         .wrap_lines(wrap_lines)
 }
 
+/// Renders an error report in colour, or without if a message, a label or the source in
+/// it has control characters: the colours of a report can't be told from those.
+struct ReportHandler {
+    styled: miette::MietteHandler,
+    plain: miette::MietteHandler,
+}
+
+impl ReportHandler {
+    fn new(wrap_lines: bool) -> Self {
+        Self {
+            styled: error_handler_opts(wrap_lines).build(),
+            plain: error_handler_opts(wrap_lines)
+                .terminal_links(false)
+                .color(false)
+                .build(),
+        }
+    }
+}
+
+impl miette::ReportHandler for ReportHandler {
+    fn debug(
+        &self,
+        error: &dyn miette::Diagnostic,
+        f: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        if f.alternate() {
+            return self.plain.debug(error, f);
+        }
+        let rendered = |handler| Rendered { handler, error }.to_string();
+        let plain = rendered(&self.plain);
+        if beamtalk_process::styled::visible(format_args!("{plain}")) == plain {
+            let styled = rendered(&self.styled);
+            write!(f, "{}", beamtalk_process::styled::AsIs(&styled))
+        } else {
+            f.write_str(&plain)
+        }
+    }
+}
+
+struct Rendered<'a> {
+    handler: &'a miette::MietteHandler,
+    error: &'a dyn miette::Diagnostic,
+}
+
+impl std::fmt::Display for Rendered<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        miette::ReportHandler::debug(self.handler, self.error, f)
+    }
+}
+
 /// The `EnvFilter` directive for `-v` (`debug`) and `-vv` (`trace`).
 fn verbose_filter_directive(verbose: u8) -> String {
     let level = if verbose == 1 { "debug" } else { "trace" };
@@ -736,7 +786,7 @@ fn run() -> Result<i32> {
     // Install miette's fancy error handler before the first fallible return,
     // so every error this function reports is rendered by it.
     miette::set_hook(Box::new(move |_| {
-        Box::new(error_handler_opts(stderr_is_tty).build())
+        Box::new(ReportHandler::new(stderr_is_tty))
     }))?;
 
     beamtalk_core::install_modules::set_toolchain_version(env!("BEAMTALK_VERSION"));

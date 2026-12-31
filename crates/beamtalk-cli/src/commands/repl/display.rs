@@ -5,7 +5,7 @@
 //!
 //! **DDD Context:** REPL — Presentation
 
-use beamtalk_process::{out, outln};
+use beamtalk_process::{out, outln, styled::Styled};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -41,13 +41,13 @@ pub(crate) fn history_path(paths: &BeamtalkPaths, env: &Env) -> Result<PathBuf> 
 /// Delegates to the shared [`beamtalk_repl_protocol::format::format_value`]
 /// helper so CLI / MCP / future surfaces share a single rendering
 /// for REPL eval results.
-pub(crate) fn format_value(value: &serde_json::Value) -> String {
+pub(crate) fn format_value(value: &serde_json::Value) -> Styled {
     fmt::format_value(value, output_mode())
 }
 
 /// Format an eval result's value, preferring the server's `value_type` tag
 /// (BT-4912) over inspecting the rendered text.
-pub(crate) fn format_value_typed(value: &serde_json::Value, value_type: Option<&str>) -> String {
+pub(crate) fn format_value_typed(value: &serde_json::Value, value_type: Option<&str>) -> Styled {
     fmt::format_value_typed(value, value_type, output_mode())
 }
 
@@ -55,7 +55,7 @@ pub(crate) fn format_value_typed(value: &serde_json::Value, value_type: Option<&
 ///
 /// Delegates to the shared [`beamtalk_repl_protocol::format::format_diagnostic`]
 /// helper.
-pub(crate) fn format_error(msg: &str) -> String {
+pub(crate) fn format_error(msg: &str) -> Styled {
     fmt::format_diagnostic(&FmtDiagnostic::new(msg), output_mode())
 }
 
@@ -177,7 +177,7 @@ pub(crate) fn display_codegen(core_erlang: &str) {
                 && !output_bytes.is_empty()
                 && let Ok(formatted) = String::from_utf8(output_bytes)
             {
-                outln!("{}", color::paint(color::CYAN, &formatted));
+                outln!("{}", color::paint(color::CYAN, formatted));
                 return;
             }
         }
@@ -196,21 +196,21 @@ mod tests {
     #[test]
     fn list_displays_with_beamtalk_syntax() {
         let val = serde_json::json!([1, 2, 3]);
-        let rendered = strip_ansi(&format_value(&val));
+        let rendered = strip_ansi(&format_value(&val).to_string());
         assert_eq!(rendered, "#(1, 2, 3)");
     }
 
     #[test]
     fn empty_list_displays_with_beamtalk_syntax() {
         let val = serde_json::json!([]);
-        let rendered = strip_ansi(&format_value(&val));
+        let rendered = strip_ansi(&format_value(&val).to_string());
         assert_eq!(rendered, "#()");
     }
 
     #[test]
     fn nested_list_displays_with_beamtalk_syntax() {
         let val = serde_json::json!([[1, 2], [3, 4]]);
-        let rendered = strip_ansi(&format_value(&val));
+        let rendered = strip_ansi(&format_value(&val).to_string());
         assert_eq!(rendered, "#(#(1, 2), #(3, 4))");
     }
 
@@ -218,18 +218,18 @@ mod tests {
     fn float_string_displays_as_number() {
         // Floats come as strings from the backend to preserve ".0"
         let val = serde_json::json!("6.0");
-        let rendered = strip_ansi(&format_value(&val));
+        let rendered = strip_ansi(&format_value(&val).to_string());
         assert_eq!(rendered, "6.0");
 
         let val = serde_json::json!("3.14");
-        let rendered = strip_ansi(&format_value(&val));
+        let rendered = strip_ansi(&format_value(&val).to_string());
         assert_eq!(rendered, "3.14");
     }
 
     #[test]
     fn regular_string_not_mistaken_for_float() {
         let val = serde_json::json!("hello");
-        let rendered = strip_ansi(&format_value(&val));
+        let rendered = strip_ansi(&format_value(&val).to_string());
         assert_eq!(rendered, "hello");
     }
 
@@ -237,19 +237,19 @@ mod tests {
 
     #[test]
     fn format_error_prefixes_message_with_error_label() {
-        let rendered = strip_ansi(&format_error("connection refused"));
+        let rendered = strip_ansi(&format_error("connection refused").to_string());
         assert_eq!(rendered, "Error: connection refused");
     }
 
     #[test]
     fn format_error_empty_message_keeps_prefix() {
-        let rendered = strip_ansi(&format_error(""));
+        let rendered = strip_ansi(&format_error("").to_string());
         assert_eq!(rendered, "Error: ");
     }
 
     #[test]
     fn format_error_message_containing_colon() {
-        let rendered = strip_ansi(&format_error("undefined variable: x"));
+        let rendered = strip_ansi(&format_error("undefined variable: x").to_string());
         assert_eq!(rendered, "Error: undefined variable: x");
     }
 

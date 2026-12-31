@@ -9,6 +9,8 @@
 //! the `NO_COLOR` environment variable and `--no-color` CLI flag.
 
 use beamtalk_cli::env::Env;
+pub use beamtalk_process::styled::RESET;
+use beamtalk_process::styled::Styled;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Global flag controlling whether color output is enabled.
@@ -45,8 +47,6 @@ pub fn is_enabled() -> bool {
 
 // ANSI color codes
 
-/// ANSI escape sequence to reset all text attributes.
-pub const RESET: &str = "\x1b[0m";
 /// ANSI escape sequence for bold text.
 pub const BOLD: &str = "\x1b[1m";
 /// ANSI escape sequence for dim (faint) text.
@@ -74,7 +74,7 @@ pub const BOLD_CYAN: &str = "\x1b[1;36m";
 
 /// Wrap text with color codes if color is enabled.
 #[must_use]
-pub fn paint(color: &str, text: &str) -> String {
+pub fn paint(color: &'static str, text: impl Into<Styled>) -> Styled {
     Painter(is_enabled()).paint(color, text)
 }
 
@@ -98,11 +98,12 @@ impl Painter {
 
     /// Wrap `text` in `color`; empty text stays empty.
     #[must_use]
-    pub fn paint(self, color: &str, text: &str) -> String {
+    pub fn paint(self, color: &'static str, text: impl Into<Styled>) -> Styled {
+        let text = text.into();
         if self.0 && !text.is_empty() {
-            format!("{color}{text}{RESET}")
+            Styled::default().paint(color, text)
         } else {
-            text.to_string()
+            text
         }
     }
 }

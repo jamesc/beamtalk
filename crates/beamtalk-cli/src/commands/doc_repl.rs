@@ -168,7 +168,9 @@ pub(crate) fn load_file(client: &mut ProtocolClient, path: &str) -> Result<()> {
 /// The REPL's display of a successful reply.
 fn display(response: &ReplResponse) -> String {
     match &response.value {
-        Some(v) => format_value_typed(v, response.value_type.as_deref(), OutputMode::Plain),
+        Some(v) => {
+            format_value_typed(v, response.value_type.as_deref(), OutputMode::Plain).to_string()
+        }
         None => "nil".to_string(),
     }
 }

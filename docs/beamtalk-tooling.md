@@ -158,6 +158,12 @@ A target stays on until `Logger disableDebug:` or `Logger disableAllDebug`, even
 
 **A closed stdout or stderr** (`beamtalk run … 2>&1 | head -1`) does not change how a `beamtalk` command exits: the text nobody can read is dropped, and the command finishes with the status it would have had with a reader, so `run` still runs the program and `test` still reports its verdict in the exit code. A command that writes until it is interrupted (`beamtalk transcript`, `beamtalk workspace logs --follow`) exits 0 when its reader goes away. A program's own `Console` writes to a closed stream are dropped too. Any other failure to write stdout (a full disk) is reported on stderr, and a command that would have succeeded exits 1.
 
+### Control Characters
+
+Text that others wrote, such as a package's `README.md`, a file's name or a value from outside, can hold control characters that change what a terminal shows or put text on the clipboard. The CLI shows them as escapes, `\r`, `\e` or `\x{9B}`, in its messages and in what it prints to a terminal. Line ends and tabs stay, and so do other scripts and emoji. What your own program writes, for example with `Transcript`, reaches the terminal as it is.
+
+Standard output that goes to a pipe or a file is not changed. `printString` isn't either: the REPL shows a String as its `printString`, with the control characters visible.
+
 ## Build System
 
 `beamtalk build` compiles a project (or a single `.bt` file) to BEAM bytecode. The build pipeline is incremental — unchanged files are skipped, and the compiler caches class metadata across builds.
@@ -344,6 +350,10 @@ All build output goes under `_build/` in the project root. The `BuildLayout` str
 ```
 
 If a workspace of another Beamtalk version runs from the project, `beamtalk build`, `test`, `check`, `lint`, `type-coverage`, `run <Class> <selector>`, `release`, `publish` and `deps` leave its files alone. They write to `_build/separate/` and say so. The workspace doesn't load anything from there, and the editor and `beamtalk-mcp` don't read it either: to take up a new dependency, stop it and start it with the version you use. `beamtalk clean` empties both places. A release always goes to `_build/release/`.
+
+`_build` itself may be a link, for example to another disk. A build fails if a directory in it that it writes to is one, such as `_build/dev/ebin`: a project can come with such a link, and the build would write where it leads. Remove the link and build again.
+
+The `ebin/` of a dependency has no `.app` file but the dependency's own. The build removes any other that a package brings along, because Erlang/OTP would find another application by it.
 
 For single-file builds (no `beamtalk.toml`), output goes to `build/` alongside the source file instead of `_build/dev/ebin/`.
 

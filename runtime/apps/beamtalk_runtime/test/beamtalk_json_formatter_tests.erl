@@ -416,6 +416,36 @@ format_extra_meta_replaces_no_field_test() ->
         ])
     ).
 
+%% A String key with the name of a field that this line happens not to have is no field
+%% of the log either.
+format_string_key_is_no_field_of_the_log_test() ->
+    Names = [<<"mfa">>, <<"pid">>, <<"domain">>, <<"class">>, <<"selector">>],
+    Decoded = decode_event(#{
+        level => info,
+        msg => {string, "real"},
+        meta => maps:from_list([{time, 0} | [{Name, <<"forged">>} || Name <- Names]])
+    }),
+    ?assertEqual(
+        lists:sort([<<"time">>, <<"level">>, <<"msg">> | [<<"meta_", N/binary>> || N <- Names]]),
+        lists:sort(maps:keys(Decoded))
+    ).
+
+%% The runtime's own events name a class and a selector with these plain keys.
+format_plain_class_and_selector_of_the_runtime_test() ->
+    Decoded = decode_event(#{
+        level => warning,
+        msg => {string, "Class not registered"},
+        meta => #{time => 0, class => 'Shop', selector => 'sell:', <<"class">> => <<"forged">>}
+    }),
+    ?assertMatch(
+        #{
+            <<"class">> := <<"Shop">>,
+            <<"selector">> := <<"sell:">>,
+            <<"meta_class">> := <<"forged">>
+        },
+        Decoded
+    ).
+
 format_extra_meta_excludes_standard_keys_test() ->
     Event = #{
         level => info,
@@ -576,21 +606,58 @@ format_application_controller_domain_inference_test() ->
     Decoded = decode_event(Event),
     ?assertEqual(<<"otp">>, maps:get(<<"domain">>, Decoded)).
 
-format_falls_back_to_plain_text_on_formatter_failure_test() ->
-    %% Force the normal formatter path to fail so the catch branch is exercised.
-    %% A binary in the domain list makes atom_to_list/1 crash inside format_domain.
-    Event = #{
+%% A binary in the domain list makes atom_to_list/1 raise inside format_domain/1.
+format_falls_back_on_formatter_failure_test() ->
+    Decoded = decode_event(#{
         level => info,
         msg => {string, "safe msg"},
-        meta => #{
-            time => erlang:system_time(microsecond),
-            domain => [<<"not-an-atom">>]
-        }
-    },
-    Result = beamtalk_json_formatter:format(Event, #{}),
-    Bin = iolist_to_binary(Result),
-    ?assert(binary:match(Bin, <<"formatter error:">>) =/= nomatch),
-    ?assert(binary:match(Bin, <<"safe msg">>) =/= nomatch).
+        meta => #{time => 0, domain => [<<"not-an-atom">>]}
+    }),
+    ?assertMatch(
+        #{
+            <<"time">> := <<"1970-", _/binary>>,
+            <<"level">> := <<"info">>,
+            <<"msg">> := <<"safe msg">>,
+            <<"formatter_error">> := <<"error:", _/binary>>
+        },
+        Decoded
+    ).
+
+%% The message can't start a line of its own there, whatever form it has, nor can what
+%% the formatter raised: a stacktrace that is an improper list raises, and is shown.
+format_fallback_is_one_line_without_control_characters_test_() ->
+    Forged = <<"x\r\n{\"level\":\"error\"}\e[2K", 16#9B/utf8, "1A", 16#7F>>,
+    Long = [{Forged, N} || N <- lists:seq(1, 40)],
+    [
+        ?_test(begin
+            Line = iolist_to_binary(
+                beamtalk_json_formatter:format(
+                    #{level => info, msg => Msg, meta => Meta#{time => 0}}, #{}
+                )
+            ),
+            [Body, <<>>] = binary:split(Line, <<"\n">>),
+            ?assertEqual(
+                [],
+                [
+                    C
+                 || <<C/utf8>> <= Body, C < 16#20 orelse (C >= 16#7F andalso C =< 16#9F)
+                ]
+            ),
+            ?assertMatch(#{<<"formatter_error">> := _}, json:decode(Body))
+        end)
+     || Msg <- [
+            {string, Forged},
+            {string, unicode:characters_to_list(Forged)},
+            {"~ts", [Forged]},
+            {"~ts ~ts", [Forged]},
+            {report, Long},
+            {report, #{text => Forged}}
+        ],
+        Meta <- [
+            #{stacktrace => [{m, f, 1, []} | Forged]},
+            #{domain => [Forged | Long]}
+        ]
+    ].
 
 format_handles_format_args_with_binary_test() ->
     %% The exact pattern produced by the Logger intrinsic codegen
@@ -726,13 +793,10 @@ format_msg_fallback_inner_catch_test() ->
             domain => [<<"not-an-atom">>]
         }
     },
-    Result = beamtalk_json_formatter:format(Event, #{}),
-    Bin = iolist_to_binary(Result),
-    %% Outer catch emits a "formatter error:" marker
-    ?assertNotEqual(nomatch, binary:match(Bin, <<"formatter error:">>)),
-    %% Inner catch in format_msg_fallback formats {Format,Args} as a term;
-    %% the atom only_one_arg must appear in that rendered tuple.
-    ?assertNotEqual(nomatch, binary:match(Bin, <<"only_one_arg">>)).
+    %% The outer catch adds the field `formatter_error`; the inner catch in
+    %% format_msg_fallback formats {Format,Args} as a term, only_one_arg among it.
+    #{<<"formatter_error">> := _, <<"msg">> := Msg} = decode_event(Event),
+    ?assertNotEqual(nomatch, binary:match(Msg, <<"only_one_arg">>)).
 
 %% Exercises key_to_binary/1 fallback clause: when an extra metadata key is
 %% neither an atom nor a binary (e.g., a tuple), it is formatted via ~tp and

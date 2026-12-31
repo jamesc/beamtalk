@@ -388,7 +388,8 @@ impl ReplResponse {
                 v,
                 self.value_type.as_deref(),
                 crate::format::OutputMode::Plain,
-            ),
+            )
+            .to_string(),
             _ => self.value_string(),
         }
     }

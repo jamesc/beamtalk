@@ -460,7 +460,7 @@ pub(crate) fn start_project_workspace(
 
     human_line(
         format,
-        &format!(
+        format!(
             "Workspace {workspace_id} {} on port {}",
             if is_new { "started" } else { "already running" },
             node_info.port

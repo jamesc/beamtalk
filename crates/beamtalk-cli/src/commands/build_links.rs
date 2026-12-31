@@ -1,0 +1,163 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! Links in `_build/`, which a project or a fetched package can come with.
+//!
+//! A build writes through a link, so a directory below `_build/` that is one
+//! makes the build write beams and `.app` files wherever it leads. Such a build
+//! is refused. `_build` itself may be a link: people put it on another disk.
+
+use beamtalk_core::build_layout::{BUILD_DIR_NAME, BuildLayout};
+use camino::Utf8Path;
+use miette::{Context, IntoDiagnostic, Result};
+use tracing::debug;
+
+use beamtalk_cli::path_util::is_symlink;
+
+/// Refuse a link in the place of a directory that a build of the project
+/// writes, and remove those in the place of a file in its `ebin/`.
+pub(crate) fn check_project_dirs(layout: &BuildLayout) -> Result<()> {
+    for dir in [
+        layout.ebin_dir(),
+        layout.native_ebin_dir(),
+        layout.native_include_dir(),
+        layout.native_test_ebin_dir(),
+        layout.test_fixtures_ebin_dir(),
+        layout.type_cache_dir(),
+        layout.deps_dir(),
+    ] {
+        refuse_link_to(&dir)?;
+    }
+    remove_foreign_files(&layout.ebin_dir(), None)
+}
+
+/// The same for the `ebin/` of the dependency `name`, which also loses each
+/// `.app` file but the dependency's own. In the checkout of a fetched package
+/// it can be the package that put one there, and OTP would find another
+/// application by it.
+pub(crate) fn check_dependency_ebin(layout: &BuildLayout, name: &str) -> Result<()> {
+    let ebin = layout.dep_ebin_dir(name);
+    refuse_link_to(&ebin)?;
+    remove_foreign_files(&ebin, Some(&format!("{name}.app")))
+}
+
+/// Refuse `dir` if it, or a directory between `_build` and it, is a link.
+pub(crate) fn refuse_link_to(dir: &Utf8Path) -> Result<()> {
+    for part in dir
+        .ancestors()
+        .take_while(|part| part.file_name() != Some(BUILD_DIR_NAME))
+    {
+        if is_symlink(part)? {
+            miette::bail!(
+                "'{part}' is a link. A build writes only into directories inside of \
+                 '{BUILD_DIR_NAME}', so that it can't change files elsewhere.\n\n  \
+                 Remove the link and build again. '{BUILD_DIR_NAME}' itself may be a link, \
+                 for example to another disk."
+            );
+        }
+    }
+    Ok(())
+}
+
+fn remove_foreign_files(ebin: &Utf8Path, own_app: Option<&str>) -> Result<()> {
+    let entries = match std::fs::read_dir(ebin) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => {
+            return Err(e)
+                .into_diagnostic()
+                .wrap_err_with(|| format!("Failed to read build directory '{ebin}'"));
+        }
+    };
+    for entry in entries {
+        let entry = entry.into_diagnostic()?;
+        let path = entry.path();
+        let kind = entry.file_type().into_diagnostic()?;
+        let is_foreign_app = !kind.is_dir()
+            && path.extension().is_some_and(|ext| ext == "app")
+            && own_app.is_some_and(|own| entry.file_name() != own);
+        if kind.is_symlink() || is_foreign_app {
+            debug!(file = %path.display(), "Removing a file that is not of this build");
+            std::fs::remove_file(&path)
+                .into_diagnostic()
+                .wrap_err_with(|| format!("Failed to remove '{}'", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use camino::Utf8PathBuf;
+    use std::fs;
+
+    fn project() -> (tempfile::TempDir, BuildLayout) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(dir.path().join("app")).unwrap();
+        fs::create_dir_all(BuildLayout::new(&root).dep_ebin_dir("lib")).unwrap();
+        (dir, BuildLayout::new(root))
+    }
+
+    #[test]
+    fn only_the_dependency_s_own_app_file_stays() {
+        let (_dir, layout) = project();
+        let ebin = layout.dep_ebin_dir("lib");
+        for file in ["lib.app", "victim.app", "bt@lib@a.beam", "README.md"] {
+            fs::write(ebin.join(file), "").unwrap();
+        }
+        check_dependency_ebin(&layout, "lib").unwrap();
+        let mut left: Vec<_> = fs::read_dir(&ebin)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["README.md", "bt@lib@a.beam", "lib.app"]);
+    }
+
+    #[test]
+    fn a_dependency_that_was_never_built_is_fine() {
+        let (_dir, layout) = project();
+        check_dependency_ebin(&layout, "new").unwrap();
+        check_project_dirs(&layout).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_below_the_build_directory_is_refused_and_itself_may_be_one() {
+        use std::os::unix::fs::symlink;
+        for (linked, refused) in [
+            ("_build", false),
+            ("_build/dev", true),
+            ("_build/dev/ebin", true),
+            ("_build/dev/native", true),
+            ("_build/type_cache", true),
+            ("_build/deps", true),
+        ] {
+            let (_dir, layout) = project();
+            let link = layout.project_root().join(linked);
+            let other = layout.project_root().join("../other");
+            fs::create_dir_all(&other).unwrap();
+            if link.exists() {
+                fs::remove_dir_all(&link).unwrap();
+            }
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            symlink(&other, &link).unwrap();
+            let checked = check_project_dirs(&layout);
+            assert_eq!(checked.is_err(), refused, "{linked}: {checked:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_place_of_a_file_is_removed_and_its_target_stays() {
+        let (_dir, layout) = project();
+        let target = layout.project_root().join("notes.txt");
+        fs::write(&target, "mine").unwrap();
+        let link = layout.dep_ebin_dir("lib").join("lib.app");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        check_dependency_ebin(&layout, "lib").unwrap();
+        assert!(!is_symlink(&link).unwrap());
+        assert_eq!(fs::read(&target).unwrap(), b"mine");
+    }
+}
