@@ -814,21 +814,21 @@ resolve_missing_rename_source(Entry, OldPath, NewPath, Entries) ->
      || #{source_file := F} = S <- beamtalk_workspace_changelog:entry_open_sites(Entry),
         F =:= OldPath
     ],
-    %% With edits in the same file it cannot be told whether those were written.
+    %% With edits in the same file the names alone don't tell whether those were written.
     Alone = Entries =:= [Entry],
     case file:read_file(beamtalk_native_text:to_native(NewPath)) of
         {ok, NewBody} ->
             case
-                Alone andalso
-                    (beamtalk_workspace_flush_sites:all_units_already_applied(NewBody, Units) orelse
-                        is_live_text(Entry, NewPath, NewBody))
+                (Alone andalso
+                    beamtalk_workspace_flush_sites:all_units_already_applied(NewBody, Units)) orelse
+                    beamtalk_workspace_renamed_text:is_written(OldPath, NewBody, Entries)
             of
                 true ->
                     {ok, #prepared{
                         file = NewPath,
                         old_file = undefined,
                         tmp = undefined,
-                        entries = [Entry],
+                        entries = Entries,
                         pre_existing = false,
                         op = move_noop
                     }};
@@ -871,13 +871,6 @@ resolve_missing_rename_source(Entry, OldPath, NewPath, Entries) ->
         {error, Reason} ->
             beamtalk_workspace_flush_support:wrap_io_error({error, Reason}, NewPath)
     end.
-
-%% The layout of a flush can move a name, so that it isn't where the lengths of the names before
-%% it say (BT-7515). Then the file is written if it is the renamed class as it runs, laid out.
--spec is_live_text(term(), binary(), binary()) -> boolean().
-is_live_text(Rename, File, Body) ->
-    Class = beamtalk_workspace_changelog:entry_class(Rename),
-    beamtalk_workspace_layout:live_text(Class, File) =:= {ok, Body}.
 
 %% Stage `File` with `Entries` applied.
 -spec prepare_rewritten_file(binary(), [term()]) ->

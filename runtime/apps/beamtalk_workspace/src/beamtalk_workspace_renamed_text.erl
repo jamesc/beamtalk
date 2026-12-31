@@ -30,6 +30,7 @@ a conflict as everywhere else in a flush.
 
 -export([
     apply_entries/3,
+    is_written/3,
     last_rename/4,
     moves/2,
     newest/1,
@@ -238,6 +239,15 @@ renames (only their sites in `File`) and edits (`is_edit/1`).
 """.
 -spec apply_entries(binary(), binary(), [entry()]) -> outcome().
 apply_entries(File, Text, Entries) ->
+    case
+        lists:any(fun(E) -> kind(E) =/= none end, Entries) andalso is_written(File, Text, Entries)
+    of
+        true -> {ok, Text};
+        false -> apply_in_order(File, Text, Entries)
+    end.
+
+-spec apply_in_order(binary(), binary(), [entry()]) -> outcome().
+apply_in_order(File, Text, Entries) ->
     lists:foldl(
         fun
             (Entry, {ok, Acc}) -> apply_entry(File, Acc, Entry);
@@ -245,6 +255,50 @@ apply_entries(File, Text, Entries) ->
         end,
         {ok, Text},
         by_seq(Entries)
+    ).
+
+-doc """
+Whether `Text` is what all of `Entries` leave of `File`: a flush wrote it and could not record
+it. The layout of that flush can have moved the names, so their recorded places say nothing
+(BT-7515).
+
+`Text` has to be the whole class as it runs. That is what the entries leave only if nothing
+else is pending in the file, a tried method included. It is asked once for all of them: a
+method can have its last text while one of several renames is still to be written.
+""".
+-spec is_written(binary(), binary(), [entry()]) -> boolean().
+is_written(File, Text, Entries) ->
+    Seqs = [?LOG:entry_seq(E) || E <- Entries],
+    lists:all(
+        fun(E) -> lists:member(?LOG:entry_seq(E), Seqs) end,
+        pending_in(File)
+    ) andalso
+        lists:any(
+            fun(Class) -> beamtalk_workspace_layout:is_live_text(Class, File, Text) end,
+            classes_in(File, Entries)
+        ).
+
+%% Everything pending in `File`, tried methods and what a flush can't write included.
+-spec pending_in(binary()) -> [entry()].
+pending_in(File) ->
+    Active = newest(?LOG:active_entries()),
+    renames_in(File, Active) ++
+        [E || E <- Active, kind(E) =:= none, ?LOG:entry_source_file(E) =:= File].
+
+%% The classes whose text `File` can have, by the names they have once `Entries` are written.
+-spec classes_in(binary(), [entry()]) -> [binary()].
+classes_in(File, Entries) ->
+    lists:usort(
+        lists:flatmap(
+            fun(E) ->
+                InSites = [C || #{method := #{class := C}} <- sites_in(File, E)],
+                case kind(E) =:= none orelse moves(File, E) of
+                    true -> [?LOG:entry_class(E) | InSites];
+                    false -> InSites
+                end
+            end,
+            Entries
+        )
     ).
 
 -spec apply_entry(binary(), binary(), entry()) -> outcome().
@@ -375,7 +429,7 @@ apply_rename(File, Text, Rename) ->
         {ok, Placed} ?= place_groups(File, Acc, Rename, Groups),
         lists:foldl(
             fun
-                ({_Now, Units}, {ok, T}) -> apply_group(File, T, Units);
+                ({_Now, Units}, {ok, T}) -> apply_group(T, Units);
                 (_Group, Failed) -> Failed
             end,
             {ok, Acc},
@@ -488,68 +542,8 @@ declaration_uses(Text, Rename, #{class := Class}, Count) ->
 sites_by_start(Sites) ->
     lists:sort(fun(#{span := #{start := A}}, #{span := #{start := B}}) -> A =< B end, Sites).
 
--spec apply_group(binary(), binary(), units()) -> outcome().
-apply_group(File, Text, Units) ->
-    case is_live_method(File, Text, Units) of
-        true -> {ok, Text};
-        false -> apply_units(Text, Units)
-    end.
-
-%% Whether the method of `Units` in `Text` is the one that runs, new names included: then a flush
-%% wrote it and could not record it. Asked before anything is spliced, since the layout of that
-%% flush can have moved the names, and a recorded place can then hold something else (BT-7515).
--spec is_live_method(binary(), binary(), units()) -> boolean().
-is_live_method(
-    File, Text, [{#{method := #{selector := Selector} = Method}, Rename} | _] = Units
-) when
-    Selector =/= undefined
-->
-    {Class, Now, Side} = name_now(Rename, Method),
-    maybe
-        {ok, _, InFile} ?= beamtalk_compiler:resolve_method_span(Text, Class, Now, Side),
-        true ?= has_new_names(InFile, Units),
-        {ok, Live} ?= beamtalk_workspace_layout:live_text(Class, File),
-        {ok, _, Running} ?= beamtalk_compiler:resolve_method_span(Live, Class, Now, Side),
-        string:trim(InFile) =:= string:trim(Running)
-    else
-        _ -> false
-    end;
-is_live_method(_File, _Text, _Units) ->
-    false.
-
-%% The class and the selector of `Method` once `Rename` is written.
--spec name_now(entry(), beamtalk_workspace_changelog:site_method()) ->
-    {binary(), binary(), side() | undefined}.
-name_now(Rename, #{class := Class, selector := Selector, side := Side}) ->
-    case {kind(Rename), ?LOG:entry_old_class(Rename), ?LOG:entry_old_selector(Rename)} of
-        {class, Class, _} ->
-            {?LOG:entry_class(Rename), Selector, Side};
-        {method, _, Selector} ->
-            case ?LOG:entry_side(Rename) of
-                Side -> {Class, ?LOG:entry_selector(Rename), Side};
-                _ -> {Class, Selector, Side}
-            end;
-        _ ->
-            {Class, Selector, Side}
-    end.
-
-%% Whether `Text` can have the new name of every one of `Units`. A file that the rename still has
-%% to change seldom does, so the class is not laid out for it.
--spec has_new_names(binary(), units()) -> boolean().
-has_new_names(Text, Units) ->
-    New = [?LOG:read_site_body(maps:get(source_ref, Site, undefined)) || {Site, _} <- Units],
-    lists:all(
-        fun
-            ({ok, Name}) ->
-                length(binary:matches(Text, Name)) >= length([N || N <- New, N =:= {ok, Name}]);
-            (_) ->
-                false
-        end,
-        lists:usort(New)
-    ).
-
--spec apply_units(binary(), units()) -> outcome().
-apply_units(Text, Units) ->
+-spec apply_group(binary(), units()) -> outcome().
+apply_group(Text, Units) ->
     case beamtalk_workspace_flush_sites:apply_site_units(Text, Units) of
         {conflict, _} = Conflict ->
             %% Several sites in one method, all written by a flush that could not

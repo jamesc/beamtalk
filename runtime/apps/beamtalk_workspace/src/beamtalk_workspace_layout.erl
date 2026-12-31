@@ -24,7 +24,7 @@ Two rules:
 
 -export([
     file_text/4,
-    live_text/2,
+    is_live_text/3,
     planned_text/2,
     is_same_definition/2,
     is_same_method/2,
@@ -165,18 +165,15 @@ planned_text(File, New) ->
     end.
 
 -doc """
-The text that `Class` runs, laid out for `File`: what a formatted file has once everything is
-written to it. `none` when the text isn't known or the formatter refuses it.
+Whether `Text` is the text that `Class` runs, as it is or laid out for `File`: what the file
+has once everything is written to it.
 """.
--spec live_text(binary(), binary()) -> {ok, binary()} | none.
-live_text(Class, File) ->
-    maybe
-        Live = beamtalk_workspace_class_source:text(Class),
-        true ?= is_binary(Live),
-        {ok, Text} ?= lay_out(Live, File, undefined),
-        {ok, Text}
-    else
-        _ -> none
+-spec is_live_text(binary(), binary(), binary()) -> boolean().
+is_live_text(Class, File, Text) ->
+    case beamtalk_workspace_class_source:text(Class) of
+        undefined -> false;
+        Text -> true;
+        Live -> lay_out(Live, File, undefined) =:= {ok, Text}
     end.
 
 %% Whether `Entries` has a rename and a later rename of the same file stays pending.

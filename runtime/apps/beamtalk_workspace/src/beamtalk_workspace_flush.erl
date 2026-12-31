@@ -209,7 +209,7 @@ in when Phase A runs, and what each means:
     checks whether `new_path`'s current bytes already carry every move-group
     site's recorded new text at its expected offset
     (`all_units_already_applied/2`), or, since the layout can have moved a name,
-    are the class as it runs, laid out (`beamtalk_workspace_layout:live_text/2`,
+    are the class as it runs, laid out (`beamtalk_workspace_renamed_text:is_written/3`,
     BT-7515); if so, the move is treated as already
     done (`op = move_noop`, no I/O) rather than an error — this is what lets
     "re-issuing the same destructive flush call retries only what's left"

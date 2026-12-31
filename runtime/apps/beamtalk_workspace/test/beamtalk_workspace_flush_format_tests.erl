@@ -793,6 +793,41 @@ written_and_not_marked(Ctx) ->
             flush(),
             ?assertEqual(Text, read(Path))
         end},
+        {"a class with an edit after the rename", fun() ->
+            {Path, _} = RenameClass("EA", "EB"),
+            save(filename:basename(Path, ".bt"), "one", "one => 11"),
+            unmarked(),
+            Text = read(Path),
+            flush(),
+            ?assertEqual(Text, read(Path))
+        end},
+        {"a method with an edit after the rename", fun() ->
+            {Class, Path} = file(Ctx, "WrittenEdit", Senders),
+            rename(Class, aa, aaWithALongerNameThanItHad),
+            save(Class, "sum", "sum => self aaWithALongerNameThanItHad + 1"),
+            unmarked(),
+            Text = read(Path),
+            flush(),
+            ?assertEqual(Text, read(Path))
+        end},
+        %% Nothing is written yet here: a sender that says what it will say in the end is no
+        %% reason to leave out one of several renames, or the edit after one.
+        {"not a sender whose renames end where they began", fun() ->
+            {Class, Path} = file(Ctx, "Chain", "\n  aa => 1\n\n  sum => self aa\n"),
+            Text = read(Path),
+            rename(Class, aa, a),
+            rename(Class, a, b),
+            rename(Class, b, aa),
+            flush(),
+            ?assertEqual(Text, read(Path))
+        end},
+        {"not a sender that an edit gave its old text", fun() ->
+            {Class, Path} = file(Ctx, "Reverted", "\n  aa => 1\n\n  sum => self aa\n"),
+            rename(Class, aa, a),
+            save(Class, "sum", "sum => self aa"),
+            flush(),
+            ?assertEqual(header(Class, "\n  a => 1\n\n  sum => self aa\n"), read(Path))
+        end},
         {"a class file that somebody changed", fun() ->
             {Path, _} = RenameClass("CA", "CB"),
             unmarked(),
