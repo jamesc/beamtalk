@@ -1453,13 +1453,12 @@ flush_writes_a_new_class_with_its_edits(#{tmp := Tmp, unique := U}) ->
     ok = edit(Name, <<"f">>, <<"f => 10">>),
     ok = edit(Name, <<"f">>, <<"f => 11">>),
     ok = edit(Name, <<"added">>, <<"added => 4">>),
-    %% Taking a method out leaves the blank line that was before it.
     ok = remove(Name, gone),
     {ok, Summary} = beamtalk_workspace_flush:flush(),
     Header = <<"Object subclass: ", Name/binary, "\n">>,
     [
         ?_assertEqual(
-            {ok, <<Header/binary, "  f => 11\n\n\n  h => 3\n\n  added => 4\n">>},
+            {ok, <<Header/binary, "\n  f => 11\n\n  h => 3\n\n  added => 4\n">>},
             file:read_file(Path)
         ),
         ?_assertMatch(#{newClasses := 1, conflicts := [], skipped := []}, Summary),
@@ -1473,7 +1472,7 @@ flush_writes_a_new_class_with_its_new_definition(#{tmp := Tmp, unique := U}) ->
     ok = edit(Name, <<"f">>, <<"f => 2">>),
     {ok, Summary} = beamtalk_workspace_flush:flush(),
     [
-        ?_assertEqual({ok, <<Definition/binary, "  f => 2\n">>}, file:read_file(Path)),
+        ?_assertEqual({ok, <<Definition/binary, "\n  f => 2\n">>}, file:read_file(Path)),
         ?_assertMatch(#{conflicts := [], skipped := []}, Summary),
         ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
     ].
@@ -1485,7 +1484,7 @@ flush_leaves_out_a_method_added_and_removed_again(#{tmp := Tmp, unique := U}) ->
     {ok, Summary} = beamtalk_workspace_flush:flush(),
     [
         ?_assertEqual(
-            {ok, <<"Object subclass: ", Name/binary, "\n  f => 1\n">>}, file:read_file(Path)
+            {ok, <<"Object subclass: ", Name/binary, "\n\n  f => 1\n">>}, file:read_file(Path)
         ),
         ?_assertMatch(#{conflicts := [], skipped := []}, Summary),
         ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
@@ -1522,9 +1521,9 @@ edits_of_a_new_class_flush_after_the_class_itself(#{tmp := Tmp, unique := U}) ->
     {ok, Summary} = beamtalk_workspace_flush:flush(),
     Header = <<"Object subclass: ", Name/binary, "\n">>,
     [
-        ?_assertEqual({ok, <<Header/binary, "  f => 1\n">>}, First),
+        ?_assertEqual({ok, <<Header/binary, "\n  f => 1\n">>}, First),
         ?_assertEqual(
-            {ok, <<Header/binary, "  f => 2\n\n  added => 4\n">>}, file:read_file(Path)
+            {ok, <<Header/binary, "\n  f => 2\n\n  added => 4\n">>}, file:read_file(Path)
         ),
         ?_assertMatch(#{conflicts := [], skipped := []}, Summary)
     ].
@@ -1563,7 +1562,7 @@ edits_of_an_unselected_new_class_do_not_stop_the_rest(#{tmp := Tmp, unique := U}
         ),
         ?_assertMatch(#{newClasses := 1, conflicts := [], skipped := []}, Rest),
         ?_assertEqual(
-            {ok, <<"Object subclass: ", New/binary, "\n  f => 2\n">>}, file:read_file(NewPath)
+            {ok, <<"Object subclass: ", New/binary, "\n\n  f => 2\n">>}, file:read_file(NewPath)
         )
     ].
 
@@ -1575,7 +1574,7 @@ undoing_an_edit_of_a_new_class_goes_back_to_its_source(#{tmp := Tmp, unique := U
     [
         ?_assertMatch({ok, _}, Undone),
         ?_assertEqual(
-            {ok, <<"Object subclass: ", Name/binary, "\n  f => 1\n">>}, file:read_file(Path)
+            {ok, <<"Object subclass: ", Name/binary, "\n\n  f => 1\n">>}, file:read_file(Path)
         )
     ].
 
@@ -1590,7 +1589,7 @@ undoing_a_method_added_to_a_new_class_removes_it(#{tmp := Tmp, unique := U}) ->
         ?_assertMatch({ok, _}, Undone),
         ?_assertNot(lists:member(added, Live)),
         ?_assertEqual(
-            {ok, <<"Object subclass: ", Name/binary, "\n  f => 1\n">>}, file:read_file(Path)
+            {ok, <<"Object subclass: ", Name/binary, "\n\n  f => 1\n">>}, file:read_file(Path)
         )
     ].
 
@@ -2167,7 +2166,7 @@ undoing_the_redefinition_of_a_new_class_leaves_it_new(#{tmp := Tmp, unique := U}
     [
         ?_assertMatch(#{newClasses := 1, conflicts := [], skipped := []}, Summary),
         ?_assertEqual(
-            {ok, <<"Object subclass: ", Name/binary, "\n  f => 1\n">>}, file:read_file(Path)
+            {ok, <<"Object subclass: ", Name/binary, "\n\n  f => 1\n">>}, file:read_file(Path)
         )
     ].
 

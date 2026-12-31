@@ -454,9 +454,9 @@ In an actor's message handler and in a `continueWith:` step the exit does not en
 nor in the `initialize` of an actor that the start does not wait for, for example one that a
 `continueWith:` step spawns. In a `shared` workspace it still raises
 `program_exit_outside_entry` there. In a release it stops the node at once, without waiting
-for a start that may hang. An actor spawned by a message that the start itself sent and waits
-for does hold up the start, so its `initialize` ends it as in the table. OTP does not stop an application that
-is still starting, so its running children then get no `terminate:`.
+for a start that may hang. OTP does not stop an application that is still starting, so its
+running children then get no `terminate:`. An actor spawned by a message that the start itself
+sent and waits for does hold up the start, so its `initialize` ends it as in the table.
 
 ### Amendment to the `Console` surface (BT-6935): terminal detection
 

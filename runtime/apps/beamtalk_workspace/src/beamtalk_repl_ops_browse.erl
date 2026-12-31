@@ -79,7 +79,7 @@ See `docs/ADR/0096-system-browser-data-source.md`.
 
 -export([handle/4, handle_term/4, describe_ops/0]).
 %% For `save-method`'s check that an edit started from what runs now.
--export([method_version/3, comment_version/1]).
+-export([method_source/3, method_text/3, method_version/3, version_of/1, comment_version/1]).
 
 %% `info_fields/1` (method_info() -> {Line, SourceStatus, Provenance}),
 %% `row_doc_signature/5` (the synthetic-only doc/signature
@@ -610,7 +610,7 @@ method_text_fields(ClassName, ClassSide, Selector, _SourceStatus) ->
                 method_field(MethodObj, '__source__'),
                 method_field(MethodObj, '__doc__'),
                 method_field(MethodObj, '__signature__'),
-                version_of(ClassName, MethodObj)
+                version_of(text_of(ClassName, MethodObj))
             };
         undefined ->
             {null, null, null, null};
@@ -639,6 +639,15 @@ For a protocol it is the version of the method it provides.
 -spec method_version(binary(), instance | class, binary()) ->
     binary() | unknown | unreadable.
 method_version(ClassNameBin, Side, SelectorBin) ->
+    version_of(method_text(ClassNameBin, Side, SelectorBin)).
+
+-doc """
+The source that `method_version/3` is the version of: `none`, `unknown` and `unreadable`
+as there.
+""".
+-spec method_text(binary(), instance | class, binary()) ->
+    {ok, binary()} | none | unknown | unreadable.
+method_text(ClassNameBin, Side, SelectorBin) ->
     case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
         {ok, ClassName} ->
             case
@@ -650,22 +659,30 @@ method_version(ClassNameBin, Side, SelectorBin) ->
                 {false, _} ->
                     unknown;
                 {true, {error, _}} ->
-                    ?NO_METHOD_VERSION;
+                    none;
                 {true, {ok, Selector}} ->
                     case provision_source(ClassName, Side =:= class, Selector) of
                         {ok, Provision} ->
-                            beamtalk_workspace_diff:text_version(Provision);
+                            {ok, Provision};
                         unreadable ->
                             unreadable;
                         none ->
                             case read_method(ClassName, Side =:= class, Selector) of
                                 undefined -> unreadable;
-                                Method -> version_of(ClassName, Method)
+                                Method -> text_of(ClassName, Method)
                             end
                     end
             end;
         {error, _} ->
             unknown
+    end.
+
+-doc "The source that `method_text/3` answers, `undefined` when there is none to read.".
+-spec method_source(binary(), instance | class, binary()) -> binary() | undefined.
+method_source(ClassNameBin, Side, SelectorBin) ->
+    case method_text(ClassNameBin, Side, SelectorBin) of
+        {ok, Source} -> Source;
+        _ -> undefined
     end.
 
 -doc """
@@ -711,16 +728,23 @@ version_of_comment(Comment) -> beamtalk_workspace_diff:text_version(Comment).
 
 %% The class-side read walks the superclasses, so an inherited method can come
 %% back; a save makes a new method here, not a new version of that one.
--spec version_of(atom(), term()) -> binary().
-version_of(ClassName, #{'__defining_class__' := ClassName} = MethodObj) ->
+-spec text_of(atom(), term()) -> {ok, binary()} | none.
+text_of(ClassName, #{'__defining_class__' := ClassName} = MethodObj) ->
     case method_field(MethodObj, '__source__') of
-        null ->
-            ?NO_METHOD_VERSION;
-        Source ->
-            beamtalk_workspace_diff:text_version(Source)
+        null -> none;
+        Source -> {ok, Source}
     end;
-version_of(_ClassName, _MethodObj) ->
-    ?NO_METHOD_VERSION.
+text_of(_ClassName, _MethodObj) ->
+    none.
+
+-doc "The version of what `method_text/3` answers.".
+-spec version_of
+    ({ok, binary()} | none) -> binary();
+    (unknown) -> unknown;
+    (unreadable) -> unreadable.
+version_of({ok, Source}) -> beamtalk_workspace_diff:text_version(Source);
+version_of(none) -> ?NO_METHOD_VERSION;
+version_of(Unknown) -> Unknown.
 
 %% The text of a method that a protocol provides. Its class object has no methods:
 %% they live in the protocol's source, which is what `save-method` patches. A lookup

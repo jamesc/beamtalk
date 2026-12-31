@@ -26,6 +26,8 @@ module: the text replaces the whole class (`beamtalk_repl_loader:load_class_modu
 -include("beamtalk_repl_loader.hrl").
 
 -type redefined() :: #{
+    %% The new definition as it was recorded.
+    definition := binary(),
     %% How many methods the class kept, both sides.
     methods := non_neg_integer(),
     %% The parts of the old definition the new one leaves out, for a reader.
@@ -104,10 +106,16 @@ redefine(ClassName, Typed) ->
     %% The author is the caller's: resolved outside the job the edit runs in.
     Author = beamtalk_refactor_support:current_author_context(),
     edit_source(ClassName, fun(Source) ->
-        Definition = beamtalk_repl_loader_renamed:with_new_names(Typed, [ClassName]),
-        redefine_source(ClassName, Source, Definition, Author)
+        Named = beamtalk_repl_loader_renamed:with_new_names(Typed, [ClassName]),
+        maybe
+            {ok, Definition, Refusal} ?= lay_out(Source, ClassName, Named),
+            {ok, _} = Done ?= redefine_source(ClassName, Source, Definition, Author),
+            ok = Refusal(),
+            Done
+        end
     end).
 
+%% `Definition` is recorded as it is.
 -spec redefine_source(binary(), binary(), binary(), beamtalk_refactor_support:author()) ->
     {ok, redefined()} | {error, term()}.
 redefine_source(ClassName, Source, Definition, Author) ->
@@ -126,6 +134,7 @@ redefine_source(ClassName, Source, Definition, Author) ->
             end,
         ok = beamtalk_repl_loader_methods:maybe_autoflush(durable),
         {ok, #{
+            definition => Definition,
             methods => Methods,
             missing => Missing,
             warnings => Warnings ++ ?ENTRIES:class_def_warnings(Entry)
@@ -135,7 +144,8 @@ redefine_source(ClassName, Source, Definition, Author) ->
 -doc """
 Give `ClassName` the comment `Comment`, plain text without the `///`, and keep its
 definition and methods (BT-7490). It is a redefinition with the header and fields the
-class has: the entry, the undo and the flush are those of `redefine/2`.
+class has: the entry, the undo and the flush are those of `redefine/2`. Those parts stay
+as they are written, also when `beamtalk fmt` would lay them out in another way.
 
 The class has to come from a file: a comment is worth keeping only where it can be saved.
 """.
@@ -226,6 +236,27 @@ edit_source(ClassName, Fun) ->
         end,
         fun(Busy) -> {error, Busy} end
     ).
+
+%% `Definition` as `beamtalk fmt` lays it out in the file of the class (BT-7486), and what
+%% tells the user when the formatter refused it: then it stays as typed. Its body is
+%% indented first, as `replace_definition/3` does it: the REPL passes on typed lines
+%% without their leading blanks.
+-spec lay_out(binary(), binary(), binary()) ->
+    {ok, binary(), fun(() -> ok)} | {error, {compile_error, binary()}}.
+lay_out(Source, ClassName, Definition) ->
+    maybe
+        {ok, #{replacement := Indented}} ?= replace_definition(Source, ClassName, Definition),
+        File = ?ENTRIES:class_source_file(ClassName),
+        case beamtalk_workspace_layout:typed(Indented, File) of
+            {ok, Text} ->
+                {ok, Text, fun() -> ok end};
+            {refused, Text, Why} ->
+                {ok, Text, fun() ->
+                    What = <<"The definition of ", ClassName/binary>>,
+                    beamtalk_workspace_layout:note_refused(What, Why, File)
+                end}
+        end
+    end.
 
 -spec replace_definition(binary(), binary(), binary()) ->
     {ok, beamtalk_compiler_port:class_replacement()} | {error, {compile_error, binary()}}.

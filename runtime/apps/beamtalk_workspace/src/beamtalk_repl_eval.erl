@@ -1372,7 +1372,11 @@ answer says so, and names what the new definition leaves out.
 -spec redefine_class(binary(), binary(), beamtalk_repl_state:state()) -> eval_result().
 redefine_class(ClassName, Definition, State) ->
     case beamtalk_repl_loader_redefine:redefine(ClassName, Definition) of
-        {ok, #{methods := Methods, missing := Missing, warnings := Warnings}} ->
+        {ok, #{definition := Recorded, methods := Methods} = Redefined} ->
+            #{missing := Missing, warnings := Warnings} = Redefined,
+            Note = beamtalk_workspace_layout:recorded_note(
+                Definition, Recorded, beamtalk_refactor_support:current_author_context()
+            ),
             Kept =
                 case Methods of
                     1 -> <<"1 method kept">>;
@@ -1380,7 +1384,7 @@ redefine_class(ClassName, Definition, State) ->
                 end,
             LeftOut = [[<<"; left out: ">>, lists:join(<<", ">>, Missing)] || Missing =/= []],
             Answer = iolist_to_binary([ClassName, <<" redefined, ">>, Kept, LeftOut]),
-            {ok, Answer, <<>>, Warnings, State};
+            {ok, Answer, <<>>, Warnings ++ Note, State};
         {error, Reason} ->
             {error, beamtalk_repl_errors:ensure_structured_error(Reason), <<>>, [], State}
     end.
@@ -1392,7 +1396,24 @@ redefine_class(ClassName, Definition, State) ->
     {ok, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}
     | {error, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}.
 handle_method_definition(MethodInfo, Warnings, Expression, State) ->
-    beamtalk_repl_loader:reload_method_definition(MethodInfo, Warnings, Expression, State).
+    case beamtalk_repl_loader:reload_method_definition(MethodInfo, Warnings, Expression, State) of
+        {ok, Value, Output, AllWarnings, NewState} ->
+            #{class_name := Class, selector := Selector} = MethodInfo,
+            Side = beamtalk_repl_loader_changelog_entries:patch_side(
+                maps:get(is_class_method, MethodInfo, false)
+            ),
+            Recorded = beamtalk_repl_ops_browse:method_source(
+                Class, Side, beamtalk_repl_protocol:to_binary(Selector)
+            ),
+            Note = beamtalk_workspace_layout:recorded_note(
+                list_to_binary(Expression),
+                Recorded,
+                beamtalk_refactor_support:current_author_context()
+            ),
+            {ok, Value, Output, AllWarnings ++ Note, NewState};
+        {error, _, _, _, _} = Error ->
+            Error
+    end.
 
 -doc "Handle protocol definition: load module and register protocol.".
 -spec handle_protocol_definition(

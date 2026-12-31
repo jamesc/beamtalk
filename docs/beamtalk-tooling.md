@@ -912,6 +912,9 @@ Flushed 1 change(s) across 1 file(s)
 #{}
 ```
 
+A file that was formatted before is still formatted after a flush
+([Layout](guide-live-code.md#layout)).
+
 If `flush` detects an external edit on a target file, nothing is written; the
 entries stay pending and the result's `conflicts` name the file. When a target
 file is gone, its entries stay pending too, but as a rule the other files are
@@ -1451,7 +1454,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `read_method` | One method's source as it runs now, with its `version` (`class`, `selector`, optional `side`). Runs no code, so `read` access is enough |
 | `save_method` | Durable live patch (ADR 0082): wraps `aClass compile: #sel source: body`; logs a durable ChangeEntry. Optional `side` (`instance`, the default, or `class`) installs a class-side method (BT-5165). For a keyword or binary selector the body must be the whole method, header included, because only the header names the parameters (BT-6902). A `///` doc comment or `@expect` that the method has stays when the new text has none (BT-7103). With `base_version`, the version `read_method` or the last save answered, the save is refused when somebody has changed the method since, and a whole method is taken as it is: a comment left out is deleted. Without it the save replaces whatever runs and says so (BT-7274) |
 | `try_method` | Ephemeral spike (ADR 0082): wraps `aClass tryCompile: #sel source: body` (`aClass class tryCompile: ...` with `side` `class`, BT-5165); logs an ephemeral ChangeEntry (not flushable — pruned on workspace restart or via `Workspace changes clear`) |
-| `save_class` | Create a new class file (ADR 0082): sends the `save-class` op (`Workspace newClass: source at: path` semantics); logs a `kind: #'new-class'` ChangeEntry (flush writes the file to disk) |
+| `save_class` | Create a new class file (ADR 0082): sends the `save-class` op (`Workspace newClass: source at: path` semantics); logs a `kind: #'new-class'` ChangeEntry (flush writes the file to disk). The source is laid out as `beamtalk fmt` does it; if the formatter refuses it, it is kept as typed and a warning says why. The answer has the recorded text when it isn't the text that was sent; so do those of `save_method`, `try_method` and `evaluate` (BT-7486) |
 | `read_class` | A class as it runs now: its definition without the methods, and the comment in its source with the comment's `version` (`class`). Runs no code, so `read` access is enough |
 | `change_class_comment` | Give a class another comment (`class`, `comment` without the `///`, `base_version` from `read_class`). Refused if somebody has changed the comment since. Live at once; `flush` writes it. Not for protocols, and not for a class without a file |
 | `read_file` | A text file of the project that isn't Beamtalk or Erlang code, with its unsaved change and its `version` (`path`). A long file comes in parts (`from_line`) |

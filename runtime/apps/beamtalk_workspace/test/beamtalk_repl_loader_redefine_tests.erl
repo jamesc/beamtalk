@@ -243,9 +243,10 @@ doc_comment(#{name := N} = Ctx) ->
         bin(["/// New.\nValue subclass: ", N, "\n  field: x = 4\n" ?METHODS]), read(Path)
     ).
 
-%% The header, the fields, the methods and the other comments stay as they are.
+%% The header, the fields, the methods and the other comments stay as they are, also when
+%% `beamtalk fmt` would write them in another way.
 comment_only(#{name := N} = Ctx) ->
-    Rest = ["internal Value subclass: ", N, "\n  // why\n  field: x = 21\n" ?METHODS],
+    Rest = ["internal Value subclass:  ", N, "\n  // why\n  field: x=21\n" ?METHODS],
     Path = load(Ctx, ["// Licence.\n\n/// Old.\n/// Gone.\n", Rest]),
     #{<<"comment">> := <<"Old.\nGone.">>, <<"comment_version">> := Read} = browse(N),
     {value, #{<<"class">> := N, <<"replaced">> := Read, <<"version">> := Now} = Reply} =

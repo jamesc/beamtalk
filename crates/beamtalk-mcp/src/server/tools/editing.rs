@@ -21,7 +21,13 @@
 use std::fmt::Write as _;
 
 use beamtalk_repl_protocol::FileChange;
-use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult, tool, tool_router};
+use rmcp::{
+    handler::server::wrapper::Parameters,
+    model::{CallToolResult, ContentBlock},
+    tool, tool_router,
+};
+
+use super::evaluate::warning_blocks;
 
 use crate::server::params::{
     ChangeClassCommentParams, ChangeFileParams, MethodSide, PrecheckMethodParams, ReadClassParams,
@@ -40,6 +46,15 @@ fn append_changelog_warnings(text: &mut String, value: Option<&serde_json::Value
     for warning in beamtalk_repl_protocol::changelog_warnings(value) {
         text.push_str("\nWarning: ");
         text.push_str(warning);
+    }
+}
+
+/// The text as it was recorded, when that is not the text that was sent (BT-7486): the
+/// agent's next edit starts from it.
+fn append_recorded_source(text: &mut String, value: Option<&serde_json::Value>) {
+    if let Some(source) = value.and_then(|v| v["source"].as_str()) {
+        text.push_str("\nThe recorded text is laid out differently:\n");
+        text.push_str(source.trim_end());
     }
 }
 
@@ -202,6 +217,7 @@ impl BeamtalkMcp {
             }
         }
         append_changelog_warnings(&mut text, response.value.as_ref());
+        append_recorded_source(&mut text, response.value.as_ref());
 
         timer.ok_text(text)
     }
@@ -259,7 +275,9 @@ impl BeamtalkMcp {
         let text = format!(
             "{text}\nThe method has a new version now: before 'save_method' with 'base_version', call 'read_method' again."
         );
-        timer.ok_text(text)
+        let mut parts = vec![ContentBlock::text(text)];
+        parts.extend(warning_blocks(&response));
+        timer.ok_parts(parts)
     }
 
     /// Create a new Beamtalk class at a path (ADR 0082 Phase 3).
@@ -312,6 +330,7 @@ impl BeamtalkMcp {
             .unwrap_or(&params.path);
         let mut text = format!("New class queued for {path}");
         append_changelog_warnings(&mut text, value);
+        append_recorded_source(&mut text, value);
 
         timer.ok_text(text)
     }
