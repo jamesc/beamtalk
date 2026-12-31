@@ -811,7 +811,8 @@ https://github.com"; do
     P="$T/p15-bad"
     run_from "$bad" "$P" --edge; rc=$?
     [ $rc -ne 0 ] && [ ! -e "$P" ] && [ ! -s "$T/from-curl.log" ] \
-        && grep -q "BEAMTALK_RELEASES_URL is not an address to install from" "$T/out" && grep -q "Nothing has been installed" "$T/out"
+        && grep -q "BEAMTALK_RELEASES_URL is not an address to install from" "$T/out" && grep -q "Nothing has been installed" "$T/out" \
+        && { [ -z "$bad" ] || ! grep -qF -- "$bad" "$T/out"; }
     check "BEAMTALK_RELEASES_URL='$(printf '%s' "$bad" | tr '\n' ' ')' is refused before any download" $?
 done
 
@@ -820,6 +821,12 @@ run_from https://mirror.example.com/bt "$P"; rc=$?
 [ $rc -ne 0 ] && [ ! -e "$P" ] && [ ! -s "$T/from-curl.log" ] \
     && grep -q "needs --version, --nightly or --edge" "$T/out"
 check "BEAMTALK_RELEASES_URL without a release is refused, and GitHub isn't asked" $?
+
+P="$T/p15-wget"
+PATH="$T/unamebin:$T/nocurl" FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64 BEAMTALK_PREFIX="$P" \
+    BEAMTALK_RELEASES_URL=https://mirror.example.com/bt sh "$SCRIPT" --edge >"$T/out" 2>&1; rc=$?
+[ $rc -ne 0 ] && [ ! -e "$P" ] && grep -q "BEAMTALK_RELEASES_URL needs curl" "$T/out"
+check "BEAMTALK_RELEASES_URL with only wget is refused, as wget can leave https" $?
 
 P="$T/p15-uninstall"
 run_edge linux-x86_64 "$P" --edge

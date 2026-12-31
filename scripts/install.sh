@@ -344,15 +344,18 @@ set_releases_url() {
         echo "  Nothing has been installed."
         exit 1
     fi
-    if [ "${DOWNLOAD_PROTO}" = "file" ] && ! command -v curl >/dev/null 2>&1; then
-        echo "Error: a file:/// address in BEAMTALK_RELEASES_URL needs curl."
+    # wget reads no file:///, and follows a mirror's redirect off https: its
+    # --https-only is for recursive downloads.
+    if ! command -v curl >/dev/null 2>&1; then
+        echo "Error: BEAMTALK_RELEASES_URL needs curl, which is not installed."
         echo "  Nothing has been installed."
         exit 1
     fi
 }
 
+# The value is not printed: it can hold a password or a token.
 bad_releases_url() {
-    echo "Error: BEAMTALK_RELEASES_URL is not an address to install from: '${BEAMTALK_RELEASES_URL}'"
+    echo "Error: BEAMTALK_RELEASES_URL is not an address to install from."
     echo "  It has to be https://<host>/<path>, or file:///<path> for a directory of this machine,"
     echo "  without a user name, '?' or '#', and with special characters as %XX (a space is %20)."
     echo "  Unset it to install from GitHub. Nothing has been installed."

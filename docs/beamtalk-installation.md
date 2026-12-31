@@ -107,8 +107,9 @@ curl -fsSL https://beamtalk.dev/install.sh | BEAMTALK_RELEASES_URL=https://mirro
 curl -fsSL https://beamtalk.dev/install.sh | BEAMTALK_RELEASES_URL=file:///srv/beamtalk sh -s -- --version 0.12.0
 ```
 
-- The address starts with `https://`, or with `file:///` for a directory (this needs `curl`).
-  Anything else, an empty value included, is an error, and nothing is installed.
+- The installer needs `curl` for this; `wget` isn't enough.
+- The address starts with `https://`, or with `file:///` for a directory. Anything else, an empty value
+  included, is an error, and nothing is installed.
 - Say which release you want, with `--version`, `--nightly` or `--edge`. The latest release is
   looked up on GitHub only.
 - The checksum is checked as always. It comes from the same place as the archive, so it finds a
