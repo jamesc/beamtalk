@@ -11,9 +11,9 @@ use std::fmt::Write as _;
 use beamtalk_repl_protocol::FlushScope;
 use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult, tool, tool_router};
 
-use crate::server::params::FlushParams;
+use crate::server::params::{CommitParams, FlushParams};
 use crate::server::{
-    BeamtalkMcp, InternalErr, ToolTimer, check_response, validate_class_reference,
+    BeamtalkMcp, InternalErr, ToolTimer, check_response, error_result, validate_class_reference,
 };
 
 #[tool_router(router = flush_tool_router, vis = "pub(crate)")]
@@ -164,6 +164,36 @@ impl BeamtalkMcp {
         timer.ok_text(format!("{report}{text}\n{}", self.workspace_note()))
     }
 
+    /// Commit saved files, for the agent of an IDE (ADR 0169 Amendment 6).
+    ///
+    /// The IDE has asked the person about this very call, and `use-permit` carries out what
+    /// they allowed, whatever the parameters say. Anyone else has Git itself.
+    #[tool(
+        description = "Commit these saved files and no others, in the IDE. Never changes a commit or goes to an existing branch.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    pub(crate) async fn commit(
+        &self,
+        Parameters(params): Parameters<CommitParams>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let mut timer = ToolTimer::start_quiet("commit");
+        tracing::debug!(tool = "commit", files = params.files.len(), "tool invoked");
+        if !self.client.needs_a_permit() {
+            return Ok(error_result(
+                "Nothing was committed: this tool is for the agent in the IDE. Use git.",
+            ));
+        }
+        let response = self.client.commit().await.internal_err()?;
+
+        check_response!(response, "Not committed");
+
+        let text = response
+            .value
+            .as_ref()
+            .map_or_else(|| "Committed".to_string(), committed);
+        timer.ok_text(text)
+    }
+
     /// List pending `ChangeLog` entries (ADR 0082 Phase 3).
     ///
     /// Sends the `changes` operation, a read, and shows its pending view: what
@@ -260,6 +290,41 @@ impl BeamtalkMcp {
 
         timer.ok_text(text)
     }
+}
+
+/// What the answer of a commit says, with what a hook made of it.
+fn committed(value: &serde_json::Value) -> String {
+    let texts = |list: &serde_json::Value| {
+        let names: Vec<_> = list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        names.join(", ")
+    };
+    let word = |name: &str| value[name].as_str().unwrap_or_default();
+    let commit: String = word("commit").chars().take(12).collect();
+    let mut text = format!(
+        "Committed {commit} on {}: {}",
+        word("branch"),
+        texts(&value["files"])
+    );
+    let differs = &value["differs"];
+    if differs.is_object() {
+        text.push_str("\nThe commit isn't what was allowed: a hook changed it, or somebody else committed at the same time. It stays, and counts as somebody else's.");
+        let files = texts(&differs["files"]);
+        if !files.is_empty() {
+            let _ = write!(text, " Files that differ: {files}.");
+        }
+        if differs["message"] == true {
+            text.push_str(" Its message is another one.");
+        }
+    }
+    if let Some(hook) = value["hook"].as_str() {
+        let _ = write!(text, "\nThe post-checkout hook failed: {hook}");
+    }
+    text
 }
 
 /// The entries that `Workspace changes` counts: not saved, not replaced by a later

@@ -1734,3 +1734,57 @@ fn change_guide(
         base_version: base_version.map(str::to_string),
     })
 }
+
+/// `commit` is for the agent of an IDE, and only what was permitted is carried out. The answer
+/// says what a hook made of it.
+#[tokio::test]
+async fn commit_uses_the_permit_and_says_what_a_hook_changed() {
+    let params = || {
+        Parameters(CommitParams {
+            message: "Fix it".to_string(),
+            files: vec!["src/a.bt".to_string()],
+            new_branch: None,
+        })
+    };
+    let answer = |differs: serde_json::Value| {
+        serde_json::json!({"value": {
+            "branch": "fix/it", "commit": "0123456789abcdef", "files": ["src/a.bt"],
+            "hook": null, "differs": differs
+        }})
+    };
+    let agent = crate::client::ConnectionTerms {
+        access: Some(vec!["read".to_string(), "change".to_string()]),
+        turns: Some("k1".to_string()),
+        ..crate::client::ConnectionTerms::default()
+    };
+    for (differs, words) in [
+        (serde_json::Value::Null, vec!["Committed 0123456789ab on fix/it: src/a.bt"]),
+        (
+            serde_json::json!({"files": ["src/b.bt"], "message": true}),
+            vec!["isn't what was allowed", "differ: src/b.bt.", "message is another"],
+        ),
+    ] {
+        let reply = answer(differs);
+        let fake = spawn_fake_repl(Box::new(move |req| {
+            assert_eq!(req["op"], "use-permit", "{req}");
+            assert_eq!(req["kind"], "commit");
+            assert!(req.get("files").is_none(), "{req}");
+            reply.clone()
+        }))
+        .await;
+        let client =
+            ReplClient::connect_with_resume(fake.port, "test-cookie", None, None, agent.clone())
+                .await
+                .unwrap();
+        let mcp = BeamtalkMcp::new(Arc::new(client), PathPolicy::Unconfined);
+        let result = mcp.commit(params()).await.unwrap();
+        for word in words {
+            assert!(call_text(&result).contains(word), "{}", call_text(&result));
+        }
+    }
+
+    let (_fake, mcp) = fake_mcp(Box::new(|req| panic!("nothing is sent: {req}"))).await;
+    let result = mcp.commit(params()).await.unwrap();
+    assert_eq!(result.is_error, Some(true));
+    assert!(call_text(&result).contains("Use git"));
+}

@@ -85,7 +85,8 @@ children_count_test() ->
     %% BT-7386: workspace_crashes added.
     %% BT-7374: workspace_test_index and workspace_test_load added.
     %% BT-7497: workspace_test_runs added.
-    ?assertEqual(25, length(ChildSpecs)).
+    %% BT-7490: workspace_agent_work added.
+    ?assertEqual(26, length(ChildSpecs)).
 
 children_ids_test() ->
     {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
@@ -101,6 +102,7 @@ children_ids_test() ->
     ?assert(lists:member(beamtalk_workspace_shape_recheck_worker, Ids)),
     ?assert(lists:member(beamtalk_workspace_findings_store, Ids)),
     ?assert(lists:member(beamtalk_workspace_turns, Ids)),
+    ?assert(lists:member(beamtalk_workspace_agent_work, Ids)),
     ?assert(lists:member(beamtalk_workspace_test_index, Ids)),
     ?assert(lists:member(beamtalk_workspace_test_load, Ids)),
     %% ADR 0108 hot-reload re-check trigger.
@@ -337,6 +339,7 @@ all_children_alive_test() ->
             %% ADR 0105 Phase 1.
             beamtalk_workspace_findings_store,
             beamtalk_workspace_turns,
+            beamtalk_workspace_agent_work,
             %% BT-7371: what the IDE lends to its agent.
             beamtalk_workspace_lent_names,
             %% BT-7376: what a person ran in the IDE.
@@ -561,6 +564,7 @@ live_development_child_ids() ->
         beamtalk_workspace_shape_recheck_worker,
         beamtalk_workspace_findings_store,
         beamtalk_workspace_turns,
+        beamtalk_workspace_agent_work,
         beamtalk_workspace_lent_names,
         beamtalk_workspace_kept_runs,
         beamtalk_workspace_crashes,

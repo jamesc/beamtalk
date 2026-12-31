@@ -32,6 +32,7 @@ beamtalk_workspace_sup
   ├─ beamtalk_workspace_shape_recheck_worker % Serialised shape re-check queue (ADR 0105)
   ├─ beamtalk_workspace_findings_store % Reload-induced findings store (ADR 0105)
   ├─ beamtalk_workspace_turns     % The question a hosted agent works on (ADR 0169)
+  ├─ beamtalk_workspace_agent_work % Which files and commits are a hosted agent's (ADR 0169)
   │   -- mode => workspace, or mode => release with console => true --
   ├─ 'Transcript' (TranscriptStream) % REPL stream (ADR 0129 §5)
   ├─ beamtalk_session_sup         % Supervises session shell processes (before repl_server)
@@ -550,6 +551,16 @@ live_development_child_specs() ->
             shutdown => 5000,
             type => worker,
             modules => [beamtalk_workspace_turns]
+        },
+        %% What is that agent's own work (ADR 0169 Amendment 6). A restart of the server
+        %% above doesn't change that, so it is one of its own.
+        #{
+            id => beamtalk_workspace_agent_work,
+            start => {beamtalk_workspace_agent_work, start_link, []},
+            restart => permanent,
+            shutdown => 5000,
+            type => worker,
+            modules => [beamtalk_workspace_agent_work]
         },
         %% The objects that the IDE lends to its agent (ADR 0169, BT-7371). Only a
         %% workspace has an agent.

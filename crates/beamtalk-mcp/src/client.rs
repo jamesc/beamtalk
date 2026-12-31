@@ -97,6 +97,10 @@ fn eval_io_timeout() -> Duration {
     })
 }
 
+/// Timeout for a commit. It can make a branch first, and git runs the hooks of both; the
+/// workspace stops each after less than a minute.
+const COMMIT_TIMEOUT: Duration = Duration::from_mins(3);
+
 /// Timeout for test operations, which can run large suites.
 ///
 /// Defaults to 120 seconds, configurable via `BEAMTALK_MCP_TEST_TIMEOUT`
@@ -206,8 +210,8 @@ pub struct ConnectionTerms {
 }
 
 impl ConnectionTerms {
-    /// Whether this is the agent of an IDE that doesn't let it save by itself.
-    fn needs_a_permit_to_save(&self) -> bool {
+    /// Whether this is the agent of an IDE that doesn't let it save or commit by itself.
+    fn needs_a_permit(&self) -> bool {
         self.turns.is_some()
             && self
                 .access
@@ -1005,12 +1009,23 @@ impl ReplClient {
         scope: beamtalk_repl_protocol::FlushScope<'_>,
         confirm_destructive: bool,
     ) -> Result<ReplResponse, String> {
-        let request = if self.terms.needs_a_permit_to_save() {
+        let request = if self.terms.needs_a_permit() {
             RequestBuilder::use_permit("save")
         } else {
             RequestBuilder::flush(scope, confirm_destructive)
         };
         self.send_with_timeout(&request, eval_io_timeout()).await
+    }
+
+    /// Whether a person has to allow each save and each commit.
+    pub fn needs_a_permit(&self) -> bool {
+        self.terms.needs_a_permit()
+    }
+
+    /// Have the commit carried out that the person allowed the agent of an IDE.
+    pub async fn commit(&self) -> Result<ReplResponse, String> {
+        self.send_with_timeout(&RequestBuilder::use_permit("commit"), COMMIT_TIMEOUT)
+            .await
     }
 
     /// Send an interrupt operation to cancel a running evaluation.

@@ -537,6 +537,22 @@ pub struct RenameMethodParams {
     pub new_selector: String,
 }
 
+/// Parameters for the `commit` MCP tool (ADR 0169 Amendment 6). The IDE reads them for its
+/// question to the person; the workspace never does.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct CommitParams {
+    #[schemars(description = "")]
+    #[allow(dead_code)]
+    pub message: String,
+    /// The files, as paths in the project.
+    #[schemars(description = "Paths in the project")]
+    pub files: Vec<String>,
+    /// Make this branch first.
+    #[schemars(description = "Make this branch first")]
+    #[allow(dead_code)]
+    pub new_branch: Option<String>,
+}
+
 /// Parameters for the `flush` MCP tool (ADR 0082 Phase 3).
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct FlushParams {

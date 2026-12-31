@@ -49,6 +49,8 @@ address of the ssh agent, which the caller passes as `ssh_auth_sock`.
 -include_lib("kernel/include/file.hrl").
 
 -export([git_branch/0, git_push/2]).
+%% For `beamtalk_git_planned_commit`.
+-export([without_sign_ins/2]).
 
 %% How long the remote may take to answer the question before a push.
 -define(ASK_MS, 60000).
@@ -595,6 +597,18 @@ word(Text0) ->
 %%% ============================================================================
 %%% The remote, as far as it is known here
 %%% ============================================================================
+
+%% The end of what git or a hook printed, with nothing of a sign-in that is in the address of a
+%% remote. If the remotes can't be read, nothing of it.
+-spec without_sign_ins(binary(), beamtalk_git:project()) -> binary().
+without_sign_ins(Output, Project) ->
+    case remote_settings(git_commit, Project) of
+        {ok, Settings} ->
+            Addresses = [V || {<<"remote.", _/binary>>, V} <- Settings],
+            ending(beamtalk_git_web:without_sign_in(Output, Addresses));
+        {error, _} ->
+            <<>>
+    end.
 
 %% Git's settings about remotes, as `[{Key, Value}]` in the order git reads them.
 -spec remote_settings(atom(), beamtalk_git:project()) ->

@@ -1585,8 +1585,10 @@ phase_b_loop(_Replacer, [], Shadowed, Committed, Failed, Skipped, RenameExpected
     ),
     {ok, Summary, Seqs};
 phase_b_loop(Replacer, [P | Rest], Shadowed, Committed, Failed, Skipped, RenameExpectedFiles) ->
+    Work = beamtalk_workspace_agent_work:before_write(places(P), entries_within(P, Shadowed)),
     case commit(Replacer, P) of
         ok ->
+            ok = beamtalk_workspace_agent_work:after_write(Work),
             maybe_reload_renamed_class_source(P),
             phase_b_loop(
                 Replacer, Rest, Shadowed, [P | Committed], Failed, Skipped, RenameExpectedFiles
@@ -1622,6 +1624,28 @@ phase_b_loop(Replacer, [P | Rest], Shadowed, Committed, Failed, Skipped, RenameE
                 RenameExpectedFiles
             )
     end.
+
+%% The files that `commit/2` changes, each with where its text is now.
+-spec places(#prepared{}) -> [{binary(), file:filename_all()}].
+places(#prepared{op = delete, tmp = Tmp, file = File}) ->
+    [{File, Tmp}];
+places(#prepared{op = move, file = File, old_file = Old}) ->
+    [{F, beamtalk_native_text:to_native(F)} || F <- [File, Old]];
+places(#prepared{op = write, file = File}) ->
+    [{File, beamtalk_native_text:to_native(File)}];
+places(#prepared{}) ->
+    [].
+
+%% All entries that go into these files, with the older ones of the same target.
+-spec entries_within(#prepared{}, [term()]) -> [term()].
+entries_within(#prepared{file = File, old_file = Old, entries = Entries}, Shadowed) ->
+    Entries ++
+        [
+            E
+         || E <- Shadowed,
+            F <- beamtalk_workspace_flush_rename:entry_files(E),
+            F =:= File orelse F =:= Old
+        ].
 
 %% Phase B's commit action, dispatched by `P#prepared.op`:
 %%   - `write`  — rename `tmp` (the freshly-written `<file>.tmp`) into `file`.

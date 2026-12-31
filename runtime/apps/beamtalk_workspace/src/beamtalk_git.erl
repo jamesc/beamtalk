@@ -106,9 +106,14 @@ never crashed.
     git_revert_file/2
 ]).
 
-%% The pieces of an operation, for `beamtalk_git_remote`.
+%% The pieces of an operation, for `beamtalk_git_remote` and `beamtalk_git_planned_commit`.
 -export([
     with_project/2,
+    every_changed_file/2,
+    project_relative/2,
+    check_not_taken/2,
+    run_mutation/3,
+    last_look/1,
     renewed/1,
     current_branch/2,
     on_branch/4,
@@ -136,7 +141,6 @@ never crashed.
     diff/2,
     whole_records/1,
     repo_prefix/2,
-    project_relative/2,
     reported_alone/4,
     has_git_above/1
 ]).
@@ -235,6 +239,28 @@ project_listing(Selector, #{prefix := Prefix} = Project) ->
             end;
         Other ->
             {normal, Other}
+    end.
+
+%% The project's files that differ from the last commit, each new one and both names of a
+%% renamed one, with whether git knows it: `new` stands for one that it doesn't.
+-spec every_changed_file(atom(), project()) ->
+    {ok, #{binary() => new | known}} | {error, #beamtalk_error{}}.
+every_changed_file(Selector, #{prefix := Prefix} = Project) ->
+    case status_in(Selector, Project, [<<"--no-renames">> | untracked_args(all)]) of
+        {ok, #{truncated := true}} ->
+            {error, output_too_large_error(Selector)};
+        {ok, Status} ->
+            #{files := Files} = strip_status(Status, Prefix),
+            {ok, #{
+                Path =>
+                    case Worktree of
+                        untracked -> new;
+                        _ -> known
+                    end
+             || #{path := Path, worktree := Worktree} <- Files
+            }};
+        {error, _} = Err ->
+            Err
     end.
 
 -type untracked_mode() :: normal | all.
