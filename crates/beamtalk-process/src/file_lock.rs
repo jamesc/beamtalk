@@ -279,14 +279,17 @@ mod tests {
                     announced_tx.send(()).expect("send");
                 })
                 .expect("second lock");
-                drop(lock);
-                announced
+                (announced, lock)
             })
         };
         // The waiter has found the lock held and is about to block on it.
         announced_rx.recv().expect("announced");
         drop(held);
-        assert_eq!(waiter.join().expect("waiter"), 1);
+        let (announced, lock) = waiter.join().expect("waiter");
+        assert_eq!(announced, 1);
+        let third = File::options().write(true).open(&path).expect("open");
+        assert!(third.try_lock_exclusive().is_err(), "the waiter holds it");
+        drop(lock);
     }
 
     #[test]
@@ -294,9 +297,13 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("build.lock");
         let first = open_and_lock(&path, "build", || ()).expect("first");
+        // The open file outlives `first`, as in a child between `fork` and
+        // `exec` (BT-7013), so closing alone would not release the lock.
+        let inherited = first.file().try_clone().expect("clone");
         drop(first);
         let second = open_and_lock(&path, "build", || panic!("still held")).expect("second");
         drop(second);
+        drop(inherited);
     }
 
     #[test]
