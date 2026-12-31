@@ -167,7 +167,7 @@ Run `just test` for fast feedback during development. Run `just ci` before submi
 ### Workflow
 
 1. **Find or create an issue** — [issues.md](docs/development/issues.md) says where our issues are, in Linear or on GitHub, and how they work. Check for existing issues before starting new work. A security problem never goes into an issue: see [SECURITY.md](SECURITY.md).
-2. **Create a branch** — Use the format `BT-{number}-{short-description}`:
+2. **Create a branch** — Use the format `BT-{number}-{short-description}`, or `issue-{number}-{short-description}` for an issue on GitHub:
    ```bash
    git checkout main
    git pull origin main
@@ -180,7 +180,7 @@ Run `just test` for fast feedback during development. Run `just ci` before submi
 
 ### Commit Messages
 
-Use [conventional commits](https://www.conventionalcommits.org/), with the ID of an issue in Linear:
+Use [conventional commits](https://www.conventionalcommits.org/), with the ID of an issue in Linear at the end. An issue on GitHub needs no number here: `Fixes #42` in the pull request names it.
 
 ```
 feat: add string interpolation support BT-42
