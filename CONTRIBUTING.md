@@ -97,8 +97,8 @@ git config --global user.name "Your Name"
 git config --global user.email "you@example.com"
 ```
 
-Linear issue tracking uses the Linear MCP server (`.vscode/mcp.json`), which
-authenticates via OAuth — no API token required.
+While our issues are in Linear (`.github/issue-tracker.json` says where they are), its MCP server
+(`.vscode/mcp.json`) authenticates via OAuth — no API token required.
 
 ### Commit Signing (SSH)
 
@@ -166,8 +166,8 @@ Run `just test` for fast feedback during development. Run `just ci` before submi
 
 ### Workflow
 
-1. **Find or create an issue** — We use [Linear](https://linear.app) for issue tracking (project prefix: `BT`). Check for existing issues before starting new work.
-2. **Create a branch** — Use the format `BT-{number}-{short-description}`:
+1. **Find or create an issue** — [issues.md](docs/development/issues.md) says where our issues are, in Linear or on GitHub, and how they work. Check for existing issues before starting new work. A security problem never goes into an issue: see [SECURITY.md](SECURITY.md).
+2. **Create a branch** — Use the format `BT-{number}-{short-description}`, or `issue-{number}-{short-description}` for an issue on GitHub:
    ```bash
    git checkout main
    git pull origin main
@@ -176,11 +176,11 @@ Run `just test` for fast feedback during development. Run `just ci` before submi
 3. **Make small, focused changes** — One logical change per commit.
 4. **Test frequently** — Run `just test` after each change.
 5. **Run CI before pushing** — `just ci` catches most issues.
-6. **Push and open a PR** — Reference the Linear issue in the PR title.
+6. **Push and open a PR** — Name the issue: `BT-42` in the title, or `Fixes #42` in the description for an issue on GitHub.
 
 ### Commit Messages
 
-Use [conventional commits](https://www.conventionalcommits.org/) with the Linear issue ID:
+Use [conventional commits](https://www.conventionalcommits.org/), with the ID of an issue in Linear at the end. An issue on GitHub needs no number here: `Fixes #42` in the pull request names it.
 
 ```
 feat: add string interpolation support BT-42
@@ -253,7 +253,7 @@ beamtalk/
 
 Include:
 - **What** changed and **why**
-- Linear issue reference (e.g., `Closes BT-42`)
+- The issue (e.g., `Closes BT-42`, or `Fixes #42` for one on GitHub)
 - Any notable design decisions
 
 ### Review Process
@@ -293,7 +293,7 @@ You can also trigger the workflow manually via **Actions → Release → Run wor
 
 ### Good First Issues
 
-Look for issues labeled `agent-ready` with size `S` in Linear — these are well-specified, small tasks.
+Look for issues labeled `agent-ready` with size `S` — these are well-specified, small tasks.
 
 ### Areas That Need Help
 
