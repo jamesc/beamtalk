@@ -22,6 +22,10 @@
 #   BEAMTALK_EDGE      - set to 1 for the edge build
 #   BEAMTALK_PREFIX    - install prefix (default: ~/.beamtalk)
 #   BEAMTALK_IGNORE_RUNNING - set to 1 for --ignore-running
+#   BEAMTALK_RELEASES_URL - where the releases are (default:
+#                        https://github.com/jamesc/beamtalk/releases): a mirror
+#                        (https://...) or a directory of this machine
+#                        (file:///...), see set_releases_url
 #   GITHUB_TOKEN       - optional; authenticates the GitHub API fallback of the
 #                        "latest release" lookup (GH_TOKEN also works). The
 #                        lookup first reads the redirect of
@@ -34,6 +38,9 @@ REPO="jamesc/beamtalk"
 DEFAULT_PREFIX="${HOME}/.beamtalk"
 GITHUB_API="https://api.github.com"
 GITHUB_RELEASES="https://github.com/${REPO}/releases"
+# Where archives and their checksums come from; set_releases_url may change both.
+RELEASES_URL="${GITHUB_RELEASES}"
+DOWNLOAD_PROTO="https"
 # Targets the rolling edge release is built for: the `platform:` entries of
 # .github/workflows/edge.yml's matrix. scripts/ci/test-install.sh checks the two
 # lists are the same.
@@ -97,6 +104,9 @@ while [ $# -gt 0 ]; do
             echo "  BEAMTALK_PREFIX     Same as --prefix"
             echo "  BEAMTALK_IGNORE_RUNNING"
             echo "                      Set to 1 for --ignore-running"
+            echo "  BEAMTALK_RELEASES_URL"
+            echo "                      Take the release from this address and not from GitHub:"
+            echo "                      https://... or file:///... (with --version, --nightly or --edge)"
             echo "  GITHUB_TOKEN        Optional; authenticates the latest-release API fallback"
             exit 0
             ;;
@@ -312,6 +322,43 @@ detect_platform() {
     esac
 }
 
+# ─── Where the releases are ─────────────────────────────────────────────
+
+# BT-7553: BEAMTALK_RELEASES_URL names another place with the layout of GitHub's
+# releases, <address>/download/<tag>/<archive> and <archive>.sha256. It is https,
+# or file:/// for a directory of this machine; nothing else, and file only when
+# the address says so. An empty value is an error too: it is a setting that went
+# wrong, and must not quietly install what GitHub has.
+set_releases_url() {
+    [ -n "${BEAMTALK_RELEASES_URL+set}" ] || return 0
+    RELEASES_URL="${BEAMTALK_RELEASES_URL%/}"
+    case "${RELEASES_URL}" in
+        *[!A-Za-z0-9._~:/%+-]*) bad_releases_url ;;
+        https://[A-Za-z0-9]*) ;;
+        file:///[!/]*) DOWNLOAD_PROTO="file" ;;
+        *) bad_releases_url ;;
+    esac
+    # The newest version is known only for GitHub's releases.
+    if [ -z "${VERSION}" ] && [ "${NIGHTLY}" != "1" ] && [ "${EDGE}" != "1" ]; then
+        echo "Error: BEAMTALK_RELEASES_URL needs --version, --nightly or --edge as well."
+        echo "  Nothing has been installed."
+        exit 1
+    fi
+    if [ "${DOWNLOAD_PROTO}" = "file" ] && ! command -v curl >/dev/null 2>&1; then
+        echo "Error: a file:/// address in BEAMTALK_RELEASES_URL needs curl."
+        echo "  Nothing has been installed."
+        exit 1
+    fi
+}
+
+bad_releases_url() {
+    echo "Error: BEAMTALK_RELEASES_URL is not an address to install from: '${BEAMTALK_RELEASES_URL}'"
+    echo "  It has to be https://<host>/<path>, or file:///<path> for a directory of this machine,"
+    echo "  without a user name, '?' or '#', and with special characters as %XX (a space is %20)."
+    echo "  Unset it to install from GitHub. Nothing has been installed."
+    exit 1
+}
+
 # ─── Determine version ──────────────────────────────────────────────────
 
 # A version (without its leading v) is spliced into a download URL and a file
@@ -499,7 +546,7 @@ download() {
     URL="$1"
     DEST="$2"
     if command -v curl >/dev/null 2>&1; then
-        curl --proto '=https' --proto-redir '=https' --connect-timeout 15 \
+        curl --proto "=${DOWNLOAD_PROTO}" --proto-redir '=https' --connect-timeout 15 \
             --speed-limit 1000 --speed-time 30 -LsSf "${URL}" -o "${DEST}"
     elif command -v wget >/dev/null 2>&1; then
         require_https_only_wget
@@ -570,7 +617,7 @@ fetch_and_verify() {
 
 install_beamtalk() {
     ARCHIVE_NAME="beamtalk-${VERSION}-${PLATFORM}.${EXT}"
-    ARCHIVE_URL="${GITHUB_RELEASES}/download/${TAG}/${ARCHIVE_NAME}"
+    ARCHIVE_URL="${RELEASES_URL}/download/${TAG}/${ARCHIVE_NAME}"
     CHECKSUM_URL="${ARCHIVE_URL}.sha256"
 
     TMPDIR=$(mktemp -d)
@@ -583,6 +630,8 @@ install_beamtalk() {
     # single attempt.
     MAX_ATTEMPTS=1
     if [ "${EDGE}" = "1" ] || [ "${NIGHTLY}" = "1" ]; then MAX_ATTEMPTS=4; fi
+    # Nobody republishes a directory of this machine: what is missing stays missing.
+    if [ "${DOWNLOAD_PROTO}" = "file" ]; then MAX_ATTEMPTS=1; fi
     DELAY="${BEAMTALK_RETRY_DELAY:-5}"
     case "${DELAY}" in ''|*[!0-9]*) DELAY=5 ;; esac
     ATTEMPT=1
@@ -923,6 +972,7 @@ main() {
     # where the platform turns out to be unsupported.
     check_prefix_writable
     check_running_workspaces
+    set_releases_url
     detect_platform
     resolve_version
 
@@ -932,6 +982,9 @@ main() {
     echo "  Version:  ${VERSION}"
     echo "  Platform: ${PLATFORM}"
     echo "  Prefix:   ${PREFIX}"
+    if [ "${RELEASES_URL}" != "${GITHUB_RELEASES}" ]; then
+        echo "  Releases: ${RELEASES_URL}"
+    fi
     if [ "${NIGHTLY}" = "1" ]; then
         echo "  Channel:  nightly (pre-release)"
     elif [ "${EDGE}" = "1" ]; then

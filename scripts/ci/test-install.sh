@@ -13,6 +13,7 @@
 # `curl` first on PATH that serves a local fixture directory. The --edge tests
 # also put a fake `uname` first, so every target's detection runs on any host.
 set -u
+unset BEAMTALK_RELEASES_URL
 
 SCRIPT="$(cd "$(dirname "$0")/../.." && pwd)/scripts/install.sh"
 T="$(mktemp -d)"
@@ -751,6 +752,80 @@ run_flaky "$P" tar.gz missing 0 --edge; rc=$?
     && grep -q '^--speed-limit ' "$T/flaky.args" && grep -q '^--speed-time ' "$T/flaky.args"
 check "downloads pass a connect timeout and a stall (min speed) abort to curl" $?
 
+
+# ── BT-7553: BEAMTALK_RELEASES_URL, another address for the releases ──
+run_from() { # address, prefix, args...
+    address="$1"; prefix="$2"; shift 2
+    : > "$T/from-curl.log"
+    PATH="$T/unamebin:$T/fakebin:$PATH" FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64 \
+        FAKE_RELEASE_DIR="$T/edge" FAKE_CURL_LOG="$T/from-curl.log" BEAMTALK_RETRY_DELAY=0 \
+        BEAMTALK_RELEASES_URL="$address" BEAMTALK_PREFIX="$prefix" sh "$SCRIPT" "$@" >"$T/out" 2>&1
+}
+EDGE_ARCHIVE=beamtalk-edge-linux-x86_64.tar.gz
+
+for slash in "" /; do
+    P="$T/p15-https$slash"
+    run_from "https://mirror.example.com:8443/bt$slash" "$P" --edge; rc=$?
+    [ $rc -eq 0 ] && [ -x "$P/bin/beamtalk" ] && grep -q "Checksum verified" "$T/out" \
+        && [ "$(grep -c "=https .*=https .*https://mirror.example.com:8443/bt/download/edge/$EDGE_ARCHIVE" "$T/from-curl.log")" -eq 2 ] \
+        && [ "$(wc -l < "$T/from-curl.log")" -eq 2 ] && grep -q "Releases: https://mirror" "$T/out"
+    check "an https mirror serves the archive and its checksum, and nothing else is asked${slash:+ (with a trailing /)}" $?
+done
+
+# A directory, read by the real curl, without a server. Its name has a space.
+DIR="$T/a mirror"; DIR_URL="file://$(printf '%s' "$DIR" | sed 's/ /%20/g')"
+mkdir -p "$DIR/download/edge"
+cp "$T/edge/$EDGE_ARCHIVE" "$T/edge/$EDGE_ARCHIVE.sha256" "$DIR/download/edge/"
+run_dir() { # prefix, args...
+    prefix="$1"; shift
+    PATH="$T/unamebin:$PATH" FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64 BEAMTALK_RETRY_DELAY=0 \
+        BEAMTALK_RELEASES_URL="$DIR_URL" BEAMTALK_PREFIX="$prefix" sh "$SCRIPT" "$@" >"$T/out" 2>&1
+}
+P="$T/p15-file"
+run_dir "$P" --edge; rc=$?
+[ $rc -eq 0 ] && [ -x "$P/bin/beamtalk" ] && grep -q "Checksum verified" "$T/out"
+status=$?; [ $status -eq 0 ] || sed 's/^/    | /' "$T/out"
+check "a file:/// address installs from a directory, checksum included" $status
+
+echo "0000000000000000000000000000000000000000000000000000000000000000  x" > "$DIR/download/edge/$EDGE_ARCHIVE.sha256"
+P="$T/p15-file-bad"
+run_dir "$P" --edge; rc=$?
+[ $rc -ne 0 ] && [ ! -e "$P/bin/beamtalk" ] && grep -q "Checksum verification failed" "$T/out" \
+    && ! grep -q "Retrying in" "$T/out"
+check "a wrong checksum in the directory is an error, without a retry" $?
+rm "$DIR/download/edge/$EDGE_ARCHIVE.sha256"
+P="$T/p15-file-nosum"
+run_dir "$P" --edge; rc=$?
+[ $rc -ne 0 ] && [ ! -e "$P/bin/beamtalk" ] && grep -q "Refusing to install an unverified archive" "$T/out"
+check "a directory without the checksum is an error" $?
+
+# Only a file:/// address lets curl read files.
+[ -s "$T/curl.log" ] && ! grep -h -- '=file' "$T/curl.log" "$T/edge-curl.log" "$T/from-curl.log" | grep -q .
+check "without a file:/// address, curl may use https only" $?
+
+for bad in "" http://mirror.example.com/bt ftp://mirror.example.com https:// https:///bt https:mirror.example.com \
+    mirror.example.com/bt /srv/bt file:// file:/// file:////srv file://srv/bt file:/srv/bt "https://mirror.example.com/a b" \
+    'https://mirror.example.com/bt?x=1' 'https://mirror.example.com/bt#x' https://me:pw@mirror.example.com/bt \
+    'https://mirror.example.com/{a,b}' "https://mirror.example.com/bt
+https://github.com"; do
+    P="$T/p15-bad"
+    run_from "$bad" "$P" --edge; rc=$?
+    [ $rc -ne 0 ] && [ ! -e "$P" ] && [ ! -s "$T/from-curl.log" ] \
+        && grep -q "BEAMTALK_RELEASES_URL is not an address to install from" "$T/out" && grep -q "Nothing has been installed" "$T/out"
+    check "BEAMTALK_RELEASES_URL='$(printf '%s' "$bad" | tr '\n' ' ')' is refused before any download" $?
+done
+
+P="$T/p15-half"
+run_from https://mirror.example.com/bt "$P"; rc=$?
+[ $rc -ne 0 ] && [ ! -e "$P" ] && [ ! -s "$T/from-curl.log" ] \
+    && grep -q "needs --version, --nightly or --edge" "$T/out"
+check "BEAMTALK_RELEASES_URL without a release is refused, and GitHub isn't asked" $?
+
+P="$T/p15-uninstall"
+run_edge linux-x86_64 "$P" --edge
+run_from nonsense "$P" --uninstall; rc=$?
+[ $rc -eq 0 ] && [ ! -e "$P" ]
+check "--uninstall doesn't look at BEAMTALK_RELEASES_URL" $?
 
 # ── BT-7095: an install that running workspaces use is not touched ──
 # A stand-in for a node: a shell with a node's arguments, which waits on a

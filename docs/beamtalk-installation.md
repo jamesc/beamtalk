@@ -86,6 +86,36 @@ The installer verifies the archive's SHA-256 against the `.sha256` file publishe
 curl -fsSL https://beamtalk.dev/install.sh | sh -s -- --uninstall
 ```
 
+### Installing from a mirror or a directory
+
+To install a release that you downloaded before, or from a mirror in your own network,
+set `BEAMTALK_RELEASES_URL` to its address. The installer then takes the archive
+and its `.sha256` file from there and not from
+`https://github.com/jamesc/beamtalk/releases`. The files lie as they do on GitHub:
+
+```
+<address>/download/<tag>/beamtalk-<version>-<platform>.tar.gz
+<address>/download/<tag>/beamtalk-<version>-<platform>.tar.gz.sha256
+```
+
+`<tag>` is `v0.12.0` for version `0.12.0`; for the rolling builds, tag and version are
+both `nightly` or both `edge`. For example, with a mirror, and with the directory `/srv/beamtalk`
+of the same machine:
+
+```
+curl -fsSL https://beamtalk.dev/install.sh | BEAMTALK_RELEASES_URL=https://mirror.example.com/beamtalk sh -s -- --version 0.12.0
+curl -fsSL https://beamtalk.dev/install.sh | BEAMTALK_RELEASES_URL=file:///srv/beamtalk sh -s -- --version 0.12.0
+```
+
+- The address starts with `https://`, or with `file:///` for a directory (this needs `curl`).
+  Anything else, an empty value included, is an error, and nothing is installed.
+- Say which release you want, with `--version`, `--nightly` or `--edge`. The latest release is
+  looked up on GitHub only.
+- The checksum is checked as always. It comes from the same place as the archive, so it finds a
+  damaged file but not a mirror that serves something else: use only one that you trust.
+- The setting is the installer's. `beamtalk` itself, such as `beamtalk ide` when it
+  downloads the IDE, doesn't use it.
+
 ## Upgrading
 
 Run the installer again. It replaces the previous install. If you unpack a release

@@ -93,6 +93,12 @@ if [ "${CLAUDE_CODE_REMOTE:-}" = "true" ]; then
     fi
   done
 fi
+# The build is compared with the edge release on GitHub, so install.sh has to take it
+# from there too, and in a cloud session nowhere else (BT-7553).
+if [ -n "${BEAMTALK_RELEASES_URL+set}" ]; then
+  echo "refresh-edge: warning: BEAMTALK_RELEASES_URL is ignored; using the edge release on GitHub" >&2
+  unset BEAMTALK_RELEASES_URL
+fi
 INSTALLER_URL="${BEAMTALK_INSTALLER_URL:-https://github.com/${REPO}/releases/download/edge/install.sh}"
 BASE_URL="${BEAMTALK_EDGE_BASE_URL:-https://github.com/${REPO}/releases/download/edge}"
 
