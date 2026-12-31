@@ -104,6 +104,8 @@ push:
     askFor:
       - factory/
       - .github/
+      # The answer of the review on GitHub is read from this file. No commit has a reason to bring it.
+      - "**/.claude-verdict"
       - "**/AGENTS.md"
       - "**/CLAUDE.md"
       - "**/.mcp.json"

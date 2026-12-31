@@ -299,7 +299,7 @@ In this order, as a new definition can need a newer factory:
 
 - Update the factory first, then pull this one.
 - Take over four things from the example of the permissions, all below `push:` and `jamesc/beamtalk:`, and restart the service: `withoutApproval`,
-  the block `merge`, `resolve: true`, and the entries of `askFor` for this guide and for the example itself. Each key may be there only
+  the block `merge` with `reviewCheck`, `resolve: true`, and the entries of `askFor` for this guide, for the example itself and for `.claude-verdict`. Each key may be there only
   once, or the service doesn't start.
 - **Without them** all goes on too: every task has a plan that you approve, and you merge on GitHub, as before.
 - **Open tasks keep the stages that they began with.** They still ask you to merge.
