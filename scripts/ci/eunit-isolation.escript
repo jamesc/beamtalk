@@ -45,7 +45,8 @@
 %%            (the things that make a later module's runtime start fail).
 %%   reverse  every suite, in one node per group, in reverse module order.
 %%            A module that leaves actors running fails (`LEAK after M: ...`), here
-%%            and in random, forward and groups.
+%%            and in random, forward and groups. One that leaves class modules
+%%            without a class is only named (`CLASS MODULES left by M: ...`).
 %%   random   as reverse, in a shuffled order; the seed is printed, and
 %%            `--seed S` reproduces it.
 %%   forward  as reverse, in sorted order (a control for the other two).
@@ -703,7 +704,29 @@ leaks_fail(Dir, Rs) ->
         [],
         Rs
     ),
+    name_module_leavers(Dir, Rs),
     Checked.
+
+%% Names each module after which more class modules without a class are loaded than before it. No
+%% test fails for them, but the more a node has, the slower its later suites (BT-7498).
+name_module_leavers(Dir, Rs) ->
+    _ = lists:foldl(
+        fun(#{module := Mod}, Prev) ->
+            case file:consult(filename:join(Dir, Mod ++ ".modules")) of
+                {ok, [Now]} when is_list(Now) ->
+                    case Now -- Prev of
+                        [] -> ok;
+                        New -> io:format("  CLASS MODULES left by ~s: ~b, e.g. ~tw~n", [Mod, length(New), hd(New)])
+                    end,
+                    Now;
+                _ ->
+                    Prev
+            end
+        end,
+        [],
+        Rs
+    ),
+    ok.
 
 leak_fails(_Mod, [], R) ->
     R;
@@ -797,6 +820,8 @@ run_node(Mods, Paths, Tag, Opts) ->
             "  is_list(Live) andalso put(live, Live), "
             "  ok = file:write_file(filename:join(Dir, atom_to_list(M) ++ \".leaks\"), "
             "         io_lib:format(\"~~p.~~n\", [Live])), "
+            "  ok = file:write_file(filename:join(Dir, atom_to_list(M) ++ \".modules\"), "
+            "         io_lib:format(\"~~0p.~~n\", [(catch beamtalk_test_class:classless_modules())])), "
             %% Last: with it the module has finished, scans included.
             "  ok = file:write_file(filename:join(Dir, atom_to_list(M) ++ \".status\"), "
             "         io_lib:format(\"~~p.~~n~~p.~~n\", [R, T1 - T0])) "

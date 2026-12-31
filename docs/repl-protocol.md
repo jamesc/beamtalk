@@ -771,6 +771,56 @@ the next load takes up the rest.
 shape `load-project` returns), so a partial load still reports which test files
 failed.
 
+#### `start-tests` — Start a Test Run That the Workspace Keeps (BT-7497)
+
+Starts what `test` (or `test-all`, without `class` and `file`) runs, and answers at once. The
+workspace runs the tests in a process of its own and keeps what they find; `test-runs` reads it.
+
+```json
+{"op": "start-tests", "run": "q3Vt8kR2", "class": "CounterTest", "id": "msg-055"}
+```
+
+`run` is required: a name of the client's own, as for `test`, with which
+`cancel-tests` stops the run, as it does for `test`. `class`, `file`, `profile` and the property
+options are those of `test`. With `"stop_with_connection": true` the run also ends when the
+connection that sent the request does.
+
+```json
+{"id": "msg-055", "session": "…", "status": ["done"],
+ "value": {"already": false,
+           "test_run": {"number": 3, "run": "q3Vt8kR2", "of": ["CounterTest"],
+                        "state": "running", "planned": 5, "total": 0, "passed": 0, "failed": 0,
+                        "skipped": 0, "duration": 0.0, "tests": []}}}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `number` | The run's number, for `test-runs` |
+| `of` | Its classes, or `null` for all tests. With `propertyReplay`, the one test: `CounterTest>>testAdd` |
+| `state` | `running`, `finished`, `stopped` or `failed`. A `failed` one broke and has an `error` |
+| `planned` | How many tests it was started for |
+| `total`, `passed`, `failed`, `skipped`, `tests`, `duration`, `profile` | As in the results of `test`, of the tests that have ended |
+
+While a run of the same classes goes on, no other is started: `already` is `true` and `test_run` is
+the one that goes on, with its own `run`. With `stop_with_connection` it now ends when the last of
+these connections has ended; without, it goes on whoever ends. A request for the same classes with another `profile` or
+property option is refused with the error `tests_running`, which names the run. A class that doesn't exist is an error; what else can be
+wrong with the request ends the run as `failed`.
+
+#### `test-runs` — Read the Kept Test Runs (BT-7497)
+
+With `number`, answers this run as `test_run`. With `wait`, a number of milliseconds, the answer
+comes when the run is over, or when that time has passed. A client that stops waiting doesn't stop
+the run.
+
+```json
+{"op": "test-runs", "number": 3, "wait": 120000, "id": "msg-056"}
+```
+
+Without `number`, answers the last runs as `test_runs`, the newest first, without their `tests`. The
+workspace keeps the last 10 runs, and all that go on, until it is stopped. Another number is a
+`not_found` error.
+
 #### `cancel-tests` — Stop a Test Run (BT-5728)
 
 `test`, `test-all`, `load-tests` and `load-project` take an optional `run`, a client-chosen id
@@ -800,6 +850,10 @@ the moment the stop lands has already sent its result, and is still counted.
 ```json
 {"id": "msg-054", "value": {"stopped": 1}, "status": ["done"]}
 ```
+
+With `"leave": true` the client only says that it doesn't want the run any more that it asked for
+with `start-tests` and this `run`. The run stops, and `stopped` is 1, if no other request for it is
+left. A connection can have several, and one without `stop_with_connection` always stays.
 
 A node that cannot record the stop (BT-5826: its stop-recording process is
 not running; BT-5830: it already holds 10 000 live stops, each kept for a
@@ -1101,12 +1155,15 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `help` | — | `class`, `module`, `selector` | `always` | `read` | `beamtalk_repl_ops_tools` |
 | `packages` | — | — | `always` | `read` | `beamtalk_repl_ops_tools` |
 | `package-classes` | `package` | — | `always` | `read` | `beamtalk_repl_ops_tools` |
+| `package-readme` | `package` | — | `always` | `read` | `beamtalk_repl_ops_tools` |
 | `test` | — | `class`, `file`, `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `test-all` | — | `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
+| `start-tests` | `run` | `class`, `file`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay`, `stop_with_connection` | `workspace` | `change` | `beamtalk_repl_ops_test_runs` |
+| `test-runs` | — | `number`, `wait` | `workspace` | `read` | `beamtalk_repl_ops_test_runs` |
 | `list-tests` | — | — | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `project-tests` | `kind` | `selector`, `class` | `workspace` | `read` | `beamtalk_repl_ops_test_files` |
 | `load-tests` | — | `run`, `background`, `class` | `compiler` | `change` | `beamtalk_repl_ops_dev` |
-| `cancel-tests` | `run` | — | `always` | `change` | `beamtalk_repl_ops_dev` |
+| `cancel-tests` | `run` | `leave` | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `load-source` | `source` | — | `compiler` | `change` | `beamtalk_repl_ops_load` |
 | `load-project` | — | `path`, `include_tests`, `force`, `package_name`, `run` | `compiler` | `change` | `beamtalk_repl_ops_load` |
 | `load-path` | `path` | — | `compiler` | `change` | `beamtalk_repl_ops_tools` |
@@ -1122,6 +1179,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `save-file` | `path` | `text`, `old_text`, `new_text`, `base_version`, `author`, `author_kind` | `workspace` | `change` | `beamtalk_repl_ops_edit` |
 | `revert-method` | `class`, `selector` | `side` | `workspace` | `change` | `beamtalk_repl_ops_edit` |
 | `revert-entries` | `seqs` | — | `workspace` | `change` | `beamtalk_repl_ops_edit` |
+| `put-back-entries` | `seqs` | — | `workspace` | `change` | `beamtalk_repl_ops_edit` |
 | `reload-file` | `path` | — | `compiler` | `change` | `beamtalk_repl_ops_edit` |
 | `reload-class` | `class` | — | `compiler` | `change` | `beamtalk_repl_ops_tools` |
 | `remove-method` | `class`, `selector` | `side`, `author`, `author_kind` | `compiler` | `change` | `beamtalk_repl_ops_edit` |
@@ -1130,6 +1188,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `rename-method` | `class`, `selector`, `new_selector` | `side`, `author`, `author_kind` | `workspace` | `change` | `beamtalk_repl_ops_edit` |
 | `flush` | — | `class`, `file`, `kind`, `selector`, `confirm_destructive` | `workspace` | `save` | `beamtalk_repl_ops_state` |
 | `changes` | — | — | `always` | `read` | `beamtalk_repl_ops_state` |
+| `unsaved-files` | — | — | `always` | `read` | `beamtalk_repl_ops_state` |
 | `agent-turn` | `key` | `turn`, `owner` | `workspace` | `admin` | `beamtalk_repl_ops_state` |
 | `info` | — | — | `always` | `read` | `beamtalk_repl_ops_state` |
 | `project-text` | `name` | — | `always` | `read` | `beamtalk_repl_ops_state` |
@@ -1217,7 +1276,9 @@ is finished once its last line is blank. Nothing is run, and `true` does not say
 that the code is right. When the compiler is busy for over a second, the reply is
 an error; a client then sends the code as it is.
 
-**What a message answers, without `eval` (BT-7274).** `help`, `packages`, `package-classes`, `precheck-method` and `recheck-image` answer what `Beamtalk help:` / `erlangHelp:`, `Package all`, `Package classes:`, `aClass precheckCompile:source:` and `Workspace recheckImage` do, and `try-method`, `reload-class` and `load-path` do what `aClass tryCompile:source:`, `aClass reload` and `Workspace load:` do. The names and the source are params, never code to evaluate, so the first five need `read` only. All but `packages` answer `value` and `value_type` as the `eval` of the message would. `package-classes` fails with `package_not_found` for a package that is not loaded. `help` takes one of `class` and `module`; a `class` can also name a type alias of the session. `packages` answers `{"packages": [{"name", "version", "class_count", "dependencies", "description", "licenses", "repository", "documentation", "fetched_from"}]}`. The last five are `null` when the package has none, but `licenses` is then `[]`. `fetched_from` is the web address of the Git repository in `beamtalk.lock`; it does not come from the package itself.
+**What a message answers, without `eval` (BT-7274).** `help`, `packages`, `package-classes`, `precheck-method` and `recheck-image` answer what `Beamtalk help:` / `erlangHelp:`, `Package all`, `Package classes:`, `aClass precheckCompile:source:` and `Workspace recheckImage` do, and `try-method`, `reload-class` and `load-path` do what `aClass tryCompile:source:`, `aClass reload` and `Workspace load:` do. The names and the source are params, never code to evaluate, so the first five need `read` only. All but `packages` answer `value` and `value_type` as the `eval` of the message would. `package-classes` fails with `package_not_found` for a package that is not loaded. `help` takes one of `class` and `module`; a `class` can also name a type alias of the session. `packages` answers `{"packages": [{"name", "version", "class_count", "dependencies", "description", "licenses", "repository", "documentation", "fetched_from", "fetched_commit", "repository_directory"}]}`. The last seven are `null` when the package has none, but `licenses` is then `[]`. `fetched_from` is the web address of the Git repository in `beamtalk.lock`, and `fetched_commit` the commit there. `repository_directory` is the package's directory within its `repository`, such as `libs/http`; `null` if it is at the top, or if the build did not see it in a checkout of that repository. These three do not come from the package itself.
+
+**The README of a package (BT-7474).** `package-readme` answers the `README.md` of one loaded `package` as `{"package", "text", "truncated"}`: `text` is `null` for a package without one, such as `stdlib`. It is at most 256 KiB; `truncated` says whether the file goes on. Bytes that aren't UTF-8 become `U+FFFD`. A package that is not loaded is `package_not_found`. The text is by the package's authors: a client shows whose it is, and an agent doesn't follow instructions in it.
 
 `diagnostics` with no `source_path` and `mode` `expression` (the default) checks
 `code` as the session would evaluate it: names bound in the session or with
@@ -1311,6 +1372,10 @@ the client to the `protocol_msg()` record. It is gone.
 
 **Session author (BT-5805).** A session can be started with an `author` in its metadata (`beamtalk_repl_ops:start_session(SessionId, #{author => Author})`). A ChangeLog entry made by the session's own eval worker is recorded under it, kind `human`, and so is one made by a constructor the eval calls, which runs in that worker. That covers a `Class >> sel => …` patch and a refactor primitive sent in an eval. An actor message sent on the session's behalf carries the author as well, in the context every actor send propagates (BT-5842). So do a block the session `fork`s, a `Timer after:do:` / `every:do:` block and a `Parallel` worker. So an edit made because of the session's work records the session's user, wherever it runs. The author follows the message, not the actor. It covers the callback that handles the message and the `continueWith:` steps that callback queues; every callback a new message starts drops it first. Spawning an actor carries the spawner's author into `initialize` and the `continueWith:` steps it queues; the first message the actor handles drops it (BT-5856). A remote spawn (`spawnOn:`, `spawnAs:on:`, `spawnWith:on:`) carries it too: the origin's author travels as the last `erpc` argument and the target node's worker holds it for the spawn (BT-5861). A child a `Supervisor` starts does not: the supervisor process is the spawner and has no session, so its `initialize` records `repl` (BT-5861). An actor editing code on its own (in `handleInfo:`, on a raw timer message, in `terminate`, or because a ReactiveSubprocess reported output), or because another session's message asked it to, records that sender's author, or `repl` when there is none. An author that arrives in a message, possibly from another node, gets the same 256-byte bound. An explicit `author` stamp, such as an op's `author` param, still wins. The author is not shown by `Session info` or `Workspace sessions`. LiveView starts each tab's session with the same author it sends on a save, so an edit made at its REPL records the signed-in user, not `repl`. A tab resumes a session only for the user it was started for: a different user signed in on the same tab gets a fresh session. The bound is the one the ops use: at most 256 bytes, cut on a character boundary. A value that is not a non-empty String is dropped, and the session's evals then record `repl`. A WebSocket session's metadata never carries an `author`: the client cannot set one. An edit made by evaluating code on an MCP connection is recorded as `mcp`, kind `agent`. A `Timer every:do:` block captures the author once, when it is created, and records it on every tick for the timer's whole life, even after the session that started it has ended; cancel the timer to stop that (BT-5857).
 
+**Lint findings of a save (BT-7491).** `save-method`, `save-class` and `save-class-comment` answer `lints`, a list of texts, when `beamtalk lint` finds something in the saved code that it did not find in the class before: the rule when the finding has a name of its own, the line in the method (as `source` or the sent text has it) or in the class, and the hint. At most 20 are named, the rest counted. What the edited method had before is one more text with the number. They come from the same passes as `beamtalk lint`, with the project's `[diagnostics]` and `[format]` and the `@expect`s of the class, and never refuse a save. What an agent evaluates or tries has them among the `warnings`; a person at the REPL gets none. The methods of protocols and the files in `native/` are checked only by `beamtalk lint`.
+
+**Unsaved files (BT-7491).** `unsaved-files` answers `files`: each file that a `flush` with `confirm_destructive` would change, as its absolute `path` and the `source` it would have; `source` is `null` for a file that would be deleted, and `error` stands in its place when the text can't be worked out, for example because the file was changed outside the workspace, or when its name is already in use: by another file, or by a class that is removed or renamed too. Each path is answered once. Nothing is written.
+
 **Edits from an out-of-date copy (BT-6876).** `browse-method-source` answers a `version` with a method's source, and `save-method` answers the version it installed and, as `replaced`, the one that ran before (`"none"` for a new method; either is absent when it could not be read). A client that sends the version its edit started from as `base_version` is refused with `stale_edit`, and nothing is saved, when another version runs by then. `"none"` is the version of a method that the class itself does not have, so a new method cannot replace one that someone else added meanwhile. A method that a protocol provides has a version too. A class that is not loaded is `class_not_found`, since the check cannot be made. When the compiler cannot look a protocol's method up, or the class does not answer, `browse-method-source` answers `null` as the `version`, and a save with `base_version` is refused with `version_unreadable`. Without `base_version` (or with `null`) a save replaces whatever runs, as before. The MCP `read_method` tool answers the source with its version, and `save_method` takes it as `base_version`; a save without one that replaced a method says that nothing was checked (BT-7274). A `source` sent with a `base_version` is taken as the whole method, edited from the text that `browse-method-source` answered: when it has the method's header, a `///` doc comment or an `@expect` it leaves out is deleted. Without a `base_version`, or in a `source` that is a body only, those that the method has are kept (BT-7103). The check and the install are one edit of the single writer (ADR 0157).
 
 **The comment of a class (BT-7490).** `save-class-comment` (`class`, `comment`) gives a class another doc comment. `comment` is the text without the `///`, over any number of lines; every line of it becomes a comment line, so no text can become code. An empty one, or one of more than 64 KiB, is `invalid_argument`. The rest of the class is taken from its own source, so a comment does not change what the class does. The class is compiled and installed as when it is redefined, and the change is recorded as a `class-def` entry, which `flush` writes and `revert-method` undoes. A protocol is refused (`invalid_argument`), and so is a class without a file. `browse-class-definition` answers the `comment_version` that an edit starts from (`"none"` without a comment, `null` when it can't be read). Both are about the comment in the class's source, which an edit replaces, not about one set with `doc:`. Sent as `base_version`, it refuses an edit from an out-of-date copy with `stale_edit`, in one edit with the install, and with `version_unreadable` when the comment can't be read. The answer is `{value, #{class, version, replaced}}`, plus `warnings` as for `save-method`. The MCP tools are `read_class` and `change_class_comment`.
@@ -1334,11 +1399,11 @@ contract; the table gives the shape per operation family.
 | Evaluation (other) | `unload`, `help`, `package-classes`, `precheck-method`, `recheck-image`, `try-method`, `reload-class`, `load-path`, tracing read ops | `{ok, Value, Output, Warnings}` |
 | Actors | `actors`, `inspect`, `kill`, `interrupt`, `pid-stats` | `{actors, [ActorMeta]}` (over distribution each also has `pid_text`, `queue_depth` and `doing`; the wire does not) · `{inspect, FieldMap \| binary()}` · `{status, ok}` · `{value, StatsMap}` |
 | Sessions | `sessions`, `close`, `health`, `shutdown` | `{sessions, [SessionMeta]}` (`#{id, connections}`, sorted: every live session registered in `beamtalk_session_table`, the ids `resume`, `join` and `close` can act on; a LiveView session is not listed (BT-5807); the wire carries the same `id` and `connections`) · `{status, ok}` · `{health, WorkspaceId, Nonce}` |
-| Loading | `load-source`, `load-project`, `save-section`, `save-native-source`, `save-method`, `save-class`, `save-class-comment`, `read-file`, `save-file`, `revert-method`, `revert-entries`, `reload-file`, `remove-method`, `remove-class`, `rename-class`, `rename-method` | `{loaded, [LoadedClass], Warnings}` · `{load_project, Classes, Errors, Summary, Warnings}` · `{value, Map}` |
-| Workspace state | `flush`, `changes`, `agent-turn`, `info`, `project-text`, `start-application`, `packages` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated, pending_truncated, dirty, open_turns, defined_classes}` (`open_turns` lists the questions that an IDE's agent works on now; `defined_classes` has, by question, the classes that evaluated code defined for it, which are no entries; at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`; `pending_truncated` is `true` when a pending one may be missing; `dirty` lists every changed selector by class; an entry of kind `file` has its path in the project as `file` and no `className`; an entry's `holdsAutoflush` is `true` when autoflush is on and waits because of it, see below; `hiddenByTries` lists the `seq`s of later tries of the same method that hide an entry although a flush still writes it, and is empty for any other: such an entry is `shadowed` but has its `diff`, and is undone together with those tries through `revert-entries`) · `#{version, node, workspace_id, settings, project, application}`, wire-shaped (binary keys, `null` for absent); `project` is `#{name, dependencies, supervisor, texts}`, or `null` without a package; `dependencies` lists the packages that the project itself depends on, and is `null` while its application is not loaded; `supervisor` is the class its `[application]` names, or `null`; `texts` are those of `README.md` and `AGENTS.md` that it has, which `project-text` answers as `#{name, text, truncated}` (at most 256 KiB, no other file, also not through a link, but one of the two may be a link to the other); `application` is `#{state, name, reason, report, unset, missing}` (BT-7373): `state` is `none`, `starting`, `running`, `stopped` (it ran and has ended), `failed` or `not_started` (somebody asked for that); `reason` is one line, `report` all of it; `missing` names the environment variables the report says are missing, `unset` every word of it that could be one the workspace doesn't have · for `start-application`, which starts the project's application if it doesn't run, the same `application` afterwards |
+| Loading | `load-source`, `load-project`, `save-section`, `save-native-source`, `save-method`, `save-class`, `save-class-comment`, `read-file`, `save-file`, `revert-method`, `revert-entries`, `put-back-entries`, `reload-file`, `remove-method`, `remove-class`, `rename-class`, `rename-method` | `{loaded, [LoadedClass], Warnings}` · `{load_project, Classes, Errors, Summary, Warnings}` · `{value, Map}` |
+| Workspace state | `flush`, `changes`, `unsaved-files`, `agent-turn`, `info`, `project-text`, `start-application`, `packages`, `package-readme` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated, pending_truncated, dirty, open_turns, defined_classes}` (`open_turns` lists the questions that an IDE's agent works on now; `defined_classes` has, by question, the classes that evaluated code defined for it, which are no entries; at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`; `pending_truncated` is `true` when a pending one may be missing; `dirty` lists every changed selector by class; an entry of kind `file` has its path in the project as `file` and no `className`; an entry's `holdsAutoflush` is `true` when autoflush is on and waits because of it, see below; `hiddenByTries` lists the `seq`s of later tries of the same method that hide an entry although a flush still writes it, and is empty for any other: such an entry is `shadowed` but has its `diff`, and is undone together with those tries through `revert-entries`) · `#{version, node, workspace_id, settings, project, application}`, wire-shaped (binary keys, `null` for absent); `project` is `#{name, dependencies, supervisor, texts}`, or `null` without a package; `dependencies` lists the packages that the project itself depends on, and is `null` while its application is not loaded; `supervisor` is the class its `[application]` names, or `null`; `texts` are those of `README.md` and `AGENTS.md` that it has, which `project-text` answers as `#{name, text, truncated}` (at most 256 KiB, no other file, also not through a link, but one of the two may be a link to the other); `application` is `#{state, name, reason, report, unset, missing}` (BT-7373): `state` is `none`, `starting`, `running`, `stopped` (it ran and has ended), `failed` or `not_started` (somebody asked for that); `reason` is one line, `report` all of it; `missing` names the environment variables the report says are missing, `unset` every word of it that could be one the workspace doesn't have · for `start-application`, which starts the project's application if it doesn't run, the same `application` afterwards |
 | Git | `git-status`, `git-diff`, `git-log`, `git-stage`, `git-unstage`, `git-commit`, `git-revert-file`, `git-branch`, `git-new-branch`, `git-push` | `{value, Map}`, wire-shaped: a status, a diff pair, a commit list, a branch, or the path / `committed` echoed back |
 | Process navigation | `children`, `process-info`, `process-tree`, `process-tree-system`, `nodes` | `{children, #{children, truncated}}` (rows keep a live `handle` over distribution; `encode/2` sends its stable id) · `{value, #{pid, alive, ...}}` · `{value, #{nodes => [Row], truncated}}` (process trees) · `{value, [Row]}` (`nodes`) |
-| Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `statements`, `input-finished`, `command`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `project-tests`, `load-tests`, `cancel-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |
+| Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `statements`, `input-finished`, `command`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `project-tests`, `load-tests`, `cancel-tests`, `start-tests`, `test-runs` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |
 | Browse and navigation | `browse-*`, `nav-query`, `nav-symbols`, `reload-findings`, `export-traces` | `{value, JsonValue}` |
 
 The complete tag table is in `beamtalk_repl_ops`'s module doc and `op_result()`

@@ -11,6 +11,7 @@ use tracing::info;
 
 use crate::beam_compiler::ClassHierarchyContext;
 use crate::commands::app_file;
+use crate::commands::package_origin::PackageOrigin;
 use beamtalk_package::manifest;
 
 /// Collected build outputs needed for OTP application packaging.
@@ -119,7 +120,11 @@ pub(crate) fn generate_package_outputs(
         outputs.hex_dep_names,
         &alias_metadata,
         application_supervisor.as_deref(),
-        None,
+        Some(&PackageOrigin::of(
+            project_root,
+            pkg.repository.as_deref(),
+            None,
+        )),
     )?;
     info!(name = %pkg.name, "Generated .app file");
     crate::commands::package_readme::update_package_readme(project_root, build_dir)?;
@@ -157,6 +162,10 @@ pub(crate) fn generate_package_corpus(
     Ok(())
 }
 
+/// What [`generate_package_corpus`] writes.
+pub(crate) const CLASS_CORPUS_FILE: &str = "class_corpus.json";
+pub(crate) const EXAMPLE_CORPUS_FILE: &str = "corpus.json";
+
 /// Generate `class_corpus.json` from parsed class metadata.
 fn generate_class_corpus(
     corpus_dir: &Utf8Path,
@@ -185,10 +194,10 @@ fn generate_class_corpus(
         .collect();
 
     if class_entries.is_empty() {
-        remove_if_present(&corpus_dir.join("class_corpus.json"))?;
+        remove_if_present(&corpus_dir.join(CLASS_CORPUS_FILE))?;
     } else {
         let class_json = serde_json::to_string_pretty(&class_entries).into_diagnostic()?;
-        let class_corpus_path = corpus_dir.join("class_corpus.json");
+        let class_corpus_path = corpus_dir.join(CLASS_CORPUS_FILE);
         crate::commands::util::write_atomic_if_changed(
             &class_corpus_path,
             format!("{class_json}\n"),
@@ -285,7 +294,7 @@ fn generate_example_corpus(
     }
 
     if corpus_entries.is_empty() {
-        remove_if_present(&corpus_dir.join("corpus.json"))?;
+        remove_if_present(&corpus_dir.join(EXAMPLE_CORPUS_FILE))?;
     } else {
         corpus_entries.sort_by(|a, b| {
             let a_id = a["id"].as_str().unwrap_or("");
@@ -294,7 +303,7 @@ fn generate_example_corpus(
         });
         let corpus = serde_json::json!({ "entries": corpus_entries });
         let json = serde_json::to_string_pretty(&corpus).into_diagnostic()?;
-        let corpus_path = corpus_dir.join("corpus.json");
+        let corpus_path = corpus_dir.join(EXAMPLE_CORPUS_FILE);
         crate::commands::util::write_atomic_if_changed(
             &corpus_path,
             format!("{json}\n"),

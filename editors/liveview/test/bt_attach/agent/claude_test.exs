@@ -286,6 +286,8 @@ defmodule BtAttach.Agent.ClaudeTest do
           {"mcp__beamtalk__load_file", %{"path" => "x.bt", "class" => "Account"}, "load file",
            "x.bt"},
           {"mcp__beamtalk__test", %{"class" => "ATest", "file" => "b.bt"}, "test", "ATest, b.bt"},
+          {"mcp__beamtalk__test_result", %{"run" => 3}, "test result", "run 3"},
+          {"mcp__beamtalk__test_result", %{}, "test result", ""},
           {"mcp__beamtalk__new_tool", %{"class" => "Account"}, "new tool", ""},
           {"ToolSearch", %{"query" => "issue comments"}, "look up tools", "issue comments"},
           {"Read", %{"file_path" => "/p/a.bt"}, "read", "/p/a.bt"},

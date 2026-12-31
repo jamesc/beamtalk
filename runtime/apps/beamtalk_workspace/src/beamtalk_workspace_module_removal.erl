@@ -14,6 +14,9 @@ longer has (`beamtalk_workspace_dependency_sync`).
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
+%% How many processes ask others at once. Each may hold the stack of one as text.
+-define(ASKING_AT_ONCE, 200).
+
 -export([
     module_to_class_name_map/0,
     remove_class/2,
@@ -248,16 +251,17 @@ Those of `users/1` that a process has as its behaviour callbacks, such as an act
 with the module until it is started again.
 """.
 -spec actors([module()]) -> #{module() => binary()}.
+actors([]) ->
+    #{};
 actors(Modules) ->
-    #{
-        M => process_text(Pid)
-     || Modules =/= [],
-        Pid <- processes(),
-        {{dictionary, '$initial_call'}, {M, _, _}} <- [
-            erlang:process_info(Pid, {dictionary, '$initial_call'})
-        ],
-        lists:member(M, Modules)
-    }.
+    in_processes(Modules, fun() ->
+        fun(Pid) ->
+            case erlang:process_info(Pid, {dictionary, '$initial_call'}) of
+                {{dictionary, '$initial_call'}, {M, _, _}} -> [M || lists:member(M, Modules)];
+                _ -> []
+            end
+        end
+    end).
 
 -doc """
 The end of a warning about the old `Modules` of classes that are in other ones now, and that
@@ -279,29 +283,29 @@ old_module_advice(Modules) ->
     ].
 
 %% The stack as text is the one way to see all of its frames and the terms in them, and it copies
-%% nothing of the process. In a process of its own, so that the caller is looked at too: a method
-%% of the old code can have asked for the sync.
+%% nothing of the process.
 -spec running([module()]) -> #{module() => binary()}.
 running([]) ->
     #{};
 running(Modules) ->
-    Caller = self(),
-    Tag = make_ref(),
-    {Scanner, Ref} = spawn_monitor(fun() -> Caller ! {Tag, scan_stacks(Modules)} end),
-    receive
-        {Tag, Found} ->
-            true = demonitor(Ref, [flush]),
-            Found;
-        %% When in doubt, a module stays.
-        {'DOWN', Ref, process, Scanner, _} ->
-            maps:from_keys(Modules, <<"a process">>)
-    end.
+    in_processes(Modules, fun() ->
+        Patterns = stack_patterns(Modules),
+        fun(Pid) ->
+            case erlang:process_info(Pid, backtrace) of
+                {backtrace, Stack} ->
+                    [M || {M, Pattern} <- Patterns, binary:match(Stack, Pattern) =/= nomatch];
+                undefined ->
+                    []
+            end
+        end
+    end).
 
--spec scan_stacks([module()]) -> #{module() => binary()}.
-scan_stacks(Modules) ->
+%% What a stack has of each module that it needs.
+-spec stack_patterns([module()]) -> [{module(), binary:cp()}].
+stack_patterns(Modules) ->
     %% The VM writes `('bt@a@b':method/1 + 8)` for a frame and `#Fun<bt@a@b.0.1>` for a block, and
     %% quotes only some names. The class of a value is among what its map has.
-    Patterns = [
+    [
         {M,
             binary:compile_pattern([
                 <<"('", Name/binary, "':">>,
@@ -314,15 +318,62 @@ scan_stacks(Modules) ->
                 ]
             ])}
      || M <- Modules, Name <- [atom_to_binary(M)]
-    ],
-    #{
-        M => process_text(Pid)
-     || Pid <- processes(),
-        Pid =/= self(),
-        {backtrace, Stack} <- [erlang:process_info(Pid, backtrace)],
-        {M, Pattern} <- Patterns,
-        binary:match(Stack, Pattern) =/= nomatch
-    }.
+    ].
+
+%% Those of `Modules` that something finds in a process, each with that one. `Prepare` makes what
+%% looks at a process, and is not run by the caller: a module can be gone meanwhile. The caller is
+%% looked at too: a method of the old code can have asked for the sync.
+%%
+%% A process answers `process_info/2` once it is scheduled, and who asked waits for that. So many
+%% ask at once: with one after the other, a busy machine takes a turn of its scheduler for each
+%% process (BT-7472).
+-spec in_processes([module()], fun(() -> fun((pid()) -> [module()]))) ->
+    #{module() => binary()}.
+in_processes(Modules, Prepare) ->
+    %% None of those that ask is among them.
+    Shares = shares(processes()),
+    Collector = ask(fun() ->
+        Uses = Prepare(),
+        Answers = [answer_of(A) || A <- [ask(fun() -> found_in(S, Uses) end) || S <- Shares]],
+        case lists:member(unknown, Answers) of
+            true -> unknown;
+            false -> lists:append(Answers)
+        end
+    end),
+    case answer_of(Collector) of
+        %% When in doubt, a module stays.
+        unknown -> maps:from_keys(Modules, <<"a process">>);
+        Found -> #{M => process_text(Pid) || {M, Pid} <- lists:sort(Found)}
+    end.
+
+%% `Pids`, dealt out to those that ask at once.
+-spec shares([pid()]) -> [[pid()]].
+shares(Pids) ->
+    Dealt = lists:zip(Pids, [N rem ?ASKING_AT_ONCE || N <- lists:seq(1, length(Pids))]),
+    maps:values(maps:groups_from_list(fun({_, N}) -> N end, fun({Pid, _}) -> Pid end, Dealt)).
+
+-spec found_in([pid()], fun((pid()) -> [module()])) -> [{module(), pid()}].
+found_in(Pids, Uses) ->
+    [{M, Pid} || Pid <- Pids, M <- Uses(Pid)].
+
+%% Has a process of its own find out what `Fun` returns, for `answer_of/1`.
+-spec ask(fun(() -> [{module(), pid()}] | unknown)) -> {reference(), reference()}.
+ask(Fun) ->
+    Asker = self(),
+    Tag = make_ref(),
+    {_, Ref} = spawn_monitor(fun() -> Asker ! {Tag, Fun()} end),
+    {Tag, Ref}.
+
+%% `unknown` if the process was ended before it had the answer.
+-spec answer_of({reference(), reference()}) -> [{module(), pid()}] | unknown.
+answer_of({Tag, Ref}) ->
+    receive
+        {Tag, Answer} ->
+            true = demonitor(Ref, [flush]),
+            Answer;
+        {'DOWN', Ref, process, _, _} ->
+            unknown
+    end.
 
 %% The classes that are in the module now. One that another module took over is not its any more.
 -spec classes_in(module()) -> [atom()].

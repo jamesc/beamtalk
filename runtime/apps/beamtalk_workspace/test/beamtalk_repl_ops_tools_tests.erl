@@ -26,6 +26,7 @@ tools_ops_test_() ->
         {"packages answers what Package all and named: do", fun packages_answers_details/0},
         {"package-classes answers what Package classes: does",
             fun package_classes_answers_as_message/0},
+        {"package-readme answers the text", fun package_readme_answers_the_text/0},
         {"precheck-method reports without installing", fun precheck_installs_nothing/0},
         {"recheck-image answers what Workspace recheckImage does",
             fun recheck_image_answers_as_message/0},
@@ -233,7 +234,9 @@ packages_answers_details() ->
             <<"licenses">> := [<<"Apache-2.0">>],
             <<"repository">> := <<"https://", _/binary>>,
             <<"documentation">> := <<"https://", _/binary>>,
-            <<"fetched_from">> := null
+            <<"fetched_from">> := null,
+            <<"fetched_commit">> := null,
+            <<"repository_directory">> := null
         },
         Stdlib
     ),
@@ -250,6 +253,46 @@ package_classes_answers_as_message() ->
         {error, #beamtalk_error{kind = package_not_found, selector = 'classes:'}},
         request(<<"package-classes">>, #{<<"package">> => <<"noSuchPackage">>})
     ).
+
+package_readme_answers_the_text() ->
+    Read = fun(Name) -> request(<<"package-readme">>, #{<<"package">> => Name}) end,
+    ?assertEqual(
+        {value, #{
+            <<"package">> => <<"stdlib">>, <<"text">> => null, <<"truncated">> => false
+        }},
+        Read(<<"stdlib">>)
+    ),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = package_not_found}}, Read(<<"noSuchPackage">>)
+    ),
+    Dir = beamtalk_test_fs:tmp_dir("package_readme"),
+    App = bt_fake_ops_readme_pkg,
+    Name = atom_to_binary(App),
+    Env = [{type_aliases, [#{name => 'J', internal => false}]}],
+    Spec = {application, App, [{vsn, "1.0.0"}, {modules, []}, {env, Env}]},
+    ok = file:write_file(
+        filename:join(Dir, "bt_fake_ops_readme_pkg.app"), io_lib:format("~tp.~n", [Spec])
+    ),
+    true = code:add_patha(Dir),
+    try
+        ok = application:load(App),
+        ok = file:write_file(filename:join(Dir, "README.md"), <<"# Ok ", 255, "\n">>),
+        ?assertEqual(
+            {value, #{
+                <<"package">> => Name,
+                <<"text">> => <<"# Ok \x{FFFD}\n"/utf8>>,
+                <<"truncated">> => false
+            }},
+            Read(Name)
+        ),
+        ok = file:write_file(filename:join(Dir, "README.md"), binary:copy(<<"a">>, 300_000)),
+        {value, #{<<"text">> := Start, <<"truncated">> := true}} = Read(Name),
+        ?assertEqual(262_144, byte_size(Start))
+    after
+        _ = application:unload(App),
+        _ = code:del_path(Dir),
+        beamtalk_test_fs:rm_rf(Dir)
+    end.
 
 precheck_installs_nothing() ->
     define_class(<<"ToolsOpsPrecheck">>),
@@ -343,6 +386,7 @@ missing_params() ->
         end
      || {Op, Param} <- [
             {<<"package-classes">>, <<"package">>},
+            {<<"package-readme">>, <<"package">>},
             {<<"precheck-method">>, <<"class">>},
             {<<"try-method">>, <<"class">>},
             {<<"reload-class">>, <<"class">>},
@@ -377,6 +421,7 @@ lookups_make_no_atoms() ->
             {<<"help">>, fun(N) -> #{<<"module">> => N} end},
             {<<"help">>, fun(N) -> #{<<"module">> => <<"lists">>, <<"selector">> => N} end},
             {<<"package-classes">>, fun(N) -> #{<<"package">> => N} end},
+            {<<"package-readme">>, fun(N) -> #{<<"package">> => N} end},
             {<<"precheck-method">>, fun(N) ->
                 #{<<"class">> => N, <<"selector">> => <<"v">>, <<"source">> => <<"1">>}
             end}

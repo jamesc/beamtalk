@@ -68,7 +68,7 @@ defmodule BtAttach.HelpText do
   defp body(["  " <> signature]), do: [fenced("signatures", [signature])]
 
   defp body(["  " <> signature, "" | comment]),
-    do: [fenced("signatures", [signature]) | comment(comment)]
+    do: [fenced("signatures", [signature]) | comment(as_written(comment))]
 
   # A class: its comment, then its methods. Those are found from the end, since the
   # comment can have any line.
@@ -77,8 +77,25 @@ defmodule BtAttach.HelpText do
     {class_side, lines} = take_methods(lines, "Class methods:")
     {instance_side, lines} = take_methods(lines, "Instance methods:")
 
-    comment(Enum.reverse(lines)) ++
+    comment(as_written(Enum.reverse(lines))) ++
       instance_side ++ class_side ++ Enum.map(Enum.reverse(ends), &closing/1)
+  end
+
+  # The list `See also:` at the end of a comment is made of its `@see` lines
+  # (`beamtalk_doc_see.erl`), which `DocFormat` makes links of.
+  defp as_written(lines) do
+    with {[_ | _] = sees, ["See also:" | rest]} <-
+           lines |> Enum.reverse() |> Enum.split_while(&String.starts_with?(&1, "  ")) do
+      sees = for see <- unindented(Enum.reverse(sees)), do: "@see " <> as_written_line(see)
+      Enum.reverse(rest) ++ sees
+    else
+      _ -> lines
+    end
+  end
+
+  defp as_written_line(see) do
+    see = Regex.replace(~r/^([A-Z]\w*(?: class)?) >> (?=\S)/, see, "\\1#")
+    Regex.replace(~r/^([A-Z]\w*(?:(?: class)?#\S+)?) - (.*)$/, see, "\\1 (\\2)")
   end
 
   defp comment(lines) do

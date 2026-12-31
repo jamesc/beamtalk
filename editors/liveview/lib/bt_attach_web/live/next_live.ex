@@ -48,6 +48,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.ProjectApplication
   alias BtAttachWeb.Live.Next.Review
+  alias BtAttachWeb.Live.Next.Settings
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.Next.Structure
   alias BtAttachWeb.Live.Next.TestFiles
@@ -78,7 +79,9 @@ defmodule BtAttachWeb.NextLive do
     processes: :objects,
     transcript: :objects,
     changes: :changes,
-    # Not `:tests`, as the view is a class of the page's body, and `tests` is one already.
+    # Not `:settings` and `:tests`: the view is a class of the page's body, and those are
+    # classes already.
+    settings: :setup,
     tests: :testing,
     test_class: :testing
   }
@@ -110,6 +113,7 @@ defmodule BtAttachWeb.NextLive do
         list_open: false,
         # The address without what follows a `?`, and whether the page there is closed.
         path: nil,
+        address: nil,
         closed: false,
         code_stale: false,
         loading: false,
@@ -128,6 +132,7 @@ defmodule BtAttachWeb.NextLive do
       |> assign(Tests.init_assigns())
       |> assign(TestFiles.init_assigns())
       |> assign(Agent.init_assigns())
+      |> assign(Settings.init_assigns())
       |> assign(Home.init_assigns())
       |> assign(ProjectApplication.init_assigns())
 
@@ -222,10 +227,11 @@ defmodule BtAttachWeb.NextLive do
   @impl true
   def handle_params(params, uri, socket) do
     {closed, params} = Map.pop(params, "page")
-    path = URI.parse(uri).path
+    %{path: path, query: query} = URI.parse(uri)
     a = socket.assigns
     only? = a.path == path and a.closed != (closed == "closed")
-    socket = assign(socket, path: path, closed: closed == "closed")
+    address = if query, do: "#{path}?#{query}", else: path
+    socket = assign(socket, path: path, address: address, closed: closed == "closed")
     # What lies over the page goes all the same.
     if only?,
       do: {:noreply, socket |> assign(:list_open, false) |> Find.close()},
@@ -249,6 +255,8 @@ defmodule BtAttachWeb.NextLive do
      |> Structure.close()
      |> Crashes.look()
      |> clear_unread()
+     # Also without the project: what is set here isn't the project's.
+     |> settings(place)
      |> Code.forget_package()
      |> read()
      |> Home.keep()
@@ -274,6 +282,9 @@ defmodule BtAttachWeb.NextLive do
         object: nil,
         processes: nil
       )
+
+  defp settings(socket, :settings), do: socket |> Settings.show() |> title("Settings")
+  defp settings(socket, _place), do: Settings.leave(socket)
 
   # Read what the current place shows. Called again whenever the image changed.
   defp read(%{assigns: %{attached: false}} = socket), do: socket
@@ -365,6 +376,7 @@ defmodule BtAttachWeb.NextLive do
   defp read(socket, :processes, _params),
     do: socket |> Objects.load_processes() |> title("Processes")
 
+  defp read(socket, :settings, _params), do: socket
   defp read(socket, :transcript, _params), do: title(socket, "Transcript")
 
   defp read(socket, :changes, _params),
@@ -439,6 +451,11 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("draft", %{"source" => source}, socket),
     do: {:noreply, Code.keep_draft(socket, source)}
+
+  # What was typed while the page had no connection.
+  # The answer lets the browser tab forget its copy.
+  def handle_event("draft_kept", draft, %{assigns: %{role: :owner}} = socket),
+    do: {:reply, %{}, Code.take_draft(socket, draft)}
 
   def handle_event("discard_draft", %{"key" => key}, socket) when is_binary(key),
     do: {:noreply, Code.discard_draft(socket, key)}
@@ -576,6 +593,12 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("agent_" <> event, params, socket),
     do: {:noreply, Agent.event(socket, event, params)}
 
+  def handle_event("settings", _params, socket),
+    do: {:noreply, push_patch(socket, to: Paths.settings())}
+
+  def handle_event("settings_" <> event, params, socket),
+    do: {:noreply, Settings.event(socket, event, params)}
+
   def handle_event("work_clear", _params, socket),
     do: {:noreply, Work.clear(socket)}
 
@@ -703,6 +726,9 @@ defmodule BtAttachWeb.NextLive do
       do: {:noreply, Changes.undo_shown(socket, turn)}
 
   def handle_event("undo_agent", _params, socket), do: {:noreply, Changes.undo_agent(socket)}
+
+  def handle_event("put_back", _params, %{assigns: %{role: :owner}} = socket),
+    do: {:noreply, Changes.put_back_shown(socket)}
 
   def handle_event("show_file", %{"path" => path}, socket) when is_binary(path),
     do: {:noreply, Files.toggle(socket, path)}
@@ -1223,7 +1249,7 @@ defmodule BtAttachWeb.NextLive do
   # and sends the same name.
   defp method(assigns) do
     ~H"""
-    <.doc :if={!@editing} text={@method.doc} try={@try} rows={@rows} />
+    <.doc :if={!@editing} text={@method.doc} try={@try} rows={@rows} methods={@method.see} />
     <.editor :if={@editing} editing={@editing} error={@error} running={@running} />
     <.code
       :if={@method.source && !@editing}
@@ -1381,6 +1407,7 @@ defmodule BtAttachWeb.NextLive do
       phx-change="draft"
       phx-hook="KeyboardShortcuts"
       data-shortcuts={Jason.encode!(%{"mod+s" => "submit"})}
+      data-draft={Jason.encode!(@editing.start)}
       data-from={About.edited(@editing)}
     >
       <div
@@ -1403,9 +1430,7 @@ defmodule BtAttachWeb.NextLive do
         >{Phoenix.HTML.Form.normalize_value("textarea", @editing.text)}</textarea>
         <div id={"edit-host-#{@editing.rev}"} class="cm-host" phx-update="ignore"></div>
       </div>
-      <.trouble :if={@error}>
-        Not accepted, the old code is still running. <.words text={@error} />
-      </.trouble>
+      <.trouble :if={@error} phx-no-format>Not accepted, the old code is still running. <.words text={@error} /></.trouble>
       <div :if={@running} class="running" role="status">
         <p class="amber">{moved_on_text(@running)}</p>
         <.code :if={@running.lines != []} lines={@running.lines} label="The code that runs now" />
@@ -1452,6 +1477,7 @@ defmodule BtAttachWeb.NextLive do
       phx-change="draft"
       phx-hook="KeyboardShortcuts"
       data-shortcuts={Jason.encode!(%{"mod+s" => "submit"})}
+      data-draft={Jason.encode!(@editing.start)}
     >
       <textarea
         id={"edit-src-#{@editing.rev}"}

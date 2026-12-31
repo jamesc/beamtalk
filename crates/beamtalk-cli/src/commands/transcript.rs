@@ -10,7 +10,7 @@
 //! to poll the `TranscriptStream` actor's ring buffer.
 
 use beamtalk_cli::env::BeamtalkPaths;
-use beamtalk_process::errln;
+use beamtalk_process::{errln, styled::AsIs};
 use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::Arc;
@@ -137,7 +137,7 @@ fn print_entry(entry: &str) -> Result<bool> {
     // Entries may contain newline characters; print as-is for faithful output
     // Written and flushed at once, so a closed pipe is seen here: the stream
     // has no end of its own.
-    match beamtalk_process::console::try_out(format_args!("{entry}")) {
+    match beamtalk_process::console::try_out(format_args!("{}", AsIs(entry))) {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == ErrorKind::BrokenPipe => Ok(false),
         Err(e) => Err(miette!("Error writing to stdout: {e}")),

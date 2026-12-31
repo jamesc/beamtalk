@@ -108,6 +108,27 @@ fn test_io_timeout() -> Duration {
     })
 }
 
+/// The request that runs the tests of `class`, of `file`, or all.
+pub fn test_request(
+    class: Option<&str>,
+    file: Option<&str>,
+    profile: bool,
+    property: &PropertyOptions,
+) -> serde_json::Value {
+    let request = match (class, file) {
+        (Some(class), _) => RequestBuilder::test_class(class),
+        (_, Some(file)) => RequestBuilder::test_file(file),
+        _ if property.replay.is_some() => RequestBuilder::test_replay(),
+        _ => RequestBuilder::test_all(),
+    };
+    let request = RequestBuilder::with_property_options(request, property);
+    if profile {
+        RequestBuilder::profiled(request)
+    } else {
+        request
+    }
+}
+
 /// Pure parse of the `BEAMTALK_MCP_TEST_TIMEOUT` value (seconds); unset,
 /// unparsable and zero all fall back to the 120 s default.
 fn parse_test_io_timeout(raw: Option<&str>) -> Duration {
@@ -222,6 +243,21 @@ impl std::fmt::Debug for ReplClient {
 /// How long [`ReplClient::abandon`] waits for the `interrupted` reply of a
 /// request it has just told the server to stop.
 const ABANDON_GRACE: Duration = Duration::from_secs(2);
+
+/// The ids of the requests in flight that `interrupt` stops. One that waits for a test run isn't
+/// among them: it doesn't stop the run (BT-7497).
+fn interruptible(conn: &Connection) -> Vec<String> {
+    conn.in_flight()
+        .into_iter()
+        .filter(|(_, op)| {
+            !matches!(
+                op.as_str(),
+                "interrupt" | "cancel-tests" | "test-runs" | "close"
+            )
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
 
 /// Ops the server serialises per connection even when it runs the others as
 /// jobs: an eval holds the session's one eval slot (`eval_busy` otherwise).
@@ -866,6 +902,11 @@ impl ReplClient {
         self.send(&RequestBuilder::package_classes(package)).await
     }
 
+    /// Send a `package-readme` operation. The package's authors wrote the text.
+    pub async fn package_readme(&self, package: &str) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::package_readme(package)).await
+    }
+
     /// Send a `save-class` operation: create a class from source at a path
     /// (BT-5203). Uses [`send`](Self::send) (never resent: not a read-only op), like [`save_method`](Self::save_method).
     /// The new class is recorded as an agent's (ADR 0082).
@@ -975,12 +1016,7 @@ impl ReplClient {
         if !conn.request_jobs() {
             return self.interrupt_second_connection().await;
         }
-        let mut targets: Vec<String> = conn
-            .in_flight()
-            .into_iter()
-            .filter(|(_, op)| !matches!(op.as_str(), "interrupt" | "cancel-tests" | "close"))
-            .map(|(id, _)| id)
-            .collect();
+        let mut targets = interruptible(&conn);
         targets.sort();
         let requests: Vec<serde_json::Value> = if targets.is_empty() {
             vec![RequestBuilder::interrupt()]
@@ -1015,6 +1051,11 @@ impl ReplClient {
             }
         }
         first_failure.unwrap_or_else(|| Err("no interrupt was sent".to_string()))
+    }
+
+    /// Whether a request is in flight that [`interrupt`](Self::interrupt) stops.
+    pub fn evaluates(&self) -> bool {
+        !interruptible(&self.conn()).is_empty()
     }
 
     /// The out-of-band interrupt for a connection that did not opt in to
@@ -1103,46 +1144,63 @@ impl ReplClient {
             .await
     }
 
-    /// Send a test operation: run `BUnit` tests for a class, a source file, or
-    /// everything. Uses [`send_with_timeout`](Self::send_with_timeout) (never
-    /// resent: not a read-only op) — tests may have side effects, and a retry
-    /// could run the same suite twice. Uses the extended test timeout (default
-    /// 120 s, configurable via `BEAMTALK_MCP_TEST_TIMEOUT`).
-    ///
-    /// With `profile` the reply's results also carry a `profile` report of the
-    /// methods the run spent its time in (BT-6061). Runs with the property options of ADR 0163 decision 3
-    /// (`propertySeed`, `propertyCases`, `propertyReplay`): `class` or `file`
-    /// scope the run, neither runs everything. With a replay token the run is
-    /// the one test the token names, so no scope is given.
-    pub async fn test_run(
-        &self,
-        class: Option<&str>,
-        file: Option<&str>,
-        profile: bool,
-        property: &PropertyOptions,
-    ) -> Result<ReplResponse, String> {
-        let request = match (class, file) {
-            (Some(class), _) => RequestBuilder::test_class(class),
-            (_, Some(file)) => RequestBuilder::test_file(file),
-            _ if property.replay.is_some() => RequestBuilder::test_replay(),
-            _ => RequestBuilder::test_all(),
-        };
-        let request = RequestBuilder::with_property_options(request, property);
-        self.send_test(request, profile).await
+    /// Run the tests of [`test_request`] and answer with their result. Uses
+    /// [`send_with_timeout`](Self::send_with_timeout) (never resent: not a read-only op): tests
+    /// may have side effects, and a retry could run the same suite twice. Waits for up to
+    /// [`test_io_timeout`].
+    pub async fn run_tests(&self, request: &serde_json::Value) -> Result<ReplResponse, String> {
+        self.send_with_timeout(request, test_io_timeout()).await
     }
 
-    /// Send a `test` / `test-all` request once, marked profiled when asked.
-    async fn send_test(
+    /// Start a test run that the workspace keeps (BT-7497), and answer at once. `request`
+    /// is a [`test_request`]. The run ends when `run` is cancelled and,
+    /// unless `keep_running`, when this client's connection ends.
+    pub async fn start_tests(
         &self,
-        request: serde_json::Value,
-        profile: bool,
+        run: &str,
+        request: &serde_json::Value,
+        keep_running: bool,
     ) -> Result<ReplResponse, String> {
-        let request = if profile {
-            RequestBuilder::profiled(request)
-        } else {
-            request
-        };
-        self.send_with_timeout(&request, test_io_timeout()).await
+        self.send(&RequestBuilder::start_tests(request, run, keep_running))
+            .await
+    }
+
+    /// What the workspace knows of the test run `number`, without waiting.
+    pub async fn kept_test_run(&self, number: u64) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::test_run(number, 0)).await
+    }
+
+    /// Wait for the end of the test run `number`, for up to [`test_io_timeout`].
+    pub async fn wait_for_test_run(&self, number: u64) -> Result<ReplResponse, String> {
+        let wait = test_io_timeout();
+        let wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+        self.send_with_timeout(
+            &RequestBuilder::test_run(number, wait_ms),
+            wait + REPL_IO_TIMEOUT,
+        )
+        .await
+    }
+
+    /// The last test runs of the workspace.
+    pub async fn kept_test_runs(&self) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::test_runs()).await
+    }
+
+    /// Stop the test run that was started under the name `run`.
+    pub async fn cancel_tests(&self, run: &str) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::cancel_tests(run)).await
+    }
+
+    /// Say that this connection doesn't want the test run any more that it asked for under the name
+    /// `run`. That stops it, unless another one wants it.
+    pub async fn leave_tests(&self, run: &str) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::leave_tests(run)).await
+    }
+
+    /// Send an `unsaved-files` operation: the files that a `flush` would change, with the
+    /// text each would have.
+    pub async fn unsaved_files(&self) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::unsaved_files()).await
     }
 
     /// Send a `changes` operation: the workspace's `ChangeLog` entries.
@@ -1945,7 +2003,10 @@ mod tests {
         let mcp = BeamtalkMcp::new(Arc::clone(&client), PathPolicy::Unconfined);
         let result = mcp
             .list_packages(rmcp::handler::server::wrapper::Parameters(
-                crate::server::ListPackagesParams { detail: true },
+                crate::server::ListPackagesParams {
+                    detail: true,
+                    readme: None,
+                },
             ))
             .await
             .map_err(|e| e.message)?;
@@ -2739,7 +2800,12 @@ mod tests {
             let client = Arc::clone(&client);
             tokio::spawn(async move {
                 client
-                    .test_run(None, None, false, &PropertyOptions::default())
+                    .run_tests(&test_request(
+                        None,
+                        None,
+                        false,
+                        &PropertyOptions::default(),
+                    ))
                     .await
             })
         };
@@ -2774,7 +2840,12 @@ mod tests {
             let client = Arc::clone(&client);
             tokio::spawn(async move {
                 client
-                    .test_run(None, None, false, &PropertyOptions::default())
+                    .run_tests(&test_request(
+                        None,
+                        None,
+                        false,
+                        &PropertyOptions::default(),
+                    ))
                     .await
             })
         };
@@ -2906,7 +2977,12 @@ mod tests {
         );
 
         let resp = client
-            .test_run(None, None, false, &PropertyOptions::default())
+            .run_tests(&test_request(
+                None,
+                None,
+                false,
+                &PropertyOptions::default(),
+            ))
             .await
             .unwrap();
         assert!(
@@ -2941,12 +3017,12 @@ mod tests {
         assert!(!load_resp.is_error(), "load: {:?}", load_resp.error);
 
         let resp = client
-            .test_run(
+            .run_tests(&test_request(
                 Some("ArithmeticTest"),
                 None,
                 true,
                 &PropertyOptions::default(),
-            )
+            ))
             .await
             .unwrap();
         assert!(!resp.is_error(), "test should succeed: {:?}", resp.error);
@@ -2957,12 +3033,12 @@ mod tests {
 
         // Not asked for: no profile.
         let plain = client
-            .test_run(
+            .run_tests(&test_request(
                 Some("ArithmeticTest"),
                 None,
                 false,
                 &PropertyOptions::default(),
-            )
+            ))
             .await
             .unwrap();
         assert!(plain.results.expect("results").get("profile").is_none());
@@ -2992,7 +3068,7 @@ mod tests {
         // tests (`test_test_all` runs every loaded test), so every request is
         // made first, the class is unloaded, and only then is anything asserted.
         let seeded = client
-            .test_run(
+            .run_tests(&test_request(
                 Some("McpPropertyReplayTest"),
                 None,
                 false,
@@ -3001,7 +3077,7 @@ mod tests {
                     cases: Some(50),
                     replay: None,
                 },
-            )
+            ))
             .await
             .unwrap();
         let token = seeded
@@ -3012,7 +3088,7 @@ mod tests {
             .and_then(|rest| rest.split('"').next())
             .map(str::to_string);
         let replayed = client
-            .test_run(
+            .run_tests(&test_request(
                 None,
                 None,
                 false,
@@ -3020,11 +3096,11 @@ mod tests {
                     replay: token.clone(),
                     ..PropertyOptions::default()
                 },
-            )
+            ))
             .await
             .unwrap();
         let refused = client
-            .test_run(
+            .run_tests(&test_request(
                 Some("McpPropertyReplayTest"),
                 None,
                 false,
@@ -3032,7 +3108,7 @@ mod tests {
                     replay: Some("McpPropertyReplayTest>>testBelowTen#1=p1.AA".to_string()),
                     ..PropertyOptions::default()
                 },
-            )
+            ))
             .await
             .unwrap();
         let _ = client.unload("McpPropertyReplayTest").await;
@@ -3134,12 +3210,12 @@ mod tests {
 
         // Run tests for the loaded class — must succeed and return structured results
         let resp = client
-            .test_run(
+            .run_tests(&test_request(
                 Some("ArithmeticTest"),
                 None,
                 false,
                 &PropertyOptions::default(),
-            )
+            ))
             .await
             .unwrap();
         assert!(!resp.is_error(), "test should succeed: {:?}", resp.error);

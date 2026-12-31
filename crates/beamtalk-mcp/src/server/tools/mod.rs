@@ -12,4 +12,5 @@ pub(crate) mod docs;
 pub(crate) mod editing;
 pub(crate) mod evaluate;
 pub(crate) mod flush;
+pub(crate) mod test_runs;
 pub(crate) mod traces;

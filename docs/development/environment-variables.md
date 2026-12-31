@@ -40,7 +40,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_WORKSPACE_BOOT_TIMEOUT_SECS` | MCP server: how long `--start` waits for `beamtalk workspace start`, which compiles the project first, in seconds; default 600. |
 | `BEAMTALK_WORKSPACE_TCP_TIMEOUT_SECS` | MCP server: how long to wait for the workspace TCP port; the code default is 60. |
 | `BEAMTALK_MCP_EVAL_TIMEOUT` | MCP server: timeout for `eval`, in seconds; default 30. The `evaluate` tool's `timeout_secs` overrides it per call. |
-| `BEAMTALK_MCP_TEST_TIMEOUT` | MCP server: timeout for test operations, in seconds; default 120. |
+| `BEAMTALK_MCP_TEST_TIMEOUT` | MCP server: how long `test` and `test_result` wait for the end of a test run before they answer how far it is, in seconds; default 120. |
 | `BEAMTALK_REPL_STARTUP_TIMEOUT_MS` | MCP client: how long to wait for a shared REPL to start, in milliseconds. |
 | `BEAMTALK_COMPILER_PORT_BIN` | Path of the compiler port binary; checked before the build directories and `PATH`. Every node the CLI starts to run code (`run`, `test`, `test-script`, `test-docs`, REPL, workspace) gets it set to the binary beside the running `beamtalk`, or to the caller's own value if set. A workspace whose compiler can't start does not start and says why. `beamtalk release` with `include-compiler` packs the binary beside the running `beamtalk`, and the one named here only when there is none. |
 | `BEAMTALK_BUILD_FOR_VERSION` | Set by a workspace for the `beamtalk deps build` that it runs in a `:sync`: its own version. A command of another version refuses, as the workspace doesn't load code that another version compiled. |
@@ -90,6 +90,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_IGNORE_RUNNING` | `scripts/install.sh`, `scripts/refresh-edge.sh`, `just install`: `1` replaces an install that running workspaces use (same as `--ignore-running`). |
 | `BEAMTALK_RETRY_DELAY` | `scripts/install.sh`: first retry delay in seconds for `--edge`/`--nightly` downloads (default `5`, doubled per retry, 4 attempts). Non-numeric values fall back to `5`. For tests. |
 | `BEAMTALK_PREFIX` | Install prefix for `scripts/install.sh` (default `~/.beamtalk`, same as `--prefix`) and `scripts/refresh-edge.sh` (default `/usr/local`). |
+| `BEAMTALK_RELEASES_URL` | `scripts/install.sh`: address of the releases, in place of `https://github.com/jamesc/beamtalk/releases`: `https://…`, or `file:///…` for a directory of this machine. See `docs/beamtalk-installation.md` § Installing from a mirror or a directory. `scripts/refresh-edge.sh` ignores it with a warning. |
 | `BEAMTALK_INSTALLER_URL` | `scripts/refresh-edge.sh`: installer to run when the edge build is stale; its checksum is read from `<url>.sha256`. For tests; lifts the https-only rule for the installer fetches. Ignored with a warning when `CLAUDE_CODE_REMOTE=true`. |
 | `BEAMTALK_INSTALLER` | `scripts/refresh-edge.sh`: path of a local installer, run unverified; wins over the URL. Ignored with a warning when `CLAUDE_CODE_REMOTE=true`. |
 | `BEAMTALK_EDGE_BASE_URL` | `scripts/refresh-edge.sh`: download base for the tarball checksum (default: the edge release). For tests; ignored with a warning when `CLAUDE_CODE_REMOTE=true`. |
@@ -112,6 +113,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `PATH` | Read by `crates/beamtalk-cli/src/commands/release/launcher.rs` (launcher tests prepend a fake directory), and by the desktop broker, which looks there for `beamtalk`, `erl` and `claude` (`crates/beamtalk-desktop-broker/src/search_path.rs`). |
 | `COMSPEC` | Windows shell used by `beamtalk_os.erl`; default `cmd.exe`. |
 | `SHELL` | Desktop broker: the login shell, asked once for its `PATH` when the app's own `PATH` lacks `beamtalk`, `erl` or `claude` (`crates/beamtalk-desktop-broker/src/search_path.rs`). |
+| `APPDIR` | Desktop app on Linux: the folder of the `AppImage`, set by its start script. An app that runs from it sets `GDK_BACKEND=x11`, since Wayland lets no app place its windows (`desktop/src-tauri/src/main.rs`). |
 | `SSH_AUTH_SOCK` | Socket of the person's ssh agent. The LiveView IDE hands it on with each push, because the workspace's own environment has none (`git-push`, BT-7484). Unset or empty: the push goes without an agent. |
 | `TMPDIR` | First choice for `File tempDirectory`; then `TMP`, then `TEMP` (`beamtalk_file.erl`), then a platform default. |
 | `TMP` | Second choice for `File tempDirectory`; see `TMPDIR`. |

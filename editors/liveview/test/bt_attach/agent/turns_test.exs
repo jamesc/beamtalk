@@ -69,6 +69,27 @@ defmodule BtAttach.Agent.TurnsTest do
     assert said(many) == "5 changes in A, B, C and 2 more"
   end
 
+  # BT-7507: "2 changes" led to a page with one.
+  test "a method that was edited back to what is on disk is named" do
+    same = [active: true, clean: true]
+    entries = [entry(1, "a"), entry(2, "b"), entry(3, "b", same)]
+    targets = read(entries).of["q1"]
+    assert Turns.said(targets) == "2 changes in Counter"
+    assert Turns.same(targets) == "`b` is as on disk again"
+
+    # It is one, whoever edited it back.
+    assert read([entry(1, "a"), entry(2, "b"), mine(3, "b", same)]).of["q1"] |> Turns.same() ==
+             "`b` is as on disk again"
+
+    three = [entry(1, "a"), entry(2, "b", same), entry(3, "c", same)]
+    assert Turns.same(read(three).of["q1"]) == "`b` and `c` are as on disk again"
+
+    all = read([entry(1, "a"), entry(2, "a", same)]).of["q1"]
+    assert Turns.said(all) == "1 change in Counter, as on disk again"
+    assert Turns.same(all) == nil
+    assert Turns.same(read([entry(1, "a")]).of["q1"]) == nil
+  end
+
   test "each question has its own, and who has none is counted in its time only" do
     entries = [
       entry(1, "a"),

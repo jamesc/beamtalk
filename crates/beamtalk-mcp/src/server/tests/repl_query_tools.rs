@@ -836,7 +836,10 @@ async fn unload_error() {
 #[tokio::test]
 async fn interrupt_success() {
     let (_fake, mcp) = fake_mcp_with_interrupt_connection(|| respond(serde_json::json!({}))).await;
-    let result = mcp.interrupt().await.unwrap();
+    let result = mcp
+        .interrupt(Parameters(InterruptParams::default()))
+        .await
+        .unwrap();
     assert_eq!(call_text(&result), "Interrupt sent");
 }
 
@@ -844,7 +847,10 @@ async fn interrupt_success() {
 async fn interrupt_error() {
     let (_fake, mcp) =
         fake_mcp_with_interrupt_connection(|| respond_error("nothing running")).await;
-    let result = mcp.interrupt().await.unwrap();
+    let result = mcp
+        .interrupt(Parameters(InterruptParams::default()))
+        .await
+        .unwrap();
     assert_eq!(result.is_error, Some(true));
 }
 
@@ -948,18 +954,11 @@ fn test_results(passed: u64, failed: u64) -> serde_json::Value {
 
 #[tokio::test]
 async fn test_by_class_success() {
-    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
-        "results": test_results(3, 0)
-    })))
-    .await;
+    let (_fake, mcp) = fake_mcp(respond_run(test_results(3, 0))).await;
     let result = mcp
         .test(Parameters(TestParams {
             class: Some("CounterTest".to_string()),
-            file: None,
-            profile: false,
-            property_seed: None,
-            property_cases: None,
-            property_replay: None,
+            ..TestParams::default()
         }))
         .await
         .unwrap();
@@ -969,38 +968,18 @@ async fn test_by_class_success() {
 
 #[tokio::test]
 async fn test_by_file_and_all_default() {
-    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
-        "results": test_results(1, 0)
-    })))
-    .await;
+    let (_fake, mcp) = fake_mcp(respond_run(test_results(1, 0))).await;
     let by_file = mcp
         .test(Parameters(TestParams {
-            class: None,
             file: Some("test/counter_test.bt".to_string()),
-            profile: false,
-            property_seed: None,
-            property_cases: None,
-            property_replay: None,
+            ..TestParams::default()
         }))
         .await
         .unwrap();
     assert_eq!(by_file.is_error, Some(false));
 
-    let (_fake2, mcp2) = fake_mcp(respond(serde_json::json!({
-        "results": test_results(1, 0)
-    })))
-    .await;
-    let all = mcp2
-        .test(Parameters(TestParams {
-            class: None,
-            file: None,
-            profile: false,
-            property_seed: None,
-            property_cases: None,
-            property_replay: None,
-        }))
-        .await
-        .unwrap();
+    let (_fake2, mcp2) = fake_mcp(respond_run(test_results(1, 0))).await;
+    let all = mcp2.test(Parameters(TestParams::default())).await.unwrap();
     assert_eq!(all.is_error, Some(false));
 }
 
@@ -1011,10 +990,7 @@ async fn test_rejects_class_and_file_together() {
         .test(Parameters(TestParams {
             class: Some("CounterTest".to_string()),
             file: Some("test/counter_test.bt".to_string()),
-            profile: false,
-            property_seed: None,
-            property_cases: None,
-            property_replay: None,
+            ..TestParams::default()
         }))
         .await
         .unwrap();
@@ -1024,22 +1000,8 @@ async fn test_rejects_class_and_file_together() {
 
 #[tokio::test]
 async fn test_failures_are_reported_as_error() {
-    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
-        "status": ["done", "test-error"],
-        "results": test_results(1, 1)
-    })))
-    .await;
-    let result = mcp
-        .test(Parameters(TestParams {
-            class: None,
-            file: None,
-            profile: false,
-            property_seed: None,
-            property_cases: None,
-            property_replay: None,
-        }))
-        .await
-        .unwrap();
+    let (_fake, mcp) = fake_mcp(respond_run(test_results(1, 1))).await;
+    let result = mcp.test(Parameters(TestParams::default())).await.unwrap();
     assert_eq!(result.is_error, Some(true));
     assert!(call_text(&result).contains("TEST FAILURES"));
     // The failing run is structured too, with the failure on its test.
@@ -1053,7 +1015,7 @@ async fn test_failures_are_reported_as_error() {
 /// answers with is part of the structured run.
 #[tokio::test]
 async fn test_with_profile_asks_for_and_returns_the_profile() {
-    let (_fake, mcp) = fake_mcp(Box::new(|req| {
+    let (_fake, mcp) = fake_mcp(respond_run_with(|req| {
         let mut results = test_results(1, 0);
         if req["profile"] == true {
             results["profile"] = serde_json::json!({
@@ -1064,17 +1026,13 @@ async fn test_with_profile_asks_for_and_returns_the_profile() {
                 }]
             });
         }
-        serde_json::json!({ "results": results })
+        results
     }))
     .await;
     let profiled = mcp
         .test(Parameters(TestParams {
-            class: None,
-            file: None,
             profile: true,
-            property_seed: None,
-            property_cases: None,
-            property_replay: None,
+            ..TestParams::default()
         }))
         .await
         .unwrap();
@@ -1092,11 +1050,7 @@ async fn test_with_profile_asks_for_and_returns_the_profile() {
     let plain = mcp
         .test(Parameters(TestParams {
             class: Some("CounterTest".to_string()),
-            file: None,
-            profile: false,
-            property_seed: None,
-            property_cases: None,
-            property_replay: None,
+            ..TestParams::default()
         }))
         .await
         .unwrap();
@@ -1110,28 +1064,23 @@ async fn test_with_profile_asks_for_and_returns_the_profile() {
 /// matching `outputSchema`.
 #[tokio::test]
 async fn test_returns_the_run_as_structured_content() {
-    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
-        "results": {
-            "duration": 0.017, "total": 1, "passed": 1, "failed": 0, "skipped": 0,
-            "tests": [{"class": "CounterTest", "name": "testIncrement", "status": "pass"}]
-        }
+    let (_fake, mcp) = fake_mcp(respond_run(serde_json::json!({
+        "duration": 0.017, "total": 1, "passed": 1, "failed": 0, "skipped": 0,
+        "tests": [{"class": "CounterTest", "name": "testIncrement", "status": "pass"}]
     })))
     .await;
     let result = mcp
         .test(Parameters(TestParams {
             class: Some("CounterTest".to_string()),
-            file: None,
-            profile: false,
-            property_seed: None,
-            property_cases: None,
-            property_replay: None,
+            ..TestParams::default()
         }))
         .await
         .unwrap();
     assert_eq!(result.is_error, Some(false));
     let expected = serde_json::json!({
         "duration": 0.017, "total": 1, "passed": 1, "failed": 0, "skipped": 0,
-        "tests": [{"class": "CounterTest", "name": "testIncrement", "status": "pass"}]
+        "tests": [{"class": "CounterTest", "name": "testIncrement", "status": "pass"}],
+        "run": 1, "state": "finished", "planned": 1
     });
     assert_eq!(
         result.structured_content.as_ref(),
@@ -1167,18 +1116,11 @@ async fn test_returns_the_run_as_structured_content() {
 /// `structuredContent` that fails the client's schema validation.
 #[tokio::test]
 async fn test_results_of_another_shape_are_an_error() {
-    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
-        "results": {"passed": 3, "failed": 0}
-    })))
-    .await;
+    let (_fake, mcp) = fake_mcp(respond_run(serde_json::json!({"passed": 3, "failed": 0}))).await;
     let result = mcp
         .test(Parameters(TestParams {
             class: Some("CounterTest".to_string()),
-            file: None,
-            profile: false,
-            property_seed: None,
-            property_cases: None,
-            property_replay: None,
+            ..TestParams::default()
         }))
         .await
         .unwrap();
@@ -1197,11 +1139,7 @@ async fn test_execution_error() {
     let result = mcp
         .test(Parameters(TestParams {
             class: Some("NoSuch".to_string()),
-            file: None,
-            profile: false,
-            property_seed: None,
-            property_cases: None,
-            property_replay: None,
+            ..TestParams::default()
         }))
         .await
         .unwrap();

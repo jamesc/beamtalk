@@ -112,16 +112,47 @@ defmodule BtAttach.IdeConfig do
   `BT_IDE_AGENT_TURN_MINUTES`, else `[agent]` / `turn_minutes = "60"` in `ide.toml`,
   else `nil`. `BtAttach.Agent.turn_ms/1` reads it.
   """
-  @spec agent_turn_minutes(String.t()) :: String.t() | nil
+  @spec agent_turn_minutes(source()) :: String.t() | nil
   def agent_turn_minutes(path \\ default_path()),
-    do: lookup("turn_minutes", "BT_IDE_AGENT_TURN_MINUTES", agent_table(path))
+    do: written(lookup("turn_minutes", "BT_IDE_AGENT_TURN_MINUTES", agent_table(path)))
+
+  # An empty text is what the settings page leaves of a value that somebody took back.
+  defp written(""), do: nil
+  defp written(value), do: value
+
+  @doc "Whether `ide.toml` can be read, or a sentence that says why not. One that isn't there can."
+  @spec readable(String.t()) :: :ok | {:error, String.t()}
+  def readable(path \\ default_path()), do: with({:ok, _table} <- agent_now(path), do: :ok)
+
+  @typedoc "Where a setting is read: the path of `ide.toml`, or its `[agent]` of `agent_now/1`."
+  @type source :: String.t() | map()
+
+  @doc """
+  The table `[agent]` as it is now. Given to the functions below in place of the path, all of
+  them read the same state of the file.
+  """
+  @spec agent_now(String.t()) :: {:ok, map()} | {:error, String.t()}
+  def agent_now(path \\ default_path()),
+    do: with({:ok, map} <- read_file(path), do: {:ok, table(map["agent"])})
+
+  @doc "The variable of the environment that wins over the key `key` of `[agent]`, if it is set."
+  @spec agent_variable(String.t()) :: String.t() | nil
+  def agent_variable("provider"), do: if_set("BT_IDE_AGENT")
+
+  def agent_variable(key) when key in ~w(turn_minutes model effort),
+    do: if_set("BT_IDE_AGENT_#{String.upcase(key)}")
+
+  # The others are read from the file alone.
+  def agent_variable(_key), do: nil
+
+  defp if_set(name), do: if(System.get_env(name) not in [nil, ""], do: name)
 
   @doc """
   The patterns of files that the agent may not read, besides those that are always closed:
   `[agent]` / `deny_read = ["..."]` in `ide.toml`, as it is written there, else `nil`.
   `BtAttach.Agent.ClosedFiles.rules/1` reads it.
   """
-  @spec agent_deny_read(String.t()) :: term()
+  @spec agent_deny_read(source()) :: term()
   def agent_deny_read(path \\ default_path()), do: agent_table(path)["deny_read"]
 
   @doc """
@@ -129,13 +160,13 @@ defmodule BtAttach.IdeConfig do
   `BT_IDE_AGENT_EFFORT`, else `[agent]` / `model = "..."` and `effort = "..."` in
   `ide.toml`, else `nil`. `BtAttach.Agent.Choice.default/2` reads them.
   """
-  @spec agent_model(String.t()) :: String.t() | nil
+  @spec agent_model(source()) :: String.t() | nil
   def agent_model(path \\ default_path()),
-    do: lookup("model", "BT_IDE_AGENT_MODEL", agent_table(path))
+    do: written(lookup("model", "BT_IDE_AGENT_MODEL", agent_table(path)))
 
-  @spec agent_effort(String.t()) :: String.t() | nil
+  @spec agent_effort(source()) :: String.t() | nil
   def agent_effort(path \\ default_path()),
-    do: lookup("effort", "BT_IDE_AGENT_EFFORT", agent_table(path))
+    do: written(lookup("effort", "BT_IDE_AGENT_EFFORT", agent_table(path)))
 
   @doc """
   The person's own MCP servers for the agent: `[agent]` / `mcp = ["linear"]` in `ide.toml`,
@@ -155,7 +186,7 @@ defmodule BtAttach.IdeConfig do
   Whether a new conversation starts with *Asks first* or in *Auto*: `[agent]` / `start = "auto"`. All else
   is `:confirm`.
   """
-  @spec agent_start(String.t()) :: :confirm | :auto
+  @spec agent_start(source()) :: :confirm | :auto
   def agent_start(path \\ default_path()),
     do: if(agent_table(path)["start"] == "auto", do: :auto, else: :confirm)
 
@@ -172,7 +203,8 @@ defmodule BtAttach.IdeConfig do
 
   @doc """
   What the agent may do besides code, from `[agent.may]`: `:ask`, `:allow` or `:off` for each of
-  `files`, `save`, `commit` and `push`. One that isn't there, or isn't one of these words, is
+  `files`, `save`, `commit`, `push` and the special cases (ADR 0169 Amendment 6). One that isn't
+  there, or isn't one of these words, is
   `:ask`, and so are all of a file that can't be read: nothing is ever `:allow` by a mistake.
   """
   @spec agent_may(String.t()) :: %{String.t() => :ask | :allow | :off}
@@ -232,6 +264,26 @@ defmodule BtAttach.IdeConfig do
         )
     }
   end
+
+  @doc "What stands in `[agent.may]` and isn't understood, as it is written."
+  @spec agent_may_unclear(String.t()) :: [String.t()]
+  def agent_may_unclear(path \\ default_path()) do
+    case agent_table(path)["may"] do
+      nil ->
+        []
+
+      %{} = may ->
+        for {key, value} <- Enum.sort(may),
+            not known?(:may, key, value),
+            do: "#{key} = #{shown(value)}"
+
+      other ->
+        ["may = #{shown(other)}"]
+    end
+  end
+
+  defp shown(value) when is_binary(value), do: inspect(value)
+  defp shown(_value), do: "…"
 
   defp choice("allow"), do: :allow
   defp choice("off"), do: :off
@@ -388,8 +440,8 @@ defmodule BtAttach.IdeConfig do
     end
   end
 
-  defp agent_table(path),
-    do: with({:ok, %{"agent" => %{} = table}} <- read_file(path), do: table, else: (_ -> %{}))
+  defp agent_table(%{} = table), do: table
+  defp agent_table(path), do: with({:ok, table} <- agent_now(path), do: table, else: (_ -> %{}))
 
   # ── resolution ──────────────────────────────────────────────────────────────
 
@@ -559,8 +611,7 @@ defmodule BtAttach.IdeConfig do
 
   # ── file IO ───────────────────────────────────────────────────────────────
 
-  # A missing file is not an error (12-factor path); other IO errors and parse
-  # failures are. Never include file *contents* in an error (may carry secrets).
+  # Never include file *contents* in an error (may carry secrets).
   defp parsed(source) do
     case BtAttach.Toml.parse(source) do
       {:ok, map} ->
@@ -571,6 +622,8 @@ defmodule BtAttach.IdeConfig do
     end
   end
 
+  # A missing file is not an error (12-factor path); other IO errors and parse
+  # failures are.
   defp read_file(path) do
     case File.read(path) do
       {:ok, source} ->

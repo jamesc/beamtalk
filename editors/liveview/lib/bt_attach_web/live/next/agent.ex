@@ -241,6 +241,21 @@ defmodule BtAttachWeb.Live.Next.Agent do
     end
   end
 
+  defp handle(socket, "put_back", _params) do
+    case Changes.put_back(socket) do
+      {nil, socket} -> socket
+      {error, socket} -> trouble(socket, error)
+    end
+  end
+
+  defp handle(socket, "again", _params) do
+    case call(fn -> Conversation.ask_again() end) do
+      {:error, :brings_in} -> trouble(socket, @brings_in)
+      :gone -> gone(socket)
+      _ -> socket
+    end
+  end
+
   # What was run and was meant as a question. Once: a second click can be on its way
   # before the page shows that the first one counted.
   defp handle(socket, "instead", %{"id" => id}) do
@@ -1234,25 +1249,21 @@ defmodule BtAttachWeb.Live.Next.Agent do
         <p :for={server <- @agent.servers} class="mute" title={server.address}>
           {server.name}: {server_state(server.state)}
         </p>
-        <a
-          :if={@agent.servers == []}
-          class="link"
-          href={Claude.servers_guide()}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
+        <.link :if={@agent.servers == []} class="link" patch={Paths.settings() <> "#connections"}>
           Connect Linear or GitHub…
-        </a>
+        </.link>
+        <.link class="link" patch={Paths.settings()}>Settings</.link>
       </div>
     </details>
     """
   end
 
-  defp server_state("connected"), do: "connected"
-  defp server_state("needs-auth"), do: "not signed in"
-  defp server_state("failed"), do: "can't be reached"
-  defp server_state("pending"), do: "not connected yet"
-  defp server_state(other), do: other
+  @doc "What Claude Code says of a server, in words."
+  def server_state("connected"), do: "connected"
+  def server_state("needs-auth"), do: "not signed in"
+  def server_state("failed"), do: "can't be reached"
+  def server_state("pending"), do: "not connected yet"
+  def server_state(other), do: other
 
   defp close(id), do: JS.remove_attribute("open", to: id)
 
@@ -1425,10 +1436,11 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp default(nil), do: "Default"
   defp default(name), do: "Default (#{named(name)})"
 
-  defp named("xhigh"), do: "Extra high"
+  @doc "A model or an effort by its name on the page."
+  def named("xhigh"), do: "Extra high"
 
   # A full name stays as it is.
-  defp named(name),
+  def named(name),
     do: if(name in (Choice.models() ++ Choice.efforts()), do: String.capitalize(name), else: name)
 
   # The model that answered, as soon as one has, and else the one that is asked for.
@@ -1472,8 +1484,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
   attr :entry, :map, required: true
   attr :turns, :map, required: true
   attr :cut, :boolean, required: true
+  attr :put_back, :map, default: nil, doc: "what the last undo took back"
 
-  @doc "What was changed for a question, on one line, and *Undo*."
+  @doc "What was changed for a question, on one line, and *Undo* or *Put back*."
   def line(assigns) do
     targets = Map.get(assigns.turns.of, assigns.entry.turn, [])
 
@@ -1481,6 +1494,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
       assign(assigns,
         said: Turns.said(targets),
         undo?: not assigns.cut and Turns.undoes?(targets),
+        same: Turns.same(targets),
         stays: Turns.stays(targets),
         defines: assigns.turns |> Turns.defined(assigns.entry.turn) |> Turns.defines(targets),
         waits?: Enum.any?(targets, &(&1.state == :unsaved)),
@@ -1503,7 +1517,17 @@ defmodule BtAttachWeb.Live.Next.Agent do
         >
           Undo<span class="sr"> what was changed for this question</span>
         </button>
+        <button
+          :if={@put_back && @put_back.turn == @entry.turn}
+          type="button"
+          class="link"
+          phx-click="agent_put_back"
+          phx-disable-with="Putting back…"
+        >
+          Put back<span class="sr"> what was undone</span>
+        </button>
       </p>
+      <p :if={@same} class="mute small"><.words text={Changes.sentence(@same)} /></p>
       <p :if={@stays} class="mute small">{Changes.sentence(@stays)}</p>
       <p :if={@defines} class="mute small">{Changes.sentence(@defines)}</p>
       <p :if={@more > 0} class="mute small">{Turns.more(@more)}</p>

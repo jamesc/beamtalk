@@ -77,6 +77,7 @@ mutating_ops_are_not_read_test() ->
             <<"flush">>,
             <<"revert-method">>,
             <<"revert-entries">>,
+            <<"put-back-entries">>,
             <<"reload-file">>,
             <<"try-method">>,
             <<"reload-class">>,

@@ -25,6 +25,7 @@ use crate::commands::build::PackageSurface;
 use crate::commands::build::compile_loop::{
     CollectCore, CompileSession, UnitScope, compile_package_sources, derive_units,
 };
+use crate::commands::package_origin::{FetchedFrom, PackageOrigin};
 
 /// A resolved dependency with its compiled ebin path and class index.
 #[derive(Debug)]
@@ -171,12 +172,12 @@ pub(crate) fn canonicalize_dep_path(
 /// default is a direct dependency. A dependency's class-name clash errors name
 /// it by this position, so they read as the root build prints them (BT-5800).
 ///
-/// `fetched_from` is where it came from, as a page for a browser (BT-7367).
+/// `fetched_from` is where it came from (BT-7367).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GraphPosition {
     pub(crate) is_direct: bool,
     pub(crate) via_chain: Vec<String>,
-    pub(crate) fetched_from: Option<String>,
+    pub(crate) fetched_from: Option<FetchedFrom>,
 }
 
 impl GraphPosition {
@@ -230,7 +231,9 @@ pub(crate) fn compile_dependency_in_graph(
 ) -> Result<ResolvedDependency> {
     // No stamp until everything below has worked: with one, a later build takes
     // the dependency for complete and does not get to the error again.
-    let stamp_path = BuildLayout::new(project_root).dep_stamp_path(dep_name);
+    let layout = BuildLayout::new(project_root);
+    crate::commands::build_links::check_dependency_ebin(&layout, dep_name)?;
+    let stamp_path = layout.dep_stamp_path(dep_name);
     if let Err(e) = std::fs::remove_file(&stamp_path)
         && e.kind() != std::io::ErrorKind::NotFound
     {
@@ -301,7 +304,9 @@ pub(crate) fn index_compiled_dependency(
     dep_name: &str,
     prior_deps: &[ResolvedDependency],
 ) -> Result<ResolvedDependency> {
-    let ebin_path = BuildLayout::new(project_root).dep_ebin_dir(dep_name);
+    let layout = BuildLayout::new(project_root);
+    crate::commands::build_links::check_dependency_ebin(&layout, dep_name)?;
+    let ebin_path = layout.dep_ebin_dir(dep_name);
     // BT-4958: its source-root marker was written when it was compiled. A copied
     // workspace would keep naming the original tree; refresh it on every build.
     if ebin_path.is_dir() {
@@ -593,7 +598,7 @@ fn compile_dependency_with_context(
             own_class_module_index: &own_class_module_index,
         },
         &source_files,
-        position.fetched_from.as_deref(),
+        position.fetched_from.as_ref(),
     )?;
 
     info!(dep = %dep_name, "Dependency compiled successfully");
@@ -800,7 +805,7 @@ fn generate_dependency_app_file(
     module_names: &[String],
     classes: &DepAppClasses<'_>,
     source_files: &[Utf8PathBuf],
-    fetched_from: Option<&str>,
+    fetched_from: Option<&FetchedFrom>,
 ) -> Result<()> {
     // A dependency's manifest is read leniently (BT-5133/BT-5186): one written
     // for a newer toolchain may carry keys this one does not know.
@@ -837,7 +842,11 @@ fn generate_dependency_app_file(
             .application
             .as_ref()
             .map(|a| a.supervisor.as_str()),
-        fetched_from,
+        Some(&PackageOrigin::of(
+            dep_root,
+            full_manifest.package.repository.as_deref(),
+            fetched_from,
+        )),
     )?;
 
     // Generate per-package corpus files for MCP discovery.

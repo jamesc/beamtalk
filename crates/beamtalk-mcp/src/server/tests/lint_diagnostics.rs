@@ -4,6 +4,7 @@
 //! Lint and diagnostic-summary tests: near-miss dividers, module-name mismatches, stub-file suppression, native-declaration locations, and the shared FFI/native-type-registry fixtures they exercise.
 
 use super::*;
+use beamtalk_package::unsaved_sources::UnsavedSources;
 use camino::Utf8PathBuf;
 
 /// The FFI type registry MCP `lint` analyses the package at `dir` against.
@@ -22,7 +23,10 @@ fn lint_registry(
 
 #[test]
 fn run_lint_structured_nonexistent_path() {
-    let result = run_lint_structured("/nonexistent/path/that/does/not/exist");
+    let result = run_lint_structured(
+        "/nonexistent/path/that/does/not/exist",
+        &UnsavedSources::default(),
+    );
     assert_eq!(result.total, 1);
     assert!(result.errors.len() == 1);
     assert!(result.warnings.is_empty());
@@ -36,7 +40,7 @@ fn run_lint_structured_non_bt_file() {
     let path = Utf8PathBuf::from_path_buf(temp.path().join("non_bt.txt"))
         .expect("temp dir should be UTF-8");
     std::fs::write(path.as_std_path(), "not beamtalk").unwrap();
-    let result = run_lint_structured(path.as_str());
+    let result = run_lint_structured(path.as_str(), &UnsavedSources::default());
     assert_eq!(result.total, 1);
     assert!(result.errors.len() == 1);
     // The CLI's message, from the shared `collect_lint_files` (BT-4585).
@@ -70,7 +74,7 @@ fn run_lint_structured_lints_native_erl_files() {
     )
     .unwrap();
 
-    let result = run_lint_structured(dir.to_str().unwrap());
+    let result = run_lint_structured(dir.to_str().unwrap(), &UnsavedSources::default());
     assert!(
         result
             .warnings
@@ -99,7 +103,7 @@ fn run_lint_structured_includes_dnu_diagnostics() {
 "#,
     )
     .unwrap();
-    let result = run_lint_structured(file.to_str().unwrap());
+    let result = run_lint_structured(file.to_str().unwrap(), &UnsavedSources::default());
     let has_dnu = result
         .warnings
         .iter()
@@ -129,7 +133,7 @@ fn run_lint_structured_expect_type_suppresses_dnu() {
 "#,
     )
     .unwrap();
-    let result = run_lint_structured(file.to_str().unwrap());
+    let result = run_lint_structured(file.to_str().unwrap(), &UnsavedSources::default());
     let has_dnu = result
         .warnings
         .iter()
@@ -163,7 +167,7 @@ fn run_lint_structured_near_miss_divider_span_points_at_comment_line() {
         "Object subclass: Foo\n  // === Section ====\n  bar => 1\n",
     )
     .unwrap();
-    let result = run_lint_structured(file.to_str().unwrap());
+    let result = run_lint_structured(file.to_str().unwrap(), &UnsavedSources::default());
     let near_misses: Vec<_> = result
         .warnings
         .iter()
@@ -192,7 +196,7 @@ fn run_lint_structured_multiple_near_miss_dividers_get_distinct_correctly_attrib
         "Object subclass: Foo\n  // === First ====\n  bar => 1\n\n  // == Second ==\n  baz => 2\n",
     )
     .unwrap();
-    let result = run_lint_structured(file.to_str().unwrap());
+    let result = run_lint_structured(file.to_str().unwrap(), &UnsavedSources::default());
     let mut lines: Vec<u32> = result
         .warnings
         .iter()
@@ -329,7 +333,7 @@ fn run_lint_structured_stub_file_declare_native_no_location_error() {
     let stub_file = stubs_dir.join("lists.bt");
     std::fs::write(&stub_file, "declare native: lists\n").unwrap();
 
-    let stub_result = run_lint_structured(stub_file.to_str().unwrap());
+    let stub_result = run_lint_structured(stub_file.to_str().unwrap(), &UnsavedSources::default());
     let stub_location_errors: Vec<_> = stub_result
         .errors
         .iter()
@@ -407,7 +411,7 @@ fn run_lint_structured_ffi_call_does_not_warn_dynamic_in_typed_class() {
         return;
     }
 
-    let result = run_lint_structured(file.to_str().unwrap());
+    let result = run_lint_structured(file.to_str().unwrap(), &UnsavedSources::default());
     let untyped_ffi: Vec<_> = result
         .warnings
         .iter()
@@ -460,7 +464,7 @@ fn run_lint_structured_cross_file_classes() {
     // Lint only the test file, but cross-file resolution should still see
     // MyActor from src/.
     let test_file = test_dir.join("my_actor_test.bt");
-    let result = run_lint_structured(test_file.to_str().unwrap());
+    let result = run_lint_structured(test_file.to_str().unwrap(), &UnsavedSources::default());
 
     let stale = result
         .warnings
@@ -514,7 +518,7 @@ fn write_cross_file_visibility_leak_fixture() -> (tempfile::TempDir, std::path::
 #[test]
 fn run_lint_structured_reports_e0402_for_cross_file_internal_class_leak() {
     let (_temp, parser_file) = write_cross_file_visibility_leak_fixture();
-    let result = run_lint_structured(parser_file.to_str().unwrap());
+    let result = run_lint_structured(parser_file.to_str().unwrap(), &UnsavedSources::default());
 
     let leaked = result.warnings.iter().chain(result.errors.iter()).any(|d| {
         d.message
@@ -580,7 +584,7 @@ fn write_cross_file_trait_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
 #[test]
 fn run_lint_structured_resolves_cross_file_trait_provided_method_bt_3673() {
     let (_temp, caller) = write_cross_file_trait_fixture();
-    let result = run_lint_structured(caller.to_str().unwrap());
+    let result = run_lint_structured(caller.to_str().unwrap(), &UnsavedSources::default());
     let messages: Vec<&str> = result
         .warnings
         .iter()
@@ -639,7 +643,7 @@ fn run_lint_structured_package_comparable_shadows_the_stdlib_one_bt_3915() {
     )
     .unwrap();
 
-    let result = run_lint_structured(rank.to_str().unwrap());
+    let result = run_lint_structured(rank.to_str().unwrap(), &UnsavedSources::default());
     let messages: Vec<&str> = result
         .warnings
         .iter()
@@ -688,7 +692,7 @@ fn run_lint_structured_reports_provision_diagnostics_in_the_protocol_file_bt_391
     )
     .unwrap();
 
-    let result = run_lint_structured(src.to_str().unwrap());
+    let result = run_lint_structured(src.to_str().unwrap(), &UnsavedSources::default());
     let provision: Vec<_> = result
         .warnings
         .iter()
@@ -736,7 +740,7 @@ fn run_lint_structured_reports_dependency_provision_diagnostics_in_its_file_bt_3
     )
     .unwrap();
 
-    let result = run_lint_structured(src.to_str().unwrap());
+    let result = run_lint_structured(src.to_str().unwrap(), &UnsavedSources::default());
     let provision: Vec<_> = result
         .warnings
         .iter()
@@ -788,7 +792,7 @@ fn run_lint_structured_qualified_dependency_provision_diagnostic_lands_in_depend
     )
     .unwrap();
 
-    let result = run_lint_structured(src.to_str().unwrap());
+    let result = run_lint_structured(src.to_str().unwrap(), &UnsavedSources::default());
     let provision: Vec<_> = result
         .warnings
         .iter()
@@ -843,7 +847,10 @@ fn run_lint_structured_knows_hex_dep_and_native_modules_but_warns_on_unknown() {
     )
     .unwrap();
 
-    let result = run_lint_structured(root.join("src").to_str().unwrap());
+    let result = run_lint_structured(
+        root.join("src").to_str().unwrap(),
+        &UnsavedSources::default(),
+    );
     let messages: Vec<&str> = result
         .warnings
         .iter()
@@ -896,7 +903,7 @@ fn run_lint_structured_resolves_out_of_file_actor_ancestor_bt_4183() {
     )
     .unwrap();
 
-    let result = run_lint_structured(temp.path().to_str().unwrap());
+    let result = run_lint_structured(temp.path().to_str().unwrap(), &UnsavedSources::default());
     let abroad: Vec<_> = result
         .warnings
         .iter()
@@ -933,7 +940,7 @@ fn run_lint_structured_reports_project_stub_argument_mismatch() {
     )
     .unwrap();
 
-    let result = run_lint_structured(dir.to_str().unwrap());
+    let result = run_lint_structured(dir.to_str().unwrap(), &UnsavedSources::default());
     assert!(
         result
             .warnings
@@ -977,7 +984,7 @@ fn run_lint_structured_reports_dependency_stub_argument_mismatch() {
     )
     .unwrap();
 
-    let result = run_lint_structured(app.to_str().unwrap());
+    let result = run_lint_structured(app.to_str().unwrap(), &UnsavedSources::default());
     assert!(
         result
             .warnings
@@ -1026,7 +1033,7 @@ fn run_lint_structured_types_stdlib_ffi_with_runtime_specs() {
         "the runtime specs must cover beamtalk_uuid"
     );
 
-    let result = run_lint_structured(stdlib_src.to_str().unwrap());
+    let result = run_lint_structured(stdlib_src.to_str().unwrap(), &UnsavedSources::default());
     let dynamic: Vec<_> = result
         .warnings
         .iter()
@@ -1059,7 +1066,7 @@ fn run_lint_structured_broken_stub_file_reports_without_failing() {
     .unwrap();
     std::fs::write(dir.join("src").join("plain.bt"), "Object subclass: Plain\n").unwrap();
 
-    let result = run_lint_structured(dir.to_str().unwrap());
+    let result = run_lint_structured(dir.to_str().unwrap(), &UnsavedSources::default());
     assert!(
         result
             .warnings
@@ -1091,7 +1098,7 @@ fn run_lint_structured_reports_unknown_package_qualifier() {
     )
     .unwrap();
 
-    let result = run_lint_structured(dir.to_str().unwrap());
+    let result = run_lint_structured(dir.to_str().unwrap(), &UnsavedSources::default());
     let unknown: Vec<_> = result
         .errors
         .iter()

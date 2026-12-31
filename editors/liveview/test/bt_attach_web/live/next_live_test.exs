@@ -776,6 +776,34 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".list", "Nothing matches")
     end
 
+    test "a class names what it conforms to, also once that changes", %{observer: conn} do
+      on_exit(fn -> Stub.set_protocols([]) end)
+      view = open(conn, "/next/code/Counter")
+      refute has_element?(view, "#conforms-to")
+
+      told = fn protocols ->
+        Stub.set_protocols(protocols)
+        send(view.pid, :next_code)
+        render_async(view)
+      end
+
+      told.([
+        %{"name" => "Comparable", "used" => true},
+        %{"name" => "Printable", "used" => false}
+      ])
+
+      assert has_element?(
+               view,
+               "#conforms-to",
+               "Conforms to: Comparable (in uses:), Printable"
+             )
+
+      assert has_element?(view, "#conforms-to a[href='/next/code/Printable']")
+
+      told.([])
+      refute has_element?(view, "#conforms-to")
+    end
+
     test "a protocol says when its classes could not be read", %{observer: conn} do
       Stub.fail_lists(true)
       on_exit(fn -> Stub.fail_lists(false) end)
@@ -821,6 +849,15 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".open .doc", "Increment the counter by one")
       assert has_element?(view, ~s(.open .doc a[href="/next/code/Ledger"]), "Ledger")
       refute has_element?(view, ".open .doc a", "Missing")
+
+      assert has_element?(
+               view,
+               ~s|.open .doc a[href="/next/code/Ledger/instance/withValue%3A"]|,
+               "Ledger » withValue:"
+             )
+
+      assert has_element?(view, ".open .doc-see li", "Ledger » gone")
+      refute has_element?(view, ".open .doc a", "gone")
 
       view |> element(".sel", "increment") |> render_click()
       assert_patch(view, "/next/code/Counter")
@@ -1267,6 +1304,39 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "form.edit")
     end
 
+    # BT-7504: `typed_text.js` sends it, with what the edit started from.
+    test "what was typed without a connection is there under Go on editing", %{
+      conn: conn,
+      observer: observer
+    } do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+
+      [start] =
+        view
+        |> render()
+        |> LazyHTML.from_document()
+        |> LazyHTML.query("form.edit")
+        |> LazyHTML.attribute("data-draft")
+
+      draft = start |> Jason.decode!() |> Map.put("text", "increment => 42")
+      view |> element("form.edit button", "Cancel") |> render_click()
+
+      # Nobody else's page takes one, and one that says something else is none.
+      guest = open(observer, @increment)
+      render_click(guest, "draft_kept", draft)
+      refute has_element?(guest, "button", "Go on editing")
+
+      for wrong <- [%{"text" => 1}, %{"side" => "both"}, %{"version" => []}, %{"class" => nil}],
+          do: render_click(view, "draft_kept", Map.merge(draft, wrong))
+
+      refute has_element?(view, "button", "Go on editing")
+
+      render_click(view, "draft_kept", draft)
+      view |> element("#open-method button", "Go on editing") |> render_click()
+      assert has_element?(view, "form.edit textarea", "increment => 42")
+    end
+
     test "text typed for a class that is gone is shown, and can be discarded", %{conn: conn} do
       view = open(conn, @increment)
       view |> element("#open-method button", "Edit") |> render_click()
@@ -1368,12 +1438,19 @@ defmodule BtAttachWeb.NextLiveTest do
     end
 
     test "the compiler's warnings stay with the method they are about", %{conn: conn} do
-      Stub.put_save_warnings(["Unused variable x.\nHint: Remove it."])
+      Stub.put_save_warnings([
+        "Unused variable x.\nHint: Remove it.",
+        %{lint: "Lint, line 2 of the method: unnecessary parentheses\nHint: Remove them"}
+      ])
+
       view = open(conn, @increment)
       view |> element("#open-method button", "Edit") |> render_click()
       view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 1"})
       note = view |> element("#open-method .amber") |> render()
-      assert note =~ "Accepted.\nWarning: Unused variable x.\nHint: Remove it."
+
+      assert note =~
+               "Accepted.\nWarning: Unused variable x.\nHint: Remove it.\n" <>
+                 "Lint, line 2 of the method: unnecessary parentheses\nHint: Remove them"
 
       view |> element(".sel", "value") |> render_click()
       assert has_element?(view, "#open-method")
@@ -2677,6 +2754,19 @@ defmodule BtAttachWeb.NextLiveTest do
       render_click(more)
       refute has_element?(view, ".entry:nth-child(2) .short")
       assert has_element?(view, ~s|.more[aria-expanded="true"]|, "Show less")
+    end
+
+    test "a long value on one line is folded, too", %{conn: conn} do
+      Stub.put_eval_result({:ok, Integer.pow(10, 900), "", []})
+      view = open(conn, "/next")
+      run_code(view, "10 raisedTo: 900")
+      assert has_element?(view, ".entry .short .value", String.duplicate("0", 900))
+      view |> element(".entry .more", "Show all") |> render_click()
+      refute has_element?(view, ".entry .short")
+
+      Stub.put_eval_result({:ok, [1, 2, 3], "", []})
+      run_code(view, "few")
+      refute has_element?(view, ".entry:last-child .more")
     end
 
     test "a result that has a name leads to its page", %{conn: conn} do
@@ -5470,6 +5560,39 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(open(conn, "/next"), "h1", "Counter")
     end
 
+    # The page of a test that is not loaded, with these `@see` lines, and how often it asked
+    # for the methods of Counter.
+    defp with_sees(conn, sees) do
+      over = %{"comment" => Enum.map_join(sees, "\n", &"@see #{&1}")}
+
+      Stub.put_test_files(
+        [Stub.test_file_class("UnloadedTest", @tests_of_counter, over)],
+        "ready"
+      )
+
+      asked = fn ->
+        Enum.count(Stub.calls(), &(&1 == {:browse_protocols, "Counter", "instance"}))
+      end
+
+      before = asked.()
+      view = open(conn, "/next/code/UnloadedTest")
+      {view, asked.() - before}
+    end
+
+    test "`@see` finds a method of a test that is not loaded", %{conn: conn} do
+      {view, 0} = with_sees(conn, ["UnloadedTest#testUp", "UnloadedTest#no"])
+      up = ~s|.doc-see a[href="/next/code/UnloadedTest/instance/testUp"]|
+      assert has_element?(view, up, "UnloadedTest » testUp")
+      assert has_element?(view, ".doc-see li", "UnloadedTest » no")
+      refute has_element?(view, ".doc-see a", "» no")
+    end
+
+    test "`@see` lines that name methods of one class ask for it once", %{conn: conn} do
+      {_view, one} = with_sees(conn, ["Counter#a"])
+      assert one > 0
+      assert {_view, ^one} = with_sees(conn, ["Counter#a", "Counter#b", "Counter#c"])
+    end
+
     test "who sends a method counts the tests that are not loaded", %{conn: conn} do
       not_loaded("reading")
       view = open(conn, "/next/code/Counter/instance/increment")
@@ -5536,7 +5659,13 @@ defmodule BtAttachWeb.NextLiveTest do
       results([{"StubDemoTest", "testA", "pass"}, {"UnloadedTest", "testUp", "pass"}])
       Stub.hold_test_load()
       view = open(conn, "/next/tests")
-      assert has_element?(view, ".title", "3 test classes, 1 not loaded yet.")
+
+      assert has_element?(
+               view,
+               ".title",
+               "3 test classes, 1 not loaded yet. A run loads them first."
+             )
+
       view |> element(@all) |> render_click()
       assert {:start_loading_tests, nil} in Stub.calls()
       assert has_element?(view, @all <> "[aria-label='Stop the tests']")
@@ -6089,6 +6218,94 @@ defmodule BtAttachWeb.NextLiveTest do
 
       for label <- ["License", "Licenses", "Needs", "Documentation"],
           do: refute(fact(view, label))
+    end
+
+    test "shows its README as the text it is", %{conn: conn} do
+      on_exit(fn ->
+        Stub.set_packages(nil)
+        Stub.set_package_readmes(%{})
+      end)
+
+      refute conn |> open("/next/package/HTTP") |> has_element?(".readme")
+
+      commit = String.duplicate("4f", 20)
+      {:ok, rows} = Stub.packages()
+
+      Stub.set_packages(
+        Enum.map(rows, fn
+          %{"name" => "HTTP"} = row ->
+            page = "https://github.com/me/http"
+
+            Map.merge(row, %{
+              "repository" => page,
+              "fetched_from" => page,
+              "fetched_commit" => commit,
+              "repository_directory" => "libs/HTTP"
+            })
+
+          row ->
+            row
+        end)
+      )
+
+      text = """
+      # HTTP
+      <!-- Maintainers: update
+      the table -->
+
+      A\u202Eb <b>raw</b>, [the guide](docs/guide.md "hm") and ![a picture](img/a.png).
+      """
+
+      Stub.set_package_readmes(%{"HTTP" => text, "json" => "[the guide](docs/guide.md)"})
+      view = open(conn, "/next/package/HTTP")
+      assert has_element?(view, ".readme h2", "README")
+      assert has_element?(view, ".readme h3.doc-h", "HTTP")
+      refute has_element?(view, ".readme .doc", "Maintainers")
+      assert has_element?(view, ".readme details .doc-plain", "<!-- Maintainers: update")
+      assert has_element?(view, ".readme .doc p", "A\u27E8U+202E\u27E9b <b>raw</b>")
+      assert has_element?(view, ".readme details .doc-plain", ~s|(docs/guide.md "hm")|)
+      refute has_element?(view, ".readme p.mute")
+
+      files = "https://github.com/me/http/blob/#{commit}/libs/HTTP"
+      link = &~s(.readme .doc a[href="#{files}/#{&1}"][target="_blank"][rel~="noopener"])
+      assert has_element?(view, link.("docs/guide.md"), "the guide")
+      # It would tell somebody else that it was opened.
+      assert has_element?(view, link.("img/a.png"), "a picture")
+      refute has_element?(view, ".readme img")
+
+      # Without a repository of its own.
+      view = open(conn, "/next/package/json")
+      assert has_element?(view, ".readme .doc p", "the guide")
+      refute has_element?(view, ".readme .doc a")
+    end
+
+    test "says that its README was cut, or can't be read", %{conn: conn} do
+      on_exit(fn -> Stub.set_package_readmes(%{}) end)
+      error = &{:error, {:beamtalk_error, &1, :Workspace, "It broke"}}
+
+      Stub.set_package_readmes(%{
+        "HTTP" => {:ok, %{text: "# HTTP", truncated: true}},
+        "json" => error.(:io_error),
+        "stdlib" => error.(:unknown_op),
+        "my_app" => "# Not here"
+      })
+
+      view = open(conn, "/next/package/HTTP")
+      assert has_element?(view, ".readme p.mute", "only its start is shown")
+
+      view = open(conn, "/next/package/json")
+      assert has_element?(view, ".readme .trouble", "It broke")
+      assert has_element?(view, ".facts")
+
+      # An older workspace, and the project, which has a page for its own.
+      Stub.set_project(%{name: "my_app", dependencies: [], supervisor: nil, texts: []})
+      refute conn |> open("/next/package/stdlib") |> has_element?(".readme")
+      refute conn |> open("/next/package/my_app") |> has_element?(".readme")
+
+      # Spelled out, it is longer than what is shown of a file.
+      Stub.set_package_readmes(%{"HTTP" => "é" <> String.duplicate("\u00AD", 40_000)})
+      view = open(conn, "/next/package/HTTP")
+      assert has_element?(view, ".readme p.mute", "only its start is shown")
     end
 
     test "only an https address is a link", %{conn: conn} do

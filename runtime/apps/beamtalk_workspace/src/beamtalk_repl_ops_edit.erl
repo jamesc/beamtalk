@@ -8,7 +8,7 @@
 -moduledoc """
 Op handlers for the code-editing writes: `save-method`, `save-class`,
 `save-class-comment`, `read-file` and `save-file` (BT-7490),
-`revert-method` and `reload-file` (BT-5203), `revert-entries` (BT-6876), and the
+`revert-method` and `reload-file` (BT-5203), `revert-entries` (BT-6876), `put-back-entries` (BT-7507), and the
 structural refactors `remove-method`, `remove-class`, `rename-class` and
 `rename-method` (BT-5728).
 
@@ -29,6 +29,7 @@ ChangeLog recording and diagnostics are exactly theirs:
 | `read-file`, `save-file` | `beamtalk_workspace_text_files:read/1`, `change/4` |
 | `revert-method` | `beamtalk_workspace_interface_primitives:revert_method/3` |
 | `revert-entries` | `beamtalk_workspace_revert_set:revert_entries/1` |
+| `put-back-entries` | `beamtalk_workspace_revert_set:put_back_entries/1` |
 | `reload-file` | `beamtalk_repl_eval:reload_file/1` |
 | `remove-method` | `beamtalk_class_refactor:classRemoveSelector/2` (`removeSelector:`) |
 | `remove-class` | `beamtalk_behaviour_intrinsics:classRemoveFromSystem/1` (`removeFromSystem`) |
@@ -73,7 +74,8 @@ Term-returning handler for the editing ops.
   method as it was recorded, when that isn't the text that was sent (it is laid out as
   `beamtalk fmt` does it, and keeps a comment: BT-7486), and `<<"warnings">>` (a list of Strings) for the
   compiler's warnings (BT-6757) and when the ChangeLog entry could not be
-  recorded, so `flush` will not write it. The
+  recorded, so `flush` will not write it, and `<<"lints">>` (a list of Strings) for what
+  `beamtalk lint` finds in the method and did not find before the edit (BT-7491). The
   patch is durable: installed in memory and logged
   as a keepable ChangeLog entry. Without `author` the author is the one the
   calling process is stamped with (`repl` / `human` when nothing stamps it).
@@ -88,11 +90,12 @@ Term-returning handler for the editing ops.
   `base_version`, or in a body only, it is kept (BT-7103).
 * `save-class` (`source`, `path`; optional `author`, `author_kind` as for
   `save-method`) → `{value, #{<<"path">> => _}}`, plus `<<"source">>` as for
-  `save-method`, and `<<"warnings">>` when the
+  `save-method`, `<<"lints">>` for the findings of `beamtalk lint` in the class, and
+  `<<"warnings">>` when the
   compiler has warnings, or the ChangeLog entry could not be recorded.
 * `save-class-comment` (`class`, `comment`; optional `author`, `author_kind` and
   `base_version` as for `save-method`) → `{value, #{<<"class">> => _,
-  <<"version">> => _, <<"replaced">> => _}}`, plus `<<"warnings">>`. `comment` is the
+  <<"version">> => _, <<"replaced">> => _}}`, plus `<<"lints">>` and `<<"warnings">>`. `comment` is the
   whole new comment as plain text, without the `///`. Its header, fields and methods
   stay. `base_version` is the `comment_version` of `browse-class-definition`,
   `"none"` for a class without a comment. A class without a file and a protocol are
@@ -113,6 +116,10 @@ Term-returning handler for the editing ops.
   or `file` for a file of the project,
   and `reason`, with `edited_by` (`human` | `agent`) when the reason is a later edit.
   See `ChangeLog>>revertAll:`.
+* `put-back-entries` (`seqs`, as of entries that `revert-entries` undid) →
+  `{value, #{<<"put_back">> => Count, <<"left">> => [Left]}}`, where `Count` is that of the
+  methods which have their undone text again, and each `Left` is as above. Only edits of
+  methods are put back.
 * `reload-file` (`path`) → `{value, #{<<"classes">> => [Name]}}`.
 * `remove-method` (`class`, `selector`; optional `side` = `instance` (the
   default) | `class`, `author`, `author_kind`) → `{value, #{<<"class">> => _,
@@ -237,15 +244,9 @@ handle_term(<<"revert-method">>, Params, _Msg, _SessionPid) ->
             blank_param(<<"revert-method">>, Key)
     end;
 handle_term(<<"revert-entries">>, Params, _Msg, _SessionPid) ->
-    case maps:get(<<"seqs">>, Params, []) of
-        [_ | _] = Seqs ->
-            case lists:all(fun is_integer/1, Seqs) of
-                true -> revert_entries(Seqs);
-                false -> {error, bad_seqs_error()}
-            end;
-        _ ->
-            {error, bad_seqs_error()}
-    end;
+    with_seqs(<<"revert-entries">>, Params, fun revert_entries/1);
+handle_term(<<"put-back-entries">>, Params, _Msg, _SessionPid) ->
+    with_seqs(<<"put-back-entries">>, Params, fun put_back_entries/1);
 handle_term(<<"reload-file">>, Params, _Msg, _SessionPid) ->
     case fields([{<<"path">>, beamtalk_repl_params:nonempty_binary(Params, <<"path">>)}]) of
         {ok, [Path]} ->
@@ -608,6 +609,28 @@ project_bt_path(Path) ->
                 )}
     end.
 
+-spec with_seqs(binary(), map(), fun(([integer()]) -> beamtalk_repl_ops:op_result())) ->
+    beamtalk_repl_ops:op_result().
+with_seqs(Op, Params, Fun) ->
+    case maps:get(<<"seqs">>, Params, []) of
+        [_ | _] = Seqs ->
+            case lists:all(fun is_integer/1, Seqs) of
+                true -> Fun(Seqs);
+                false -> {error, bad_seqs_error(Op)}
+            end;
+        _ ->
+            {error, bad_seqs_error(Op)}
+    end.
+
+-spec put_back_entries([integer()]) -> beamtalk_repl_ops:op_result().
+put_back_entries(Seqs) ->
+    case beamtalk_workspace_revert_set:put_back_entries(Seqs) of
+        {ok, #{put_back := Count, left := Left}} ->
+            {value, #{<<"put_back">> => Count, <<"left">> => [left(L) || L <- Left]}};
+        {error, Error} ->
+            {error, beamtalk_repl_errors:ensure_structured_error(Error)}
+    end.
+
 -spec revert_entries([integer()]) -> beamtalk_repl_ops:op_result().
 revert_entries(Seqs) ->
     case beamtalk_workspace_revert_set:revert_entries(Seqs) of
@@ -641,13 +664,13 @@ left(#{className := Class, selector := Selector, reason := Reason} = Left) ->
 selector_or_null(nil) -> null;
 selector_or_null(Selector) -> atom_to_binary(Selector, utf8).
 
--spec bad_seqs_error() -> #beamtalk_error{}.
-bad_seqs_error() ->
+-spec bad_seqs_error(binary()) -> #beamtalk_error{}.
+bad_seqs_error(Op) ->
     beamtalk_repl_errors:make(
         invalid_argument,
         'Workspace',
-        <<"revert-entries: seqs must be a list of ChangeLog sequence numbers">>,
-        <<"Pass the seq of each entry to undo, as the changes operation answers them.">>
+        <<Op/binary, ": seqs must be a list of ChangeLog sequence numbers">>,
+        <<"Pass the seq of each entry, as the changes operation answers them.">>
     ).
 
 -spec save_method(binary(), binary(), binary(), instance | class, map()) ->
@@ -665,6 +688,7 @@ save_method(Class, Selector, Source, Side, Params) ->
                     %% Edited from the whole text of the method.
                     _ -> {whole, Source}
                 end,
+            Was = beamtalk_workspace_lint:text(Class),
             {Result, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
                 save_from_version(BaseVersion, Class, Selector, Side, fun() ->
                     beamtalk_repl_eval:compile_method(
@@ -683,11 +707,15 @@ save_method(Class, Selector, Source, Side, Params) ->
                             _ -> undefined
                         end,
                     Recorded = beamtalk_workspace_layout:recorded(Source, Now),
+                    Lints = beamtalk_workspace_lint:findings(ClassName, Was, {Side, Selector}),
                     {value,
                         beamtalk_repl_ops:with_warnings(
-                            (maps:merge(Known, Recorded))#{
-                                <<"class">> => ClassName, <<"selector">> => Selector
-                            },
+                            with_lints(
+                                (maps:merge(Known, Recorded))#{
+                                    <<"class">> => ClassName, <<"selector">> => Selector
+                                },
+                                Lints
+                            ),
                             Warnings
                         )};
                 {error, Reason} ->
@@ -835,6 +863,7 @@ save_class_comment(ClassRef, Comment, BaseVersion, Author) ->
         {ok, Name} ?= beamtalk_runtime_api:find_class(ClassRef),
         false ?= beamtalk_runtime_api:is_protocol(Name),
         Class = atom_to_binary(Name),
+        Was = beamtalk_workspace_lint:text(Class),
         {Result, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
             comment_from_version(BaseVersion, Class, fun() ->
                 beamtalk_repl_loader_redefine:comment(Class, Comment, Author)
@@ -842,13 +871,11 @@ save_class_comment(ClassRef, Comment, BaseVersion, Author) ->
         end),
         {ok, Replaced, Version, #{warnings := Compiler}} ?= Result,
         Texts = [beamtalk_repl_protocol:warning_text(W) || W <- Compiler],
-        {value,
-            beamtalk_repl_ops:with_warnings(
-                maps:filter(fun(_Key, V) -> is_binary(V) end, #{
-                    <<"class">> => Class, <<"version">> => Version, <<"replaced">> => Replaced
-                }),
-                Texts ++ Warnings
-            )}
+        Value = maps:filter(fun(_Key, V) -> is_binary(V) end, #{
+            <<"class">> => Class, <<"version">> => Version, <<"replaced">> => Replaced
+        }),
+        Lints = beamtalk_workspace_lint:findings(Class, Was, class),
+        {value, beamtalk_repl_ops:with_warnings(with_lints(Value, Lints), Texts ++ Warnings)}
     else
         true ->
             {error,
@@ -912,10 +939,16 @@ save_class(Source, Path, Author) ->
             Recorded = beamtalk_workspace_layout:recorded(
                 Source, beamtalk_workspace_class_source:text(Name)
             ),
-            {value, beamtalk_repl_ops:with_warnings(Recorded#{<<"path">> => Path}, Warnings)};
+            Lints = beamtalk_workspace_lint:findings(Name, undefined, class),
+            Value = with_lints(Recorded#{<<"path">> => Path}, Lints),
+            {value, beamtalk_repl_ops:with_warnings(Value, Warnings)};
         {{error, Reason}, _Warnings} ->
             {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
     end.
+
+-spec with_lints(map(), [binary()]) -> map().
+with_lints(Value, []) -> Value;
+with_lints(Value, Lints) -> Value#{<<"lints">> => Lints}.
 
 %% The audit author: explicit `author` / `author_kind` params, else whatever
 %% the calling process is stamped with. Every op that records a ChangeLog entry

@@ -24,6 +24,8 @@ Two rules:
 
 -export([
     file_text/4,
+    is_live_text/3,
+    planned_text/2,
     is_same_definition/2,
     is_same_method/2,
     typed/2,
@@ -142,6 +144,36 @@ file_text(File, Was, New, Entries) ->
                     note_refused(File, Why, File),
                     New
             end
+    end.
+
+-doc """
+`New`, the text that `File` has in the workspace, as a flush of everything would lay it out.
+Tells nobody when the formatter refuses it: the flush does.
+""".
+-spec planned_text(binary(), binary()) -> binary().
+planned_text(File, New) ->
+    case ?CHANGELOG:current_source(File) of
+        {ok, New} ->
+            New;
+        {ok, Was} ->
+            case lay_out(New, File, Was) of
+                {ok, Text} -> Text;
+                {refused, New, _Why} -> New
+            end;
+        {error, _} ->
+            New
+    end.
+
+-doc """
+Whether `Text` is the text that `Class` runs, as it is or laid out for `File`: what the file
+has once everything is written to it.
+""".
+-spec is_live_text(binary(), binary(), binary()) -> boolean().
+is_live_text(Class, File, Text) ->
+    case beamtalk_workspace_class_source:text(Class) of
+        undefined -> false;
+        Text -> true;
+        Live -> lay_out(Live, File, undefined) =:= {ok, Text}
     end.
 
 %% Whether `Entries` has a rename and a later rename of the same file stays pending.

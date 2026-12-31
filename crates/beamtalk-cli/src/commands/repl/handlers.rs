@@ -693,7 +693,7 @@ fn sync(client: &mut ReplClient, tests: bool) {
         }
         Err(e) if tests => errln!(
             "{}",
-            color::paint(color::YELLOW, &format!("Sync warning: {e}"))
+            color::paint(color::YELLOW, format!("Sync warning: {e}"))
         ),
         Err(e) => errln!("Error: {e}"),
     }
@@ -735,7 +735,7 @@ fn display_sync_diagnostics(response: &ReplResponse) {
             failed_paths.len(),
             failed_paths.join(", ")
         );
-        errln!("{}", color::paint(color::RED, &summary));
+        errln!("{}", color::paint(color::RED, summary));
     }
 
     for w in response.warning_entries() {

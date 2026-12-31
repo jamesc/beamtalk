@@ -56,6 +56,7 @@ defmodule BtAttach.Facade do
     save_file: :change,
     revert: :change,
     revert_entries: :change,
+    put_back_entries: :change,
     # BT-5728: the editor's Remove Method / Remove Class / Rename actions, each
     # the structural-refactor wire op of the same name. They change the image
     # and append a ChangeLog entry, so they are `:change` — Owner-only, like
@@ -75,6 +76,8 @@ defmodule BtAttach.Facade do
     project_text: :read,
     # What the loaded packages say about themselves, for the page of one in `/next`.
     packages: :read,
+    # The `README.md` of one of them.
+    package_readme: :read,
     # BT-2598: reload a `.bt` file from disk into the live image after a
     # content-mutating git op (revert) so image == disk (BT-2585). It re-installs
     # code via hot redefinition, so it is `:change` — Owner-only, like `save`.
@@ -285,6 +288,7 @@ defmodule BtAttach.Facade do
     save_file: ["save-file"],
     revert: ["revert-method"],
     revert_entries: ["revert-entries"],
+    put_back_entries: ["put-back-entries"],
     remove_method: ["remove-method"],
     remove_class: ["remove-class"],
     rename_class: ["rename-class"],
@@ -294,6 +298,7 @@ defmodule BtAttach.Facade do
     project: ["info"],
     project_text: ["project-text"],
     packages: ["packages"],
+    package_readme: ["package-readme"],
     reload: ["reload-file"],
     inspect: ["inspect", "process-info", "children"],
     bindings: :local,
@@ -417,6 +422,8 @@ defmodule BtAttach.Facade do
         invoke(op, params, ctx)
     end
   end
+
+  defp numbers?(seqs), do: match?([_ | _], seqs) and Enum.all?(seqs, &is_integer/1)
 
   # A test run's optional stop id (BT-5728).
   defp run_id?(run), do: is_nil(run) or (is_binary(run) and run != "")
@@ -780,6 +787,9 @@ defmodule BtAttach.Facade do
   defp invoke(:start_application, _params, _ctx), do: client().start_application()
   defp invoke(:packages, _params, _ctx), do: client().packages()
 
+  defp invoke(:package_readme, %{package: package}, _ctx),
+    do: client().package_readme(package)
+
   # `side` is the editor tab's side (BT-5421); a payload without one is the
   # instance side. The ChangeLog author is the signed-in user in `ctx`, never a
   # value from `params` (BT-5728).
@@ -842,9 +852,12 @@ defmodule BtAttach.Facade do
 
   # ADR 0169 Decision 4: undo several unsaved changes in one step, by their `seq`.
   defp invoke(:revert_entries, %{seqs: seqs}, _ctx) do
-    if match?([_ | _], seqs) and Enum.all?(seqs, &is_integer/1),
-      do: client().revert_entries(seqs),
-      else: {:error, :invalid_params}
+    if numbers?(seqs), do: client().revert_entries(seqs), else: {:error, :invalid_params}
+  end
+
+  # And make them again.
+  defp invoke(:put_back_entries, %{seqs: seqs}, _ctx) do
+    if numbers?(seqs), do: client().put_back_entries(seqs), else: {:error, :invalid_params}
   end
 
   # BT-5728: the editor's Remove / Rename actions, recorded in the ChangeLog under

@@ -5,7 +5,7 @@
 //!
 //! **DDD Context:** REPL — Client Communication
 
-use beamtalk_process::{errln, out};
+use beamtalk_process::{errln, out, styled::AsIs};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -330,7 +330,7 @@ impl ReplClient {
                 if frame.get("status").is_none() {
                     // Streaming output chunk
                     if let Some(chunk) = frame.get("out").and_then(|o| o.as_str()) {
-                        out!("{chunk}");
+                        out!("{}", AsIs(chunk));
                         let _ = std::io::Write::flush(&mut std::io::stdout());
                         streamed = true;
                     }

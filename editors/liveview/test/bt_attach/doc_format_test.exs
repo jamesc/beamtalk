@@ -35,6 +35,31 @@ defmodule BtAttach.DocFormatTest do
     refute html("- item\n    <!-- note -->\n- more") =~ "note"
   end
 
+  test "a comment is not shown wherever it starts and ends, except in code" do
+    p = &~s(<p class="doc-p">#{&1}</p>)
+
+    for {doc, shown} <- [
+          {"a<!-- b --> c <!--d-->", p.("a c ")},
+          {"<!-- a --> b", p.("b")},
+          {"<!-- a --> <!-- b -->", ""},
+          {"<!-- a\n\n- b\n--> c\n\nd", p.("c") <> p.("d")},
+          {"a <!-- b\nc --> d", p.("a  d")},
+          {"`<!-- a -->`", p.("<code>&lt;!-- a --&gt;</code>")},
+          {"```text\n<!-- a -->\n```",
+           ~s(<pre class="doc-code other"><code>&lt;!-- a --&gt;</code></pre>)},
+          {"## A <!-- b -->", ~s(<h4 class="doc-h">A </h4>)},
+          {"- a <!-- b -->\n- <!-- c -->\n- d",
+           ~s(<ul class="doc-list"><li>a </li><li></li><li>d</li></ul>)},
+          {"[<!-- a -->](mailto:a@b.c)",
+           p.(
+             ~s(<a href="mailto:a@b.c" target="_blank" rel="noopener noreferrer">mailto:a@b.c</a>)
+           )},
+          # Without an end it is none.
+          {"a <!-- b", p.("a &lt;!-- b")}
+        ],
+        do: assert({doc, html(doc)} == {doc, shown})
+  end
+
   test "with `comments`, a comment is shown as the text it is" do
     doc = "Before.\n<!-- do this -->\nAfter `<!--`.\n\n```\n<!-- code -->\n```"
     shown = doc |> DocFormat.to_html(comments: true) |> Phoenix.HTML.safe_to_string()
@@ -270,37 +295,40 @@ defmodule BtAttach.DocFormatTest do
     end
   end
 
-  # As `beamtalk doc` shows them (BT-7213).
   describe "@see lines" do
-    @fixture Path.expand(
-               "../../../../crates/beamtalk-cli/tests/fixtures/doc_see_cases.json",
-               __DIR__
-             )
-    @external_resource @fixture
-
-    # `beamtalk doc` reads the same cases (`crates/beamtalk-cli/src/commands/doc/mod.rs`).
-    for %{"name" => name, "doc" => doc, "lines" => lines} <-
-          @fixture |> File.read!() |> :json.decode() |> Map.fetch!("cases") do
-      test "conformance: #{name}" do
-        link = &if &1 in ["Actor", "Object"], do: {:safe, ["[", &1, "]"]}
-        {:safe, html} = DocFormat.to_html(unquote(doc), class_link: link)
-
-        assert html |> IO.iodata_to_binary() |> String.split(~r/<[^>]*>/, trim: true) ==
-                 unquote(lines)
-      end
+    defp see(doc, opts \\ []) do
+      link = &if &1.class == "Actor" and &1.selector != "x", do: {:safe, ["[", &1.name, "]"]}
+      {:safe, html} = DocFormat.to_html(doc, Keyword.put_new(opts, :see, link))
+      IO.iodata_to_binary(html)
     end
 
-    test "without `:class_link` have no links" do
-      assert html("@see Actor\n@see Object") =~ "@see Actor<br>@see Object"
+    test "are one list at the end" do
+      doc = """
+      Text.
+
+      @see Actor (for `x` and <b>)
+      @see Actor#withTimeout: (for y)
+      @see Actor - z
+      @see Missing, too
+      @see Actor#x
+      @see docs/a.md
+
+      ## Examples
+      """
+
+      assert see(doc) ==
+               ~s(<p class="doc-p">Text.</p><h4 class="doc-h">Examples</h4>) <>
+                 ~s(<h4 class="doc-h">See also</h4><ul class="doc-see">) <>
+                 "<li>[Actor]: for <code>x</code> and &lt;b&gt;</li>" <>
+                 "<li>[Actor » withTimeout:] for y</li><li>[Actor] - z</li>" <>
+                 "<li>Missing, too</li><li>Actor » x</li><li>docs/a.md</li></ul>"
+
+      refute see("Text.") =~ "See also"
     end
 
-    test "are only text in code and headings" do
-      {:safe, html} =
-        DocFormat.to_html("# @see Actor\n\n```\n@see Actor\n```",
-          class_link: fn _ -> {:safe, "!"} end
-        )
-
-      refute IO.iodata_to_binary(html) =~ "!"
+    test "without `:see` have no links, and with `see: false` are text" do
+      assert html("@see <Actor>\n@see Object") =~ "<li>&lt;Actor&gt;</li><li>Object</li>"
+      assert see("a\n@see Actor", see: false) == ~s(<p class="doc-p">a @see Actor</p>)
     end
   end
 
@@ -320,6 +348,35 @@ defmodule BtAttach.DocFormatTest do
     refute html.("```\nActor\n```") =~ "["
     # A link has no other link in it.
     assert html.("[`Actor`](https://a.example)") =~ "<code>Actor</code></a>"
+  end
+
+  test "`:address` says where a link or a picture leads, wherever it is" do
+    address = fn
+      "nowhere" -> nil
+      "script" -> "javascript:alert(1)"
+      path -> "https://x.test/#{path}"
+    end
+
+    html = fn text ->
+      {:safe, html} = DocFormat.to_html(text, address: address)
+      IO.iodata_to_binary(html)
+    end
+
+    link = &~s(<a href="https://x.test/#{&1}" target="_blank" rel="noopener noreferrer">#{&2}</a>)
+
+    for text <- ["[a](b)", "# [a](b)", "* [a](b)", "| [a](b) |\n| - |", "> [a](b)"],
+        do: assert(html.(text) =~ link.("b", "a"))
+
+    assert html.("![a](b.png)") =~ link.("b.png", "a")
+    assert html.("![](b.png)") =~ link.("b.png", "https://x.test/b.png")
+    assert html.("[![a](b.png)](c)") =~ ~s(<p class="doc-p">#{link.("c", "a")}</p>)
+    # A small text whose links are long together is shown as it is written.
+    assert DocFormat.to_html(String.duplicate("[](a)", 400),
+             address: fn _ -> "https://x.test/" <> String.duplicate("b", 100_000) end
+           ) == DocFormat.plain(String.duplicate("[](a)", 400))
+
+    assert html.("[a](nowhere) [b](script)") == ~s(<p class="doc-p">a b</p>)
+    refute html.("![a](b.png)") =~ "<img"
   end
 
   describe "lists" do

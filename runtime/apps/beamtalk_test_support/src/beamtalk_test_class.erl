@@ -29,7 +29,8 @@ its name, never by a process (ADR 0167). Replaces the per-file `start_class/N`, 
     stop_instances_since/1,
     live_names/0,
     classless_modules/0,
-    remove_since/1
+    remove_since/1,
+    unload_unused/0
 ]).
 
 -doc "`start/3` with the default `ClassInfo` overrides (none).".
@@ -282,14 +283,26 @@ the two in the setup and teardown of a suite that loads a class per test: each c
 behind is part of every later compile request, in that suite and in all after it
 (BT-6158).
 
-A module that a class has moved out of, as by a rename, goes too. The runtime keeps it for
-the actors that still run it, so a node that ran the flush suites had about a thousand, each
-of which a sync asks every process about (BT-7498). So does the module of each evaluation, if
-the server that uses their names again isn't there (`beamtalk_eval_module_pool`).
+Then `unload_unused/0`, so a suite stops its actors and drops its blocks first.
 """.
 -spec remove_since([atom()]) -> ok.
 remove_since(Before) ->
     lists:foreach(fun remove_with_subclasses/1, live_names() -- Before),
+    unload_unused().
+
+-doc """
+Unload the modules that no class has any more, for a teardown that removes its classes itself.
+
+One is left when a class moved out of it, as by a rename, or was removed with `stop/1`. The runtime
+keeps the first for the actors that still run it, so a node that ran the flush suites had about a
+thousand, each of which a sync asks every process about (BT-7498). The module of each evaluation
+goes too, if the server that uses their names again isn't there (`beamtalk_eval_module_pool`).
+
+The VM keeps a module only for a process that is inside its code. An idle actor of the module, or a
+block of it that something stores, doesn't count, and its next call fails with `undef`.
+""".
+-spec unload_unused() -> ok.
+unload_unused() ->
     lists:foreach(fun unload_unused/1, classless_modules() ++ evaluated_modules()).
 
 -doc """

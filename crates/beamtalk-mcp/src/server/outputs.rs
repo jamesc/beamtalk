@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 pub struct TestRun {
     /// Wall-clock seconds the run took.
     pub duration: f64,
-    /// Number of tests run (`tests.len()`).
+    /// Number of tests that have ended.
     pub total: u64,
     /// Number of tests that passed.
     pub passed: u64,
@@ -28,7 +28,7 @@ pub struct TestRun {
     pub failed: u64,
     /// Number of tests skipped.
     pub skipped: u64,
-    /// One entry per test, in run order.
+    /// One entry per test, in run order. `tools/test_runs.rs` says which are left out.
     pub tests: Vec<TestOutcome>,
     /// What the run cost, when it was started with `profile: true` (BT-6061).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -36,6 +36,41 @@ pub struct TestRun {
     /// Files whose change isn't saved yet: the tests read their old text (BT-7490).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unsaved_files: Vec<String>,
+    /// The number under which the workspace keeps the run (BT-7497).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<u64>,
+    /// Whether the run is over, and how it ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<TestRunState>,
+    /// Number of tests that the run was started for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned: Option<u64>,
+}
+
+/// How far a [`TestRun`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum TestRunState {
+    /// It goes on.
+    Running,
+    /// All its tests have ended.
+    Finished,
+    /// Someone stopped it, or the client that started it is gone.
+    Stopped,
+    /// It broke.
+    Failed,
+}
+
+impl TestRunState {
+    /// The state as a word to read.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Running => "Running",
+            Self::Finished => "Finished",
+            Self::Stopped => "Stopped",
+            Self::Failed => "Failed",
+        }
+    }
 }
 
 /// A profile report (BT-6061): the wall time of what ran and the methods that

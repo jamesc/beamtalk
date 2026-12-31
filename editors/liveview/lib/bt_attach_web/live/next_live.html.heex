@@ -8,6 +8,18 @@
   >
   </div>
   <header class="bar">
+    <%!-- Only the desktop app shows them: a browser has its own. --%>
+    <div
+      id="arrows"
+      class="arrows in-app"
+      phx-hook="Steps"
+      phx-update="ignore"
+      data-address={@address}
+      data-title={@page_title}
+    >
+      <button type="button" disabled><.way /></button>
+      <button type="button" disabled><.way /></button>
+    </div>
     <strong class="project">{@project[:name] || "Beamtalk"}</strong>
     <%!-- In the desktop app, which opens its list of projects for this address
     (`links.rs`). The app marks the page; a browser shows only the name. --%>
@@ -25,7 +37,7 @@
       <.tab to={Paths.tests()} on={@view == :testing}>Tests<Tests.tally state={assigns} /></.tab>
     </nav>
     <button
-      :if={@view != :changes}
+      :if={@view not in [:changes, :setup]}
       type="button"
       class="btn phone"
       phx-click="toggle_list"
@@ -46,8 +58,24 @@
     >
       <span>Go to anything</span><.key letter="K" />
     </button>
+    <button
+      type="button"
+      class="icon"
+      id="settings-open"
+      phx-click="settings"
+      phx-hook="KeyboardShortcuts"
+      data-scope="window"
+      data-shortcuts={Jason.encode!(%{"mod+," => "settings"})}
+      title="Settings (⌘, or Ctrl+,)"
+      aria-label="Settings"
+      aria-current={@view == :setup && "page"}
+    >
+      <.gear />
+    </button>
   </header>
 
+  <%!-- `connection.js` writes into it while the page can't reach the IDE. --%>
+  <div id="not-connected" class="lost" role="status" phx-update="ignore"></div>
   <div :if={@lost or @attach_error} class="banner" role="alert">
     <span :if={@gone} title={lost_detail(@lost, @attach_error)}>
       The project doesn't answer{if @lost, do: ", so what you see may be out of date"}.
@@ -79,7 +107,12 @@
     <button type="button" class="btn" phx-click="back_seen">Close</button>
   </p>
 
-  <div class={["body", @view, @list_open && "list-open", shut?(assigns) && "shut"]}>
+  <div class={[
+    "body",
+    @view,
+    @list_open && "list-open",
+    shut?(assigns) && "shut"
+  ]}>
     <nav :if={@view == :code} class="list" aria-label="Classes">
       <.filter
         id="class-filter"
@@ -215,7 +248,7 @@
 
     <%!-- Without a list in front of it, the panel would be put in anew when one comes, and
     that takes its lists back to their start. --%>
-    <nav :if={@view == :changes} hidden></nav>
+    <nav :if={@view in [:changes, :setup]} hidden></nav>
 
     <main class="page" id="page" tabindex="-1">
       <div :if={work?(@attached, @role)} class="shutter">
@@ -276,6 +309,16 @@
         </section>
 
         <section :if={@view == :code and match?(%{sections: _}, @page)} data-from={@page.name}>
+          <div id="where" class="where" phx-hook="Where">
+            <button type="button" class="mono" title="To the top">
+              {About.name(
+                if(@method && Code.listed?(@page, @method),
+                  do: @method,
+                  else: %{class: @page.name, selector: nil}
+                )
+              )}
+            </button>
+          </div>
           <nav :if={@page.line != []} class="crumbs" aria-label="Superclasses">
             <%= for class <- @page.line do %>
               <.link patch={Paths.class(class)} class="link mono">{class}</.link><span
@@ -346,6 +389,7 @@
               </button>
             </span>
           </div>
+          <p :if={@page.protocols != []} id="conforms-to" class="mute" phx-no-format>Conforms to: <%= for {protocol, n} <- Enum.with_index(@page.protocols) do %>{if n > 0, do: ", "}<.link patch={Paths.class(protocol.name)} class="link mono">{protocol.name}</.link><span :if={protocol.used?} title="The class gets the methods of this protocol with it."> (in <span class="mono">uses:</span>)</span><% end %></p>
           <div :if={match?(%{kind: :rename_class}, @form)} class="open">
             <.structure_form form={@form} error={Structure.error(@structure_error, :form)} />
           </div>
@@ -374,7 +418,7 @@
               of="comment"
             />
           <% else %>
-            <.doc text={@page.doc} try={work?(@attached, @role)} rows={@rows} />
+            <.doc text={@page.doc} try={work?(@attached, @role)} rows={@rows} methods={@page.see} />
           <% end %>
           <details class="def">
             <summary>Definition</summary>
@@ -544,7 +588,7 @@
                 _ -> " of the standard library"
               end}
             </p>
-            <.doc text={a.doc} try={work?(@attached, @role)} rows={@rows} />
+            <.doc text={a.doc} try={work?(@attached, @role)} rows={@rows} methods={a.see} />
             <div class="open">
               <.code lines={a.lines} label={"Definition of #{@alias.name}"} />
             </div>
@@ -594,6 +638,8 @@
           package={@package}
           listed={ClassList.count(@places, @package.name, @project)}
           own={Home.own?(@project, @package.name)}
+          try={work?(@attached, @role)}
+          rows={@rows}
         >
           <%= if Home.own?(@project, @package.name) do %>
             <%= if unloaded?(@loading, @synced, @project, @rows) do %>
@@ -981,6 +1027,12 @@
         </section>
 
         <%!-- ── Changes ──────────────────────────────────────────────── --%>
+        <Settings.page
+          :if={@settings}
+          settings={@settings}
+          agent={@agent}
+          beamtalk={@project[:beamtalk]}
+        />
         <section :if={@view == :changes and @attached}>
           <div class="title">
             <h1>Changes</h1>
@@ -1032,10 +1084,8 @@
           </div>
           <p :if={Changes.of_turn(@params)} id="of-question" class="mute about">
             <span>
-              For {Changes.question(@asked, Changes.of_turn(@params))}: {Changes.said_of(
-                @turns,
-                Changes.of_turn(@params)
-              )}
+              For {Changes.question(@asked, Changes.of_turn(@params))}:
+              <.words text={Changes.said_of(@turns, Changes.of_turn(@params))} />
             </span>
             <button
               :if={
@@ -1070,7 +1120,14 @@
           <p :if={@changes == [] and @changes_error == nil} class="mute">
             Everything that runs is on disk.
           </p>
-          <p :if={@saved || @undone} role="status" class="good lines">{@saved || @undone}</p>
+          <p :if={@saved || @undone} role="status" class="good lines" phx-no-format>{@saved || @undone} <button
+              :if={@put_back}
+              id="put-back"
+              type="button"
+              class="link"
+              phx-click="put_back"
+              phx-disable-with="Putting back…"
+            >Put back</button></p>
           <div :if={@left != []} role="status">
             <p class="amber">Left as it is:</p>
             <p :for={line <- @left} class="small">{line}</p>
@@ -1246,6 +1303,7 @@
       upload={assigns[:uploads][:agent_pictures]}
       turns={@turns}
       cut={@changes_cut}
+      put_back={@put_back}
       changed={Enum.count(@changes, &(&1.by == "Agent"))}
     />
   </div>

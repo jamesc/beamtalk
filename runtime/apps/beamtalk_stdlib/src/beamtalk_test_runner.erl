@@ -42,6 +42,8 @@ TestResult is a tagged map:
     run_class_by_name/1,
     run_class_for_eunit/2,
     discover_tests/0,
+    tests_of/1,
+    result_of/2,
     %% TestResult instance primitives (bound by `self delegate` in test_result.bt)
     passed/1,
     failed/1,
@@ -170,7 +172,12 @@ if it is gone — so discovery degrades cleanly for the caller.
 """.
 -spec discover_tests() -> [#{class := binary(), selectors := [binary()]}].
 discover_tests() ->
-    Classes = lists:sort(beamtalk_test_case:find_tests_to_run()),
+    tests_of(beamtalk_test_case:find_tests_to_run()).
+
+-doc "As `discover_tests/0`, for these classes.".
+-spec tests_of([atom()]) -> [#{class := binary(), selectors := [binary()]}].
+tests_of(ClassNames) ->
+    Classes = lists:sort(ClassNames),
     lists:filtermap(
         fun(ClassName) ->
             try
@@ -654,14 +661,21 @@ run_class_by_name(ClassName) ->
             run_methods(ClassName, Module, FlatMethods, TestMethods)
     end.
 
+-doc "The TestResult of these tests, which are as in the `tests` of one.".
+-spec result_of([map()], float()) -> test_result().
+result_of(Tests, Duration) ->
+    Count = fun(Wanted) -> length([ok || #{status := Status} <- Tests, Status =:= Wanted]) end,
+    make_test_result(length(Tests), Count(pass), Count(fail), Count(skip), Duration, Tests).
+
 -spec run_methods(atom(), atom(), map(), [atom()]) -> test_result().
 run_methods(ClassName, Module, FlatMethods, TestMethods) ->
     beamtalk_test_report:in_class(ClassName, fun() ->
         {Timed, Duration} =
             beamtalk_test_case:run_timed(ClassName, Module, FlatMethods, TestMethods),
-        structured_to_test_result(
-            beamtalk_test_case:structure_timed_results(ClassName, Timed, Duration)
-        )
+        #{tests := Tests} =
+            Structured = beamtalk_test_case:structure_timed_results(ClassName, Timed, Duration),
+        ok = beamtalk_test_case:tell({class, ClassName, Tests}),
+        structured_to_test_result(Structured)
     end).
 
 -doc """
@@ -1062,11 +1076,14 @@ spawn_class_worker(ClassName, Parent, Ref) ->
 spawn_class_worker_process(ClassName, Parent, Ref) ->
     %% The run's property options (ADR 0163 decision 3) belong to the worker too.
     PropertyOptions = beamtalk_test_case:property_options(),
+    Listener = beamtalk_test_case:listener(),
     Run = beamtalk_refactor_support:keep_save_mark(fun() ->
         Result =
             try
                 beamtalk_test_case:with_property_options(PropertyOptions, fun() ->
-                    run_class_by_name(ClassName)
+                    beamtalk_test_case:with_listener(Listener, fun() ->
+                        run_class_by_name(ClassName)
+                    end)
                 end)
             catch
                 Class:Reason:ST ->

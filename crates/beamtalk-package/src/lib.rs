@@ -11,6 +11,7 @@
 //! - [`native_type_specs`] — Erlang FFI type-spec extraction
 //! - [`erlang_lint`] — text-based lint checks for native `.erl` files
 //! - [`lint_pipeline`] — the `beamtalk lint` analysis pipeline
+//! - [`unsaved_sources`] — the texts of files that a workspace has not written yet
 //! - [`content_hash`] — the shared SHA-256 hex digest
 
 pub use beamtalk_project::content_hash;
@@ -22,3 +23,4 @@ pub mod ffi_type_registry;
 pub mod lint_pipeline;
 pub mod manifest;
 pub mod native_type_specs;
+pub mod unsaved_sources;

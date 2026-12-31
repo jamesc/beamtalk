@@ -50,6 +50,7 @@ log_files_test_() ->
                 fun other_handlers_get_no_more_than_before/1,
                 fun secrets_under_a_key_of_loggers_own/1,
                 fun metadata_cannot_forge_a_line/1,
+                fun metadata_cannot_fill_an_empty_field/1,
                 fun control_characters_are_escaped/1,
                 fun crash_reports_are_as_in_the_nodes_log/1,
                 fun transcript_output_is_no_line/1,
@@ -358,32 +359,45 @@ rotation_keeps_the_older_files(Dir) ->
     Files = lists:sort(filelib:wildcard(Requests ++ "*")),
     ?assertEqual([Requests, Requests ++ ".0", Requests ++ ".1"], Files).
 
-%% OTP's default drops what comes after 500 lines in a second.
+%% OTP's default drops what comes after 500 lines in a second. Not many more than that:
+%% each line costs a few file calls, and 2,000 lines took over 5 s on a busy macOS runner.
+%% A machine that needs over a second for 600 would not notice OTP's limit; others do.
 many_lines_at_once_are_all_there(Dir) ->
     Requests = add(Dir, requests, #{}),
-    [send(info, integer_to_binary(N), #{log => requests}) || N <- lists:seq(1, 2000)],
-    ?assertEqual([integer_to_binary(N) || N <- lists:seq(1, 2000)], messages(Requests)).
+    Lines = [integer_to_binary(N) || N <- lists:seq(1, 600)],
+    [send(info, Line, #{log => requests}) || Line <- Lines],
+    ?assertEqual(Lines, messages(Requests)).
 
-%% More senders at once than OTP's handler lets wait before it drops lines. Two lines of
-%% each are enough: every line waits for a write, and 10 each took over 5 s on macOS.
+%% OTP's default drops a line that is sent while 200 wait. The handler stands still until
+%% 300 do, so that this needs no more lines than that on any machine.
+%% The second lines are the ones that would be dropped, if the handler has taken a first
+%% one before they are sent. Nothing here makes it: a wrong limit is found nearly always.
 many_senders_at_once_lose_nothing(Dir) ->
     Requests = add(Dir, requests, #{}),
+    Handler = requests_process(),
+    true = erlang:suspend_process(Handler),
     Senders = [
         spawn_monitor(fun() ->
-            [
-                send(info, integer_to_binary(S * 100 + N), #{log => requests})
-             || N <- [0, 1]
-            ]
+            send(info, integer_to_binary(S), #{log => requests}),
+            receive
+                go -> send(info, integer_to_binary(1000 + S), #{log => requests})
+            end
         end)
-     || S <- lists:seq(1, 1000)
+     || S <- lists:seq(1, 300)
     ],
+    ok = beamtalk_test_wait:until(fun() ->
+        {message_queue_len, Waiting} = process_info(Handler, message_queue_len),
+        Waiting >= 300
+    end),
+    true = erlang:resume_process(Handler),
+    [Pid ! go || {Pid, _} <- Senders],
     [
         receive
             {'DOWN', Ref, process, Pid, Reason} -> ?assertEqual(normal, Reason)
         end
      || {Pid, Ref} <- Senders
     ],
-    Expected = [integer_to_binary(S * 100 + N) || S <- lists:seq(1, 1000), N <- [0, 1]],
+    Expected = [integer_to_binary(Base + S) || Base <- [0, 1000], S <- lists:seq(1, 300)],
     ?assertEqual(lists:sort(Expected), lists:sort(messages(Requests))).
 
 %% `Log.0` would be overwritten when `Log` is full.
@@ -470,6 +484,28 @@ metadata_cannot_forge_a_line(Dir) ->
     ),
     ?assertEqual(list_to_binary(pid_to_list(self())), maps:get(<<"pid">>, Decoded)),
     ?assertNotMatch(<<"1999", _/binary>>, maps:get(<<"time">>, Decoded)).
+
+%% BT-7529: a send in the REPL has no class and no selector of its own.
+metadata_cannot_fill_an_empty_field(Dir) ->
+    Requests = add(Dir, requests, #{}),
+    nil = beamtalk_logging_config:log(warning, {beamtalk_string, <<"real">>}, #{
+        domain => [beamtalk, user],
+        log => requests,
+        class => 'Bank',
+        selector => 'transfer:',
+        {beamtalk_string, <<"mfa">>} => 4
+    }),
+    [Line] = lines(Requests),
+    Decoded = json:decode(Line),
+    ?assertMatch(
+        #{
+            <<"meta_class">> := <<"Bank">>,
+            <<"meta_selector">> := <<"transfer:">>,
+            <<"meta_mfa">> := <<"4">>
+        },
+        Decoded
+    ),
+    ?assertEqual([], [K || K <- [<<"class">>, <<"selector">>, <<"mfa">>], is_map_key(K, Decoded)]).
 
 control_characters_are_escaped(Dir) ->
     Text = add(Dir, text, #{format => text}),

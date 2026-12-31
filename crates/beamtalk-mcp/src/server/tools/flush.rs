@@ -239,7 +239,7 @@ impl BeamtalkMcp {
     /// class the workspace has a recorded source for, not just the
     /// xref-filtered dependents of one changed selector.
     #[tool(
-        description = "Check all loaded classes for calls that no longer fit. Each save does so for its dependents. Runs no code.",
+        description = "Check all loaded classes for calls that no longer fit. Runs no code.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn recheck_image(&self) -> Result<CallToolResult, rmcp::ErrorData> {

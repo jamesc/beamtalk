@@ -99,6 +99,15 @@ pub(super) fn revoke(dir: &Path) -> io::Result<bool> {
     Ok(!permits.is_empty())
 }
 
+/// Whether a node has a permit and no PID on record yet.
+///
+/// # Errors
+///
+/// `dir` can't be read.
+pub(super) fn is_granted(dir: &Path) -> io::Result<bool> {
+    Ok(!permits(dir)?.is_empty())
+}
+
 /// End every process that was started with the permit `free`, until there is none.
 fn end_node_of(free: &Path) -> io::Result<()> {
     let name = free.file_name().unwrap_or_default().to_string_lossy();

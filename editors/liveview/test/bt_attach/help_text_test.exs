@@ -52,6 +52,31 @@ defmodule BtAttach.HelpTextTest do
              """
     end
 
+    test "`See also:` is the `@see` lines it was made of" do
+      list = """
+      See also:
+        Actor - for (some) processes
+        Actor class >> spawn
+        Actor >> + - to add
+        Actor, too
+        docs/a.md >> b\
+      """
+
+      written = """
+      @see Actor (for (some) processes)
+      @see Actor class#spawn
+      @see Actor#+ (to add)
+      @see Actor, too
+      @see docs/a.md >> b\
+      """
+
+      assert HelpText.to_markdown("== A >> b ==\n  b\n\nText.\n\n" <> list) =~
+               ~r/\n\nText\.\n\n\Q#{written}\E\z/
+
+      assert HelpText.to_markdown("== A ==\n#{list}\nInstance methods:\n  b") =~
+               "\n\n#{written}\n\n### Instance methods\n"
+    end
+
     test "a class: its comment, and its methods as code" do
       text = """
       == Counter < Actor ==

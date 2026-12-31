@@ -40,6 +40,7 @@ requests, "type"-keyed responses) has been removed.
     encode_sessions/2,
     encode_inspect/3,
     encode_test_results/2,
+    test_results_json/1,
     encode_trace_result/5,
     encode_diagnostics/2,
     %% Per-finding encoder for the `reload-findings` op response,
@@ -334,7 +335,20 @@ otherwise. The `results` field contains a JSON map with `passed`,
 (BT-6061).
 """.
 -spec encode_test_results(map(), protocol_msg()) -> binary().
-encode_test_results(
+encode_test_results(#{?BT_CLASS_TAG_KEY := 'TestResult', failed := Failed} = Result, Msg) ->
+    Status =
+        case Failed > 0 of
+            true -> [<<"done">>, <<"test-error">>];
+            false -> [<<"done">>]
+        end,
+    Base = base_response(Msg),
+    iolist_to_binary(
+        json:encode(Base#{<<"status">> => Status, <<"results">> => test_results_json(Result)})
+    ).
+
+-doc "A TestResult as the `results` of `test`.".
+-spec test_results_json(map()) -> map().
+test_results_json(
     #{
         ?BT_CLASS_TAG_KEY := 'TestResult',
         total := Total,
@@ -343,15 +357,9 @@ encode_test_results(
         skipped := Skipped,
         duration := Duration,
         tests := Tests
-    } = Result,
-    Msg
+    } = Result
 ) ->
-    Status =
-        case Failed > 0 of
-            true -> [<<"done">>, <<"test-error">>];
-            false -> [<<"done">>]
-        end,
-    ResultMap0 = #{
+    ResultMap = #{
         <<"passed">> => Passed,
         <<"failed">> => Failed,
         <<"skipped">> => Skipped,
@@ -360,20 +368,13 @@ encode_test_results(
         <<"tests">> => [encode_test_entry(T) || T <- Tests]
     },
     %% BT-6061: a profiled run carries its report, encoded as everywhere else.
-    ResultMap =
-        case Result of
-            #{profile := Report} ->
-                ResultMap0#{<<"profile">> => beamtalk_tracing:profile_json(Report)};
-            _ ->
-                ResultMap0
-        end,
+    Profile = #{
+        <<"profile">> => beamtalk_tracing:profile_json(Report)
+     || #{profile := Report} <- [Result]
+    },
+    %% BT-7490: the tests read the old text of these.
     Unsaved = #{<<"unsaved_files">> => Files || #{unsaved_files := Files} <- [Result]},
-    Base = base_response(Msg),
-    iolist_to_binary(
-        json:encode(Base#{
-            <<"status">> => Status, <<"results">> => maps:merge(ResultMap, Unsaved)
-        })
-    ).
+    maps:merge(ResultMap, maps:merge(Profile, Unsaved)).
 
 -spec encode_test_entry(map()) -> map().
 encode_test_entry(#{name := Name, status := pass} = Entry) ->

@@ -18,6 +18,7 @@ use beamtalk_package::ffi_type_registry::{ResolvedTypeRegistry, StubReport};
 use beamtalk_package::lint_pipeline::{
     self, DependencyMetadata, LintGate, PackageSources, PackageTargets,
 };
+use beamtalk_package::unsaved_sources::UnsavedSources;
 use camino::Utf8PathBuf;
 
 /// A single lint diagnostic in structured form.
@@ -325,6 +326,7 @@ fn push_stub_reports(reports: &[StubReport], warnings: &mut Vec<LintDiagnostic>)
 /// types are missing, without which there is no verdict.
 fn lint_package(
     package: &PackageTargets,
+    unsaved: &UnsavedSources,
     gate: &mut LintGate,
     warnings: &mut Vec<LintDiagnostic>,
     errors: &mut Vec<LintDiagnostic>,
@@ -332,9 +334,10 @@ fn lint_package(
     // Pass 1. An unreadable target is an error; an unreadable package file
     // only used for cross-file extraction is a warning, since extraction
     // silently dropping it could change the diagnostics.
-    let sources = lint_pipeline::parse_package_sources(
+    let sources = lint_pipeline::parse_unsaved_package_sources(
         &package.lint_path,
         &package.source_files,
+        unsaved,
         |file, is_target, _| {
             if is_target {
                 errors.push(LintDiagnostic {
@@ -390,19 +393,23 @@ fn lint_package(
 /// directory) and return structured results: the same `.bt` diagnostics,
 /// `.erl` lint findings and gate counts as the CLI, given the same
 /// dependency checkouts on disk (BT-4585).
-pub(crate) fn run_lint_structured(path: &str) -> LintResult {
+///
+/// `unsaved` has the files that the workspace has changed and not written.
+pub(crate) fn run_lint_structured(path: &str, unsaved: &UnsavedSources) -> LintResult {
     let lint_path = Utf8PathBuf::from(path);
-    let (source_files, erl_files) = match lint_pipeline::collect_lint_files(&lint_path, path) {
-        Ok(files) => files,
-        Err(e) => return lint_error(path, e.to_string()),
-    };
+    let (source_files, erl_files) =
+        match lint_pipeline::collect_unsaved_lint_files(&lint_path, path, unsaved) {
+            Ok(files) => files,
+            Err(e) => return lint_error(path, e.to_string()),
+        };
 
     let mut warnings = Vec::new();
     let mut errors = Vec::new();
     let mut gate = LintGate::default();
 
     for package in lint_pipeline::split_by_package(&lint_path, source_files) {
-        if let Err(message) = lint_package(&package, &mut gate, &mut warnings, &mut errors) {
+        if let Err(message) = lint_package(&package, unsaved, &mut gate, &mut warnings, &mut errors)
+        {
             return lint_error(path, format!("{message}\nNothing was checked."));
         }
     }

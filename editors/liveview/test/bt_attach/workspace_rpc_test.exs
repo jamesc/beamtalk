@@ -157,6 +157,28 @@ defmodule BtAttach.WorkspaceRpcTest do
                {:ok, "Counter", ["ChangeLog append failed"]}
     end
 
+    test "what lint finds comes after the warnings, marked as lint (BT-7491)" do
+      reply = %{"class" => "Counter", "path" => "src/c.bt", "lints" => ["Lint, line 2: x"]}
+
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, reply}))
+
+      assert Workspace.save_method("Counter", "inc", "1", "instance", "liveview") ==
+               {:ok, "Counter", [%{lint: "Lint, line 2: x"}]}
+
+      assert Workspace.new_class("Object subclass: C", "src/c.bt", "liveview") ==
+               {:ok, "src/c.bt", [%{lint: "Lint, line 2: x"}]}
+
+      assert Workspace.save_class_comment("Counter", "Counts.", nil, "liveview") ==
+               {:ok, "Counter", [%{lint: "Lint, line 2: x"}]}
+
+      mock_rpc(
+        decode_ok({:beamtalk_repl_ops, :request}, {:value, Map.put(reply, "warnings", ["w"])})
+      )
+
+      assert Workspace.save_method("Counter", "inc", "1", "instance", "liveview") ==
+               {:ok, "Counter", ["w", %{lint: "Lint, line 2: x"}]}
+    end
+
     test "an empty warnings list is a clean save" do
       mock_rpc(
         decode_ok(
@@ -641,6 +663,22 @@ defmodule BtAttach.WorkspaceRpcTest do
 
       mock_rpc(decode_asserting(asks, {:value, []}))
       assert Workspace.project_text("README.md") == {:error, {:unexpected_reply, {:value, []}}}
+    end
+
+    test "package_readme dispatches package-readme" do
+      asks = fn decoded ->
+        assert decoded == %{"op" => "package-readme", "package" => "http"}
+      end
+
+      reply = &{:value, %{"package" => "http", "text" => &1, "truncated" => &2}}
+      mock_rpc(decode_asserting(asks, reply.("# HTTP", true)))
+      assert Workspace.package_readme("http") == {:ok, %{text: "# HTTP", truncated: true}}
+
+      mock_rpc(decode_asserting(asks, reply.(:null, false)))
+      assert Workspace.package_readme("http") == {:ok, nil}
+
+      mock_rpc(decode_asserting(asks, {:value, []}))
+      assert Workspace.package_readme("http") == {:error, {:unexpected_reply, {:value, []}}}
     end
 
     test "packages dispatches packages, and says when the reply is none" do
@@ -1368,6 +1406,20 @@ defmodule BtAttach.WorkspaceRpcTest do
       })
 
       assert Workspace.revert_entries([4]) == {:error, {:beamtalk_error, :revert_not_possible}}
+    end
+
+    test "put_back_entries/1 sends the sequence numbers and reads what was left" do
+      left = %{"class" => "Counter", "selector" => "a", "reason" => "x", "edited_by" => "human"}
+
+      mock_rpc(
+        decode_asserting(
+          fn request -> assert request == %{"op" => "put-back-entries", "seqs" => [4, 7]} end,
+          {:value, %{"put_back" => 1, "left" => [left]}}
+        )
+      )
+
+      assert Workspace.put_back_entries([4, 7]) ==
+               {:ok, 1, [%{class: "Counter", selector: "a", reason: "x", edited_by: "human"}]}
     end
 
     test "revert/3 dispatches revert-method, omitting an unknown side" do
@@ -2225,7 +2277,7 @@ defmodule BtAttach.WorkspaceRpcTest do
 
     test "project/0 answers the project, or nil when there is none or it cannot be told" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, @info}))
-      assert Workspace.project() == @bank
+      assert Workspace.project() == Map.put(@bank, :beamtalk, "1.2.3")
 
       # A workspace that is too old to say, or cannot.
       for project <- [%{"name" => "bank"}, %{"name" => "bank", "dependencies" => nil}] do
@@ -2234,7 +2286,13 @@ defmodule BtAttach.WorkspaceRpcTest do
         )
 
         assert Workspace.project() ==
-                 %{name: "bank", dependencies: nil, supervisor: nil, texts: []}
+                 %{
+                   name: "bank",
+                   dependencies: nil,
+                   supervisor: nil,
+                   texts: [],
+                   beamtalk: "1.2.3"
+                 }
       end
 
       for reply <- [

@@ -51,8 +51,11 @@ desktop/
       links.rs           Which addresses a workspace window opens itself, and
                          which go to the person's browser (BT-7338)
       workspace_window.js  Runs in every page of a workspace window: the keys
-                         for back and forward and for the list, and the mark
-                         that the page is in the app
+                         for back and forward and for the list (on macOS the
+                         menu has them), and the mark that the page is in
+                         the app
+      mac.rs             What only macOS can do: round corners, a swipe that
+                         goes back
       dto.rs             JSON view models for the frontend
     beam-entitlements.plist  Hardened Runtime entitlements for the bundled
                          BEAM VM executable (beam.smp) only (BT-5194)
@@ -93,10 +96,12 @@ desktop/
                          compiled picker binary itself
 ```
 
-## Packaging (BT-2987 Linux/macOS, BT-2988 Windows)
+## Packaging (BT-2987)
+
+There is no Windows build since 0.12.0 (BT-7532). What this file says about Windows goes with its code (BT-7533).
 
 `.github/workflows/desktop-release.yml` builds this app for Linux x86_64,
-macOS arm64 + x86_64, and Windows x86_64, bundling a freshly-built
+and macOS arm64 + x86_64, bundling a freshly-built
 `dist-liveview` release (`just dist-liveview`) as a Tauri resource —
 `tauri.conf.json`'s `bundle.resources` maps repo-root `dist-liveview/` to
 `dist-liveview/` inside the app's resource dir, exactly where `launcher.rs`'s
@@ -231,9 +236,9 @@ only writes the picker's source.
 Being excluded from the root workspace does NOT mean this crate's own
 `#[cfg(test)]` unit tests go untested in CI — `.github/workflows/ci-by-path.yml`'s
 `test-desktop` job installs the same Linux Tauri toolchain (Linux only;
-Windows/macOS runners already ship what's needed) and runs `just
+macOS runners already ship what's needed) and runs `just
 test-desktop` on a PR that touches the desktop app's paths, on Linux. `platform-checks.yml` runs it on
-Linux, macOS and Windows nightly and on a PR with `ci:all-platforms`. That's a separate concern from the
+Linux and macOS nightly and on a PR with `ci:all-platforms`. That's a separate concern from the
 packaging lane above: `test-desktop` only compiles and runs this crate's own
 unit tests (fast, no `dist-liveview` release build required — an empty
 placeholder directory satisfies `tauri.conf.json`'s `bundle.resources`
@@ -483,6 +488,23 @@ After a window was closed or something was done with a project,
 person can get at: on macOS it stays in the Dock, elsewhere it ends, or the list
 comes back. It ends through `commands::quit_app`, as with the menu's Quit: no
 `bt_attach` process stays, and no workspace is stopped.
+
+## Back and forward (BT-7479)
+
+The arrows are in the IDE's page (`steps.js` in `editors/liveview`), which shows them only
+in the app. On macOS *View* has *Back* and *Forward* with ⌘[ and ⌘]: the menu sends the page
+the event `beamtalk:go`, and the script leaves these keys alone, so that one press is one
+step. When an editor has the focus, the key goes to the editor; a click on the item goes
+back all the same. `menu.rs` tells the two apart by whether ⌘ is held.
+
+**Not proven: what a Mac does.** The tests cover the script and that the menu builds. On a
+Mac, in a project with a few classes:
+
+1. Open three classes one after the other. ⌘[ goes back one, not two; ⌘] forward one.
+2. *View*, *Back* does the same, also while the cursor is in the Workspace's box.
+3. Edit a method and press ⌘[ in it: the line moves to the left, and the page stays.
+4. Swipe to the right with two fingers: the page before comes, scrolled to where it was.
+   Over code that is wider than its box, the swipe scrolls the code first.
 
 ## The sign while an agent waits (BT-7346)
 

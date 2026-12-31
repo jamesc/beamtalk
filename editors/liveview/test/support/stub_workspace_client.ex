@@ -35,6 +35,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               autoflush: false,
               project: nil,
               project_texts: %{},
+              package_readmes: %{},
               # BT-5204: the opts of the most recent `flush/1`, so a test can
               # assert the scope and confirmation the caller sent.
               last_flush_opts: nil,
@@ -744,11 +745,25 @@ defmodule BtAttachWeb.StubWorkspaceClient do
         "licenses" => [],
         "repository" => :null,
         "documentation" => :null,
-        "fetched_from" => :null
+        "fetched_from" => :null,
+        "fetched_commit" => :null,
+        "repository_directory" => :null
       },
       facts
     )
   end
+
+  # An answer of `Workspace.package_readme/1`, or a text.
+  def package_readme(package) do
+    case get(:package_readmes)[package] do
+      text when is_binary(text) -> {:ok, %{text: text, truncated: false}}
+      nil -> {:ok, nil}
+      answer -> answer
+    end
+  end
+
+  @doc "Test helper: what `package_readme/1` answers, by name."
+  def set_package_readmes(readmes), do: put(:package_readmes, readmes)
 
   @doc "Test helper: set the rows of `packages/0`."
   def set_packages(rows), do: put(:packages, rows)
@@ -814,6 +829,18 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       do: {:error, {:unreachable, :timeout}},
       else: {:ok, length(seqs) - length(left), left}
   end
+
+  def put_back_entries(seqs) do
+    record({:put_back_entries, seqs})
+    left = get(:left) || []
+
+    if get(:fail_put_back),
+      do: {:error, :unreachable},
+      else: {:ok, length(seqs) - length(left), left}
+  end
+
+  @doc "Test helper: whether `put_back_entries/1` fails."
+  def fail_put_back(flag), do: put(:fail_put_back, flag)
 
   @doc "Test helper: `revert_entries/1` undoes, but its answer doesn't come."
   def lose_revert_answer, do: put(:revert_unanswered, true)
@@ -1305,6 +1332,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   end
 
   def browse_protocols(class, side) do
+    record({:browse_protocols, class, side})
+
     selectors =
       cond do
         side == "instance" and class == "Subprocess" ->
@@ -1364,7 +1393,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       case selector do
         "increment" ->
           {"increment => self.value := self.value + 1",
-           "Increment the counter by one.\n\n## Examples\n```beamtalk\nc increment\n```\n\n@see Ledger (what counts too)\n@see Missing",
+           "Increment the counter by one.\n\n## Examples\n```beamtalk\nc increment\n```\n\n@see Ledger (what counts too)\n@see Ledger#withValue: (to set it)\n@see Ledger#gone\n@see Missing",
            "increment -> Counter", "indexed"}
 
         "value" ->
@@ -1429,6 +1458,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "BT-2605: force `browse_class_definition/1` to fail (transient-outage simulation)."
   def fail_class_definition(flag) when is_boolean(flag), do: put(:fail_class_definition, flag)
 
+  @doc "What every class conforms to, as `browse-class-definition` says it."
+  def set_protocols(protocols), do: put(:protocols, protocols)
+
   defp browse_class_definition_ok(class) do
     definition = "Object subclass: #{class}"
 
@@ -1464,6 +1496,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
        # the def-tab protocol action row. `Printable` stands in for a protocol
        # class object (ADR 0068); every other stubbed class is ordinary.
        "is_protocol" => class == "Printable",
+       "protocols" => get(:protocols) || [],
        "origin" => "both",
        "disk_differs" => false
      }}

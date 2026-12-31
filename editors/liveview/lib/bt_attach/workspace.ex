@@ -1980,8 +1980,9 @@ defmodule BtAttach.Workspace do
     * success → `{:ok, class}` where `class` is the class-name binary the install
       confirmed, or `{:ok, class, warnings}` when the method is live and there is
       something to say about it: a compiler warning about its class (BT-6757; a
-      hint is on a line of its own), or that its ChangeLog entry could not be
-      recorded, so `flush` will not write it (BT-5206)
+      hint is on a line of its own), that its ChangeLog entry could not be
+      recorded, so `flush` will not write it (BT-5206), or a finding of
+      `beamtalk lint`, as `%{lint: text}` (BT-7491)
     * error   → `{:error, reason_term}` where `reason_term` is the structured
       `#beamtalk_error{}` for a failed compile/save (rendered via
       `render_error/1`), or `{:unreachable, _}` if the workspace is gone
@@ -2013,11 +2014,20 @@ defmodule BtAttach.Workspace do
   end
 
   # What an edit of a class answers: its name, and what there is to say about it.
-  defp edited({:value, %{"class" => class, "warnings" => [_ | _] = warnings}}),
-    do: {:ok, to_string(class), Enum.map(warnings, &to_string/1)}
-
-  defp edited({:value, %{"class" => class}}), do: {:ok, to_string(class)}
+  defp edited({:value, %{"class" => class} = saved}), do: saved(class, saved)
   defp edited(other), do: edit_error(other)
+
+  # `{:ok, name}`, with what there is to say about the saved code: the warnings, then what
+  # `beamtalk lint` finds in it (BT-7491), as `BtAttachWeb.Live.Warnings` takes them.
+  defp saved(name, reply) do
+    warnings = reply |> Map.get("warnings", []) |> Enum.map(&to_string/1)
+    lints = reply |> Map.get("lints", []) |> Enum.map(&%{lint: to_string(&1)})
+
+    case warnings ++ lints do
+      [] -> {:ok, to_string(name)}
+      notes -> {:ok, to_string(name), notes}
+    end
+  end
 
   @doc """
   Create a brand-new class from a source String at a target path (ADR 0082
@@ -2036,8 +2046,8 @@ defmodule BtAttach.Workspace do
     * success → `{:ok, path}` — the path the new class is bound to (the created
       class objects are not surfaced; the path is the actionable identity); or
       `{:ok, path, warnings}` when the class is live and the compiler warns about
-      it, or its ChangeLog entry could not be recorded, so `flush` will not write
-      the file
+      it, its ChangeLog entry could not be recorded, so `flush` will not write
+      the file, or `beamtalk lint` finds something, as for `save_method/6`
     * error   → `{:error, reason_term}` — a structured `#beamtalk_error{}` for a
       bad path / name clash / compile failure, or `{:unreachable, _}` if the
       workspace is gone
@@ -2052,11 +2062,8 @@ defmodule BtAttach.Workspace do
     }
 
     case dispatch_browse("save-class", params) do
-      {:value, %{"path" => path_bin, "warnings" => [_ | _] = warnings}} ->
-        {:ok, to_string(path_bin), Enum.map(warnings, &to_string/1)}
-
-      {:value, %{"path" => path_bin}} ->
-        {:ok, to_string(path_bin)}
+      {:value, %{"path" => path_bin} = saved} ->
+        saved(path_bin, saved)
 
       other ->
         edit_error(other)
@@ -2180,18 +2187,34 @@ defmodule BtAttach.Workspace do
   def revert_entries(seqs) when is_list(seqs) do
     case dispatch_browse("revert-entries", %{"seqs" => seqs}) do
       {:value, %{"reverted" => reverted, "left" => left}} when is_list(left) ->
-        left =
-          for %{"class" => class, "selector" => selector, "reason" => reason} = left <- left do
-            # What was left can be a file, which has no class: its path is its name.
-            name = left["file"] || class
-            target = %{class: name, selector: null_to_nil(selector), reason: reason}
-            if by = left["edited_by"], do: Map.put(target, :edited_by, by), else: target
-          end
-
-        {:ok, reverted, left}
+        {:ok, reverted, targets_left(left)}
 
       other ->
         edit_error(other)
+    end
+  end
+
+  @doc """
+  Make the undone edits of methods with the sequence numbers `seqs` again, those that
+  `revert_entries/1` was given. Returns `{:ok, methods, left}`, `left` as there: a method that
+  was edited since the undo, and what is no edit of a method.
+  """
+  def put_back_entries(seqs) when is_list(seqs) do
+    case dispatch_browse("put-back-entries", %{"seqs" => seqs}) do
+      {:value, %{"put_back" => count, "left" => left}} when is_list(left) ->
+        {:ok, count, targets_left(left)}
+
+      other ->
+        edit_error(other)
+    end
+  end
+
+  defp targets_left(left) do
+    for %{"class" => class, "selector" => selector, "reason" => reason} = left <- left do
+      # What was left can be a file, which has no class: its path is its name.
+      name = left["file"] || class
+      target = %{class: name, selector: null_to_nil(selector), reason: reason}
+      if by = left["edited_by"], do: Map.put(target, :edited_by, by), else: target
     end
   end
 
@@ -2462,20 +2485,24 @@ defmodule BtAttach.Workspace do
   @doc """
   The workspace's project: its name, the packages it depends on itself, without those
   that came with them, the class that starts its application, and which of `README.md`
-  and `AGENTS.md` it has. `nil` without one, or when the workspace does not say.
+  and `AGENTS.md` it has, and the version of Beamtalk that runs it. `nil` without one, or when the workspace does not say.
   """
   @spec project() ::
           %{
             name: String.t(),
             dependencies: [String.t()] | nil,
             supervisor: String.t() | nil,
-            texts: [String.t()]
+            texts: [String.t()],
+            beamtalk: String.t() | nil
           }
           | nil
   def project do
     case info() do
-      {:ok, %{project: project}} -> project
-      _other -> nil
+      {:ok, %{project: %{} = project, version: version}} ->
+        Map.put(project, :beamtalk, version[:runtime_version])
+
+      _other ->
+        nil
     end
   end
 
@@ -2549,7 +2576,9 @@ defmodule BtAttach.Workspace do
   The loaded packages, through the `packages` operation (BT-7367): binary-keyed maps with
   `name`, `version`, `class_count`, `dependencies`, and what each says about itself in
   `description`, `licenses`, `repository` and `documentation`. `fetched_from` is the page
-  of the repository that a dependency came from. An older workspace has only the first four.
+  of the repository that a dependency came from, and `fetched_commit` the commit.
+  `repository_directory` is where in its `repository` the package is, unless at the top. An
+  older workspace has only the first four.
   """
   @spec packages() :: {:ok, [map()]} | {:error, term()}
   def packages do
@@ -2557,6 +2586,28 @@ defmodule BtAttach.Workspace do
       {:value, %{"packages" => rows}} when is_list(rows) -> {:ok, rows}
       {:error, _} = error -> error
       other -> {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  @doc """
+  The start of the `README.md` of a loaded package, through the `package-readme` operation,
+  or `nil` if it has none. The package's authors wrote it.
+  """
+  @spec package_readme(String.t()) ::
+          {:ok, %{text: String.t(), truncated: boolean()} | nil} | {:error, term()}
+  def package_readme(package) do
+    case dispatch_browse("package-readme", %{"package" => package}) do
+      {:value, %{"text" => text} = reply} when is_binary(text) ->
+        {:ok, %{text: text, truncated: reply["truncated"] == true}}
+
+      {:value, %{"text" => none}} when none in [nil, :null] ->
+        {:ok, nil}
+
+      {:error, _} = error ->
+        error
+
+      other ->
+        {:error, {:unexpected_reply, other}}
     end
   end
 

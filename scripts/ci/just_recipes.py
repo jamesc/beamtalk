@@ -1356,7 +1356,7 @@ def cmd_dist_desktop_platform(args):
         out(f"❌ dist-liveview/bin/{entry} not found. Run 'just dist-liveview' first.")
         return 1
     if not have("cargo-tauri"):
-        out('❌ cargo-tauri not found. Install: cargo install tauri-cli --version "=2.11.5" --locked')
+        out('❌ cargo-tauri not found. Install: cargo install tauri-cli --version "=2.12.6" --locked')
         return 1
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     out(f"📦 Building desktop app v{version} ({args.bundles})...")

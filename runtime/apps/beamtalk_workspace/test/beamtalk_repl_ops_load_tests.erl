@@ -2574,10 +2574,11 @@ teardown_project_class(Proj) ->
     %% The loaded `BtSection*Class` classes (and their xref rows) would otherwise
     %% outlive the test and show up as implementors in later modules (BT-4962).
     lists:foreach(
-        fun({Name, _Module}) ->
+        fun({Name, Module}) ->
             case atom_to_list(Name) of
                 "BtSection" ++ _ ->
                     beamtalk_test_class:stop(Name),
+                    ok = beamtalk_test_module:unload(Module),
                     ok = beamtalk_xref:purge_class(Name);
                 _ ->
                     ok

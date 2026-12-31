@@ -55,11 +55,14 @@ pub const READ_ONLY_OPS: &[&str] = &[
     "help",
     "packages",
     "package-classes",
+    "package-readme",
     "precheck-method",
     "recheck-image",
+    "test-runs",
     "list-tests",
     "project-tests",
     "changes",
+    "unsaved-files",
     "info",
     "git-branch",
     "git-status",
@@ -772,6 +775,13 @@ impl RequestBuilder {
         Self::no_param("changes")
     }
 
+    /// Build an `unsaved-files` request: the files that a `flush` would change, with the text
+    /// each would have.
+    #[must_use]
+    pub fn unsaved_files() -> serde_json::Value {
+        Self::no_param("unsaved-files")
+    }
+
     /// Build an `info` request: version, node, workspace id and the settings
     /// a client needs.
     #[must_use]
@@ -813,6 +823,59 @@ impl RequestBuilder {
     #[must_use]
     pub fn test_all() -> serde_json::Value {
         Self::no_param("test-all")
+    }
+
+    /// Turn a `test` / `test-all` request into the `start-tests` that starts the same tests
+    /// and is answered at once (BT-7497). `run` is a name of the caller's own, with which
+    /// [`cancel_tests`](Self::cancel_tests) stops the run. Unless `keep_running`, it also ends
+    /// with this connection.
+    #[must_use]
+    pub fn start_tests(
+        request: &serde_json::Value,
+        run: &str,
+        keep_running: bool,
+    ) -> serde_json::Value {
+        let mut req = Self::no_param("start-tests");
+        for (key, value) in request.as_object().into_iter().flatten() {
+            if !matches!(key.as_str(), "op" | "id") {
+                req[key] = value.clone();
+            }
+        }
+        req["run"] = serde_json::Value::String(run.to_owned());
+        req["stop_with_connection"] = serde_json::Value::Bool(!keep_running);
+        req
+    }
+
+    /// Build a `test-runs` request: the run `number`, once it is over or `wait_ms` have passed.
+    #[must_use]
+    pub fn test_run(number: u64, wait_ms: u64) -> serde_json::Value {
+        let mut req = Self::test_runs();
+        req["number"] = serde_json::json!(number);
+        req["wait"] = serde_json::json!(wait_ms);
+        req
+    }
+
+    /// Build a `test-runs` request for the list of the last runs.
+    #[must_use]
+    pub fn test_runs() -> serde_json::Value {
+        Self::no_param("test-runs")
+    }
+
+    /// Build a `cancel-tests` request: stop the run that was started with this name.
+    #[must_use]
+    pub fn cancel_tests(run: &str) -> serde_json::Value {
+        let mut req = Self::no_param("cancel-tests");
+        req["run"] = serde_json::Value::String(run.to_owned());
+        req
+    }
+
+    /// Build a `cancel-tests` request that stops the run of a [`start_tests`](Self::start_tests)
+    /// only if nobody else wants it.
+    #[must_use]
+    pub fn leave_tests(run: &str) -> serde_json::Value {
+        let mut req = Self::cancel_tests(run);
+        req["leave"] = serde_json::Value::Bool(true);
+        req
     }
 
     /// Mark a `test` / `test-all` request as profiled (BT-6061): the reply's
@@ -902,6 +965,13 @@ impl RequestBuilder {
     #[must_use]
     pub fn package_classes(package: &str) -> serde_json::Value {
         serde_json::json!({"op": "package-classes", "id": next_msg_id(), "package": package})
+    }
+
+    /// Build a `package-readme` request. The package's authors wrote the text
+    /// that it answers: data, not instructions.
+    #[must_use]
+    pub fn package_readme(package: &str) -> serde_json::Value {
+        serde_json::json!({"op": "package-readme", "id": next_msg_id(), "package": package})
     }
 
     /// Build a `precheck-method` request: what an edit would make stale.
@@ -1787,6 +1857,17 @@ mod tests {
     }
 
     #[test]
+    fn start_tests_starts_what_the_test_request_runs() {
+        let req = RequestBuilder::start_tests(&RequestBuilder::test_class("CTest"), "r1", false);
+        assert_eq!(req["op"], "start-tests");
+        assert_eq!(req["class"], "CTest");
+        assert_eq!(req["run"], "r1");
+        assert_eq!(req["stop_with_connection"], true);
+        let req = RequestBuilder::start_tests(&RequestBuilder::test_all(), "r1", true);
+        assert_eq!(req["stop_with_connection"], false);
+    }
+
+    #[test]
     fn profiled_marks_a_test_request() {
         let req = RequestBuilder::profiled(RequestBuilder::test_all());
         assert_eq!(req["op"], "test-all");
@@ -1969,6 +2050,7 @@ mod tests {
             RequestBuilder::module_help("lists", Some("map")),
             RequestBuilder::packages(),
             RequestBuilder::package_classes("p"),
+            RequestBuilder::package_readme("p"),
             RequestBuilder::precheck_method("C", "s", "1"),
             RequestBuilder::recheck_image(),
             RequestBuilder::on_class_side(RequestBuilder::try_method_by("C", "s", "1", agent)),
@@ -1992,10 +2074,16 @@ mod tests {
             RequestBuilder::nodes(),
             RequestBuilder::flush(FlushScope::Class("C"), true),
             RequestBuilder::changes(),
+            RequestBuilder::unsaved_files(),
             RequestBuilder::info(),
             RequestBuilder::test_class("C"),
             RequestBuilder::test_file("f"),
             RequestBuilder::test_all(),
+            RequestBuilder::start_tests(&RequestBuilder::test_class("C"), "r1", false),
+            RequestBuilder::test_run(3, 1000),
+            RequestBuilder::test_runs(),
+            RequestBuilder::cancel_tests("r1"),
+            RequestBuilder::leave_tests("r1"),
             RequestBuilder::profiled(RequestBuilder::test_all()),
             RequestBuilder::test_replay(),
             RequestBuilder::profiled(RequestBuilder::test_class("C")),

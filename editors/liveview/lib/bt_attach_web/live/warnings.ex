@@ -5,10 +5,11 @@ defmodule BtAttachWeb.Live.Warnings do
   @moduledoc """
   The text of the warnings that come with a workspace's answer. An eval gives
   `%{message, hint}` maps (`BtAttach.Workspace.eval/2`), the edit operations give
-  strings.
+  strings, and `%{lint: text}` for what `beamtalk lint` finds: that text says so itself.
   """
 
-  @type warning :: String.t() | %{message: String.t(), hint: String.t() | nil}
+  @type warning ::
+          String.t() | %{message: String.t(), hint: String.t() | nil} | %{lint: String.t()}
 
   @doc """
   A block per warning, its hint on a line of its own, as the command-line REPL and
@@ -18,12 +19,16 @@ defmodule BtAttachWeb.Live.Warnings do
   def block(warnings) when warnings in [nil, []], do: nil
 
   def block(warnings) do
-    Enum.map_join(warnings, "\n", fn warning ->
-      case parts(warning) do
-        {message, nil} -> "Warning: #{message}"
-        {message, hint} -> "Warning: #{message}\nHint: #{hint}"
-      end
-    end)
+    Enum.map_join(warnings, "\n", &line/1)
+  end
+
+  defp line(%{lint: text}), do: text
+
+  defp line(warning) do
+    case parts(warning) do
+      {message, nil} -> "Warning: #{message}"
+      {message, hint} -> "Warning: #{message}\nHint: #{hint}"
+    end
   end
 
   @doc "`text`, with its warnings below it as `block/1` shows them."

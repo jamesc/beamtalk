@@ -56,6 +56,9 @@ defmodule BtAttachWeb.Live.Next.Changes do
       save_error: nil,
       undone: nil,
       left: [],
+      # What the last undo took back, for `put_back/1`: the edits of methods, the numbers of
+      # their entries, and the question they were made for, if it was one.
+      put_back: nil,
       git: nil,
       commit_message: "",
       commit_error: nil,
@@ -130,6 +133,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
     [
       Turns.said(targets) || "nothing in the list",
+      Turns.same(targets),
       Turns.stays(targets),
       turns |> Turns.defined(turn) |> Turns.defines(targets)
     ]
@@ -441,11 +445,9 @@ defmodule BtAttachWeb.Live.Next.Changes do
     case Facade.dispatch(:flush, params, RequestContext.build(socket)) do
       {:ok, summary} ->
         socket
-        |> assign(
+        |> tell(
           saved: saved_text(summary),
           save_error: Workspace.format_flush_conflicts(summary),
-          undone: nil,
-          left: [],
           committed: nil
         )
         |> load()
@@ -453,17 +455,26 @@ defmodule BtAttachWeb.Live.Next.Changes do
         |> tick_saved(List.wrap(summary["files"] || summary[:files]), waiting, before)
 
       other ->
-        assign(socket, saved: nil, undone: nil, left: [], save_error: Code.error_text(other))
+        tell(socket, save_error: Code.error_text(other))
     end
   end
 
   @doc "Say what was done elsewhere that is now in the list."
   def say(socket, text),
-    do: assign(socket, saved: nil, save_error: nil, undone: text, left: [], committed: nil)
+    do: tell(socket, undone: text, committed: nil)
+
+  # What was said about the last thing done goes when the next one is done.
+  defp tell(socket, said) do
+    socket
+    |> assign(saved: nil, save_error: nil, undone: nil, left: [], put_back: nil)
+    |> assign(said)
+  end
 
   @doc "Drop what was said about the last thing done, once another view is shown."
   def leave(%{assigns: %{view: :changes}} = socket), do: socket
-  def leave(socket), do: assign(socket, saved: nil, undone: nil, left: [], committed: nil)
+
+  def leave(socket),
+    do: assign(socket, saved: nil, undone: nil, left: [], put_back: nil, committed: nil)
 
   # ── Undoing ─────────────────────────────────────────────────────────────────
 
@@ -482,8 +493,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
     do: undo_entries(socket, seqs, "Undone: #{name}.")
 
   # The tries that hide the change go with it.
-  defp undo_change(socket, %{hidden_with: [_ | _] = seqs, name: name}),
-    do: undo_entries(socket, seqs, "Undone: #{name}.")
+  defp undo_change(socket, %{hidden_with: [_ | _] = seqs, name: name} = change),
+    do: undo_entries(socket, seqs, "Undone: #{name}.", [change])
 
   defp undo_change(socket, %{class: class, undo: selector, side: side, name: name}) do
     params = %{class: class, selector: selector, side: side}
@@ -491,12 +502,12 @@ defmodule BtAttachWeb.Live.Next.Changes do
     case Facade.dispatch(:revert, params, RequestContext.build(socket)) do
       {:ok, _class} ->
         socket
-        |> assign(saved: nil, save_error: nil, undone: "Undone: #{name}.", left: [])
+        |> tell(undone: "Undone: #{name}.")
         |> Code.load_rows()
         |> load()
 
       other ->
-        assign(socket, saved: nil, undone: nil, left: [], save_error: Code.error_text(other))
+        tell(socket, save_error: Code.error_text(other))
     end
   end
 
@@ -541,9 +552,11 @@ defmodule BtAttachWeb.Live.Next.Changes do
   def undo_agent(%{assigns: %{changes: changes, changes_cut: cut}} = socket) do
     case agent_seqs(changes, cut) do
       [] -> socket
-      seqs -> undo_entries(socket, seqs, "The agent's changes are undone.")
+      seqs -> undo_entries(socket, seqs, "The agent's changes are undone.", agents(changes))
     end
   end
+
+  defp agents(changes), do: Enum.filter(changes, &(&1.agent_seqs != []))
 
   @doc """
   Take back what was changed for one question to an agent and nobody saved. Its conversation
@@ -562,11 +575,10 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
       socket =
         socket
-        |> assign(
-          saved: nil,
-          save_error: nil,
-          undone: if(undone != [], do: "Undone: #{Enum.map_join(undone, ", ", & &1.name)}."),
-          left: Enum.map(left, &Workspace.left_text/1)
+        |> tell(
+          undone: if(undone != [], do: "Undone: #{names(undone)}."),
+          left: Enum.map(left, &Workspace.left_text/1),
+          put_back: to_put_back(undone, seqs, turn)
         )
         |> Code.load_rows()
         |> load()
@@ -627,25 +639,80 @@ defmodule BtAttachWeb.Live.Next.Changes do
   def undo_shown(socket, turn) do
     case undo_turn(socket, turn) do
       {nil, socket} -> socket
-      {error, socket} -> assign(socket, saved: nil, undone: nil, left: [], save_error: error)
+      {error, socket} -> tell(socket, save_error: error)
     end
   end
 
-  defp undo_entries(socket, seqs, undone) do
+  @doc """
+  Make the edits again that the last undo took back, for as long as the page says what was
+  undone. The workspace leaves alone what was edited since. Returns the reason, or nil, and
+  the page.
+  """
+  def put_back(%{assigns: %{put_back: nil}} = socket), do: {nil, socket}
+
+  def put_back(%{assigns: %{put_back: %{edits: edits, seqs: seqs, turn: turn}}} = socket) do
+    case Facade.dispatch(:put_back_entries, %{seqs: seqs}, RequestContext.build(socket)) do
+      {:ok, count, left} ->
+        stays = Enum.map(left, &{&1.class, &1.selector})
+        back = Enum.reject(edits, &({&1.class, &1.selector} in stays))
+        if turn != nil and count > 0, do: note_back(turn, back)
+
+        socket =
+          socket
+          |> tell(
+            undone: if(count > 0, do: "Put back: #{names(back)}."),
+            left: Enum.map(left, &Workspace.left_text/1)
+          )
+          |> Code.load_rows()
+          |> load()
+
+        {nil, socket}
+
+      other ->
+        {Code.error_text(other), socket}
+    end
+  end
+
+  @doc "`put_back/1` on the page of the changes."
+  def put_back_shown(socket) do
+    case put_back(socket) do
+      {nil, socket} -> socket
+      # What was undone stays there, with the button to try once more.
+      {error, socket} -> assign(socket, save_error: error, left: [])
+    end
+  end
+
+  # Only edits of methods can be put back.
+  defp to_put_back(undone, seqs, turn) do
+    case Enum.filter(undone, & &1.selector) do
+      [] -> nil
+      edits -> %{edits: edits, seqs: seqs, turn: turn}
+    end
+  end
+
+  defp names(targets), do: Enum.map_join(targets, ", ", & &1.name)
+
+  defp note_back(turn, back) do
+    {text, told} = Turns.put_back(questions([turn])[turn], back)
+    Conversation.undone(turn, text, told)
+  catch
+    :exit, _ -> :ok
+  end
+
+  defp undo_entries(socket, seqs, undone, targets) do
     case Facade.dispatch(:revert_entries, %{seqs: seqs}, RequestContext.build(socket)) do
       {:ok, reverted, left} ->
         socket
-        |> assign(
-          saved: nil,
-          save_error: nil,
+        |> tell(
           undone: if(reverted > 0, do: undone),
-          left: Enum.map(left, &Workspace.left_text/1)
+          left: Enum.map(left, &Workspace.left_text/1),
+          put_back: if(reverted > 0, do: to_put_back(targets, seqs, nil))
         )
         |> Code.load_rows()
         |> load()
 
       other ->
-        assign(socket, saved: nil, undone: nil, left: [], save_error: Code.error_text(other))
+        tell(socket, save_error: Code.error_text(other))
     end
   end
 

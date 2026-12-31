@@ -603,8 +603,11 @@ defmodule BtAttachWeb.Live.Next.Tests do
     ended = if load["state"] == "stopped", do: "Stopped. "
 
     case length(not_loaded(rows)) do
-      0 -> nil
-      left -> {"mute", "#{ended}#{count}, #{left_text(left, count(rows))}"}
+      0 ->
+        nil
+
+      left ->
+        {"mute", "#{ended}#{count}, #{left_text(left, count(rows))} A run loads them first."}
     end
   end
 

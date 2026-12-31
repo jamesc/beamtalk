@@ -875,6 +875,7 @@ browse_class_definition(ClassName) ->
                 <<"is_protocol">> => beamtalk_repl_ops_browse_support:safe_bool(fun() ->
                     beamtalk_runtime_api:is_protocol(ClassName)
                 end),
+                <<"protocols">> => protocols(ClassName),
                 <<"origin">> => beamtalk_repl_ops_browse_origin:origin_of(SourceFile),
                 <<"source_origin">> => SourceOrigin,
                 <<"package">> => beamtalk_repl_ops_browse_origin:package_of(ModName, SourceOrigin),
@@ -883,6 +884,16 @@ browse_class_definition(ClassName) ->
                 <<"disk_differs">> => class_definition_disk_differs(SourceFile)
             }}
     end.
+
+%% The protocols that the class conforms to, as `Behaviour>>protocols` answers, and whether
+%% its own `uses:` names each. The others it conforms to by its methods alone.
+-spec protocols(atom()) -> [#{binary() => binary() | boolean()}].
+protocols(ClassName) ->
+    Used = beamtalk_runtime_api:used_protocols(ClassName),
+    [
+        #{<<"name">> => atom_to_binary(Name, utf8), <<"used">> => lists:member(Name, Used)}
+     || Name <- beamtalk_runtime_api:protocols_for_class(ClassName)
+    ].
 
 %% Class-definition divergence is not soundly computable from the synthesized
 %% skeleton (see the call site): `null` when there is no disk source, and `null`

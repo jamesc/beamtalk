@@ -46,6 +46,7 @@ use super::toolchain;
 
 use super::path::{ResolvedDependency, canonicalize_dep_path};
 use crate::commands::git_exec;
+use crate::commands::package_origin::FetchedFrom;
 
 /// A node in the dependency graph, representing a discovered package.
 #[derive(Debug)]
@@ -208,20 +209,24 @@ fn compile_graph(
 }
 
 /// The page of the repository that `lockfile` names for the dependency
-/// `name`. `None` for one that is built from somewhere else, whose entry is an
+/// `name`, and the commit. `None` for one that is built from somewhere else, whose entry is an
 /// old one, and for a repository without a page.
 fn fetched_from(
     project_root: &Utf8Path,
     lockfile: &Lockfile,
     name: &str,
     root: &Utf8Path,
-) -> Option<String> {
+) -> Option<FetchedFrom> {
     let checkout =
         beamtalk_core::build_layout::BuildLayout::new(project_root).dep_checkout_dir(name);
     if root != checkout {
         return None;
     }
-    manifest::web_address_of_remote(&lockfile.get(name)?.url)
+    let locked = lockfile.get(name)?;
+    Some(FetchedFrom {
+        page: manifest::web_address_of_remote(&locked.url)?,
+        commit: locked.resolved_sha.clone(),
+    })
 }
 
 /// What [`discover_dependency_graph`] found.
@@ -1550,7 +1555,7 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn a_fetched_dependency_has_the_page_of_its_locked_repository() {
+    fn a_fetched_dependency_has_the_page_and_the_commit_of_its_lock_entry() {
         let mut lockfile = Lockfile::new();
         lockfile.insert(LockEntry {
             name: "http".to_string(),
@@ -1563,8 +1568,11 @@ mod tests {
             fetched_from("/app".into(), &lockfile, name, &Utf8PathBuf::from(root))
         };
         assert_eq!(
-            page("http", "/app/_build/deps/http").as_deref(),
-            Some("https://example.test/me/http")
+            page("http", "/app/_build/deps/http"),
+            Some(FetchedFrom {
+                page: "https://example.test/me/http".to_string(),
+                commit: "0".repeat(40),
+            })
         );
         assert_eq!(page("other", "/app/_build/deps/other"), None);
         // Overridden with a directory: the lock file still has the old entry.

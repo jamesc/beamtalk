@@ -338,6 +338,40 @@ fn a_start_after_a_killed_one_does_not_wait_for_a_slow_node() {
     }
 }
 
+/// The same for a command that compiles the project without using the workspace: the node
+/// would load what this command writes, whatever build it is of (BT-7512).
+#[cfg(unix)]
+#[test]
+fn a_command_that_compiles_ends_the_node_of_a_killed_start() {
+    for args in [
+        &["workspace", "start", "--workspace", "second"][..],
+        &["test"],
+        &["build"],
+    ] {
+        let mut project = Project::new();
+        if args[0] == "workspace" {
+            let out = project.run(&["workspace", "create", "second"]);
+            assert!(out.status.success(), "{out:?}");
+        }
+        let slow = SlowErl::new(&mut project, SlowErl::BEFORE_ITS_PERMIT);
+        let node = slow.kill_a_start(&project, || true);
+        // So that only this node is stuck.
+        let path = project.path.take();
+        let out = project.run(args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        assert!(
+            !beamtalk_workspace::pid_liveness::is_process_alive(node),
+            "{args:?}: {out:?}"
+        );
+        project.path = path;
+        slow.let_go();
+        if args[0] == "workspace" {
+            let out = project.run(&["workspace", "stop", "second"]);
+            assert!(out.status.success(), "{out:?}");
+        }
+    }
+}
+
 /// The node of the killed start has its PID on record and goes on. The next start waits
 /// for it and uses it (BT-7478).
 #[cfg(unix)]

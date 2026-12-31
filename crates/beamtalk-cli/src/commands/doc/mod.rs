@@ -21,6 +21,7 @@ mod layout;
 #[cfg(test)]
 mod link_check;
 mod renderer;
+mod see;
 mod site;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -386,8 +387,9 @@ mod tests {
     use camino::Utf8Path;
     use extractor::{find_source_files, parse_class_info};
     use renderer::{
-        html_escape, method_anchor, render_doc, render_doc_comment, render_doc_trusted,
+        html_escape, method_anchor, render_doc, render_doc_comment, render_doc_trusted, see_address,
     };
+    use see::After;
 
     #[test]
     fn test_find_source_files_single_file() {
@@ -708,14 +710,22 @@ mod tests {
         assert!(html.contains("<li>one</li>"));
     }
 
-    /// The IDE reads the same cases (`editors/liveview/test/bt_attach/doc_format_test.exs`).
+    /// The IDE and `:help` read the same cases (see the fixture).
     #[test]
     fn test_render_doc_comment_see_lines_conformance() {
         #[derive(serde::Deserialize)]
         struct Case {
             name: String,
             doc: String,
-            lines: Vec<String>,
+            body: String,
+            see: Vec<Line>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Line {
+            name: String,
+            link: bool,
+            about: Option<String>,
+            then: Option<String>,
         }
         #[derive(serde::Deserialize)]
         struct Fixture {
@@ -724,38 +734,102 @@ mod tests {
         let fixture: Fixture =
             serde_json::from_str(include_str!("../../../tests/fixtures/doc_see_cases.json"))
                 .unwrap();
-        let known = ["Actor", "Object"].map(|name| ClassInfo {
-            name: name.to_string(),
-            superclass: None,
-            is_sealed: false,
-            is_abstract: false,
-            is_internal: false,
-            doc_comment: None,
-            methods: Vec::new(),
-            class_methods: Vec::new(),
-            source_file: None,
-            source_root: None,
-        });
+        let known = see_classes();
         let classes = known.iter().map(|c| (c.name.clone(), c)).collect();
 
         assert!(!fixture.cases.is_empty());
         for case in fixture.cases {
-            let mut html = render_doc_comment(&case.doc, &classes).replace('\n', " ");
-            for name in ["Actor", "Object"] {
-                html = html.replace(
-                    &format!("<a href=\"{name}.html\">{name}</a>"),
-                    &format!("[{name}]"),
-                );
+            let (body, sees) = super::see::split(&case.doc);
+            assert_eq!(body, case.body, "{}", case.name);
+            assert_eq!(sees.len(), case.see.len(), "{}", case.name);
+            for (see, line) in sees.iter().zip(case.see) {
+                assert_eq!(see.name, line.name, "{}", case.name);
+                let after = match (line.about, line.then) {
+                    (Some(about), _) => After::About(about),
+                    (_, Some(then)) => After::Then(then),
+                    _ => After::Nothing,
+                };
+                assert_eq!(see.after, after, "{}", case.name);
+                let target = see.target.as_ref();
+                let address = target.and_then(|target| see_address(target, &classes));
+                assert_eq!(address.is_some(), line.link, "{}: {}", case.name, see.name);
             }
-            let lines: Vec<&str> = html
-                .split("<p>")
-                .flat_map(|p| p.split("</p>"))
-                .flat_map(|p| p.split("<br />"))
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .collect();
-            assert_eq!(lines, case.lines, "{}", case.name);
         }
+    }
+
+    /// The classes of `doc_see_cases.json`.
+    fn see_classes() -> [ClassInfo; 2] {
+        let method = |selector: &str, signature: &str| MethodInfo {
+            selector: selector.to_string(),
+            signature: signature.to_string(),
+            doc_comment: None,
+            line_number: None,
+            is_sealed: false,
+            is_internal: false,
+        };
+        let class = |name: &str, superclass: Option<&str>, methods, class_methods| ClassInfo {
+            name: name.to_string(),
+            superclass: superclass.map(String::from),
+            is_sealed: false,
+            is_abstract: false,
+            is_internal: false,
+            doc_comment: None,
+            methods,
+            class_methods,
+            source_file: None,
+            source_root: None,
+        };
+        [
+            class(
+                "Object",
+                None,
+                vec![method("printString", "printString")],
+                vec![],
+            ),
+            class(
+                "Actor",
+                Some("Object"),
+                vec![
+                    method("withTimeout:", "withTimeout: ms"),
+                    method("+", "+ other"),
+                ],
+                vec![method("spawn", "spawn")],
+            ),
+        ]
+    }
+
+    #[test]
+    fn test_see_address_of_a_method_on_both_sides() {
+        let mut known = see_classes();
+        known[1].methods[1].selector = "spawn".to_string();
+        known[1].methods[1].signature = "spawn".to_string();
+        let classes = known.iter().map(|c| (c.name.clone(), c)).collect();
+        let html = render_doc_comment("@see Actor#spawn\n@see Actor class#spawn", &classes);
+        assert!(html.contains("\"Actor.html#instance-spawn\""), "{html}");
+        assert!(html.contains("\"Actor.html#spawn\""), "{html}");
+    }
+
+    #[test]
+    fn test_render_doc_comment_see_also() {
+        let known = see_classes();
+        let classes = known.iter().map(|c| (c.name.clone(), c)).collect();
+        let html = render_doc_comment(
+            "Text.\n\n@see Actor (for `x` and <b>)\n@see Actor#withTimeout: (for y)\n\
+             @see Actor - z\n@see Actor#printString\n@see # no\n@see [a](https://b.example)\n@see `c`\n@see 3. d\n@see ***\n@see ~~~ e\n@see *f*\n@see Actor#*\n\n## Examples",
+            &classes,
+        );
+        assert_eq!(
+            html,
+            "<p>Text.</p>\n<h2>Examples</h2>\n<h2>See also</h2>\n<ul class=\"see-also\">\n\
+             <li><a href=\"Actor.html\">Actor</a>: for <code>x</code> and &lt;b&gt;</li>\n\
+             <li><a href=\"Actor.html#withTimeout--ms\">Actor » withTimeout:</a> for y</li>\n\
+             <li><a href=\"Actor.html\">Actor</a> - z</li>\n\
+             <li><a href=\"Object.html#printString\">Actor » printString</a></li>\n\
+             <li># no</li>\n<li><a href=\"https://b.example\">a</a></li>\n<li><code>c</code></li>\n\
+             <li>3. d</li>\n<li>***</li>\n<li>~~~ e</li>\n<li><em>f</em></li>\n\
+             <li>Actor » *</li>\n</ul>\n"
+        );
+        assert!(!render_doc_comment("Text.", &classes).contains("See also"));
     }
 
     #[test]
@@ -854,6 +928,7 @@ mod tests {
             is_internal: false,
             doc_comment: None,
             methods: vec![MethodInfo {
+                selector: "parentMethod".to_string(),
                 signature: "parentMethod".into(),
                 doc_comment: None,
                 line_number: None,

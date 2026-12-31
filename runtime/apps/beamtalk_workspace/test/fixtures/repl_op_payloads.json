@@ -494,6 +494,124 @@
         ]
       }
     },
+    "put-back-entries": {
+      "op": "put-back-entries",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "put_back": 2,
+          "left": [
+            {
+              "class": "Counter",
+              "selector": "increment",
+              "reason": "it was edited after the undo",
+              "edited_by": "human"
+            }
+          ]
+        }
+      }
+    },
+    "start-tests": {
+      "op": "start-tests",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "already": false,
+          "test_run": {
+            "number": 3,
+            "run": "q3Vt8kR2",
+            "of": [
+              "CounterTest"
+            ],
+            "state": "running",
+            "planned": 5,
+            "total": 1,
+            "passed": 0,
+            "failed": 1,
+            "skipped": 0,
+            "duration": 1.5,
+            "tests": [
+              {
+                "name": "testIncrement",
+                "class": "CounterTest",
+                "status": "fail",
+                "error": "Expected 2, got 1"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "test-runs": {
+      "op": "test-runs",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "test_run": {
+            "number": 3,
+            "run": "q3Vt8kR2",
+            "of": [
+              "CounterTest"
+            ],
+            "state": "running",
+            "planned": 5,
+            "total": 1,
+            "passed": 0,
+            "failed": 1,
+            "skipped": 0,
+            "duration": 1.5,
+            "tests": [
+              {
+                "name": "testIncrement",
+                "class": "CounterTest",
+                "status": "fail",
+                "error": "Expected 2, got 1"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "test-runs/list": {
+      "op": "test-runs",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "test_runs": [
+            {
+              "number": 3,
+              "run": "q3Vt8kR2",
+              "of": [
+                "CounterTest"
+              ],
+              "state": "running",
+              "planned": 5,
+              "total": 1,
+              "passed": 0,
+              "failed": 1,
+              "skipped": 0,
+              "duration": 1.5
+            }
+          ]
+        }
+      }
+    },
     "list-tests": {
       "op": "list-tests",
       "response": {
@@ -882,7 +1000,10 @@
           "class": "Counter",
           "selector": "increment",
           "source": "increment => self.value + 1",
-          "version": "0f1e2d3c4b5a6978"
+          "version": "0f1e2d3c4b5a6978",
+          "lints": [
+            "Lint, line 2 of the method: unnecessary parentheses\nHint: Remove the parentheses"
+          ]
         }
       }
     },
@@ -1057,6 +1178,32 @@
           },
           "open_turns": [
             "5f2c"
+          ]
+        }
+      }
+    },
+    "unsaved-files": {
+      "op": "unsaved-files",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "files": [
+            {
+              "path": "/p/src/counter.bt",
+              "source": "Value subclass: Counter\n"
+            },
+            {
+              "path": "/p/src/gone.bt",
+              "source": null
+            },
+            {
+              "path": "/p/src/other.bt",
+              "error": "The file was changed outside the workspace."
+            }
           ]
         }
       }
@@ -1375,15 +1522,32 @@
               "dependencies": [],
               "description": "The standard library of Beamtalk",
               "documentation": "https://www.beamtalk.dev/apidocs/",
+              "fetched_commit": null,
               "fetched_from": null,
               "licenses": [
                 "Apache-2.0"
               ],
               "name": "stdlib",
               "repository": "https://github.com/jamesc/beamtalk",
+              "repository_directory": null,
               "version": "0.4.0"
             }
           ]
+        }
+      }
+    },
+    "package-readme": {
+      "op": "package-readme",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "package": "http",
+          "text": "# HTTP\n",
+          "truncated": false
         }
       }
     },
@@ -1406,7 +1570,7 @@
   "unpinned": {
     "actor-stats": "Perf op: a `{value, Map}` of tracing counters, a flat scalar map with no nested row shape.",
     "browse-categories": "`{value, CategoryView}`: nests the same selector rows `browse-protocols` pins.",
-    "browse-class-definition": "`{value, Map}` of scalars and one text field; no nested rows.",
+    "browse-class-definition": "`{value, Map}` of scalars, one text field and `protocols`, a flat list of `{name, used}`.",
     "browse-method-source": "`{value, Map}` of scalars, one text field and `links`, a flat list of `{from, to, kind, name}` ranges into it.",
     "browse-native-modules": "`{value, [NativeModuleRow]}`, the same row convention as `browse-type-aliases`.",
     "browse-native-source": "`{value, Map}` of scalars and one text field; no nested rows.",

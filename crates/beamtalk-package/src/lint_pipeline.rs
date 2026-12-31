@@ -67,6 +67,7 @@ use tracing::warn;
 
 use crate::erlang_lint::{self, ErlangLintDiagnostic};
 use crate::manifest::{PackageCheckerScope, package_checker_scope};
+use crate::unsaved_sources::{UnsavedSources, canonical};
 
 /// Walk ancestors from `start` to find the package root (the directory
 /// holding `beamtalk.toml`).
@@ -94,9 +95,32 @@ pub fn collect_lint_files(
     source_path: &Utf8Path,
     path: &str,
 ) -> miette::Result<(Vec<Utf8PathBuf>, Vec<Utf8PathBuf>)> {
+    collect_unsaved_lint_files(source_path, path, &UnsavedSources::default())
+}
+
+/// [`collect_lint_files`] as they will be once `unsaved` is written: with the new files, and
+/// without the deleted ones.
+///
+/// # Errors
+///
+/// As [`collect_lint_files`].
+pub fn collect_unsaved_lint_files(
+    source_path: &Utf8Path,
+    path: &str,
+    unsaved: &UnsavedSources,
+) -> miette::Result<(Vec<Utf8PathBuf>, Vec<Utf8PathBuf>)> {
     let mut erl_files: Vec<Utf8PathBuf> = Vec::new();
 
-    let source_files = if source_path.is_file() {
+    let is_new_file = unsaved.is_new(source_path);
+    let new_files = if is_new_file || source_path.is_file() {
+        Vec::new()
+    } else {
+        unsaved.new_below(source_path)
+    };
+
+    let mut source_files = if is_new_file {
+        vec![source_path.to_path_buf()]
+    } else if source_path.is_file() {
         match source_path.extension() {
             Some("bt") => vec![source_path.to_path_buf()],
             Some("erl") => {
@@ -128,9 +152,15 @@ pub fn collect_lint_files(
                 !package::is_under_stubs_dir(root.as_std_path(), f.as_std_path())
             })
             .collect()
-    } else {
+    } else if new_files.is_empty() {
         miette::bail!("Path '{}' does not exist", path);
+    } else {
+        // A folder that only the unsaved files make.
+        Vec::new()
     };
+
+    source_files.retain(|file| !unsaved.is_deleted(file));
+    source_files.extend(new_files);
 
     if source_files.is_empty() && erl_files.is_empty() {
         miette::bail!("No .bt or .erl source files found in '{path}'");
@@ -307,6 +337,8 @@ pub struct PackageSources {
     pub trait_users: TraitUserCollector,
     /// The lint targets, in extraction order.
     pub targets: Vec<ParsedFile>,
+    /// The texts that were read in the place of the files on disk.
+    pub unsaved: UnsavedSources,
 }
 
 impl PackageSources {
@@ -333,6 +365,21 @@ impl PackageSources {
 pub fn parse_package_sources(
     lint_path: &Utf8Path,
     targets: &[Utf8PathBuf],
+    on_unreadable: impl FnMut(&Utf8Path, bool, &std::io::Error),
+) -> PackageSources {
+    parse_unsaved_package_sources(
+        lint_path,
+        targets,
+        &UnsavedSources::default(),
+        on_unreadable,
+    )
+}
+
+/// [`parse_package_sources`] with the texts that `unsaved` has.
+pub fn parse_unsaved_package_sources(
+    lint_path: &Utf8Path,
+    targets: &[Utf8PathBuf],
+    unsaved: &UnsavedSources,
     mut on_unreadable: impl FnMut(&Utf8Path, bool, &std::io::Error),
 ) -> PackageSources {
     let package_root = find_package_root(lint_path);
@@ -353,6 +400,20 @@ pub fn parse_package_sources(
         );
     }
     let mut complete = walk_errors.is_empty();
+    // The classes that aren't on disk yet, for the files that use them.
+    let wanted: Vec<_> = target_paths.iter().map(|t| canonical(t)).collect();
+    let new_files = ["src", "test"]
+        .iter()
+        .filter_map(|dir| Some(unsaved.new_below(&package_root.as_ref()?.join(dir))))
+        .flatten()
+        .map(Utf8PathBuf::into_std_path_buf)
+        .filter(|file| !wanted.contains(&canonical(file)));
+    let mut files = extraction_files;
+    files.extend(new_files);
+    if files.iter().any(|file| !file.exists()) {
+        // Where they will be once they are written.
+        files.sort();
+    }
 
     let mut class_infos = Vec::new();
     let mut protocol_infos = Vec::new();
@@ -361,11 +422,14 @@ pub fn parse_package_sources(
     let mut trait_users = TraitUserCollector::default();
     let mut parsed_targets = Vec::new();
 
-    for file in extraction_files {
+    for file in files {
         let file = Utf8PathBuf::from_path_buf(file)
             .unwrap_or_else(|p| Utf8PathBuf::from(p.to_string_lossy().into_owned()));
         let is_target = target_set.contains(&package::try_canonicalize(file.as_std_path()));
-        let source = match std::fs::read_to_string(&file) {
+        if unsaved.is_deleted(&file) {
+            continue;
+        }
+        let source = match unsaved.read(&file) {
             Ok(source) => source,
             Err(e) => {
                 on_unreadable(&file, is_target, &e);
@@ -420,6 +484,7 @@ pub fn parse_package_sources(
         alias_infos,
         trait_users,
         targets: parsed_targets,
+        unsaved: unsaved.clone(),
     }
 }
 
@@ -470,16 +535,11 @@ pub fn analyse_file_with_types(
     // error fails `build` and a REPL load, so a lint gate that dropped it
     // would pass a file neither accepts — BT-4377).
     let mut analysis = analyse_with_context(module, &ctx);
-    diags.extend(beamtalk_lint::run_lint_passes_with_hierarchy(
+    diags.extend(beamtalk_lint::lint_diagnostics(
         module,
+        source,
         &analysis.class_hierarchy,
         &analysis.result.type_map,
-    ));
-    // BT-6344: the `long-line` lint reads the text, not the tree, and the
-    // package's `[format] line-length`; `[diagnostics] long-line = "off"`
-    // drops it in the finalizer like any other category.
-    diags.extend(beamtalk_lint::long_line_diagnostics(
-        source,
         ctx.line_length,
     ));
     diags.extend(
@@ -496,17 +556,18 @@ pub fn analyse_file_with_types(
 }
 
 /// The file an alias collision is reported against and that file's text (the
-/// collision's span is an offset into it): the declaring file, read from disk,
-/// or `<type alias>` with no text when the declaring file is unknown or
+/// collision's span is an offset into it): the declaring file, as `unsaved` or the disk
+/// has it, or `<type alias>` with no text when the declaring file is unknown or
 /// unreadable. The one place every surface that prints collisions resolves it.
 #[must_use]
 pub fn alias_collision_report_target(
     collision: &beamtalk_core::semantic_analysis::AliasCollision,
+    unsaved: &UnsavedSources,
 ) -> (String, String) {
     match collision.file.as_deref() {
         Some(file) => (
             file.to_string(),
-            std::fs::read_to_string(file).unwrap_or_default(),
+            unsaved.read(Utf8Path::new(file)).unwrap_or_default(),
         ),
         None => ("<type alias>".to_string(), String::new()),
     }
@@ -568,6 +629,7 @@ pub fn analyse_package(
         mut alias_infos,
         trait_users,
         targets,
+        unsaved,
     } = sources;
     // A name declared by a dependency nobody read is not an unknown name.
     let knowledge_scope = if dependencies.missing_dependencies {
@@ -719,9 +781,9 @@ pub fn analyse_package(
         })
         .collect();
     // A collision declared in a file that is not a lint target (a
-    // dependency's) is reported against that file, read from disk.
+    // dependency's) is reported against that file.
     routed.extend(alias_collisions.into_iter().map(|collision| {
-        let (path, source) = alias_collision_report_target(&collision);
+        let (path, source) = alias_collision_report_target(&collision, &unsaved);
         ProvisionDiagnostic {
             path,
             source,
@@ -1179,6 +1241,62 @@ mod tests {
             ],
             "src/ must still flag the helper; test/ must not"
         );
+    }
+
+    /// BT-7491: what a workspace has not written counts as if it had.
+    #[test]
+    fn unsaved_files_are_checked_as_they_will_be_written() {
+        let (_temp, root) = package_with(&[
+            ("clean.bt", "Object subclass: Clean\n  run => New new run\n"),
+            ("gone.bt", "Object subclass: Gone\n  run => (1)\n"),
+        ]);
+        let src = root.join("src");
+        let mut unsaved = UnsavedSources::default();
+        unsaved.insert(src.join("gone.bt").as_std_path(), None);
+        unsaved.insert(
+            src.join("new.bt").as_std_path(),
+            Some("Value subclass: New\n  run => (2)\n".to_string()),
+        );
+        let findings = |path: &Utf8Path| {
+            let (files, _) = collect_unsaved_lint_files(path, path.as_str(), &unsaved).unwrap();
+            let sources =
+                parse_unsaved_package_sources(path, &files, &unsaved, |f, _, e| panic!("{f}: {e}"));
+            let mut found = Vec::new();
+            analyse_package(sources, DependencyMetadata::default(), None, |lint| {
+                let file = lint.path.file_name().unwrap();
+                found.extend(
+                    lint.diagnostics
+                        .iter()
+                        .map(|d| format!("{file}: {}", d.message)),
+                );
+                found.sort();
+            });
+            found
+        };
+        assert_eq!(findings(&src), ["new.bt: unnecessary parentheses"]);
+        assert_eq!(
+            findings(&src.join("new.bt")),
+            ["new.bt: unnecessary parentheses"]
+        );
+        // The class that isn't on disk is known to the file that uses it.
+        assert!(findings(&src.join("clean.bt")).is_empty());
+    }
+
+    /// The span of a collision counts in the text that was parsed.
+    #[test]
+    fn an_alias_collision_is_shown_in_the_unsaved_text() {
+        let (_temp, root) = package_with(&[("size.bt", "on disk")]);
+        let file = root.join("src").join("size.bt");
+        let collision = beamtalk_core::semantic_analysis::AliasCollision {
+            file: Some(file.as_str().into()),
+            alias: "Size".into(),
+            diagnostic: Diagnostic::warning("twice", beamtalk_core::span::Span::new(0, 1)),
+        };
+        let mut unsaved = UnsavedSources::default();
+        let text = |unsaved: &UnsavedSources| alias_collision_report_target(&collision, unsaved).1;
+        assert_eq!(text(&unsaved), "on disk");
+        unsaved.insert(file.as_std_path(), Some("unsaved".to_string()));
+        assert_eq!(text(&unsaved), "unsaved");
     }
 
     // --- the `long-line` lint (BT-6344) ---

@@ -12,6 +12,9 @@ defmodule BtAttachWeb.Live.Next.Texts do
   shows what a reader would otherwise not see of them: HTML comments, and characters that
   don't show or turn the text around. For whatever else its layout leaves out, the text can
   be seen as it is written.
+
+  The page of a package shows its README with `body/1`, too, but without HTML comments:
+  they are notes for those who write it. They are in the text as it is written.
   """
 
   use BtAttachWeb, :html
@@ -29,7 +32,7 @@ defmodule BtAttachWeb.Live.Next.Texts do
   def show(socket, name) do
     text =
       case Facade.dispatch(:project_text, %{name: name}, RequestContext.build(socket)) do
-        {:ok, text} -> Map.merge(text, %{name: name, text: visible(text.text), error: nil})
+        {:ok, text} -> text |> shown() |> Map.merge(%{name: name, error: nil})
         other -> %{name: name, text: "", truncated: false, error: Code.error_text(other)}
       end
 
@@ -53,8 +56,8 @@ defmodule BtAttachWeb.Live.Next.Texts do
         {:ok, %{text: text} = read} ->
           crlf = String.contains?(text, "\r\n")
           source = String.replace(text, "\r\n", "\n")
-          known = %{text: visible(text), source: source, crlf: crlf}
-          file |> Map.merge(known) |> Map.merge(Map.take(read, [:path, :version, :unsaved]))
+          known = Map.merge(%{source: source, crlf: crlf}, Map.take(read, [:path, :version, :unsaved]))
+          shown(%{Map.merge(file, known) | text: text})
 
         {:error, reason} when elem(reason, 1) == :file_not_found ->
           %{file | version: @none}
@@ -72,8 +75,34 @@ defmodule BtAttachWeb.Live.Next.Texts do
 
   def written(_text, typed), do: String.replace(typed, "\r\n", "\n")
 
+  # As much as a browser gets of a file: what the workspace reads of a text at most.
+  @most 262_144
+
+  @doc """
+  A text by others as the page shows it: as of `visible/1`, and cut if it got much longer by
+  that.
+  """
+  @spec shown(%{text: String.t(), truncated: boolean()}) :: map()
+  def shown(%{text: text} = file) do
+    text = visible(text)
+
+    if byte_size(text) > @most,
+      do: %{file | text: text |> binary_part(0, @most) |> whole(), truncated: true},
+      else: %{file | text: text}
+  end
+
+  # Without the part of a character that a cut left at the end.
+  defp whole(text) do
+    case :unicode.characters_to_binary(text) do
+      {:incomplete, whole, _part} -> whole
+      whole -> whole
+    end
+  end
+
+  @doc "A text by others with every character that doesn't show spelled out."
   # The mark a file can begin with, and a line's end in a file from Windows, say nothing.
-  defp visible(text) do
+  @spec visible(String.t()) :: String.t()
+  def visible(text) do
     text =
       text
       |> String.replace_invalid()
@@ -124,21 +153,12 @@ defmodule BtAttachWeb.Live.Next.Texts do
         <% @editing -> %>
           {render_slot(@inner_block)}
         <% markdown?(@text) -> %>
-          <.doc text={@text.text} try={@try} rows={@rows} named all />
-          <details
-            :if={@text.text != ""}
-            id="text-written"
-            class="written"
-            phx-mounted={JS.ignore_attributes(["open"])}
-          >
-            <summary>As written</summary>
-            {DocFormat.plain(@text.text)}
-          </details>
+          <.body text={@text} try={@try} rows={@rows} />
         <% @text.text != "" -> %>
           <div class="written">{DocFormat.plain(@text.text)}</div>
+          <.goes_on :if={@text.truncated} />
         <% true -> %>
       <% end %>
-      <p :if={@text.truncated} class="mute">The file goes on, but only its start is shown.</p>
     </section>
     """
   end
@@ -148,4 +168,34 @@ defmodule BtAttachWeb.Live.Next.Texts do
   defp edit_word(_text, _draft), do: "Edit"
 
   defp markdown?(%{name: name}), do: String.downcase(Path.extname(name)) == ".md"
+
+  attr :text, :map, required: true, doc: "as of `shown/1`"
+  attr :try, :boolean, required: true, doc: "as of `Components.doc/1`"
+  attr :rows, :list, required: true, doc: "as of `Components.doc/1`"
+  attr :address, :any, default: nil, doc: "as of `Components.doc/1`"
+
+  attr :comments, :boolean, default: true, doc: "whether HTML comments are shown in it, too"
+
+  @doc "A text by others: laid out, and as it is written."
+  def body(assigns) do
+    ~H"""
+    <.doc text={@text.text} try={@try} rows={@rows} address={@address} named all={@comments} />
+    <details
+      :if={@text.text != ""}
+      id="text-written"
+      class="written"
+      phx-mounted={JS.ignore_attributes(["open"])}
+    >
+      <summary>As written</summary>
+      {DocFormat.plain(@text.text)}
+    </details>
+    <.goes_on :if={@text.truncated} />
+    """
+  end
+
+  defp goes_on(assigns) do
+    ~H"""
+    <p class="mute">The file goes on, but only its start is shown.</p>
+    """
+  end
 end

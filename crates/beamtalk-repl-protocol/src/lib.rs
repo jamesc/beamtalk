@@ -49,5 +49,6 @@ pub use request::{
 };
 pub use response::{
     ActorInfo, ClassInfo, ReplResponse, SessionInfo, StackFrameInfo, Warning, changelog_warnings,
-    if_absent_expression, render_raw_frames, render_repl_error_frames, render_run_error_frames,
+    if_absent_expression, lint_findings, render_raw_frames, render_repl_error_frames,
+    render_run_error_frames,
 };

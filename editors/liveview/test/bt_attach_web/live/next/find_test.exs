@@ -76,6 +76,12 @@ defmodule BtAttachWeb.Live.Next.FindTest do
       assert labels == ["ListKind", "Listed", "ListedKind", "listAll"]
     end
 
+    test "a protocol is said to be one" do
+      index = Find.index([class("Printable"), class("Printer")], MapSet.new(["Printable"]))
+      notes = for hit <- Find.hits(index, "print"), do: {hit.label, hit.note}
+      assert Enum.sort(notes) == [{"Printable", "Protocol"}, {"Printer", "Class"}]
+    end
+
     test "each typed word needs a word of its own" do
       assert found([class("Store")], "st st") == []
       assert found([class("Store")], "SS") == []

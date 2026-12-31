@@ -15,7 +15,7 @@ use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf::{atom, var};
-use beamtalk_core::ast::{Expression, MessageSelector};
+use beamtalk_core::ast::{Expression, Literal, MessageSelector};
 use beamtalk_core::semantic_analysis::number_coercion::{OperatorFamily, reflected_operator};
 use beamtalk_core::source_analysis::Span;
 
@@ -533,6 +533,7 @@ impl CoreErlangGenerator {
                     statically_numeric: right_is_statically_numeric,
                     tested: right_tested,
                     proven: right_proven,
+                    maybe_zero: !is_nonzero_literal(&arguments[0]),
                 },
             );
             docvec![parts.bindings, parts.case_doc]
@@ -542,6 +543,8 @@ impl CoreErlangGenerator {
             // badarith-catching number-on-the-left coercion mechanism instead
             // of emitting it unguarded.
             self.number_coercion_bare_path(op, erlang_op, left_code, right_code)
+        } else if op == "/" && !is_nonzero_literal(&arguments[0]) {
+            self.division_bare_path(left_code, right_code)
         } else {
             // AGENTS.md: Core Erlang fragments MUST use Document/docvec!, never
             // format!(). erlang_op is one of the static literals in the match
@@ -796,6 +799,7 @@ impl CoreErlangGenerator {
             statically_numeric: right_is_statically_numeric,
             tested: right_tested,
             proven: right_proven,
+            maybe_zero,
         } = right;
         let left_var = self.fresh_temp_var("BinLeft");
         let right_var = self.fresh_temp_var("BinRight");
@@ -846,6 +850,8 @@ impl CoreErlangGenerator {
                 var(left_var.clone()),
                 var(right_var.clone()),
             )
+        } else if op == "/" && maybe_zero {
+            self.division_try(&left_var, &right_var)
         } else {
             bare_bif.clone()
         };
@@ -1084,11 +1090,22 @@ fn proven_concat_kind(expr: &Expression) -> Option<ConcatKind> {
     }
 }
 
+/// Whether dividing by `right` can't be a division by zero.
+fn is_nonzero_literal(right: &Expression) -> bool {
+    match right {
+        Expression::Literal(Literal::Integer(n), _) => *n != 0,
+        Expression::Literal(Literal::Float(f), _) => *f != 0.0,
+        _ => false,
+    }
+}
+
 /// What [`CoreErlangGenerator::guarded_op_doc`] knows of the right operand.
 #[derive(Clone, Copy)]
 struct RightOperand {
     /// Arithmetic: numeric by literal or declaration (ADR 0116, no coercion).
     statically_numeric: bool,
+    /// Arithmetic: not a literal that isn't zero, so dividing by it can fail.
+    maybe_zero: bool,
     /// Ordering comparison: the right operand is not proven of the
     /// receiver's kind, so it is tested (ADR 0116 § Addendum, BT-5176,
     /// BT-5213).
@@ -1201,10 +1218,16 @@ impl CoreErlangGenerator {
         ));
         let raise = Self::emit_raw_raise(type_var.clone(), error_var.clone(), stack_var.clone());
         let flat_clause = |pattern, body| form::clause([pattern], None, body, form::Layout::Flat);
-        let coercion = reflected_hook_call(reflected, op, right_doc.clone(), left_doc);
+        let coercion = reflected_hook_call(reflected, op, right_doc.clone(), left_doc.clone());
+        // The right operand is a number: only a division needs its operands named.
+        let number_raise = if op == "/" {
+            self.division_raise(left_doc, right_doc.clone(), var(stack_var.clone()))
+        } else {
+            raise.clone()
+        };
         let is_number_case = Self::type_test_case(
             form::call("erlang", "is_number", [right_doc]),
-            raise.clone(),
+            number_raise,
             coercion,
         );
         let handler = form::case_of(
@@ -1262,6 +1285,74 @@ impl CoreErlangGenerator {
             form::let_prefix(var(right_var), right_code),
             try_catch,
         ]
+    }
+
+    /// `/` with two operands that are statically numeric, where the right one may be zero:
+    /// [`Self::division_try`] with both bound first.
+    fn division_bare_path(
+        &mut self,
+        left_code: Document<'static>,
+        right_code: Document<'static>,
+    ) -> Document<'static> {
+        let left_var = self.fresh_temp_var("BinLeft");
+        let right_var = self.fresh_temp_var("BinRight");
+        let division = self.division_try(&left_var, &right_var);
+        docvec![
+            form::let_prefix(var(left_var), left_code),
+            form::let_prefix(var(right_var), right_code),
+            division,
+        ]
+    }
+
+    /// The division of two variables that hold numbers. The VM puts the operands of every
+    /// failed arithmetic BIF into the stacktrace, except for `'/'`, which it compiles to a
+    /// float instruction. So this catches the `badarith` and names them
+    /// ([`Self::division_raise`]), for "division by zero" as the message.
+    fn division_try(&mut self, left_var: &str, right_var: &str) -> Document<'static> {
+        let (left, right) = (var(left_var.to_string()), var(right_var.to_string()));
+        let result_var = self.fresh_temp_var("DivTry");
+        let type_var = self.fresh_temp_var("DivType");
+        let error_var = self.fresh_temp_var("DivError");
+        let stack_var = self.fresh_temp_var("DivStack");
+        let bif = self.annotate_current_send_call(form::call(
+            "erlang",
+            "/",
+            [left.clone(), right.clone()],
+        ));
+        // Both operands are values already, so nothing but `badarith` comes out of the BIF.
+        let handler = self.division_raise(left, right, var(stack_var.clone()));
+        try_catch_doc(
+            bif,
+            var(result_var),
+            CatchVars {
+                class: var(type_var),
+                reason: var(error_var),
+                stack: var(stack_var),
+            },
+            handler,
+            form::Layout::Flat,
+        )
+    }
+
+    /// Raises the `badarith` of a failed `left / right` again, with both operands in its
+    /// stacktrace, as the VM does it for the other operators.
+    fn division_raise(
+        &mut self,
+        left: Document<'static>,
+        right: Document<'static>,
+        stack: Document<'static>,
+    ) -> Document<'static> {
+        let built = var(self.fresh_temp_var("DivBuilt"));
+        form::let_in(
+            built.clone(),
+            form::primop("build_stacktrace", [stack]),
+            form::call(
+                "beamtalk_message_dispatch",
+                "raise_division",
+                [left, right, built],
+            ),
+            form::Layout::Flat,
+        )
     }
 
     /// Generates `**` exponentiation as a call to `beamtalk_primitive:power/2`,

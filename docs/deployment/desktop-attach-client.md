@@ -18,13 +18,13 @@ terminal to keep open. Design: [ADR
 ## Installing the app
 
 **Current status:** the CI release lane
-(`.github/workflows/desktop-release.yml`) builds Linux/macOS/Windows
+(`.github/workflows/desktop-release.yml`) builds Linux/macOS
 installers, and `release.yml`'s `desktop-app` job attaches them, with `.sha256`
 files, to each GitHub (pre-)release. Every leg has been run end to end via
 `workflow_dispatch`. Still unverified (see
 [`desktop/README.md`](../../desktop/README.md)'s "What was and wasn't
 verified"): macOS signing and notarization with real Apple secrets, and the
-installed app on Linux and Windows; Windows installers are never code-signed.
+installed app on Linux.
 There are four ways to get the app:
 
 1. **On macOS, `beamtalk ide --app`** in a project's folder: it installs the app
@@ -40,9 +40,9 @@ There are four ways to get the app:
 
    ```bash
    # from the repo root
-   cargo install tauri-cli --version "=2.11.5" --locked
+   cargo install tauri-cli --version "=2.12.6" --locked
    just dist-liveview                # builds editors/liveview into dist-liveview/ at the repo root
-   just dist-desktop-platform appimage,deb   # Linux — see Justfile for the macOS/Windows bundle-target names
+   just dist-desktop-platform appimage,deb   # Linux — see Justfile for the macOS bundle-target names
    ```
 
    The bundle lands in `desktop/src-tauri/target/release/bundle/`.
@@ -79,8 +79,7 @@ It replaces nothing else and never while it could hurt:
 
 Only releases have a published app. With a nightly or a build from source, the
 command opens the app that is installed, else it says how to get one. On Linux
-and Windows it installs nothing: it opens a `beamtalk-desktop` on your `PATH`, on
-Windows also the one that the installer put in its usual place, or says where the
+it installs nothing: it opens a `beamtalk-desktop` on your `PATH`, or says where the
 installer is.
 
 ### What macOS asks
@@ -212,8 +211,9 @@ crash-isolation property).
 The window opens at `/next`, the page `beamtalk ide` opens in a browser. Its title is the
 project's name; if another project has the same one, the folder stands behind it. In the window:
 
-- **Back and forward**: ⌘[ and ⌘] on macOS, Alt+← and Alt+→ elsewhere. In an
-  editor these keys do what they do there.
+- **Back and forward**: the arrows at the left end of the bar, or ⌘[ and ⌘] on macOS,
+  where *View* has both too, and Alt+← and Alt+→ elsewhere. In an editor these keys do
+  what they do there. On a Mac, a swipe with two fingers does the same.
 - **⌘W closes the window** on macOS, also that of the list. In a project of
   0.11 it closes the tab, and ⇧⌘W the window.
 - **Links that lead out of the IDE** open in your browser.
@@ -237,7 +237,7 @@ fits:
 A workspace of a version that doesn't say which it is gets the IDE of your
 installed Beamtalk. The project opens with the IDE that the app brings with it if
 you don't want the download, if none is published for that version (a build from
-source, a nightly other than the one you have installed, Windows), or if the version is older than 0.11.0. The list marks such a
+source, a nightly other than the one you have installed), or if the version is older than 0.11.0. The list marks such a
 project. If the two can't work together, the app refuses and the app says why.
 *Stop and start again* helps if you updated Beamtalk since the project started,
 else *Open in the browser*. The app itself also speaks one version of the
@@ -252,7 +252,7 @@ goes on running. Closing the list only puts it away.
 
 **Quitting** ends these processes for all open projects. On macOS, ⌘Q quits the app;
 without a window it stays in the Dock, and a click there opens the last project
-again. On Linux and Windows the app ends with its last window. Quitting also ends the
+again. On Linux the app ends with its last window. Quitting also ends the
 IDEs that *Open in the browser*
 started, also what is only just starting. If the [coding agent](../beamtalk-ide-agent.md) is in the
 middle of a turn, the app asks first, because closing stops it. It doesn't ask

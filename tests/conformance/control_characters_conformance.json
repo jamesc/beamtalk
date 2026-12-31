@@ -1,0 +1,55 @@
+{
+  "description": "How a control character is shown where a terminal could act on it. Read by beamtalk-process (styled.rs) and beamtalk_text_formatter_tests.erl.",
+  "cases": [
+    {
+      "what": "nothing to do",
+      "text": "plain",
+      "shown": "plain"
+    },
+    {
+      "what": "line feeds stay",
+      "text": "a\nb\n",
+      "shown": "a\nb\n"
+    },
+    {
+      "what": "tabs stay",
+      "text": "a\tb",
+      "shown": "a\tb"
+    },
+    {
+      "what": "a CR LF is a line's end",
+      "text": "a\r\nb",
+      "shown": "a\nb"
+    },
+    {
+      "what": "a CR alone",
+      "text": "GET /\rforged",
+      "shown": "GET /\\rforged"
+    },
+    {
+      "what": "escape sequences and BEL",
+      "text": "\u001b[31mred\u001b]52;c;eA==\u0007",
+      "shown": "\\e[31mred\\e]52;c;eA==\\x{7}"
+    },
+    {
+      "what": "NUL, backspace, DEL",
+      "text": "\u0000\b\u007f",
+      "shown": "\\x{0}\\x{8}\\x{7F}"
+    },
+    {
+      "what": "C1",
+      "text": "\u009b2K\u0085",
+      "shown": "\\x{9B}2K\\x{85}"
+    },
+    {
+      "what": "a backslash stays",
+      "text": "\\e literal",
+      "shown": "\\e literal"
+    },
+    {
+      "what": "other scripts, joined emoji, combining marks",
+      "text": "Gr\u00fc\u00dfe \u041f\u0440\u0438\u0432\u0435\u0442 \u65e5\u672c\u8a9e \u0627\u0644\u0639\u0631\u0628\u064a\u0629 \ud83d\udc69\u200d\ud83d\udc69\u200d\ud83d\udc67 \u00e9 e\u0301",
+      "shown": "Gr\u00fc\u00dfe \u041f\u0440\u0438\u0432\u0435\u0442 \u65e5\u672c\u8a9e \u0627\u0644\u0639\u0631\u0628\u064a\u0629 \ud83d\udc69\u200d\ud83d\udc69\u200d\ud83d\udc67 \u00e9 e\u0301"
+    }
+  ]
+}

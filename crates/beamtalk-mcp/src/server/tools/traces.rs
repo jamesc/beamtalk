@@ -44,7 +44,7 @@ impl BeamtalkMcp {
 
     /// Snapshot the live supervision tree (ADR 0092).
     #[tool(
-        description = "Snapshot of the supervision tree: a flat list of processes, each with its parentPid.",
+        description = "List the processes of the supervision tree, each with its parentPid.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn supervision_tree(
@@ -110,7 +110,7 @@ impl BeamtalkMcp {
 
     /// Enable actor trace event capture (ADR 0069).
     #[tool(
-        description = "Record every actor send for get_traces, and statistics per actor. Turns on enable_stats too. To find what is slow, use profile.",
+        description = "Record every actor send for get_traces, and what enable_stats counts. To find what is slow, use profile.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn enable_tracing(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -152,7 +152,7 @@ impl BeamtalkMcp {
 
     /// Stop recording the per-class aggregates (BT-5984).
     #[tool(
-        description = "Stop counting and timing actor sends. Tracing goes on until disable_tracing.",
+        description = "Stop counting and timing actor sends.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn disable_stats(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -168,7 +168,7 @@ impl BeamtalkMcp {
 
     /// Profile one expression and report its slow and hot methods (BT-6061).
     #[tool(
-        description = "Run code once and report what was slow: the total time, and calls and time per method. Counts only actor sends. For tests, use test with profile.",
+        description = "Run code once and report the total time, and calls and time per method. Counts only actor sends. For tests, use test with profile.",
         annotations(read_only_hint = false, destructive_hint = false),
         output_schema = rmcp::handler::server::common::schema_for_output::<ProfileRun>()
     )]
@@ -210,7 +210,7 @@ impl BeamtalkMcp {
 
     /// Get captured trace events with optional filtering (ADR 0069).
     #[tool(
-        description = "Show recorded actor sends, newest first. Needs enable_tracing before the code ran.",
+        description = "Show recorded actor sends, newest first. Needs enable_tracing first.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn get_traces(
@@ -257,7 +257,7 @@ impl BeamtalkMcp {
 
     /// Export trace events to a JSON file with optional filtering (ADR 0069).
     #[tool(
-        description = "Write recorded actor sends to a JSON file. Needs enable_tracing before the code ran.",
+        description = "Write recorded actor sends to a JSON file. Needs enable_tracing first.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn export_traces(

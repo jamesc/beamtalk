@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use serde::Deserialize;
 use serde_json::Value;
 
+use beamtalk_process::styled::Styled;
+
 use crate::format::{OutputMode, format_actor_summary, paint_class};
 use crate::response::ActorInfo;
 
@@ -195,7 +197,7 @@ impl<'a> Entry<'a> {
 
 /// One printed line and the number of actors it stands for.
 struct Line {
-    text: String,
+    text: Styled,
     actors: usize,
 }
 
@@ -287,10 +289,10 @@ fn render(
                     format_actor_summary(actor, mode)
                 } else {
                     let marker = if actor.system { " [system]" } else { "" };
-                    format!("{}{count}{marker}", paint_class(&actor.class, mode))
+                    paint_class(&actor.class, mode).then(format!("{count}{marker}"))
                 };
                 lines.push(Line {
-                    text: format!("{indent}{text}"),
+                    text: Styled::from(indent.as_str()).then(text),
                     actors: members.len(),
                 });
             }
@@ -300,9 +302,11 @@ fn render(
                 unlisted,
                 ..
             }) => {
-                let mut text = format!("{indent}{}{count}", paint_class(name, mode));
+                let mut text = Styled::from(indent.as_str())
+                    .then(paint_class(name, mode))
+                    .then(count);
                 if members.len() == 1 {
-                    text = format!("{text} ({pid})");
+                    text.push(format!(" ({pid})"));
                 }
                 if *unlisted > 0 {
                     let same = members.iter().all(
@@ -313,7 +317,7 @@ fn render(
                         (true, n) => format!("{n} children"),
                         (false, _) => "children".to_string(),
                     };
-                    text = format!("{text} ({what} not listed)");
+                    text.push(format!(" ({what} not listed)"));
                 }
                 lines.push(Line { text, actors: 0 });
                 let below: Vec<&[Entry<'_>]> = members
@@ -344,7 +348,7 @@ pub fn actor_tree_lines(
     cut: bool,
     max_lines: usize,
     mode: OutputMode,
-) -> Vec<String> {
+) -> Vec<Styled> {
     let known: HashSet<&str> = rows.iter().filter_map(|r| r.pid.as_deref()).collect();
     // Walk down from the supervisors without a parent, or with one the snapshot
     // does not hold. Every actor the walk does not reach goes at the top level.
@@ -370,7 +374,7 @@ pub fn actor_tree_lines(
     render(&[&supervised], 1, cut, mode, &mut lines);
     if cut && !loose.is_empty() {
         lines.push(Line {
-            text: "  Not placed (the supervision tree was cut short):".to_string(),
+            text: "  Not placed (the supervision tree was cut short):".into(),
             actors: 0,
         });
         render(&[&loose], 2, false, mode, &mut lines);
@@ -389,10 +393,10 @@ pub fn actor_tree_lines(
     };
     let s = if count == 1 { "" } else { "s" };
     let left_out = format!("{count} more {noun}{s}");
-    let mut shown: Vec<String> = lines.into_iter().map(|l| l.text).collect();
-    shown.push(format!(
+    let mut shown: Vec<Styled> = lines.into_iter().map(|l| l.text).collect();
+    shown.push(Styled::from(format!(
         "  … and {left_out} (`Node current actors` lists every actor)"
-    ));
+    )));
     shown
 }
 
@@ -432,6 +436,9 @@ mod tests {
 
     fn lines(actors: &[ActorInfo], rows: &[TreeRow], cut: bool) -> Vec<String> {
         actor_tree_lines(actors, rows, cut, 30, OutputMode::Plain)
+            .into_iter()
+            .map(String::from)
+            .collect()
     }
 
     /// A factory: two supervisors, a pool of 100, one actor from the prompt

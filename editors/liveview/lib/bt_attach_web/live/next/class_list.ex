@@ -223,7 +223,7 @@ defmodule BtAttachWeb.Live.Next.ClassList do
   defp found(rows, places, others, q) do
     classes =
       for row <- rows,
-          do: %{listed(row["name"], 0) | note: note(nil, places[row["name"]].package)}
+          do: %{listed(row, 0) | note: note(kind(row), places[row["name"]].package)}
 
     others =
       for row <- others,
@@ -387,13 +387,19 @@ defmodule BtAttachWeb.Live.Next.ClassList do
   end
 
   defp ordered(rows, "az"),
-    do: rows |> Enum.sort_by(& &1["name"]) |> Enum.map(&listed(&1["name"], 0))
+    do: rows |> Enum.sort_by(& &1["name"]) |> Enum.map(&listed(&1, 0))
 
   defp ordered(rows, _tree),
-    do: for({row, depth} <- ClassTree.hierarchy_rows(rows), do: listed(row["name"], depth))
+    do: for({row, depth} <- ClassTree.hierarchy_rows(rows), do: listed(row, depth))
 
   defp listed(%{name: name, to: to}, depth), do: %{name: name, depth: depth, to: to, note: nil}
-  defp listed(class, depth), do: %{name: class, depth: depth, to: Paths.class(class), note: nil}
+
+  defp listed(%{"name" => name} = row, depth),
+    do: %{name: name, depth: depth, to: Paths.class(name), note: kind(row)}
+
+  # In the list a class needs no word for what it is.
+  defp kind(%{"is_protocol" => true}), do: "Protocol"
+  defp kind(_class), do: nil
 
   # ── On the page ─────────────────────────────────────────────────────────────
 
@@ -452,7 +458,7 @@ defmodule BtAttachWeb.Live.Next.ClassList do
     >
       <h2 class="head">
         <span :if={group.open == nil}>
-          {group.title} <span :if={group.count} class="tally">{group.count}</span>
+          {group.title} <.tally group={group} />
         </span>
         <button
           :if={group.open != nil and group.to}
@@ -473,7 +479,7 @@ defmodule BtAttachWeb.Live.Next.ClassList do
           aria-current={group.to == @shown && "page"}
         >
           <span class="sr">Package </span><span class="cut">{group.title}</span>
-          <span :if={group.count} class="tally">{group.count}</span>
+          <.tally group={group} />
         </.link>
         <button
           :if={group.open != nil and group.to == nil}
@@ -485,7 +491,7 @@ defmodule BtAttachWeb.Live.Next.ClassList do
           title={group.title}
         >
           <.chevron /><span class="cut">{group.title}</span>
-          <span :if={group.count} class="tally">{group.count}</span>
+          <.tally group={group} />
         </button>
       </h2>
       <.link
@@ -504,6 +510,18 @@ defmodule BtAttachWeb.Live.Next.ClassList do
       </.link>
       <p :if={group.key == "found" and group.rows == [] and @none} class="mute pad">{@none}</p>
     </div>
+    """
+  end
+
+  attr :group, :map, required: true
+
+  # The groups on top say what they count. Further in there is no room, and no doubt.
+  defp tally(assigns) do
+    ~H"""
+    <span :if={@group.count} class="tally">
+      {@group.count}{if @group.level == 0 and @group.key not in ["found", "failed"],
+        do: if(@group.count == 1, do: " class", else: " classes")}
+    </span>
     """
   end
 end

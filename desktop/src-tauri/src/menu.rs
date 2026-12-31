@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! App-wide menu (BT-3244): identical in shape to Tauri v2's own
-//! `Menu::default()` (`tauri-2.11.5/src/menu/menu.rs`), except every native
+//! `Menu::default()` (`tauri-2.12.7/src/menu/menu.rs`), except every native
 //! "Close Window" item is replaced with [`close_window_item`], a plain menu
 //! item bound to ⇧⌘W instead of ⌘W.
 //!
@@ -41,7 +41,7 @@
 //! desktop (see `../README.md`'s "What was and wasn't verified").
 //!
 //! Drift risk: this is a hand-copied replica of `Menu::default()`'s exact
-//! shape as of `tauri 2.11.5` (`Cargo.lock`-pinned; `Cargo.toml` itself only
+//! shape as of `tauri 2.12.7` (`Cargo.lock`-pinned; `Cargo.toml` itself only
 //! requires `"2"`). A `cargo update` that bumps `tauri` and changes
 //! `Menu::default()`'s own shape (a new submenu, a reordered item, a new
 //! predefined item) won't fail any build or test here — this file will just
@@ -53,8 +53,8 @@ use std::collections::HashSet;
 use std::sync::{Mutex, PoisonError};
 
 use tauri::menu::{
-    AboutMetadata, HELP_SUBMENU_ID, Menu, MenuItemBuilder, MenuItemKind, PredefinedMenuItem,
-    Submenu, WINDOW_SUBMENU_ID,
+    AboutMetadata, HELP_SUBMENU_ID, Menu, MenuItem, MenuItemBuilder, MenuItemKind,
+    PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID,
 };
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -71,6 +71,10 @@ pub const OPEN_FOLDER_ITEM_ID: &str = "beamtalk-open-folder";
 
 /// Id of "Projects…", the list of projects, which `main.rs` handles.
 pub const PROJECTS_ITEM_ID: &str = "beamtalk-projects";
+
+/// Ids of "Back" (⌘[) and "Forward" (⌘]), which [`handle_event`] hands to the page.
+pub const BACK_ITEM_ID: &str = "beamtalk-back";
+pub const FORWARD_ITEM_ID: &str = "beamtalk-forward";
 
 /// The keys of the custom items while the focused window shows an old screen, which
 /// uses ⌘W and ⌘P itself (see this module's doc comment), and the usual ones.
@@ -176,6 +180,20 @@ pub fn set_keys<R: Runtime>(menu: &Menu<R>, old_screen: bool) -> tauri::Result<(
     Ok(())
 }
 
+/// "Back" and "Forward". `workspace_window.js` leaves their keys to the menu on macOS,
+/// so that one press is one step.
+pub fn step_items<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<[MenuItem<R>; 2]> {
+    let item = |id, name, key| {
+        MenuItemBuilder::with_id(id, name)
+            .accelerator(key)
+            .build(app_handle)
+    };
+    Ok([
+        item(BACK_ITEM_ID, "Back", "CmdOrCtrl+[")?,
+        item(FORWARD_ITEM_ID, "Forward", "CmdOrCtrl+]")?,
+    ])
+}
+
 /// A fresh "Close Window" item; [`set_keys`] gives it its key. Called
 /// once per submenu that needs one (below), not shared — same pattern
 /// Tauri's own `Menu::default()` uses for `PredefinedMenuItem::close_window`,
@@ -252,6 +270,9 @@ pub fn build<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         ],
     )?;
 
+    #[cfg(target_os = "macos")]
+    let [back, forward] = step_items(app_handle)?;
+
     let menu = Menu::with_items(
         app_handle,
         &[
@@ -303,7 +324,12 @@ pub fn build<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                 app_handle,
                 "View",
                 true,
-                &[&PredefinedMenuItem::fullscreen(app_handle, None)?],
+                &[
+                    &back,
+                    &forward,
+                    &PredefinedMenuItem::separator(app_handle)?,
+                    &PredefinedMenuItem::fullscreen(app_handle, None)?,
+                ],
             )?,
             &window_menu,
             &help_menu,
@@ -313,8 +339,12 @@ pub fn build<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     Ok(menu)
 }
 
-/// Handle a click on [`CLOSE_WINDOW_ITEM_ID`], the one custom item that is left to
-/// this module: close whichever window currently has focus —
+/// Handle the custom items that are left to this module.
+///
+/// [`BACK_ITEM_ID`] and [`FORWARD_ITEM_ID`]: the page in the focused window goes there
+/// (`workspace_window.js`). The list of projects has no such script, and stays.
+///
+/// [`CLOSE_WINDOW_ITEM_ID`]: close whichever window currently has focus —
 /// the same target the native "Close Window" item it replaces would have
 /// acted on. Uses [`tauri::WebviewWindow::close`], not `.destroy()`: `close()`
 /// goes through the normal `WindowEvent::CloseRequested` path, so a
@@ -340,18 +370,46 @@ pub fn build<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 /// swallowed so a "clicked Close Window but nothing happened" report has a
 /// trail.
 pub fn handle_event<R: Runtime>(app_handle: &AppHandle<R>, event: &tauri::menu::MenuEvent) {
-    if event.id() != CLOSE_WINDOW_ITEM_ID {
-        return;
-    }
+    let steps = match event.id().as_ref() {
+        CLOSE_WINDOW_ITEM_ID => None,
+        BACK_ITEM_ID => Some(-1),
+        FORWARD_ITEM_ID => Some(1),
+        _ => return,
+    };
     let focused = app_handle
         .webview_windows()
         .into_values()
         .find(|window| window.is_focused().unwrap_or(false));
-    if let Some(window) = focused {
-        let _ = window.close();
-    } else {
-        tracing::debug!("Close Window menu item activated with no focused window");
+    match (focused, steps) {
+        (Some(window), None) => {
+            let _ = window.close();
+        }
+        (Some(window), Some(steps)) => {
+            if let Err(e) = window.eval(go_script(steps, command_held())) {
+                tracing::warn!(error = %e, "could not go back or forward");
+            }
+        }
+        (None, _) => tracing::debug!(id = ?event.id(), "a menu item with no focused window"),
     }
+}
+
+/// What tells the page to go. `key`: the menu's key was pressed, not its item clicked.
+fn go_script(steps: i32, key: bool) -> String {
+    format!(
+        "dispatchEvent(new CustomEvent('beamtalk:go', {{ detail: {{ steps: {steps}, key: {key} }} }}))"
+    )
+}
+
+/// Whether ⌘ is held now. A menu's event doesn't say whether a key chose the item.
+#[cfg(target_os = "macos")]
+fn command_held() -> bool {
+    use objc2_app_kit::{NSEvent, NSEventModifierFlags};
+    NSEvent::modifierFlags_class().contains(NSEventModifierFlags::Command)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn command_held() -> bool {
+    false
 }
 
 #[cfg(test)]
@@ -391,6 +449,14 @@ mod tests {
         assert!(keys.at_old_screen());
         keys.page("ws-a", "/next");
         assert!(!keys.at_old_screen());
+    }
+
+    #[test]
+    fn the_page_is_told_where_to_go_and_whether_a_key_said_so() {
+        assert_eq!(
+            go_script(-1, true),
+            "dispatchEvent(new CustomEvent('beamtalk:go', { detail: { steps: -1, key: true } }))"
+        );
     }
 
     #[test]

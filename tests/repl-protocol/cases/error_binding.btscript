@@ -53,7 +53,7 @@ _error kind
 // Trigger a new error (division by zero)
 // (BT-2707: raw badarith is classified as a type_error with a readable message)
 1 / 0
-// => ERROR: bad arithmetic
+// => ERROR: division by zero
 
 // _error now holds the new error
 _error kind

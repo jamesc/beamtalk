@@ -25,7 +25,7 @@ name = "beamtalk-desktop"
 description = "Desktop picker: attach to live Beamtalk workspaces (ADR 0097, BT-2986)"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.90"
 license = "Apache-2.0"
 publish = false
 
@@ -88,11 +88,12 @@ beamtalk-workspace = { path = "../../crates/beamtalk-workspace" }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# The round corners of the list over a project's window (`mac.rs`). Tauri brings both.
+# The round corners of the list over a project's window (`mac.rs`), and ⌘ (`menu.rs`). Tauri brings both.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",
     "NSColor",
+    "NSEvent",
     "NSResponder",
     "NSView",
     "NSWindow",
@@ -103,6 +104,13 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
     "std",
     "CALayer",
     "objc2-core-foundation",
+] }
+
+# A swipe that goes back (`mac.rs`).
+objc2-web-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "WKWebView",
+    "objc2-app-kit",
 ] }
 
 [dev-dependencies]

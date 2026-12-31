@@ -34,6 +34,28 @@ payload; paste it into the fixture.
 
 -define(MSG(Op), {protocol_msg, Op, <<"msg-1">>, <<"sess-1">>, #{}}).
 
+test_run() ->
+    #{
+        <<"number">> => 3,
+        <<"run">> => <<"q3Vt8kR2">>,
+        <<"of">> => [<<"CounterTest">>],
+        <<"state">> => <<"running">>,
+        <<"planned">> => 5,
+        <<"total">> => 1,
+        <<"passed">> => 0,
+        <<"failed">> => 1,
+        <<"skipped">> => 0,
+        <<"duration">> => 1.5,
+        <<"tests">> => [
+            #{
+                <<"name">> => <<"testIncrement">>,
+                <<"class">> => <<"CounterTest">>,
+                <<"status">> => <<"fail">>,
+                <<"error">> => <<"Expected 2, got 1">>
+            }
+        ]
+    }.
+
 -doc "Every example payload, in fixture order.".
 -spec examples() -> [example()].
 examples() ->
@@ -326,6 +348,11 @@ examples() ->
                 <<"editable">> => false,
                 <<"content">> => <<"type Count = Integer\n">>
             }}},
+        {<<"start-tests">>, <<"start-tests">>,
+            {value, #{<<"already">> => false, <<"test_run">> => test_run()}}},
+        {<<"test-runs">>, <<"test-runs">>, {value, #{<<"test_run">> => test_run()}}},
+        {<<"test-runs/list">>, <<"test-runs">>,
+            {value, #{<<"test_runs">> => [maps:remove(<<"tests">>, test_run())]}}},
         {<<"list-tests">>, <<"list-tests">>,
             {value, #{
                 <<"classes">> => [
@@ -384,7 +411,13 @@ examples() ->
                 <<"class">> => <<"Counter">>,
                 <<"selector">> => <<"increment">>,
                 <<"source">> => <<"increment => self.value + 1">>,
-                <<"version">> => <<"0f1e2d3c4b5a6978">>
+                <<"version">> => <<"0f1e2d3c4b5a6978">>,
+                <<"lints">> => [
+                    <<
+                        "Lint, line 2 of the method: unnecessary parentheses\n"
+                        "Hint: Remove the parentheses"
+                    >>
+                ]
             }}},
         {<<"save-class">>, <<"save-class">>,
             {value, #{
@@ -424,6 +457,18 @@ examples() ->
                     }
                 ]
             }}},
+        {<<"put-back-entries">>, <<"put-back-entries">>,
+            {value, #{
+                <<"put_back">> => 2,
+                <<"left">> => [
+                    #{
+                        <<"class">> => <<"Counter">>,
+                        <<"selector">> => <<"increment">>,
+                        <<"reason">> => <<"it was edited after the undo">>,
+                        <<"edited_by">> => <<"human">>
+                    }
+                ]
+            }}},
         {<<"packages">>, <<"packages">>,
             {value, #{
                 <<"packages">> => [
@@ -436,7 +481,9 @@ examples() ->
                         <<"licenses">> => [<<"Apache-2.0">>],
                         <<"repository">> => <<"https://github.com/jamesc/beamtalk">>,
                         <<"documentation">> => <<"https://www.beamtalk.dev/apidocs/">>,
-                        <<"fetched_from">> => null
+                        <<"fetched_from">> => null,
+                        <<"fetched_commit">> => null,
+                        <<"repository_directory">> => null
                     }
                 ]
             }}},
@@ -460,6 +507,20 @@ examples() ->
                 <<"conflicts">> => []
             }}},
         {<<"agent-turn">>, <<"agent-turn">>, {value, #{<<"turn">> => <<"5f2c">>}}},
+        {<<"unsaved-files">>, <<"unsaved-files">>,
+            {value, #{
+                <<"files">> => [
+                    #{
+                        <<"path">> => <<"/p/src/counter.bt">>,
+                        <<"source">> => <<"Value subclass: Counter\n">>
+                    },
+                    #{<<"path">> => <<"/p/src/gone.bt">>, <<"source">> => null},
+                    #{
+                        <<"path">> => <<"/p/src/other.bt">>,
+                        <<"error">> => <<"The file was changed outside the workspace.">>
+                    }
+                ]
+            }}},
         {<<"changes">>, <<"changes">>,
             {value, #{
                 <<"entries">> => [
@@ -520,6 +581,12 @@ examples() ->
                     <<"unset">> => [<<"BANK_DB">>],
                     <<"missing">> => [<<"BANK_DB">>]
                 }
+            }}},
+        {<<"package-readme">>, <<"package-readme">>,
+            {value, #{
+                <<"package">> => <<"http">>,
+                <<"text">> => <<"# HTTP\n">>,
+                <<"truncated">> => false
             }}},
         {<<"project-text">>, <<"project-text">>,
             {value, #{

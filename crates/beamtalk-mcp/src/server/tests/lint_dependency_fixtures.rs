@@ -4,6 +4,7 @@
 //! `Lint/diagnostic_summary` coverage of dependency resolution: cross-file visibility leaks (E0402), git dependencies, transitive git dependencies, and unreadable package files/directories.
 
 use super::*;
+use beamtalk_package::unsaved_sources::UnsavedSources;
 
 /// Write a fixture project declaring a git dependency `http` in
 /// `beamtalk.toml`, with the dependency's checkout already present under
@@ -57,7 +58,7 @@ fn write_git_dependency_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
 #[test]
 fn run_lint_structured_resolves_git_dependency_classes() {
     let (_temp, app_file) = write_git_dependency_fixture();
-    let result = run_lint_structured(app_file.to_str().unwrap());
+    let result = run_lint_structured(app_file.to_str().unwrap(), &UnsavedSources::default());
 
     let unresolved = result
         .warnings
@@ -157,7 +158,7 @@ fn write_transitive_git_dependency_fixture() -> (tempfile::TempDir, std::path::P
 #[test]
 fn run_lint_structured_resolves_transitive_git_dependency_classes() {
     let (_temp, app_file) = write_transitive_git_dependency_fixture();
-    let result = run_lint_structured(app_file.to_str().unwrap());
+    let result = run_lint_structured(app_file.to_str().unwrap(), &UnsavedSources::default());
 
     let unresolved = result
         .warnings
@@ -223,7 +224,7 @@ fn run_lint_structured_unreadable_package_file_warns() {
     std::fs::write(&sibling, "Object subclass: Helper\n  class help => 1\n").unwrap();
     std::fs::set_permissions(&sibling, std::fs::Permissions::from_mode(0o000)).unwrap();
 
-    let result = run_lint_structured(target.to_str().unwrap());
+    let result = run_lint_structured(target.to_str().unwrap(), &UnsavedSources::default());
 
     // Restore permissions so the TempDir's Drop cleanup can remove the
     // sibling file.
@@ -394,7 +395,7 @@ fn run_lint_structured_directory_with_unreadable_target_errors() {
     std::fs::write(&locked, "Object subclass: Locked\n  class hello => 2\n").unwrap();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
 
-    let result = run_lint_structured(dir.to_str().unwrap());
+    let result = run_lint_structured(dir.to_str().unwrap(), &UnsavedSources::default());
 
     // Restore permissions so the TempDir's Drop cleanup can remove the
     // locked file.

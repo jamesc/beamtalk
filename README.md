@@ -158,11 +158,7 @@ The versioned formulas (`erlang@28`) are keg-only and do not link `erl` onto PAT
 
 **Ubuntu/Debian:** do not use `sudo apt install erlang` — the distro package is too old (Ubuntu 24.04 ships OTP 25, below the minimum in `otp-support.toml`). Use asdf (below), or the [Erlang Solutions](https://www.erlang.org/downloads) or [RabbitMQ Erlang](https://github.com/rabbitmq/erlang-packages) package repositories, and check `erl` reports a supported OTP (see `otp-support.toml`).
 
-**Windows:** Download the `otp_win64_*.exe` installer from [erlang.org](https://www.erlang.org/downloads). It does not put `erl` on PATH: add its `bin` directory (the one containing `erl.exe`; `C:\Program Files\Erlang OTP\bin` for a default install) to your user PATH via System Properties → Environment Variables → Path, open a new terminal, and check `erl` reports a supported OTP:
-```powershell
-erl -noshell -eval "io:format('~s~n',[erlang:system_info(otp_release)]), halt()."
-```
-The [installation guide](docs/beamtalk-installation.md) has a PowerShell one-liner for the PATH step.
+**Windows:** install Beamtalk in [WSL](docs/beamtalk-installation.md#windows) (Linux inside Windows). 0.11.2 was the last release with a Windows build.
 
 **Version manager (any platform):** [asdf](https://asdf-vm.com/) with [asdf-erlang](https://github.com/asdf-vm/asdf-erlang):
 ```bash
@@ -264,8 +260,9 @@ It opens with the page of your project. What's in it:
   has a message.
 - **Inspector**: the actors that run, what each holds and how many messages wait; follow a
   reference from object to object and send them messages.
-- **Changes**: what runs but is not on disk yet, to save or undo; and what is to be committed.
-- **Tests**: run one class or all of them, beside the code.
+- **Changes**: what runs but is not on disk yet, to save or undo; and what is to be
+  committed, on a new branch if you like, and pushed.
+- **Tests**: all test classes, the failed ones first; run one, all, or those that failed.
 - **The Workspace panel** beside every page runs code as a chat does and keeps your names.
 
 More in [the IDE guide](docs/deployment/remote-liveview-ide.md#the-screens).

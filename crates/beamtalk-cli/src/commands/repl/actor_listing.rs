@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use beamtalk_process::outln;
+use beamtalk_process::{outln, styled::Styled};
 use beamtalk_repl_protocol::actor_tree::{
     actor_tree_lines, merge_rows, parse_children, parse_process_tree, unlisted_supervisors,
 };
@@ -47,7 +47,7 @@ pub(crate) fn print_available_actors(client: &mut ReplClient) {
 
 /// The lines under the heading for `client`'s workspace. The tree is asked for
 /// on a connection of its own, and given up on `limit` after the first request.
-fn client_listing(client: &mut ReplClient, limit: Duration, mode: OutputMode) -> Vec<String> {
+fn client_listing(client: &mut ReplClient, limit: Duration, mode: OutputMode) -> Vec<Styled> {
     let actors = match client.send_request(&RequestBuilder::actors()) {
         Ok(response) => response.actors.unwrap_or_default(),
         Err(e) => {
@@ -96,18 +96,18 @@ fn actor_lines(
     actors: &[ActorInfo],
     send: &mut dyn FnMut(&serde_json::Value) -> Result<ReplResponse>,
     mode: OutputMode,
-) -> Vec<String> {
+) -> Vec<Styled> {
     match tree_lines(send, actors, mode) {
         Ok(Some(lines)) => lines,
         Ok(None) => actors
             .iter()
-            .map(|actor| format!("  - {}", format_actor_summary(actor, mode)))
+            .map(|actor| Styled::from("  - ").then(format_actor_summary(actor, mode)))
             .collect(),
         Err(e) => {
             tracing::debug!("Supervision tree: {}", e);
             let mut lines = vec![
                 "  (No supervision tree: the workspace did not give it. Actors are counted by class; `ProcessNavigation default tree` asks again.)"
-                    .to_string(),
+                    .into(),
             ];
             lines.extend(actor_tree_lines(actors, &[], false, MAX_LINES, mode));
             lines
@@ -133,7 +133,7 @@ fn tree_lines(
     send: &mut dyn FnMut(&serde_json::Value) -> Result<ReplResponse>,
     actors: &[ActorInfo],
     mode: OutputMode,
-) -> Result<Option<Vec<String>>> {
+) -> Result<Option<Vec<Styled>>> {
     let tree = value_of(send, &RequestBuilder::process_tree(false))?;
     let Some((mut rows, truncated)) = tree.as_ref().and_then(parse_process_tree) else {
         return Ok(None);
@@ -190,7 +190,7 @@ mod tests {
             },
             OutputMode::Plain,
         );
-        (lines, ops)
+        (lines.into_iter().map(String::from).collect(), ops)
     }
 
     #[test]
@@ -250,7 +250,10 @@ mod tests {
             started.elapsed()
         );
         assert_eq!(lines.len(), 2, "{lines:?}");
-        assert!(lines[0].contains("did not give it"), "{lines:?}");
+        assert!(
+            lines[0].to_string().contains("did not give it"),
+            "{lines:?}"
+        );
         assert_eq!(lines[1], "  Worker ×2");
         // The session opened for the tree is closed, not the shell's own.
         assert_eq!(client.session_id(), Some("sess-test"));

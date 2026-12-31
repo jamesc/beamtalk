@@ -474,9 +474,8 @@ wrap_raw({badarity, {Fun, Args}}, _Context) when is_function(Fun), is_list(Args)
 %%% --- Bucket A: user-input errors ----------------------------------------
 wrap_raw(badarith, Context) ->
     {Sel, Cls} = breadcrumb(Context),
-    Message = located(Sel, Cls, <<"bad arithmetic operation">>),
-    Hint =
-        <<"Arithmetic requires numbers; check for a non-numeric operand or division by zero.">>,
+    {Core, Hint} = arithmetic_failure(Context),
+    Message = located(Sel, Cls, Core),
     wrap_classified(classify_kind(badarith), Cls, Sel, Message, Hint, #{reason => badarith});
 wrap_raw({?BT_ORDERING_TYPE_ERROR_TAG, Left, Op, Right} = Reason, _Context) ->
     %% BT-5213: a `String` or `Symbol` ordered against another kind. Codegen
@@ -681,6 +680,60 @@ wrap_plain_badarg(Context) ->
     Message = located(Sel, Cls, <<"invalid argument">>),
     Hint = <<"Check the argument types and values for this message.">>,
     wrap_classified(classify_kind(badarg), Cls, Sel, Message, Hint, #{reason => badarg}).
+
+%% What was wrong with a `badarith', from the operands that the stacktrace has: the VM puts them
+%% there, and `beamtalk_message_dispatch:raise_division/3' for `/', in the `error_info'. Without them it can be any
+%% of the three.
+-spec arithmetic_failure(map()) -> {binary(), binary()}.
+arithmetic_failure(#{stacktrace := [{erlang, Op, [Left, Right], _} | _]}) when
+    Op =:= '/'; Op =:= 'div'; Op =:= 'rem'; Op =:= '+'; Op =:= '-'; Op =:= '*'
+->
+    arithmetic_failure(Op, Left, Right);
+arithmetic_failure(#{stacktrace := [{_, _, _, Location} | _]}) ->
+    case lists:keyfind(error_info, 1, Location) of
+        {error_info, #{cause := {division, Left, Right}}} -> arithmetic_failure('/', Left, Right);
+        _ -> arithmetic_failure(#{})
+    end;
+arithmetic_failure(_Context) ->
+    {<<"bad arithmetic operation">>,
+        <<"Arithmetic requires numbers; check for a non-numeric operand or division by zero.">>}.
+
+-spec arithmetic_failure(atom(), term(), term()) -> {binary(), binary()}.
+arithmetic_failure(Op, Left, Right) ->
+    IsWhole = Op =:= 'div' orelse Op =:= 'rem',
+    IsOperand = fun(V) -> is_integer(V) orelse (is_float(V) andalso not IsWhole) end,
+    %% Not which side: the compiler can swap those of `+' and `*'.
+    Kind =
+        case IsWhole of
+            true -> <<"Integer">>;
+            false -> <<"a number">>
+        end,
+    Needs = fun(Value) ->
+        Text = beamtalk_error:chars_to_binary(
+            io_lib:format("an operand of '~ts' is ~ts, not ~ts", [
+                operator_name(Op),
+                beamtalk_primitive:class_of(Value),
+                Kind
+            ])
+        ),
+        {Text, <<"Convert it to ", Kind/binary, " first.">>}
+    end,
+    case {IsOperand(Left), IsOperand(Right)} of
+        {false, _} ->
+            Needs(Left);
+        {true, false} ->
+            Needs(Right);
+        {true, true} when Right == 0, (Op =:= '/' orelse IsWhole) ->
+            {<<"division by zero">>, <<"Test whether the divisor is 0 before you divide.">>};
+        {true, true} ->
+            {<<"the result is outside the Float range">>,
+                <<"Calculate with Integers, which have no limit.">>}
+    end.
+
+-spec operator_name(atom()) -> atom().
+operator_name('rem') -> '%';
+operator_name('div') -> 'div:';
+operator_name(Op) -> Op.
 
 -doc """
 Recognise a failed binary construction (ADR 0143 § Runtime failures, BT-4406).

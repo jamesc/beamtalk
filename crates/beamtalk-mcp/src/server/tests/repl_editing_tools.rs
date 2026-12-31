@@ -24,6 +24,41 @@ async fn save_method_success_default_message() {
     assert!(call_text(&result).contains("increment"));
 }
 
+/// BT-7491: what lint finds in the saved code is in the answer, and the save has worked.
+#[tokio::test]
+async fn saves_answer_with_what_lint_finds() {
+    let finding = "Lint, line 2 of the method: unnecessary parentheses\nHint: Remove them";
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
+        "value": {"class": "Counter", "path": "src/counter.bt", "lints": [finding]}
+    })))
+    .await;
+    let method = mcp
+        .save_method(Parameters(SaveMethodParams {
+            class: "Counter".to_string(),
+            selector: "one".to_string(),
+            body: "one =>\n  (1)".to_string(),
+            side: None,
+            base_version: None,
+        }))
+        .await
+        .unwrap();
+    let class = mcp
+        .save_class(Parameters(SaveClassParams {
+            source: "Object subclass: Counter\n  one => (1)".to_string(),
+            path: "src/counter.bt".to_string(),
+        }))
+        .await
+        .unwrap();
+    for result in [method, class] {
+        assert_ne!(result.is_error, Some(true));
+        assert!(
+            call_text(&result).contains(finding),
+            "{}",
+            call_text(&result)
+        );
+    }
+}
+
 #[tokio::test]
 async fn save_method_rejects_invalid_selector() {
     let (_fake, mcp) = fake_mcp(respond(serde_json::json!({}))).await;
@@ -1373,6 +1408,7 @@ fn tool_router_registers_every_tool_exactly_once() {
         "interrupt",
         "show_codegen",
         "test",
+        "test_result",
         "lint",
         "diagnostic_summary",
         "search_examples",

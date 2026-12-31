@@ -266,6 +266,7 @@ dependencies = [
  "beamtalk-env",
  "beamtalk-etf",
  "beamtalk-language-service",
+ "beamtalk-lint",
  "beamtalk-process",
  "beamtalk-project",
  "beamtalk-repl",
@@ -538,6 +539,7 @@ name = "beamtalk-repl-protocol"
 version = "0.12.0"
 dependencies = [
  "beamtalk-build",
+ "beamtalk-process",
  "beamtalk-workspace",
  "futures-util",
  "insta",

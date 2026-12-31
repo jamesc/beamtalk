@@ -37,7 +37,8 @@ file and flushed, and must keep these rules:
     start_text/2,
     step/4,
     text/3,
-    undo/3
+    undo/3,
+    with_failing/4
 ]).
 
 %%====================================================================
@@ -419,7 +420,7 @@ flush_after_one_file_failed(#{project := Project} = Ctx) ->
     ].
 
 %% The file was written, but the ChangeLog could not record it. The next flush must
-%% not rename the new `aa` as well.
+%% not rename the new `aa` as well, and finds everything written (BT-7515).
 flush_after_marking_failed(Ctx) ->
     {"marking failed", fun() ->
         {Class, Path} = start(Ctx, instance),
@@ -431,7 +432,14 @@ flush_after_marking_failed(Ctx) ->
             end),
         Written = text(Class, instance, [{"bbb", "1"}, {"sum", "self bbb + 1"}, {"aa", "5"}]),
         ?assertEqual({ok, Written}, file:read_file(Path)),
+        %% With a change from outside it can't be told what was written.
+        Changed = text(Class, instance, [{"bbb", "7"}, {"sum", "self bbb + 1"}, {"aa", "5"}]),
+        ok = file:write_file(Path, Changed),
         #{conflicts := [#{reason := <<"renamed_method_exists">>}]} =
+            accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+        ?assertEqual({ok, Changed}, file:read_file(Path)),
+        ok = file:write_file(Path, Written),
+        #{flushed := 2, conflicts := []} =
             accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
         ?assertEqual({ok, Written}, file:read_file(Path))
     end}.
@@ -546,28 +554,6 @@ undo_of_half_a_rename_is_refused(#{project := Project} = Ctx) ->
         end}
      || Side <- [instance, class]
     ].
-
-%% Run `Fun` while `Module:Function` fails, for the path given as its last
-%% argument or for `any`.
-with_failing(Module, Function, Target, Fun) ->
-    ok = meck:new(Module, [passthrough]),
-    try
-        Answer = fun(Args, Path) ->
-            case Target =:= any orelse iolist_to_binary(Path) =:= iolist_to_binary(Target) of
-                true -> {error, enospc};
-                false -> meck:passthrough(Args)
-            end
-        end,
-        ok =
-            case Function of
-                %% The flush commits with a helper as the first argument.
-                commit -> meck:expect(Module, commit, fun(H, A, B) -> Answer([H, A, B], B) end);
-                _ -> meck:expect(Module, Function, fun(A, B) -> Answer([A, B], B) end)
-            end,
-        Fun()
-    after
-        meck:unload(Module)
-    end.
 
 %%====================================================================
 %% Class renames

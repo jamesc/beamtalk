@@ -516,7 +516,12 @@ defmodule BtAttach.IdeConfigTest do
     end
 
     test "what the agent may do", %{tmp: tmp} do
-      ask = %{"files" => :ask, "save" => :ask, "commit" => :ask, "push" => :ask}
+      keys =
+        ~w(files save commit push) ++
+          ~w(beamtalk_toml running_files removals others_changes main_branch)
+
+      ask = Map.new(keys, &{&1, :ask})
+      assert IdeConfig.agent_may_unclear(tmp) == []
       assert IdeConfig.agent_may(tmp) == ask
       assert IdeConfig.agent_start(tmp) == :confirm
       assert IdeConfig.agent_mcp_trusted(tmp) == []
@@ -535,6 +540,11 @@ defmodule BtAttach.IdeConfigTest do
         """)
 
       assert IdeConfig.agent_may(path) == %{ask | "files" => :allow, "push" => :off}
+
+      # What isn't understood is named, and asks.
+      assert IdeConfig.agent_may_unclear(path) ==
+               ["commit = …", ~s(force = "allow"), ~s(save = "Allow")]
+
       assert IdeConfig.agent_start(path) == :auto
       assert IdeConfig.agent_mcp_trusted(path) == ["linear"]
 
@@ -544,8 +554,38 @@ defmodule BtAttach.IdeConfigTest do
 
       File.write!(path, "[agent]\nmay = \"allow\"\ntools = \"allow\"\nstart = \"x\"\n")
       assert IdeConfig.agent_may(path) == ask
+      assert IdeConfig.agent_may_unclear(path) == [~s(may = "allow")]
       assert IdeConfig.agent_tools("linear", path) == %{others: :ask, tools: %{}}
       assert IdeConfig.agent_start(path) == :confirm
+    end
+
+    test "a value that was taken back is none, and a variable wins", %{tmp: tmp} do
+      on_exit(fn -> System.delete_env("BT_IDE_AGENT_MODEL") end)
+      path = write!(tmp, "[agent]\nmodel = \"\"\neffort = \"\"\nturn_minutes = \"\"\n")
+      assert IdeConfig.agent_model(path) == nil
+      assert IdeConfig.agent_effort(path) == nil
+      assert IdeConfig.agent_turn_minutes(path) == nil
+      assert IdeConfig.agent_variable("model") == nil
+      System.put_env("BT_IDE_AGENT_MODEL", "opus")
+      assert IdeConfig.agent_model(path) == "opus"
+      assert IdeConfig.agent_variable("model") == "BT_IDE_AGENT_MODEL"
+
+      # The other keys have no variable, whatever is in the environment.
+      for key <- ~w(start mcp mcp_trusted deny_read) do
+        name = "BT_IDE_AGENT_" <> String.upcase(key)
+        System.put_env(name, "auto")
+        on_exit(fn -> System.delete_env(name) end)
+        assert IdeConfig.agent_variable(key) == nil
+      end
+
+      assert IdeConfig.agent_start(path) == :confirm
+
+      assert IdeConfig.readable(path) == :ok
+      assert IdeConfig.readable(tmp <> ".none") == :ok
+      File.write!(path, "[agent]\nmodel = made-up-key\n")
+      assert {:error, why} = IdeConfig.readable(path)
+      assert why =~ "line 2"
+      refute why =~ "made-up-key"
     end
 
     test "a tool in two lists has the stricter choice", %{tmp: tmp} do

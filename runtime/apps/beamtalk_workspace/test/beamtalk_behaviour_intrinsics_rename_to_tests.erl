@@ -140,6 +140,7 @@ teardown(_) ->
         end,
         ['Bt3278Widget', 'Bt3278WidgetRenamed', 'Bt3278WidgetSub', 'Bt3278WidgetUser']
     ),
+    ok = beamtalk_test_class:unload_unused(),
     ok = beamtalk_workspace_callback:unregister(),
     ok = beamtalk_capability:clear(),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
@@ -403,6 +404,7 @@ teardown_dynamic_with_reference(_Fixture) ->
         end,
         ['Bt3278DynSource', 'Bt3278DynRenamed', 'Bt3278DynUser']
     ),
+    ok = beamtalk_test_class:unload_unused(),
     ok = beamtalk_workspace_callback:unregister(),
     ok = beamtalk_capability:clear(),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),

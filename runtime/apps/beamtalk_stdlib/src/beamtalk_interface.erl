@@ -610,7 +610,7 @@ format_class_help(ClassName) ->
     DocPart =
         case ModuleDoc of
             none -> <<>>;
-            Text -> iolist_to_binary([<<"\n">>, Text])
+            Text -> iolist_to_binary([<<"\n">>, beamtalk_doc_see:text(Text)])
         end,
 
     OwnMethodsPart = render_own_methods_part(OwnDocs, OwnCategories),
@@ -795,8 +795,9 @@ format_method_help(ClassName, SelectorAtom, DefiningClass, MethodObj) ->
             nil ->
                 <<>>;
             {beamtalk_string, TaggedDoc} when is_binary(TaggedDoc) ->
-                iolist_to_binary([<<"\n\n">>, TaggedDoc]);
-            DocBin when is_binary(DocBin) -> iolist_to_binary([<<"\n\n">>, DocBin])
+                iolist_to_binary([<<"\n\n">>, beamtalk_doc_see:text(TaggedDoc)]);
+            DocBin when is_binary(DocBin) ->
+                iolist_to_binary([<<"\n\n">>, beamtalk_doc_see:text(DocBin)])
         end,
 
     iolist_to_binary([Header, TagLine, InheritedPart, SignatureLine, DocPart]).

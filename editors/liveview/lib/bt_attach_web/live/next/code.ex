@@ -17,6 +17,7 @@ defmodule BtAttachWeb.Live.Next.Code do
   import Phoenix.Component, only: [assign: 2, assign: 3, update: 3]
 
   alias BtAttach.ClassDefinition
+  alias BtAttach.DocFormat.See
   alias BtAttach.Drafts
   alias BtAttach.Facade
   alias BtAttachWeb.Live.FacadeError
@@ -305,6 +306,7 @@ defmodule BtAttachWeb.Live.Next.Code do
         |> Enum.map(&name/1)
         |> Enum.sort(),
       doc: text(definition, "comment"),
+      see: see(text(definition, "comment"), rows, ctx),
       comment_version: text(definition, "comment_version"),
       definition: SourceLines.split(text(definition, "definition") || ""),
       definition_note: ClassDefinition.note(definition),
@@ -315,9 +317,16 @@ defmodule BtAttachWeb.Live.Next.Code do
       conforming:
         if(definition["is_protocol"] == true, do: conforming(rows, class, ctx), else: {:ok, []}),
       protocol?: definition["is_protocol"] == true,
+      protocols: protocols(definition),
       sections: sections,
       inherited: []
     }
+  end
+
+  # What the class conforms to. A workspace of an earlier version doesn't say.
+  defp protocols(definition) do
+    for %{"name" => name, "used" => used} <- definition["protocols"] || [],
+        do: %{name: name, used?: used == true}
   end
 
   # Which tests name the class, or for a test which classes of the project it names. Only
@@ -341,6 +350,52 @@ defmodule BtAttachWeb.Live.Next.Code do
     ours? = &match?(%{package: :project, test?: false}, places[&1])
     names |> Enum.filter(ours?) |> Enum.sort()
   end
+
+  @doc """
+  The addresses of the methods that the `@see` lines of a doc comment name, by the name they
+  are shown with. An inherited one leads to the class that has it.
+  """
+  def see(nil, _rows, _ctx), do: %{}
+
+  def see(doc, rows, ctx) do
+    {_body, sees} = See.split(doc)
+
+    # Each class is asked once, however many lines name a method of it.
+    {found, _asked} =
+      for(%{selector: selector} = see when selector != nil <- sees, do: see)
+      |> Enum.filter(fn see -> Enum.any?(rows, &(name(&1) == see.class)) end)
+      |> Enum.map_reduce(%{}, fn see, asked ->
+        line = [see.class | Enum.reverse(ancestors(rows, see.class))]
+        {from, asked} = with_method(line, see, asked, rows, ctx)
+        {from && {see.name, Paths.method(from, see.side, see.selector)}, asked}
+      end)
+
+    found |> Enum.reject(&is_nil/1) |> Map.new()
+  end
+
+  defp with_method([], _see, asked, _rows, _ctx), do: {nil, asked}
+
+  defp with_method([class | above], %{side: side} = see, asked, rows, ctx) do
+    asked = Map.put_new_lazy(asked, {class, side}, fn -> selectors(class, side, rows, ctx) end)
+
+    if see.selector in asked[{class, side}],
+      do: {class, asked},
+      else: with_method(above, see, asked, rows, ctx)
+  end
+
+  defp selectors(class, side, rows, ctx) do
+    sections =
+      case unloaded(rows, class) do
+        nil -> protocol_sections(class, side, ctx)
+        row -> file_sections(row, rows, class)
+      end
+
+    for s <- sections, %{side: ^side, selector: selector} <- s.methods, do: selector
+  end
+
+  # The row of a class that is only in a test file.
+  defp unloaded(rows, class),
+    do: Enum.find(rows, &(name(&1) == class and TestFiles.unloaded?(&1)))
 
   # The classes that have every method the protocol asks for, the project's first.
   defp conforming(rows, protocol, ctx) do
@@ -473,7 +528,7 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   # A superclass can be in a test file that is not loaded either.
   defp sections(rows, class, ctx) do
-    case Enum.find(rows, &(name(&1) == class and TestFiles.unloaded?(&1))) do
+    case unloaded(rows, class) do
       nil -> loaded_sections(class, rows, ctx)
       row -> file_sections(row, rows, class)
     end
@@ -524,6 +579,7 @@ defmodule BtAttachWeb.Live.Next.Code do
       socket,
       :method,
       Map.merge(method, %{
+        see: see(method.doc, rows, ctx),
         senders: refs(senders(selector, ctx)),
         implementors: refs(implementors(rows, selector, ctx))
       })
@@ -763,9 +819,39 @@ defmodule BtAttachWeb.Live.Next.Code do
 
     socket
     |> assign(edit_error: nil, edit_note: nil)
-    |> assign(:editing, %{key: key, text: draft.text, rev: System.unique_integer([:positive])})
+    |> assign(:editing, %{
+      key: key,
+      text: draft.text,
+      rev: System.unique_integer([:positive]),
+      start: start(key, draft)
+    })
     |> change_drafts(&Map.put(&1, key, draft))
   end
+
+  # What the page needs to know to send a draft by itself, for `take_draft/2`.
+  defp start({class, side, selector}, %{base: base, version: version}),
+    do: %{class: class, side: side, selector: selector, base: base, version: version}
+
+  @doc """
+  Keep a text that was typed while the page had no connection, with what its edit started
+  from. One that says something else is no draft.
+  """
+  def take_draft(socket, %{
+        "class" => class,
+        "side" => side,
+        "selector" => selector,
+        "base" => base,
+        "version" => version,
+        "text" => text
+      })
+      when is_binary(class) and side in ["instance", "class", @comment] and
+             (is_binary(selector) or is_nil(selector)) and is_binary(base) and
+             (is_binary(version) or is_nil(version)) and is_binary(text) do
+    draft = %{base: base, version: version, text: text}
+    change_drafts(socket, &Map.put(&1, {class, side, selector}, draft))
+  end
+
+  def take_draft(socket, _draft), do: socket
 
   @doc """
   Keep what is typed: as a draft, so that it survives leaving the page, and in the

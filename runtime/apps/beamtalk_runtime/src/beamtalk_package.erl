@@ -49,6 +49,8 @@ See also: docs/ADR/0070-package-namespaces-and-dependencies.md Section 8
     dependencies/1,
     dependencies_if_loaded/1,
     fetched_from/1,
+    fetched_commit/1,
+    repository_directory/1,
     find_app_for_package/1,
     declared_native_modules/0,
     native_modules_of_app/1,
@@ -139,8 +141,9 @@ The start of a loaded package's `README.md`, and whether the file goes on.
 
 `beamtalk build` puts it beside the package's `.app` file, which the code path
 finds in a project, a release and on another machine alike. It is read each time.
-Bytes that aren't UTF-8 become U+FFFD. `none` for a package that has no README,
-is not loaded, or is in an escript, and for the standard library.
+Bytes that aren't UTF-8 become U+FFFD. `none` for a package that has no README or
+one that can't be read, is not loaded, or is in an escript, and for the standard
+library.
 """.
 -spec readme_start(binary() | beamtalk_string:t()) -> {ok, binary(), boolean()} | none.
 readme_start(PkgName) ->
@@ -593,16 +596,40 @@ Unlike `repository` it is not what the package says about itself.
 """.
 -spec fetched_from(binary()) -> binary() | undefined.
 fetched_from(PkgName) ->
+    origin(fetched_from, PkgName).
+
+-doc """
+The commit of that repository that the package was last compiled from. If a dependency
+moves to a commit that changes no source, the old one stays, though its README is the
+new one. `undefined` as for `fetched_from/1`, and for a package built by a Beamtalk that
+did not write it yet.
+""".
+-spec fetched_commit(binary()) -> binary() | undefined.
+fetched_commit(PkgName) ->
+    origin(fetched_commit, PkgName).
+
+-doc """
+The directory of a package within its `repository`, such as `libs/http`. `undefined` for a
+package at the top of it, for one that was built outside a Git checkout of that repository, and
+for one built by a Beamtalk that did not write it yet.
+""".
+-spec repository_directory(binary()) -> binary() | undefined.
+repository_directory(PkgName) ->
+    origin(repository_directory, PkgName).
+
+-spec origin(fetched_from | fetched_commit | repository_directory, binary()) ->
+    binary() | undefined.
+origin(Key, PkgName) ->
     case find_app_for_package(PkgName) of
-        {ok, AppName} -> maps:get(fetched_from, package_metadata(AppName), undefined);
+        {ok, AppName} -> maps:get(Key, package_metadata(AppName), undefined);
         error -> undefined
     end.
 
 -doc """
 What the `[package]` section of a package's `beamtalk.toml` says about it for
 people: the `{package_metadata, #{...}}` env key that `beamtalk build` writes,
-with only the keys the package declares, and `fetched_from/1`. `#{}` when it declares none, or was
-built by a Beamtalk that did not write the key yet.
+with only the keys the package declares, and those of `fetched_from/1`,
+`fetched_commit/1` and `repository_directory/1`. `#{}` when it declares none, or was built by a Beamtalk that did not write the key yet.
 """.
 -spec package_metadata(atom()) -> map().
 package_metadata(AppName) ->

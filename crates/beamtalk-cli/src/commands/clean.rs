@@ -70,7 +70,7 @@ pub fn run(env: &Env, deps: bool, all: bool, dry_run: bool) -> Result<()> {
     }
 
     // Do not delete `_build/` out from under a running build (BT-5075).
-    let lock = super::dir_lock::lock_project_build(env, &project_root)?;
+    let lock = super::dir_lock::lock_project_build_to_clean(env, &project_root)?;
     // A symlinked `_build` is unlinked itself, never emptied through the link.
     if scope != CleanScope::All || is_symlink(&layout.build_root())? {
         return clean_with_layout(&layout, scope, dry_run);

@@ -375,7 +375,10 @@ mod tests {
         std::os::unix::fs::symlink(&other, layout.dep_checkout_dir("linked")).unwrap();
         std::os::unix::fs::symlink(other.join("ebin"), layout.dep_ebin_dir("copied")).unwrap();
 
-        drop(lock_project_build(&Env::from_process(), &root).unwrap());
+        drop(
+            crate::commands::dir_lock::lock_project_build_to_clean(&Env::from_process(), &root)
+                .unwrap(),
+        );
 
         assert!(file.exists());
     }

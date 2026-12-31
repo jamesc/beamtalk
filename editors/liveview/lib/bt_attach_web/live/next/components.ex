@@ -80,6 +80,22 @@ defmodule BtAttachWeb.Live.Next.Components do
     """
   end
 
+  @doc "The arrow of a button that goes back. The other one is this one turned round."
+  def way(assigns) do
+    ~H"""
+    <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16">
+      <path
+        d="M13.5 8h-11M7 3.5 2.5 8 7 12.5"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+    </svg>
+    """
+  end
+
   @doc "The bubble of a button that asks the agent about something."
   def bubble(assigns) do
     ~H"""
@@ -110,26 +126,32 @@ defmodule BtAttachWeb.Live.Next.Components do
   attr :try, :boolean, required: true, doc: "whether there is a Workspace to put an example in"
   attr :rows, :list, required: true, doc: "the classes a name can link to"
 
+  attr :methods, :any,
+    default: nil,
+    doc: "the methods it links to, as of `Code.see/3`; if `nil`, their classes instead"
+
   attr :named, :boolean,
     default: false,
     doc: """
-    for a text that is no doc comment: code that is a class's name opens it, and a block
-    without a language isn't Beamtalk
+    for a text that is no doc comment: code that is a class's name opens it, a block
+    without a language isn't Beamtalk, and an `@see` line is text
     """
 
   attr :all, :boolean, default: false, doc: "whether HTML comments are shown, too"
+  attr :address, :any, default: nil, doc: "as of `DocFormat.to_html/2`"
 
   @doc "The documentation of a class or a method, or another text in Markdown."
   def doc(assigns) do
     control = if assigns.try, do: &try_it(%{__changed__: nil, code: &1})
-    link = &class_link(assigns.rows, &1)
+    see = if not assigns.named, do: &see_link(assigns.rows, assigns.methods, &1)
     named = if assigns.named, do: &named_class(assigns.rows, &1)
 
     html =
       DocFormat.to_html(assigns.text,
         control: control,
-        class_link: link,
+        see: see || false,
         code_link: named,
+        address: assigns.address,
         bare_code: if(assigns.named, do: :text, else: :beamtalk),
         comments: assigns.all
       )
@@ -141,12 +163,17 @@ defmodule BtAttachWeb.Live.Next.Components do
     """
   end
 
-  defp class_link(rows, name) do
-    if Enum.any?(rows, &(&1["name"] == name)) do
-      assigns = %{__changed__: nil, name: name}
+  defp see_link(rows, methods, see) do
+    path =
+      if see.selector && methods,
+        do: methods[see.name],
+        else: Enum.any?(rows, &(&1["name"] == see.class)) && Paths.class(see.class)
+
+    if path do
+      assigns = %{__changed__: nil, name: see.name, path: path}
 
       ~H"""
-      <.link patch={Paths.class(@name)} class="link" phx-no-format>{@name}</.link>
+      <.link patch={@path} class="link" phx-no-format>{@name}</.link>
       """
     end
   end
@@ -190,6 +217,27 @@ defmodule BtAttachWeb.Live.Next.Components do
     ~H"""
     <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
       <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.4" />
+    </svg>
+    """
+  end
+
+  @doc "A gear, for the settings."
+  def gear(assigns) do
+    ~H"""
+    <svg
+      aria-hidden="true"
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+    >
+      <circle cx="8" cy="8" r="4.1" stroke-width="1.4" />
+      <circle cx="8" cy="8" r="1.4" stroke-width="1.2" />
+      <path
+        d="M8 1.3v2.4M8 12.3v2.4M1.3 8h2.4M12.3 8h2.4M3.3 3.3L5 5M11 11l1.7 1.7M3.3 12.7L5 11M11 5l1.7-1.7"
+        stroke-width="1.6"
+      />
     </svg>
     """
   end

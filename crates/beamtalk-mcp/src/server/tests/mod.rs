@@ -147,6 +147,51 @@ pub(crate) fn respond(response: serde_json::Value) -> FakeReplResponder {
     Box::new(move |_req| response.clone())
 }
 
+/// A run as `start-tests` and `test-runs` tell it, with these `results`.
+pub(crate) fn kept_run(
+    number: u64,
+    run: &serde_json::Value,
+    state: &str,
+    planned: u64,
+    results: &serde_json::Value,
+) -> serde_json::Value {
+    let mut row = results.clone();
+    row["number"] = number.into();
+    row["run"] = run.clone();
+    row["of"] = serde_json::json!(["CounterTest"]);
+    row["state"] = state.into();
+    row["planned"] = planned.into();
+    row
+}
+
+/// A workspace whose test run 1 finds `results`.
+pub(crate) fn respond_run(results: serde_json::Value) -> FakeReplResponder {
+    respond_run_with(move |_| results.clone())
+}
+
+/// A workspace whose test run 1 finds what `results` answers to the request that starts it.
+pub(crate) fn respond_run_with(
+    results: impl Fn(&serde_json::Value) -> serde_json::Value + Send + Sync + 'static,
+) -> FakeReplResponder {
+    let start = std::sync::Mutex::new(serde_json::Value::Null);
+    Box::new(move |req| match req["op"].as_str() {
+        Some("start-tests") => {
+            *start.lock().unwrap() = req.clone();
+            let nothing = serde_json::json!({
+                "duration": 0.0, "total": 0, "passed": 0, "failed": 0, "skipped": 0, "tests": []
+            });
+            let row = kept_run(1, &req["run"], "running", 1, &nothing);
+            serde_json::json!({"value": {"test_run": row, "already": false}})
+        }
+        Some("test-runs") => {
+            let start = start.lock().unwrap();
+            let row = kept_run(1, &start["run"], "finished", 1, &results(&start));
+            serde_json::json!({"value": {"test_run": row}})
+        }
+        op => panic!("unexpected op {op:?}"),
+    })
+}
+
 /// A responder that always errors with `message`.
 pub(crate) fn respond_error(message: &'static str) -> FakeReplResponder {
     Box::new(move |_req| serde_json::json!({"status": ["done", "error"], "error": message}))
@@ -180,6 +225,23 @@ pub(crate) fn respond_only_to(
 /// — dropping it aborts the listener task, which owns the socket.
 pub(crate) async fn fake_mcp(responder: FakeReplResponder) -> (FakeRepl, BeamtalkMcp) {
     let fake = spawn_fake_repl(responder).await;
+    let client = ReplClient::connect(fake.port, "test-cookie", None)
+        .await
+        .expect("fake REPL handshake should succeed");
+    (
+        fake,
+        BeamtalkMcp::new(Arc::new(client), PathPolicy::Unconfined),
+    )
+}
+
+/// Like [`fake_mcp`], with a workspace that answers each request on its own (`request_jobs`).
+pub(crate) async fn fake_mcp_with_jobs(responder: FakeReplResponder) -> (FakeRepl, BeamtalkMcp) {
+    let fake = spawn_ws(
+        HandshakeMode::OkWithRequestJobs,
+        "fake-session",
+        fake_responder(responder),
+    )
+    .await;
     let client = ReplClient::connect(fake.port, "test-cookie", None)
         .await
         .expect("fake REPL handshake should succeed");
@@ -226,6 +288,7 @@ mod repl_editing_tools;
 mod repl_offline_tools;
 mod repl_query_tools;
 mod search;
+mod test_runs;
 mod tool_registration;
 pub(crate) mod unknown_class;
 mod validation;

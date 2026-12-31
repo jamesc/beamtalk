@@ -33,6 +33,7 @@ external-drift check and the structured revert errors.
     live_source/1,
     method_text/4,
     no_prior_body_error/0,
+    bare_method/3,
     revert_state_error/1,
     revert_type_error/1,
     ensure_revert_error/3

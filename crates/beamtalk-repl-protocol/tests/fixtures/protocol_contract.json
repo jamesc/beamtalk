@@ -93,7 +93,9 @@
       "required": [
         "run"
       ],
-      "optional": []
+      "optional": [
+        "leave"
+      ]
     },
     "changes": {
       "access": "read",
@@ -450,6 +452,13 @@
       ],
       "optional": []
     },
+    "package-readme": {
+      "access": "read",
+      "required": [
+        "package"
+      ],
+      "optional": []
+    },
     "packages": {
       "access": "read",
       "required": [],
@@ -516,10 +525,10 @@
       ],
       "optional": []
     },
-    "read-file": {
+    "put-back-entries": {
       "access": "change",
       "required": [
-        "path"
+        "seqs"
       ],
       "optional": []
     },
@@ -643,20 +652,6 @@
         "base_version"
       ]
     },
-    "save-file": {
-      "access": "change",
-      "required": [
-        "path"
-      ],
-      "optional": [
-        "author",
-        "author_kind",
-        "base_version",
-        "new_text",
-        "old_text",
-        "text"
-      ]
-    },
     "save-method": {
       "access": "change",
       "required": [
@@ -717,6 +712,21 @@
       "required": [],
       "optional": []
     },
+    "start-tests": {
+      "access": "change",
+      "required": [
+        "run"
+      ],
+      "optional": [
+        "class",
+        "file",
+        "profile",
+        "propertyCases",
+        "propertyReplay",
+        "propertySeed",
+        "stop_with_connection"
+      ]
+    },
     "statements": {
       "access": "read",
       "required": [
@@ -762,6 +772,14 @@
         "run"
       ]
     },
+    "test-runs": {
+      "access": "read",
+      "required": [],
+      "optional": [
+        "number",
+        "wait"
+      ]
+    },
     "try-method": {
       "access": "change",
       "required": [
@@ -782,10 +800,36 @@
       ],
       "optional": []
     },
+    "unsaved-files": {
+      "access": "read",
+      "required": [],
+      "optional": []
+    },
     "unsubscribe-logs": {
       "access": "read",
       "required": [],
       "optional": []
+    },
+    "read-file": {
+      "access": "change",
+      "required": [
+        "path"
+      ],
+      "optional": []
+    },
+    "save-file": {
+      "access": "change",
+      "required": [
+        "path"
+      ],
+      "optional": [
+        "author",
+        "author_kind",
+        "base_version",
+        "new_text",
+        "old_text",
+        "text"
+      ]
     }
   },
   "frames": {
@@ -1484,6 +1528,16 @@
       "value.classes[].source_file": "string",
       "value.classes[].source_origin": "string"
     },
+    "package-readme": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.package": "string",
+      "value.text": "string",
+      "value.truncated": "boolean"
+    },
     "packages": {
       "id": "string",
       "session": "string",
@@ -1496,11 +1550,13 @@
       "value.packages[].dependencies": "array",
       "value.packages[].description": "string",
       "value.packages[].documentation": "string",
+      "value.packages[].fetched_commit": "null",
       "value.packages[].fetched_from": "null",
       "value.packages[].licenses": "array",
       "value.packages[].licenses[]": "string",
       "value.packages[].name": "string",
       "value.packages[].repository": "string",
+      "value.packages[].repository_directory": "null",
       "value.packages[].version": "string"
     },
     "process-info": {
@@ -1551,16 +1607,19 @@
       "value.text": "string",
       "value.truncated": "boolean"
     },
-    "read-file": {
+    "put-back-entries": {
       "id": "string",
       "session": "string",
       "status": "array",
       "status[]": "string",
       "value": "object",
-      "value.path": "string",
-      "value.text": "string",
-      "value.unsaved": "boolean",
-      "value.version": "string"
+      "value.left": "array",
+      "value.left[]": "object",
+      "value.left[].class": "string",
+      "value.left[].edited_by": "string",
+      "value.left[].reason": "string",
+      "value.left[].selector": "string",
+      "value.put_back": "number"
     },
     "reload-file": {
       "id": "string",
@@ -1655,16 +1714,6 @@
       "value.replaced": "string",
       "value.version": "string"
     },
-    "save-file": {
-      "id": "string",
-      "session": "string",
-      "status": "array",
-      "status[]": "string",
-      "value": "object",
-      "value.path": "string",
-      "value.unsaved": "boolean",
-      "value.version": "string"
-    },
     "save-method": {
       "id": "string",
       "session": "string",
@@ -1672,6 +1721,8 @@
       "status[]": "string",
       "value": "object",
       "value.class": "string",
+      "value.lints": "array",
+      "value.lints[]": "string",
       "value.selector": "string",
       "value.source": "string",
       "value.version": "string"
@@ -1707,6 +1758,32 @@
       "value.state": "string",
       "value.unset": "array"
     },
+    "start-tests": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.already": "boolean",
+      "value.test_run": "object",
+      "value.test_run.duration": "number",
+      "value.test_run.failed": "number",
+      "value.test_run.number": "number",
+      "value.test_run.of": "array",
+      "value.test_run.of[]": "string",
+      "value.test_run.passed": "number",
+      "value.test_run.planned": "number",
+      "value.test_run.run": "string",
+      "value.test_run.skipped": "number",
+      "value.test_run.state": "string",
+      "value.test_run.tests": "array",
+      "value.test_run.tests[]": "object",
+      "value.test_run.tests[].class": "string",
+      "value.test_run.tests[].error": "string",
+      "value.test_run.tests[].name": "string",
+      "value.test_run.tests[].status": "string",
+      "value.test_run.total": "number"
+    },
     "statements": {
       "id": "string",
       "session": "string",
@@ -1734,6 +1811,84 @@
       "session": "string",
       "status": "array",
       "status[]": "string"
+    },
+    "test-runs": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.test_run": "object",
+      "value.test_run.duration": "number",
+      "value.test_run.failed": "number",
+      "value.test_run.number": "number",
+      "value.test_run.of": "array",
+      "value.test_run.of[]": "string",
+      "value.test_run.passed": "number",
+      "value.test_run.planned": "number",
+      "value.test_run.run": "string",
+      "value.test_run.skipped": "number",
+      "value.test_run.state": "string",
+      "value.test_run.tests": "array",
+      "value.test_run.tests[]": "object",
+      "value.test_run.tests[].class": "string",
+      "value.test_run.tests[].error": "string",
+      "value.test_run.tests[].name": "string",
+      "value.test_run.tests[].status": "string",
+      "value.test_run.total": "number"
+    },
+    "test-runs/list": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.test_runs": "array",
+      "value.test_runs[]": "object",
+      "value.test_runs[].duration": "number",
+      "value.test_runs[].failed": "number",
+      "value.test_runs[].number": "number",
+      "value.test_runs[].of": "array",
+      "value.test_runs[].of[]": "string",
+      "value.test_runs[].passed": "number",
+      "value.test_runs[].planned": "number",
+      "value.test_runs[].run": "string",
+      "value.test_runs[].skipped": "number",
+      "value.test_runs[].state": "string",
+      "value.test_runs[].total": "number"
+    },
+    "unsaved-files": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.files": "array",
+      "value.files[]": "object",
+      "value.files[].error": "string",
+      "value.files[].path": "string",
+      "value.files[].source": "null|string"
+    },
+    "read-file": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.path": "string",
+      "value.text": "string",
+      "value.unsaved": "boolean",
+      "value.version": "string"
+    },
+    "save-file": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.path": "string",
+      "value.unsaved": "boolean",
+      "value.version": "string"
     }
   }
 }

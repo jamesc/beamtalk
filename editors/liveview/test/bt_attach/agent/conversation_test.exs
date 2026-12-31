@@ -40,6 +40,7 @@ defmodule BtAttach.Agent.ConversationTest do
     opts = opts ++ Enum.to_list(Map.take(context, [:idle_ms, :look_ms]))
     opts = opts ++ [servers: fn -> servers(dir, context[:servers] || []) end]
     opts = opts ++ [guide: fn -> Guide.read(dir, nil, []) end]
+    opts = opts ++ [trusted: fn -> context[:trusted] || [] end]
     server = start_supervised!({Conversation, opts})
     Conversation.subscribe()
     {:ok, server: server}
@@ -296,6 +297,21 @@ defmodule BtAttach.Agent.ConversationTest do
       say.("off")
       :ok = Conversation.answer(server, question.id, :once)
       assert %{state: :refused} = comment_step(until(&(&1.status == :idle)))
+    end
+
+    @tag servers: ["linear"], trusted: ["linear"]
+    test "allow stays after a server that the person trusts", %{server: server, say: say} do
+      say.("allow")
+      :ok = Conversation.ask(server, "tool mcp__linear__read {}")
+      [question] = until(&(&1.questions != [])).questions
+      :ok = Conversation.answer(server, question.id, :once)
+      until(&(&1.status == :idle))
+
+      :ok = Conversation.ask(server, @comment)
+      # Failed for the class that isn't there, and not asked.
+      now = until(&(&1.status == :idle or &1.questions != []))
+      assert %{questions: []} = now
+      assert %{state: :failed} = comment_step(now)
     end
 
     test "what was turned off is not allowed in Auto, by an answer either", context do
@@ -1168,6 +1184,21 @@ defmodule BtAttach.Agent.ConversationTest do
     assert last(answer(server, "error You've hit your limit · resets 3pm")).text =~ "resets 3pm"
     assert last(answer(server, "exit")).text =~ "Ask again"
     assert last(answer(server, "fine")).text == "You said: fine"
+
+    # After a failure the same question can be asked again, with its pictures, and only then.
+    assert Conversation.ask_again(server) == {:error, :gone}
+    {:ok, picture} = Picture.read("a.gif", <<"GIF89a", 9, 0, 9, 0>>)
+    refute answer(server, "fine").again
+    assert :ok = Conversation.ask(server, "error Overloaded", [picture])
+    assert until(&(&1.status == :idle and last(&1).kind == :error)).again
+    assert :ok = Conversation.ask_again(server)
+    again = until(&(&1.status == :idle and last(&1).kind == :error))
+    assert again.again
+
+    assert [%{pictures: 1}, %{pictures: 1}] =
+             again.entries
+             |> Enum.filter(&(&1.kind == :question))
+             |> Enum.take(-2)
 
     File.rm!(Path.join(dir, "claude"))
     assert :ok = Conversation.clear(server)

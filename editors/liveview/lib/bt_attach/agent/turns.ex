@@ -12,7 +12,8 @@ defmodule BtAttach.Agent.Turns do
 
   @typedoc """
   A method or a class that was changed. `state` is what became of it: `:unsaved`, `:saved`,
-  `:undone`, or `:gone`: it was undone, or lost, before the project was last restarted.
+  `:undone`, `:same`: it was edited back to what is on disk, so it isn't in Changes; or
+  `:gone`: it was undone, or lost, before the project was last restarted.
   `unsaved` has the sequence numbers of its entries that are neither saved nor undone, and
   `undo` those of the entries that undo it. `since` says why that leaves it
   nevertheless: the person or an agent has edited it since, or a later try runs in its place.
@@ -22,7 +23,7 @@ defmodule BtAttach.Agent.Turns do
           class: String.t(),
           selector: String.t() | nil,
           name: String.t(),
-          state: :unsaved | :saved | :undone | :gone,
+          state: :unsaved | :saved | :undone | :same | :gone,
           unsaved: [non_neg_integer()],
           undo: [non_neg_integer()],
           since: nil | :person | :agent | :try
@@ -83,17 +84,20 @@ defmodule BtAttach.Agent.Turns do
     set = Enum.filter(entries, &Map.has_key?(undo, &1.seq))
     with_it = set |> Enum.flat_map(&undo[&1.seq]) |> MapSet.new()
     others = Enum.filter(all, &(state(&1) in [:unsaved, :saved] and &1.seq not in with_it))
+    # The latest edit of each, whoever made it, says whether it is as on disk.
+    same = for %{active: true, clean: true} = e <- all, e[:shadowed] != true, do: key(e)
 
     for key <- entries |> Enum.map(&key/1) |> Enum.uniq() do
       [entry | _] = entries = by_key[key]
       states = Enum.map(entries, &state/1)
+      state = Enum.find([:unsaved, :saved, :gone, :undone], &(&1 in states))
 
       %{
         key: key,
         class: to_string(entry.className),
         selector: selector(entry),
         name: name(entry),
-        state: Enum.find([:unsaved, :saved, :gone, :undone], &(&1 in states)),
+        state: if(state == :unsaved and key in same, do: :same, else: state),
         unsaved: for(entry <- entries, state(entry) == :unsaved, do: entry.seq),
         undo: Enum.flat_map(entries, &Map.get(undo, &1.seq, [])),
         since: entries |> Enum.find(&(&1 in set)) |> since(set, others)
@@ -271,22 +275,45 @@ defmodule BtAttach.Agent.Turns do
   def said(targets) do
     text = "#{count(length(targets))} in #{classes(targets)}"
 
-    case Enum.frequencies_by(targets, & &1.state) do
-      %{unsaved: _} = states when map_size(states) == 1 ->
-        text
+    states = Enum.frequencies_by(targets, & &1.state)
+    # `same/1` names those that are as on disk.
+    parts = for state <- [:saved, :undone, :gone], n = states[state], do: "#{n} #{word(state)}"
 
-      states when map_size(states) == 1 ->
+    cond do
+      map_size(states) == 1 and not is_map_key(states, :unsaved) ->
         text <> ", " <> word(hd(targets).state)
 
-      states ->
-        parts =
-          for state <- [:saved, :undone, :gone], n = states[state], do: "#{n} #{word(state)}"
+      parts == [] ->
+        text
 
+      true ->
         "#{text} (#{Enum.join(parts, ", ")})"
     end
   end
 
+  @doc """
+  Which of them are as on disk again, and so not in Changes; nil if none is, or if `said/1`
+  says it of all.
+  """
+  @spec same([target()]) :: String.t() | nil
+  def same(targets) do
+    case Enum.split_with(targets, &(&1.state == :same)) do
+      {[], _others} ->
+        nil
+
+      {_all, []} ->
+        nil
+
+      {[one], _others} ->
+        "`#{one.selector || one.class}` is as on disk again"
+
+      {some, _others} ->
+        "#{names(Enum.map(some, &"`#{&1.selector || &1.class}`"))} are as on disk again"
+    end
+  end
+
   defp word(:saved), do: "saved"
+  defp word(:same), do: "as on disk again"
   defp word(:undone), do: "undone"
   defp word(:gone), do: "gone: undone, or lost when the project was restarted"
 
@@ -384,5 +411,15 @@ defmodule BtAttach.Agent.Turns do
 
       {Enum.join([first | stays.("you have")], "\n"), Enum.join(told, "\n")}
     end
+  end
+
+  @doc "The same after the undo itself was undone, with the methods that were put back."
+  @spec put_back(String.t() | nil, [%{name: String.t()}]) :: {String.t(), String.t()}
+  def put_back(question, back) do
+    names = Enum.map_join(back, ", ", & &1.name)
+    asked = if question, do: " for “#{question}”"
+
+    {"Put back: #{names}.",
+     "Put back: the person took back the undo of what you changed#{asked}: #{names}."}
   end
 end

@@ -109,6 +109,328 @@ defmodule BtAttachWeb.NextBrowserTest do
     )
   end
 
+  test "a line says the class and the method while the name of the class is out of view", %{
+    conn: conn
+  } do
+    conn
+    |> visit(@method)
+    |> assert_has("[data-below] .phx-connected #where button", text: "Collection » collect:")
+    |> click("#where button")
+    |> refute_has("[data-below]")
+    |> refute_has("#where button")
+    |> evaluate("document.getElementById('page').scrollTop", &assert(&1 == 0))
+  end
+
+  # The page as the desktop app's `workspace_window.js` marks it.
+  @in_app "document.documentElement.dataset.app = ''"
+  # What the two arrows say, or false for one that is grey.
+  @steps "[...document.querySelectorAll('#arrows button')].map((b) => !b.disabled && b.ariaLabel)"
+  # Where the page and the list are scrolled to, once a step is done.
+  @scrolled "new Promise((r) => setTimeout(() => r([document.getElementById('page').scrollTop, " <>
+              "document.querySelector('.list').scrollTop]), 300))"
+
+  defp scroll(conn, page, list),
+    do:
+      evaluate(
+        conn,
+        "document.getElementById('page').scrollTop = #{page};" <>
+          "document.querySelector('.list').scrollTop = #{list}"
+      )
+
+  # The list is longer than the window then.
+  defp many_classes(conn),
+    do: conn |> type("#class-filter input", "a") |> assert_has(".list", text: "Matches")
+
+  # From script: a real click would first scroll the link into view.
+  defp follow(conn, selector), do: evaluate(conn, "document.querySelector(`#{selector}`).click()")
+
+  test "only the desktop app shows the arrows", %{conn: conn} do
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected .tab.on", text: "Code")
+    |> refute_has("#arrows button")
+    |> evaluate(@in_app)
+    |> assert_has("#arrows button:disabled", count: 2)
+    |> evaluate(@steps, &assert(&1 == [false, false]))
+  end
+
+  test "the arrows go through class, method and callers, and each is as it was", %{conn: conn} do
+    conn
+    |> visit("/next/code/Collection")
+    |> assert_has(".phx-connected h1", text: "Collection")
+    |> evaluate(@in_app)
+    |> many_classes()
+    |> scroll(120, 40)
+    |> follow(".page a[href='#{@method}']")
+    |> assert_has("#open-method .bt-code .ln")
+    |> evaluate(@steps, &assert(&1 == ["Back to Collection", false]))
+    |> scroll(150, 80)
+    |> follow(".page a[href^='/next/uses/collect']")
+    |> assert_has("h1", text: "collect:")
+    |> scroll(60, 10)
+    |> click("#arrows button:first-child")
+    |> assert_has("#open-method .bt-code .ln")
+    |> evaluate(@scrolled, &assert(&1 == [150, 80]))
+    |> evaluate(@steps, &assert(&1 == ["Back to Collection", "Forward to collect:"]))
+    |> click("#arrows button:first-child")
+    |> refute_has("#open-method")
+    |> evaluate(@scrolled, &assert(&1 == [120, 40]))
+    |> evaluate(@steps, &assert(&1 == [false, "Forward to Collection » collect:"]))
+    # The arrow turned grey under the pointer, and the keys are for the page.
+    |> evaluate("document.activeElement.id", &assert(&1 == "page"))
+    |> click("#arrows button:last-child")
+    |> assert_has("#open-method .bt-code .ln")
+    |> evaluate(@scrolled, &assert(&1 == [150, 80]))
+  end
+
+  test "the page is put back when it is there, whatever changes before", %{conn: conn} do
+    conn
+    |> visit("/next/code/Collection")
+    |> assert_has(".phx-connected h1", text: "Collection")
+    |> many_classes()
+    |> scroll(120, 40)
+    # A page that is too short to be scrolled.
+    |> click(".tab[href='/next/tests']")
+    |> assert_has(".tab.on", text: "Tests")
+    |> evaluate("""
+    liveSocket.enableLatencySim(400)
+    history.back()
+    setTimeout(() => document.querySelector(".page").append("something"), 100)
+    """)
+    |> assert_has("h1", text: "Collection")
+    |> evaluate(@scrolled, &assert(&1 == [120, 40]))
+    |> evaluate("liveSocket.disableLatencySim()")
+  end
+
+  test "two quick steps back keep the place of the page between them", %{conn: conn} do
+    conn
+    |> visit("/next/code/Collection")
+    |> assert_has(".phx-connected h1", text: "Collection")
+    |> evaluate(@in_app)
+    |> many_classes()
+    |> follow(".page a[href='#{@method}']")
+    |> assert_has("#open-method .bt-code .ln")
+    |> scroll(150, 80)
+    |> follow(".page a[href^='/next/uses/collect']")
+    |> assert_has("h1", text: "collect:")
+    |> scroll(60, 10)
+    # The second step comes before the page of the first.
+    |> evaluate("""
+    liveSocket.enableLatencySim(400)
+    history.back()
+    setTimeout(() => history.back(), 100)
+    """)
+    |> refute_has("#open-method")
+    |> assert_has("h1", text: "Collection")
+    |> evaluate("liveSocket.disableLatencySim()")
+    |> evaluate(@steps, &assert(&1 == [false, "Forward to Collection » collect:"]))
+    |> click("#arrows button:last-child")
+    |> assert_has("#open-method .bt-code .ln")
+    |> evaluate(@scrolled, &assert(&1 == [150, 80]))
+  end
+
+  test "an address that is shown already is no step", %{conn: conn} do
+    # As the server does once an edited method is accepted.
+    again = "liveSocket.main.onLivePatch({ to: location.pathname, kind: 'push' })"
+
+    conn
+    |> visit("/next/code/Collection")
+    |> assert_has(".phx-connected h1", text: "Collection")
+    |> evaluate(@in_app)
+    |> follow(".page a[href='#{@method}']")
+    |> assert_has("#open-method .bt-code .ln")
+    |> evaluate(again)
+    |> evaluate(@steps, &assert(&1 == ["Back to Collection", false]))
+    |> click("#arrows button:first-child")
+    |> refute_has("#open-method")
+    |> evaluate(@steps, &assert(&1 == [false, "Forward to Collection » collect:"]))
+    |> click("#arrows button:last-child")
+    |> assert_has("#open-method .bt-code .ln")
+    # Also with a page to go forward to, which keeps its own place and name.
+    |> many_classes()
+    |> follow(".page a[href^='/next/uses/collect']")
+    |> assert_has("h1", text: "collect:")
+    # This page is too short to be scrolled.
+    |> scroll(0, 10)
+    |> click("#arrows button:first-child")
+    |> assert_has("#open-method .bt-code .ln")
+    |> scroll(150, 80)
+    |> evaluate(again)
+    |> evaluate(@steps, &assert(&1 == ["Back to Collection", "Forward to collect:"]))
+    |> click("#arrows button:last-child")
+    |> assert_has("h1", text: "collect:")
+    |> evaluate(@scrolled, &assert(&1 == [0, 10]))
+    |> evaluate(@steps, &assert(&1 == ["Back to Collection » collect:", false]))
+    |> click("#arrows button:first-child")
+    |> assert_has("#open-method .bt-code .ln")
+    |> evaluate(@scrolled, &assert(&1 == [150, 80]))
+  end
+
+  test "a new way, another tab and a page loaded again keep the arrows right", %{conn: conn} do
+    conn
+    |> visit("/next/code/Collection")
+    |> assert_has(".phx-connected h1", text: "Collection")
+    |> evaluate(@in_app)
+    |> many_classes()
+    |> scroll(0, 90)
+    |> click_link("Changes")
+    |> assert_has(".tab.on", text: "Changes")
+    |> click(".tab[href='/next/tests']")
+    |> assert_has(".tab.on", text: "Tests")
+    |> evaluate("history.go(-2)")
+    |> assert_has("h1", text: "Collection")
+    # The list was gone meanwhile.
+    |> evaluate(@scrolled, &assert(&1 == [0, 90]))
+    |> evaluate(@steps, &assert(&1 == [false, "Forward to Changes"]))
+    |> click_link("Inspector")
+    |> assert_has(".tab.on", text: "Inspector")
+    |> evaluate(@steps, &assert(&1 == ["Back to Collection", false]))
+    |> evaluate("location.reload()")
+    |> assert_has(".phx-connected .tab.on", text: "Inspector")
+    |> evaluate(@in_app)
+    |> evaluate(@steps, &assert(&1 == ["Back to Collection", false]))
+    |> click("#arrows button:first-child")
+    |> assert_has("h1", text: "Collection")
+  end
+
+  test "a page with a question in its address has its name, and goes back too", %{conn: conn} do
+    conn
+    |> visit("/next/changes?turn=1")
+    |> assert_has(".phx-connected .tab.on", text: "Changes")
+    |> evaluate(@in_app)
+    |> click(".tab[href='/next/tests']")
+    |> assert_has(".tab.on", text: "Tests")
+    |> evaluate(@steps, &assert(&1 == ["Back to Changes", false]))
+    |> press("#page", "Escape")
+    |> assert_has(".body.shut")
+    |> evaluate(@steps, &assert(&1 == ["Back to Tests", false]))
+  end
+
+  for {how, leave} <- [
+        {"an arrow", "view.contentDOM.blur(); document.querySelector('#arrows button').click()"},
+        {"a key or a swipe", "history.back()"},
+        {"a link",
+         "view.contentDOM.blur(); document.querySelector('.tab[href$=changes]').click()"}
+      ] do
+    @tag leave: leave
+    test "what was typed last in a method is kept when #{how} leads away", %{
+      conn: conn,
+      leave: leave
+    } do
+      typed = "typed#{System.unique_integer([:positive])}"
+
+      conn
+      |> visit("/next/code/Collection")
+      |> assert_has(".phx-connected h1", text: "Collection")
+      |> evaluate(@in_app)
+      |> follow(".page a[href='#{@method}']")
+      |> assert_has("#open-method .bt-code .ln")
+      |> click_button("#open-method button", "Edit")
+      |> assert_has("form.edit .cm-content")
+      # At once, before LiveView would have sent it. A click takes the focus first.
+      |> evaluate("""
+      const view = document.querySelector("form.edit .cm-wrap").cmView
+      view.dispatch({ changes: { from: 0, insert: "#{typed} " } })
+      #{leave}
+      """)
+      |> refute_has("form.edit")
+      |> visit(@method)
+      |> assert_has("#open-method", text: "You typed something here and did not accept it.")
+      |> click_button("Go on editing")
+      |> assert_has("form.edit .cm-content", text: typed)
+      |> click_button("Cancel")
+      |> refute_has("form.edit")
+    end
+  end
+
+  test "an address that takes the place of another is no step", %{conn: conn} do
+    # As the server does for an actor with a name.
+    replace = """
+    const { position } = history.state
+    history.replaceState({ ...history.state, position: position + 1 }, "", "/next/changes")
+    dispatchEvent(new CustomEvent("phx:navigate", { detail: { patch: true, pop: false } }))
+    """
+
+    conn
+    |> visit("/next/code/Collection")
+    |> assert_has(".phx-connected h1", text: "Collection")
+    |> evaluate(@in_app)
+    |> click_link("Changes")
+    |> assert_has(".tab.on", text: "Changes")
+    |> evaluate(replace)
+    |> evaluate(@steps, &assert(&1 == ["Back to Collection", false]))
+  end
+
+  test "an actor that gets a name keeps the arrows right", %{conn: conn} do
+    n = System.unique_integer([:positive])
+    class = "NextArrows#{n}"
+    by_pid = ".list a[href^='/next/objects/0.']"
+
+    run = fn conn, code, shown ->
+      conn
+      |> type("#work-cm .cm-content", code)
+      |> press("#work-cm .cm-content", "Enter")
+      |> assert_has(".entry:last-child .value", text: shown)
+    end
+
+    # The page of an actor by its pid, from the Inspector.
+    actor = fn conn ->
+      conn
+      |> run.("#{class} spawn one", "1")
+      |> click(by_pid, class)
+      |> assert_has("h1", text: "0.")
+    end
+
+    # From then on its page has another address, and that takes the place of the old one.
+    named = fn conn, name ->
+      run.(conn, "#{name} := (Node current actorsOf: #{class}) unwrap last", class)
+    end
+
+    conn
+    |> visit("/next/objects")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> evaluate(@in_app)
+    |> type("#work-cm .cm-content", "Actor subclass: #{class}")
+    |> press("#work-cm .cm-content", "Shift+Enter")
+    |> run.("  one => 1", class)
+    |> actor.()
+    # Named while another page is shown, which lies ahead then.
+    |> click(".tab[href='/next/changes']")
+    |> assert_has(".tab.on", text: "Changes")
+    |> named.("arrow#{n}")
+    |> click("#arrows button:first-child")
+    |> assert_has("h1", text: "arrow#{n}")
+    |> evaluate(@steps, &assert(&1 == ["Back to Inspector", "Forward to Changes"]))
+    |> click("#arrows button:last-child")
+    |> assert_has(".tab.on", text: "Changes")
+    |> evaluate(@steps, &assert(&1 == ["Back to arrow#{n}", false]))
+    # Two pages beside each other get the same address: the arrows go past them at once.
+    |> click(".tab[href='/next/tests']")
+    |> assert_has(".tab.on", text: "Tests")
+    |> evaluate("""
+    liveSocket.main.onLivePatch({ to: "/next/changes?turn=1", kind: "push" })
+    liveSocket.main.onLivePatch({ to: "/next/tests", kind: "replace" })
+    """)
+    |> evaluate(@steps, &assert(&1 == ["Back to Changes", false]))
+    |> evaluate("new Promise((r) => { onpopstate = () => setTimeout(r, 50); history.back() })")
+    |> evaluate(@steps, &assert(&1 == ["Back to Changes", false]))
+    |> evaluate("new Promise((r) => { onpopstate = () => setTimeout(r, 50); history.forward() })")
+    |> click("#arrows button:first-child")
+    |> assert_has(".tab.on", text: "Changes")
+    |> evaluate(@steps, &assert(&1 == ["Back to arrow#{n}", "Forward to Tests"]))
+    # LiveView doesn't count a step between the two. A page that is opened then has its own number.
+    |> evaluate("new Promise((r) => { onpopstate = () => setTimeout(r, 50); history.forward() })")
+    |> assert_has(".tab.on", text: "Tests")
+    |> evaluate("new Promise((r) => { onpopstate = () => setTimeout(r, 50); history.forward() })")
+    |> click(".tab[href='/next/objects']")
+    |> assert_has(".tab.on", text: "Inspector")
+    |> evaluate("new Promise((r) => { onpopstate = () => setTimeout(r, 50); history.back() })")
+    |> assert_has(".tab.on", text: "Tests")
+    |> click("#arrows button:last-child")
+    |> assert_has(".tab.on", text: "Inspector")
+    |> evaluate(@steps, &assert(&1 == ["Back to Tests", false]))
+  end
+
   test "the box colours, explains and checks what is written", %{conn: conn} do
     conn
     |> visit("/next")
@@ -138,6 +460,178 @@ defmodule BtAttachWeb.NextBrowserTest do
       under.dispatchEvent(new MouseEvent("mousemove", place))
     })()
     """)
+  end
+
+  @not_connected "Not connected to the IDE. What you type is kept."
+
+  # BT-7504. `gone` is how the connection goes, and `back` how it comes again.
+  for {how, gone, back} <- [
+        {"the IDE has stopped", :stop_ide, :start_ide},
+        {"the connection is cut", "liveSocket.getSocket().conn.close()", nil}
+      ] do
+    @tag gone: gone, back: back
+    test "while #{how} the page says so and keeps what is typed", %{conn: conn} = context do
+      first = "first#{System.unique_integer([:positive])}"
+      then = "then#{System.unique_integer([:positive])}"
+
+      put = fn text ->
+        """
+        document.querySelector("form.edit .cm-wrap").cmView
+          .dispatch({ changes: { from: 0, insert: "// #{text} " } })
+        """
+      end
+
+      typed = "sessionStorage.getItem('page:typed')"
+
+      as_it_was = """
+      (() => {
+        window.cm = document.querySelector("form.edit .cm-wrap").cmView
+        const now = window.cm.state.doc
+        const { base } = JSON.parse(document.querySelector("form.edit").dataset.draft)
+        window.cm.dispatch({ changes: { from: 0, to: now.length, insert: base } })
+        window.back = { from: 0, to: base.length, insert: now.toString() }
+      })()
+      """
+
+      on_exit(fn -> start_ide() end)
+
+      conn =
+        conn
+        |> visit(@method)
+        |> assert_has(".phx-connected #open-method .bt-code .ln")
+        |> refute_has("#not-connected", text: @not_connected)
+        |> click_button("#open-method button", "Edit")
+        |> assert_has("form.edit .cm-content")
+        |> evaluate(put.(first))
+        # So that a connection that is cut stays so until the page has said it.
+        |> evaluate(
+          "window.reconnects = liveSocket.getSocket().reconnectTimer.timerCalc;" <>
+            "liveSocket.getSocket().reconnectTimer.timerCalc = () => 6000"
+        )
+
+      conn = if context.gone == :stop_ide, do: stop_ide(conn), else: evaluate(conn, context.gone)
+
+      conn =
+        conn
+        |> assert_has("#not-connected", text: @not_connected, timeout: 6000)
+        |> evaluate(put.(then))
+        |> click_button("form.edit button", "Accept")
+        |> assert_has("form.edit .cm-content", text: then)
+        |> evaluate(
+          "getComputedStyle(document.querySelector('form.edit button[type=submit]')).cursor",
+          &assert(&1 == "not-allowed")
+        )
+        # Kept in the browser tab, but not once the text is as it was.
+        |> evaluate(typed, &assert(&1 =~ then))
+        |> evaluate(as_it_was)
+        |> evaluate(typed, &assert(&1 == ""))
+        |> evaluate("window.cm.dispatch({ changes: window.back })")
+        |> evaluate(typed, &assert(&1 =~ then))
+
+      if context.back, do: start_ide()
+
+      conn
+      |> assert_has(".phx-connected #open-method button", text: "Go on editing", timeout: 20_000)
+      |> refute_has("#not-connected", text: @not_connected)
+      |> click_button("Go on editing")
+      |> assert_has("form.edit .cm-content", text: first)
+      |> assert_has("form.edit .cm-content", text: then)
+      |> evaluate(typed, &assert(&1 == ""))
+      |> click_button("Cancel")
+      |> refute_has("form.edit")
+    end
+  end
+
+  test "what was typed without a connection is not given to somebody else", %{conn: conn} do
+    # Not @method, where another test may have left a draft.
+    method = "/next/code/Collection/instance/reject%3A"
+    draft = %{class: "Collection", side: "instance", selector: "reject:", base: "a"}
+    kept = %{drafts: %{a: Map.merge(draft, %{version: nil, text: "theirs"})}}
+
+    conn
+    |> visit(method)
+    |> assert_has(".phx-connected #open-method button", text: "Edit")
+    |> evaluate("""
+    sessionStorage.setItem("work:owner", "somebody else")
+    sessionStorage.setItem("page:typed", #{Jason.encode!(Jason.encode!(kept))})
+    """)
+    |> visit(method)
+    |> assert_has(".phx-connected #open-method button", text: "Edit")
+    |> refute_has("button", text: "Go on editing")
+    |> evaluate("sessionStorage.getItem('page:typed')", &assert(&1 == nil))
+  end
+
+  test "the message of a commit is kept until its field is there", %{conn: conn} do
+    kept = Jason.encode!(%{drafts: %{}, commit: "Count by two"})
+    typed = "sessionStorage.getItem('page:typed')"
+
+    conn
+    |> visit(@method)
+    |> assert_has(".phx-connected #open-method button", text: "Edit")
+    |> evaluate("sessionStorage.setItem('page:typed', #{Jason.encode!(kept)})")
+    |> visit(@method)
+    |> assert_has(".phx-connected #open-method button", text: "Edit")
+    |> evaluate(typed, &assert(&1 =~ "Count by two"))
+    # As the Changes page gets it once the project has told what changed.
+    |> evaluate("""
+    document.getElementById("page").insertAdjacentHTML("beforeend", '<input id="commit-in">')
+    """)
+    |> evaluate(
+      """
+      new Promise((done) => {
+        const look = () => {
+          const { value } = document.getElementById("commit-in")
+          if (value) done(value)
+          else setTimeout(look, 20)
+        }
+        look()
+      })
+      """,
+      &assert(&1 == "Count by two")
+    )
+    |> evaluate(typed, &assert(&1 == ""))
+  end
+
+  defp stop_ide(conn) do
+    :ok = Supervisor.terminate_child(BtAttach.Supervisor, BtAttachWeb.Endpoint)
+    conn
+  end
+
+  defp start_ide do
+    case Supervisor.restart_child(BtAttach.Supervisor, BtAttachWeb.Endpoint) do
+      {:ok, _pid} -> :ok
+      {:error, :running} -> :ok
+    end
+  end
+
+  test "a class says what it conforms to, also after an edit elsewhere", %{conn: conn} do
+    class = "ConformProbe#{System.unique_integer([:positive])}"
+    session = BtAttach.Workspace.start_session(class)
+    run = &({:ok, _, _, _} = BtAttach.Workspace.eval(session, &1))
+    run.("Object subclass: #{class}")
+
+    on_exit(fn ->
+      BtAttach.Workspace.eval(session, "#{class} removeFromSystem")
+      BtAttach.Workspace.close_session(session)
+    end)
+
+    conn =
+      conn
+      |> visit("/next/code/" <> class)
+      |> assert_has(".phx-connected h1", text: class)
+      |> refute_has("#conforms-to")
+
+    run.(~s(#{class} compile: #asJson source: "asJson => 1"))
+    conn = assert_has(conn, "#conforms-to a", text: "JsonRepresentable", timeout: 10_000)
+
+    run.("#{class} removeSelector: #asJson")
+
+    conn
+    |> refute_has("#conforms-to", timeout: 10_000)
+    |> visit("/next/code/String")
+    |> assert_has("#conforms-to", text: "Comparable (in uses:)")
+    |> type("#class-filter input", "JsonRepr")
+    |> assert_has(".item .note", text: "Protocol")
   end
 
   test "a method is checked as a method, and accepted with the keyboard", %{conn: conn} do
@@ -970,12 +1464,37 @@ defmodule BtAttachWeb.NextBrowserTest do
         |> evaluate(@too_wide, &assert(&1 == [false, false]))
         |> click(".said.changed button", "Undo")
         |> assert_has(".said.changed", text: "1 change in #{class}, undone")
-        |> refute_has(".said.changed button")
+        |> refute_has(".said.changed button[phx-click=agent_undo]")
         |> assert_has(".said.note", text: "Undone: 1 change in #{class}.")
+        |> evaluate(@too_wide, &assert(&1 == [false, false]))
+        # And back again, as often as one likes.
+        |> click(".said.changed button", "Put back")
+        |> assert_has(".said.note", text: "Put back: #{class} class » one.")
+        |> click(".said.changed button", "Undo")
+        |> assert_has(".said.changed", text: "1 change in #{class}, undone")
         # Its link leads to the changes of this question alone.
         |> visit("/next/changes?turn=" <> undone_turn())
         |> assert_has("#of-question", text: "1 change in #{class}, undone")
       end
+    end
+
+    test "a question that failed is asked again from under its failure", %{conn: conn} do
+      conn
+      |> visit("/next")
+      |> assert_has(".phx-connected #box")
+      |> to_agent()
+      |> type("#agent-in", "error Overloaded")
+      |> press("#agent-in", "Enter")
+      |> assert_has(".said:has(.trouble) + #agent-again", timeout: 20_000)
+      # What is run afterwards comes below it.
+      |> click("#agent-form .which button", "Run")
+      |> assert_has("#print-form:not([hidden])")
+      |> type("#work-cm .cm-content", "3 + 4")
+      |> press("#work-cm .cm-content", "Control+Enter")
+      |> assert_has(".said:has(.trouble) + #agent-again ~ .entry .value", text: "7")
+      |> click("#agent-again")
+      |> assert_has(".trouble", count: 2, timeout: 20_000)
+      |> assert_has("#agent-again", count: 1)
     end
 
     defp undone_turn do

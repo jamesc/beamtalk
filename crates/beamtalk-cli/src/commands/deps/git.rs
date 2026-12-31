@@ -91,6 +91,7 @@ pub fn resolve_git_dep(
     validate_git_url(name, url)?;
     validate_git_reference(name, reference)?;
     check_url_transport(name, url, insecure_git_allowed())?;
+    crate::commands::build_links::refuse_link_to(&checkout_path)?;
 
     // Check if we can skip re-clone based on lockfile.
     //

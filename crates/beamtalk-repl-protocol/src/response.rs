@@ -31,8 +31,20 @@ where
 /// a save the compiler's warnings. Empty when there are none.
 #[must_use]
 pub fn changelog_warnings(value: Option<&serde_json::Value>) -> Vec<&str> {
+    texts(value, "warnings")
+}
+
+/// What `beamtalk lint` finds in the code that a `save-method` or `save-class` brought, from
+/// `value.lints` of the reply (BT-7491). Each text begins with "Lint". Empty when there is
+/// nothing.
+#[must_use]
+pub fn lint_findings(value: Option<&serde_json::Value>) -> Vec<&str> {
+    texts(value, "lints")
+}
+
+fn texts<'a>(value: Option<&'a serde_json::Value>, key: &str) -> Vec<&'a str> {
     value
-        .and_then(|v| v.get("warnings"))
+        .and_then(|v| v.get(key))
         .and_then(serde_json::Value::as_array)
         .map(|ws| ws.iter().filter_map(serde_json::Value::as_str).collect())
         .unwrap_or_default()
@@ -376,7 +388,8 @@ impl ReplResponse {
                 v,
                 self.value_type.as_deref(),
                 crate::format::OutputMode::Plain,
-            ),
+            )
+            .to_string(),
             _ => self.value_string(),
         }
     }
@@ -835,6 +848,9 @@ mod tests {
         assert_eq!(changelog_warnings(Some(&value)), vec!["w1", "w2"]);
         assert!(changelog_warnings(Some(&serde_json::json!({"path": "p"}))).is_empty());
         assert!(changelog_warnings(None).is_empty());
+        assert!(lint_findings(Some(&value)).is_empty());
+        let value = serde_json::json!({"lints": ["Lint: l1"]});
+        assert_eq!(lint_findings(Some(&value)), vec!["Lint: l1"]);
     }
 
     #[test]

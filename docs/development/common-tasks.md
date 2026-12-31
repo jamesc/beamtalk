@@ -186,7 +186,7 @@ macOS and Windows. Do not write a `[windows]` twin in PowerShell.
 - EUnit modules that must run on macOS and Windows too (paths, git, line endings) carry
   `-beamtalk_path_sensitive(true).`; see `testing-strategy.md`.
 - A PR that touches test recipes: dispatch `ci-platforms.yml` on the branch and wait for
-  macOS and Windows.
+  macOS.
 
 ## Changing an Agent Skill
 

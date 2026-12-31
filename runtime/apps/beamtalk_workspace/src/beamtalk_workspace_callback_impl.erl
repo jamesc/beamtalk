@@ -63,16 +63,18 @@ eval_with_self(Self, Source) ->
     instance | class
 ) -> {ok, binary()} | {error, term()}.
 compile_method(ClassNameBin, Selector, Source, Intent, Author, AuthorKind, Side) ->
+    Was = beamtalk_workspace_lint:text(ClassNameBin),
     Result = beamtalk_repl_eval:compile_method(
         ClassNameBin, Selector, Source, Intent, Author, AuthorKind, Side
     ),
     case Result of
         {ok, _} ->
-            Recorded = beamtalk_repl_ops_browse:method_source(
-                ClassNameBin, Side, beamtalk_repl_protocol:to_binary(Selector)
-            ),
+            Name = beamtalk_repl_protocol:to_binary(Selector),
+            Recorded = beamtalk_repl_ops_browse:method_source(ClassNameBin, Side, Name),
+            By = {Author, AuthorKind},
             beamtalk_refactor_support:note_warnings(
-                beamtalk_workspace_layout:recorded_note(Source, Recorded, {Author, AuthorKind})
+                beamtalk_workspace_lint:notes(ClassNameBin, Was, {Side, Name}, By) ++
+                    beamtalk_workspace_layout:recorded_note(Source, Recorded, By)
             );
         {error, _} ->
             ok

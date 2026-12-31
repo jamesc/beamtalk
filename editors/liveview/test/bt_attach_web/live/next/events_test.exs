@@ -130,6 +130,8 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"undo", %{"key" => @key}},
     {"undo_turn", %{"turn" => "t1"}},
     {"undo_agent", %{}},
+    {"put_back", %{}},
+    {"draft_kept", %{"class" => "Counter"}},
     {"save", %{}}
   ]
 
@@ -153,7 +155,8 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"/next/processes", [{"system_processes", %{}}]},
     {"/next/changes", @changes},
     {"/next/file/new.md", [{"edit", %{"what" => "file"}}, {"accept", %{"source" => "New."}}]},
-    {"/next/tests", @tests}
+    {"/next/tests", @tests},
+    {"/next/transcript", [{"settings", %{}}]}
   ]
 
   # Stop, the commands of the panel and the agent have tests of their own.
