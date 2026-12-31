@@ -190,60 +190,37 @@
       />
     </nav>
 
-    <nav :if={@view == :objects} class="list" aria-label="Objects">
-      <div class="group">
-        <.link
-          patch={Paths.objects()}
-          class={["item", (not shut?(assigns) and @place == :objects) && "on"]}
-        >
-          Everything
-        </.link>
-        <.link
-          patch={Paths.processes()}
-          class={["item", (not shut?(assigns) and @place == :processes) && "on"]}
-        >
-          Processes
-        </.link>
-        <.link
-          patch={Paths.transcript()}
-          class={["item", (not shut?(assigns) and @place == :transcript) && "on"]}
-        >
-          Transcript
-        </.link>
-      </div>
-      <div class="group">
-        <h2 class="head">Running actors</h2>
-        <.link
-          :for={actor <- elem(Objects.listed(@actors, []), 0)}
-          patch={Objects.path(actor)}
-          class={[
-            "item",
-            not shut?(assigns) && @object && Objects.running([actor], @object[:term]) && "on"
-          ]}
-        >
-          <span class={actor.name && "mono"}>{actor.name || actor.class}</span>
-          <span class={["note", !actor.name && "mono"]}>
-            {if actor.name, do: actor.class, else: actor.root}
-          </span>
-        </.link>
-        <p :if={@actors == []} class="mute pad small">None.</p>
-      </div>
-      <Crashes.group crashes={@crashes} object={if not shut?(assigns), do: @object} />
-      <div class="group">
-        <h2 class="head">Named values</h2>
-        <.link
-          :for={name <- Objects.values(@names, @actors)}
-          patch={Paths.object([name.name])}
-          class={[
-            "item",
-            not shut?(assigns) && match?(%{path: [root | _]} when root == name.name, @object) &&
-              "on"
-          ]}
-        >
-          <span class="mono">{name.name}</span><span class="note">{name.what}</span>
-        </.link>
-        <p :if={Objects.values(@names, @actors) == []} class="mute pad small">None.</p>
-      </div>
+    <nav :if={@view == :objects} class="list" aria-label="Inspector">
+      <.link
+        patch={Paths.objects()}
+        class={["item", (not shut?(assigns) and @place == :objects) && "on"]}
+      >
+        Overview
+      </.link>
+      <.link
+        patch={Paths.transcript()}
+        class={["item", (not shut?(assigns) and @place == :transcript) && "on"]}
+      >
+        Transcript
+      </.link>
+      <.filter
+        id="find-object"
+        label="Find an actor or value"
+        name="q"
+        value={@runs_q}
+        event="find_running"
+      />
+      <Running.list
+        :if={@attached}
+        running={@what_runs}
+        flipped={@runs_flipped}
+        q={@runs_q}
+        names={@names}
+        crashes={@crashes}
+        object={if not shut?(assigns), do: @object}
+        system={@system_processes}
+        owner={@role == :owner}
+      />
     </nav>
 
     <%!-- Without a list in front of it, the panel would be put in anew when one comes, and
@@ -754,43 +731,23 @@
 
         <%!-- ── Objects ──────────────────────────────────────────────── --%>
         <section :if={@place == :objects and @attached}>
-          <h1>Inspector</h1>
+          <h1>Overview</h1>
           <.trouble :if={@objects_error}><.words text={@objects_error} /></.trouble>
-          <p :if={@names == [] and @actors == [] and @objects_error == nil} class="mute">
-            Nothing of yours is running.
-            <span :if={@role == :owner}>
-              Make something in the workspace, for example <code>c := Set new</code>. A name keeps it here.
-            </span>
+          <Running.overview
+            :if={@objects_error == nil}
+            running={@what_runs}
+            crashes={@crashes}
+            known={@crashes_seen != nil}
+          />
+          <p
+            :if={
+              @names == [] and @actors == [] and @crashes == [] and @objects_error == nil and
+                @role == :owner
+            }
+            class="mute"
+          >
+            Make something in the workspace, for example <code>c := Set new</code>. A name keeps it here.
           </p>
-          <% {actors, more} = Objects.listed(@actors, @first) %>
-          <div :if={actors != []}>
-            <h2 class="part">Running actors</h2>
-            <div class="rows" id="running">
-              <.link :for={actor <- actors} patch={Objects.path(actor)} class="slot three">
-                <span class={actor.name && "mono"}>{actor.name || actor.class}</span>
-                <span class={["mute", !actor.name && "mono"]}>{if actor.name,
-                  do: actor.class,
-                  else: actor.root}</span>
-                <.actor_state actor={actor} />
-              </.link>
-            </div>
-            <p :if={more > 0} class="mute small">and {more} more</p>
-          </div>
-          <Crashes.rows crashes={@crashes} />
-          <div :if={Objects.values(@names, @actors) != []}>
-            <h2 class="part">Named values</h2>
-            <div class="rows" id="named">
-              <.link
-                :for={name <- Objects.values(@names, @actors)}
-                patch={Paths.object([name.name])}
-                class="slot three"
-              >
-                <span class="mono">{name.name}</span>
-                <span class="mute">{name.what}</span>
-                <span class="mono short">{@values[name.name]}</span>
-              </.link>
-            </div>
-          </div>
         </section>
 
         <section :if={@place == :object and match?(%{gone: true, ended: %{}}, @object)}>
@@ -802,7 +759,7 @@
         }>
           <h1 class="mono">{Enum.join(@object.path, " / ")}</h1>
           <p :if={@object[:busy]}>
-            {@object.waits_for} is busy, so what it holds cannot be read yet.
+            {@object.waits_for} takes no message at the moment, so what it holds cannot be read yet.
           </p>
           <p :if={!@object[:busy] && @object[:what]}>
             This {@object.what} has ended{if @object[:pid], do: " (#{@object.pid})"}.
@@ -810,7 +767,7 @@
           <p :if={!@object[:busy] && !@object[:what]}>
             It is not there any more. It stopped, or the name now means something else.
           </p>
-          <p><.link patch={Paths.objects()} class="link">All objects</.link></p>
+          <p><.link patch={Paths.objects()} class="link">Overview</.link></p>
         </section>
 
         <section :if={@place == :object and match?(%{gone: false}, @object)}>
@@ -852,9 +809,9 @@
           <div :if={@object.about.doc} class="doc mute">{@object.about.doc}</div>
           <% actor = Objects.running(@actors, @object.term) %>
           <p :if={actor || @object.numbers != []} class="does">
-            <.actor_state :if={actor} actor={actor} />
+            <span :if={actor && actor.waits} class="amber">{Running.messages(actor.waiting)}</span>
             <span :if={actor && actor.doing} class="mute">
-              in <span class="mono">{actor.doing}</span>
+              <Running.doing row={actor} before="in " />
             </span>
             <span :if={actor && @object.about.supervisor} class="mute">
               {@object.about.supervisor}
@@ -973,37 +930,6 @@
               />
             </details>
           </div>
-        </section>
-
-        <section :if={@place == :processes}>
-          <div class="title">
-            <h1>Processes</h1>
-            <span class="end">
-              <button
-                :if={@role == :owner}
-                type="button"
-                class="link"
-                phx-click="system_processes"
-                aria-pressed={to_string(@system_processes)}
-              >
-                {if @system_processes, do: "Only yours", else: "The system's too"}
-              </button>
-              <button type="button" class="link" phx-click="refresh">Look again</button>
-            </span>
-          </div>
-          <.trouble :if={@processes_error}><.words text={@processes_error} /></.trouble>
-          <p :if={match?(%{rows: []}, @processes)} class="mute">No supervised processes.</p>
-          <div :if={match?(%{rows: [_ | _]}, @processes)} class="rows">
-            <div :for={p <- @processes.rows} class="proc" style={"--d:#{p.depth}"}>
-              <.link :if={p.to} patch={p.to} class="link mono">{p.name}</.link>
-              <span :if={p.to == nil} class="mono">{p.name}</span>
-              <span class="mute">{p.class}</span>
-              <span class="mono mute">{p.pid}</span>
-            </div>
-          </div>
-          <p :if={match?(%{cut: true}, @processes)} class="mute">
-            There are more; the list is cut.
-          </p>
         </section>
 
         <section :if={@place == :transcript}>

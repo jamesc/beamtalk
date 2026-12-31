@@ -50,6 +50,12 @@ commit_test_() ->
                 {"another commit since does", fun committed_since/1},
                 {"another branch since does", fun branch_since/1},
                 {"what can't be committed", fun refused_files/1},
+                {"one that was taken out of Git", fun taken_out/1},
+                {"one with a conflict", fun conflict/1},
+                {"one that is staged with something else", fun staged_apart/1},
+                {"nor what brings another change along", fun file_and_folder/1},
+                {"nothing before a squash is committed", fun after_squash/1},
+                {"somebody else's commit isn't the agent's", fun commit_meanwhile/1},
                 {"what can't be a message", fun refused_messages/1},
                 {"what can't be a branch", fun refused_branches/1},
                 {"nothing during a merge", fun during_a_merge/1},
@@ -252,6 +258,71 @@ refused_files(Ctx) ->
     end.
 
 path_text(Ctx, Path) -> unicode:characters_to_binary(path(Ctx, Path)).
+
+taken_out(Ctx) ->
+    append(Ctx, ?MINE),
+    append(Ctx, ?YOURS),
+    git(Ctx, ["rm", "-q", "--cached", binary_to_list(?YOURS)]),
+    Staged = git(Ctx, ["status", "--porcelain"]),
+    invalid(<<"isn't what is on disk">>, plan(Ctx, #{files => [?YOURS]})),
+    %% Ignored, it has no record of its own.
+    ok = file:write_file(path(Ctx, ".git/info/exclude"), "*\n"),
+    invalid(<<"isn't what is on disk">>, plan(Ctx, #{files => [?YOURS]})),
+    {value, #{<<"differs">> := null}} = commit(Ctx, #{files => [?MINE]}),
+    ok = file:write_file(path(Ctx, ".git/info/exclude"), "/*\n!/src\n"),
+    ?assertNotEqual(nomatch, binary:match(Staged, <<"D  src/HoldYours.bt">>)),
+    ?assertEqual(
+        <<"D  src/HoldYours.bt\n?? src/HoldYours.bt">>, git(Ctx, ["status", "--porcelain"])
+    ).
+
+conflict(Ctx) ->
+    write(Ctx, ?MINE, "one\n"),
+    git(Ctx, ["stash", "-q"]),
+    write(Ctx, ?MINE, "two\n"),
+    git(Ctx, ["commit", "-q", "-a", "-m", "two"]),
+    ?assertError({git, _, _}, git(Ctx, ["stash", "pop"])),
+    invalid(<<"a conflict">>, plan(Ctx, #{files => [?MINE]})).
+
+staged_apart(Ctx) ->
+    append(Ctx, ?MINE),
+    git(Ctx, ["add", "src"]),
+    ?assertMatch({value, _}, plan(Ctx, #{files => [?MINE]})),
+    append(Ctx, ?MINE),
+    invalid(<<"isn't what is on disk">>, plan(Ctx, #{files => [?MINE]})).
+
+file_and_folder(Ctx) ->
+    write(Ctx, "docs/a", "a\n"),
+    git(Ctx, ["add", "docs"]),
+    git(Ctx, ["commit", "-q", "-m", "a"]),
+    ok = file:delete(path(Ctx, "docs/a")),
+    write(Ctx, "docs/a/.env", "key\n"),
+    ?assertMatch({error, #beamtalk_error{}}, plan(Ctx, #{files => [<<"docs/a">>]})),
+    invalid(<<"without docs/a">>, plan(Ctx, #{files => [<<"docs/a/.env">>]})).
+
+after_squash(Ctx) ->
+    git(Ctx, ["switch", "-q", "-c", "other"]),
+    append(Ctx, ?YOURS),
+    git(Ctx, ["commit", "-q", "-a", "-m", "theirs"]),
+    git(Ctx, ["switch", "-q", "work"]),
+    git(Ctx, ["merge", "-q", "--squash", "other"]),
+    append(Ctx, ?MINE),
+    invalid(<<"isn't finished">>, plan(Ctx, #{files => [?MINE]})).
+
+%% The agent's is refused by a hook, during which somebody commits.
+commit_meanwhile(Ctx) ->
+    append(Ctx, ?MINE),
+    Before = head(Ctx),
+    hook(Ctx, "pre-commit", [
+        "unset GIT_INDEX_FILE",
+        "git update-ref HEAD $(git commit-tree -p HEAD -m theirs HEAD^{tree})",
+        "echo no",
+        "exit 1"
+    ]),
+    _ = allow(Ctx, #{files => [?MINE]}),
+    {error, #beamtalk_error{message = {beamtalk_string, Message}}} = use(Ctx),
+    ?assertNotEqual(nomatch, binary:match(Message, <<"no">>)),
+    ?assertNotEqual(Before, head(Ctx)),
+    ?assertEqual(unknown, beamtalk_workspace_agent_work:question_of_commit(head(Ctx))).
 
 refused_messages(Ctx) ->
     append(Ctx, ?MINE),

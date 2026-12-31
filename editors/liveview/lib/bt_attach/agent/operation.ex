@@ -27,6 +27,9 @@ defmodule BtAttach.Agent.Operation do
   alias BtAttach.Agent.ProjectFile
   alias BtAttach.{ErrorMessage, Workspace}
 
+  # The limit of the workspace, before each name is looked at.
+  @max_files 100
+
   @typedoc """
   `:changes` are those of the question, each with `:mine?` once it is judged, and `:permit` is
   what the workspace is told. Of a save, `:left` is what stays unsaved and why; of a commit,
@@ -92,6 +95,10 @@ defmodule BtAttach.Agent.Operation do
     new = given["new_branch"]
 
     cond do
+      Enum.drop(files, @max_files) != [] ->
+        {:error,
+         "Nothing was committed: more than #{@max_files} files. The person can commit them."}
+
       not Enum.all?(files, &is_binary/1) or not (is_nil(new) or is_binary(new)) ->
         {:error, "Nothing was committed: `files` is a list of paths, `new_branch` a name."}
 

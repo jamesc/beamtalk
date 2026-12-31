@@ -43,7 +43,7 @@ these functions.
     'after' := content(),
     questions := [question()]
 }.
--type work() :: [{step(), file:filename_all()}].
+-type work() :: [step()].
 %% The newest step first, each of which begins where the one before ended.
 -type state() :: #{
     files := #{binary() => [step()]}, commits := #{binary() => question()}
@@ -57,12 +57,14 @@ start_link() ->
     gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
 
 -doc """
-What a save of `Entries` is about to do to these files, each with the place where its text is now.
+What a save of `Entries` is about to do to these files, each with the place where its text is now and
+the one where the text that it gets waits, if it gets one. So an edit by somebody else right after the
+save isn't taken for a part of it.
 `Older` answers those that these were made on top of. A save with anything of somebody else needs no
 note: it breaks the chain by itself.
 """.
 -spec before_write(
-    [{binary(), file:filename_all()}],
+    [{binary(), file:filename_all(), file:filename_all() | none}],
     [beamtalk_workspace_changelog:entry()],
     fun(() -> [beamtalk_workspace_changelog:entry()])
 ) -> work().
@@ -71,16 +73,13 @@ before_write(Places, Entries, Older) ->
         {ok, [_ | _] = Questions} ?= only_agents(Entries),
         {ok, More} ?= only_agents(Older()),
         [
-            {
-                #{
-                    path => beamtalk_repl_paths:in_project(File),
-                    before => on_disk(Place),
-                    'after' => absent,
-                    questions => lists:usort(Questions ++ More)
-                },
-                beamtalk_native_text:to_native(File)
+            #{
+                path => beamtalk_repl_paths:in_project(File),
+                before => on_disk(Now),
+                'after' => then(Next),
+                questions => lists:usort(Questions ++ More)
             }
-         || {File, Place} <- Places
+         || {File, Now, Next} <- Places
         ]
     else
         _ -> []
@@ -94,12 +93,16 @@ only_agents(Entries) ->
         false -> {ok, [Question || {no_save, Question} <- Questions]}
     end.
 
+-spec then(file:filename_all() | none) -> content().
+then(none) -> absent;
+then(Place) -> on_disk(Place).
+
 -doc "The save has done it.".
 -spec after_write(work()) -> ok.
 after_write([]) ->
     ok;
 after_write(Work) ->
-    call({saved, [Step#{'after' := on_disk(File)} || {Step, File} <- Work]}, ok).
+    call({saved, Work}, ok).
 
 %% A text that can't be read is no text that something else can have.
 -spec on_disk(file:filename_all()) -> content().

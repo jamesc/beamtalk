@@ -242,27 +242,37 @@ project_listing(Selector, #{prefix := Prefix} = Project) ->
     end.
 
 %% The project's files that differ from the last commit, each new one and both names of a
-%% renamed one, with whether git knows it: `new` stands for one that it doesn't.
+%% renamed one: `new` if git doesn't know it, `unmerged` with an open conflict, `split` if what
+%% is staged isn't what is on disk, and else `known`.
 -spec every_changed_file(atom(), project()) ->
-    {ok, #{binary() => new | known}} | {error, #beamtalk_error{}}.
+    {ok, #{binary() => new | known | unmerged | split}} | {error, #beamtalk_error{}}.
 every_changed_file(Selector, #{prefix := Prefix} = Project) ->
     case status_in(Selector, Project, [<<"--no-renames">> | untracked_args(all)]) of
         {ok, #{truncated := true}} ->
             {error, output_too_large_error(Selector)};
         {ok, Status} ->
             #{files := Files} = strip_status(Status, Prefix),
-            {ok,
-                #{
-                    Path =>
-                        case Worktree of
-                            untracked -> new;
-                            _ -> known
-                        end
-                 || #{path := Path, worktree := Worktree} <- Files
-                }};
+            {ok, lists:foldl(fun change_of/2, #{}, Files)};
         {error, _} = Err ->
             Err
     end.
+
+%% A file that was taken out of git and is still there has two records.
+-spec change_of(map(), #{binary() => atom()}) -> #{binary() => atom()}.
+change_of(#{path := Path}, Known) when is_map_key(Path, Known) ->
+    Known#{Path := split};
+change_of(#{path := Path, index := Index, worktree := Worktree}, Known) ->
+    Known#{
+        Path =>
+            case {Index, Worktree} of
+                {unmerged, _} -> unmerged;
+                {_, unmerged} -> unmerged;
+                {_, untracked} -> new;
+                {unmodified, _} -> known;
+                {_, unmodified} -> known;
+                {_, _} -> split
+            end
+    }.
 
 -type untracked_mode() :: normal | all.
 
@@ -1225,6 +1235,8 @@ git_args([Command | _] = Args) when
     Command =:= <<"commit">>; Command =:= <<"switch">>; Command =:= <<"push">>
 ->
     [?LITERAL_PATHSPECS | Args];
+git_args([<<"-c">>, Setting | [<<"commit">> | _] = Args]) ->
+    [<<"-c">>, Setting | git_args(Args)];
 %% It takes no pathspecs and refuses the option. `./` in front keeps a `:` from having a meaning.
 git_args([<<"check-ignore">> | _] = Args) ->
     ?NO_HOOKS ++ Args;

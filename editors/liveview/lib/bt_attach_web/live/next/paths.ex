@@ -23,7 +23,6 @@ defmodule BtAttachWeb.Live.Next.Paths do
   def uses(selector), do: join(["uses", selector])
   def objects, do: join(["objects"])
   def object(path) when is_list(path), do: join(["objects" | path])
-  def processes, do: join(["processes"])
   def transcript, do: join(["transcript"])
   def changes, do: join(["changes"])
 
