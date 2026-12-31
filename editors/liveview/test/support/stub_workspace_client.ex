@@ -1433,6 +1433,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "BT-2605: force `browse_class_definition/1` to fail (transient-outage simulation)."
   def fail_class_definition(flag) when is_boolean(flag), do: put(:fail_class_definition, flag)
 
+  @doc "What every class conforms to, as `browse-class-definition` says it."
+  def set_protocols(protocols), do: put(:protocols, protocols)
+
   defp browse_class_definition_ok(class) do
     definition = "Object subclass: #{class}"
 
@@ -1468,6 +1471,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
        # the def-tab protocol action row. `Printable` stands in for a protocol
        # class object (ADR 0068); every other stubbed class is ordinary.
        "is_protocol" => class == "Printable",
+       "protocols" => get(:protocols) || [],
        "origin" => "both",
        "disk_differs" => false
      }}

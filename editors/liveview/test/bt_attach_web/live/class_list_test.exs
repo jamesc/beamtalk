@@ -203,6 +203,22 @@ defmodule BtAttachWeb.Live.Next.ClassListTest do
     assert [%{rows: [%{name: "Value", note: "stdlib"}]}] = groups(shop(), filter: "value")
   end
 
+  test "a protocol is marked in each order and among the matches" do
+    rows = [
+      row("Priced", @home <> "/src/priced.bt", "project", "shop", %{"is_protocol" => true})
+      | shop()
+    ]
+
+    for order <- ["folders", "tree", "az"] do
+      %{rows: rows} = rows |> groups(order: order) |> Enum.find(&(&1.key == "project"))
+
+      assert for(%{note: note} = row when note != nil <- rows, do: {row.name, note}) ==
+               [{"Priced", "Protocol"}]
+    end
+
+    assert [%{rows: [%{name: "Priced", note: "Protocol"}]}] = groups(rows, filter: "priced")
+  end
+
   test "test classes stand by their folders, those that failed first" do
     test = &row(&1, &2, "project", "shop", %{"is_test" => true})
 
