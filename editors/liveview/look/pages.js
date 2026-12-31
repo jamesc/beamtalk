@@ -140,7 +140,6 @@ module.exports = {
         }),
         about("erlang", "/next/erlang/Subprocess", "beamtalk_subprocess"),
         page("objects", "/next/objects"),
-        page("processes", "/next/processes"),
         page("transcript", "/next/transcript"),
         page("changes", "/next/changes"),
         about("tests", "/next/tests", "Tests", {

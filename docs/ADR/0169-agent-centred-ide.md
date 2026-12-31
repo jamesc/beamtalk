@@ -1,7 +1,7 @@
 # ADR 0169: An Agent-Centred LiveView IDE That Hosts the User's Own Agent
 
 ## Status
-Accepted (2026-12-23), revised 2026-12-27 (Decision 2 and what follows from it) and 2026-12-28 (Decision 8); Amendment 1 accepted 2026-12-28 (the person's own MCP servers); Amendment 2 accepted 2026-12-28 (one stream and one box); Amendment 4 accepted 2026-12-29 (a live object goes along); Amendment 5 accepted 2026-12-29 (undo what one question changed); Amendment 6 proposed 2026-12-30 (files, saving, commits and pushes)
+Accepted (2026-12-23), revised 2026-12-27 (Decision 2 and what follows from it) and 2026-12-28 (Decision 8); Amendment 1 accepted 2026-12-28 (the person's own MCP servers); Amendment 2 accepted 2026-12-28 (one stream and one box); Amendment 4 accepted 2026-12-29 (a live object goes along); Amendment 5 accepted 2026-12-29 (undo what one question changed); Amendment 6 proposed 2026-12-30 (files, saving, commits and pushes); Amendment 7 accepted 2026-12-31 (the Inspector is one list and an overview)
 
 Epic: BT-6876. The owner accepted the ADR on 2026-12-23, except the parts that rested on things nobody had tried on an ordinary machine. After the trial on Linux and on a Mac ([evidence](0169-agent-trial-evidence.md)) the owner decided the first version of the hosted agent on 2026-12-27 (BT-7277):
 
@@ -279,7 +279,10 @@ As of 2026-12-28 (BT-7339), for conditions 1 and 5. "Yes" means that the new scr
 |---|---|
 | `lend` | Yes, and only there: an object that goes along with a question to the agent (BT-7371) |
 | `eval`, `interrupt`, `statements`, `inspect`, `bindings`, `name_term`, `subscribe_bindings`, `subscribe_object`, `unsubscribe_object` | Yes: the Workspace panel and the pages of objects |
-| `actors`, `processes`, `processes_system`, `supervision`, `kill`, `subscribe_transcript` | Yes: Inspector |
+| `supervision`, `kill`, `subscribe_transcript` | Yes: Inspector |
+| `running`, `running_system` | Yes, and only there: what runs, as a tree, in the Inspector ([Amendment 7](#amendment-7-the-inspector-is-one-list-and-an-overview-2026-12-31-bt-7572)). `running_system` took the place of `processes_system` |
+| `actors` | Yes: Inspector, with a workspace that is too old for `running` |
+| `processes` | Yes: Tests asks it which supervisors run |
 | `pid_stats` | Yes: memory and reductions on an actor's page; its state and waiting messages were there from `actors` |
 | `crashes`, `subscribe_crashes` | Yes, and only there: the actors that ended with an error, in the Inspector (BT-7386) |
 | `nodes` | **Dropped:** the processes of other connected nodes. Decision 5 gives each system its own front |
@@ -314,7 +317,7 @@ As of 2026-12-28 (BT-7339), for conditions 1 and 5. "Yes" means that the new scr
 | ⌘-click on names, senders and implementors, search over classes and selectors | Yes |
 | *Do it*, *Print it*, *Inspect it* on a selection | One way to run: each statement has its result below it, and a result that is an object leads to its page. **Dropped:** running a selection, and results inside the text |
 | The REPL tab: history, results in a list, Stop, statements that wait | Yes: the Workspace panel, and in it `:help`, `:test`, `:sync`, `:bindings` and `:clear` *(amended 2026-12-29, BT-7358: the first version dropped the commands because the pages do this. The pages stay, but the owner uses the box like the terminal and wants the same words to work in it. The workspace says what a command means, for the terminal too. The commands that ask before they change something are not in the box yet)* |
-| Transcript, bindings, running actors, process tree | Yes: Inspector |
+| Transcript, bindings, running actors, process tree | Yes: Inspector, in one list (Amendment 7). **Dropped:** the process tree as a page |
 | Inspector: following references and back, sending a message, stopping an actor, children of a supervisor, live values | Yes. **Dropped:** freezing it, and the flash of a value that changed |
 | Inspector windows that float, are dragged and stacked | **Dropped:** a second browser tab shows a second object |
 | Changes: differences, undo, saving, conflicts, what deletes or renames a file is confirmed apart, a list that was cut | Yes |
@@ -804,6 +807,34 @@ Each step has an independent security review before the merge.
 | 2 | Permits, and save |
 | 3 | Branch and commit, with the operations of BT-7484 |
 | 4 | Push and the link to the pull request, with those of BT-7484 |
+
+## Amendment 7: The Inspector is one list and an overview (2026-12-31, BT-7572)
+
+**Status:** Accepted by the owner on 2026-12-31, from a drawing.
+
+The Inspector showed the same actors three times: in the list on the left, in a long table on its first page, and in *Processes*. None of them said whose child an actor is and whether it needs a look at the same time, and with forty actors of a few classes all three were long.
+
+### What people come for
+
+1. See whether something is wrong.
+2. Find one actor.
+3. See what belongs to what.
+4. Look inside one. That page was good, and stays.
+5. Get back to a value they made.
+
+### What is decided
+
+- **One list, on the left:** *Overview*, *Transcript*, a search, the actors that ended with an error, *Your values*, and *Running*, the tree of the supervisors. The actors that no supervisor has started are below it. Brothers of the same class are one line with their number.
+- **A mark only where something needs a look.** That is an actor that ended with an error, and one that has messages waiting on two looks, 50 ms apart. An actor that waits for a connection, a port or a timer works as it should, so nothing marks it. "Busy" and "Idle" are gone: the page of an actor says how many messages wait, if any, and the method that it is in, if it isn't waiting for a message.
+- **The overview, in the middle,** has the numbers in one line, what needs a look, and the five actors that use the most memory. It has no list of all actors, as that is on the left. If nothing needs a look, a line says so.
+- **The tree doesn't move by itself.** Its order is by name and not by what an actor does. What was folded is kept by the names on the way to it and not by pid, so it stays when a supervisor starts an actor again.
+- ***Processes* is no page any more.** Its address leads to the overview. What it had is in the list, with the switch for the system's own.
+- **The workspace says what runs and what needs a look** (`beamtalk_workspace_running`), and the front only draws it. It reads the processes of its node and sends no message to any, so a supervisor that is stuck holds nothing up. A front that is newer than its workspace shows the actors in a list without the tree.
+
+### Alternatives
+
+- **Take the tree from `process-tree`.** It asks each supervisor for its children, which waits up to five seconds for one that is starting something, and it stops at 500 rows and 200 children.
+- **Order the actors by what they do,** as the first page did. Then the list moves while somebody reads it.
 
 ## References
 

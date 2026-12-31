@@ -1593,6 +1593,25 @@ defmodule BtAttach.Workspace do
     end
   end
 
+  @doc """
+  What runs in the workspace, and what of it needs a look (`beamtalk_workspace_running`,
+  BT-7572): the project's actors with the supervisors above them. A workspace that can't say
+  answers `{:error, :workspace_too_old}`, and has `actors/0` only.
+  """
+  def running, do: running(:default)
+
+  @doc "`running/0` with what the runtime itself runs, too. The facade gates it to Owners."
+  def running_system, do: running(:system)
+
+  defp running(scope) do
+    case rpc(:beamtalk_repl_ops, :running, [scope]) do
+      %{rows: rows} = running when is_list(rows) -> {:ok, running}
+      {:badrpc, {:EXIT, {:undef, _stack}}} -> {:error, :workspace_too_old}
+      {:badrpc, reason} -> {:error, {:unreachable, reason}}
+      other -> {:error, {:unexpected_reply, other}}
+    end
+  end
+
   @doc "Unsubscribe `pid` from the reload-check push stream via the facade."
   def unsubscribe_reload_check(pid) when is_pid(pid) do
     rpc(:beamtalk_repl_subscriptions, :unsubscribe, [:reload_check, pid])
@@ -2681,12 +2700,8 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
-  Snapshot the live supervision tree (ADR 0092) for the Processes page
-  (BT-5825).
-
-  This is the `default` scope: the workspace tree with runtime plumbing
-  filtered, the `process-tree` operation. `system_supervision_tree/0` is the
-  whole node, which the facade gates to Owners. The rows
+  Snapshot the live supervision tree (ADR 0092, BT-5825) in the `default` scope: the
+  workspace tree with runtime plumbing filtered, the `process-tree` operation. The rows
   are the ones MCP's `supervision_tree` shows: binary-keyed maps with `pid`,
   `registeredName`, `kind`, `class`, `childCount`, `isSupervisor` and
   `parentPid`. The workspace answers at most 500 (BT-5821).
@@ -2696,14 +2711,6 @@ defmodule BtAttach.Workspace do
   """
   @spec supervision_tree() :: {:ok, [map()], boolean()} | {:error, term()}
   def supervision_tree, do: tree_result(dispatch_browse("process-tree", %{}))
-
-  @doc """
-  `supervision_tree/0` for the `system` scope: every process on the node,
-  runtime internals included, through the `process-tree-system` operation
-  (ADR 0092). The facade gates it to Owners.
-  """
-  @spec system_supervision_tree() :: {:ok, [map()], boolean()} | {:error, term()}
-  def system_supervision_tree, do: tree_result(dispatch_browse("process-tree-system", %{}))
 
   defp tree_result({:value, %{"nodes" => rows} = reply}) when is_list(rows),
     do: {:ok, rows, Map.get(reply, "truncated", false) == true}
