@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Ratchet lint: flag workaround / limitation comments that lack a tracking-issue
-# reference (BT-NNNN).
+# reference (BT-NNNN or owner/repo#NNN).
 #
 # Rationale (BT-2347): limitation/workaround comments are unfiled bug reports.
 # A comment like "Uses timesRepeat: to avoid mutable local variables across block
@@ -78,7 +78,7 @@ fingerprint() {
 }
 
 # Collect current offenders: comment lines that match a marker but have no
-# BT-NNNN reference on the same or an adjacent (±1) line.
+# BT-NNNN or owner/repo#NNN reference on the same or an adjacent (±1) line.
 #   - fd 3 receives a human-readable "path:lineno:text" report line.
 #   - stdout receives the fingerprint.
 collect_offenders() {
@@ -108,7 +108,7 @@ collect_offenders() {
             # Skip structured tool directives that are not limitation notes.
             printf '%s' "$text" | grep -qiE "$IGNORE_RE" && continue
 
-            # Allowed if BT-NNNN appears on this line or an adjacent line.
+            # Allowed if BT-NNNN or owner/repo#NNN appears on this line or an adjacent line.
             local lo=$((lineno - 1))
             local hi=$((lineno + 1))
             [ "$lo" -lt 1 ] && lo=1
@@ -126,9 +126,9 @@ collect_offenders() {
 if [ "${1:-}" = "--update" ]; then
     {
         echo "# Allowlist for lint-workaround-comments (BT-2347)."
-        echo "# Snapshot of pre-existing workaround/limitation comments lacking a BT-NNNN ref."
+        echo "# Snapshot of pre-existing workaround/limitation comments lacking a BT-NNNN or owner/repo#NNN ref."
         echo "# Each line: <path><TAB><text-hash>. Regenerate with --update; do NOT hand-edit"
-        echo "# unless adding a genuine false positive. New offenders must add a BT-NNNN ref."
+        echo "# unless adding a genuine false positive. New offenders must add a BT-NNNN or owner/repo#NNN ref."
         collect_offenders 3>/dev/null | sort -u
     } > "$ALLOWLIST"
     echo "✅ Wrote allowlist: $ALLOWLIST ($(grep -cvE '^#' "$ALLOWLIST") entries)"
