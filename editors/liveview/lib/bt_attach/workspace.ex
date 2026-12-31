@@ -2128,8 +2128,12 @@ defmodule BtAttach.Workspace do
       |> maybe_put_param("side", side_param(side))
 
     case dispatch_browse("revert-method", params) do
-      {:value, %{"class" => class_bin, "put_back" => seqs}} -> {:ok, to_string(class_bin), seqs}
-      other -> edit_error(other)
+      # A workspace of before doesn't say what it undid: nothing to put back then.
+      {:value, %{"class" => class} = answer} ->
+        {:ok, to_string(class), Map.get(answer, "put_back", [])}
+
+      other ->
+        edit_error(other)
     end
   end
 
@@ -2138,15 +2142,15 @@ defmodule BtAttach.Workspace do
   (`Workspace changes revertAll:`), such as `agent_seqs` of the `change_history/0`
   rows. What someone else edited since is left alone.
 
-  Returns `{:ok, reverted, left}`: how many entries were undone, and the targets
-  that were left alone as `%{class, selector, reason}` maps (`selector` is `nil`
-  for a whole class). When a later edit is the reason, `edited_by` says whose it is:
+  Returns `{:ok, reverted, left, seqs}`: how many entries were undone, the targets
+  that were left alone, and what `put_back_entries/1` takes. A target is a
+  `%{class, selector, reason}` map (`selector` is `nil` for a whole class). When a later edit is the reason, `edited_by` says whose it is:
   "human" or "agent".
   """
   def revert_entries(seqs) when is_list(seqs) do
     case dispatch_browse("revert-entries", %{"seqs" => seqs}) do
-      {:value, %{"reverted" => reverted, "left" => left}} when is_list(left) ->
-        {:ok, reverted, targets_left(left)}
+      {:value, %{"reverted" => reverted, "left" => left} = answer} when is_list(left) ->
+        {:ok, reverted, targets_left(left), Map.get(answer, "put_back", [])}
 
       other ->
         edit_error(other)
@@ -2155,7 +2159,7 @@ defmodule BtAttach.Workspace do
 
   @doc """
   Make the undone edits of methods with the sequence numbers `seqs` again, those that
-  `revert_entries/1` was given. Returns `{:ok, methods, left}`, `left` as there: a method that
+  `revert_entries/1` or `revert/3` answered. Returns `{:ok, methods, left}`, `left` as there: a method that
   was edited since the undo, and what is no edit of a method.
   """
   def put_back_entries(seqs) when is_list(seqs) do

@@ -83,6 +83,8 @@ edit_ops_test_() ->
         {"put-back-entries makes an edit undone by revert-method again (BT-7555)", fun() ->
             with_workspace_callback(fun put_back_one_undo/0)
         end},
+        {"put-back-entries leaves alone what was undone by itself before (BT-7555)",
+            fun put_back_leaves_what_was_undone_before/0},
         {"put-back-entries leaves a method alone that was edited since revert-method (BT-7555)",
             fun put_back_one_edited_since/0},
         {"put-back-entries takes no edit that is not undone (BT-7555)", fun put_back_not_undone/0},
@@ -753,10 +755,11 @@ revert_entries_op() ->
     Save(<<"v">>, <<"6">>, <<"agent">>),
     Save(<<"editOpsSetKept">>, <<"1">>, <<"agent">>),
     Save(<<"editOpsSetKept">>, <<"2">>, <<"human">>),
-    Seqs = agent_seqs(Name),
+    [Undone | _] = Seqs = agent_seqs(Name),
     ?assertEqual(
         {value, #{
             <<"reverted">> => 1,
+            <<"put_back">> => [Undone],
             <<"left">> => [
                 #{
                     <<"class">> => Name,
@@ -966,20 +969,34 @@ put_back_one_undo() ->
     ?assertEqual({<<"someone">>, human, may_save, durable}, PutBack(<<"v">>)),
     ?assertEqual(<<"none">>, Version(<<"v">>)).
 
-put_back_one_edited_since() ->
-    Name = <<"EditOpsPutBackSince">>,
+%% The undo of a set says which it undid, so what was undone by itself before stays undone.
+put_back_leaves_what_was_undone_before() ->
+    Name = <<"EditOpsPutBackBefore">>,
     define_class(Name),
+    [save_as(Name, Selector, <<"5">>, <<"agent">>) || Selector <- [<<"v">>, <<"w">>]],
+    Seqs = [_, OfW] = agent_seqs(Name),
+    Version = fun(Selector) -> version(Name, <<"instance">>, Selector) end,
+    W = Version(<<"w">>),
+    _ = undo_one(Name, <<"v">>),
+    V = Version(<<"v">>),
+    {value, #{<<"put_back">> := Undone}} =
+        request(<<"revert-entries">>, #{<<"seqs">> => Seqs}),
+    ?assertEqual([OfW], Undone),
+    ?assertEqual(
+        {value, #{<<"put_back">> => 1, <<"left">> => []}},
+        request(<<"put-back-entries">>, #{<<"seqs">> => Undone})
+    ),
+    ?assertEqual({V, W}, {Version(<<"v">>), Version(<<"w">>)}).
+
+put_back_one_edited_since() ->
     [
         begin
+            define_class(Name),
             save_as(Name, Selector, <<"5">>, <<"agent">>),
             Seqs = undo_one(Name, Selector),
             save_as(Name, Selector, <<"6">>, <<"human">>),
             Now = version(Name, <<"instance">>, Selector),
-            %% What a save of the later edit does to the earlier ones.
-            [
-                ok = beamtalk_workspace_changelog:retire_entries(Seqs)
-             || Selector =:= <<"v">>
-            ],
+            ok = beamtalk_workspace_changelog:retire_entries(Retired(Name, Seqs)),
             ?assertMatch(
                 {value, #{
                     <<"put_back">> := 0,
@@ -995,7 +1012,21 @@ put_back_one_edited_since() ->
             ),
             ?assertEqual(Now, version(Name, <<"instance">>, Selector))
         end
-     || Selector <- [<<"v">>, <<"putBackSince">>]
+     || {Name, Selector, Retired} <- [
+            {<<"EditOpsPutBackSince">>, <<"v">>, fun(_, _) -> [] end},
+            {<<"EditOpsPutBackSinceAdded">>, <<"putBackSince">>, fun(_, _) -> [] end},
+            %% What a save of the later edit does to the earlier ones.
+            {<<"EditOpsPutBackSinceSaved">>, <<"v">>, fun(_, Undone) -> Undone end},
+            %% What loading the file does that has the later edit.
+            {<<"EditOpsPutBackSinceLoaded">>, <<"v">>, fun(Class, _) ->
+                [
+                    beamtalk_workspace_changelog:entry_seq(E)
+                 || E <- beamtalk_workspace_changelog:entries(),
+                    beamtalk_workspace_changelog:entry_class(E) =:= Class,
+                    beamtalk_workspace_changelog:entry_selector(E) =:= <<"v">>
+                ]
+            end}
+        ]
     ].
 
 put_back_not_undone() ->

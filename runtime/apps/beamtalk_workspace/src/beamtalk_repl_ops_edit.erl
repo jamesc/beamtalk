@@ -104,11 +104,12 @@ Term-returning handler for the editing ops.
   are what `put-back-entries` takes to make the undone edit again. There are none when it was
   not an edit of a method.
 * `revert-entries` (`seqs`, the `seq` of each ChangeLog entry to undo) →
-  `{value, #{<<"reverted">> => Count, <<"left">> => [Left]}}`, where each `Left`
+  `{value, #{<<"reverted">> => Count, <<"put_back">> => [Seq], <<"left">> => [Left]}}`. The
+  numbers are those of the undone entries, for `put-back-entries`. Each `Left`
   is an entry that was left alone: `class`, `selector` (`null` for a whole class)
   and `reason`, with `edited_by` (`human` | `agent`) when the reason is a later edit.
   See `ChangeLog>>revertAll:`.
-* `put-back-entries` (`seqs`, as of entries that `revert-entries` or `revert-method` undid) →
+* `put-back-entries` (`seqs`, the `put_back` that `revert-entries` or `revert-method` answered) →
   `{value, #{<<"put_back">> => Count, <<"left">> => [Left]}}`, where `Count` is that of the
   methods which have their undone text again, and each `Left` is as above. Only edits of
   methods are put back.
@@ -601,9 +602,10 @@ put_back_entries(Seqs) ->
 -spec revert_entries([integer()]) -> beamtalk_repl_ops:op_result().
 revert_entries(Seqs) ->
     case beamtalk_workspace_revert_set:revert_entries(Seqs) of
-        {ok, #{reverted := Reverted, left := Left}} ->
+        {ok, #{reverted := Reverted, undone := Undone, left := Left}} ->
             {value, #{
                 <<"reverted">> => Reverted,
+                <<"put_back">> => Undone,
                 <<"left">> => [left(L) || L <- Left]
             }};
         {error, Error} ->

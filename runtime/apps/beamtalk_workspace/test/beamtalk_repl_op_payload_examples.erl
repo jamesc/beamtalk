@@ -439,6 +439,7 @@ examples() ->
         {<<"revert-entries">>, <<"revert-entries">>,
             {value, #{
                 <<"reverted">> => 3,
+                <<"put_back">> => [4, 5, 7],
                 <<"left">> => [
                     #{
                         <<"class">> => <<"Counter">>,

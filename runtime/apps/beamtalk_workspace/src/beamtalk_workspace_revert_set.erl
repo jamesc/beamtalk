@@ -53,6 +53,8 @@ they had. The ChangeLog gets an entry for each, and the undone ones stay undone.
 -type reason() :: binary() | {edited, binary(), human | agent | undefined}.
 %% How many entries were undone, and what was left alone.
 -type summary() :: #{reverted := non_neg_integer(), left := [left()]}.
+%% The same with the numbers of the undone entries, for `put_back_entries/1`.
+-type result() :: #{reverted := non_neg_integer(), undone := [non_neg_integer()], left := [left()]}.
 %% The module and the file of a class.
 -type home() :: {binary() | undefined, binary() | undefined}.
 %% The entries undone, and those left alone with the reason.
@@ -71,7 +73,7 @@ changeLogRevertAll(Entries) ->
             revert_entries(Seqs)
         end,
     case Result of
-        {ok, Summary} -> Summary;
+        {ok, Undone} -> maps:remove(undone, Undone);
         {error, Error} -> beamtalk_error:raise(Error)
     end.
 
@@ -90,7 +92,7 @@ entry_seqs(_Entries) ->
     {error, not_entries_error()}.
 
 -doc "Undo the entries with these sequence numbers.".
--spec revert_entries([non_neg_integer()]) -> {ok, summary()} | {error, #beamtalk_error{}}.
+-spec revert_entries([non_neg_integer()]) -> {ok, result()} | {error, #beamtalk_error{}}.
 revert_entries(Seqs) ->
     ok = beamtalk_capability:require(
         'changes revert:', 'Workspace', <<"Workspace changes revertAll:">>
@@ -104,9 +106,10 @@ revert_entries(Seqs) ->
 
 -doc """
 Make the undone edits of methods with these sequence numbers again, each method as the last
-of them left it. If that one was a try, the edit under it is made again as well, as a save
-writes that. One that was edited since the undo is left alone, and so is every other kind of
-entry.
+of them left it. `Seqs` are those that the undo answered: more of them could name an edit that
+somebody undid by itself, which would be made again too. If the last one was a try, the edit
+under it is made again as well, as a save writes that. One that was edited since the undo is
+left alone, and so is every other kind of entry.
 """.
 -spec put_back_entries([non_neg_integer()]) ->
     {ok, #{put_back := non_neg_integer(), left := [left()]}} | {error, #beamtalk_error{}}.
@@ -164,7 +167,8 @@ undone_at(Edit) ->
             end
     end.
 
-%% The edit of the same method that followed `Edit` and was not cancelled.
+%% The edit of the same method that followed `Edit` and stands, or was retired together with it:
+%% loading the file retires all up to the one that is in the file.
 -spec next_edit(entry()) -> entry() | undefined.
 next_edit(Edit) ->
     {Seq, ClassNameBin} = {?LOG:entry_seq(Edit), ?LOG:entry_class(Edit)},
@@ -176,7 +180,8 @@ next_edit(Edit) ->
         ?LOG:entry_class(E) =:= ClassNameBin,
         is_method_edit(E),
         is_edit_of(E, Selector, Side),
-        not ?LOG:entry_cancelled(E)
+        not ?LOG:entry_cancelled(E) orelse
+            ?LOG:entry_cancelled_at(E) =:= ?LOG:entry_cancelled_at(Edit)
     ],
     case by_seq(Later) of
         [Next | _] -> Next;
@@ -195,7 +200,7 @@ put_back_method(Edits, UndoneAt) ->
         E
      || E <- edits_of(ClassNameBin) -- maps:keys(UndoneAt),
         %% The next edit after the undo has this number.
-        ?LOG:changed_code_since(E, Undone - 1),
+        ?LOG:changed_code_since(E, Undone - 1) orelse retired_since(E, Last, Undone),
         not was_undone_before(E, Last, Undone),
         not is_part_edit(E) orelse is_edit_of(E, Selector, Side)
     ],
@@ -205,6 +210,14 @@ put_back_method(Edits, UndoneAt) ->
         [] ->
             make_again(to_make_again(Edits))
     end.
+
+%% Loading the file retires the edit that is in it, together with `Last` that was undone before.
+-spec retired_since(entry(), entry(), non_neg_integer()) -> boolean().
+retired_since(Edit, Last, Undone) ->
+    Retired = ?LOG:entry_cancelled_at(Edit),
+    is_integer(Retired) andalso
+        ?LOG:entry_seq(Edit) >= Undone andalso
+        ?LOG:entry_cancelled_at(Last) =:= Retired.
 
 %% A later edit than `Last` could only be undone before it, though with nothing edited in between
 %% both have the same number.
@@ -321,7 +334,7 @@ undo_removal(ClassNameBin, Source, Removal) ->
     ok.
 
 -spec revert_in_edit([non_neg_integer()], beamtalk_refactor_support:author()) ->
-    {ok, summary()} | {error, #beamtalk_error{}}.
+    {ok, result()} | {error, #beamtalk_error{}}.
 revert_in_edit(Seqs, Author) ->
     Set = [E || E <- entries_with(Seqs), not ?LOG:entry_cancelled(E)],
     case [E || E <- Set, ?LOG:entry_flushed(E)] of
@@ -334,7 +347,11 @@ revert_in_edit(Seqs, Author) ->
                 ok = beamtalk_repl_loader_renamed:after_undone_removal(?LOG:entry_class(E), Author)
              || E <- Undone, ?LOG:entry_kind(E) =:= 'remove-class'
             ],
-            {ok, #{reverted => length(Undone), left => left(Left)}};
+            {ok, #{
+                reverted => length(Undone),
+                undone => [?LOG:entry_seq(E) || E <- by_seq(Undone)],
+                left => left(Left)
+            }};
         Saved ->
             {error, saved_error(Saved)}
     end.

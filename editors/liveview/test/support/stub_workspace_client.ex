@@ -804,8 +804,11 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
     if get(:revert_unanswered),
       do: {:error, {:unreachable, :timeout}},
-      else: {:ok, length(seqs) - length(left), left}
+      else: {:ok, length(seqs) - length(left), left, get(:undone) || seqs}
   end
+
+  @doc "Test helper: which entries `revert_entries/1` says it undid, if not all."
+  def put_undone(seqs), do: put(:undone, seqs)
 
   def put_back_entries(seqs) do
     record({:put_back_entries, seqs})

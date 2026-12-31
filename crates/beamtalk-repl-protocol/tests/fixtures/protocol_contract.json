@@ -1663,6 +1663,8 @@
       "value.left[].edited_by": "string",
       "value.left[].reason": "string",
       "value.left[].selector": "string",
+      "value.put_back": "array",
+      "value.put_back[]": "number",
       "value.reverted": "number"
     },
     "revert-method": {
