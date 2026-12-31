@@ -27,6 +27,7 @@ agent that wants to hide one, so the agent must not get at a key in the first pl
 
 What is written ends with a line that names the triaged run. So the same findings are never filed twice, and
 a run opens an issue again only once, also if the agent is asked a second time and answers in other words.
+Only a new title gets past that: then the agent has to see in `known` that the failure has an issue.
 """
 
 import argparse
@@ -435,15 +436,15 @@ def run(args: argparse.Namespace, gh: core.GhRunner = subprocess.run, now: datet
                 f.write(f"findings={json.dumps({'findings': public}, separators=(',', ':'))}\nheld={held}\n")
             core.out(f"{len(public)} findings, {held} held back")
         else:
+            if args.held:  # first, so that it is said whatever goes wrong below
+                core.err(f"::error::{args.held} of the findings must not be filed here. The owner looks at {args.run_url} "
+                         "and triages it by hand (docs/development/issues.md, Rules for GitHub).")
             findings = to_file(json.loads(os.environ["FINDINGS"]), args.held)
             if any(f["security"] for f in findings) or has_key(findings, []):
                 raise IssueError("a finding must not be public")
             done, failed = file_findings(Repo(args.repo, gh), findings, args.workflow, args.run_url, now)
             core.out(*(f"- {line}" for line in done))  # a line that begins with :: is a command to Actions
             core.err(*(f"::error::{line}" for line in failed))
-            if args.held:
-                core.err(f"::error::{args.held} of the findings must not be filed here. The owner looks at {args.run_url} "
-                         "and triages it by hand (docs/development/issues.md, Rules for GitHub).")
             if failed or args.held:
                 return core.EXIT_FAIL
     except (IssueError, core.GhError, OSError, ValueError) as e:

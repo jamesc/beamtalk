@@ -206,6 +206,10 @@ class File(unittest.TestCase):
         self.assertEqual((code, out, gh.writes), (1, "", []))
         self.assertIn("1 of the findings must not be filed here. The owner looks at", err)
         self.assertIn("no finding", self.file(gh)[2])
+        # Nor does it get lost if GitHub doesn't answer.
+        code, _, err = self.file(FakeGitHub(broken="/issues"), finding(), held="1")
+        self.assertEqual(code, 1)
+        self.assertIn("1 of the findings must not be filed here", err)
 
     def test_what_a_run_filed_stays_closed_whatever_the_agent_says_next(self):
         gh = FakeGitHub()
