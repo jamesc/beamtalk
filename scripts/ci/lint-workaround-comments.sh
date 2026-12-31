@@ -64,7 +64,7 @@ IGNORE_RE='elp:fixme'
 # Tracking-issue reference, in one of two forms: BT- followed by at least one digit
 # (excludes the placeholder BT-XXX), or owner/repo#123 for an issue on GitHub (BT-7559).
 # Only our own repositories count: an issue of somebody else's doesn't track our limitation.
-ISSUE_RE='(BT-[0-9]+|\bjamesc/[A-Za-z0-9._-]+#[0-9]+)'
+ISSUE_RE='(BT-[0-9]+|(^|[^A-Za-z0-9_.-])jamesc/[A-Za-z0-9._-]+#[0-9]+)'
 
 # Compute a stable fingerprint for an offending comment: path + a hash of the
 # normalised comment text, so it survives line-number drift.

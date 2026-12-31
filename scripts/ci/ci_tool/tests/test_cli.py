@@ -3,6 +3,7 @@
 """Tests for the `bt-ci` command line (BT-6054)."""
 
 import io
+import os
 import subprocess
 import sys
 import unittest
@@ -34,6 +35,12 @@ class Cli(unittest.TestCase):
     def test_main_returns_the_subcommand_exit_code(self):
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             self.assertEqual(cli.main(["cache-keys", str(core.REPO_ROOT)]), core.EXIT_OK)
+
+    def test_output_is_utf_8_whatever_the_locale_says(self):
+        code = "import sys; from ci_tool import cli, core; cli.SUBCOMMANDS = {'x': (type(sys)('x', 'x'), 'x')}; m = cli.SUBCOMMANDS['x'][0]; " \
+               "m.add_arguments = lambda p: None; m.run = lambda a: core.out('日本 ✅') or 0; cli.main(['x'])"
+        done = subprocess.run([sys.executable, "-c", code], cwd=CI, env={**os.environ, "PYTHONIOENCODING": "cp1252"}, capture_output=True, check=True)
+        self.assertEqual(done.stdout.decode("utf-8").strip(), "日本 ✅")
 
     def test_every_subcommand_answers_help_with_exit_zero(self):
         for name in cli.SUBCOMMANDS:

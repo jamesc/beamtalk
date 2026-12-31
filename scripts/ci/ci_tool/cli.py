@@ -3,6 +3,8 @@
 """`bt-ci` command line: one subcommand per module that has `add_arguments` and `run`."""
 
 import argparse
+import io
+import sys
 from types import ModuleType
 from typing import Sequence
 
@@ -41,10 +43,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str]) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):  # on Windows a redirected one can't write every character
+            stream.reconfigure(encoding="utf-8")
     args = build_parser().parse_args(argv)
     code: int = SUBCOMMANDS[args.command][0].run(args)
     return code
 
 
 if __name__ == "__main__":  # pragma: no cover
-    raise SystemExit(main(list(__import__("sys").argv[1:])))
+    raise SystemExit(main(list(sys.argv[1:])))

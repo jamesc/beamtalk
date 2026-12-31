@@ -9,8 +9,8 @@ from pathlib import Path
 
 LINT = Path(__file__).resolve().parent / "lint-workaround-comments.sh"
 
-GOOD = ["BT-12", "jamesc/beamtalk#12", "see jamesc/beamtalk-uat#7."]
-BAD = ["", "BT-XXX", "#12", "erlang/otp#9030", "jamesc/beamtalk", "notjamesc/beamtalk#1"]
+GOOD = ["BT-12", "jamesc/beamtalk#12", "see jamesc/beamtalk-uat#7.", "(jamesc/beamtalk#1)"]
+BAD = ["", "BT-XXX", "#12", "erlang/otp#9030", "jamesc/beamtalk", "notjamesc/beamtalk#1", "not-jamesc/beamtalk#1"]
 
 
 class TrackingIssue(unittest.TestCase):
