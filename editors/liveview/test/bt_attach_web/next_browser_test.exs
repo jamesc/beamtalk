@@ -1184,6 +1184,17 @@ defmodule BtAttachWeb.NextBrowserTest do
       })
       """
 
+      told = """
+      (() => {
+        const told = document.querySelector("#look .slot:nth-of-type(2) .told")
+        const text = document.createRange()
+        text.selectNodeContents(told)
+        const box = told.getBoundingClientRect()
+        const first = [...text.getClientRects()].find((line) => line.width > 20)
+        return first.top >= box.top - 1 && first.bottom <= box.bottom + 1
+      })()
+      """
+
       seen = fn [long_one, short_one] ->
         assert [false, false, true, ^long] = long_one
         assert [true, false, true, "NextFuse"] = short_one
@@ -1214,6 +1225,9 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> then(&if width < 700, do: click(&1, ".bar .phone", "List"), else: &1)
       |> assert_has("#ended-list .item:nth-of-type(2)", text: "NextFuse")
       |> evaluate(rows, seen)
+      # The overview says why, in the lines that can be seen.
+      |> then(&if width < 700, do: click(&1, ".bar .phone", "Close list"), else: &1)
+      |> evaluate(told, &assert(&1))
     end
   end
 

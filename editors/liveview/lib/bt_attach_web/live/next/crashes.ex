@@ -217,7 +217,7 @@ defmodule BtAttachWeb.Live.Next.Crashes do
         <.link patch={path(@crash)} class="link">{@crash.class}</.link>
         <span class="mono mute">{@crash.name || bare(@crash)}</span>
       </span>
-      <span class="short">
+      <span class="told">
         {happened(@crash)}: {short(@crash)}<span :if={@method}>, in
         <.link
           patch={Paths.method(@method.class, @method.side, @method.selector)}

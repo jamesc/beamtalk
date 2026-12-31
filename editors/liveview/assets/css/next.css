@@ -450,8 +450,10 @@ span.step .mono { min-width: 0; display: -webkit-box; -webkit-box-orient: vertic
 .item .note { margin-left: auto; color: var(--mute); font-size: 12.5px; font-weight: 400; white-space: nowrap; }
 .item .note.bad { color: var(--bad); }
 .item .note.good { color: var(--good); }
+#find-object { margin-top: 6px; }
 /* What runs. The arrow has the place that is left free where there is none. */
 .item > .fold { flex: 0 1 auto; min-width: 0; gap: 4px; margin-left: -4px; }
+.item:has(> .fold) { padding-block: 0; }
 .item > .fold .tally { margin-left: 4px; font-weight: 400; }
 .item > .fold.only { flex: none; margin-right: -4px; }
 .item > .leaf { padding-left: 10px; }
@@ -623,6 +625,10 @@ span.step .mono { min-width: 0; display: -webkit-box; -webkit-box-orient: vertic
 .slot.three { grid-template-columns: 150px 130px minmax(0, 1fr); }
 .slot.asks { grid-template-columns: 150px minmax(0, 1fr) auto; }
 .slot.look { grid-template-columns: 220px minmax(0, 1fr); }
+.slot.look > * { white-space: normal; }
+/* A text of an error can be long. */
+.told { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.told .link { display: inline; min-height: 0; }
 .who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
 .slot > .to-ask { overflow-wrap: normal; white-space: normal; }
 /* With a mouse it shows on the row that one points at. */
@@ -768,6 +774,8 @@ a.slot:hover { background: var(--side); }
   .slot { grid-template-columns: 110px minmax(0, 1fr); }
   .slot.asks { grid-template-columns: 110px minmax(0, 1fr) auto; }
   .slot.look { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  #memory .slot { grid-template-columns: minmax(0, 1fr) auto; }
+  .told { padding-bottom: 6px; }
   .slot.three { grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; }
   .slot.three > :last-child { grid-column: 1 / -1; }
   .field, .edit .cm-scroller { font-size: 16px; }

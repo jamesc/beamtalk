@@ -463,7 +463,7 @@ defmodule BtAttachWeb.Live.Next.Running do
         <Crashes.row :for={crash <- @crashes} crash={crash} />
         <div :for={row <- @look} class="slot look">
           <.who row={row} />
-          <span class="short">
+          <span class="told">
             {messages(row.waiting)}<.doing row={row} before=", in " />
           </span>
         </div>
