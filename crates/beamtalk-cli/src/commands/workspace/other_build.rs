@@ -23,7 +23,7 @@ use beamtalk_repl_protocol::handshake;
 use miette::{Result, miette};
 
 use super::lifecycle::{workspaces_of_project, workspaces_where};
-use super::process::node_to_use;
+use super::process::{has_unrecorded_node, node_to_use, settle_cut_off_start};
 use super::storage::{NodeInfo, get_workspace_metadata, lock_workspace_announcing};
 use super::{
     get_node_info, is_node_running, read_workspace_cookie, unresponsive_node_error,
@@ -142,7 +142,9 @@ fn other_build_once_started(
     let _started = lock_workspace_announcing(env, paths, workspace_id, || {
         errln!("Waiting for another beamtalk process that starts or stops {workspace_id}...");
     })?;
-    // A start that was killed doesn't hold the lock any more, and its node may still boot.
+    // A start that was killed doesn't hold the lock any more, and its node may still boot:
+    // one that has no PID on record yet is ended, any other waited for.
+    settle_cut_off_start(paths, workspace_id)?;
     node_to_use(paths, workspace_id)?;
     running_other_build(paths, workspace_id)
 }
@@ -237,7 +239,9 @@ fn other_build_in(env: &Env, paths: &BeamtalkPaths, dir: &Path, build: OwnBuild)
     let workspaces = workspaces_where(paths, |project| below(project).is_some()).ok()?;
     workspaces.into_iter().find_map(|id| {
         // Most have never run, or not for long.
-        get_node_info(paths, &id).ok()??;
+        if get_node_info(paths, &id).ok()?.is_none() && !has_unrecorded_node(paths, &id) {
+            return None;
+        }
         let versions = match other_build_once_started(env, paths, &id) {
             Ok(other) => Some(other?.versions().to_owned()),
             Err(_) => None,
