@@ -1547,7 +1547,10 @@ defmodule BtAttach.WorkspaceRpcTest do
              "remote" => "origin",
              "address" => "https://github.com/ada/bank.git",
              "main" => "main",
-             "commits" => [commit, Map.merge(commit, %{"id" => "ff", "turn" => :null, "more" => true})],
+             "commits" => [
+               commit,
+               Map.merge(commit, %{"id" => "ff", "turn" => :null, "more" => true})
+             ],
              "top" => "/p",
              "prefix" => "sub/",
              "hooks" => ["pre-push"],

@@ -2357,7 +2357,13 @@ defmodule BtAttach.Workspace do
                id = String.slice(id, 0, 10)
                turn = null_to_nil(turn)
                more = if commit["more"], do: ", and more text"
-               %{id: id, what: "#{id} #{subject}#{more}", turns: turn && [turn], files: commit["files"]}
+
+               %{
+                 id: id,
+                 what: "#{id} #{subject}#{more}",
+                 turns: turn && [turn],
+                 files: commit["files"]
+               }
              end,
            title: null_to_nil(operation["title"]),
            text: null_to_nil(operation["text"]),
