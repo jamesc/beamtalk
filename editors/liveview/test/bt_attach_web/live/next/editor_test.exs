@@ -36,7 +36,7 @@ defmodule BtAttachWeb.Live.Next.EditorTest do
 
   defmodule Silent do
     use BtAttachWeb.StubClientOverrides
-    def complete(_pid, _code), do: {:error, {:unreachable, :timeout}}
+    def complete(_pid, _code, _self), do: {:error, {:unreachable, :timeout}}
     def hover(_pid, _code, _context), do: {:error, {:unreachable, :timeout}}
     def diagnostics(_pid, _code, _mode), do: {:error, {:unreachable, :timeout}}
   end
