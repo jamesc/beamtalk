@@ -27,7 +27,7 @@ permit_test_() ->
                 {"an agent can't permit itself anything", fun only_an_ide/1},
                 {"a permit ends with its question", fun ends_with_the_question/1},
                 {"with the IDE", fun ends_with_the_ide/1},
-                {"and after a minute", fun ends_with_time/1},
+                {"and after a minute", fun(_) -> ends_with_time() end},
                 {"it is of one agent", fun of_one_agent/1},
                 {"another change since stops the save", fun changed_since/1},
                 {"a second one waits for the first", fun one_at_a_time/1},
@@ -178,14 +178,25 @@ ends_with_the_ide(Ctx) ->
     beamtalk_test_wait:until(fun() -> beamtalk_workspace_turns:open_turns() =:= [] end),
     assert_refused(use(Ctx)).
 
-ends_with_time(Ctx) ->
-    edit(Ctx, <<"m1">>, <<"10">>),
-    {value, _} = permit(Ctx, #{}),
-    %% White-box: a test can't wait for a minute.
-    _ = sys:replace_state(beamtalk_workspace_turns, fun(Permits) ->
-        #{Of => {Operation, Until - 60_000} || Of := {Operation, Until} <- Permits}
-    end),
-    assert_refused(use(Ctx)).
+%% Asked of the module, since a test can't wait for a minute.
+ends_with_time() ->
+    From = {self(), make_ref()},
+    open(?KEY, <<"q1">>),
+    Before = erlang:monotonic_time(millisecond),
+    {reply, ok, Permits} =
+        beamtalk_workspace_turns:handle_call({permit, ?KEY, <<"q1">>, save, all}, From, #{}),
+    After = erlang:monotonic_time(millisecond),
+    #{{<<"q1">>, save} := {all, Until}} = Permits,
+    ?assert(Until >= Before + 60_000 andalso Until =< After + 60_000),
+    Use = fun(Ends) ->
+        {reply, Reply, Left} = beamtalk_workspace_turns:handle_call(
+            {use_permit, <<"q1">>, save}, From, #{{<<"q1">>, save} => {all, Ends}}
+        ),
+        ?assertEqual(#{}, Left),
+        Reply
+    end,
+    ?assertEqual({ok, all}, Use(After + 50_000)),
+    ?assertEqual(none, Use(Before)).
 
 of_one_agent(Ctx) ->
     edit(Ctx, <<"m1">>, <<"10">>),
