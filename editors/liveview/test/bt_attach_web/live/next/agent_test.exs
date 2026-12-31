@@ -439,6 +439,23 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert render(view) =~ "it was edited after the undo"
     end
 
+    test "a put back that failed can be tried once more", %{conn: conn} do
+      Stub.set_turns(turns([change(1, "a")]), turns([change(1, "a", active: false)]))
+      on_exit(fn -> Stub.fail_put_back(false) end)
+      view = answered(conn)
+      render_patch(view, "/next/changes?turn=q1")
+      view |> element("#of-question button", "Undo these") |> render_click()
+
+      Stub.fail_put_back(true)
+      view |> element("#put-back") |> render_click()
+      assert has_element?(view, "#page .trouble")
+
+      Stub.fail_put_back(false)
+      view |> element("#put-back") |> render_click()
+      assert has_element?(view, "[role=status]", "Put back: Counter » a.")
+      refute has_element?(view, "#page .trouble")
+    end
+
     test "an undo is told also when the list can't be read after it", %{conn: conn} do
       Stub.set_turns(turns([change(1, "a"), change(2, "b")]), :unreadable)
 

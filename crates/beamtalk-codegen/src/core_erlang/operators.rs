@@ -533,6 +533,7 @@ impl CoreErlangGenerator {
                     statically_numeric: right_is_statically_numeric,
                     tested: right_tested,
                     proven: right_proven,
+                    maybe_zero: !is_nonzero_literal(&arguments[0]),
                 },
             );
             docvec![parts.bindings, parts.case_doc]
@@ -798,6 +799,7 @@ impl CoreErlangGenerator {
             statically_numeric: right_is_statically_numeric,
             tested: right_tested,
             proven: right_proven,
+            maybe_zero,
         } = right;
         let left_var = self.fresh_temp_var("BinLeft");
         let right_var = self.fresh_temp_var("BinRight");
@@ -848,6 +850,8 @@ impl CoreErlangGenerator {
                 var(left_var.clone()),
                 var(right_var.clone()),
             )
+        } else if op == "/" && maybe_zero {
+            self.division_try(&left_var, &right_var)
         } else {
             bare_bif.clone()
         };
@@ -1100,6 +1104,8 @@ fn is_nonzero_literal(right: &Expression) -> bool {
 struct RightOperand {
     /// Arithmetic: numeric by literal or declaration (ADR 0116, no coercion).
     statically_numeric: bool,
+    /// Arithmetic: not a literal that isn't zero, so dividing by it can fail.
+    maybe_zero: bool,
     /// Ordering comparison: the right operand is not proven of the
     /// receiver's kind, so it is tested (ADR 0116 § Addendum, BT-5176,
     /// BT-5213).
@@ -1281,10 +1287,8 @@ impl CoreErlangGenerator {
         ]
     }
 
-    /// `/` with two operands that are statically numeric, where the right one may be zero.
-    /// The VM puts the operands of every failed arithmetic BIF into the stacktrace, except
-    /// for `'/'`, which it compiles to a float instruction. So this catches the `badarith`
-    /// and names them ([`Self::division_raise`]), for "division by zero" as the message.
+    /// `/` with two operands that are statically numeric, where the right one may be zero:
+    /// [`Self::division_try`] with both bound first.
     fn division_bare_path(
         &mut self,
         left_code: Document<'static>,
@@ -1292,6 +1296,20 @@ impl CoreErlangGenerator {
     ) -> Document<'static> {
         let left_var = self.fresh_temp_var("BinLeft");
         let right_var = self.fresh_temp_var("BinRight");
+        let division = self.division_try(&left_var, &right_var);
+        docvec![
+            form::let_prefix(var(left_var), left_code),
+            form::let_prefix(var(right_var), right_code),
+            division,
+        ]
+    }
+
+    /// The division of two variables that hold numbers. The VM puts the operands of every
+    /// failed arithmetic BIF into the stacktrace, except for `'/'`, which it compiles to a
+    /// float instruction. So this catches the `badarith` and names them
+    /// ([`Self::division_raise`]), for "division by zero" as the message.
+    fn division_try(&mut self, left_var: &str, right_var: &str) -> Document<'static> {
+        let (left, right) = (var(left_var.to_string()), var(right_var.to_string()));
         let result_var = self.fresh_temp_var("DivTry");
         let type_var = self.fresh_temp_var("DivType");
         let error_var = self.fresh_temp_var("DivError");
@@ -1299,29 +1317,21 @@ impl CoreErlangGenerator {
         let bif = self.annotate_current_send_call(form::call(
             "erlang",
             "/",
-            [var(left_var.clone()), var(right_var.clone())],
+            [left.clone(), right.clone()],
         ));
         // Both operands are values already, so nothing but `badarith` comes out of the BIF.
-        let handler = self.division_raise(
-            var(left_var.clone()),
-            var(right_var.clone()),
-            var(stack_var.clone()),
-        );
-        docvec![
-            form::let_prefix(var(left_var), left_code),
-            form::let_prefix(var(right_var), right_code),
-            try_catch_doc(
-                bif,
-                var(result_var),
-                CatchVars {
-                    class: var(type_var),
-                    reason: var(error_var),
-                    stack: var(stack_var),
-                },
-                handler,
-                form::Layout::Flat,
-            ),
-        ]
+        let handler = self.division_raise(left, right, var(stack_var.clone()));
+        try_catch_doc(
+            bif,
+            var(result_var),
+            CatchVars {
+                class: var(type_var),
+                reason: var(error_var),
+                stack: var(stack_var),
+            },
+            handler,
+            form::Layout::Flat,
+        )
     }
 
     /// Raises the `badarith` of a failed `left / right` again, with both operands in its

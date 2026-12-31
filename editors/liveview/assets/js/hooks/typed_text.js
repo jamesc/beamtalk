@@ -21,10 +21,11 @@ export function keepTyped() {
       text: form.elements.source.value,
     }
     if (text !== draft.base) kept.drafts[id] = { ...draft, text }
+    else delete kept.drafts[id]
   }
   const message = document.getElementById(COMMIT)
   if (message) kept.commit = message.value
-  writeTab(TYPED, JSON.stringify(kept))
+  writeKept(kept)
 }
 
 // `hook` is the one of the page, which is connected again, or new.
@@ -34,13 +35,27 @@ export function giveTyped(hook) {
   openTab(owner)
   if (!readTab(TYPED)) return
   const { drafts, commit } = read()
-  for (const draft of Object.values(drafts)) hook.pushEvent("draft_kept", draft)
+  // The connection can end again before the IDE has it, so it is kept until the answer.
+  for (const [id, draft] of Object.entries(drafts)) {
+    hook.pushEvent("draft_kept", draft, () => forget(id, draft.text))
+  }
   const message = document.getElementById(COMMIT)
   if (commit && message && message.value === "") {
     message.value = commit
     message.dispatchEvent(new Event("input", { bubbles: true }))
   }
-  writeTab(TYPED, "")
+  writeKept({ drafts, commit: "" })
+}
+
+function forget(id, text) {
+  const kept = read()
+  if (kept.drafts[id]?.text === text) delete kept.drafts[id]
+  writeKept(kept)
+}
+
+function writeKept(kept) {
+  const isEmpty = Object.keys(kept.drafts).length === 0 && !kept.commit
+  writeTab(TYPED, isEmpty ? "" : JSON.stringify(kept))
 }
 
 function read() {

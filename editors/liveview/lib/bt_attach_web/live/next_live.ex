@@ -447,8 +447,9 @@ defmodule BtAttachWeb.NextLive do
     do: {:noreply, Code.keep_draft(socket, source)}
 
   # What was typed while the page had no connection.
+  # The answer lets the browser tab forget its copy.
   def handle_event("draft_kept", draft, %{assigns: %{role: :owner}} = socket),
-    do: {:noreply, Code.take_draft(socket, draft)}
+    do: {:reply, %{}, Code.take_draft(socket, draft)}
 
   def handle_event("discard_draft", %{"key" => key}, socket) when is_binary(key),
     do: {:noreply, Code.discard_draft(socket, key)}

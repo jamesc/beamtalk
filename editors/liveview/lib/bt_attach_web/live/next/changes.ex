@@ -641,7 +641,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
   def put_back_shown(socket) do
     case put_back(socket) do
       {nil, socket} -> socket
-      {error, socket} -> tell(socket, save_error: error)
+      # What was undone stays there, with the button to try once more.
+      {error, socket} -> assign(socket, save_error: error, left: [])
     end
   end
 

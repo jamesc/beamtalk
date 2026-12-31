@@ -481,6 +481,18 @@ defmodule BtAttachWeb.NextBrowserTest do
         """
       end
 
+      typed = "sessionStorage.getItem('page:typed')"
+
+      as_it_was = """
+      (() => {
+        window.cm = document.querySelector("form.edit .cm-wrap").cmView
+        const now = window.cm.state.doc
+        const { base } = JSON.parse(document.querySelector("form.edit").dataset.draft)
+        window.cm.dispatch({ changes: { from: 0, to: now.length, insert: base } })
+        window.back = { from: 0, to: base.length, insert: now.toString() }
+      })()
+      """
+
       on_exit(fn -> start_ide() end)
 
       conn =
@@ -509,6 +521,12 @@ defmodule BtAttachWeb.NextBrowserTest do
           "getComputedStyle(document.querySelector('form.edit button[type=submit]')).cursor",
           &assert(&1 == "not-allowed")
         )
+        # Kept in the browser tab, but not once the text is as it was.
+        |> evaluate(typed, &assert(&1 =~ then))
+        |> evaluate(as_it_was)
+        |> evaluate(typed, &assert(&1 == ""))
+        |> evaluate("window.cm.dispatch({ changes: window.back })")
+        |> evaluate(typed, &assert(&1 =~ then))
 
       if context.back, do: start_ide()
 
@@ -518,23 +536,26 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> click_button("Go on editing")
       |> assert_has("form.edit .cm-content", text: first)
       |> assert_has("form.edit .cm-content", text: then)
+      |> evaluate(typed, &assert(&1 == ""))
       |> click_button("Cancel")
       |> refute_has("form.edit")
     end
   end
 
   test "what was typed without a connection is not given to somebody else", %{conn: conn} do
-    draft = %{class: "Collection", side: "instance", selector: "collect:", base: "a"}
+    # Not @method, where another test may have left a draft.
+    method = "/next/code/Collection/instance/reject%3A"
+    draft = %{class: "Collection", side: "instance", selector: "reject:", base: "a"}
     kept = %{drafts: %{a: Map.merge(draft, %{version: nil, text: "theirs"})}}
 
     conn
-    |> visit(@method)
+    |> visit(method)
     |> assert_has(".phx-connected #open-method button", text: "Edit")
     |> evaluate("""
     sessionStorage.setItem("work:owner", "somebody else")
     sessionStorage.setItem("page:typed", #{Jason.encode!(Jason.encode!(kept))})
     """)
-    |> visit(@method)
+    |> visit(method)
     |> assert_has(".phx-connected #open-method button", text: "Edit")
     |> refute_has("button", text: "Go on editing")
     |> evaluate("sessionStorage.getItem('page:typed')", &assert(&1 == nil))

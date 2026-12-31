@@ -104,8 +104,9 @@ revert_entries(Seqs) ->
 
 -doc """
 Make the undone edits of methods with these sequence numbers again, each method as the last
-of them left it. One that was edited since the undo is left alone, and so is every other kind
-of entry.
+of them left it. If that one was a try, the edit under it is made again as well, as a save
+writes that. One that was edited since the undo is left alone, and so is every other kind of
+entry.
 """.
 -spec put_back_entries([non_neg_integer()]) ->
     {ok, #{put_back := non_neg_integer(), left := [left()]}} | {error, #beamtalk_error{}}.
@@ -158,17 +159,35 @@ put_back_method(Edits, Set) ->
         [_ | _] ->
             {left, edited(<<"it was edited after the undo">>, Last, Since)};
         [] ->
-            %% Marked as the edit was, so that it waits for the same yes and counts for the
-            %% same question.
-            Again = beamtalk_refactor_support:with_save_mark(
-                ?LOG:entry_save_mark(Last), fun() -> edit_again(Last) end
-            ),
-            case Again of
-                {ok, _} ->
+            case edits_again(to_make_again(Edits)) of
+                ok ->
                     ok;
                 {error, Reason} ->
                     {left, message(?REVERT:ensure_revert_error(Reason, ClassNameBin, undefined))}
             end
+    end.
+
+%% The last edit, and before it the one that it hid when it is a try: a save writes that one,
+%% and no try.
+-spec to_make_again([entry(), ...]) -> [entry(), ...].
+to_make_again(Edits) ->
+    {Tries, Others} = lists:splitwith(
+        fun(E) -> ?LOG:entry_intent(E) =:= ephemeral end, lists:reverse(Edits)
+    ),
+    lists:sublist(Others, 1) ++ lists:sublist(Tries, 1).
+
+-spec edits_again([entry()]) -> ok | {error, term()}.
+edits_again([]) ->
+    ok;
+edits_again([Edit | Edits]) ->
+    %% Marked as the edit was, so that it waits for the same yes and counts for the same
+    %% question.
+    Again = beamtalk_refactor_support:with_save_mark(
+        ?LOG:entry_save_mark(Edit), fun() -> edit_again(Edit) end
+    ),
+    case Again of
+        {ok, _} -> edits_again(Edits);
+        {error, _} = Error -> Error
     end.
 
 -spec edit_again(entry()) -> {ok, binary()} | {error, term()}.

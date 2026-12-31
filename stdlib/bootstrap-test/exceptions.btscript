@@ -33,6 +33,10 @@
 [1 / 0] on: Exception do: [:e | e message]
 // => division by zero
 
+// Also where the compiler doesn't know that the dividend is a number (BT-7507)
+[:x | [x / 0] on: Exception do: [:e | e message]] value: 1
+// => division by zero
+
 // Access exception kind from caught error
 [42 noSuchMethod] on: Exception do: [:e | e kind]
 // => #does_not_understand

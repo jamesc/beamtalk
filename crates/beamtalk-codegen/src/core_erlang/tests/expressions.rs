@@ -529,16 +529,22 @@ fn test_number_coercion_try_catch_compiles_through_erlc() {
 /// unless the divisor is a literal that isn't zero.
 #[test]
 fn division_by_what_may_be_zero_names_its_operands() {
-    let divide = |right: Literal| {
-        let left = Expression::Literal(Literal::Integer(1), Span::new(0, 1));
+    let divide = |left: &Expression, right: Literal| {
         let right = vec![Expression::Literal(right, Span::new(4, 5))];
         CoreErlangGenerator::new("test")
-            .generate_binary_op("/", &left, &right)
+            .generate_binary_op("/", left, &right)
             .unwrap()
             .to_pretty_string()
     };
-    for zero in [Literal::Integer(0), Literal::Float(0.0)] {
-        let body = divide(zero);
+    let number = Expression::Literal(Literal::Integer(1), Span::new(0, 1));
+    // Of an unknown type: `x / 0` divides behind the test whether `x` is a number.
+    let unknown = Expression::Identifier(Identifier::new("x", Span::new(0, 1)));
+    for (left, zero) in [
+        (&number, Literal::Integer(0)),
+        (&number, Literal::Float(0.0)),
+        (&unknown, Literal::Integer(0)),
+    ] {
+        let body = divide(left, zero);
         assert_has(
             "a division that can fail is raised with its operands",
             &body,
@@ -548,14 +554,18 @@ fn division_by_what_may_be_zero_names_its_operands() {
             ],
         );
         let core_erlang = format!(
-            "module 'division' ['f'/0]\n    attributes []\n'f'/0 =\n    ( fun () ->\n\t  {body}\n      -| [] )\nend\n"
+            "module 'division' ['f'/1]\n    attributes []\n'f'/1 =\n    ( fun (State) ->\n\t  {body}\n      -| [] )\nend\n"
         );
         assert_compiles_through_erlc("division", &core_erlang);
     }
-    for divisor in [Literal::Integer(2), Literal::Float(0.5)] {
+    for (left, divisor) in [
+        (&number, Literal::Integer(2)),
+        (&number, Literal::Float(0.5)),
+        (&unknown, Literal::Integer(2)),
+    ] {
         assert_lacks(
             "a division that can't fail stays bare",
-            &divide(divisor),
+            &divide(left, divisor),
             &["try "],
         );
     }

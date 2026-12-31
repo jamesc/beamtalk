@@ -76,6 +76,9 @@ edit_ops_test_() ->
             with_workspace_callback(fun put_back_entries_op/0)
         end},
         {"put-back-entries keeps the question of an edit (BT-7507)", fun put_back_keeps_turn/0},
+        {"put-back-entries brings an edit back with the try on top of it (BT-7507)", fun() ->
+            with_workspace_callback(fun put_back_under_a_try/0)
+        end},
         {"revert-method rejects an unrecognised side", fun revert_bad_side/0},
         {"reload-file refuses absolute, escaping and non-.bt paths", fun reload_file_bad_paths/0},
         {"reload-file of a missing file is a structured error", fun reload_file_missing/0},
@@ -842,6 +845,43 @@ put_back_keeps_turn() ->
     ?assertEqual([], Turns()),
     {value, #{<<"put_back">> := 1}} = request(<<"put-back-entries">>, #{<<"seqs">> => Seqs}),
     ?assertEqual([<<"a question">>], Turns()).
+
+%% A save writes the edit, not the try.
+put_back_under_a_try() ->
+    Name = <<"EditOpsPutBackTry">>,
+    define_class(Name),
+    save_as(Name, <<"v">>, <<"5">>, <<"agent">>),
+    save_as(Name, <<"v">>, <<"6">>, <<"agent">>),
+    Try = #{
+        <<"class">> => Name,
+        <<"selector">> => <<"v">>,
+        <<"author">> => <<"someone">>,
+        <<"author_kind">> => <<"agent">>
+    },
+    [{ok, _, _, _} = request(<<"try-method">>, Try#{<<"source">> => B}) || B <- [<<"7">>, <<"8">>]],
+    Tried = version(Name, <<"instance">>, <<"v">>),
+    Pending = fun() ->
+        {value, #{<<"entries">> := Entries}} = request(<<"changes">>, #{}),
+        [
+            Intent
+         || #{<<"seq">> := Seq, <<"intent">> := Intent} <- Entries,
+            lists:member(Seq, agent_seqs(Name))
+        ]
+    end,
+    Seqs = agent_seqs(Name),
+    {value, #{<<"left">> := []}} = request(<<"revert-entries">>, #{<<"seqs">> => Seqs}),
+    ?assertEqual([], Pending()),
+    ?assertEqual(
+        {value, #{<<"put_back">> => 1, <<"left">> => []}},
+        request(<<"put-back-entries">>, #{<<"seqs">> => Seqs})
+    ),
+    ?assertEqual([<<"durable">>, <<"ephemeral">>], Pending()),
+    ?assertEqual(Tried, version(Name, <<"instance">>, <<"v">>)),
+    %% Without the try, the last edit under it is there.
+    [_, Again] = agent_seqs(Name),
+    {value, _} = request(<<"revert-entries">>, #{<<"seqs">> => [Again]}),
+    ?assertEqual([<<"durable">>], Pending()),
+    ?assertNotEqual(Tried, version(Name, <<"instance">>, <<"v">>)).
 
 save_as(Name, Selector, Body, Kind) ->
     {value, _} = request(<<"save-method">>, #{
