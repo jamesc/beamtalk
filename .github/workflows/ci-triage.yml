@@ -172,6 +172,9 @@ jobs:
       # is the job's read-only github.token, passed explicitly so claude-code-action
       # never mints its write-capable App token via OIDC (id-token: write is for the
       # Claude OAuth exchange only). A write attempt gets 403.
+      # When our issues are on GitHub, the answer is public, and `gh` and `git` are left out:
+      # their options print the keys, send them away or write files. `bt-ci triage read`
+      # stands in, which takes no options.
       - name: Triage with Claude
         id: triage
         uses: ./.triage-config/.github/actions/claude-triage
@@ -184,7 +187,7 @@ jobs:
           prompt: ${{ steps.load_prompt.outputs.prompt }}
           max-turns: "40"
           artifact-name: ci-triage-execution-${{ github.run_id }}
-          allowed-tools: "Read,Grep,Glob,Bash(gh run list:*),Bash(gh run view:*),Bash(gh pr list:*),Bash(gh pr view:*),Bash(gh api repos/${{ github.repository }}/actions/runs/:*),Bash(gh api repos/${{ github.repository }}/actions/jobs/:*),Bash(gh api repos/${{ github.repository }}/commits/:*),Bash(gh api repos/${{ github.repository }}/pulls/:*),Bash(git log:*),Bash(git show:*),Bash(git diff:*),Bash(git status:*),Bash(ls:*)"
+          allowed-tools: "Read,Grep,Glob,${{ steps.load_prompt.outputs.tracker == 'linear' && format('Bash(gh run list:*),Bash(gh run view:*),Bash(gh pr list:*),Bash(gh pr view:*),Bash(gh api repos/{0}/actions/runs/:*),Bash(gh api repos/{0}/actions/jobs/:*),Bash(gh api repos/{0}/commits/:*),Bash(gh api repos/{0}/pulls/:*),Bash(git log:*),Bash(git show:*),Bash(git diff:*),Bash(git status:*)', github.repository) || 'Bash(python3 .triage-config/scripts/ci/bt-ci triage read:*)' }},Bash(ls:*)"
 
       - name: Add to job summary
         if: always()

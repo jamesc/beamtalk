@@ -33,11 +33,12 @@ class FakeGitHub:
     """Call it in place of subprocess.run. `writes` has every request that changes something."""
 
     def __init__(self, *issues: dict[str, Any], labels: tuple[str, ...] = (), lists: dict[str, list[Any]] | None = None,
-                 broken: str = "") -> None:
+                 broken: str = "", answers: dict[str, Any] | None = None) -> None:
         self.issues = {i["number"]: i for i in issues}
         self.labels = [{"name": n} for n in labels]
         self.lists = lists or {}  # "/issues/1/timeline" -> entries
         self.broken = broken
+        self.answers = answers or {}  # "/pulls/1" -> what isn't a list, also with its query
         self.asked: list[str] = []
         self.writes: list[tuple[str, str, Any]] = []
 
@@ -73,6 +74,8 @@ class FakeGitHub:
         return {}
 
     def read(self, path: str) -> Any:
+        if path in self.answers:
+            return self.answers[path]
         path, _, query = path.partition("?")
         if path.startswith("/collaborators/"):
             role = ROLES.get(unquote(path.split("/")[2]))

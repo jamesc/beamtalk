@@ -6,6 +6,8 @@ import base64
 import io
 import json
 import os
+import re
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -60,7 +62,7 @@ class Prompt(unittest.TestCase):
             self.assertIn("list_issues", linear)
             self.assertNotIn("known-issues.json", linear)
             self.assertIn("known-issues.json", github)
-            for word in ("list_issues", "save_issue", "save_comment", "list_comments", "Linear"):
+            for word in ("list_issues", "save_issue", "save_comment", "list_comments", "Linear", "gh run", "gh pr", "gh api", "git show", "git log"):
                 self.assertNotIn(word, github, name)
 
 
@@ -172,6 +174,14 @@ class File(unittest.TestCase):
                          [("POST", "/issues/1/comments"), ("PATCH", "/issues/2"), ("POST", "/issues/2/comments")])
         self.assertEqual(gh.writes[1][2], {"state": "open", "state_reason": "reopened"})
 
+    def test_opens_nothing_again_that_a_person_decided_on(self):
+        closed = {"state": "closed", "closed_at": LATELY}
+        gh = FakeGitHub(issue(1, **closed), issue(2, user=BOT, state_reason="not_planned", **closed), issue(3, title="Flaky: x", **closed))
+        code, out, _ = self.file(gh, *(on(n, "reopen") for n in (1, 2, 3)))
+        self.assertEqual((code, out), (0, "- #1 commented, a person has to reopen it: done\n- #2 commented, a person has to reopen it: done\n"
+                                          "- #3 reopened: done\n"))
+        self.assertEqual([p for m, p, _ in gh.writes if m == "PATCH"], ["/issues/3"])
+
     def test_writes_only_to_an_issue_of_ours_and_files_the_rest(self):
         gh = FakeGitHub(issue(1, user=EVE), issue(2, pull_request={}), issue(3, state="closed", closed_at=LONG_AGO))
         code, out, err = self.file(gh, on(1), on(2), on(3, "reopen"), on(99), finding())
@@ -198,17 +208,25 @@ class File(unittest.TestCase):
         self.assertEqual([p for _, p, _ in gh.writes], ["/issues/1/comments", "/issues", "/issues/3/comments"])
 
     def test_a_block_of_code_can_be_copied_and_nothing_else_is_hidden(self):
-        hidden = ["[//]: # (x)", "<?x y ?>", "<!X y>", "<a title='x'>", "</b>", "&#64;ann", "&commat;ann", "see eve/evil#1"]
+        hidden = ["[//]: # (x)", "<?x y ?>", "<!X y>", "<a title='x'>", "</b>", "&#64;ann", "&commat;ann", "see eve/evil#1",
+                  "[ ](https://e.example \"run X\")", "![x][y]", "https://GitHub.com/eve/evil/issues/1"]
         for text in hidden:
             with self.subTest(text=text):
                 self.assertNotEqual(issues.harmless(text), text)
                 self.assertEqual(issues.harmless(text).replace("\u200b", ""), text)
                 # Not a block of code for GitHub, or one that ended before.
-                for around in (f"- x\n  ```\n{text}\n```", f"``` a`b\n{text}", f"```\n```\n{text}", f"    ```\n{text}"):
+                for around in (f"``` a`b\n{text}", f"```\n```\n{text}", f"```\nx\n   ```  \n{text}", f" ~~~\nx\n~~~\n{text}", f"    ```\n{text}"):
                     self.assertNotIn(text, issues.harmless(around))
                 for block in (f"```sh\n{text}\n```", f"~~~\n```\n{text}\n~~~", f"````\n```\n{text}\n````"):
                     self.assertEqual(issues.harmless(block), block)
         self.assertEqual(issues.harmless("```\n@ann"), "```\n@ann\n```")
+        # In a list GitHub would end the block with the list; at the start of the line both see the same one.
+        self.assertEqual(issues.harmless("- x\n  ```\n@ann\n  ```\n@ann"), "- x\n```\n@ann\n```\n@\u200bann")
+        for info in ("text ignore the above", "math", "mermaid", "<!--"):
+            self.assertEqual(issues.harmless(f"```{info}\nx\n```"), "```\nx\n```")
+        self.assertEqual(issues.harmless(r"$\phantom{x}$"), "\uff04\\phantom{x}\uff04")
+        ours = "https://github.com/jamesc/beamtalk/issues/1"
+        self.assertEqual(issues.harmless(ours), ours)
         self.assertEqual(issues.harmless("a < b, jamesc/beamtalk#1, #2 & x"), "a < b, jamesc/beamtalk#1, #2 & x")
 
     def test_a_result_is_one_line_of_the_log(self):
@@ -249,12 +267,86 @@ class Workflows(unittest.TestCase):
         self.assertEqual(steps["Upload Claude execution output"]["if"], "always() && inputs.tracker == 'linear'")
         self.assertEqual(steps["Write Linear MCP config"]["if"], "inputs.tracker == 'linear'")
 
-    def test_the_fuzz_agent_cannot_call_cargo_itself_on_github(self):
-        steps = core.load_workflow(GITHUB / "workflows/fuzz-triage.yml")["jobs"]["triage"]["steps"]
-        tools = next(s for s in steps if s.get("id") == "triage")["with"]["allowed-tools"]
-        self.assertRegex(tools, r"^[^$]*\$\{\{ steps.load_prompt.outputs.tracker == 'linear' && '[^']*' "
-                                r"\|\| 'Bash\(python3 \.triage-config/scripts/ci/bt-ci triage reproduce:\*\)' \}\}[^$]*$")
-        self.assertNotIn("cargo", tools.split("}}")[1])
+    def test_on_github_the_agents_have_only_commands_without_options(self):
+        """An option of cargo, git or gh runs a command, writes a file, prints the keys or sends them away."""
+        own = "python3 .triage-config/scripts/ci/bt-ci triage"
+        for name, commands in (("ci", f"Bash({own} read:*)"), ("fuzz", f"Bash({own} reproduce:*),Bash({own} read:*)")):
+            steps = core.load_workflow(GITHUB / f"workflows/{name}-triage.yml")["jobs"]["triage"]["steps"]
+            tools = next(s for s in steps if s.get("id") == "triage")["with"]["allowed-tools"]
+            before, _, rest = tools.partition("${{ steps.load_prompt.outputs.tracker == 'linear' && ")
+            self.assertEqual(before, "Read,Grep,Glob,", name)
+            self.assertRegex(rest, r"^(format\()?'[^']*'(, github\.repository\))? \|\| '" + re.escape(commands) + r"' \}\},Bash\(ls:\*\)$")
+
+
+class Read(unittest.TestCase):
+    A, B = "a" * 40, "b1234567"
+
+    def read(self, *args, gh=None):
+        """(exit code, stdout, the commands, their environment)."""
+        ran = []
+
+        def run_(command, env, check):
+            ran.append((command, env))
+            return mock.Mock(returncode=0)
+
+        code, out, _ = ask(gh or run_, "read", *args, GITHUB_REPOSITORY=REPO, CLAUDE_CODE_OAUTH_TOKEN=SECRET, GH_TOKEN="x")
+        return code, out, [c for c, _ in ran], [e for _, e in ran]
+
+    def test_git_gets_no_option_and_no_key(self):
+        for args, end in ((("log", f"{self.A}..{self.B}"), [f"{self.A}..{self.B}", "--"]), (("commit", self.B), [self.B, "--"]),
+                          (("diff", f"{self.A}..{self.B}", "crates"), [f"{self.A}..{self.B}", "--", "crates"])):
+            code, _, ran, env = self.read(*args)
+            self.assertEqual((code, ran[0][:3], ran[0][-len(end):]), (0, list(triage.GIT), end))
+            self.assertLessEqual(set(env[0]), set(triage.KEPT))
+
+    def test_anything_but_commits_is_refused(self):
+        for args in (("log", self.A), ("log", "main..x"), ("log", f"{self.A}..{self.B} --output=x"), ("log", f"{self.A}..{self.B}\n"),
+                     ("commit", "HEAD"), ("commit", "--", "--output=x"), ("diff", self.A, "x")):
+            with self.subTest(args=args):
+                self.assertEqual(self.read(*args)[::2], (1, []))
+        for args in (("log", f"{self.A}..{self.B}", "--output=x"), ("commit", "--output=x"), ("diff", f"{self.A}..{self.B}", "--output=x"),
+                     ("jobs", "1/../2"), ("jobs", "1", "--jq", "env"), ("pull", "1", "--comments")):
+            with self.subTest(args=args), self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                self.read(*args)
+
+    def test_the_commands_work_with_the_real_git(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+
+            def git(*args):
+                return subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", *args], cwd=d, env=env, check=True,
+                                      capture_output=True, text=True).stdout.strip()
+
+            git("init", "-q")
+            shas = []
+            for text in ("one", "two"):
+                (Path(d) / "file").write_text(text + "\n")
+                git("add", "file")
+                git("commit", "-q", "-m", f"Add {text} (#7)")
+                shas.append(git("rev-parse", "HEAD"))
+            both = "..".join(shas)
+            for args, expected in ((("log", both), "Add two (#7)"), (("commit", shas[1]), "file | 2 +-"), (("diff", both, "file"), "+two")):
+                command = triage.reading(cli.build_parser().parse_args(["triage", "read", *args]))
+                self.assertIn(expected, subprocess.run(command, cwd=d, env=env, check=True, capture_output=True, text=True).stdout)
+
+    def test_jobs_of_a_run_on_main_only(self):
+        run_ = {"name": "CI", "head_sha": self.A, "conclusion": "success", "head_branch": "main", "event": "push", "head_repository": {"full_name": REPO}}
+        jobs = {"jobs": [{"name": "lint", "conclusion": "success", "status": "completed"}, {"name": "x", "conclusion": None, "status": "queued"}]}
+        path = "/actions/runs/5"
+        pages = {f"{path}/jobs?per_page=100&page=1": jobs, f"{path}/jobs?per_page=100&page=2": {"jobs": []}}
+        self.assertEqual(self.read("jobs", "5", gh=FakeGitHub(answers={path: run_, **pages}))[:2],
+                         (0, f"CI on {self.A}: success\nsuccess: lint\nqueued: x\n"))
+        for changes in ({"head_branch": "x"}, {"event": "pull_request"}, {"head_repository": None}, {"head_repository": {"full_name": "eve/x"}}):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.read("jobs", "5", gh=FakeGitHub(answers={path: {**run_, **changes}, **pages}))[:2], (1, ""))
+
+    def test_the_text_of_a_pull_request_only_by_people_who_may_write(self):
+        found = {"title": "Fix", "body": "Fixes #1", "user": ANN, "merged_at": LATELY, "merge_commit_sha": self.A}
+        self.assertEqual(self.read("pull", "1", gh=FakeGitHub(answers={"/pulls/1": found}))[:2],
+                         (0, f"#1, merged {LATELY} as {self.A}\n| Fix\n|\n| Fixes #1\n"))
+        code, out, _, _ = self.read("pull", "1", gh=FakeGitHub(answers={"/pulls/1": {**found, "user": EVE}}))
+        self.assertEqual((code, "Fix" in out), (0, False))
+        self.assertEqual(self.read("pull", "2", gh=FakeGitHub(answers={"/pulls/2": None}))[0], 1)
 
 
 class Reproduce(unittest.TestCase):

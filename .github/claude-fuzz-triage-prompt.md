@@ -48,6 +48,8 @@ A run can fail in several jobs. Triage each failed job separately.
    - `python3 .triage-config/scripts/ci/bt-ci triage reproduce fuzz --toolchain nightly-2026-11-10 <target> triage/artifacts/<dir>/<file>`
      (with `--tmin` before the target to minimise). It stops an input that takes over 60 seconds.
    - `python3 .triage-config/scripts/ci/bt-ci triage reproduce test <crate> <name of the test>`
+   `git` is denied too. `python3 .triage-config/scripts/ci/bt-ci triage read` stands in, without options: `log <sha>..<sha>`,
+   `commit <sha>`, `diff <sha>..<sha> <path>`, `jobs <run id>`.
    In the issue, give the plain command, `cargo +nightly-2026-11-10 fuzz run <target> <file>` or `cargo test -p <crate> <name>`.
    If it does not reproduce, say so; that itself is a finding (flaky, nondeterministic,
    input-dependent or already fixed).

@@ -13,6 +13,9 @@ and `file`, in a job without an agent, checks each finding again and files it.
                                   by people who may write to the repository and by our own workflows
   reproduce fuzz TARGET FILE      run one fuzz input (--tmin: make it smaller) or one test, without the keys
   reproduce test CRATE NAME       of this job and with no other argument: with free arguments cargo runs any command
+  read log A..B | commit SHA      what happened in the repository, for the agent: it gets neither `git` nor
+  read diff A..B PATH             `gh`, as an option of theirs writes files (`git log --output`), prints the
+  read jobs RUN | pull NUMBER     keys (`gh --jq env`) or sends them away (`gh api --hostname`)
   split --execution FILE          the agent's findings into $GITHUB_OUTPUT: `findings`, without those
                                   about security, and `held`, their number
   file --run-url U --workflow W   file, comment or reopen, from the findings in $FINDINGS; exits 1 if
@@ -242,9 +245,13 @@ def file_one(repo: Repo, finding: Json, footer: str, own: list[Json], now: datet
     if issue is None or "pull_request" in issue or not issues.stays(repo, issue["user"]) \
             or not (issue["state"] == "open" or closed_lately(issue, now)):
         raise IssueError(f"#{number} is not an issue that triage may write to")
-    if action == "reopen" and issue["state"] != "open":
-        repo.call(f"/issues/{number}", "PATCH", {"state": "open", "state_reason": "reopened"})
-    return comment_on(repo, number, body, "reopened" if action == "reopen" else "commented", result)
+    if action == "comment" or issue["state"] == "open":
+        return comment_on(repo, number, body, "commented", result)
+    # What a person wrote, or closed as not planned, a person opens again.
+    if issue.get("state_reason") == "not_planned" or not (by_bot(issue["user"]) or issue["title"].startswith("Flaky:")):
+        return comment_on(repo, number, body, "commented, a person has to reopen it", result)
+    repo.call(f"/issues/{number}", "PATCH", {"state": "open", "state_reason": "reopened"})
+    return comment_on(repo, number, body, "reopened", result)
 
 
 def same(there: str | None, body: str) -> bool:
@@ -256,6 +263,52 @@ def comment_on(repo: Repo, number: int, body: str, done: str, result: str) -> st
         return f"#{number} has the comment already: {result}"
     repo.call(f"/issues/{number}/comments", "POST", {"body": body})
     return f"#{number} {done}: {result}"
+
+
+# ─── Reading ────────────────────────────────────────────────────────────────
+
+
+SHA = "[0-9a-f]{7,40}"
+RANGE_RE = re.compile(rf"{SHA}\.\.{SHA}")
+SHA_RE = re.compile(SHA)
+GIT = ("git", "--no-pager", "--literal-pathspecs")
+SHOWN = ("--no-ext-diff", "--no-textconv", "--no-color")
+MAX_COMMITS = 300
+
+
+def reading(args: argparse.Namespace) -> list[str]:
+    """The git command for `read log`, `commit` or `diff`. Nothing in the arguments can be an option of git."""
+    revision = args.commit if args.what == "commit" else args.range
+    if not (SHA_RE if args.what == "commit" else RANGE_RE).fullmatch(revision):
+        raise IssueError("a commit is 7 to 40 hex digits, and a range is two of them with .. between")
+    if args.what == "log":
+        return [*GIT, "log", "--no-color", f"--max-count={MAX_COMMITS}", "--format=%h %cI %s", revision, "--"]
+    if args.what == "commit":
+        return [*GIT, "show", *SHOWN, "--stat=200", "--format=%H%ncommitted %cI%n%n%B", revision, "--"]
+    return [*GIT, "diff", *SHOWN, revision, "--", args.path]
+
+
+def jobs_of(repo: Repo, number: int) -> list[str]:
+    run_ = repo.call(f"/actions/runs/{number}")
+    if run_ is None or run_["head_branch"] != "main" or run_["event"] == "pull_request" \
+            or (run_["head_repository"] or {}).get("full_name") != repo.name:
+        raise IssueError(f"{number} is no run of main")
+    lines, page = [f"{plain(run_['name'])} on {run_['head_sha']}: {run_['conclusion']}"], 1
+    while jobs := (repo.call(f"/actions/runs/{number}/jobs?per_page=100&page={page}") or {}).get("jobs"):
+        lines += [f"{job['conclusion'] or job['status']}: {plain(job['name'])}" for job in jobs]
+        page += 1
+    return lines
+
+
+def pull(repo: Repo, number: int) -> list[str]:
+    """A pull request's title and text, if its author may write here. Never the comments, which anybody writes."""
+    found = repo.call(f"/pulls/{number}")
+    if found is None:
+        raise IssueError(f"there is no pull request {number}")
+    merged = f"merged {found['merged_at']} as {found['merge_commit_sha']}" if found.get("merged_at") else "not merged"
+    if not issues.stays(repo, found["user"]):
+        return [f"#{number}, {merged}, by somebody from outside: its text isn't shown"]
+    return [f"#{number}, {merged}", *issues.quoted(found["title"]), "|", *issues.quoted(found.get("body"))]
 
 
 # ─── Reproducing ────────────────────────────────────────────────────────────
@@ -299,6 +352,14 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     test = what.add_parser("test")
     test.add_argument("crate")
     test.add_argument("name")
+    look = sub.add_parser("read").add_subparsers(dest="what", required=True)
+    look.add_parser("log").add_argument("range")
+    look.add_parser("commit").add_argument("commit")
+    diff = look.add_parser("diff")
+    diff.add_argument("range")
+    diff.add_argument("path")
+    look.add_parser("jobs").add_argument("number", type=int)
+    look.add_parser("pull").add_argument("number", type=int)
     part = sub.add_parser("split")
     part.add_argument("--execution", required=True)
     part.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
@@ -321,8 +382,13 @@ def run(args: argparse.Namespace, gh: core.GhRunner = subprocess.run, now: datet
             known, strangers = known_issues(Repo(args.repo, gh), now)
             Path(args.out).write_text(json.dumps(known, indent=1, ensure_ascii=False), encoding="utf-8")
             core.out(f"{len(known)} known issues, {strangers} by others left out")
-        elif args.cmd == "reproduce":
+        elif args.cmd == "read" and args.what in ("jobs", "pull"):
+            repo = Repo(os.environ.get("GITHUB_REPOSITORY") or issues.DEFAULT_REPO, gh)
+            core.out(*(jobs_of if args.what == "jobs" else pull)(repo, args.number))
+        elif args.cmd in ("read", "reproduce"):
             env = {name: value for name, value in os.environ.items() if name in KEPT}
+            if args.cmd == "read":
+                return int(gh(reading(args), env=env, check=False).returncode)
             return int(gh(reproduction(args, Path.cwd()), env=env, check=False).returncode)
         elif args.cmd == "split":
             answer = answer_in(json.loads(Path(args.execution).read_text(encoding="utf-8")))

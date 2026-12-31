@@ -58,10 +58,17 @@ jobs:
       GH_TOKEN: ${{ github.token }}
 
     steps:
+      # A dispatch takes any run id, and the agent below runs the code of its commit.
       - name: Resolve the failed run's commit
         id: run
         run: |
-          sha=$(gh api "repos/${{ github.repository }}/actions/runs/${RUN_ID}" --jq .head_sha)
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" \
+            --jq '[.head_sha, .name, .event, .head_repository.full_name] | @tsv' > "${RUNNER_TEMP}/run.tsv"
+          IFS=$'\t' read -r sha name event repo < "${RUNNER_TEMP}/run.tsv"
+          if [ "${name}" != "Nightly Fuzzing" ] || [ "${event}" = "pull_request" ] || [ "${repo}" != "${GITHUB_REPOSITORY}" ]; then
+            echo "::error::Run ${RUN_ID} is not a fuzzing run of ${GITHUB_REPOSITORY} (workflow=${name} event=${event} repo=${repo}); refusing to triage."
+            exit 1
+          fi
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
 
       # The code under test: the commit the nightly run failed on.
@@ -149,6 +156,7 @@ jobs:
       # it answers with findings, and the job `file` files them.
       # It then reproduces with `bt-ci triage reproduce` alone, which takes no other argument
       # of cargo (`--config` would run any command) and hands on no key.
+      # `git` is left out as well, since `git log --output` writes files: `bt-ci triage read` stands in.
       # Not allowed: Write/Edit, cat/find/head/
       # tail or other shell, env-prefixed commands, git writes, the web. Those
       # cargo subcommands run this repo's code (the checked-out commit, which
@@ -169,7 +177,7 @@ jobs:
           github-token: ${{ github.token }}
           prompt: ${{ steps.load_prompt.outputs.prompt }}
           artifact-name: fuzz-triage-execution-${{ github.run_id }}
-          allowed-tools: "Read,Grep,Glob,${{ steps.load_prompt.outputs.tracker == 'linear' && 'Bash(cargo +nightly-2026-11-10 fuzz:*),Bash(cargo fuzz:*),Bash(cargo test:*),Bash(cargo build:*)' || 'Bash(python3 .triage-config/scripts/ci/bt-ci triage reproduce:*)' }},Bash(git log:*),Bash(git show:*),Bash(git status:*),Bash(ls:*)"
+          allowed-tools: "Read,Grep,Glob,${{ steps.load_prompt.outputs.tracker == 'linear' && 'Bash(cargo +nightly-2026-11-10 fuzz:*),Bash(cargo fuzz:*),Bash(cargo test:*),Bash(cargo build:*),Bash(git log:*),Bash(git show:*),Bash(git status:*)' || 'Bash(python3 .triage-config/scripts/ci/bt-ci triage reproduce:*),Bash(python3 .triage-config/scripts/ci/bt-ci triage read:*)' }},Bash(ls:*)"
 
       - name: Add to job summary
         if: always()
