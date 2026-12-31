@@ -73,8 +73,10 @@ start(SpecFile, Mark, Listener) ->
         max_output => ?MAX_OUTPUT,
         env => #{<<"ERL_CRASH_DUMP_BYTES">> => <<"0">>},
         on_output => fun
-            (stdout, Data) -> put(Pending, lines(Data, get(Pending), Mark, Hear));
-            (stderr, Data) -> ?LOG_INFO("test node: ~ts", [text(Data)], #{domain => [beamtalk, runtime]})
+            (stdout, Data) ->
+                put(Pending, lines(Data, get(Pending), Mark, Hear));
+            (stderr, Data) ->
+                ?LOG_INFO("test node: ~ts", [text(Data)], #{domain => [beamtalk, runtime]})
         end
     },
     try beamtalk_exec_port:run(erl(), arguments(SpecFile), in_project(Options)) of

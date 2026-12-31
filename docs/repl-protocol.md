@@ -1171,7 +1171,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `package-readme` | `package` | — | `always` | `read` | `beamtalk_repl_ops_tools` |
 | `test` | — | `class`, `file`, `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `test-all` | — | `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
-| `start-tests` | `run` | `class`, `file`, `program`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay`, `stop_with_connection` | `workspace` | `change` | `beamtalk_repl_ops_test_runs` |
+| `start-tests` | `run` | `class`, `file`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay`, `program`, `stop_with_connection` | `workspace` | `change` | `beamtalk_repl_ops_test_runs` |
 | `test-runs` | — | `number`, `wait` | `workspace` | `read` | `beamtalk_repl_ops_test_runs` |
 | `list-tests` | — | — | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `project-tests` | `kind` | `selector`, `class` | `workspace` | `read` | `beamtalk_repl_ops_test_files` |
