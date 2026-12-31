@@ -790,7 +790,8 @@ Without it, that is `own` while the project's application runs in the workspace,
 - `own`: in a second node that the workspace starts for the run. It has the same code and classes as
   the workspace, changes that are not saved included, and the project's native packages are started,
   but not its application. What is outside a node is still shared: a port that the running application
-  listens on is taken. `Transcript` output of the tests goes to the workspace's, and their log to
+  listens on is taken, and the home directory and the files are the same. If a class of the project
+  can't be loaded there, the run ends as `failed`. `Transcript` output of the tests goes to the workspace's, and their log to
   `workspace.log`. A test that ends the node, or a node that can't start, ends the run as `failed`.
   In this node the tests are run as `test` runs them, so a cast to an actor without a method for it
   fails no test.
