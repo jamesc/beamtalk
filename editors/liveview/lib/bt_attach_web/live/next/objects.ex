@@ -162,6 +162,8 @@ defmodule BtAttachWeb.Live.Next.Objects do
     do: update(socket, :runs_flipped, &Running.flip(&1, key, q))
 
   @doc "List what the runtime itself runs, too, or no longer."
+  def toggle_system(%{assigns: %{session_pid: nil}} = socket), do: socket
+
   def toggle_system(socket),
     do: socket |> update(:system_processes, &(not &1)) |> load_actors()
 

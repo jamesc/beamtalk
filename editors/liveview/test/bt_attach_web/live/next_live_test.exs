@@ -2500,6 +2500,17 @@ defmodule BtAttachWeb.NextLiveTest do
       assert Objects.pause(:actors, 10_000) == 60_000
     end
 
+    # A click can be on its way when the connection goes, after a read that failed.
+    test "the system's actors aren't asked for without a session", %{conn: conn} do
+      view = open(conn, "/next/objects")
+      Stub.fail_running({:error, :unreachable})
+      send(view.pid, :next_actors)
+      assert has_element?(view, "#page .trouble")
+      lose_session(view)
+      render_click(view, "system_processes")
+      assert Process.alive?(view.pid)
+    end
+
     test "the page of the processes leads to the overview", %{conn: conn} do
       assert {:error, {:live_redirect, %{to: "/next/objects"}}} = live(conn, "/next/processes")
       view = open(conn, "/next")
