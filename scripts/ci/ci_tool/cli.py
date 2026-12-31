@@ -3,12 +3,14 @@
 """`bt-ci` command line: one subcommand per module that has `add_arguments` and `run`."""
 
 import argparse
+import io
+import sys
 from types import ModuleType
 from typing import Sequence
 
 from . import (cache_keys, ci_budget, ci_ok, ci_recipes, ci_table, code_filter, core, dependabot, hold_workflow_files,
-               nextest_partition, otp_window_green, promote_verify, prune_dev_images, prune_nightly_images, rolling_not_older,
-               tag_can_move, version_ahead, workflow_paths)
+               issues, nextest_partition, otp_window_green, promote_verify, prune_dev_images, prune_nightly_images,
+               rolling_not_older, tag_can_move, version_ahead, workflow_paths)
 
 SUBCOMMANDS: dict[str, tuple[ModuleType, str]] = {
     "cache-keys": (cache_keys, "every cache restore-keys entry is a prefix of its key"),
@@ -19,6 +21,7 @@ SUBCOMMANDS: dict[str, tuple[ModuleType, str]] = {
     "code-filter": (code_filter, "print true when a changed path (stdin) is code for ci.yml"),
     "dependabot": (dependabot, "every composite action directory is listed in dependabot.yml"),
     "hold-workflow-files": (hold_workflow_files, "keep a rolling build's workflow files on a branch until its tag moved"),
+    "issues": (issues, "where our issues are, their labels, and who may start work on one"),
     "nextest-partition": (nextest_partition, "nextest shards cover every test exactly once"),
     "otp-window-green": (otp_window_green, "has a commit passed the BEAM suites on every OTP in the window"),
     "promote-verify": (promote_verify, "verify a release candidate before promote.yml promotes it"),
@@ -40,10 +43,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str]) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):  # on Windows a redirected one can't write every character
+            stream.reconfigure(encoding="utf-8")
     args = build_parser().parse_args(argv)
     code: int = SUBCOMMANDS[args.command][0].run(args)
     return code
 
 
 if __name__ == "__main__":  # pragma: no cover
-    raise SystemExit(main(list(__import__("sys").argv[1:])))
+    raise SystemExit(main(list(sys.argv[1:])))
