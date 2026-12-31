@@ -74,8 +74,10 @@ defmodule BtAttachWeb.Live.Next.ProjectApplication do
   attr :application, :map, required: true
   attr :error, :string, required: true, doc: "why the request itself failed, if it did"
   attr :owner, :boolean, required: true
+  attr :home, :boolean, required: true, doc: "whether this is the first page"
 
-  # A narrow window has the first sentence and the button only, and the rest below "More".
+  # A narrow window has it on the first page only: there the first sentence and the button, and
+  # the rest below "More".
   def banner(assigns) do
     {first, rest} = why(assigns.application)
     starting = assigns.application.state == "starting"
@@ -89,7 +91,7 @@ defmodule BtAttachWeb.Live.Next.ProjectApplication do
       )
 
     ~H"""
-    <section class="banner app" aria-label="The application">
+    <section class={["banner app", !@home && "on-wide"]} aria-label="The application">
       <p :if={@application.state == "starting"} role="status">The application is starting…</p>
       <p :if={@application.state != "starting"} class="why" role="status">
         <strong>{title(@application.state)}</strong> {@first}

@@ -1421,6 +1421,7 @@ dev_runtime_test_() ->
                 fun walk_mixed_chain_unary_class_transition/0},
             {"walk_mixed_chain_class first hop transitions to instance",
                 fun walk_mixed_chain_class_first_hop_instance/0},
+            {"complete takes the class that `self` is", fun complete_after_self/0},
             {"resolve_chain_type instance chain via registry",
                 fun resolve_chain_type_instance_chain/0},
             {"expression completion empty prefix lists all instance methods",
@@ -1606,6 +1607,26 @@ resolve_chain_type_instance_chain() ->
         {ok, 'WidgetDev', instance},
         beamtalk_repl_ops_dev_complete:resolve_chain_type(<<"WidgetDev create next">>, #{})
     ).
+
+complete_after_self() ->
+    Complete = fun(Code, More) ->
+        {completions, Offered} = beamtalk_repl_ops_dev:handle_term(
+            <<"complete">>,
+            More#{<<"code">> => Code, <<"cursor">> => 1},
+            beamtalk_test_repl:make_msg(<<"complete">>, <<"c-self">>, undefined),
+            self()
+        ),
+        Offered
+    end,
+    Instance = #{<<"class">> => <<"WidgetDev">>, <<"side">> => <<"instance">>},
+    Class = #{<<"class">> => <<"WidgetDev">>, <<"side">> => <<"class">>},
+    ?assert(lists:member(<<"next">>, Complete(<<"self ne">>, Instance))),
+    ?assertNot(lists:member(<<"create">>, Complete(<<"self ">>, Instance))),
+    ?assert(lists:member(<<"create">>, Complete(<<"self cr">>, Class))),
+    %% After what the first message answers, too.
+    ?assert(lists:member(<<"next">>, Complete(<<"self create ne">>, Class))),
+    %% Without it, `self` is a name like any other.
+    ?assertEqual([], Complete(<<"self ne">>, #{})).
 
 test_op_known_class_returns_response() ->
     %% WidgetDev is a real registered class atom (so safe_to_existing_atom

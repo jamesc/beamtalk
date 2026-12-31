@@ -348,7 +348,7 @@ defmodule BtAttach.FacadeParityTest do
       end
     end
 
-    test "the only ops that skip the check are subscriptions, session bindings, lending, crashes and kept runs" do
+    test "the only ops that skip the check are subscriptions, session bindings, lending, crashes, what runs, kept runs and a message to an object" do
       unchecked =
         for op <- Facade.ops(), not is_list(Facade.wire_ops(op)), do: op
 
@@ -356,7 +356,18 @@ defmodule BtAttach.FacadeParityTest do
       subscriptions = for op <- unchecked, String.contains?(to_string(op), "subscribe"), do: op
 
       assert Enum.sort(unchecked -- subscriptions) ==
-               [:bindings, :crashes, :forget_runs, :keep_run, :kept_runs, :lend, :name_term],
+               [
+                 :bindings,
+                 :crashes,
+                 :forget_runs,
+                 :keep_run,
+                 :kept_runs,
+                 :lend,
+                 :name_term,
+                 :running,
+                 :running_system,
+                 :send_message
+               ],
              "a new op skips the table check; give it a wire operation if it has one"
     end
 

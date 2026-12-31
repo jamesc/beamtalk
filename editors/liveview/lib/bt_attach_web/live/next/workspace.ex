@@ -31,6 +31,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.RequestContext
+  alias BtAttachWeb.Live.Values
 
   # The most entries the list keeps, and the most of one text it shows.
   @kept 200
@@ -344,7 +345,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   end
 
   # The address of its page.
-  defp address(pid), do: Paths.object([pid |> pid_text() |> String.slice(1..-2//1)])
+  defp address(pid), do: Paths.object([pid |> pid_text() |> Values.pid()])
 
   attr :entry, :map, required: true
   attr :rows, :list, required: true, doc: "the classes a documentation can link to"

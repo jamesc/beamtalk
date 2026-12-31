@@ -89,6 +89,7 @@ timeout-guarded `sys:get_status/1` fetch — never called during snapshotting.
     guarded_state/1,
     guarded_state/2,
     infra_deny_list/0,
+    supervisor_class/1,
     %% Node / tree accessors consumed by the SupervisionNode & SupervisionTree
     %% stdlib classes.
     enrich/1,
@@ -974,14 +975,22 @@ beamtalk_supervisor_class(Pid, Id) ->
         true ->
             {ok, Id};
         false ->
-            case class_name_for_module(supervisor_callback_module(Pid)) of
-                nil ->
-                    error;
-                ClassName ->
-                    case beamtalk_supervisor:is_supervisor(ClassName) of
-                        true -> {ok, ClassName};
-                        false -> error
-                    end
+            supervisor_class(supervisor_callback_module(Pid))
+    end.
+
+-doc """
+The `Supervisor`/`DynamicSupervisor` class whose code `Module`, the callback module of an OTP
+supervisor, is, or `error` if it is not Beamtalk's.
+""".
+-spec supervisor_class(module() | nil) -> {ok, atom()} | error.
+supervisor_class(Module) ->
+    case class_name_for_module(Module) of
+        nil ->
+            error;
+        ClassName ->
+            case beamtalk_supervisor:is_supervisor(ClassName) of
+                true -> {ok, ClassName};
+                false -> error
             end
     end.
 

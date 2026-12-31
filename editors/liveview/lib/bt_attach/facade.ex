@@ -82,6 +82,8 @@ defmodule BtAttach.Facade do
     bindings: :read,
     # Gives a live term a name in the caller's session, as an assignment does.
     name_term: :change,
+    # Sends a message to a live term: what `eval` does with a name of it in front (BT-7578).
+    send_message: :change,
     # Lends live terms to the agent, by a name that every session knows (BT-7371).
     lend: :change,
     # What the person ran, encrypted by the front, kept in the workspace (BT-7376).
@@ -93,14 +95,15 @@ defmodule BtAttach.Facade do
     # declared secret is left out there, so it is an Observer read, like `actors`.
     crashes: :read,
     subscribe_crashes: :read,
-    # BT-5825 (ADR 0092): the Processes page. `processes` is the
-    # default-scope supervision-tree snapshot (runtime plumbing filtered), a
-    # read of process structure that runs no user code, scoped like `actors`.
-    # `processes_system` is the whole-node view (runtime internals, other
-    # sessions' supervisors, foreign processes), so it is `:change`:
-    # Owner-only, as the workspace's own access class for it is.
+    # BT-7572: what runs, for the Inspector: the actors with the supervisors above them, how
+    # many messages wait for each, the method it is in and its memory. No value of a field, so
+    # it is an Observer read, like `actors`. `running_system` has the runtime's own processes
+    # too, and is `:change`: Owner-only, as `process-tree-system` is in the workspace.
+    running: :read,
+    running_system: :change,
+    # BT-5825 (ADR 0092): the default-scope supervision-tree snapshot (runtime plumbing
+    # filtered), a read of process structure that runs no user code, scoped like `actors`.
     processes: :read,
-    processes_system: :change,
     complete: :read,
     # BT-2555: live-image hover docs for the editors. Like `complete`,
     # it triggers no user code (pure reflection over the live class registry +
@@ -297,14 +300,16 @@ defmodule BtAttach.Facade do
     inspect: ["inspect", "process-info", "children"],
     bindings: :local,
     name_term: :local,
+    send_message: :local,
     lend: :local,
     keep_run: :local,
     kept_runs: :local,
     forget_runs: :local,
     actors: ["actors"],
     crashes: :local,
+    running: :local,
+    running_system: :local,
     processes: ["process-tree"],
-    processes_system: ["process-tree-system"],
     complete: ["complete"],
     hover: ["hover"],
     diagnostics: ["diagnostics"],
@@ -434,6 +439,9 @@ defmodule BtAttach.Facade do
   defp invoke(:name_term, %{session_pid: pid, name: name, term: term}, _ctx),
     do: client().name_term(pid, name, term)
 
+  defp invoke(:send_message, %{session_pid: pid, term: term, message: message}, _ctx),
+    do: client().send_message(pid, term, message)
+
   defp invoke(:lend, %{owner: owner, lent: lent}, _ctx), do: client().lend(owner, lent)
 
   defp invoke(:keep_run, %{sealed: sealed}, _ctx),
@@ -453,10 +461,11 @@ defmodule BtAttach.Facade do
   defp invoke(:actors, _params, _ctx), do: client().actors()
   defp invoke(:crashes, _params, _ctx), do: client().crashes()
 
-  # BT-5825 (ADR 0092): the Processes pane's supervision tree, each scope its
-  # own wire op (`process-tree`, `process-tree-system`).
+  # BT-5825 (ADR 0092): the supervision tree (`process-tree`), which tells the Tests
+  # page which supervisors run. The Inspector's tree is `running` (BT-7572).
   defp invoke(:processes, _params, _ctx), do: client().supervision_tree()
-  defp invoke(:processes_system, _params, _ctx), do: client().system_supervision_tree()
+  defp invoke(:running, _params, _ctx), do: client().running()
+  defp invoke(:running_system, _params, _ctx), do: client().running_system()
 
   # ADR 0105 Phase 1 (BT-2779): current live snapshot of reload-induced
   # findings — the page's first-load
@@ -610,9 +619,9 @@ defmodule BtAttach.Facade do
   # (receiver-aware, binding-aware) and returns `{:ok, [String.t()]}`. Capability
   # is `:read` (completion runs no user code), so the Observer role completes
   # too. A bad shape is `:invalid_params` with no dist call, matching the nav ops.
-  defp invoke(:complete, %{session_pid: pid, code: code}, _ctx) do
+  defp invoke(:complete, %{session_pid: pid, code: code} = params, _ctx) do
     if is_pid(pid) and is_binary(code),
-      do: client().complete(pid, code),
+      do: client().complete(pid, code, self_is(params)),
       else: {:error, :invalid_params}
   end
 
@@ -627,16 +636,7 @@ defmodule BtAttach.Facade do
   defp invoke(:hover, %{session_pid: pid, code: code} = params, _ctx) do
     context = %{before: Map.get(params, :before, ""), suffix: Map.get(params, :suffix, "")}
 
-    # BT-4463: the editor of a method also names its class (and side), so
-    # `self` / `super` receivers resolve. Both or neither.
-    context =
-      case params do
-        %{class: class, side: side} when is_binary(class) and is_binary(side) ->
-          Map.merge(context, %{class: class, side: side})
-
-        _ ->
-          context
-      end
+    context = Map.merge(context, self_is(params))
 
     if is_pid(pid) and is_binary(code) and is_binary(context.before) and
          is_binary(context.suffix),
@@ -992,4 +992,11 @@ defmodule BtAttach.Facade do
   defp client, do: Application.get_env(:bt_attach, :workspace_client, BtAttach.Workspace)
 
   defp audit_author(ctx), do: BtAttach.AuditAuthor.for_user(Map.get(ctx, :user))
+
+  # BT-4463, BT-7578: what `self` is in the text: the class and side of the method that is
+  # edited, or of the object that a message goes to. Both or neither.
+  defp self_is(%{class: class, side: side}) when is_binary(class) and is_binary(side),
+    do: %{class: class, side: side}
+
+  defp self_is(_params), do: %{}
 end

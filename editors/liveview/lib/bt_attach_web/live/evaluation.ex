@@ -18,8 +18,18 @@ defmodule BtAttachWeb.Live.Evaluation do
   @doc "What `Facade.dispatch(:eval, …)` answers. Not on the page's process, as it can take long."
   @spec run(pid(), String.t(), map()) :: term()
   def run(session_pid, code, ctx) do
-    result = Facade.dispatch(:eval, %{session_pid: session_pid, code: code}, ctx)
+    asked = %{session_pid: session_pid, code: code}
+    stop_late(Facade.dispatch(:eval, asked, ctx), session_pid, ctx)
+  end
 
+  @doc "The same for a message to `term`, which needs no name."
+  @spec send_to(pid(), term(), String.t(), map()) :: term()
+  def send_to(session_pid, term, message, ctx) do
+    asked = %{session_pid: session_pid, term: term, message: message}
+    stop_late(Facade.dispatch(:send_message, asked, ctx), session_pid, ctx)
+  end
+
+  defp stop_late(result, session_pid, ctx) do
     if match?({:error, {:unreachable, :timeout}, _output, _warnings}, result),
       do: Facade.dispatch(:interrupt, %{session_pid: session_pid}, ctx)
 

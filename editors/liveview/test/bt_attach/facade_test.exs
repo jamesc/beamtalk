@@ -29,8 +29,8 @@ defmodule BtAttach.FacadeTest do
     # BT-5825: the Processes pane's tree (per scope) and node list.
     def supervision_tree, do: record({:supervision_tree, "default"}) && {:ok, [], false}
 
-    def system_supervision_tree,
-      do: record({:supervision_tree, "system"}) && {:ok, [], false}
+    def running, do: record({:running, :default}) && {:ok, %{rows: []}}
+    def running_system, do: record({:running, :system}) && {:ok, %{rows: []}}
 
     def flush(opts \\ []), do: record({:flush, opts}) && {:ok, %{}}
 
@@ -47,9 +47,12 @@ defmodule BtAttach.FacadeTest do
     def save_class_comment(c, text, base, author),
       do: record({:save_class_comment, c, text, base, author}) && {:ok, c}
 
-    def revert(c, s, side), do: record({:revert, c, s, side}) && {:ok, c}
-    def put_back_entries(seqs), do: record({:put_back_entries, seqs}) && {:ok, length(seqs), []}
-    def revert_entries(seqs), do: record({:revert_entries, seqs}) && {:ok, length(seqs), []}
+    def revert(c, s, side), do: record({:revert, c, s, side}) && {:ok, c, [7]}
+
+    def put_back_entries(seqs),
+      do: record({:put_back_entries, seqs}) && {:ok, length(seqs), []}
+
+    def revert_entries(seqs), do: record({:revert_entries, seqs}) && {:ok, length(seqs), [], seqs}
     # BT-5728: the structural refactors. Each records its ChangeLog author
     # last, as the save calls above do.
     def remove_method(c, s, side, author),
@@ -128,7 +131,7 @@ defmodule BtAttach.FacadeTest do
       do: record({:symbol_index, scope}) && {:value, %{"classes" => []}}
 
     # BT-2544: backend-driven autocomplete for the CodeMirror editors.
-    def complete(pid, code),
+    def complete(pid, code, _self),
       do: record({:complete, pid, code}) && {:ok, ["size", "sizeWith:"]}
 
     # BT-2555: live-image hover docs for the CodeMirror editors.
@@ -328,15 +331,17 @@ defmodule BtAttach.FacadeTest do
       assert RecordingClient.calls() == []
     end
 
-    test "the Processes pane: an Observer reads the default tree, not the system tree (BT-5825)" do
+    test "an Observer reads what the project runs, not what the system does (BT-7572)" do
       observer = %{role: :observer}
+      assert Facade.dispatch(:running, %{}, observer) == {:ok, %{rows: []}}
+      assert Facade.dispatch(:running_system, %{}, observer) == {:error, :unauthorized}
+      assert Facade.dispatch(:running_system, %{}, %{role: :owner}) == {:ok, %{rows: []}}
       assert Facade.dispatch(:processes, %{}, observer) == {:ok, [], false}
-      assert Facade.dispatch(:processes_system, %{}, observer) == {:error, :unauthorized}
-      assert Facade.dispatch(:processes_system, %{}, %{role: :owner}) == {:ok, [], false}
 
       assert Enum.reverse(RecordingClient.calls()) == [
-               {:supervision_tree, "default"},
-               {:supervision_tree, "system"}
+               {:running, :default},
+               {:running, :system},
+               {:supervision_tree, "default"}
              ]
     end
 
@@ -1174,7 +1179,8 @@ defmodule BtAttach.FacadeTest do
       assert Facade.dispatch(:new_class, %{source: "Object subclass: G", path: "src/g.bt"}) ==
                {:ok, "src/g.bt"}
 
-      assert Facade.dispatch(:revert, %{class: "Counter", selector: "value"}) == {:ok, "Counter"}
+      assert Facade.dispatch(:revert, %{class: "Counter", selector: "value"}) ==
+               {:ok, "Counter", [7]}
 
       assert {:new_class, "Object subclass: G", "src/g.bt", "liveview"} in RecordingClient.calls()
       # No `side` key in params — the client sees `nil` (the old side-agnostic
@@ -1184,16 +1190,19 @@ defmodule BtAttach.FacadeTest do
 
     test "revert threads a `side` param through to the client (ADR 0112, BT-3187)" do
       assert Facade.dispatch(:revert, %{class: "Counter", selector: "foo", side: "instance"}) ==
-               {:ok, "Counter"}
+               {:ok, "Counter", [7]}
 
       assert {:revert, "Counter", "foo", "instance"} in RecordingClient.calls()
     end
 
-    for op <- [:revert_entries, :put_back_entries] do
+    for {op, answer} <- [
+          revert_entries: {:ok, 2, [], [4, 7]},
+          put_back_entries: {:ok, 2, []}
+        ] do
       test "#{op} takes a list of numbers, from an owner" do
         op = unquote(op)
         assert Facade.capability(op) == :change
-        assert Facade.dispatch(op, %{seqs: [4, 7]}) == {:ok, 2, []}
+        assert Facade.dispatch(op, %{seqs: [4, 7]}) == unquote(Macro.escape(answer))
         assert RecordingClient.calls() == [{op, [4, 7]}]
 
         for bad <- [[], ["4"], nil],

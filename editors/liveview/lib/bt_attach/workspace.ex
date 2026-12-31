@@ -481,7 +481,28 @@ defmodule BtAttach.Workspace do
   > add a `{:script_exit, …}` arm here when that lands.
   """
   def eval(session_pid, expression) when is_pid(session_pid) and is_binary(expression) do
-    case dispatch_eval(session_pid, expression) do
+    evaluated(dispatch_eval(session_pid, expression))
+  end
+
+  @doc """
+  Send `message`, the text of a message with its arguments, to `term` in the session, as
+  `eval/2` does with a name of the term in front. The session gets no name for it (BT-7578).
+  The result is that of `eval/2`, or `:workspace_too_old` as its error.
+  """
+  def send_message(session_pid, term, message) when is_pid(session_pid) and is_binary(message) do
+    args = [session_pid, term, message]
+
+    case rpc(:beamtalk_repl_ops, :session_send, args, @rpc_eval_timeout) do
+      {:badrpc, {:EXIT, {:undef, [{:beamtalk_repl_ops, :session_send, _, _} | _]}}} ->
+        {:error, :workspace_too_old, "", []}
+
+      reply ->
+        evaluated(reply)
+    end
+  end
+
+  defp evaluated(reply) do
+    case reply do
       {:ok, value, output, warnings} ->
         {:ok, value, to_string(output), Enum.map(warnings, &normalize_warning/1)}
 
@@ -829,13 +850,16 @@ defmodule BtAttach.Workspace do
   it. The cursor offset is the end of that text, passed so the op takes its
   context-aware path (BT-783).
 
+  `context` may have the `:class` and `:side` that `self` is (BT-7578), as for `hover/3`.
+
   Returns the live `{completions, _}` term as `{:ok, [String.t()]}` (ranked,
   possibly empty), or `{:error, reason}` on a dispatch failure — JSON never
   crosses the Attach path here either.
   """
-  @spec complete(pid(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
-  def complete(session_pid, code) when is_pid(session_pid) and is_binary(code) do
-    case dispatch_complete(session_pid, code) do
+  @spec complete(pid(), String.t(), map()) :: {:ok, [String.t()]} | {:error, term()}
+  def complete(session_pid, code, context \\ %{})
+      when is_pid(session_pid) and is_binary(code) do
+    case dispatch_complete(session_pid, code, context) do
       {:completions, list} when is_list(list) ->
         {:ok, Enum.map(list, &to_string/1)}
 
@@ -1303,8 +1327,8 @@ defmodule BtAttach.Workspace do
   # the op resolves the session's bindings for instance-method completion
   # (BT-1045); `cursor` (the byte length of the line prefix) makes the op take
   # its context-aware path (BT-783) rather than bare-prefix completion.
-  defp dispatch_complete(session_pid, code) do
-    params = %{"code" => code, "cursor" => byte_size(code)}
+  defp dispatch_complete(session_pid, code, context) do
+    params = put_self(%{"code" => code, "cursor" => byte_size(code)}, context)
     request_op("complete", params, session_pid, @rpc_interactive_timeout)
   end
 
@@ -1321,22 +1345,16 @@ defmodule BtAttach.Workspace do
   defp dispatch_hover(session_pid, code, context) do
     before = Map.get(context, :before, "")
     suffix = Map.get(context, :suffix, "")
-    {class, side} = hover_scope(context)
-
-    params =
-      %{"code" => code, "before" => before, "suffix" => suffix}
-      |> maybe_put_param("class", class)
-      |> maybe_put_param("side", side)
+    params = put_self(%{"code" => code, "before" => before, "suffix" => suffix}, context)
 
     request_op("hover", params, session_pid, @rpc_interactive_timeout)
   end
 
-  # BT-4463: the edited method's class and side, only when its editor sent
-  # both.
-  defp hover_scope(%{class: class, side: side}) when is_binary(class) and is_binary(side),
-    do: {class, side}
+  # BT-4463: the class and side that `self` is, only when both are known.
+  defp put_self(params, %{class: class, side: side}) when is_binary(class) and is_binary(side),
+    do: Map.merge(params, %{"class" => class, "side" => side})
 
-  defp hover_scope(_context), do: {nil, nil}
+  defp put_self(params, _context), do: params
 
   # Build the `diagnostics` request as a flat map (`code` + `mode` top-level),
   # and send it with one `request/3` call, which dispatches through the term-returning op
@@ -1588,6 +1606,25 @@ defmodule BtAttach.Workspace do
   def crashes do
     case rpc(:beamtalk_repl_ops, :crashes, []) do
       %{entries: entries} when is_list(entries) -> {:ok, entries}
+      {:badrpc, reason} -> {:error, {:unreachable, reason}}
+      other -> {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  @doc """
+  What runs in the workspace, and what of it needs a look (`beamtalk_workspace_running`,
+  BT-7572): the project's actors with the supervisors above them. A workspace that can't say
+  answers `{:error, :workspace_too_old}`, and has `actors/0` only.
+  """
+  def running, do: running(:default)
+
+  @doc "`running/0` with what the runtime itself runs, too. The facade gates it to Owners."
+  def running_system, do: running(:system)
+
+  defp running(scope) do
+    case rpc(:beamtalk_repl_ops, :running, [scope]) do
+      %{rows: rows} = running when is_list(rows) -> {:ok, running}
+      {:badrpc, {:EXIT, {:undef, _stack}}} -> {:error, :workspace_too_old}
       {:badrpc, reason} -> {:error, {:unreachable, reason}}
       other -> {:error, {:unexpected_reply, other}}
     end
@@ -2113,7 +2150,8 @@ defmodule BtAttach.Workspace do
   Dispatches the `revert-method` operation. `class` and `selector` are the
   binaries carried by a `change_history/0` row.
 
-  Returns `{:ok, class}` on a successful revert, or `{:error, reason_term}` for
+  Returns `{:ok, class, seqs}` on a successful revert, with what `put_back_entries/1` takes
+  to make the undone edit again (none for a whole class or a rename), or `{:error, reason_term}` for
   an entry that cannot be reverted (no recoverable prior source, no active entry,
   or an edit made since would be lost) / an unreachable workspace.
   """
@@ -2127,8 +2165,12 @@ defmodule BtAttach.Workspace do
       |> maybe_put_param("side", side_param(side))
 
     case dispatch_browse("revert-method", params) do
-      {:value, %{"class" => class_bin}} -> {:ok, to_string(class_bin)}
-      other -> edit_error(other)
+      # A workspace of before doesn't say what it undid: nothing to put back then.
+      {:value, %{"class" => class} = answer} ->
+        {:ok, to_string(class), Map.get(answer, "put_back", [])}
+
+      other ->
+        edit_error(other)
     end
   end
 
@@ -2137,15 +2179,15 @@ defmodule BtAttach.Workspace do
   (`Workspace changes revertAll:`), such as `agent_seqs` of the `change_history/0`
   rows. What someone else edited since is left alone.
 
-  Returns `{:ok, reverted, left}`: how many entries were undone, and the targets
-  that were left alone as `%{class, selector, reason}` maps (`selector` is `nil`
-  for a whole class). When a later edit is the reason, `edited_by` says whose it is:
+  Returns `{:ok, reverted, left, seqs}`: how many entries were undone, the targets
+  that were left alone, and what `put_back_entries/1` takes. A target is a
+  `%{class, selector, reason}` map (`selector` is `nil` for a whole class). When a later edit is the reason, `edited_by` says whose it is:
   "human" or "agent".
   """
   def revert_entries(seqs) when is_list(seqs) do
     case dispatch_browse("revert-entries", %{"seqs" => seqs}) do
-      {:value, %{"reverted" => reverted, "left" => left}} when is_list(left) ->
-        {:ok, reverted, targets_left(left)}
+      {:value, %{"reverted" => reverted, "left" => left} = answer} when is_list(left) ->
+        {:ok, reverted, targets_left(left), Map.get(answer, "put_back", [])}
 
       other ->
         edit_error(other)
@@ -2154,7 +2196,7 @@ defmodule BtAttach.Workspace do
 
   @doc """
   Make the undone edits of methods with the sequence numbers `seqs` again, those that
-  `revert_entries/1` was given. Returns `{:ok, methods, left}`, `left` as there: a method that
+  `revert_entries/1` or `revert/3` answered. Returns `{:ok, methods, left}`, `left` as there: a method that
   was edited since the undo, and what is no edit of a method.
   """
   def put_back_entries(seqs) when is_list(seqs) do
@@ -2568,12 +2610,8 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
-  Snapshot the live supervision tree (ADR 0092) for the Processes page
-  (BT-5825).
-
-  This is the `default` scope: the workspace tree with runtime plumbing
-  filtered, the `process-tree` operation. `system_supervision_tree/0` is the
-  whole node, which the facade gates to Owners. The rows
+  Snapshot the live supervision tree (ADR 0092, BT-5825) in the `default` scope: the
+  workspace tree with runtime plumbing filtered, the `process-tree` operation. The rows
   are the ones MCP's `supervision_tree` shows: binary-keyed maps with `pid`,
   `registeredName`, `kind`, `class`, `childCount`, `isSupervisor` and
   `parentPid`. The workspace answers at most 500 (BT-5821).
@@ -2583,14 +2621,6 @@ defmodule BtAttach.Workspace do
   """
   @spec supervision_tree() :: {:ok, [map()], boolean()} | {:error, term()}
   def supervision_tree, do: tree_result(dispatch_browse("process-tree", %{}))
-
-  @doc """
-  `supervision_tree/0` for the `system` scope: every process on the node,
-  runtime internals included, through the `process-tree-system` operation
-  (ADR 0092). The facade gates it to Owners.
-  """
-  @spec system_supervision_tree() :: {:ok, [map()], boolean()} | {:error, term()}
-  def system_supervision_tree, do: tree_result(dispatch_browse("process-tree-system", %{}))
 
   defp tree_result({:value, %{"nodes" => rows} = reply}) when is_list(rows),
     do: {:ok, rows, Map.get(reply, "truncated", false) == true}

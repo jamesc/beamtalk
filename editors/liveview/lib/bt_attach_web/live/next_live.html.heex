@@ -4,6 +4,7 @@
     id="agent-waits"
     phx-hook="AgentWaits"
     data-waits={to_string(@agent.questions != [])}
+    data-asks={Enum.map_join(@agent.questions, " ", & &1.id)}
     hidden
   >
   </div>
@@ -56,7 +57,7 @@
       data-scope="window"
       data-shortcuts={Jason.encode!(%{"mod+k" => "find"})}
     >
-      <span>Go to anything</span><.key letter="K" />
+      <span>Go to<span class="anything"> anything</span></span><.key letter="K" />
     </button>
     <button
       type="button"
@@ -100,6 +101,7 @@
     application={@application}
     error={@application_error}
     owner={@role == :owner}
+    home={@place == :home}
   />
 
   <p :if={@back} class="banner calm" role="status">
@@ -190,60 +192,37 @@
       />
     </nav>
 
-    <nav :if={@view == :objects} class="list" aria-label="Objects">
-      <div class="group">
-        <.link
-          patch={Paths.objects()}
-          class={["item", (not shut?(assigns) and @place == :objects) && "on"]}
-        >
-          Everything
-        </.link>
-        <.link
-          patch={Paths.processes()}
-          class={["item", (not shut?(assigns) and @place == :processes) && "on"]}
-        >
-          Processes
-        </.link>
-        <.link
-          patch={Paths.transcript()}
-          class={["item", (not shut?(assigns) and @place == :transcript) && "on"]}
-        >
-          Transcript
-        </.link>
-      </div>
-      <div class="group">
-        <h2 class="head">Running actors</h2>
-        <.link
-          :for={actor <- elem(Objects.listed(@actors, []), 0)}
-          patch={Objects.path(actor)}
-          class={[
-            "item",
-            not shut?(assigns) && @object && Objects.running([actor], @object[:term]) && "on"
-          ]}
-        >
-          <span class={actor.name && "mono"}>{actor.name || actor.class}</span>
-          <span class={["note", !actor.name && "mono"]}>
-            {if actor.name, do: actor.class, else: actor.root}
-          </span>
-        </.link>
-        <p :if={@actors == []} class="mute pad small">None.</p>
-      </div>
-      <Crashes.group crashes={@crashes} object={if not shut?(assigns), do: @object} />
-      <div class="group">
-        <h2 class="head">Named values</h2>
-        <.link
-          :for={name <- Objects.values(@names, @actors)}
-          patch={Paths.object([name.name])}
-          class={[
-            "item",
-            not shut?(assigns) && match?(%{path: [root | _]} when root == name.name, @object) &&
-              "on"
-          ]}
-        >
-          <span class="mono">{name.name}</span><span class="note">{name.what}</span>
-        </.link>
-        <p :if={Objects.values(@names, @actors) == []} class="mute pad small">None.</p>
-      </div>
+    <nav :if={@view == :objects} class="list" aria-label="Inspector">
+      <.link
+        patch={Paths.objects()}
+        class={["item", (not shut?(assigns) and @place == :objects) && "on"]}
+      >
+        Overview
+      </.link>
+      <.link
+        patch={Paths.transcript()}
+        class={["item", (not shut?(assigns) and @place == :transcript) && "on"]}
+      >
+        Transcript
+      </.link>
+      <.filter
+        id="find-object"
+        label="Find an actor or value"
+        name="q"
+        value={@runs_q}
+        event="find_running"
+      />
+      <Running.list
+        :if={@attached}
+        running={@what_runs}
+        flipped={@runs_flipped}
+        q={@runs_q}
+        names={@names}
+        crashes={@crashes}
+        object={if not shut?(assigns), do: @object}
+        system={@system_processes}
+        owner={@role == :owner}
+      />
     </nav>
 
     <%!-- Without a list in front of it, the panel would be put in anew when one comes, and
@@ -376,7 +355,7 @@
               </button>
             </span>
           </div>
-          <p :if={@page.protocols != []} id="conforms-to" class="mute" phx-no-format>Conforms to: <%= for {protocol, n} <- Enum.with_index(@page.protocols) do %>{if n > 0, do: ", "}<.link patch={Paths.class(protocol.name)} class="link mono">{protocol.name}</.link><span :if={protocol.used?} title="The class gets the methods of this protocol with it."> (in <span class="mono">uses:</span>)</span><% end %></p>
+          <p :if={@page.protocols != []} id="conforms-to" class="mute" phx-no-format>Conforms to: <%= for {protocol, n} <- Enum.with_index(@page.protocols) do %>{if n > 0, do: ", "}<.link patch={Paths.class(protocol.name)} class="link mono">{protocol.name}</.link><span :if={protocol.used?} title="The class names it after uses: and gets its methods. It fits the others by the methods it has."> (declared)</span><% end %></p>
           <div :if={match?(%{kind: :rename_class}, @form)} class="open">
             <.structure_form form={@form} error={Structure.error(@structure_error, :form)} />
           </div>
@@ -730,47 +709,29 @@
 
         <%!-- ── Objects ──────────────────────────────────────────────── --%>
         <section :if={@place == :objects and @attached}>
-          <h1>Inspector</h1>
+          <h1>Overview</h1>
           <.trouble :if={@objects_error}><.words text={@objects_error} /></.trouble>
-          <p :if={@names == [] and @actors == [] and @objects_error == nil} class="mute">
-            Nothing of yours is running.
-            <span :if={@role == :owner}>
-              Make something in the workspace, for example <code>c := Set new</code>. A name keeps it here.
-            </span>
+          <Running.overview
+            :if={@objects_error == nil}
+            running={@what_runs}
+            crashes={@crashes}
+            known={@crashes_seen != nil}
+          />
+          <p
+            :if={
+              @names == [] and @actors == [] and @crashes == [] and @objects_error == nil and
+                @role == :owner
+            }
+            class="mute"
+          >
+            Make something in the workspace, for example <code>c := Set new</code>. A name keeps it here.
           </p>
-          <% {actors, more} = Objects.listed(@actors, @first) %>
-          <div :if={actors != []}>
-            <h2 class="part">Running actors</h2>
-            <div class="rows" id="running">
-              <.link :for={actor <- actors} patch={Objects.path(actor)} class="slot three">
-                <span class={actor.name && "mono"}>{actor.name || actor.class}</span>
-                <span class={["mute", !actor.name && "mono"]}>{if actor.name,
-                  do: actor.class,
-                  else: actor.root}</span>
-                <.actor_state actor={actor} />
-              </.link>
-            </div>
-            <p :if={more > 0} class="mute small">and {more} more</p>
-          </div>
-          <Crashes.rows crashes={@crashes} />
-          <div :if={Objects.values(@names, @actors) != []}>
-            <h2 class="part">Named values</h2>
-            <div class="rows" id="named">
-              <.link
-                :for={name <- Objects.values(@names, @actors)}
-                patch={Paths.object([name.name])}
-                class="slot three"
-              >
-                <span class="mono">{name.name}</span>
-                <span class="mute">{name.what}</span>
-                <span class="mono short">{@values[name.name]}</span>
-              </.link>
-            </div>
-          </div>
         </section>
 
         <section :if={@place == :object and match?(%{gone: true, ended: %{}}, @object)}>
           <Crashes.page object={@object} agent={@agent} rows={@rows} />
+          <.last_message sent={@sent} />
+          <.successor running={@what_runs} object={@object} />
         </section>
 
         <section :if={
@@ -778,7 +739,7 @@
         }>
           <h1 class="mono">{Enum.join(@object.path, " / ")}</h1>
           <p :if={@object[:busy]}>
-            {@object.waits_for} is busy, so what it holds cannot be read yet.
+            {@object.waits_for} takes no message at the moment, so what it holds cannot be read yet.
           </p>
           <p :if={!@object[:busy] && @object[:what]}>
             This {@object.what} has ended{if @object[:pid], do: " (#{@object.pid})"}.
@@ -786,7 +747,9 @@
           <p :if={!@object[:busy] && !@object[:what]}>
             It is not there any more. It stopped, or the name now means something else.
           </p>
-          <p><.link patch={Paths.objects()} class="link">All objects</.link></p>
+          <.last_message sent={@sent} />
+          <.successor running={@what_runs} object={@object} />
+          <p><.link patch={Paths.objects()} class="link">Overview</.link></p>
         </section>
 
         <section :if={@place == :object and match?(%{gone: false}, @object)}>
@@ -828,9 +791,9 @@
           <div :if={@object.about.doc} class="doc mute">{@object.about.doc}</div>
           <% actor = Objects.running(@actors, @object.term) %>
           <p :if={actor || @object.numbers != []} class="does">
-            <.actor_state :if={actor} actor={actor} />
+            <span :if={actor && actor.waits} class="amber">{Running.messages(actor.waiting)}</span>
             <span :if={actor && actor.doing} class="mute">
-              in <span class="mono">{actor.doing}</span>
+              <Running.doing row={actor} before="in " />
             </span>
             <span :if={actor && @object.about.supervisor} class="mute">
               {@object.about.supervisor}
@@ -854,29 +817,30 @@
           </p>
           <p :if={@object.note} class="mute">{@object.note}</p>
 
-          <div :if={@object.receiver && @role == :owner} class="send">
+          <div :if={@role == :owner} class="send">
+            <% box = @object.receiver || :erlang.phash2(@object.path) %>
             <h2 class="part">Send it a message</h2>
             <form phx-submit="send" class="line run-box" id="send-form">
-              <span class="mono">{@object.receiver}</span>
+              <span :if={@object.receiver} class="mono">{@object.receiver}</span>
               <div
-                id={"send-cm-#{@object.receiver}"}
+                id={"send-cm-#{box}"}
                 class="cm-wrap"
                 phx-hook="CmEditor"
                 data-autocomplete="true"
                 data-wrap="true"
                 data-run="true"
-                data-receiver={@object.receiver}
+                data-receiver={@object.receiver || "self"}
+                data-tab-id="object"
                 data-placeholder="Message"
-                data-label={"Message to #{@object.receiver}. Enter sends it; on a touch device use the Send button. To leave with the Tab key, press Escape first."}
+                data-label={"Message to #{@object.receiver || "this #{@object.what}"}. Enter sends it; on a touch device use the Send button. To leave with the Tab key, press Escape first."}
               >
                 <textarea
-                  id={"send-src-#{@object.receiver}"}
+                  id={"send-src-#{box}"}
                   name="message"
                   class="cm-field"
                   phx-update="ignore"
                 ></textarea>
-                <div id={"send-host-#{@object.receiver}"} class="cm-host" phx-update="ignore">
-                </div>
+                <div id={"send-host-#{box}"} class="cm-host" phx-update="ignore"></div>
               </div>
               <button type="submit" class="btn" disabled={@running != nil}>Send</button>
             </form>
@@ -891,40 +855,38 @@
                 Keep as {@object.receiver}
               </button>
             </p>
-            <.trouble :if={@name_error}><.words text={@name_error} /></.trouble>
-          </div>
-          <div
-            :if={@object.actor and @object.receiver == nil and @role == :owner}
-            class="send"
-          >
-            <p :if={name = Objects.name_of(@names, @object.term)} id="its-name">
-              Send it messages on the page of <.link
-                patch={Paths.object([name])}
-                class="link mono"
-              >{name}</.link>, its name.
+            <% name = Objects.name_of(@names, @object.term) %>
+            <p :if={@object.receiver == nil and name != nil} id="its-name" class="mute small">
+              In the Workspace:
+              <.link patch={Paths.object([name])} class="link mono">{name}</.link>
             </p>
-            <h2 :if={!Objects.name_of(@names, @object.term)} class="part">
-              Name it to send it messages
-            </h2>
             <form
-              :if={!Objects.name_of(@names, @object.term)}
+              :if={@object.receiver == nil and name == nil}
               phx-submit="name_object"
-              class="line"
+              class="line small"
               id="name-form"
             >
+              <label for="its-new-name" class="mute">Use it in the Workspace as</label>
               <input
                 type="text"
+                id="its-new-name"
                 name="name"
+                value={@name_typed || Objects.new_name(@names, @object.what)}
                 class="field mono"
-                placeholder="a"
-                aria-label="A name for it"
                 autocomplete="off"
                 autocapitalize="none"
                 spellcheck="false"
                 required
               />
-              <button type="submit" class="btn">Name it</button>
+              <button type="submit" class="btn">Add</button>
             </form>
+            <p :if={@name_taken} class="line small" id="name-taken">
+              <span class="mute">
+                <span class="mono">{@name_taken.name}</span>
+                already means another object ({@name_taken.what}).
+              </span>
+              <button type="button" class="btn" phx-click="replace_name">Replace it</button>
+            </p>
             <.trouble :if={@name_error}><.words text={@name_error} /></.trouble>
           </div>
 
@@ -934,7 +896,7 @@
               :for={{class, selectors} <- Enum.take(@object.about.messages, 1)}
               class={class}
               selectors={selectors}
-              send={@object.receiver != nil and @role == :owner}
+              send={@role == :owner}
             />
             <details
               :for={{class, selectors} <- Enum.drop(@object.about.messages, 1)}
@@ -945,41 +907,10 @@
               <.messages
                 class={class}
                 selectors={selectors}
-                send={@object.receiver != nil and @role == :owner}
+                send={@role == :owner}
               />
             </details>
           </div>
-        </section>
-
-        <section :if={@place == :processes}>
-          <div class="title">
-            <h1>Processes</h1>
-            <span class="end">
-              <button
-                :if={@role == :owner}
-                type="button"
-                class="link"
-                phx-click="system_processes"
-                aria-pressed={to_string(@system_processes)}
-              >
-                {if @system_processes, do: "Only yours", else: "The system's too"}
-              </button>
-              <button type="button" class="link" phx-click="refresh">Look again</button>
-            </span>
-          </div>
-          <.trouble :if={@processes_error}><.words text={@processes_error} /></.trouble>
-          <p :if={match?(%{rows: []}, @processes)} class="mute">No supervised processes.</p>
-          <div :if={match?(%{rows: [_ | _]}, @processes)} class="rows">
-            <div :for={p <- @processes.rows} class="proc" style={"--d:#{p.depth}"}>
-              <.link :if={p.to} patch={p.to} class="link mono">{p.name}</.link>
-              <span :if={p.to == nil} class="mono">{p.name}</span>
-              <span class="mute">{p.class}</span>
-              <span class="mono mute">{p.pid}</span>
-            </div>
-          </div>
-          <p :if={match?(%{cut: true}, @processes)} class="mute">
-            There are more; the list is cut.
-          </p>
         </section>
 
         <section :if={@place == :transcript}>

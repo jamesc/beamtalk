@@ -791,6 +791,16 @@ requires). It lists the connected nodes with their shape-skew counts through
 Refresh, as §8 intends; there is no push. The Inspector's per-supervisor
 children view (BT-2634) stays the drill-down into one supervisor.
 
+## Amendment (2026-12-31, BT-7572): the IDE's tree is in the Inspector
+
+The IDE has no page for processes any more. Its Inspector shows the tree of what
+runs, through the facade operations `running` (an Observer read) and
+`running_system` (Owner only, in place of `processes_system`). They read
+`beamtalk_workspace_running`, which adds each actor's waiting messages and memory
+and asks no supervisor. `processes` stays for the Tests view. The wire operations
+`process-tree` and `process-tree-system` are unchanged. See
+[ADR 0169](0169-agent-centred-ide.md), Amendment 7.
+
 ## References
 - Related issues: BT-2395 (this ADR), BT-448 (supervision syntax, shipped),
   BT-1387 (OTP supervision tree runtime), BT-1191 (`Workspace startSupervisor:`),

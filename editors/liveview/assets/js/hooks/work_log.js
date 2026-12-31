@@ -10,14 +10,11 @@ export const WorkLog = {
     this.ends = this.marked()
     this.end()
     this.atEnd = true
+    this.el.addEventListener("scroll", () => this.look())
     // Another width or height puts the end elsewhere.
-    // A scroll event that comes between a new size and its observer says nothing about the
-    // reader, who is where they were.
-    const size = () => `${this.el.clientWidth} ${this.el.clientHeight}`
-    this.el.addEventListener("scroll", () => size() === this.size && this.look())
     this.sizes = new ResizeObserver(() => {
-      this.size = size()
-      if (this.atEnd && this.el.clientHeight > 0) this.end()
+      this.size = this.sized()
+      this.show()
     })
     this.sizes.observe(this.el)
   },
@@ -27,12 +24,22 @@ export const WorkLog = {
   beforeUpdate() {
     this.look()
   },
-  // Not shown, it has no end.
+  sized() {
+    return `${this.el.clientWidth} ${this.el.clientHeight}`
+  },
+  // Not shown, it has no end. Between a new size, as when it is unfolded, and its observer
+  // the place says nothing about the reader, who is where they were.
   look() {
     const { scrollTop, scrollHeight, clientHeight } = this.el
-    if (clientHeight > 0) this.atEnd = scrollHeight - scrollTop - clientHeight < 24
+    if (clientHeight > 0 && this.sized() === this.size)
+      this.atEnd = scrollHeight - scrollTop - clientHeight < 24
   },
   updated() {
+    this.show()
+  },
+  show() {
+    // What comes while the list isn't shown is still new once it is.
+    if (this.el.clientHeight === 0) return
     const ends = this.marked()
     if (this.atEnd || ends.some((id) => !this.ends.includes(id))) this.end()
     this.ends = ends

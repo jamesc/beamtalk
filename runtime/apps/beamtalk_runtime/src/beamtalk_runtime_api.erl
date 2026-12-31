@@ -104,7 +104,8 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
     redact_process_state/2,
     actor_crashed/1,
     describe_actor_crash/2,
-    hide_declared_in_crashes/1
+    hide_declared_in_crashes/1,
+    method_in_stack/1
 ]).
 
 %%% ===================================================================
@@ -433,6 +434,11 @@ describe_actor_crash(Event, Class) ->
 -spec hide_declared_in_crashes([Crash]) -> [Crash] when Crash :: map().
 hide_declared_in_crashes(Crashes) ->
     beamtalk_actor_crash:hide_declared(Crashes).
+
+-doc "The innermost method of the project in a raw stack, or else of Beamtalk (BT-7572).".
+-spec method_in_stack(list()) -> beamtalk_actor_crash:place() | nil.
+method_in_stack(Stack) ->
+    beamtalk_actor_crash:place(Stack).
 
 %%% ====================================================================
 %%% Tagged Map Delegators
