@@ -427,8 +427,8 @@ async fn runs_of_an_earlier_connection_are_forgotten() {
 
     mcp.test(Parameters(TestParams::default())).await.unwrap();
     let list = mcp.test_result(Parameters(TestResultParams::default()));
-    let none = "The workspace has run no tests yet.";
-    assert_eq!(call_text(&list.await.unwrap()), none);
+    let empty = "The workspace has run no tests yet.";
+    assert_eq!(call_text(&list.await.unwrap()), empty);
     let interrupt = mcp.interrupt(Parameters(InterruptParams { run: None }));
     assert_eq!(call_text(&interrupt.await.unwrap()), "Interrupt sent");
 }
