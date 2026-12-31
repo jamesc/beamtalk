@@ -1,7 +1,7 @@
 ---
 name: walk-through
 description: Use the IDE and Willow as somebody who built neither, do the everyday jobs in a browser, and file what is wrong or unclear. Use when user types /walk-through, asks for a walk-through or a look with fresh eyes, or before a release is tagged.
-argument-hint: "[BT-XX issue for the report] [ide | willow]"
+argument-hint: "[BT-XX or #123, issue for the report] [ide | willow]"
 ---
 
 # Walk-through
@@ -69,8 +69,8 @@ Look twice before you write it down. In the first walk three "faults" were the w
 
 ## Report
 
-1. **Search Linear for each finding.** An open issue that covers it gets a comment with what you saw, not a new issue. If somebody works on that area now, comment there.
-2. **File the rest.** Something wrong or lost has an issue of its own. Small things go together in one issue for each product. A larger change has its own issue with a proposal and a drawing. Labels as in `docs/development/issues.md`.
+1. **Search the issues for each finding,** in Linear or on GitHub as `.github/issue-tracker.json` says. An open issue that covers it gets a comment with what you saw, not a new issue. If somebody works on that area now, comment there.
+2. **File the rest.** Something wrong or lost has an issue of its own. Small things go together in one issue for each product. A larger change has its own issue with a proposal and a drawing. Labels as in `docs/development/issues.md`. Something that could be used to attack somebody goes to the owner, not into an issue on GitHub.
 3. **Pictures** go on a branch `claude/bt-XX-screenshots` that holds nothing else, linked by commit. The push runs the pre-push checks; start it in the background.
 4. **The report is one page:** a comment on the issue with the ten that matter most, worst first, each with its picture and its issue. Then what you didn't walk.
 5. Stop what you started.
