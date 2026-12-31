@@ -66,6 +66,7 @@ LABELS: dict[str, tuple[str, str]] = {
 }
 
 ISSUE_RE = re.compile(r"(?:([^#]+)#)?([1-9][0-9]*)", re.ASCII)
+BLOCKER_RE = re.compile(r"https://github\.com/([^/]+/[^/]+)/issues/([1-9][0-9]*)", re.ASCII)
 REPO_RE = re.compile(r"([A-Za-z0-9-]+)/(?!\.{1,2}$)[A-Za-z0-9._-]+")
 UNSEEN = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")  # Unicode's categories without a picture
 # Characters with a category of their own that show nothing: fillers, blanks and variation selectors.
@@ -97,6 +98,9 @@ class Repo:
         self.name = name
         self._run = run
         self._writers: dict[str, bool] = {}
+
+    def other(self, name: str) -> "Repo":
+        return Repo(name, self._run)
 
     def call(self, path: str, method: str = "GET", body: Json = None) -> Json:
         """The decoded answer, or None for a 404. `path` is below repos/<name>."""
@@ -186,11 +190,26 @@ def why_not_start(repo: Repo, issue: Json, events: list[Json], blockers: list[Js
     waiting = [b for b in blockers if b["state"] == "open"]
     if waiting:
         return "it is blocked by " + ", ".join(clean(str(b["html_url"])) for b in waiting)
+    for blocker in blockers:
+        # Anybody can close their own issue. Who set the label afterwards knew that it was closed.
+        if str(blocker["closed_at"]) > str(events[changes[-1]].get("created_at", "")) and not closed_by_us(repo, blocker):
+            return (f"{clean(str(blocker['html_url']))}, which blocked it, was closed after the label {READY}, and not by somebody "
+                    "who may write there")
     if not stays(repo, issue.get("user")) and not any(repo.may_write(c.get("user")) for c in comments):
         # REST doesn't say when a text was changed, so nobody can tell whether it is the one that got the label.
         return ("its author may not write here and can change the text at any time. Somebody with write access has to say in "
                 "a comment what to do")
     return None
+
+
+def closed_by_us(repo: Repo, blocker: Json) -> bool:
+    """Whether somebody who may write to the repository of an issue, or one of our workflows, closed it."""
+    m = BLOCKER_RE.fullmatch(str(blocker["html_url"]))
+    if not m or m.group(1).split("/")[0] not in OWNERS:
+        return False
+    there = repo if m.group(1) == repo.name else repo.other(m.group(1))
+    closer = (there.call(f"/issues/{m.group(2)}") or {}).get("closed_by")  # a list may leave it out
+    return by_bot(closer) or there.may_write(closer)
 
 
 def by_bot(user: Json) -> bool:

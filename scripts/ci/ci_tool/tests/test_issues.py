@@ -127,7 +127,30 @@ class MayStart(unittest.TestCase):
             self.assertIn(f"has the label {name}", self.verdict(by_ann, labels=[*READY, {"name": name}]))
         where = "/issues/1/dependencies/blocked_by"
         self.assertIn("blocked by https://github.com/jamesc/shelf/issues/7", self.verdict(by_ann, {where: [issue(7)]}))
-        self.assertEqual(self.verdict(by_ann, {where: [issue(7, state="closed")]}), "Work may start: yes")
+
+    def test_a_closed_blocker_counts_only_if_we_closed_it(self):
+        ready, lately = {**labelled("agent-ready", ANN), "created_at": "2026-12-20T00:00:00Z"}, "2026-12-21T00:00:00Z"
+
+        def verdict(closer, closed_at=lately, repo=REPO):
+            blocker = issue(7, state="closed", closed_at=closed_at, html_url=f"https://github.com/{repo}/issues/7")
+            gh = FakeGitHub(issue(1, labels=READY), {**blocker, "closed_by": closer},
+                            lists={"/issues/1/timeline": [ready], "/issues/1/dependencies/blocked_by": [blocker]})
+
+            def ask_both(cmd, **options):  # a second repository of ours, with the same issues and people
+                return gh([part.replace("repos/jamesc/other/", f"repos/{REPO}/") for part in cmd], **options)
+
+            code, out, err = ask(ask_both, "show", "1", "--repo", REPO)
+            self.assertEqual((code, err), (0, ""))
+            return out.splitlines()[1]
+
+        for repo in (REPO, "jamesc/other"):
+            for closer in (ANN, BOT):
+                self.assertEqual(verdict(closer, repo=repo), "Work may start: yes")
+            for closer in (BEN, EVE, None):
+                with self.subTest(repo=repo, closer=closer):
+                    self.assertIn("issues/7, which blocked it, was closed after the label agent-ready, and not by", verdict(closer, repo=repo))
+        self.assertIn("which blocked it", verdict(ANN, repo="eve/shelf"))
+        self.assertEqual(verdict(EVE, closed_at="2026-12-19T00:00:00Z"), "Work may start: yes")
 
     def test_case_of_a_label_does_not_matter(self):
         event = labelled("Agent-Ready", ANN)
