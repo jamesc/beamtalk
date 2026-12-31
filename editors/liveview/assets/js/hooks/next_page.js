@@ -53,6 +53,8 @@ export const NextPage = {
     this.handleEvent("work_open", ({ open }) => {
       const work = open ? "open" : "folded"
       document.documentElement.dataset.work = work
+      // A narrow window always starts folded.
+      if (window.btNarrow()) return
       try {
         window.localStorage.setItem("bt.next.work", work)
       } catch {}

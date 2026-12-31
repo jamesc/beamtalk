@@ -4,6 +4,7 @@
     id="agent-waits"
     phx-hook="AgentWaits"
     data-waits={to_string(@agent.questions != [])}
+    data-asks={Enum.map_join(@agent.questions, " ", & &1.id)}
     hidden
   >
   </div>
@@ -56,7 +57,7 @@
       data-scope="window"
       data-shortcuts={Jason.encode!(%{"mod+k" => "find"})}
     >
-      <span>Go to anything</span><.key letter="K" />
+      <span>Go to<span class="anything"> anything</span></span><.key letter="K" />
     </button>
     <button
       type="button"
@@ -100,6 +101,7 @@
     application={@application}
     error={@application_error}
     owner={@role == :owner}
+    home={@place == :home}
   />
 
   <p :if={@back} class="banner calm" role="status">

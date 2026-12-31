@@ -555,6 +555,8 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("work_fold", _params, socket),
     do: {:noreply, Work.open(socket, not socket.assigns.work_open)}
 
+  def handle_event("work_show", _params, socket), do: {:noreply, Work.open(socket, true)}
+
   def handle_event("page_close", _params, %{assigns: a} = socket) do
     if work?(a.attached, a.role) and not shut?(a) do
       socket = socket |> Work.open(true) |> push_event("page_closed", %{})

@@ -141,6 +141,13 @@ defmodule BtAttachWeb.NextBrowserTest do
   defp many_classes(conn),
     do: conn |> type("#class-filter input", "a") |> assert_has(".list", text: "Matches")
 
+  # On a phone the Workspace starts folded.
+  defp open_work(conn) do
+    conn
+    |> evaluate("document.querySelector('.work.folded .fold')?.click()")
+    |> assert_has(".work:not(.folded)")
+  end
+
   # From script: a real click would first scroll the link into view.
   defp follow(conn, selector), do: evaluate(conn, "document.querySelector(`#{selector}`).click()")
 
@@ -1011,27 +1018,34 @@ defmodule BtAttachWeb.NextBrowserTest do
     )
   end
 
-  @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
-  test "on a phone the bar has two lines, with numbers on the tabs and a long name", %{conn: conn} do
-    conn
-    |> visit("/next/tests")
-    |> assert_has(".phx-connected .tab.on", text: "Tests")
-    |> evaluate(
-      """
-      (() => {
-        document.querySelector(".project").textContent = "a_project_with_quite_a_long_name"
-        document.querySelectorAll(".tab .count").forEach((e) => e.remove())
-        for (const tab of [...document.querySelectorAll(".tab")].slice(-2))
-          tab.insertAdjacentHTML("beforeend", '<span class="count">23</span>')
-        const bar = document.querySelector(".bar")
-        const seen = [...bar.querySelectorAll(".project, .tab, .btn")].filter((e) => e.checkVisibility())
-        const lines = seen.map((e) => e.getBoundingClientRect()).map((r) => r.top + r.height / 2)
-        const apart = lines.sort((a, b) => a - b).filter((y, i) => i === 0 || y - lines[i - 1] > 9)
-        return [apart.length, bar.scrollWidth <= bar.clientWidth, window.innerWidth]
-      })()
-      """,
-      &assert(&1 == [2, true, 390])
-    )
+  for width <- [320, 390, 447] do
+    @tag browser_context_opts: [viewport: %{width: width, height: 800}]
+    @tag width: width
+    test "on a phone of #{width} pixels the bar has two lines, whatever is in it",
+         %{conn: conn, width: width} do
+      conn
+      |> visit("/next/tests")
+      |> assert_has(".phx-connected .tab.on", text: "Tests")
+      |> evaluate(
+        """
+        (() => {
+          document.querySelector(".project").textContent = "a_project_with_quite_a_long_name"
+          document.querySelectorAll(".tab .count").forEach((e) => e.remove())
+          for (const tab of [...document.querySelectorAll(".tab")].slice(-2))
+            tab.insertAdjacentHTML("beforeend", '<span class="count">23</span>')
+          // As for someone who may only look.
+          document.querySelector(".phone")
+            .insertAdjacentHTML("afterend", '<span class="mute small">Look only</span>')
+          const bar = document.querySelector(".bar")
+          const seen = [...bar.querySelectorAll(".project, .tab, .btn")].filter((e) => e.checkVisibility())
+          const lines = seen.map((e) => e.getBoundingClientRect()).map((r) => r.top + r.height / 2)
+          const apart = lines.sort((a, b) => a - b).filter((y, i) => i === 0 || y - lines[i - 1] > 9)
+          return [apart.length, bar.scrollWidth <= bar.clientWidth, window.innerWidth]
+        })()
+        """,
+        &assert(&1 == [2, true, width])
+      )
+    end
   end
 
   # Texts for screen readers are placed, and once made the window longer from far down in a
@@ -1088,7 +1102,8 @@ defmodule BtAttachWeb.NextBrowserTest do
         conn ->
           conn
           |> visit(path)
-          |> assert_has(".phx-connected #work-cm .cm-content")
+          |> assert_has(".phx-connected .work")
+          |> open_work()
           |> evaluate(scrolled, fn found ->
             assert %{"seen" => seen, "window" => 0, "loose" => []} = found, path
             assert seen == Enum.map(panes, &[&1, true, 0]), path
@@ -1103,12 +1118,20 @@ defmodule BtAttachWeb.NextBrowserTest do
 
     conn
     |> visit("/next/code/Collection")
-    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> assert_has(".phx-connected .work.folded")
+    |> evaluate(high, &assert(&1 < 50))
+    |> open_work()
     |> evaluate(high, &assert(&1 < 250))
     |> type("#work-cm .cm-content", "3 + 4")
     |> press("#work-cm .cm-content", "Control+Enter")
     |> assert_has(".entry .value", text: "7")
     |> evaluate(high, &assert(&1 > 300))
+    # Open while one goes on, and folded again in a page that is loaded.
+    |> follow(".tab[href='/next/changes']")
+    |> assert_has(".tab.on", text: "Changes")
+    |> assert_has(".work:not(.folded)")
+    |> visit("/next/changes")
+    |> assert_has(".phx-connected .work.folded")
   end
 
   test "a test class runs by keyboard, and a double click does not stop it", %{conn: conn} do
@@ -1203,7 +1226,8 @@ defmodule BtAttachWeb.NextBrowserTest do
 
       conn
       |> visit("/next/objects")
-      |> assert_has(".phx-connected #work-cm .cm-content")
+      |> assert_has(".phx-connected .work")
+      |> open_work()
       |> type("#work-cm .cm-content", "Error subclass: #{error}")
       |> press("#work-cm .cm-content", "Shift+Enter")
       |> type("#work-cm .cm-content", "  volts => 230")
@@ -1408,7 +1432,8 @@ defmodule BtAttachWeb.NextBrowserTest do
       conn =
         conn
         |> visit("/next")
-        |> assert_has(".phx-connected #box")
+        |> assert_has(".phx-connected .work.folded")
+        |> open_work()
         |> to_agent()
         |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
         |> press("#agent-in", "Enter")
@@ -1447,7 +1472,7 @@ defmodule BtAttachWeb.NextBrowserTest do
         :ok = BtAttach.Agent.Conversation.set_mode(:auto)
 
         # The page connects to the workspace.
-        conn = conn |> visit("/next") |> assert_has(".phx-connected #box")
+        conn = conn |> visit("/next") |> assert_has(".phx-connected .work") |> open_work()
         session = BtAttach.Workspace.start_session(class)
         {:ok, _, _, _} = BtAttach.Workspace.eval(session, "Object subclass: #{class}")
 
@@ -1518,7 +1543,8 @@ defmodule BtAttachWeb.NextBrowserTest do
 
       conn
       |> visit("/next/code/Collection")
-      |> assert_has(".phx-connected #box")
+      |> assert_has(".phx-connected .work.folded")
+      |> open_work()
       |> to_agent()
       |> evaluate(
         """
@@ -1554,7 +1580,8 @@ defmodule BtAttachWeb.NextBrowserTest do
     test "a picture and a long question leave the button in a phone on its side", %{conn: conn} do
       conn
       |> visit("/next/code/Collection")
-      |> assert_has(".phx-connected #box")
+      |> assert_has(".phx-connected .work.folded")
+      |> open_work()
       |> to_agent()
       |> evaluate(
         """
@@ -1590,7 +1617,8 @@ defmodule BtAttachWeb.NextBrowserTest do
 
       conn
       |> visit("/next")
-      |> assert_has(".phx-connected #box")
+      |> assert_has(".phx-connected .work.folded")
+      |> open_work()
       |> evaluate(height, &assert(&1 < 250))
       |> to_agent()
       |> type("#agent-in", ~s(mcp evaluate {"code": "#{code}"}))
@@ -1603,6 +1631,15 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> evaluate("document.querySelector('.may button.link').click()")
       |> assert_has(".may button", text: "Allow once")
       |> evaluate(seen, &assert(&1 == [8, true]))
+      # It opens by itself, at the question, and stays folded once it was folded.
+      |> visit("/next/code/Collection")
+      |> assert_has(".phx-connected .work:not(.folded) .may")
+      |> evaluate(seen, &assert(&1 == [8, true]))
+      |> click(".work .fold", "Workspace")
+      |> assert_has(".work.folded .count", text: "1")
+      |> follow(".tab[href='/next/changes']")
+      |> assert_has(".tab.on", text: "Changes")
+      |> assert_has(".work.folded")
       # Below the class list, too, that is open over a closed page.
       |> visit("/next/code/Collection?page=closed")
       |> assert_has(".phx-connected .body.shut .may")
@@ -1997,7 +2034,8 @@ defmodule BtAttachWeb.NextBrowserTest do
     defp inspecting(conn) do
       conn
       |> visit("/next")
-      |> assert_has(".phx-connected #work-cm .cm-content")
+      |> assert_has(".phx-connected .work")
+      |> open_work()
       |> type("#work-cm .cm-content", "held := #(41, #(2, 3), #ok)")
       # A finger has no Enter that runs.
       |> click("#work-run")

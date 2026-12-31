@@ -1209,7 +1209,7 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       view = open(conn)
       assert has_element?(view, "#agent-waits[data-waits=false]")
       publish(view, status: :running, questions: [code("1")])
-      assert has_element?(view, "#agent-waits[data-waits=true]")
+      assert has_element?(view, "#agent-waits[data-waits=true][data-asks=q1]")
     end
 
     test "code runs while the agent works", %{conn: conn} do
