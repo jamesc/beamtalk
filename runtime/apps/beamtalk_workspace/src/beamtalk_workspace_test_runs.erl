@@ -27,7 +27,7 @@ nobody could stop it or read its result then.
 -include_lib("kernel/include/logger.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([start_link/0, start/1, leave/1, wait/2, known/0]).
+-export([start_link/0, start/1, leave/1, wait/2, known/0, subscribe/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
 -export_type([run/0, plan/0, program/0, work/0]).
@@ -54,6 +54,8 @@ nobody could stop it or read its result then.
     elapsed := non_neg_integer(),
     %% What is known of it: all of the result, or the tests that ended until now.
     result := beamtalk_test_runner:test_result(),
+    %% The classes of which all tests have ended, in this order.
+    classes_ended := [binary()],
     error => #beamtalk_error{}
 }.
 
@@ -78,13 +80,19 @@ nobody could stop it or read its result then.
     waiting = [] :: [{gen_server:from(), reference()}],
     %% The tests that ended, by class, the newest first. Not used after the end.
     ended = #{} :: #{binary() => [map()]},
+    %% The newest first.
+    classes_ended = [] :: [binary()],
     elapsed = 0 :: non_neg_integer(),
     result :: undefined | beamtalk_test_runner:test_result(),
     error :: undefined | #beamtalk_error{}
 }).
 
 %% The runs, the newest first.
--record(state, {next = 1 :: pos_integer(), runs = [] :: [#run{}]}).
+-record(state, {
+    next = 1 :: pos_integer(),
+    runs = [] :: [#run{}],
+    subscribers = #{} :: #{pid() => reference()}
+}).
 
 -spec start_link() -> {ok, pid()} | {error, term()}.
 start_link() ->
@@ -138,6 +146,15 @@ wait(Number, Ms) ->
 known() ->
     gen_server:call(?MODULE, known).
 
+-doc """
+Send `Subscriber` the message `{beamtalk_test_run_started, Number}` for each run that starts. To
+subscribe again changes nothing. The subscription ends with the subscriber, and without a word when
+this process ends, as the runs do.
+""".
+-spec subscribe(pid()) -> ok.
+subscribe(Subscriber) when is_pid(Subscriber) ->
+    gen_server:cast(?MODULE, {subscribe, Subscriber}).
+
 %%====================================================================
 %% gen_server callbacks
 %%====================================================================
@@ -160,6 +177,8 @@ handle_call({start, #{plan := Plan} = Asked}, _From, #state{runs = Runs} = State
             case beamtalk_late_spawn:attempt(fun() -> spawn_monitor(Work) end) of
                 {ok, Worker} ->
                     {Run, Added} = add_run(Asked, Options, Worker, State),
+                    Started = {beamtalk_test_run_started, Run#run.number},
+                    _ = [Pid ! Started || Pid <- maps:keys(State#state.subscribers)],
                     {reply, {started, told(Run)}, Added};
                 system_limit ->
                     NoRoom = beamtalk_late_spawn:no_room_error('TestRunner', test),
@@ -189,6 +208,10 @@ handle_call(known, _From, #state{runs = Runs} = State) ->
 handle_call(_Request, _From, State) ->
     {reply, {error, unknown_request}, State}.
 
+handle_cast({subscribe, Pid}, #state{subscribers = Subscribers} = State) when
+    not is_map_key(Pid, Subscribers)
+->
+    {noreply, State#state{subscribers = Subscribers#{Pid => monitor(process, Pid)}}};
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
@@ -211,6 +234,10 @@ handle_info({timeout, Timer, {waited, Number}}, #state{runs = Runs} = State) ->
         false ->
             {noreply, State}
     end;
+handle_info({'DOWN', Ref, process, Pid, _Reason}, #state{subscribers = Subscribers} = State) when
+    map_get(Pid, Subscribers) =:= Ref
+->
+    {noreply, State#state{subscribers = maps:remove(Pid, Subscribers)}};
 handle_info({'DOWN', Ref, process, Pid, Reason}, #state{runs = Runs} = State) ->
     case [Run || #run{state = running} = Run <- Runs, concerns(Ref, Run)] of
         [#run{worker = {Pid, Ref}} = Run] ->
@@ -316,8 +343,9 @@ same_classes(One, Other) -> lists:sort(maps:keys(One)) =:= lists:sort(maps:keys(
 heard({test, Test}, #run{ended = Ended} = Run) ->
     Class = class_of(Test),
     Run#run{ended = Ended#{Class => [Test | maps:get(Class, Ended, [])]}};
-heard({class, Class, Tests}, #run{ended = Ended} = Run) ->
-    Run#run{ended = Ended#{atom_to_binary(Class) => lists:reverse(Tests)}}.
+heard({class, Name, Tests}, #run{ended = Ended, classes_ended = Classes} = Run) ->
+    Class = atom_to_binary(Name),
+    Run#run{ended = Ended#{Class => lists:reverse(Tests)}, classes_ended = [Class | Classes]}.
 
 -spec class_of(map()) -> binary().
 class_of(#{class := Class}) -> atom_to_binary(Class).
@@ -362,7 +390,8 @@ told(#run{number = Number, run = Id, 'of' = Of, plan = Plan, state = State} = Ru
         planned => lists:sum([length(Tests) || Tests <- maps:values(Plan)]),
         state => State,
         elapsed => elapsed(Run),
-        result => so_far(Run)
+        result => so_far(Run),
+        classes_ended => lists:reverse(Run#run.classes_ended)
     },
     case Run#run.error of
         undefined -> Told;

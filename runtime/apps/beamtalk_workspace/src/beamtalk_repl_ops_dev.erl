@@ -715,6 +715,23 @@ run_tests(Params) ->
     end).
 
 -spec handle_test(map()) -> beamtalk_repl_ops:op_result().
+handle_test(#{<<"classes">> := Classes} = Params) ->
+    maybe
+        false ?= lists:any(
+            fun(Key) -> is_map_key(Key, Params) end,
+            [<<"class">>, <<"file">>, <<"propertyReplay">>]
+        ),
+        true ?= is_list(Classes) andalso lists:all(fun is_binary/1, Classes),
+        run_test_op(Classes)
+    else
+        _ ->
+            {error,
+                beamtalk_repl_errors:make(
+                    invalid_argument,
+                    'TestRunner',
+                    <<"'classes' must be a list of class names, without 'class', 'file' or 'propertyReplay'">>
+                )}
+    end;
 handle_test(Params) ->
     ClassName = maps:get(<<"class">>, Params, undefined),
     FilePath = maps:get(<<"file">>, Params, undefined),
@@ -1009,9 +1026,9 @@ validate_selector_if_present(ClassBin, ClassAtom, SelectorBin) ->
 Execute a test run and encode the result.
 
 When ClassName is undefined, runs all discovered TestCase subclasses.
-When ClassName is a binary, runs tests for that specific class.
+When it is a binary, runs tests for that specific class, and for a list those of all its classes.
 """.
--spec run_test_op(binary() | undefined) -> beamtalk_repl_ops:op_result().
+-spec run_test_op(binary() | [binary()] | undefined) -> beamtalk_repl_ops:op_result().
 run_test_op(undefined) ->
     try
         TestResult = beamtalk_test_runner:runAll(0),
@@ -1030,30 +1047,27 @@ run_test_op(undefined) ->
                     ])
                 )}
     end;
+run_test_op(ClassNames) when is_list(ClassNames) ->
+    case beamtalk_repl_errors:existing_classes(ClassNames) of
+        {error, _} = Error -> Error;
+        {ok, Classes} -> run_named(lists:join(<<", ">>, ClassNames), Classes)
+    end;
 run_test_op(ClassName) when is_binary(ClassName) ->
-    case beamtalk_repl_errors:safe_to_existing_atom(ClassName) of
-        {error, badarg} ->
-            {error, beamtalk_repl_errors:class_not_found(ClassName, repl)};
-        {ok, ClassAtom} ->
-            try
-                TestResult = beamtalk_test_runner:run_class_by_name(ClassAtom),
-                {test_results, TestResult}
-            catch
-                error:#{error := #beamtalk_error{} = Err} ->
-                    {error, Err};
-                _Class:Reason ->
-                    ?LOG_ERROR("test op failed for ~ts: ~p", [ClassName, Reason], #{
-                        domain => [beamtalk, runtime]
-                    }),
-                    {error,
-                        beamtalk_repl_errors:make(
-                            runtime_error,
-                            'TestRunner',
-                            beamtalk_error:format_text("Test run failed for ~ts: ~tp", [
-                                ClassName, Reason
-                            ])
-                        )}
-            end
+    run_test_op([ClassName]).
+
+-spec run_named(iodata(), [atom()]) -> beamtalk_repl_ops:op_result().
+run_named(Names, Classes) ->
+    try
+        {test_results, beamtalk_test_runner:run_classes(Classes)}
+    catch
+        error:#{error := #beamtalk_error{} = Err} ->
+            {error, Err};
+        _Class:Reason ->
+            ?LOG_ERROR("test op failed for ~ts: ~p", [Names, Reason], #{
+                domain => [beamtalk, runtime]
+            }),
+            Text = beamtalk_error:format_text("Test run failed for ~ts: ~tp", [Names, Reason]),
+            {error, beamtalk_repl_errors:make(runtime_error, 'TestRunner', Text)}
     end.
 
 -doc """

@@ -16,7 +16,8 @@ Both answer `{value, _}`. A run is `{number, run, of, state, planned, total, pas
 duration, program}`: `of` has its classes, or is `null` for all; `program` is `own` for tests that run
 in a program of their own (`beamtalk_workspace_test_node`) and else `running`; `state` is `running`, `finished`, `stopped`
 or `failed`, and a failed one has `error`; the counts are of the tests that have ended, of `planned`.
-Where one run is told, `tests` has these tests as `test` answers them, and `profile` its report.
+Where one run is told, `tests` has these tests as `test` answers them, `profile` its report, and
+`classes_ended` the classes of which all tests have ended.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
@@ -37,6 +38,7 @@ handle_term(<<"start-tests">>, Params, _Msg, _SessionPid) ->
         %% Without the `run`: the work is under one already.
         Test = given([
             {<<"class">>, maps:find(<<"class">>, Params)},
+            {<<"classes">>, maps:find(<<"classes">>, Params)},
             {<<"file">>, maps:find(<<"file">>, Params)},
             {<<"profile">>, maps:find(<<"profile">>, Params)},
             {<<"propertySeed">>, maps:find(<<"propertySeed">>, Params)},
@@ -93,7 +95,7 @@ handle_term(<<"test-runs">>, #{<<"number">> := Number} = Params, _Msg, _SessionP
 handle_term(<<"test-runs">>, #{<<"number">> := _}, _Msg, _SessionPid) ->
     invalid(<<"test-runs: 'number' must be the number of a run">>);
 handle_term(<<"test-runs">>, _Params, _Msg, _SessionPid) ->
-    Rows = [maps:remove(<<"tests">>, row(Run)) || Run <- beamtalk_workspace_test_runs:known()],
+    Rows = [maps:without([<<"tests">>, <<"classes_ended">>], row(Run)) || Run <- beamtalk_workspace_test_runs:known()],
     {value, #{<<"test_runs">> => Rows}}.
 
 %% Where the tests are to run: without a word from the client, not beside the application.
@@ -116,7 +118,7 @@ given(Params) -> #{Key => Value || {Key, {ok, Value}} <- Params}.
 options(Test) ->
     maps:filter(
         fun(Key, Value) -> {Key, Value} =/= {<<"profile">>, false} end,
-        maps:without([<<"class">>, <<"file">>], Test)
+        maps:without([<<"class">>, <<"classes">>, <<"file">>], Test)
     ).
 
 -spec told(started | already, beamtalk_workspace_test_runs:run()) -> map().
@@ -142,9 +144,16 @@ scope(#{<<"propertyReplay">> := Token}) when is_binary(Token) ->
             {ok, [], #{}}
     end;
 scope(#{<<"class">> := Class}) when is_binary(Class) ->
-    case beamtalk_repl_errors:safe_to_existing_atom(Class) of
-        {ok, Name} -> {ok, [Class], plan([Name])};
-        {error, badarg} -> {error, beamtalk_repl_errors:class_not_found(Class, repl)}
+    scope(#{<<"classes">> => [Class]});
+scope(#{<<"classes">> := Classes}) when is_list(Classes) ->
+    case lists:all(fun is_binary/1, Classes) of
+        true ->
+            maybe
+                {ok, Names} ?= beamtalk_repl_errors:existing_classes(Classes),
+                {ok, Classes, plan(Names)}
+            end;
+        false ->
+            {ok, [], #{}}
     end;
 scope(#{<<"file">> := File}) when is_binary(File) ->
     Plan = plan(beamtalk_test_runner:file_test_classes(File)),
@@ -161,7 +170,7 @@ plan(Classes) ->
 
 -spec row(beamtalk_workspace_test_runs:run()) -> map().
 row(#{number := Number, run := Id, 'of' := Of, planned := Planned, state := State} = Run) ->
-    #{result := Result, program := Program} = Run,
+    #{result := Result, program := Program, classes_ended := Ended} = Run,
     Row = (beamtalk_repl_protocol:test_results_json(Result))#{
         <<"number">> => Number,
         <<"run">> => Id,
@@ -171,6 +180,7 @@ row(#{number := Number, run := Id, 'of' := Of, planned := Planned, state := Stat
                 Classes -> Classes
             end,
         <<"program">> => atom_to_binary(Program),
+        <<"classes_ended">> => Ended,
         <<"planned">> => Planned,
         <<"state">> => atom_to_binary(State)
     },

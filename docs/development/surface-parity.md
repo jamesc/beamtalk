@@ -145,6 +145,7 @@ Decision 2) is no remote target: the test lists the calls of it by file.
 | `beamtalk_repl_subscriptions:subscribe_object` | subscription | Track one object's changes for the live Inspector (ADR 0095). | the facade (not an op) | permanent |
 | `beamtalk_repl_subscriptions:unsubscribe_object` | subscription | Stop tracking that object. | the facade (not an op) | permanent |
 | `beamtalk_repl_subscriptions:subscribe_crashes` | subscription | Tell the LiveView pid when another actor has ended with an error (BT-7386). | the facade (not an op) | permanent |
+| `beamtalk_repl_subscriptions:subscribe_test_runs` | subscription | Tell the LiveView pid when a test run of the workspace starts, whoever started it (BT-7497). | the facade (not an op) | permanent |
 
 The encoding helpers LiveView used to call remotely to build a request and render
 a result (`beamtalk_repl_protocol:decode`, `get_params`,

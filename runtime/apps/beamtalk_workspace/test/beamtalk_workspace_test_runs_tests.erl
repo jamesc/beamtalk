@@ -80,24 +80,35 @@ servers() ->
 stop_servers(Servers) -> lists:foreach(fun beamtalk_test_boot:stop_server/1, Servers).
 
 progress() ->
+    [ok = beamtalk_repl_subscriptions:subscribe_test_runs(self()) || _ <- [1, 2]],
     {{started, #{number := Number, state := running, planned := 3}}, Worker} = start(
         <<"r1">>, #{<<"ATest">> => [<<"testA">>, <<"testB">>], <<"BTest">> => [<<"testC">>]}
     ),
+    %% Told once.
+    [Number] = heard_of(),
     Failed = #{name => testB, class => 'ATest', status => fail, error => <<"no">>},
     tell(Worker, {test, #{name => testA, class => 'ATest', status => pass}}),
     tell(Worker, {test, Failed}),
-    #{state := running, result := Early} = beamtalk_workspace_test_runs:wait(Number, 0),
+    #{state := running, classes_ended := [], result := Early} =
+        beamtalk_workspace_test_runs:wait(Number, 0),
     ?assertMatch(#{total := 2, passed := 1, failed := 1, tests := [_, Failed]}, Early),
     %% The end of a class says it all again.
     tell(Worker, {class, 'ATest', [Failed]}),
-    #{result := #{tests := [Failed]}} = beamtalk_workspace_test_runs:wait(Number, 0),
+    #{result := #{tests := [Failed]}, classes_ended := [<<"ATest">>]} =
+        beamtalk_workspace_test_runs:wait(Number, 0),
     Result = beamtalk_test_runner:result_of([Failed], 1.5),
     finish(Worker, {test_results, Result}),
     Over = beamtalk_workspace_test_runs:wait(Number, 4000),
-    ?assertMatch(#{state := finished, result := Result}, Over),
+    ?assertMatch(#{state := finished, result := Result, classes_ended := [<<"ATest">>]}, Over),
     ?assertEqual(Over, beamtalk_workspace_test_runs:wait(Number, 4000)),
     ?assertEqual([Over], beamtalk_workspace_test_runs:known()),
     ?assertEqual(none, beamtalk_workspace_test_runs:wait(Number + 1, 4000)).
+
+heard_of() ->
+    receive
+        {beamtalk_test_run_started, Number} -> [Number | heard_of()]
+    after 0 -> []
+    end.
 
 waiting() ->
     {{started, #{number := Number}}, Worker} = start(<<"r1">>, plan(<<"ATest">>)),
@@ -387,7 +398,7 @@ same_answer() ->
         Run
     ),
     {value, #{<<"test_runs">> := [Listed]}} = op(<<"test-runs">>, #{}),
-    ?assertEqual(maps:remove(<<"tests">>, Run), Listed),
+    ?assertEqual(maps:without([<<"tests">>, <<"classes_ended">>], Run), Listed),
     %% On the wire as well.
     ?assert(is_binary(beamtalk_repl_ops:encode({value, #{<<"test_run">> => Run}}, msg()))).
 
@@ -415,6 +426,19 @@ all_tests() ->
     ?assert(Total >= 5).
 
 scopes() ->
+    Two = [<<"Bt7497TwoTest">>, <<"Bt7497OneTest">>],
+    ?assertMatch(
+        #{<<"of">> := Two, <<"classes_ended">> := Two, <<"planned">> := 3, <<"total">> := 3},
+        run(#{<<"classes">> => Two})
+    ),
+    ?assertMatch(
+        #{<<"state">> := <<"failed">>, <<"error">> := <<"'classes' must be a list", _/binary>>},
+        run(#{<<"classes">> => Two, <<"file">> => <<"test/two_test.bt">>})
+    ),
+    ?assertMatch(
+        #{<<"state">> := <<"failed">>, <<"error">> := <<"'classes' must be a list", _/binary>>},
+        run(#{<<"classes">> => [1]})
+    ),
     ?assertMatch(
         #{<<"of">> := [<<"Bt7497TwoTest">>], <<"skipped">> := 1, <<"profile">> := _},
         run(#{<<"file">> => <<"test/two_test.bt">>, <<"profile">> => true})
@@ -433,6 +457,13 @@ set_up_once() ->
     ?assertMatch(#{<<"planned">> := 2, <<"total">> := 2, <<"failed">> := 2}, Run).
 
 not_there() ->
+    ?assertMatch(
+        {error, #beamtalk_error{kind = class_not_found}},
+        op(<<"start-tests">>, #{
+            <<"run">> => <<"r1">>,
+            <<"classes">> => [<<"Bt7497OneTest">>, <<"Bt7497NoSuchTest">>]
+        })
+    ),
     ?assertMatch(
         {error, #beamtalk_error{kind = class_not_found}},
         op(<<"start-tests">>, #{<<"run">> => <<"r1">>, <<"class">> => <<"Bt7497NoSuchTest">>})

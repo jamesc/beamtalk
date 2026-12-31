@@ -127,6 +127,7 @@ membership read and never builds or sends an event (see `beamtalk_object_watch`)
     subscribe_object/2,
     unsubscribe_object/2,
     subscribe_crashes/1,
+    subscribe_test_runs/1,
     subscribe_logs/1,
     unsubscribe_logs/0
 ]).
@@ -331,6 +332,15 @@ not one of `streams/0`, which a client of the REPL's protocol can ask for.
 -spec subscribe_crashes(pid()) -> ok.
 subscribe_crashes(Subscriber) when is_pid(Subscriber) ->
     beamtalk_workspace_crashes:subscribe(Subscriber).
+
+-doc """
+Tell `Subscriber` when a test run of the workspace starts, whoever started it (BT-7497): it gets
+`{beamtalk_test_run_started, Number}` and asks for the run with the op `test-runs`. Only for the IDE's
+front, as `subscribe_crashes/1` is.
+""".
+-spec subscribe_test_runs(pid()) -> ok.
+subscribe_test_runs(Subscriber) when is_pid(Subscriber) ->
+    beamtalk_workspace_test_runs:subscribe(Subscriber).
 
 -doc """
 Subscribe the calling process to live log events at `Level` (an OTP logger

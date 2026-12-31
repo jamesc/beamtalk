@@ -200,6 +200,7 @@ ops() ->
             [],
             [
                 <<"class">>,
+                <<"classes">>,
                 <<"file">>,
                 <<"run">>,
                 <<"profile">>,
@@ -209,7 +210,7 @@ ops() ->
             ],
             always,
             change,
-            <<"`run`: an id that `cancel-tests` can stop the run by. `profile`: true adds a `profile` report (the slowest methods of the run) to the results (BT-6061). `propertySeed`, `propertyCases` and `propertyReplay` are `beamtalk test`'s `--property-seed`, `--property-cases` and `--property-replay` (ADR 0163): the base seed, a count that overrides every property's own, and a replay token. `propertyReplay` runs the one test its token names and takes no `class` or `file`.">>
+            <<"`run`: an id that `cancel-tests` can stop the run by. `profile`: true adds a `profile` report (the slowest methods of the run) to the results (BT-6061). `propertySeed`, `propertyCases` and `propertyReplay` are `beamtalk test`'s `--property-seed`, `--property-cases` and `--property-replay` (ADR 0163): the base seed, a count that overrides every property's own, and a replay token. `propertyReplay` runs the one test its token names and takes no `class`, `classes` or `file`.">>
         ),
         e(
             <<"test-all">>,
@@ -232,6 +233,7 @@ ops() ->
             [<<"run">>],
             [
                 <<"class">>,
+                <<"classes">>,
                 <<"file">>,
                 <<"profile">>,
                 <<"propertySeed">>,

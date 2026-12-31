@@ -63,7 +63,8 @@ Used by protocol handlers and op modules.
     from_raise/4,
     format_name/1,
     normalize_diagnostic/1,
-    safe_to_existing_atom/1
+    safe_to_existing_atom/1,
+    existing_classes/1
 ]).
 
 -type class_not_found_context() :: repl | tracing | connect | release.
@@ -245,6 +246,20 @@ safe_to_existing_atom(Bin) when is_binary(Bin) ->
     end;
 safe_to_existing_atom(_) ->
     {error, badarg}.
+
+-doc "The atoms of these names of classes, or the error for the first that no class can have.".
+-spec existing_classes([binary()]) -> {ok, [atom()]} | {error, #beamtalk_error{}}.
+existing_classes([]) ->
+    {ok, []};
+existing_classes([Name | Names]) ->
+    maybe
+        {ok, Class} ?= safe_to_existing_atom(Name),
+        {ok, Classes} ?= existing_classes(Names),
+        {ok, [Class | Classes]}
+    else
+        {error, badarg} -> {error, class_not_found(Name, repl)};
+        {error, _} = Error -> Error
+    end.
 
 -doc """
 Ensure an error reason is a structured #beamtalk_error{} record.

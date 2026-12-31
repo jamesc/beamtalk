@@ -40,6 +40,7 @@ test_run() ->
         <<"run">> => <<"q3Vt8kR2">>,
         <<"of">> => [<<"CounterTest">>],
         <<"program">> => <<"own">>,
+        <<"classes_ended">> => [],
         <<"state">> => <<"running">>,
         <<"planned">> => 5,
         <<"total">> => 1,
@@ -353,7 +354,7 @@ examples() ->
             {value, #{<<"already">> => false, <<"test_run">> => test_run()}}},
         {<<"test-runs">>, <<"test-runs">>, {value, #{<<"test_run">> => test_run()}}},
         {<<"test-runs/list">>, <<"test-runs">>,
-            {value, #{<<"test_runs">> => [maps:remove(<<"tests">>, test_run())]}}},
+            {value, #{<<"test_runs">> => [maps:without([<<"tests">>, <<"classes_ended">>], test_run())]}}},
         {<<"list-tests">>, <<"list-tests">>,
             {value, #{
                 <<"classes">> => [

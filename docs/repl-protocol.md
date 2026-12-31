@@ -576,7 +576,7 @@ Removes the class from the system: stops its live actors and purges the module. 
 
 #### `test` — Run BUnit Tests
 
-Run BUnit tests for a loaded TestCase subclass, or for the test classes in a file. With neither `class` nor `file`, all loaded test classes run. Returns structured results with per-test pass/fail details, suitable for IDE integration.
+Run BUnit tests for a loaded TestCase subclass, or for the test classes in a file. `classes`, a list of names, runs the tests of several classes one after the other. With none of the three, all loaded test classes run. Returns structured results with per-test pass/fail details, suitable for IDE integration.
 
 **Request (all tests in class):**
 ```json
@@ -594,7 +594,7 @@ Run BUnit tests for a loaded TestCase subclass, or for the test classes in a fil
 |---|---|---|
 | `propertySeed` | integer ≥ 0 | The base seed of the run's property tests. Default 0 |
 | `propertyCases` | integer ≥ 1 | A case count that overrides every property's own |
-| `propertyReplay` | string | A replay token from a failing property. Runs exactly the one test it names, in it only that property, once; give no `class` or `file` |
+| `propertyReplay` | string | A replay token from a failing property. Runs exactly the one test it names, in it only that property, once; give no `class`, `classes` or `file` |
 
 A failing property's `error` text names its base seed and ends with `replay: beamtalk test --property-replay "TOKEN"`; the token is what `propertyReplay` takes. The failing test's entry also carries a `property` object (`name`, `case`, `shrunk`, `token`, `shrinkSteps`, `baseSeed`), the same as `beamtalk test --format json` ([CLI machine-readable output](cli-json-output.md)). A value of the wrong type is an `invalid_argument` error before anything runs.
 
@@ -773,7 +773,7 @@ failed.
 
 #### `start-tests` — Start a Test Run That the Workspace Keeps (BT-7497)
 
-Starts what `test` (or `test-all`, without `class` and `file`) runs, and answers at once. The
+Starts what `test` (or `test-all`, without `class`, `classes` and `file`) runs, and answers at once. The
 workspace runs the tests in a process of its own and keeps what they find; `test-runs` reads it.
 
 ```json
@@ -781,7 +781,7 @@ workspace runs the tests in a process of its own and keeps what they find; `test
 ```
 
 `run` is required: a name of the client's own, as for `test`, with which
-`cancel-tests` stops the run, as it does for `test`. `class`, `file`, `profile` and the property
+`cancel-tests` stops the run, as it does for `test`. `class`, `classes`, `file`, `profile` and the property
 options are those of `test`. `program` says where the tests run (BT-7485).
 Without it, that is `own` while the project's application runs in the workspace, and else `running`:
 
@@ -803,7 +803,7 @@ connection that sent the request does.
  "value": {"already": false,
            "test_run": {"number": 3, "run": "q3Vt8kR2", "of": ["CounterTest"],
                         "program": "running", "state": "running", "planned": 5, "total": 0, "passed": 0, "failed": 0,
-                        "skipped": 0, "duration": 0.0, "tests": []}}}
+                        "skipped": 0, "duration": 0.0, "tests": [], "classes_ended": []}}}
 ```
 
 | Field | Meaning |
@@ -814,6 +814,7 @@ connection that sent the request does.
 | `program` | `own` or `running`: where its tests run |
 | `planned` | How many tests it was started for |
 | `total`, `passed`, `failed`, `skipped`, `tests`, `duration`, `profile` | As in the results of `test`, of the tests that have ended |
+| `classes_ended` | The classes of which all tests have ended |
 
 While a run of the same classes goes on, no other is started: `already` is `true` and `test_run` is
 the one that goes on, with its own `run`. With `stop_with_connection` it now ends when the last of
@@ -835,7 +836,7 @@ A connection without [per-request jobs](#per-request-jobs-bt-5933) is served one
 a `cancel-tests` that it sends while a `test-runs` waits is only answered after that. Such a client
 gives a short `wait`, or stops the run on another connection. `beamtalk-mcp` opts in.
 
-Without `number`, answers the last runs as `test_runs`, the newest first, without their `tests`. The
+Without `number`, answers the last runs as `test_runs`, the newest first, without their `tests` and `classes_ended`. The
 workspace keeps the last 10 runs, and all that go on, until it is stopped. Another number is a
 `not_found` error.
 
@@ -1174,9 +1175,9 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `packages` | — | — | `always` | `read` | `beamtalk_repl_ops_tools` |
 | `package-classes` | `package` | — | `always` | `read` | `beamtalk_repl_ops_tools` |
 | `package-readme` | `package` | — | `always` | `read` | `beamtalk_repl_ops_tools` |
-| `test` | — | `class`, `file`, `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
+| `test` | — | `class`, `classes`, `file`, `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `test-all` | — | `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
-| `start-tests` | `run` | `class`, `file`, `program`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay`, `stop_with_connection` | `workspace` | `change` | `beamtalk_repl_ops_test_runs` |
+| `start-tests` | `run` | `class`, `classes`, `file`, `program`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay`, `stop_with_connection` | `workspace` | `change` | `beamtalk_repl_ops_test_runs` |
 | `test-runs` | — | `number`, `wait` | `workspace` | `read` | `beamtalk_repl_ops_test_runs` |
 | `list-tests` | — | — | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `project-tests` | `kind` | `selector`, `class` | `workspace` | `read` | `beamtalk_repl_ops_test_files` |
