@@ -83,6 +83,8 @@ defmodule BtAttachWeb.Live.Next.Objects do
   # ── What there is ───────────────────────────────────────────────────────────
 
   @doc "Read the session's names and what runs."
+  # Something clicked can be on its way when the session goes. The page is read again with a new one.
+  def load(%{assigns: %{session_pid: nil}} = socket), do: socket
   def load(socket), do: timed(socket, &load_all/1)
 
   # Also of a read that failed: a workspace that can't keep up is not asked more often.
@@ -628,6 +630,9 @@ defmodule BtAttachWeb.Live.Next.Objects do
     do: name(socket, socket.assigns.name_taken.name, object.term)
 
   def replace_name(socket), do: socket
+
+  defp name(%{assigns: %{session_pid: nil}} = socket, _name, _term),
+    do: assign(socket, :name_error, "The connection was lost, so it has no name yet.")
 
   defp name(%{assigns: %{session_pid: pid}} = socket, name, term) do
     ctx = RequestContext.build(socket)

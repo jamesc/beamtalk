@@ -221,13 +221,13 @@ defmodule BtAttachWeb.NextLive do
 
   @closed "?page=closed"
 
-  # `?page=closed` is the same place without its page, so Back brings the page back and a
-  # reload keeps it closed. Nothing on the page is read again or given up.
   @impl true
   # What was a page of its own, and is in the list of the Inspector now (BT-7572).
   def handle_params(_params, _uri, %{assigns: %{live_action: :processes}} = socket),
     do: {:noreply, push_patch(socket, to: Paths.objects(), replace: true)}
 
+  # `?page=closed` is the same place without its page, so Back brings the page back and a
+  # reload keeps it closed. Nothing on the page is read again or given up.
   def handle_params(params, uri, socket) do
     {closed, params} = Map.pop(params, "page")
     %{path: path, query: query} = URI.parse(uri)

@@ -2624,6 +2624,18 @@ defmodule BtAttachWeb.NextLiveTest do
       assert Process.alive?(view.pid)
     end
 
+    test "an actor can be stopped and not named without a session", %{conn: conn} do
+      put_shop(shop())
+      view = open(conn, "/next/objects/0.902.0")
+      render_click(view, "ask_stop_object")
+      lose_session(view)
+      render_submit(view, "name_object", %{"name" => "clock"})
+      assert :sys.get_state(view.pid).socket.assigns.name_error =~ "The connection was lost"
+      render_click(view, "stop_object")
+      assert Enum.any?(Stub.calls(), &match?({:kill_actor, _}, &1))
+      assert Process.alive?(view.pid)
+    end
+
     test "the page of the processes leads to the overview", %{conn: conn} do
       assert {:error, {:live_redirect, %{to: "/next/objects"}}} = live(conn, "/next/processes")
       view = open(conn, "/next")
