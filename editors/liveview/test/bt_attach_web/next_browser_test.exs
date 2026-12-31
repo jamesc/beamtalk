@@ -1227,6 +1227,7 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> evaluate(rows, seen)
       # The overview says why, in the lines that can be seen.
       |> then(&if width < 700, do: click(&1, ".bar .phone", "Close list"), else: &1)
+      |> assert_has(".body:not(.list-open) #look .slot:nth-of-type(2) .told")
       |> evaluate(told, &assert(&1))
     end
   end
