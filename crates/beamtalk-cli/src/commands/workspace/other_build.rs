@@ -183,7 +183,8 @@ pub(crate) fn compile_beside_other_builds(
             "{versions}\nThe workspace {id} loads its code from `{dir}`, so this command writes \
              to `{dir}/separate`.",
             versions = other
-                .versions
+                .not_ended
+                .or(other.versions)
                 .unwrap_or_else(|| "It did not say which Beamtalk it runs.".to_owned()),
             id = other.workspace_id,
             dir = other.build_dir.display()
@@ -197,6 +198,9 @@ pub(crate) fn compile_beside_other_builds(
 pub(crate) fn other_build_beside(env: &Env, paths: &BeamtalkPaths, dir: &Path) -> Option<String> {
     let other = other_build_in(env, paths, dir, OwnBuild::Project)?;
     let id = other.workspace_id;
+    if let Some(why) = other.not_ended {
+        return Some(format!("{why}\nNothing was built."));
+    }
     let Some(versions) = other.versions else {
         return Some(format!(
             "The workspace {id} of this project did not say which Beamtalk it runs, so nothing \
@@ -220,6 +224,8 @@ struct Beside {
     workspace_id: String,
     /// A sentence with the two versions. `None` if the workspace did not answer.
     versions: Option<String>,
+    /// The error, if it has the node of a killed start that could not be ended.
+    not_ended: Option<String>,
     /// From the folder of the command.
     build_dir: PathBuf,
 }
@@ -238,18 +244,20 @@ fn other_build_in(env: &Env, paths: &BeamtalkPaths, dir: &Path, build: OwnBuild)
     };
     let workspaces = workspaces_where(paths, |project| below(project).is_some()).ok()?;
     workspaces.into_iter().find_map(|id| {
-        // Most have never run, or not for long.
-        if get_node_info(paths, &id).ok()?.is_none() && !has_unrecorded_node(paths, &id) {
+        // Most have never run, or not for long. The permit comes first: without a lock, a
+        // node that boots makes it its PID file.
+        if !has_unrecorded_node(paths, &id) && get_node_info(paths, &id).ok()?.is_none() {
             return None;
         }
-        let versions = match other_build_once_started(env, paths, &id) {
-            Ok(other) => Some(other?.versions().to_owned()),
-            Err(_) => None,
+        let (versions, not_ended) = match other_build_once_started(env, paths, &id) {
+            Ok(other) => (Some(other?.versions().to_owned()), None),
+            Err(e) => (None, has_unrecorded_node(paths, &id).then(|| e.to_string())),
         };
         let project = get_workspace_metadata(paths, &id).ok()?.project_path;
         Some(Beside {
             workspace_id: id,
             versions,
+            not_ended,
             build_dir: below(&project)?.join(BUILD_DIR_NAME),
         })
     })
@@ -531,5 +539,17 @@ mod tests {
             assert_eq!(why.contains("Sync again"), sync_again, "{why}");
             assert_eq!(why.contains("workspace stop"), !sync_again, "{why}");
         }
+    }
+
+    #[test]
+    fn a_node_that_can_not_be_ended_is_named_as_the_reason() {
+        let two = Two::new(closed_port(), closed_port());
+        let other = two.home.paths().workspace_dir(&two.other.id).unwrap();
+        // It can't be taken back, as it is no file.
+        std::fs::create_dir(other.join("node-stuck.permit")).unwrap();
+        let env = Env::from_process();
+        let why = other_build_beside(&env, two.home.paths(), two.project.path()).unwrap();
+        assert!(why.contains("could not be ended"), "{why}");
+        assert!(!why.contains("Sync again"), "{why}");
     }
 }
