@@ -795,7 +795,7 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(
                view,
                "#conforms-to",
-               "Conforms to: Comparable (in uses:), Printable"
+               "Conforms to: Comparable (declared), Printable"
              )
 
       assert has_element?(view, "#conforms-to a[href='/next/code/Printable']")

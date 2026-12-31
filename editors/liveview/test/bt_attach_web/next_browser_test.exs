@@ -629,7 +629,7 @@ defmodule BtAttachWeb.NextBrowserTest do
     conn
     |> refute_has("#conforms-to", timeout: 10_000)
     |> visit("/next/code/String")
-    |> assert_has("#conforms-to", text: "Comparable (in uses:)")
+    |> assert_has("#conforms-to", text: "Comparable (declared)")
     |> type("#class-filter input", "JsonRepr")
     |> assert_has(".item .note", text: "Protocol")
   end
