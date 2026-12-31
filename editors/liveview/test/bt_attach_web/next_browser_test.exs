@@ -1672,6 +1672,31 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> evaluate(height, &assert(&1 == 560))
     end
 
+    @tag browser_context_opts: [viewport: %{width: 320, height: 568}]
+    test "on a phone the page is not seen through a Workspace that takes all its room",
+         %{conn: conn} do
+      conn
+      |> visit("/next/code/Collection")
+      |> assert_has(".phx-connected .work.folded")
+      |> open_work()
+      |> evaluate(
+        """
+        (() => {
+          const work = document.querySelector(".work")
+          work.classList.remove("fresh")
+          work.style.height = "600px"
+          const page = document.getElementById("page")
+          page.scrollTop = 0
+          return [...page.querySelectorAll("h1, .shutter > *")].map((e) => {
+            const r = e.getBoundingClientRect()
+            return work.contains(document.elementFromPoint(r.left + r.width / 2, r.top + 10))
+          })
+        })()
+        """,
+        &assert(&1 == [true, true])
+      )
+    end
+
     @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
     test "on a phone a question is in view also for someone who had scrolled up", %{conn: conn} do
       ask = fn code -> ~s(mcp evaluate {"code": "#{code}"}) end

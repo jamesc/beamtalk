@@ -728,7 +728,8 @@ a.slot:hover { background: var(--side); }
   .on-narrow { display: revert; }
   :is(.banner, .lost) { padding: 6px 12px; }
   .body, .body:is(.changes, .setup), .body.shut, .body:is(.changes, .setup).shut { grid-template: minmax(0, 1fr) minmax(0, auto) / minmax(0, 1fr); }
-  .work { --work: 100vw; grid-column: 1 / -1; height: 45dvh; max-height: 100%; border-left: 0; border-top: 1px solid var(--edge); }
+  /* A question can take all the room of a low window. The page then lies under it, with its cross. */
+  .work { z-index: 2; --work: 100vw; grid-column: 1 / -1; height: 45dvh; max-height: 100%; border-left: 0; border-top: 1px solid var(--edge); }
   /* In a low window, too, a question with pictures has its button. */
   .work:has(.pictures) { height: max(45dvh, 250px); }
   .work.folded { height: auto; }
