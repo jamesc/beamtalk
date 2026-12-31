@@ -312,7 +312,7 @@ fn committed(value: &serde_json::Value) -> String {
     );
     let differs = &value["differs"];
     if differs.is_object() {
-        text.push_str("\nThe commit isn't what was allowed: a hook changed it, or somebody else committed at the same time. It stays, and counts as somebody else's.");
+        text.push_str("\nThe commit isn't what was allowed, or couldn't be compared with it: a hook changed it, or somebody else committed at the same time. It stays, and counts as somebody else's.");
         let files = texts(&differs["files"]);
         if !files.is_empty() {
             let _ = write!(text, " Files that differ: {files}.");

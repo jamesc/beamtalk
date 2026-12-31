@@ -284,7 +284,7 @@ It saves without a question only if `save` and those of the other two that apply
 
 The agent can commit what is saved, and make a branch for it first. The question shows the branch,
 the message, the files, and which hooks of the repository will run. The commit has these files as they
-are on disk and no others; what you have staged stays staged. If a file, the branch or the last commit
+are on disk and no others; what you have staged of other files stays staged. If a file, the branch or the last commit
 changes before it is made, nothing is committed and the agent has to ask again.
 
 It asks as for [saving](#saving), with these lines under `[agent.may]`:
@@ -298,8 +298,10 @@ It asks as for [saving](#saving), with these lines under `[agent.may]`:
 A hook can change a commit. Then the step says *not the commit you allowed*, and the answer names the
 files that differ. The commit stays.
 
-These are refused, whatever is set: changing a commit, going to another branch that exists, and a
-commit with [files that hold keys](#files-that-hold-keys). You can do that yourself.
+These are refused, whatever is set: changing a commit, going to another branch that exists, a
+commit with [files that hold keys](#files-that-hold-keys), one of a file with an open conflict or of
+which something else is staged than what is on disk, and any while a merge, a squash or the like
+isn't finished. You can do that yourself.
 
 ## Model and effort
 

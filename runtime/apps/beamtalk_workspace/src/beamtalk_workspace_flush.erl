@@ -1688,11 +1688,14 @@ phase_b_loop(Replacer, [P | Rest], Shadowed, Committed, Failed, Skipped, RenameE
 %% The files that `commit/2` changes, each with where its text is now.
 -spec places(#prepared{}) -> [{binary(), file:filename_all()}].
 places(#prepared{op = delete, tmp = Tmp, file = File}) ->
-    [{File, Tmp}];
-places(#prepared{op = move, file = File, old_file = Old}) ->
-    [{F, beamtalk_native_text:to_native(F)} || F <- [File, Old]];
-places(#prepared{op = write, file = File}) ->
-    [{File, beamtalk_native_text:to_native(File)}];
+    [{File, Tmp, none}];
+places(#prepared{op = move, tmp = Tmp, file = File, old_file = Old}) ->
+    [
+        {File, beamtalk_native_text:to_native(File), Tmp},
+        {Old, beamtalk_native_text:to_native(Old), none}
+    ];
+places(#prepared{op = write, tmp = Tmp, file = File}) ->
+    [{File, beamtalk_native_text:to_native(File), Tmp}];
 places(#prepared{}) ->
     [].
 

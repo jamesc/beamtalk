@@ -57,6 +57,8 @@ the commit is compared with the plan afterwards, and what differs is in the answ
     <<"prepare-commit-msg">>,
     <<"commit-msg">>,
     <<"post-commit">>,
+    <<"post-index-change">>,
+    <<"pre-auto-gc">>,
     <<"reference-transaction">>
 ]).
 
@@ -133,13 +135,20 @@ message(Message0) ->
             end
     end.
 
-%% Git makes no commit of single files while a merge or the like is open.
+%% Git makes no commit of single files while a merge or the like is open. After a squash or a
+%% `cherry-pick -n` it does, and forgets the message that is prepared for the person's commit.
 -spec nothing_under_way(beamtalk_git:project()) -> ok | {error, #beamtalk_error{}}.
 nothing_under_way(#{dir := Dir} = Project) ->
     case git([<<"rev-parse">>, <<"--absolute-git-dir">>], Project) of
         {ok, GitDir} ->
             Marks = [
-                "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"
+                "MERGE_HEAD",
+                "CHERRY_PICK_HEAD",
+                "REVERT_HEAD",
+                "rebase-merge",
+                "rebase-apply",
+                "SQUASH_MSG",
+                "MERGE_MSG"
             ],
             Within = filename:absname(native(line(GitDir)), native(Dir)),
             case lists:any(fun(Mark) -> filelib:is_file(filename:join(Within, Mark)) end, Marks) of
@@ -189,7 +198,8 @@ head(Project) ->
             Err
     end.
 
-%% The files in question, each a changed one of the project.
+%% The files in question, each a changed one of the project. A commit would close the conflict in
+%% one, and what of a file is staged apart would be lost.
 -spec files([binary()], beamtalk_git:project()) ->
     {ok, [binary()]} | {error, #beamtalk_error{}}.
 files([], _Project) ->
@@ -202,8 +212,21 @@ files(Files0, Project) ->
         {ok, Changed} ?= beamtalk_git:every_changed_file(?OP, Project),
         [] ?= [F || <<"-", _/binary>> = F <- Files],
         [] ?= [F || F <- Files, not is_map_key(F, Changed)],
+        [] ?=
+            [
+                {F, S}
+             || F <- Files, S <- [state(F, Changed, Project)], S =:= unmerged orelse S =:= split
+            ],
         {ok, Files}
     else
+        [{Unmerged, unmerged} | _] ->
+            {error, refused(<<Unmerged/binary, " has a conflict that isn't resolved">>)};
+        [{Split, split} | _] ->
+            {error,
+                refused(<<
+                    Split/binary,
+                    ": what is staged of it isn't what is on disk. The person can commit it"
+                >>)};
         [<<"-", _/binary>> = Option | _] ->
             {error,
                 refused(<<Option/binary, ": a name that begins with '-' can't be committed here">>)};
@@ -211,6 +234,25 @@ files(Files0, Project) ->
             {error, unchanged(Unchanged, Project)};
         {error, _} = Err ->
             Err
+    end.
+
+%% Git names no file that it ignores. So one that was taken out of git, and is ignored now, looks
+%% like a deleted one.
+-spec state(binary(), #{binary() => atom()}, beamtalk_git:project()) -> atom().
+state(File, Changed, #{dir := Dir} = Project) ->
+    case Changed of
+        #{File := known} ->
+            Tracked = [<<"ls-files">>, <<"--error-unmatch">>, <<"--">>, File],
+            maybe
+                {ok, _} ?= file:read_link_info(filename:join(native(Dir), native(File))),
+                {ok, _, Code} ?= beamtalk_git:run_git_at(?OP, Tracked, Project),
+                true ?= Code =/= 0,
+                split
+            else
+                _ -> known
+            end;
+        #{File := State} ->
+            State
     end.
 
 -spec unchanged(binary(), beamtalk_git:project()) -> #beamtalk_error{}.
@@ -243,19 +285,31 @@ tree(Head, Files, #{prefix := Prefix} = Project) ->
     try
         maybe
             {ok, _} ?= git([<<"read-tree">>, Head], Apart),
-            {ok, _} ?= git([<<"add">>, <<"--all">>, <<"--">> | Files], Apart),
+            %% `--force`, as git refuses a file that it tracks in a folder that it ignores. One that
+            %% it ignores is not among these (`files/2`).
+            {ok, _} ?= git([<<"add">>, <<"--all">>, <<"--force">>, <<"--">> | Files], Apart),
             {ok, Written} ?= git([<<"write-tree">>], Apart),
             Tree = line(Written),
             {ok, Changes} ?= differences(Head, Tree, Project),
             Names = [Path || #{path := Path} <- Changes],
-            case
-                Files -- [F || N <- Names, {ok, F} <- [beamtalk_git:project_relative(Prefix, N)]]
-            of
-                [] ->
+            Asked = [<<Prefix/binary, File/binary>> || File <- Files],
+            case {Asked -- Names, Names -- Asked} of
+                {[], []} ->
                     in_the_project(Tree, Changes, Prefix);
                 %% Only its line ends differ, for one.
-                [Same | _] ->
-                    {error, refused(<<Same/binary, " has nothing that a commit would change">>)}
+                {[Same | _], _} ->
+                    {error,
+                        refused(<<
+                            (beamtalk_git:printable(Same))/binary,
+                            " has nothing that a commit would change"
+                        >>)};
+                %% A folder is where a file was, or the reverse.
+                {[], [Other | _]} ->
+                    {error,
+                        refused(<<
+                            "these files can't be committed without ",
+                            (beamtalk_git:printable(Other))/binary
+                        >>)}
             end
         end
     after
@@ -395,8 +449,8 @@ Make the commit of `plan/1` that somebody allowed, for the question of an agent.
 and nothing is done when it would be another one by now.
 
 `branch` and `commit` say where it is. `differs` is `nil`, or what isn't as it was allowed:
-`files`, relative to the repository, and whether the `message` is another one. Such a commit stays, and doesn't count
-as the agent's. `hook` is what a hook printed that failed after the new branch was made.
+`files`, relative to the repository, and whether the `message` is another one; neither if only the
+place is another, or it can't be told. Such a commit stays, and doesn't count as the agent's. `hook` is what a hook printed that failed after the new branch was made.
 """.
 -spec commit(allowed(), binary()) ->
     {ok, #{
@@ -416,7 +470,7 @@ commit(#{new_branch := New, tree := Tree, head := Head, files := Files} = Allowe
             maybe
                 {ok, Tree, _} ?= tree(Head, Files, Project),
                 {ok, Id} ?= made(Allowed, Project),
-                {ok, Differs} ?= compare(Id, Allowed, beamtalk_git:renewed(Project)),
+                Differs = differs(Id, Allowed, beamtalk_git:renewed(Project)),
                 ok = own(Id, Differs, Question),
                 {ok, #{
                     branch => target(Allowed),
@@ -432,6 +486,15 @@ commit(#{new_branch := New, tree := Tree, head := Head, files := Files} = Allowe
                     {error, on_new_branch(Error, New)}
             end
         end)
+    end.
+
+%% The commit is there, whatever comes after. One that can't be compared counts as another one.
+-spec differs(binary(), allowed(), beamtalk_git:project()) ->
+    nil | #{files := [binary()], message := boolean()}.
+differs(Id, Allowed, Project) ->
+    case compare(Id, Allowed, Project) of
+        {ok, Differs} -> Differs;
+        {error, _} -> #{files => [], message => false}
     end.
 
 -spec still(allowed()) -> ok | {error, changed | #beamtalk_error{}}.
@@ -478,7 +541,7 @@ on_new_branch(#beamtalk_error{message = {beamtalk_string, Message}} = Error, New
 %% The commit that stands on the one before. A hook that fails after it, or takes too long,
 %% doesn't undo it.
 -spec made(allowed(), beamtalk_git:project()) -> {ok, binary()} | {error, #beamtalk_error{}}.
-made(#{message := Message, files := Files, head := Head}, Project) ->
+made(#{message := Message, files := Files, head := Head} = Allowed, Project) ->
     maybe
         {ok, Changed} ?= beamtalk_git:every_changed_file(?OP, Project),
         New = [F || F <- Files, maps:get(F, Changed, known) =:= new],
@@ -486,18 +549,46 @@ made(#{message := Message, files := Files, head := Head}, Project) ->
         ok ?= make_known(New, Project),
         Result = beamtalk_git:run_mutation(
             ?OP,
-            [<<"commit">>, <<"--only">>, <<"--cleanup=verbatim">>, <<"-m">>, Message, <<"--">>] ++
-                Files,
+            [
+                <<"-c">>,
+                <<"i18n.commitEncoding=UTF-8">>,
+                <<"commit">>,
+                <<"--only">>,
+                <<"--cleanup=verbatim">>,
+                <<"-m">>,
+                Message,
+                <<"--">>
+            ] ++ Files,
             Project
         ),
         case head(beamtalk_git:last_look(Project)) of
             {ok, Id} when Id =/= Head ->
-                {ok, Id};
+                its_own(Id, Result, New, Allowed, Project);
             _ ->
                 ok = make_unknown(New, beamtalk_git:renewed(Project)),
                 {error, not_made(Result, beamtalk_git:renewed(Project))}
         end
     end.
+
+%% When git says that it failed, the new commit can be somebody else's. It is this one if it is what
+%% was allowed: git can fail after it, too.
+-spec its_own(
+    binary(),
+    {ok, binary(), non_neg_integer()} | {error, #beamtalk_error{}},
+    [binary()],
+    allowed(),
+    beamtalk_git:project()
+) -> {ok, binary()} | {error, #beamtalk_error{}}.
+its_own(Id, {ok, _, Code} = Result, New, Allowed, Project) when Code =/= 0 ->
+    case compare(Id, Allowed, beamtalk_git:renewed(Project)) of
+        {ok, nil} ->
+            {ok, Id};
+        _ ->
+            ok = make_unknown(New, beamtalk_git:renewed(Project)),
+            {error, not_made(Result, beamtalk_git:renewed(Project))}
+    end;
+its_own(Id, _Result, _New, _Allowed, _Project) ->
+    {ok, Id}.
 
 -spec make_known([binary()], beamtalk_git:project()) -> ok | {error, #beamtalk_error{}}.
 make_known([], _Project) ->
