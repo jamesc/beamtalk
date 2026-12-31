@@ -464,8 +464,8 @@ defmodule BtAttach.Facade do
   # BT-5825 (ADR 0092): the supervision tree (`process-tree`), which tells the Tests
   # page which supervisors run. The Inspector's tree is `running` (BT-7572).
   defp invoke(:processes, _params, _ctx), do: client().supervision_tree()
-  defp invoke(:running, _params, _ctx), do: client().running()
-  defp invoke(:running_system, _params, _ctx), do: client().running_system()
+  defp invoke(:running, params, _ctx), do: client().running(params[:seen])
+  defp invoke(:running_system, params, _ctx), do: client().running_system(params[:seen])
 
   # ADR 0105 Phase 1 (BT-2779): current live snapshot of reload-induced
   # findings — the page's first-load

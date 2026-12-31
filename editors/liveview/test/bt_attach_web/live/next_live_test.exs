@@ -2629,6 +2629,53 @@ defmodule BtAttachWeb.NextLiveTest do
       assert Objects.pause(:actors, 10_000) == 60_000
     end
 
+    test "the overview says how long a call takes, and a long one needs a look", %{conn: conn} do
+      shop = shop()
+      call = %{doing: shop.stuck.doing, place: shop.stuck.place, for_ms: 40_000, at_least: true}
+      waits = Map.merge(shop.one, Map.merge(shop.stuck, %{call | at_least: false}))
+      put_shop(%{shop | one: waits, clock: Map.merge(shop.clock, Map.put(call, :long, true))})
+      view = open(conn, "/next/objects")
+
+      assert [first, second] = lines(view, "#look .slot")
+      assert first =~ ~r/14 messages waiting, in Counter.* increment for 40 s/
+      assert second =~ ~r/In the same call for at least 40 s, in Counter.* increment/
+      refute has_element?(view, "#fine")
+      assert has_element?(view, "#running .item .amber", "40 s in a call")
+
+      view = open(conn, "/next/objects/0.902.0")
+      assert has_element?(view, ".does", "for at least 40 s")
+
+      # An actor that nobody waits for isn't marked, however long it waits for a connection.
+      put_shop(%{shop() | alone: Map.merge(shop.alone, %{for_ms: 90_000, long: false})})
+      view = open(conn, "/next/objects")
+      assert has_element?(view, "#fine")
+      refute has_element?(view, "#alone .amber")
+    end
+
+    test "the overview has who worked the most since the last reading", %{conn: conn} do
+      put_shop(shop())
+      # An older workspace doesn't know.
+      refute has_element?(open(conn, "/next/objects"), "#work")
+
+      seen = %{node: 7}
+      Stub.put_work(%{busiest: [], over_ms: :null, seen: seen})
+      view = open(conn, "/next/objects")
+      refute has_element?(view, "#work")
+
+      busiest = [%{pid_text: "<0.903.0>", percent: 62}, %{pid_text: "<0.77.0>", percent: 5}]
+      Stub.put_work(%{busiest: busiest, over_ms: 3040, seen: seen})
+      send(view.pid, :next_actors)
+      assert has_element?(view, "#work h2", "share of all the work in the last 3 seconds")
+      assert [one] = lines(view, "#work .slot")
+      assert one =~ "Counter" and one =~ "62 %"
+      assert {:seen, seen} in Stub.calls()
+
+      Stub.put_work(%{busiest: [], over_ms: 1000, seen: seen})
+      send(view.pid, :next_actors)
+      assert has_element?(view, "#work h2", "in the last second")
+      assert has_element?(view, "#work p", "No actor did 1 % or more.")
+    end
+
     # A click can be on its way when the connection goes, after a read that failed.
     test "the system's actors aren't asked for without a session", %{conn: conn} do
       view = open(conn, "/next/objects")

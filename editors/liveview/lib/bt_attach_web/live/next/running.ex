@@ -32,8 +32,23 @@ defmodule BtAttachWeb.Live.Next.Running do
   @ended_shown 5
   # How many with messages waiting the overview lists, those with the most first.
   @look_shown 20
+  # From when on it is said how long an actor has been in the same call, in milliseconds. A
+  # shorter time says nothing, as what runs is read every few seconds only.
+  @told_after 5000
 
-  @nothing %{rows: [], tree: true, actors: 0, memory: nil, look: [], most_memory: []}
+  @nothing %{
+    rows: [],
+    tree: true,
+    actors: 0,
+    memory: nil,
+    look: [],
+    most_memory: [],
+    # Who worked the most since the last reading, which was so many milliseconds ago.
+    busiest: [],
+    over_ms: nil,
+    # For the next reading.
+    seen: nil
+  }
 
   @doc "Nothing runs, as far as is known."
   def nothing, do: @nothing
@@ -85,7 +100,11 @@ defmodule BtAttachWeb.Live.Next.Running do
       waits: row[:waits] == true,
       doing: known(row[:doing]),
       place: known(row[:place]),
-      memory: row[:memory]
+      memory: row[:memory],
+      # How long it has been in the same call, and whether it was already when it was first read.
+      for_ms: known(row[:for_ms]),
+      at_least: row[:at_least] == true,
+      long: row[:long] == true
     }
   end
 
@@ -225,6 +244,7 @@ defmodule BtAttachWeb.Live.Next.Running do
         # Its registered name, unless that is what it is called here.
         note: if(row.registered != title, do: row.registered),
         waiting: waiting([row], if(open == false, do: tree)),
+        long: long([row], if(open == false, do: tree)),
         page: on?(row, tree),
         on: on?(row, tree) or (open == false and hides_open?([row], tree))
     }
@@ -245,7 +265,7 @@ defmodule BtAttachWeb.Live.Next.Running do
 
     if open do
       rows = Enum.sort_by(rows, & &1.pid)
-      waiting = rows |> Enum.filter(& &1.waits) |> Enum.sort_by(&(-&1.waiting))
+      waiting = rows |> Enum.filter(&(&1.waits or &1.long)) |> Enum.sort_by(&(-&1.waiting))
 
       first =
         MapSet.new(
@@ -264,7 +284,7 @@ defmodule BtAttachWeb.Live.Next.Running do
         )
     else
       on = Enum.any?(rows, &on?(&1, tree)) or hides_open?(rows, tree)
-      [%{line | waiting: waiting(rows, tree), on: on}]
+      [%{line | waiting: waiting(rows, tree), long: long(rows, tree), on: on}]
     end
   end
 
@@ -283,6 +303,7 @@ defmodule BtAttachWeb.Live.Next.Running do
       pid: nil,
       note: nil,
       waiting: 0,
+      long: nil,
       # Whether it is what is on the page, and whether it is marked: also if it hides that.
       page: false,
       on: false,
@@ -302,6 +323,16 @@ defmodule BtAttachWeb.Live.Next.Running do
   defp waiting(rows, tree) do
     below = Enum.flat_map(rows, &Map.get(tree.children, &1.id, []))
     waiting(rows, nil) + if(below == [], do: 0, else: waiting(below, tree))
+  end
+
+  # The longest call of these, if one takes long.
+  defp long(rows, nil),
+    do: Enum.max(for(%{long: true, for_ms: ms} <- rows, do: ms), fn -> nil end)
+
+  defp long(rows, tree) do
+    below = Enum.flat_map(rows, &Map.get(tree.children, &1.id, []))
+    both = [long(rows, nil), if(below != [], do: long(below, tree))]
+    both |> Enum.reject(&is_nil/1) |> Enum.max(fn -> nil end)
   end
 
   defp on?(row, tree), do: tree.open != nil and row.pid == tree.open
@@ -484,9 +515,18 @@ defmodule BtAttachWeb.Live.Next.Running do
         title={@line.pid}
         class={["cut", @line.open == nil && "leaf", @line.title == @line.pid && "mono"]}
       >{@line.title}</span>
-      <span :if={@line.note && @line.waiting == 0} class="note why mono">{@line.note}</span>
+      <span :if={@line.note && @line.waiting == 0 && !@line.long} class="note why mono">
+        {@line.note}
+      </span>
       <span :if={@line.waiting > 0} class="note amber" title={messages(@line.waiting)}>
         <span class="dot look"></span>{Values.thousands(@line.waiting)} waiting
+      </span>
+      <span
+        :if={@line.waiting == 0 and @line.long}
+        class="note amber"
+        title={"In the same call for #{time(@line.long)}"}
+      >
+        <span class="dot look"></span>{time(@line.long)} in a call
       </span>
     </div>
     """
@@ -507,7 +547,14 @@ defmodule BtAttachWeb.Live.Next.Running do
       assign(assigns,
         look: of.(Enum.take(assigns.running.look, @look_shown)),
         more: max(length(assigns.running.look) - @look_shown, 0),
-        most: of.(assigns.running.most_memory)
+        most: of.(assigns.running.most_memory),
+        busiest:
+          for(
+            %{pid_text: id, percent: percent} <- assigns.running.busiest,
+            row = by_id[id],
+            do: {row, percent}
+          ),
+        over: known(assigns.running.over_ms)
       )
 
     ~H"""
@@ -522,12 +569,28 @@ defmodule BtAttachWeb.Live.Next.Running do
         <div :for={row <- @look} class="slot look">
           <.who row={row} />
           <span class="told">
-            {messages(row.waiting)}<.doing row={row} before=", in " />
+            <%= if row.waits do %>
+              {messages(row.waiting)}<.doing row={row} before=", in " />{lasts(row, " for ")}
+            <% else %>
+              {lasts(row, "In the same call for ")}<.doing row={row} before=", in " />
+            <% end %>
           </span>
         </div>
         <p :if={@more > 0} class="mute small" id="look-more">
-          {more_waiting(@more)} waiting. The list marks them.
+          {more_look(@more)} a look. The list marks them.
         </p>
+      </div>
+    </div>
+    <div :if={@over} id="work">
+      <h2 class="part">
+        Works the most <span class="mute small">share of all the work {in_the_last(@over)}</span>
+      </h2>
+      <div class="rows">
+        <div :for={{row, percent} <- @busiest} class="slot look">
+          <.who row={row} />
+          <span class="told">{percent} %<.doing row={row} before=", in " /></span>
+        </div>
+        <p :if={@busiest == []} class="mute">No actor did 1 % or more.</p>
       </div>
     </div>
     <div :if={@most != []}>
@@ -575,8 +638,22 @@ defmodule BtAttachWeb.Live.Next.Running do
     if memory, do: "#{actors}, #{size(memory)}", else: actors
   end
 
-  defp more_waiting(1), do: "1 more actor has messages"
-  defp more_waiting(count), do: "#{Values.thousands(count)} more actors have messages"
+  defp more_look(1), do: "1 more actor needs"
+  defp more_look(count), do: "#{Values.thousands(count)} more actors need"
+
+  @doc "How long an actor has been in the same call, after `before`. Nil if that says nothing."
+  def lasts(%{for_ms: ms, at_least: at_least}, before) when ms != nil and ms >= @told_after,
+    do: "#{before}#{if at_least, do: "at least "}#{time(ms)}"
+
+  def lasts(_row, _before), do: nil
+
+  @doc "A time in milliseconds, in words."
+  def time(ms) when ms < 120_000, do: "#{round(ms / 1000)} s"
+  def time(ms) when ms < 7_200_000, do: "#{div(ms, 60_000)} min"
+  def time(ms), do: "#{div(ms, 3_600_000)} h"
+
+  defp in_the_last(ms) when ms < 1500, do: "in the last second"
+  defp in_the_last(ms), do: "in the last #{round(ms / 1000)} seconds"
 
   @doc "How many messages wait, in words."
   def messages(1), do: "1 message waiting"

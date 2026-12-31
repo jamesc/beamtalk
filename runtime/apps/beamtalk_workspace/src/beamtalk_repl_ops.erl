@@ -132,6 +132,7 @@ dist-attached clients consume the live terms directly without any JSON step.
     forget_runs/0,
     crashes/0,
     running/1,
+    running/2,
     session_alive/1,
     session_count/0,
     with_warnings/2,
@@ -431,6 +432,12 @@ The scope `system` shows the whole node, which is for owners, as `process-tree-s
 -spec running(default | system) -> beamtalk_workspace_running:running().
 running(Scope) ->
     beamtalk_workspace_running:read(Scope).
+
+-doc "`running/1` for one who has read before and hands back the `seen` of that answer.".
+-spec running(default | system, beamtalk_workspace_running:seen() | none) ->
+    beamtalk_workspace_running:running().
+running(Scope, Seen) ->
+    beamtalk_workspace_running:read(Scope, Seen).
 
 -spec is_variable_name(binary()) -> boolean().
 is_variable_name(Name) ->

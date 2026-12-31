@@ -31,20 +31,49 @@ order of the rows means nothing.
 
 ## What needs a look
 
-An actor that has messages waiting (`waits`). One that takes them as they come has one for a
-moment as well, so it is looked at twice, `?LOOK_AGAIN_MS` apart. What an actor does while
-nothing waits for it, such as to wait for a connection, a port or a timer, is no sign of
-anything.
+An actor that has messages waiting (`waits`), and one that answers the same call for longer than
+`?LONG_CALL_MS` (`long`): that is when a send gives up that sets no limit of its own.
+
+An actor that takes its messages as they come has one for a moment as well, so it is looked at
+twice, `?LOOK_AGAIN_MS` apart. What an actor does while nothing waits for it, such as to wait for
+a connection, a port or a timer, is no sign of anything.
 
 `doing` and `place` say what an actor does that isn't waiting for a message. `place` is the
 innermost method of the project in its stack, and `null` if there is none.
+
+## From one reading to the next
+
+How long something takes, and who works the most, is known from two readings. Nothing is kept
+here in between: a reading answers with `seen`, and who reads again hands it back (`read/2`).
+So nothing is measured while nobody looks.
+
+`for_ms` says for how long the actor has been in the same call as far as was seen, and
+`at_least` that it was in it already at the first reading. It is the same call if the actor still
+answers the same one, and in a cast or a timer if it is in the same method and has not run since.
+One that runs all the while in a cast can't be told from one that takes a cast after the other,
+nor can one that is woken by many messages, so for these the time begins anew.
+
+`busiest` has the actors that worked the most since the last reading, each with its share of all
+the reductions of the node. What native code does, and what other programs do for an actor, is
+no work of it.
 """.
 
--export([read/1, with_process/1]).
--export_type([running/0, row/0]).
+-export([read/1, read/2, with_process/1]).
+-export_type([running/0, row/0, seen/0]).
 
 -define(LOOK_AGAIN_MS, 50).
 -define(MOST, 5).
+%% What `gen_server:call/2`, and so a send, waits for an answer.
+-define(LONG_CALL_MS, 5000).
+%% The work is measured over no less than this, and not over a pause in which nobody looked.
+-define(SHORTEST_MS, 1000).
+-define(LONGEST_MS, 90000).
+%% What an actor that stands still does all the same, in reductions: one each time that it is
+%% looked at, and up to nine for a message that arrives, as that wakes it. All of it has to stay
+%% well below what the shortest method of an actor takes with its cast, which is about 48.
+-define(LOOKED_AT, 8).
+-define(WOKEN, 9).
+-define(WOKEN_AT_MOST, 27).
 
 -type row() :: #{
     pid := pid(),
@@ -63,7 +92,10 @@ innermost method of the project in its stack, and `null` if there is none.
     doing => binary() | null,
     place => beamtalk_actor_crash:place() | null,
     memory => non_neg_integer(),
-    waits => boolean()
+    waits => boolean(),
+    for_ms => non_neg_integer() | null,
+    at_least => boolean(),
+    long => boolean()
 }.
 -type running() :: #{
     rows := [row()],
@@ -72,7 +104,32 @@ innermost method of the project in its stack, and `null` if there is none.
     actors := non_neg_integer(),
     memory := non_neg_integer(),
     look := [binary()],
-    most_memory := [binary()]
+    most_memory := [binary()],
+    %% Of the project's actors those that worked the most in the last `over_ms`, which is
+    %% `null` at a first reading.
+    busiest := [#{pid_text := binary(), percent := pos_integer()}],
+    over_ms := pos_integer() | null,
+    seen := seen()
+}.
+
+-type call() :: #{
+    %% The call that it answers, or else where it is and what it had done and got by then.
+    in := {call, integer()} | {at, term(), non_neg_integer(), non_neg_integer()},
+    since := integer(),
+    at_least := boolean()
+}.
+-type work() :: #{
+    at := integer(),
+    all := non_neg_integer(),
+    of_actor := #{pid() => non_neg_integer()}
+}.
+%% What a reading leaves for the next one. Of use to this node only.
+-opaque seen() :: #{
+    node := term(),
+    calls := #{pid() => call()},
+    work := work(),
+    busiest := [map()],
+    over_ms := pos_integer() | null
 }.
 
 %% What is read of every process of the node.
@@ -86,9 +143,20 @@ innermost method of the project in its stack, and `null` if there is none.
 -doc "What runs now.".
 -spec read(default | system) -> running().
 read(Scope) ->
+    read(Scope, none).
+
+-doc "What runs now, with what has changed since the reading that answered `Seen0`.".
+-spec read(default | system, seen() | none) -> running().
+read(Scope, Seen0) ->
+    Now = erlang:monotonic_time(millisecond),
+    {All0, _} = erlang:statistics(reductions),
+    Seen = seen_here(Seen0),
     Processes = scan(),
     All = beamtalk_workspace_actors:list(),
-    Own = look_again([measured(Actor) || #{system := false} = Actor <- All]),
+    Measured = look_again([measured(Actor) || #{system := false} = Actor <- All]),
+    Calls = calls(Measured, Seen, Now),
+    Work = work(Measured, All0, Now, Seen),
+    Own = [public(in_call(Actor, Calls, Now)) || Actor <- Measured],
     Actors =
         case Scope of
             default -> Own;
@@ -102,12 +170,17 @@ read(Scope) ->
         memory => lists:sum([Memory || #{memory := Memory} <- Own]),
         look => [
             text(Pid)
-         || #{pid := Pid} <- most(queue_depth, [Actor || #{waits := true} = Actor <- Own])
+         || #{pid := Pid} <-
+                most(queue_depth, [Actor || #{waits := true} = Actor <- Own]) ++
+                    most(for_ms, [Actor || #{waits := false, long := true} = Actor <- Own])
         ],
         most_memory => [
             text(Pid)
          || #{pid := Pid} <- lists:sublist(most(memory, Own), ?MOST)
-        ]
+        ],
+        busiest => maps:get(busiest, Work),
+        over_ms => maps:get(over_ms, Work),
+        seen => Work#{node => erlang:system_info(creation), calls => Calls}
     }.
 
 -doc """
@@ -145,7 +218,17 @@ doing(Function) ->
 -spec measured(map()) -> map().
 measured(#{pid := Pid} = Actor0) ->
     Actor = with_process(Actor0),
-    Actor#{memory => info(Pid, memory, 0), place => place(Actor), waits => false}.
+    Activity =
+        case beamtalk_runtime_api:actor_activity(Pid) of
+            gone -> #{memory => 0, reductions => 0, call => none};
+            Known -> Known
+        end,
+    maps:merge(Actor#{place => place(Actor), waits => false}, Activity).
+
+%% Without what only the next reading needs.
+-spec public(map()) -> map().
+public(Actor) ->
+    maps:without([reductions, call], Actor).
 
 %% Nobody needs the stack of an actor that waits for a message.
 -spec place(map()) -> beamtalk_actor_crash:place() | null.
@@ -174,11 +257,98 @@ still(#{pid := Pid} = Actor) ->
     Depth = info(Pid, message_queue_len, 0),
     Actor#{queue_depth := Depth, waits := Depth > 0}.
 
--spec most(memory | queue_depth, [map()]) -> [map()].
+%%% From one reading to the next
+
+%% What was seen before this node was started says nothing about it.
+-spec seen_here(seen() | none) -> seen() | none.
+seen_here(#{node := Node} = Seen) ->
+    case erlang:system_info(creation) of
+        Node -> Seen;
+        _ -> none
+    end;
+seen_here(none) ->
+    none.
+
+-spec calls([map()], seen() | none, integer()) -> #{pid() => call()}.
+calls(Actors, Seen, Now) ->
+    Before =
+        case Seen of
+            none -> #{};
+            #{calls := Calls} -> Calls
+        end,
+    #{
+        Pid => call(Actor, Before, Seen =:= none, Now)
+     || #{pid := Pid} = Actor <- Actors, in(Actor) =/= idle
+    }.
+
+-spec call(map(), #{pid() => call()}, boolean(), integer()) -> call().
+call(#{pid := Pid} = Actor, Before, First, Now) ->
+    In = in(Actor),
+    case Before of
+        #{Pid := #{in := Was} = Call} ->
+            case same(Was, In) of
+                true -> Call#{in := In};
+                false -> #{in => In, since => Now, at_least => false}
+            end;
+        _ ->
+            #{in => In, since => Now, at_least => First}
+    end.
+
+-spec in(map()) -> idle | {call, integer()} | {at, term(), non_neg_integer(), non_neg_integer()}.
+in(#{doing := null}) ->
+    idle;
+in(#{call := none, doing := Doing, place := Place, reductions := Reductions, queue_depth := Depth}) ->
+    {at, {Doing, Place}, Reductions, Depth};
+in(#{call := Call}) ->
+    {call, Call}.
+
+-spec same(term(), term()) -> boolean().
+same({at, At, Then, Had}, {at, At, Now, Has}) ->
+    Now - Then =< ?LOOKED_AT + min(?WOKEN * max(Has - Had, 0), ?WOKEN_AT_MOST);
+same(Was, Is) ->
+    Was =:= Is.
+
+-spec in_call(map(), #{pid() => call()}, integer()) -> map().
+in_call(#{pid := Pid} = Actor, Calls, Now) ->
+    case Calls of
+        #{Pid := #{in := In, since := Since, at_least := AtLeast}} ->
+            For = Now - Since,
+            Actor#{
+                for_ms => For,
+                at_least => AtLeast,
+                long => element(1, In) =:= call andalso For >= ?LONG_CALL_MS
+            };
+        _ ->
+            Actor#{for_ms => null, at_least => false, long => false}
+    end.
+
+-spec work([map()], non_neg_integer(), integer(), seen() | none) -> map().
+work(Actors, All, Now, Seen) ->
+    Work = #{
+        at => Now, all => All, of_actor => #{P => R || #{pid := P, reductions := R} <- Actors}
+    },
+    case Seen of
+        #{work := #{at := At}} when Now - At < ?SHORTEST_MS ->
+            maps:with([work, busiest, over_ms], Seen);
+        #{work := #{at := At, all := AllThen, of_actor := Then}} when Now - At =< ?LONGEST_MS ->
+            Whole = max(All - AllThen, 1),
+            Shares = [
+                #{pid_text => text(Pid), percent => min(100, (Reductions - Before) * 100 div Whole)}
+             || #{pid := Pid, reductions := Reductions} <- Actors,
+                %% One that was started since has done all of it since.
+                Before <- [maps:get(Pid, Then, 0)]
+            ],
+            Busiest = most(percent, [Share || #{percent := Percent} = Share <- Shares, Percent > 0]),
+            #{work => Work, busiest => lists:sublist(Busiest, ?MOST), over_ms => Now - At};
+        _ ->
+            #{work => Work, busiest => [], over_ms => null}
+    end.
+
+-spec most(memory | queue_depth | for_ms | percent, [map()]) -> [map()].
 most(Key, Actors) ->
     lists:sort(fun(#{Key := A}, #{Key := B}) -> A >= B end, Actors).
 
--spec info(pid(), memory | message_queue_len | current_stacktrace, Default) -> term() | Default.
+-spec info(pid(), message_queue_len | current_stacktrace, Default) -> term() | Default.
 info(Pid, Item, Default) ->
     case erlang:process_info(Pid, Item) of
         {Item, Value} -> Value;

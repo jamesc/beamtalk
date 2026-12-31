@@ -960,9 +960,24 @@ defmodule BtAttach.WorkspaceRpcTest do
             {&Workspace.running/0, :default},
             {&Workspace.running_system/0, :system}
           ] do
-        mock_rpc(%{{:beamtalk_repl_ops, :running} => fn [^scope] -> said end})
+        mock_rpc(%{{:beamtalk_repl_ops, :running} => fn [^scope, :none] -> said end})
         assert read.() == {:ok, said}
       end
+
+      # What the last answer left goes back.
+      seen = %{node: 7}
+      mock_rpc(%{{:beamtalk_repl_ops, :running} => fn [:default, ^seen] -> said end})
+      assert Workspace.running(seen) == {:ok, said}
+
+      # One that reads anew each time says what it knows.
+      mock_rpc(%{
+        {:beamtalk_repl_ops, :running} => fn
+          [_scope, _seen] -> {:badrpc, {:EXIT, {:undef, []}}}
+          [:default] -> said
+        end
+      })
+
+      assert Workspace.running(seen) == {:ok, said}
 
       mock_rpc(%{{:beamtalk_repl_ops, :running} => {:badrpc, {:EXIT, {:undef, []}}}})
       assert Workspace.running() == {:error, :workspace_too_old}

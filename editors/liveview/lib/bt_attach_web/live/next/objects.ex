@@ -131,7 +131,8 @@ defmodule BtAttachWeb.Live.Next.Objects do
   defp pause(shortest, times, took),
     do: (times * took) |> max(shortest) |> min(@longest_pause_ms)
 
-  defp what_runs(%{assigns: %{role: role, system_processes: system?}} = socket, names) do
+  defp what_runs(%{assigns: %{role: role, system_processes: system?} = before} = socket, names) do
+    seen = %{seen: before.what_runs.seen}
     ctx = RequestContext.build(socket)
     # An actor with several names is called by the first one.
     named =
@@ -141,8 +142,8 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
     reply =
       if system? and role == :owner,
-        do: Facade.dispatch(:running_system, %{}, ctx),
-        else: Facade.dispatch(:running, %{}, ctx)
+        do: Facade.dispatch(:running_system, seen, ctx),
+        else: Facade.dispatch(:running, seen, ctx)
 
     case reply do
       {:ok, said} ->

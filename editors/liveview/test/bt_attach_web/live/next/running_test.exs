@@ -207,8 +207,29 @@ defmodule BtAttachWeb.Live.Next.RunningTest do
 
     page = overview.(2000)
     assert page |> LazyHTML.query("#look .slot") |> Enum.count() == 20
-    assert page |> LazyHTML.query("#look-more") |> LazyHTML.text() =~ "1,980 more actors have"
+
+    assert page |> LazyHTML.query("#look-more") |> LazyHTML.text() =~
+             "1,980 more actors need a look"
+
     assert 20 |> overview.() |> LazyHTML.query("#look-more") |> Enum.empty?()
+  end
+
+  test "a folded line has the longest call of what it hides" do
+    long = fn ms -> %{long: true, for_ms: ms} end
+    rows = [row(1, :Job, nil, long.(6000)), row(2, :Job, nil, long.(61_000)), row(3, :Job, nil)]
+    assert [%{count: 3, waiting: 0, long: 61_000}] = running(rows)
+    assert [%{long: nil}] = running([row(3, :Job, nil, %{for_ms: 90_000})])
+  end
+
+  test "how long, in words, from five seconds on" do
+    assert Enum.map([5400, 119_000, 120_000, 7_200_000], &Running.time/1) ==
+             ["5 s", "119 s", "2 min", "2 h"]
+
+    lasts = fn ms, at_least? -> Running.lasts(%{for_ms: ms, at_least: at_least?}, "for ") end
+    assert lasts.(nil, false) == nil
+    assert lasts.(4999, true) == nil
+    assert lasts.(5000, false) == "for 5 s"
+    assert lasts.(40_000, true) == "for at least 40 s"
   end
 
   test "sizes and counts in words" do

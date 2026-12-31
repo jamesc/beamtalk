@@ -44,6 +44,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               tree_truncated: false,
               # BT-7572: what runs, by scope, seeded by `put_running/2`.
               what_runs: %{},
+              work: nil,
               # BT-5791: whether `change_history/0` reports the pending view cut.
               changes_truncated: false,
               # BT-5206: warnings the next `save_method/4` replies with (nil = none).
@@ -220,15 +221,18 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   # BT-7572: what runs. Without `put_running/2` it is the actors of `put_actors/1`, which no
   # supervisor has started.
-  def running, do: running(:default)
-  def running_system, do: running(:system)
+  def running(seen \\ nil), do: what_runs(:default, seen)
+  def running_system(seen \\ nil), do: what_runs(:system, seen)
 
-  defp running(scope) do
+  defp what_runs(scope, seen) do
     record({:running, scope})
+    record({:seen, seen})
 
     with nil <- failure(get(:running_failure)),
          nil <- get(:actors_failure),
-         do: {:ok, get(:what_runs)[scope] || alone(get(:actors) || [])}
+         do:
+           {:ok,
+            Map.merge(get(:what_runs)[scope] || alone(get(:actors) || []), get(:work) || %{})}
   end
 
   defp failure(late) when is_function(late, 0), do: late.()
@@ -254,10 +258,20 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       rows: rows,
       actors: length(own),
       memory: own |> Enum.map(& &1.memory) |> Enum.sum(),
-      look: own |> Enum.filter(& &1.waits) |> Enum.sort_by(&(-&1.queue_depth)) |> texts.(),
+      look:
+        own
+        |> Enum.filter(&(&1.waits or &1[:long]))
+        |> Enum.sort_by(&(-&1.queue_depth))
+        |> texts.(),
       most_memory: own |> Enum.sort_by(&(-&1.memory)) |> Enum.take(5) |> texts.()
     }
   end
+
+  @doc """
+  Test helper (BT-7572): what `running` says of the work: `busiest`, `over_ms` and `seen`.
+  Before, it answers as a workspace that can't say.
+  """
+  def put_work(work), do: put(:work, work)
 
   @doc "Test helper (BT-7572): seed the rows that `running/0` answers, or with `:system` `running_system/0`."
   def put_running(rows, scope \\ :default) when is_list(rows),

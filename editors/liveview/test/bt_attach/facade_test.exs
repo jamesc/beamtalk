@@ -29,8 +29,8 @@ defmodule BtAttach.FacadeTest do
     # BT-5825: the Processes pane's tree (per scope) and node list.
     def supervision_tree, do: record({:supervision_tree, "default"}) && {:ok, [], false}
 
-    def running, do: record({:running, :default}) && {:ok, %{rows: []}}
-    def running_system, do: record({:running, :system}) && {:ok, %{rows: []}}
+    def running(nil), do: record({:running, :default}) && {:ok, %{rows: []}}
+    def running_system(nil), do: record({:running, :system}) && {:ok, %{rows: []}}
 
     def flush(opts \\ []), do: record({:flush, opts}) && {:ok, %{}}
 

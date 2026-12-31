@@ -791,7 +791,7 @@
           <p :if={actor || @object.numbers != []} class="does">
             <span :if={actor && actor.waits} class="amber">{Running.messages(actor.waiting)}</span>
             <span :if={actor && actor.doing} class="mute">
-              <Running.doing row={actor} before="in " />
+              <Running.doing row={actor} before="in " />{Running.lasts(actor, " for ")}
             </span>
             <span :if={actor && @object.about.supervisor} class="mute">
               {@object.about.supervisor}

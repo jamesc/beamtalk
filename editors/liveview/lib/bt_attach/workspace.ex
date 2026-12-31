@@ -1615,20 +1615,29 @@ defmodule BtAttach.Workspace do
   What runs in the workspace, and what of it needs a look (`beamtalk_workspace_running`,
   BT-7572): the project's actors with the supervisors above them. A workspace that can't say
   answers `{:error, :workspace_too_old}`, and has `actors/0` only.
+
+  `seen` is what the last answer had under this key, if there was one: how long a call takes
+  and who works the most is known from two readings. An older workspace doesn't say that.
   """
-  def running, do: running(:default)
+  def running(seen \\ nil), do: read_running(:default, seen)
 
   @doc "`running/0` with what the runtime itself runs, too. The facade gates it to Owners."
-  def running_system, do: running(:system)
+  def running_system(seen \\ nil), do: read_running(:system, seen)
 
-  defp running(scope) do
-    case rpc(:beamtalk_repl_ops, :running, [scope]) do
-      %{rows: rows} = running when is_list(rows) -> {:ok, running}
-      {:badrpc, {:EXIT, {:undef, _stack}}} -> {:error, :workspace_too_old}
-      {:badrpc, reason} -> {:error, {:unreachable, reason}}
-      other -> {:error, {:unexpected_reply, other}}
+  defp read_running(scope, seen) do
+    case rpc(:beamtalk_repl_ops, :running, [scope, seen || :none]) do
+      {:badrpc, {:EXIT, {:undef, _stack}}} ->
+        what_runs(rpc(:beamtalk_repl_ops, :running, [scope]))
+
+      answer ->
+        what_runs(answer)
     end
   end
+
+  defp what_runs(%{rows: rows} = running) when is_list(rows), do: {:ok, running}
+  defp what_runs({:badrpc, {:EXIT, {:undef, _stack}}}), do: {:error, :workspace_too_old}
+  defp what_runs({:badrpc, reason}), do: {:error, {:unreachable, reason}}
+  defp what_runs(other), do: {:error, {:unexpected_reply, other}}
 
   @doc "Unsubscribe `pid` from the reload-check push stream via the facade."
   def unsubscribe_reload_check(pid) when is_pid(pid) do

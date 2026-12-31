@@ -783,7 +783,8 @@ a.slot:hover { background: var(--side); }
   .slot { grid-template-columns: 110px minmax(0, 1fr); }
   .slot.asks { grid-template-columns: 110px minmax(0, 1fr) auto; }
   .slot.look { grid-template-columns: minmax(0, 1fr); gap: 0; }
-  #memory .slot { grid-template-columns: minmax(0, 1fr) auto; }
+  #memory .slot, #work .slot { grid-template-columns: minmax(0, 1fr) fit-content(65%); }
+  #work .told { padding: 0; text-align: right; }
   .told { padding-bottom: 6px; }
   #send-form .cm-tooltip-autocomplete > ul { min-width: calc(100vw - 102px); }
   .slot.three { grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; }

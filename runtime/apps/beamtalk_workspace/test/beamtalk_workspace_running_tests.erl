@@ -32,13 +32,26 @@ init(foreign) ->
     {ok, #{}}.
 
 handle_call(spawn_one, _From, State) ->
-    {reply, start_actor([], ?ACTOR), State}.
+    {reply, start_actor([], ?ACTOR), State};
+%% As the generated `handle_call` of an actor does.
+handle_call({wait_in, Parent}, From, State) ->
+    ok = beamtalk_actor:install_call_from(From),
+    Parent ! {in, self()},
+    receive
+        go_on -> ok
+    end,
+    false = beamtalk_actor:uninstall_call_from(),
+    {reply, ok, State}.
 
 handle_cast({wait_in, Parent}, State) ->
     Parent ! {in, self()},
     receive
         go_on -> {noreply, State}
     end;
+handle_cast({work, Parent}, State) ->
+    _ = lists:foldl(fun(N, Sum) -> N + Sum end, 0, lists:seq(1, 2000000)),
+    Parent ! {worked, self()},
+    {noreply, State};
 handle_cast(nothing, State) ->
     {noreply, State}.
 
@@ -201,4 +214,100 @@ the_system_scope_has_the_runtime_too_test() ->
         ),
         ?assertEqual(maps:get(actors, Default), maps:get(actors, System)),
         ?assertNot(lists:member(text(Pid), maps:get(most_memory, System)))
+    end).
+
+%% White-box: moves the times in the opaque `seen` back, instead of waiting that long.
+ago(Ms, #{seen := #{calls := Calls, work := #{at := At} = Work} = Seen}) ->
+    Seen#{
+        calls := #{Pid => Call#{since := Since - Ms} || Pid := #{since := Since} = Call <- Calls},
+        work := Work#{at := At - Ms}
+    }.
+
+how_long_a_call_takes_is_known_from_two_readings_test() ->
+    with_actor(fun(Actor) ->
+        Ask = fun() -> gen_server:send_request(Actor, {wait_in, self()}) end,
+        First = Ask(),
+        ?awaitMessage({in, Actor}),
+        One = beamtalk_workspace_running:read(default),
+        ?assertMatch(#{for_ms := 0, at_least := true, long := false}, row(Actor, One)),
+        Two = beamtalk_workspace_running:read(default, ago(3000, One)),
+        ?assertMatch(#{for_ms := For, long := false} when For >= 3000, row(Actor, Two)),
+        ?assertNot(lists:member(text(Actor), maps:get(look, Two))),
+        Three = beamtalk_workspace_running:read(default, ago(3000, Two)),
+        #{for_ms := Long} = Row = row(Actor, Three),
+        ?assert(Long >= 6000),
+        %% It needs a look although nothing waits for it.
+        ?assertMatch(#{at_least := true, long := true, waits := false}, Row),
+        ?assert(lists:member(text(Actor), maps:get(look, Three))),
+
+        %% The next call begins anew, in the same method.
+        Actor ! go_on,
+        {reply, ok} = gen_server:receive_response(First, 5000),
+        Second = Ask(),
+        ?awaitMessage({in, Actor}),
+        Four = beamtalk_workspace_running:read(default, ago(3000, Three)),
+        ?assertMatch(#{for_ms := 0, at_least := false, long := false}, row(Actor, Four)),
+        Actor ! go_on,
+        {reply, ok} = gen_server:receive_response(Second, 5000),
+        Idle = beamtalk_workspace_running:read(default, ago(3000, Four)),
+        ?assertMatch(#{for_ms := null, long := false}, row(Actor, Idle))
+    end).
+
+%% Nobody waits for the answer of a cast, so that alone never needs a look.
+a_cast_is_the_same_while_nothing_runs_test() ->
+    with_actor(fun(Actor) ->
+        Wait = fun() ->
+            ok = gen_server:cast(Actor, {wait_in, self()}),
+            ?awaitMessage({in, Actor})
+        end,
+        Wait(),
+        One = beamtalk_workspace_running:read(default),
+        Two = beamtalk_workspace_running:read(default, ago(60000, One)),
+        ?assertMatch(#{for_ms := For, long := false} when For >= 60000, row(Actor, Two)),
+        ?assertNot(lists:member(text(Actor), maps:get(look, Two))),
+        %% A message that arrives isn't work.
+        [ok = gen_server:cast(Actor, nothing) || _ <- [1, 2, 3]],
+        Three = beamtalk_workspace_running:read(default, Seen = ago(1000, Two)),
+        ?assertMatch(#{for_ms := For, waits := true} when For >= 61000, row(Actor, Three)),
+        %% The next cast stands at the same place, and is another one.
+        Actor ! go_on,
+        Wait(),
+        ?assertMatch(#{for_ms := 0}, row(Actor, beamtalk_workspace_running:read(default, Seen)))
+    end).
+
+who_works_the_most_test() ->
+    with_actor(fun(Actor) ->
+        with_actor(fun(Idle) ->
+            One = beamtalk_workspace_running:read(default),
+            ?assertMatch(#{busiest := [], over_ms := null}, One),
+            ok = gen_server:cast(Actor, {work, self()}),
+            ?awaitMessage({worked, Actor}),
+            Two = beamtalk_workspace_running:read(default, ago(4000, One)),
+            #{busiest := Busiest, over_ms := Over} = Two,
+            ?assert(Over >= 4000),
+            ?assert(length(Busiest) =< 5),
+            ActorText = text(Actor),
+            [Percent] = [P || #{pid_text := T, percent := P} <- Busiest, T =:= ActorText],
+            ?assert(Percent > 0 andalso Percent =< 100),
+            ?assertEqual([], [B || #{pid_text := T} = B <- Busiest, T =:= text(Idle)]),
+            %% Too soon to measure again: what was measured stays.
+            ?assertMatch(
+                #{busiest := Busiest, over_ms := Over},
+                beamtalk_workspace_running:read(default, maps:get(seen, Two))
+            ),
+            %% Nobody has looked for a while.
+            ?assertMatch(
+                #{busiest := [], over_ms := null},
+                beamtalk_workspace_running:read(default, ago(100000, Two))
+            )
+        end)
+    end).
+
+what_another_node_has_seen_is_of_no_use_test() ->
+    with_actor(fun(_) ->
+        Seen = ago(4000, beamtalk_workspace_running:read(default)),
+        ?assertMatch(
+            #{over_ms := null},
+            beamtalk_workspace_running:read(default, Seen#{node := another})
+        )
     end).

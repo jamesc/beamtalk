@@ -105,7 +105,8 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
     actor_crashed/1,
     describe_actor_crash/2,
     hide_declared_in_crashes/1,
-    method_in_stack/1
+    method_in_stack/1,
+    actor_activity/1
 ]).
 
 %%% ===================================================================
@@ -439,6 +440,13 @@ hide_declared_in_crashes(Crashes) ->
 -spec method_in_stack(list()) -> beamtalk_actor_crash:place() | nil.
 method_in_stack(Stack) ->
     beamtalk_actor_crash:place(Stack).
+
+-doc "What an actor has used so far and which call it answers: `beamtalk_actor:activity/1` (BT-7572).".
+-spec actor_activity(pid()) ->
+    #{memory := non_neg_integer(), reductions := non_neg_integer(), call := integer() | none}
+    | gone.
+actor_activity(Pid) ->
+    beamtalk_actor:activity(Pid).
 
 %%% ====================================================================
 %%% Tagged Map Delegators

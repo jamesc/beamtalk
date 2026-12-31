@@ -826,15 +826,17 @@ The Inspector showed the same actors three times: in the list on the left, in a 
 ### What is decided
 
 - **One list, on the left:** *Overview*, *Transcript*, a search, the actors that ended with an error, *Your values*, and *Running*, the tree of the supervisors. The actors that no supervisor has started are below it. Brothers of the same class are one line with their number.
-- **A mark only where something needs a look.** That is an actor that ended with an error, and one that has messages waiting on two looks, 50 ms apart. An actor that waits for a connection, a port or a timer works as it should, so nothing marks it. "Busy" and "Idle" are gone: the page of an actor says how many messages wait, if any, and the method that it is in, if it isn't waiting for a message.
-- **The overview, in the middle,** has the numbers in one line, what needs a look, and the five actors that use the most memory. It has no list of all actors, as that is on the left. If nothing needs a look, a line says so.
+- **A mark only where something needs a look.** That is an actor that ended with an error, and one that has messages waiting on two looks, 50 ms apart, and one that has answered the same call for more than 5 seconds: a send that sets no limit of its own has given up by then. An actor that waits for a connection, a port or a timer works as it should, so nothing marks it. "Busy" and "Idle" are gone: the page of an actor says how many messages wait, if any, and the method that it is in, if it isn't waiting for a message.
+- **The overview, in the middle,** has the numbers in one line, what needs a look, the five actors that worked the most since the last reading, each with its share of all the work of the node, and the five that use the most memory. It has no list of all actors, as that is on the left. If nothing needs a look, a line says so.
 - **The tree doesn't move by itself.** Its order is by name and not by what an actor does. What was folded is kept by the names on the way to it and not by pid, so it stays when a supervisor starts an actor again.
+- **How long a call takes, and who works the most, is measured only while somebody looks.** It takes two readings. The workspace keeps nothing in between: its answer has what the next reading needs, and the front hands that back. So a call that was there at the first reading takes *at least* so long.
 - ***Processes* is no page any more.** Its address leads to the overview. What it had is in the list, with the switch for the system's own.
 - **The workspace says what runs and what needs a look** (`beamtalk_workspace_running`), and the front only draws it. It reads the processes of its node and sends no message to any, so a supervisor that is stuck holds nothing up. A front that is newer than its workspace shows the actors in a list without the tree.
 
 ### Alternatives
 
 - **Take the tree from `process-tree`.** It asks each supervisor for its children, which waits up to five seconds for one that is starting something, and it stops at 500 rows and 200 children.
+- **Let the workspace keep the last reading, or note the time of each message.** The first needs a process that has to know who looks, and the second makes every message of every program slower.
 - **Order the actors by what they do,** as the first page did. Then the list moves while somebody reads it.
 
 ## References

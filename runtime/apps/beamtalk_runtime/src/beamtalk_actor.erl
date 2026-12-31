@@ -318,6 +318,7 @@ decode/encode helpers and the pending-action helpers.
 %% drops the continuations a failed dispatch requested.
 -export([
     install_call_from/1,
+    activity/1,
     uninstall_call_from/0,
     error_reply/3,
     clear_pending_actions/0,
@@ -1015,6 +1016,28 @@ uninstall_call_from/0 around dispatch in every `handle_call` path.
 install_call_from(From) ->
     put(?CALL_FROM_KEY, From),
     ok.
+
+-doc """
+BT-7572: what the actor's process has used so far, and the call that it answers now: a number
+that stays the same as long as it is the same call, and `none` while it answers nobody, such as
+in a cast. It is read from outside, so that no message is sent to the actor.
+""".
+-spec activity(pid()) ->
+    #{memory := non_neg_integer(), reductions := non_neg_integer(), call := integer() | none}
+    | gone.
+activity(Pid) ->
+    case erlang:process_info(Pid, [memory, reductions, {dictionary, ?CALL_FROM_KEY}]) of
+        [{memory, Memory}, {reductions, Reductions}, {_, From}] ->
+            Call =
+                case From of
+                    undefined -> none;
+                    {deferred, Deferred, _Answered} -> erlang:phash2(Deferred);
+                    _ -> erlang:phash2(From)
+                end,
+            #{memory => Memory, reductions => Reductions, call => Call};
+        undefined ->
+            gone
+    end.
 
 -doc """
 BT-4090: remove the call-`From` cell after dispatch. Returns `true` when the
