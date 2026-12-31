@@ -16,6 +16,13 @@ export const NextPage = {
     giveTyped(this)
   },
 
+  // On a phone the tabs can be wider than the window. The one that is open is in view.
+  showTab() {
+    const tab = this.el.querySelector(".tab.on")
+    if (tab !== this.tab) tab?.scrollIntoView({ block: "nearest", inline: "nearest" })
+    this.tab = tab
+  },
+
   mounted() {
     giveTyped(this)
     let queued = false
@@ -26,6 +33,7 @@ export const NextPage = {
         queued = false
         giveCommit(this)
         paint(this.el)
+        this.showTab()
         // After a step back or forward, once the page it asked the server for is there.
         // Until then something else may change, such as what the agent writes.
         if (this.back != null) {
@@ -66,6 +74,7 @@ export const NextPage = {
     // What opens has no colours yet. The event does not bubble.
     this.el.addEventListener("toggle", repaint, true)
     paint(this.el)
+    this.showTab()
 
     this.onCopy = (event) => {
       const text = copied(document.getSelection())

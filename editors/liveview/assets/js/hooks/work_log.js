@@ -14,7 +14,7 @@ export const WorkLog = {
     // Another width or height puts the end elsewhere.
     this.sizes = new ResizeObserver(() => {
       this.size = this.sized()
-      if (this.atEnd && this.el.clientHeight > 0) this.end()
+      this.show()
     })
     this.sizes.observe(this.el)
   },
@@ -35,6 +35,11 @@ export const WorkLog = {
       this.atEnd = scrollHeight - scrollTop - clientHeight < 24
   },
   updated() {
+    this.show()
+  },
+  show() {
+    // What comes while the list isn't shown is still new once it is.
+    if (this.el.clientHeight === 0) return
     const ends = this.marked()
     if (this.atEnd || ends.some((id) => !this.ends.includes(id))) this.end()
     this.ends = ends

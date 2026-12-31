@@ -1035,7 +1035,10 @@ defmodule BtAttachWeb.NextBrowserTest do
             tab.insertAdjacentHTML("beforeend", '<span class="count">23</span>')
           // As for someone who may only look.
           document.querySelector(".phone")
-            .insertAdjacentHTML("afterend", '<span class="mute small">Look only</span>')
+            .insertAdjacentHTML(
+              "afterend",
+              '<span class="mute small">Look only</span><form><button class="link">Log out</button></form>'
+            )
           const bar = document.querySelector(".bar")
           const seen = [...bar.querySelectorAll(".project, .tab, .btn")].filter((e) => e.checkVisibility())
           const lines = seen.map((e) => e.getBoundingClientRect()).map((r) => r.top + r.height / 2)
@@ -1647,6 +1650,46 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> click(".bar .phone", "Classes")
       |> assert_has(".body.shut.list-open .may")
       |> evaluate(height, &assert(&1 == 560))
+    end
+
+    @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
+    test "on a phone a question is in view also for someone who had scrolled up", %{conn: conn} do
+      ask = fn code -> ~s(mcp evaluate {"code": "#{code}"}) end
+
+      conn =
+        conn
+        |> visit("/next")
+        |> assert_has(".phx-connected .work.folded")
+        |> open_work()
+        |> to_agent()
+        |> type("#agent-in", ask.(Enum.map_join(1..60, "\\n", &"#{&1} printString")))
+        |> press("#agent-in", "Enter")
+        |> is_asked("1 printString")
+        |> evaluate("document.querySelector('.may form button').click()")
+        |> refute_has(".ask.may")
+        |> assert_has("#agent-send")
+        |> evaluate("document.getElementById('work-log').scrollTop = 0")
+        |> evaluate(
+          "new Promise((done) => setTimeout(() => done(document.getElementById('work-log').scrollTop), 300))",
+          &assert(&1 == 0)
+        )
+        |> click(".work .fold", "Workspace")
+        |> assert_has(".work.folded")
+
+      :ok = BtAttach.Agent.Conversation.ask(ask.("6 * 7"))
+
+      conn
+      |> assert_has(".work:not(.folded) .may .bt-code", text: "6 * 7", timeout: 40_000)
+      |> evaluate(
+        """
+        new Promise((resolve) => setTimeout(() => {
+          const log = document.getElementById("work-log").getBoundingClientRect()
+          const ask = document.querySelector(".ask.may").getBoundingClientRect()
+          resolve(ask.top >= log.top && ask.bottom <= log.bottom + 1)
+        }, 600))
+        """,
+        &assert(&1 == true)
+      )
     end
 
     test "only the Beamtalk in an answer is coloured", %{conn: conn} do
