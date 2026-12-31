@@ -2230,6 +2230,67 @@ defmodule BtAttach.Workspace do
   @spec close_turn(String.t()) :: :ok | {:error, term()}
   def close_turn(key), do: agent_turn(dispatch_browse("agent-turn", %{"key" => key}))
 
+  @doc """
+  What a save would write now (ADR 0169 Amendment 6): all of the changes that wait, or only
+  `"file"`, a file that isn't code. A class or method that goes or has another name is among
+  them only with `"confirm_destructive"`, except for a removed method. Each change has
+  `:epoch` and `:seq`, which name it, `:what` it is for people, `:files`, the `:turn` it was
+  made for, those it was made `:on_top_of`, and whether it `:removes?`.
+  """
+  @spec plan_save(map()) :: {:ok, %{changes: [map()], left: [map()]}} | {:error, term()}
+  def plan_save(scope) do
+    case dispatch_browse("plan-save", scope) do
+      {:value, %{"entries" => entries, "skipped" => skipped}} ->
+        left = for %{"class" => name, "reason" => why} <- skipped, do: %{name: name, reason: why}
+        {:ok, %{changes: Enum.map(entries, &planned/1), left: left}}
+
+      other ->
+        edit_error(other)
+    end
+  end
+
+  defp planned(entry) do
+    %{
+      epoch: entry["epoch"],
+      seq: entry["seq"],
+      what: planned_text(entry),
+      files: entry["files"],
+      turn: null_to_nil(entry["turn"]),
+      on_top_of: Enum.map(entry["on_top_of"], &null_to_nil/1),
+      removes?: entry["removes"]
+    }
+  end
+
+  defp planned_text(%{"kind" => kind, "class" => class} = entry) do
+    side = if entry["side"] == "class", do: " class"
+    method = "#{class}#{side} » #{entry["selector"]}"
+
+    case kind do
+      "file" -> Enum.join(entry["files"], ", ")
+      "new-class" -> "#{class}, a new class"
+      "class-def" -> "#{class}, its definition or comment"
+      "remove-class" -> "#{class}, removed with its file"
+      "rename-class" -> "#{class}, until now #{entry["old_class"]}"
+      "remove-method" -> "#{method}, removed"
+      "rename-method" -> "#{method}, until now #{entry["old_selector"]}"
+      _ -> method
+    end
+  end
+
+  @doc """
+  Allow the agent with `key` to have this carried out once, while it works on `turn`. It has
+  a minute for it.
+  """
+  @spec permit(String.t(), String.t(), {:save, map()}) :: :ok | {:error, term()}
+  def permit(key, turn, {:save, operation}) do
+    params = %{"key" => key, "turn" => turn, "kind" => "save", "operation" => operation}
+
+    case dispatch_browse("agent-permit", params) do
+      {:value, %{"kind" => "save"}} -> :ok
+      other -> edit_error(other)
+    end
+  end
+
   defp agent_turn({:value, %{"turn" => _}}), do: :ok
   defp agent_turn(other), do: edit_error(other)
 

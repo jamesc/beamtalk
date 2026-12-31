@@ -268,6 +268,11 @@ one_file_alone(Ctx) ->
     save(?PERSON, <<"b.md">>, <<"b\n">>),
     {value, _} = request(<<"flush">>, #{file => unicode:characters_to_binary(path(Ctx, "a.md"))}),
     ?assertEqual(<<"a\n">>, disk(Ctx, "a.md")),
+    ?assertEqual([<<"b.md">>], beamtalk_workspace_text_files:waiting()),
+    save(?PERSON, <<"c.md">>, <<"c\n">>),
+    %% By its path in the project, too.
+    ?assertMatch({value, #{<<"flushed">> := 1}}, request(<<"flush">>, #{file => <<"c.md">>})),
+    ?assertEqual(<<"c\n">>, disk(Ctx, "c.md")),
     ?assertEqual([<<"b.md">>], beamtalk_workspace_text_files:waiting()).
 
 autoflush_waits(Ctx) ->

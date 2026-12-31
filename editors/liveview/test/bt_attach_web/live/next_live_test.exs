@@ -3832,6 +3832,10 @@ defmodule BtAttachWeb.NextLiveTest do
       assert render(view) =~ "2 changes in 1 class and 1 file, not on disk yet."
       assert has_element?(view, ".diff.other", "b")
 
+      # Alone: other than code, it can't leave anything half written.
+      assert view |> element("button[phx-click=save_file]") |> render_click()
+      assert Stub.last_flush_opts() == [file: "docs/a.md"]
+
       view |> element(".change button", ~r/Undo.*docs/s) |> render_click()
       assert {:revert_entries, [3, 5]} in Stub.calls()
     end

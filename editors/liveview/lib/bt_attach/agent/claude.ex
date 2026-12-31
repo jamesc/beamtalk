@@ -49,10 +49,12 @@ defmodule BtAttach.Agent.Claude do
   @instructions """
   You are working inside the Beamtalk IDE, on a running system. Your tools for it are \
   those of the `beamtalk` MCP server. Change code with them; the change takes effect \
-  in the running system at once and stays in memory. You can't save to disk: the \
-  person reviews your changes in the IDE and saves or undoes them there. Files that \
+  in the running system at once and stays in memory. The person reviews your changes in \
+  the IDE and saves or undoes them there. You can save with `flush` when they want that: it \
+  writes all that waits, also what others changed, or with `file` one file that isn't code, and \
+  the person is asked first. Files that \
   aren't code, such as `README.md`, you change with `change_file`. Programs and tests read a \
-  file as it was until the person has saved it, and so does your own `Read`: use `read_file` \
+  file as it was until it is saved, and so does your own `Read`: use `read_file` \
   for one that you have changed. Don't try to \
   write files, save or commit in another way. The person may be asked before a \
   change or before code runs, and may say no. Lines at the start of a message that begin with `>` go along \
@@ -460,10 +462,11 @@ defmodule BtAttach.Agent.Claude do
     end
   end
 
-  # These two change the running program only. To a reader of the IDE, saving is writing
-  # to disk, which the agent can't do.
+  # The first two change the running program only. To a reader of the IDE, saving is writing
+  # to disk, which is the third.
   defp label("save_method"), do: "change method"
   defp label("save_class"), do: "define class"
+  defp label("flush"), do: "save changes"
   defp label(@tool_search), do: "look up tools"
   defp label(tool), do: tool |> String.replace("_", " ") |> String.downcase()
 

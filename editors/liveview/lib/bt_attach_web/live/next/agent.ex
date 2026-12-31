@@ -533,6 +533,21 @@ defmodule BtAttachWeb.Live.Next.Agent do
     end
   end
 
+  # All of what would be written. What isn't the agent's comes first.
+  defp parts(%{operation: %{kind: :save, changes: changes, left: left}}, _socket) do
+    {mine, others} = Enum.split_with(changes, & &1.mine?)
+
+    for {title, lines} <- [
+          {"Not from this conversation, or on top of such a change",
+           Enum.map(others, &visible(&1.what))},
+          {if(others == [], do: "Goes to the files", else: "From this conversation"),
+           Enum.map(mine, &visible(&1.what))},
+          {"Stays unsaved", Enum.map(left, &visible("#{&1.name}: #{&1.reason}"))}
+        ],
+        lines != [],
+        do: {:text, title, lines}
+  end
+
   # A tool of one of the person's servers: what is sent there is for people to read.
   defp parts(%{kind: "mcp__" <> _, input: input}, _socket) when is_map(input) do
     fields =
@@ -1729,7 +1744,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
         <span :if={subject = subject(@question)} class="mono">{subject}</span>
         <span :if={@more > 0} class="mute small">{@more} more after this</span>
       </p>
-      <p :if={says = special(@question.kind)} class="amber small">{says}</p>
+      <p :if={says = special(@question)} class="amber small">{says}</p>
       <p :if={@before != []} class="mute small">
         {Enum.join(@before, " and ")} {if length(@before) == 1, do: "was", else: "were"} used here{if @auto and
                                                                                                         not server?(
@@ -1802,14 +1817,21 @@ defmodule BtAttachWeb.Live.Next.Agent do
     """
   end
 
-  # Why a file asks although others may not (`BtAttach.Agent.ProjectFile`).
-  defp special("running_files"),
+  # Why this asks although others may not (`BtAttach.Agent.Permission`).
+  defp special(%{kind: "running_files"}),
     do: "This file can run commands, or tell an agent what to do."
 
-  defp special("beamtalk_toml"),
+  defp special(%{kind: "beamtalk_toml"}),
     do: "With another dependency, the next build runs code from it."
 
-  defp special(_kind), do: nil
+  defp special(%{cases: [_ | _] = cases}) do
+    Enum.map_join(cases, " ", fn
+      "removals" -> "Code is gone from the files, or has another name there."
+      "others_changes" -> "It saves changes that aren't from this conversation."
+    end)
+  end
+
+  defp special(_question), do: nil
 
   # The servers whose texts may be behind a question. Its own is in its heading.
   defp before(%{used: used, question: question}) do

@@ -38,7 +38,8 @@ the line you click, and your comments stay.
   whether a new conversation starts in Asks first or in Auto. An older conversation always opens in
   Asks first.
 - **When the agent asks:** what it asks you before it does it, and *Ask*, *Allow* or *Off* for
-  [files and comments](#files-and-comments), `beamtalk.toml`, and files that can run something.
+  [files and comments](#files-and-comments), `beamtalk.toml`, files that can run something, and
+  [saving](#saving), with a removal or with changes that aren't the agent's.
 - **Connections:** [your own servers](#your-own-servers-linear-and-github).
 - **Closed files:** [files that the agent may not read](#files-that-hold-keys).
 - **Look:** light or dark, and the size of the text. That is kept in your browser, not in the file.
@@ -194,10 +195,10 @@ instead*. Nothing happens until you click.
 This switch, in the box while it is on *Ask*, says what the agent may do on its own. Where
 there is little room, one button names what is on; click it to switch.
 
-| | Reads | Changes the program, runs code | Saves to disk with its tools |
+| | Reads | Changes the program, runs code | [Saves](#saving) |
 |---|---|---|---|
-| **Asks first** (normal) | yes | you decide each time | no |
-| **Auto** | yes | yes | no |
+| **Asks first** (normal) | yes | you decide each time | you decide each time |
+| **Auto** | yes | yes | you decide each time |
 
 With *Asks first* the agent stops and shows what it wants to do: the code, or an edit as a
 difference to the method that runs now. You can
@@ -253,6 +254,25 @@ change of the setting counts from the next step on, and `"off"` also for a quest
 Nobody can open these here, neither you nor the agent: [files with keys](#files-that-hold-keys),
 what Git ignores, `.git`, `_build`, anything outside the project or behind a link, and code
 (`.bt`, `.erl`, `.hrl`). `deny_read` closes files to the agent only.
+
+## Saving
+
+The agent can save when you want that. It asks each time, in *Auto* too, and there is no *allow
+for this turn*. The question lists every change that would go to the files. A save writes all
+that waits, yours included; what isn't from this conversation stands first. If anything else
+waits by the time you answer, nothing is saved and the agent has to ask again.
+A changed file that isn't code it can save alone. So can you, with *Save* beside it under *Changes*.
+
+Three lines under `[agent.may]` decide, or three rows in the [settings](#settings):
+
+| | What it is about |
+|---|---|
+| `save` | each save |
+| `removals` | a save by which a class or a method is gone from the files, or renamed |
+| `others_changes` | a save with a change that isn't from this conversation, or that was made on top of one |
+
+It saves without a question only if `save` and those of the other two that apply are all on
+`"allow"`. One `"off"` refuses it.
 
 A turn ends after 30 minutes of work; waiting for you doesn't count, and the time starts
 over when the agent reads a message of yours. Set another limit
@@ -379,7 +399,7 @@ shows whether each server was reached.
 
 ## This is no wall
 
-The agent can't save with its tools, and it has no shell. That keeps it on the path you
+The agent saves with its tools only what was [allowed](#saving), and it has no shell. That keeps it on the path you
 want, but **it doesn't protect your machine**. Code it runs in your program can do
 everything you can: write and delete files, start programs, use the network. So:
 

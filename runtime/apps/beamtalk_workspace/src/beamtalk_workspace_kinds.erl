@@ -18,7 +18,7 @@ rename partitioning) both read this table; adding a kind means adding one row.
 a member of the domain but is never persisted, never named by `flushKinds:`.
 """.
 
--export([all/0, persisted/0, decode/1, wire_name/1, tier/1, rename/1, filter_symbol/1]).
+-export([all/0, persisted/0, decode/1, wire_name/1, tier/1, rename/1, removes/1, filter_symbol/1]).
 
 %% Exported for white-box tests only (no production caller).
 -ifdef(TEST).
@@ -102,6 +102,14 @@ rename(Kind) ->
         {value, #{rename := R}} -> R;
         false -> none
     end.
+
+-doc """
+Whether saving it takes a class or a method, or the name of one, out of the files (ADR 0169,
+Amendment 6). A kind that isn't known counts as one.
+""".
+-spec removes(term()) -> boolean().
+removes(Kind) ->
+    tier(Kind) =:= tier2 orelse Kind =:= 'remove-method' orelse not lists:member(Kind, persisted()).
 
 %% Only the tests call this (BT-5048).
 -ifdef(TEST).

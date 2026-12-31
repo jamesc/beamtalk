@@ -713,6 +713,9 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("save_confirmed", %{"key" => key}, socket),
     do: {:noreply, Changes.save_confirmed(socket, key)}
 
+  def handle_event("save_file", %{"key" => key}, socket),
+    do: {:noreply, Changes.save_file(socket, key)}
+
   def handle_event("fold_changes", _params, %{assigns: assigns} = socket) do
     keys = assigns.changes |> Review.sort(assigns.rows) |> Review.keys()
     {:noreply, Changes.fold_all(socket, keys)}

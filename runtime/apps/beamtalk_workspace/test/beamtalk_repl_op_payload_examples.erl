@@ -507,6 +507,52 @@ examples() ->
                 <<"conflicts">> => []
             }}},
         {<<"agent-turn">>, <<"agent-turn">>, {value, #{<<"turn">> => <<"5f2c">>}}},
+        {<<"plan-save">>, <<"plan-save">>,
+            {value, #{
+                <<"entries">> => [
+                    #{
+                        <<"epoch">> => 1,
+                        <<"seq">> => 3,
+                        <<"class">> => <<"Counter">>,
+                        <<"selector">> => <<"value">>,
+                        <<"side">> => <<"instance">>,
+                        <<"kind">> => <<"instance">>,
+                        <<"old_class">> => null,
+                        <<"old_selector">> => null,
+                        <<"files">> => [<<"src/counter.bt">>],
+                        <<"turn">> => <<"5f2c">>,
+                        <<"removes">> => false,
+                        <<"on_top_of">> => [<<"4e1b">>, null]
+                    },
+                    #{
+                        <<"epoch">> => 1,
+                        <<"seq">> => 4,
+                        <<"class">> => null,
+                        <<"selector">> => null,
+                        <<"side">> => null,
+                        <<"kind">> => <<"file">>,
+                        <<"old_class">> => null,
+                        <<"old_selector">> => null,
+                        <<"files">> => [<<"README.md">>],
+                        <<"turn">> => null,
+                        <<"removes">> => false,
+                        <<"on_top_of">> => []
+                    }
+                ],
+                <<"skipped">> => [
+                    #{<<"class">> => <<"Gone">>, <<"reason">> => <<"destructive">>}
+                ]
+            }}},
+        {<<"agent-permit">>, <<"agent-permit">>, {value, #{<<"kind">> => <<"save">>}}},
+        {<<"use-permit">>, <<"use-permit">>,
+            {value, #{
+                <<"flushed">> => 1,
+                <<"files">> => [<<"src/counter.bt">>],
+                <<"newClasses">> => 0,
+                <<"removedClasses">> => 0,
+                <<"skipped">> => [],
+                <<"conflicts">> => []
+            }}},
         {<<"unsaved-files">>, <<"unsaved-files">>,
             {value, #{
                 <<"files">> => [

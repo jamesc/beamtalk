@@ -27,6 +27,12 @@ The IDE does it with the operation `agent-turn`. That one is `admin`, which no a
 process, which only a client over distribution can send. So a connection can't name a question
 for itself. That is no protection: code that an agent evaluates can call these functions.
 
+**Permits (Amendment 6).** The agent's connections may not save. When the person allowed one save,
+the IDE puts down here what they allowed (`permit/4`, the operation `agent-permit`, `admin` too), and
+the agent's tool has it carried out with `use-permit`, which takes it (`use_permit/1`). So what
+happens is what stands here, and nothing that the agent sends. A permit is for one use, belongs to
+the question that is open, ends with it, and after a minute. A newer one of its kind replaces it.
+
 A new class whose definition is evaluated is no entry of the ChangeLog, so undoing a question
 leaves it. This server remembers which question it was evaluated for (`defined/0`), so that the IDE can
 say so. Like the class it is gone when the workspace restarts.
@@ -35,6 +41,7 @@ say so. Like the class it is gone when the workspace restarts.
 -behaviour(gen_server).
 
 -export([start_link/0, open/3, close/1, current/2, open_turns/0, define/1, defined/0]).
+-export([permit/4, use_permit/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
 -define(TABLE, ?MODULE).
@@ -43,8 +50,13 @@ say so. Like the class it is gone when the workspace restarts.
 
 -type key() :: binary().
 -type turn() :: binary().
+%% What is permitted. Only the module that carries it out knows more about it.
+-type operation() :: term().
+-type permits() :: #{{turn(), Kind :: atom()} => {operation(), UsableUntil :: integer()}}.
 
 -export_type([key/0, turn/0]).
+
+-define(PERMIT_MS, 60_000).
 
 -spec start_link() -> {ok, pid()} | {error, term()}.
 start_link() ->
@@ -89,6 +101,22 @@ current(Key, Began) when is_binary(Key), is_integer(Began) ->
 current(_Key, _Began) ->
     undefined.
 
+-doc """
+Allow the agent of `Key` to have `Operation` carried out once, while it works on `Turn`. `closed` if
+it doesn't any more.
+""".
+-spec permit(key(), turn(), atom(), operation()) -> ok | {error, closed}.
+permit(Key, Turn, Kind, Operation) when is_binary(Key), is_binary(Turn), is_atom(Kind) ->
+    gen_server:call(?MODULE, {permit, Key, Turn, Kind, Operation}).
+
+-doc "Take the permit of this kind that the question of this request has.".
+-spec use_permit(atom()) -> {ok, operation()} | none.
+use_permit(Kind) when is_atom(Kind) ->
+    case beamtalk_refactor_support:turn() of
+        undefined -> none;
+        Turn -> gen_server:call(?MODULE, {use_permit, Turn, Kind})
+    end.
+
 -doc "The caller defined these classes, and no entry says so. Kept if it did so for a question.".
 -spec define([binary()]) -> ok.
 define(ClassNames) ->
@@ -130,31 +158,58 @@ only_evaluated(Name) ->
             false
     end.
 
--spec init([]) -> {ok, no_state}.
+-spec init([]) -> {ok, permits()}.
 init([]) ->
     logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
     _ = ets:new(?TABLE, [named_table, protected, set, {read_concurrency, true}]),
     _ = ets:new(?DEFINED, [named_table, protected, bag]),
-    {ok, no_state}.
+    {ok, #{}}.
 
-handle_call({open, Key, Turn, Owner}, _From, State) ->
+handle_call({open, Key, Turn, Owner}, _From, Permits) ->
     ok = forget(Key),
     true = ets:insert(?TABLE, {Key, Turn, now_ms(), erlang:monitor(process, Owner)}),
-    {reply, ok, State};
-handle_call({close, Key}, _From, State) ->
-    {reply, forget(Key), State};
-handle_call({define, Turn, ClassNames}, _From, State) ->
+    {reply, ok, of_open(Permits)};
+handle_call({close, Key}, _From, Permits) ->
+    ok = forget(Key),
+    {reply, ok, of_open(Permits)};
+handle_call({permit, Key, Turn, Kind, Operation}, _From, Permits) ->
+    case ets:lookup(?TABLE, Key) of
+        [{_, Turn, _, _}] ->
+            Until = erlang:monotonic_time(millisecond) + ?PERMIT_MS,
+            {reply, ok, Permits#{{Turn, Kind} => {Operation, Until}}};
+        _ ->
+            {reply, {error, closed}, Permits}
+    end;
+handle_call({use_permit, Turn, Kind}, _From, Permits) ->
+    case maps:take({Turn, Kind}, Permits) of
+        {{Operation, Until}, Rest} ->
+            Reply =
+                case erlang:monotonic_time(millisecond) < Until of
+                    true -> {ok, Operation};
+                    false -> none
+                end,
+            {reply, Reply, Rest};
+        error ->
+            {reply, none, Permits}
+    end;
+handle_call({define, Turn, ClassNames}, _From, Permits) ->
     true = ets:insert(?DEFINED, [{Turn, Name} || Name <- ClassNames]),
-    {reply, ok, State}.
+    {reply, ok, Permits}.
 
-handle_cast(_Msg, State) ->
-    {noreply, State}.
+handle_cast(_Msg, Permits) ->
+    {noreply, Permits}.
 
-handle_info({'DOWN', Ref, process, _Owner, _Reason}, State) ->
+handle_info({'DOWN', Ref, process, _Owner, _Reason}, Permits) ->
     true = ets:match_delete(?TABLE, {'_', '_', '_', Ref}),
-    {noreply, State};
-handle_info(_Info, State) ->
-    {noreply, State}.
+    {noreply, of_open(Permits)};
+handle_info(_Info, Permits) ->
+    {noreply, Permits}.
+
+%% The permits of questions that are open.
+-spec of_open(permits()) -> permits().
+of_open(Permits) ->
+    Open = open_turns(),
+    maps:filter(fun({Turn, _Kind}, _) -> lists:member(Turn, Open) end, Permits).
 
 -spec forget(key()) -> ok.
 forget(Key) ->

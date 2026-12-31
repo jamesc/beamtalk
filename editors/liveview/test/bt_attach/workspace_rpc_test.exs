@@ -1380,6 +1380,75 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert {:error, _} = Workspace.open_turn("k1", "q1", me)
     end
 
+    test "plan_save/1 names what a save would write, and permit/3 allows just that" do
+      me = self()
+
+      entry = fn over ->
+        Map.merge(
+          %{
+            "epoch" => 1,
+            "seq" => 1,
+            "kind" => "instance",
+            "class" => "Counter",
+            "side" => "instance",
+            "selector" => "up",
+            "old_class" => :null,
+            "old_selector" => :null,
+            "files" => ["src/Counter.bt"],
+            "turn" => "q1",
+            "on_top_of" => [],
+            "removes" => false
+          },
+          over
+        )
+      end
+
+      entries = [
+        entry.(%{"kind" => "class", "side" => "class"}),
+        entry.(%{"kind" => "file", "files" => ["README.md"], "turn" => :null}),
+        entry.(%{"kind" => "remove-method", "removes" => true, "on_top_of" => ["q0", :null]}),
+        entry.(%{"kind" => "rename-class", "old_class" => "Old", "removes" => true})
+      ]
+
+      skipped = [%{"class" => "Gone", "reason" => "destructive"}]
+      plan = %{"entries" => entries, "skipped" => skipped}
+      mock_rpc(decode_asserting(fn request -> send(me, request) end, {:value, plan}))
+
+      assert {:ok, %{changes: changes, left: left}} =
+               Workspace.plan_save(%{"file" => "README.md"})
+
+      assert_received %{"op" => "plan-save", "file" => "README.md"}
+      assert left == [%{name: "Gone", reason: "destructive"}]
+
+      assert Enum.map(changes, & &1.what) ==
+               [
+                 "Counter class » up",
+                 "README.md",
+                 "Counter » up, removed",
+                 "Counter, until now Old"
+               ]
+
+      assert Enum.map(changes, & &1.turn) == ["q1", nil, "q1", "q1"]
+      assert Enum.at(changes, 2).on_top_of == ["q0", nil]
+
+      mock_rpc(
+        decode_asserting(fn request -> send(me, request) end, {:value, %{"kind" => "save"}})
+      )
+
+      assert Workspace.permit("k1", "q1", {:save, %{"entries" => [[1, 1]]}}) == :ok
+
+      assert_received %{
+        "op" => "agent-permit",
+        "key" => "k1",
+        "turn" => "q1",
+        "kind" => "save",
+        "operation" => %{"entries" => [[1, 1]]}
+      }
+
+      mock_rpc(%{{:beamtalk_repl_ops, :request} => {:error, :closed}})
+      assert {:error, _} = Workspace.permit("k1", "q1", {:save, %{}})
+    end
+
     test "revert_entries/1 sends the sequence numbers and reads what was left" do
       mock_rpc(
         decode_asserting(

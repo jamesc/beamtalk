@@ -13,6 +13,16 @@
       "required": [],
       "optional": []
     },
+    "agent-permit": {
+      "access": "admin",
+      "required": [
+        "key",
+        "kind",
+        "operation",
+        "turn"
+      ],
+      "optional": []
+    },
     "agent-turn": {
       "access": "admin",
       "required": [
@@ -471,6 +481,14 @@
       ],
       "optional": []
     },
+    "plan-save": {
+      "access": "read",
+      "required": [],
+      "optional": [
+        "confirm_destructive",
+        "file"
+      ]
+    },
     "precheck-method": {
       "access": "read",
       "required": [
@@ -529,6 +547,13 @@
       "access": "change",
       "required": [
         "seqs"
+      ],
+      "optional": []
+    },
+    "read-file": {
+      "access": "change",
+      "required": [
+        "path"
       ],
       "optional": []
     },
@@ -650,6 +675,20 @@
         "author",
         "author_kind",
         "base_version"
+      ]
+    },
+    "save-file": {
+      "access": "change",
+      "required": [
+        "path"
+      ],
+      "optional": [
+        "author",
+        "author_kind",
+        "base_version",
+        "new_text",
+        "old_text",
+        "text"
       ]
     },
     "save-method": {
@@ -810,26 +849,12 @@
       "required": [],
       "optional": []
     },
-    "read-file": {
+    "use-permit": {
       "access": "change",
       "required": [
-        "path"
+        "kind"
       ],
       "optional": []
-    },
-    "save-file": {
-      "access": "change",
-      "required": [
-        "path"
-      ],
-      "optional": [
-        "author",
-        "author_kind",
-        "base_version",
-        "new_text",
-        "old_text",
-        "text"
-      ]
     }
   },
   "frames": {
@@ -845,6 +870,14 @@
       "session": "string",
       "status": "array",
       "status[]": "string"
+    },
+    "agent-permit": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.kind": "string"
     },
     "agent-turn": {
       "id": "string",
@@ -1559,6 +1592,33 @@
       "value.packages[].repository_directory": "null",
       "value.packages[].version": "string"
     },
+    "plan-save": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.entries": "array",
+      "value.entries[]": "object",
+      "value.entries[].class": "null|string",
+      "value.entries[].epoch": "number",
+      "value.entries[].files": "array",
+      "value.entries[].files[]": "string",
+      "value.entries[].kind": "string",
+      "value.entries[].old_class": "null",
+      "value.entries[].old_selector": "null",
+      "value.entries[].on_top_of": "array",
+      "value.entries[].on_top_of[]": "null|string",
+      "value.entries[].removes": "boolean",
+      "value.entries[].selector": "null|string",
+      "value.entries[].seq": "number",
+      "value.entries[].side": "null|string",
+      "value.entries[].turn": "null|string",
+      "value.skipped": "array",
+      "value.skipped[]": "object",
+      "value.skipped[].class": "string",
+      "value.skipped[].reason": "string"
+    },
     "process-info": {
       "id": "string",
       "session": "string",
@@ -1620,6 +1680,17 @@
       "value.left[].reason": "string",
       "value.left[].selector": "string",
       "value.put_back": "number"
+    },
+    "read-file": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.path": "string",
+      "value.text": "string",
+      "value.unsaved": "boolean",
+      "value.version": "string"
     },
     "reload-file": {
       "id": "string",
@@ -1712,6 +1783,16 @@
       "value": "object",
       "value.class": "string",
       "value.replaced": "string",
+      "value.version": "string"
+    },
+    "save-file": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.path": "string",
+      "value.unsaved": "boolean",
       "value.version": "string"
     },
     "save-method": {
@@ -1869,26 +1950,19 @@
       "value.files[].path": "string",
       "value.files[].source": "null|string"
     },
-    "read-file": {
+    "use-permit": {
       "id": "string",
       "session": "string",
       "status": "array",
       "status[]": "string",
       "value": "object",
-      "value.path": "string",
-      "value.text": "string",
-      "value.unsaved": "boolean",
-      "value.version": "string"
-    },
-    "save-file": {
-      "id": "string",
-      "session": "string",
-      "status": "array",
-      "status[]": "string",
-      "value": "object",
-      "value.path": "string",
-      "value.unsaved": "boolean",
-      "value.version": "string"
+      "value.conflicts": "array",
+      "value.files": "array",
+      "value.files[]": "string",
+      "value.flushed": "number",
+      "value.newClasses": "number",
+      "value.removedClasses": "number",
+      "value.skipped": "array"
     }
   }
 }

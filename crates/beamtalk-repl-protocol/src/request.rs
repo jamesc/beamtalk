@@ -63,6 +63,7 @@ pub const READ_ONLY_OPS: &[&str] = &[
     "project-tests",
     "changes",
     "unsaved-files",
+    "plan-save",
     "info",
     "git-branch",
     "git-status",
@@ -765,6 +766,16 @@ impl RequestBuilder {
         if confirm_destructive {
             req["confirm_destructive"] = true.into();
         }
+        req
+    }
+
+    /// Build a `use-permit` request: carry out what somebody allowed the agent of this
+    /// connection, `"save"` as of now (ADR 0169 Amendment 6). It says no more than the kind:
+    /// what is done stands in the permit.
+    #[must_use]
+    pub fn use_permit(kind: &str) -> serde_json::Value {
+        let mut req = Self::no_param("use-permit");
+        req["kind"] = kind.into();
         req
     }
 
@@ -2073,6 +2084,7 @@ mod tests {
             RequestBuilder::children("<0.1.0>"),
             RequestBuilder::nodes(),
             RequestBuilder::flush(FlushScope::Class("C"), true),
+            RequestBuilder::use_permit("save"),
             RequestBuilder::changes(),
             RequestBuilder::unsaved_files(),
             RequestBuilder::info(),

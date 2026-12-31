@@ -127,6 +127,7 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"ask_discard_file", %{"path" => "src/a.bt"}},
     {"discard_file", %{}},
     {"save_confirmed", %{"key" => @key}},
+    {"save_file", %{"key" => @key}},
     {"undo", %{"key" => @key}},
     {"undo_turn", %{"turn" => "t1"}},
     {"undo_agent", %{}},

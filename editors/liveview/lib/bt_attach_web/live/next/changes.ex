@@ -437,6 +437,14 @@ defmodule BtAttachWeb.Live.Next.Changes do
     end
   end
 
+  @doc "Write one changed file that isn't code. What else waits stays: only code belongs together."
+  def save_file(socket, key) do
+    case Enum.find(socket.assigns.changes, &(&1.key == key and &1.kind == "file")) do
+      %{class: path} -> flush(socket, %{file: path})
+      nil -> socket
+    end
+  end
+
   defp flush(socket, params) do
     before = load_git(socket).assigns.git
     # A rename leaves its old file, which the workspace doesn't count as written.

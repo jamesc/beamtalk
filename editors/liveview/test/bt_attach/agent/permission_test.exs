@@ -67,10 +67,10 @@ defmodule BtAttach.Agent.PermissionTest do
         for may <- [%{key => :off, "files" => :allow}, %{key => :allow, "files" => :off}] do
           assert {:deny, reason} = file("change_file", kind, :auto, may, allowed)
           assert Permission.refused?(reason)
-          assert Permission.off?("change_file", kind, may)
+          assert {:deny, _} = Permission.turned_off(%{tool: "change_file", file: kind}, may)
         end
 
-        refute Permission.off?("change_file", :harmless, %{key => :off})
+        refute Permission.turned_off(%{tool: "change_file", file: :harmless}, %{key => :off})
       end
 
       refute Permission.once?("change_file")
@@ -102,6 +102,76 @@ defmodule BtAttach.Agent.PermissionTest do
         assert reason =~ "force"
         assert {:deny, _} = file(tool, :harmless, :auto, %{}, [], "a")
       end
+    end
+  end
+
+  describe "saving" do
+    @waiting {:ok, %{kind: :save, changes: [%{what: "A » a"}], left: [], file: nil, permit: %{}}}
+
+    defp flush(may, cases \\ [], over \\ %{}, mode \\ :auto) do
+      request = %{
+        "tool_name" => "mcp__beamtalk__flush",
+        "tool_input" => %{},
+        :operation => @waiting,
+        :cases => cases
+      }
+
+      allowed = MapSet.new(~w(flush save code))
+      Permission.decide(Map.merge(request, over), mode, allowed, ["flush"], [], may)
+    end
+
+    test "asks each time and in both modes, until the settings allow it" do
+      for mode <- [:ask, :auto, :wary],
+          may <- [%{}, %{"save" => :unknown}, %{"files" => :allow}],
+          do: assert(flush(may, [], %{}, mode) == {:ask, "save"})
+
+      for mode <- [:ask, :auto], do: assert(flush(%{"save" => :allow}, [], %{}, mode) == :allow)
+      assert Permission.once?("save")
+    end
+
+    test "each of its cases asks and is refused by its own key, and the strictest counts" do
+      for key <- ~w(removals others_changes) do
+        assert flush(%{"save" => :allow}, [key]) == {:ask, "save"}
+        assert flush(%{key => :allow}, [key]) == {:ask, "save"}
+        assert flush(%{"save" => :allow, key => :allow}, [key]) == :allow
+        # The key says nothing of a save without the case.
+        assert flush(%{"save" => :allow, key => :off}) == :allow
+
+        assert {:deny, reason} = flush(%{"save" => :allow, key => :off}, [key])
+        assert Permission.refused?(reason)
+        assert {:deny, _} = flush(%{"save" => :off, key => :allow}, [key])
+      end
+
+      both = ~w(removals others_changes)
+      assert flush(%{"save" => :allow, "removals" => :allow}, both) == {:ask, "save"}
+      off = %{"save" => :allow, "removals" => :allow, "others_changes" => :off}
+      assert {:deny, _} = flush(off, both)
+    end
+
+    test "without the plan of the workspace, or with nothing to save, nobody is asked" do
+      may = %{"save" => :allow}
+      assert {:deny, _} = flush(may, [], %{operation: nil})
+      assert flush(may, [], %{operation: {:error, "No."}}) == {:deny, "No."}
+
+      assert {:deny, "Nothing was saved: nothing waits" <> _} =
+               flush(may, [], %{operation: {:ok, %{changes: [], left: []}}})
+
+      left = [%{name: "Counter", reason: "destructive"}]
+      assert {:deny, reason} = flush(may, [], %{operation: {:ok, %{changes: [], left: left}}})
+      assert reason =~ "Counter: destructive"
+    end
+
+    test "an input that it doesn't have is refused" do
+      assert {:deny, reason} = flush(%{"save" => :allow}, [], %{"tool_input" => %{"all" => true}})
+      assert reason =~ "all"
+      assert {:deny, _} = flush(%{"save" => :allow}, [], %{"tool_input" => "x"})
+    end
+
+    test "what was turned off since the question is refused" do
+      question = %{tool: "flush", file: nil, cases: ["removals"]}
+      assert Permission.turned_off(question, %{"others_changes" => :off}) == nil
+      assert {:deny, _} = Permission.turned_off(question, %{"removals" => :off})
+      assert {:deny, _} = Permission.turned_off(question, %{"save" => :off})
     end
   end
 

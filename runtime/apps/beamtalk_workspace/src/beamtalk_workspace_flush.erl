@@ -432,7 +432,11 @@ a `new_class_not_flushed` conflict.
     flush_including_destructive/0,
     flush_method/3,
     flush_kinds/1,
-    flush_kinds/2
+    flush_kinds/2,
+    %% ADR 0169, Amendment 6: what a flush would write, and a flush of just that.
+    plan/2,
+    flush_planned/3,
+    entry_id/1
 ]).
 
 %% Exported for tests only (BT-4903): no production caller.
@@ -457,6 +461,23 @@ a `new_class_not_flushed` conflict.
     | {method, binary() | any, binary()}
     | {file, binary()}
     | {kinds, [atom()], [atom()]}.
+
+%% `{Epoch, Seq}'.
+-type entry_id() :: {non_neg_integer(), non_neg_integer()}.
+-export_type([entry_id/0]).
+
+%% What a flush writes and why the rest stays.
+-record(picked, {
+    renames = [] :: [term()],
+    ordinary = [] :: [term()],
+    %% Edits made after one of `renames'.
+    after_rename = [] :: [term()],
+    %% Pending ones that the filter left out.
+    left_out = [] :: [term()],
+    %% Older ones of the same targets, which are done with the newer.
+    shadowed = [] :: [term()],
+    skipped = [] :: [map()]
+}).
 
 %%% ----------------------------------------------------------------------------
 %%% Public API
@@ -737,14 +758,67 @@ is_class_name_atom(Atom) ->
 
 -spec do_flush(filter(), boolean()) -> {ok, map()} | {error, #beamtalk_error{}}.
 do_flush(Filter, ConfirmDestructive) ->
+    as_edit(fun() -> write(pick(Filter, ConfirmDestructive)) end).
+
+-doc """
+What `flush_planned/3` with the same scope writes now: its entries, oldest first, each with
+the older unsaved ones of the same target, whose text went into it, and what it leaves out, as
+the `skipped` of a summary.
+""".
+-spec plan(any | {file, binary()}, boolean()) ->
+    #{
+        entries := [
+            {beamtalk_workspace_changelog:entry(), [beamtalk_workspace_changelog:entry()]}
+        ],
+        skipped := [map()]
+    }.
+plan(Filter, ConfirmDestructive) ->
+    #picked{skipped = Skipped} = Picked = pick(Filter, ConfirmDestructive),
+    %% The target of an entry can depend on the others, so of all of them.
+    Keyed = with_target_keys(beamtalk_workspace_changelog:durable_pending()),
+    Keys = #{entry_id(E) => Key || {Key, E} <- Keyed},
+    Under = fun(E) ->
+        Id = entry_id(E),
+        Key = maps:get(Id, Keys, undefined),
+        [Older || {K, Older} <- Keyed, K =:= Key, entry_id(Older) < Id]
+    end,
+    #{entries => [{E, Under(E)} || E <- picked_entries(Picked)], skipped => Skipped}.
+
+-doc """
+Flush, but only if that writes exactly these entries (`entry_id/1`): what was shown to
+somebody, who allowed it. If it is something else by now, nothing is written.
+""".
+-spec flush_planned(any | {file, binary()}, boolean(), [entry_id()]) ->
+    {ok, map()} | {error, changed | #beamtalk_error{}}.
+flush_planned(Filter, ConfirmDestructive, Planned) ->
+    as_edit(fun() ->
+        Picked = pick(Filter, ConfirmDestructive),
+        case lists:sort([entry_id(E) || E <- picked_entries(Picked)]) =:= lists:sort(Planned) of
+            true -> write(Picked);
+            false -> {error, changed}
+        end
+    end).
+
+-doc "What tells an entry from every other one, also from those before a restart.".
+-spec entry_id(beamtalk_workspace_changelog:entry()) -> entry_id().
+entry_id(E) ->
+    {beamtalk_workspace_changelog:entry_epoch(E), beamtalk_workspace_changelog:entry_seq(E)}.
+
+-spec as_edit(fun(() -> Result)) -> Result | {error, #beamtalk_error{}}.
+as_edit(Flush) ->
     beamtalk_repl_loader_support:run_edit_of(
-        <<"Workspace flush">>,
-        fun() -> flush_pending(Filter, ConfirmDestructive) end,
-        fun(Busy) -> {error, Busy} end
+        <<"Workspace flush">>, Flush, fun(Busy) -> {error, Busy} end
     ).
 
--spec flush_pending(filter(), boolean()) -> {ok, map()} | {error, #beamtalk_error{}}.
-flush_pending(Filter, ConfirmDestructive) ->
+-spec picked_entries(#picked{}) -> [term()].
+picked_entries(#picked{renames = Renames, ordinary = Ordinary, after_rename = AfterRename}) ->
+    lists:sort(
+        fun(A, B) -> entry_id(A) =< entry_id(B) end, Renames ++ Ordinary ++ AfterRename
+    ).
+
+%% What a flush writes, without looking at a file.
+-spec pick(filter(), boolean()) -> #picked{}.
+pick(Filter, ConfirmDestructive) ->
     %% Shadow duplicates before the filter: only the newest entry of a target may
     %% be written, also when the filter would pick an older one and leave the
     %% newest out (BT-6910). Shadowed entries are marked flushed with the newer one.
@@ -759,19 +833,15 @@ flush_pending(Filter, ConfirmDestructive) ->
         skipped_entry(E, not_flushable_reason(E))
      || E <- filter_entries(Unwritables, Filter)
     ],
-    case Pending of
-        [] ->
-            {ok, base_summary(0, [], 0, 0, Unwritable, [])};
-        _ ->
-            {Held, Ready} = lists:partition(edits_of_unflushed_class(Writable -- Pending), Pending),
-            case Ready of
-                %% Nothing else to write: the conflict says what to flush first.
-                [] ->
-                    run_flush(Held, Newest, Shadowed, Unwritable, ConfirmDestructive);
-                _ ->
-                    Skipped = [skipped_entry(E, <<"new class not flushed">>) || E <- Held],
-                    run_flush(Ready, Newest, Shadowed, Skipped ++ Unwritable, ConfirmDestructive)
-            end
+    case lists:partition(edits_of_unflushed_class(Writable -- Pending), Pending) of
+        {[], []} ->
+            #picked{skipped = Unwritable};
+        %% Nothing else to write: the conflict says what to flush first.
+        {Held, []} ->
+            pick_tiers(Held, Newest, Shadowed, Unwritable, ConfirmDestructive);
+        {Held, Ready} ->
+            Skipped = [skipped_entry(E, <<"new class not flushed">>) || E <- Held],
+            pick_tiers(Ready, Newest, Shadowed, Skipped ++ Unwritable, ConfirmDestructive)
     end.
 
 %% Whether an entry edits a new class that has no file yet and whose creation is among
@@ -873,9 +943,8 @@ matches_set(Set, Value) -> lists:member(Value, Set).
 
 %% `Applied0` are the entries the filter chose, `Newest` all pending ones that are not
 %% shadowed.
--spec run_flush([term()], [term()], [term()], [map()], boolean()) ->
-    {ok, map()} | {error, #beamtalk_error{}}.
-run_flush(Applied0, Newest, Shadowed, Unwritable0, ConfirmDestructive) ->
+-spec pick_tiers([term()], [term()], [term()], [map()], boolean()) -> #picked{}.
+pick_tiers(Applied0, Newest, Shadowed, Unwritable0, ConfirmDestructive) ->
     %% Shadowing was decided over every kind — `'remove-method'` and
     %% `'remove-class'` entries on purpose — so a removal correctly shadows
     %% any older, now-stale patch (or creation) targeting the same key.
@@ -912,6 +981,26 @@ run_flush(Applied0, Newest, Shadowed, Unwritable0, ConfirmDestructive) ->
         E
      || E <- Newest -- Applied0, beamtalk_workspace_changelog:entry_flushable(E)
     ],
+    #picked{
+        renames = Renames,
+        ordinary = OrdinaryEntries,
+        after_rename = AfterRename,
+        left_out = LeftOut,
+        shadowed = Shadowed,
+        skipped = Skipped
+    }.
+
+-spec write(#picked{}) -> {ok, map()} | {error, #beamtalk_error{}}.
+write(#picked{renames = [], ordinary = [], after_rename = [], skipped = Skipped}) ->
+    {ok, base_summary(0, [], 0, 0, Skipped, [])};
+write(#picked{
+    renames = Renames,
+    ordinary = OrdinaryEntries,
+    after_rename = AfterRename,
+    left_out = LeftOut,
+    shadowed = Shadowed,
+    skipped = Skipped
+}) ->
     case beamtalk_workspace_flush_rename:check_renames(Renames, OrdinaryEntries, LeftOut) of
         {conflict, Conflicts0} ->
             {ok, conflict_summary(Conflicts0, Skipped)};

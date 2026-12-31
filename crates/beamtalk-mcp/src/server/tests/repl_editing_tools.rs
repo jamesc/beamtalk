@@ -914,6 +914,52 @@ async fn flush_scoped_by_class_with_confirm_destructive() {
     assert!(call_text(&result).contains("1 file written"));
 }
 
+/// The agent of an IDE may not save: its tool has carried out what was permitted. Without the
+/// key of an IDE, or with `save`, it is an ordinary flush.
+#[tokio::test]
+async fn flush_of_an_ides_agent_uses_the_permit() {
+    let held = |access: &str| Some(access.split(',').map(str::to_string).collect::<Vec<_>>());
+    for (access, turns, op) in [
+        (held("read,change"), Some("k1"), "use-permit"),
+        (held("read,change"), None, "flush"),
+        (held("read,change,save"), Some("k1"), "flush"),
+        (None, Some("k1"), "flush"),
+    ] {
+        let fake = spawn_fake_repl(Box::new(move |req| {
+            assert_eq!(req["op"], op, "{req}");
+            if op == "use-permit" {
+                assert_eq!(req["kind"], "save");
+                assert!(req.get("file").is_none(), "{req}");
+            }
+            serde_json::json!({"value": {
+                "flushed": 1, "files": ["README.md"], "skipped": [], "conflicts": []
+            }})
+        }))
+        .await;
+        let terms = crate::client::ConnectionTerms {
+            access,
+            turns: turns.map(str::to_string),
+            ..crate::client::ConnectionTerms::default()
+        };
+        let client = ReplClient::connect_with_resume(fake.port, "test-cookie", None, None, terms)
+            .await
+            .unwrap();
+        let mcp = BeamtalkMcp::new(Arc::new(client), PathPolicy::Unconfined);
+        let result = mcp
+            .flush(Parameters(FlushParams {
+                class: None,
+                file: Some("README.md".to_string()),
+                kind: None,
+                selector: None,
+                confirm_destructive: None,
+            }))
+            .await
+            .unwrap();
+        assert_ne!(result.is_error, Some(true), "{}", call_text(&result));
+        assert!(call_text(&result).contains("README.md"));
+    }
+}
+
 /// A `flush` request carries the scope and the confirmation as structured
 /// params and nothing is evaluated: only the exact request gets a good reply.
 #[tokio::test]

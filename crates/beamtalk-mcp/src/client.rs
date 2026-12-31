@@ -205,6 +205,17 @@ pub struct ConnectionTerms {
     pub turns: Option<String>,
 }
 
+impl ConnectionTerms {
+    /// Whether this is the agent of an IDE that doesn't let it save by itself.
+    fn needs_a_permit_to_save(&self) -> bool {
+        self.turns.is_some()
+            && self
+                .access
+                .as_ref()
+                .is_some_and(|held| !held.iter().any(|class| class == "save"))
+    }
+}
+
 tokio::task_local! {
     /// When the tool call that runs in this task began, in milliseconds of the machine's clock.
     static CALL_BEGAN: u64;
@@ -986,16 +997,20 @@ impl ReplClient {
     ///
     /// Uses [`send`](Self::send) (never resent: not a read-only op): a retry after a dropped connection could
     /// run a second flush after the first one landed.
+    ///
+    /// The agent of an IDE may not save. The IDE has asked the person about this very call, so
+    /// what they allowed is carried out, whatever the scope says (ADR 0169 Amendment 6).
     pub async fn flush(
         &self,
         scope: beamtalk_repl_protocol::FlushScope<'_>,
         confirm_destructive: bool,
     ) -> Result<ReplResponse, String> {
-        self.send_with_timeout(
-            &RequestBuilder::flush(scope, confirm_destructive),
-            eval_io_timeout(),
-        )
-        .await
+        let request = if self.terms.needs_a_permit_to_save() {
+            RequestBuilder::use_permit("save")
+        } else {
+            RequestBuilder::flush(scope, confirm_destructive)
+        };
+        self.send_with_timeout(&request, eval_io_timeout()).await
     }
 
     /// Send an interrupt operation to cancel a running evaluation.

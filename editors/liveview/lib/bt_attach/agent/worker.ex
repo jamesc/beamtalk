@@ -41,6 +41,7 @@ defmodule BtAttach.Agent.Worker do
     Claude,
     ClosedFiles,
     Installation,
+    Operation,
     ProjectFile,
     Runtime,
     Servers,
@@ -69,6 +70,9 @@ defmodule BtAttach.Agent.Worker do
     # The key of this program's connection, and whether the workspace has a question under it.
     :key,
     open?: false,
+    # The question that is worked on, and what waits for an answer that needs a permit.
+    turn: nil,
+    planned: %{},
     reading: [],
     project: nil,
     # When to ask for the state of the person's servers again, and how long to wait then.
@@ -265,8 +269,8 @@ defmodule BtAttach.Agent.Worker do
   # process ends that, too. If the workspace can't be told, they are recorded without one.
   defp open(state, turn) do
     case Workspace.open_turn(state.key, turn, self()) do
-      :ok -> %{state | open?: true}
-      {:error, _reason} -> if state.open?, do: %{state | open?: :another}, else: state
+      :ok -> %{state | open?: true, turn: turn, planned: %{}}
+      {:error, _} -> %{state | open?: state.open? && :another, turn: turn, planned: %{}}
     end
   end
 
@@ -450,24 +454,23 @@ defmodule BtAttach.Agent.Worker do
       # Never logged: the input can hold anything.
       {:said, %{"type" => "permission_request", "request_id" => id} = request} ->
         # What the file is takes a look at the disk, for which the conversation doesn't wait.
-        request = ProjectFile.mark(request, state.project)
+        # So does what a save would write.
+        request = request |> ProjectFile.mark(state.project) |> Operation.mark()
+        state = planned(state, id, request)
         # The conversation can be busy with lending, and never waits for this process.
         may = {:may, self(), request, state.reading}
 
         case GenServer.call(state.conversation, may, :infinity) do
-          :wait -> :ok
-          answer -> tell(state, id, answer)
+          :wait -> relay(state)
+          answer -> state |> tell(id, answer) |> relay()
         end
-
-        relay(state)
 
       {:said, %{"type" => "permission_withdrawn", "request_id" => id}} ->
         send(state.conversation, {:agent_withdrew, self(), id})
-        relay(state)
+        relay(%{state | planned: Map.delete(state.planned, id)})
 
       {:answer, id, answer} ->
-        tell(state, id, answer)
-        relay(state)
+        state |> tell(id, answer) |> relay()
 
       # Not before the `init` of the program was looked at. Until then it stays in line.
       {:give, id, {text, pictures}} when state.checked ->
@@ -502,8 +505,27 @@ defmodule BtAttach.Agent.Worker do
     end
   end
 
-  defp tell(state, id, answer),
-    do: unless_stopped(state, fn -> Backend.answer(state.backend, id, answer) end)
+  defp planned(state, id, %{operation: {:ok, %{kind: kind, permit: permit}}}),
+    do: put_in(state.planned[id], {kind, permit})
+
+  defp planned(state, _id, _request), do: state
+
+  @no_permit "Nothing was done: the workspace didn't take the permission. Try again."
+
+  # The workspace hears of it first: the tool goes on as soon as it has the answer.
+  defp tell(state, id, answer) do
+    {planned, rest} = Map.pop(state.planned, id)
+
+    answer =
+      with :allow <- answer,
+           {kind, permit} <- planned,
+           {:error, _reason} <- Workspace.permit(state.key, state.turn, {kind, permit}),
+           do: {:deny, @no_permit},
+           else: (_ -> answer)
+
+    unless_stopped(state, fn -> Backend.answer(state.backend, id, answer) end)
+    %{state | planned: rest}
+  end
 
   # What failed before this message was read is over, unless the message is part of it.
   defp went_on(%{broke: nil} = state, _key), do: %{state | said: nil}

@@ -883,6 +883,48 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     end
   end
 
+  test "a save shows each change, those of others first, and what stays", %{conn: conn} do
+    view = open(conn)
+
+    change = fn what, over ->
+      Map.merge(%{what: what, mine?: true, removes?: false, on_top_of: []}, Map.new(over))
+    end
+
+    ask = fn changes, cases, left ->
+      question = %{
+        id: "q1",
+        tool: "flush",
+        kind: "save",
+        label: "save changes",
+        what: "",
+        input: %{"file" => nil},
+        cases: cases,
+        operation: %{kind: :save, changes: changes, left: left, file: nil, permit: %{}}
+      }
+
+      publish(view, status: :running, questions: [])
+      publish(view, status: :running, questions: [question])
+      view |> element("#agent-ask-q1") |> render()
+    end
+
+    mine = change.("Counter » up", [])
+    html = ask.([mine], [], [])
+    assert html =~ "Save changes"
+    assert html =~ "Goes to the files"
+    assert html =~ "Counter » up"
+    assert html =~ "Allow once"
+    refute html =~ "for this turn"
+    refute html =~ "this conversation"
+
+    others = change.("README.md", mine?: false)
+    left = [%{name: "Gone", reason: "destructive"}]
+    html = ask.([mine, others], ["removals", "others_changes"], left)
+    assert html =~ "Code is gone from the files"
+    assert html =~ "saves changes that aren&#39;t from this conversation"
+    assert html =~ ~r/Not from this conversation.*README.*From this conversation.*Counter/s
+    assert html =~ "Gone: destructive"
+  end
+
   test "long texts are compared without looking for every line they share" do
     lines = fn name, count -> Enum.map_join(1..count, "\n", &"#{name} #{&1}") end
     before = "first\n" <> lines.("old", 20_000) <> "\nlast"

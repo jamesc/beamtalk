@@ -381,6 +381,16 @@ defmodule BtAttachWeb.Live.Next.Review do
           <About.button :if={@ask} change={@change} />
           <.undo change={@change} role={@role} />
           <button
+            :if={@change.kind == "file" && @change.savable && @role == :owner}
+            type="button"
+            class="link"
+            phx-click="save_file"
+            phx-value-key={@change.key}
+            title="Only this file. What else waits stays."
+          >
+            Save<span class="sr">{@change.name}</span>
+          </button>
+          <button
             :if={@change.confirm && @role == :owner}
             type="button"
             class="link"

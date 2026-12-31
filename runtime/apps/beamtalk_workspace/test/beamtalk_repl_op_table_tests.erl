@@ -99,7 +99,10 @@ mutating_ops_are_not_read_test() ->
     ),
     ?assertEqual({ok, admin}, beamtalk_repl_op_table:access(<<"kill">>)),
     %% Not `change`: an agent has that, and must not say itself which question it works on.
-    ?assertEqual({ok, admin}, beamtalk_repl_op_table:access(<<"agent-turn">>)).
+    ?assertEqual({ok, admin}, beamtalk_repl_op_table:access(<<"agent-turn">>)),
+    %% Nor what it may do. Using a permit is all that it can.
+    ?assertEqual({ok, admin}, beamtalk_repl_op_table:access(<<"agent-permit">>)),
+    ?assertEqual({ok, change}, beamtalk_repl_op_table:access(<<"use-permit">>)).
 
 ws_ops_are_the_transport_ops_test() ->
     ?assertEqual(

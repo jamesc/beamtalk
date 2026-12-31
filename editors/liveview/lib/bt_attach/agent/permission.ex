@@ -37,6 +37,10 @@ defmodule BtAttach.Agent.Permission do
   With `"allow"` for the special one it is like any other file, and with `"off"` only it is
   refused.
 
+  `flush` saves, by a permit for just what was shown (`BtAttach.Agent.Operation`). It has the
+  key `save`, and its cases `removals` and `others_changes` have theirs. It asks in both modes,
+  each time, unless `save` and those of its cases are all `"allow"`. One `"off"` refuses it.
+
   `read_file` is allowed without a question, like Claude Code's own `Read`, which has the
   same files closed. It is no reading tool of `beamtalk-mcp`, as it needs the access that
   changes take.
@@ -57,10 +61,12 @@ defmodule BtAttach.Agent.Permission do
 
   # The tools that a key of `[agent.may]` is about, and the special cases with keys of
   # their own.
-  @rights %{"change_class_comment" => "files", "change_file" => "files"}
+  @rights %{"change_class_comment" => "files", "change_file" => "files", "flush" => "save"}
   @special ~w(beamtalk_toml running_files)a
   @closed "Files that can hold keys are closed to you. Go on without this one."
   @off "The person turned this off in the settings. Go on without it."
+
+  @not_known "Nothing was done: the workspace doesn't say what would happen. Try again."
 
   @outside "Only files of this project can be read here. Go on without this one."
   @not_offered "The IDE doesn't offer this tool. Use those of the `beamtalk` server."
@@ -79,10 +85,10 @@ defmodule BtAttach.Agent.Permission do
   @type kind :: :code | String.t()
 
   @typedoc """
-  What Claude Code asks, as `agents` hands it over, and what `ProjectFile.mark/2` found
-  about its file.
+  What Claude Code asks, as `agents` hands it over, what `ProjectFile.mark/2` found about its
+  file, and what `Operation` found about a save.
   """
-  @type request :: %{(String.t() | :file) => term()}
+  @type request :: %{(String.t() | :file | :operation | :cases) => term()}
 
   @doc """
   The answer, or `{:ask, kind}`: the person has to decide. `reading` are the tools of
@@ -112,6 +118,38 @@ defmodule BtAttach.Agent.Permission do
       may["files"] == :unknown -> {:ask, kind}
       mode == :auto or may["files"] == :allow -> :allow
       true -> {:ask, kind}
+    end
+  end
+
+  # Asked anew each time, in Auto too.
+  def decide(%{"tool_name" => @prefix <> "flush"} = request, _mode, _allowed, _, _, may) do
+    input = request["tool_input"] || %{}
+    keys = ["save" | request[:cases] || []]
+
+    cond do
+      not is_map(input) ->
+        {:deny, "The input of `flush` has to be an object."}
+
+      (unknown = Tools.unknown("flush", input)) != [] ->
+        {:deny, no_input("flush", unknown)}
+
+      may["save"] == :off ->
+        {:deny, @off}
+
+      not match?({:ok, _}, request[:operation]) ->
+        {:deny, with({:error, why} <- request[:operation], do: why, else: (_ -> @not_known))}
+
+      elem(request.operation, 1).changes == [] ->
+        {:deny, nothing(elem(request.operation, 1).left)}
+
+      off = Enum.find(keys, &(may[&1] == :off)) ->
+        {:deny, off(off)}
+
+      Enum.all?(keys, &(may[&1] == :allow)) ->
+        :allow
+
+      true ->
+        {:ask, "save"}
     end
   end
 
@@ -157,18 +195,39 @@ defmodule BtAttach.Agent.Permission do
     end
   end
 
-  @doc "Whether the person turned off, in `may`, this tool or this kind of `file`."
-  @spec off?(String.t(), atom(), map()) :: boolean()
-  def off?(tool, file, may),
+  @doc """
+  What the agent hears if the person turned off, in `may`, what this question is about: the
+  tool, the kind of its file, or a case of its operation. Otherwise nil.
+  """
+  @spec turned_off(map(), map()) :: {:deny, String.t()} | nil
+  def turned_off(%{tool: tool} = question, may) do
+    cond do
+      off?(tool, question[:file], may) -> {:deny, @off}
+      key = Enum.find(question[:cases] || [], &(may[&1] == :off)) -> {:deny, off(key)}
+      true -> nil
+    end
+  end
+
+  defp off?(tool, file, may),
     do: :off in [may[@rights[tool]], file in @special && may[to_string(file)]]
+
+  # Which case it is, so that the agent can do the rest.
+  defp off("removals"),
+    do: @off <> " It is off for a save by which a class or a method is gone or renamed."
+
+  defp off("others_changes"),
+    do: @off <> " It is off for a save with changes that aren't from this conversation."
+
+  defp nothing([]), do: "Nothing was saved: nothing waits to be saved."
+
+  defp nothing(left) do
+    why = Enum.map_join(left, "; ", &"#{&1.name}: #{&1.reason}")
+    "Nothing was saved, as nothing can be written this way: #{why}."
+  end
 
   @doc "Whether this kind is only ever allowed once: a yes to one file says nothing of others."
   @spec once?(kind()) :: boolean()
-  def once?(kind), do: kind in Enum.map(@special, &to_string/1)
-
-  @doc "The answer to a question about what was turned off since it was asked."
-  @spec turned_off() :: {:deny, String.t()}
-  def turned_off, do: {:deny, @off}
+  def once?(kind), do: kind == "save" or kind in Enum.map(@special, &to_string/1)
 
   # Whether the server of a tool says that it only reads. Without a word it doesn't.
   defp reads?(request), do: request["read_only"] == true

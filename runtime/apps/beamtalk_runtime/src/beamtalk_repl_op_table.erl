@@ -523,6 +523,37 @@ ops() ->
             >>
         ),
         e(
+            <<"plan-save">>,
+            beamtalk_repl_ops_permit,
+            [],
+            [<<"file">>, <<"confirm_destructive">>],
+            always,
+            read,
+            <<"What a `flush` would write now, each change with the question it was made for.">>
+        ),
+        %% `admin`: what is written there is what somebody allowed.
+        e(
+            <<"agent-permit">>,
+            beamtalk_repl_ops_permit,
+            [<<"key">>, <<"turn">>, <<"kind">>, <<"operation">>],
+            [],
+            workspace,
+            admin,
+            <<
+                "Permit the agent that works on the question `turn` to have `operation` carried out "
+                "once, within a minute, with `use-permit`."
+            >>
+        ),
+        e(
+            <<"use-permit">>,
+            beamtalk_repl_ops_permit,
+            [<<"kind">>],
+            [],
+            workspace,
+            change,
+            <<"Carry out what somebody allowed this agent with `agent-permit`; `kind` is `save`.">>
+        ),
+        e(
             <<"info">>,
             beamtalk_repl_ops_state,
             [],

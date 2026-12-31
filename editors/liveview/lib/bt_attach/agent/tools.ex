@@ -42,8 +42,9 @@ defmodule BtAttach.Agent.Tools do
     "enable_stats" => {[], [], []},
     "disable_stats" => {[], [], []},
     "supervision_tree" => {[], [], ~w(scope)},
-    # Refused by the workspace: they need `save`.
+    # Refused by the workspace: it needs `save`.
     "export_traces" => {@method, [], ~w(path actor outcome min_duration_ns limit)},
+    # So does this one, but for a permit (`BtAttach.Agent.Operation`).
     "flush" => {@method, [], ~w(file kind confirm_destructive)}
   }
 

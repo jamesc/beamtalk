@@ -107,17 +107,19 @@ also if it did not start.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 -export([handle/4, handle_term/4, describe_ops/0]).
+%% For `beamtalk_repl_ops_permit'.
+-export([flushed/1, waiting_file/1]).
+
+%% Exported for white-box tests of the wire projection.
+-ifdef(TEST).
+-export([wire/1]).
+-endif.
 
 %% Most ChangeLog entries a `changes` reply carries (BT-5728).
 -define(MAX_CHANGES, 500).
 
 %% What `project-text` reads.
 -define(TEXTS, [<<"README.md">>, <<"AGENTS.md">>]).
-
-%% Exported for white-box tests of the wire projection.
--ifdef(TEST).
--export([wire/1]).
--endif.
 
 -doc "WebSocket-edge wrapper: encodes the term result to JSON.".
 -spec handle(binary(), map(), beamtalk_repl_protocol:protocol_msg(), pid()) -> binary().
@@ -267,22 +269,39 @@ dirty_methods() ->
 handle_flush(Params) ->
     case {scope(Params), confirm_destructive(Params)} of
         {{ok, Scope}, {ok, Confirm}} ->
-            %% BT-5776: a flush that reloads a moved class whose protocol
-            %% recheck kept it on the old provisions queues a warning.
-            case
-                beamtalk_refactor_support:collect_changelog_warnings(fun() ->
-                    run_flush(Scope, Confirm)
-                end)
-            of
-                {{ok, Summary}, Warnings} when is_map(Summary) ->
-                    {value, beamtalk_repl_ops:with_warnings(wire(Summary), Warnings)};
-                {{error, Reason}, _Warnings} ->
-                    {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
-            end;
+            flushed(fun() -> run_flush(Scope, Confirm) end);
         {{error, _} = Err, _} ->
             Err;
         {_, {error, _} = Err} ->
             Err
+    end.
+
+-doc """
+The unsaved file that isn't code with this path in the project, as `read-file` takes it and
+`changes` says it, by the name that its ChangeLog entries have.
+""".
+-spec waiting_file(term()) -> {ok, binary()} | none.
+waiting_file(Path) ->
+    Files = [
+        beamtalk_workspace_changelog:entry_source_file(E)
+     || E <- beamtalk_workspace_changelog:flushable_pending(),
+        beamtalk_workspace_changelog:entry_kind(E) =:= file
+    ],
+    case [F || F <- Files, beamtalk_repl_paths:in_project(F) =:= Path] of
+        [File | _] -> {ok, File};
+        [] -> none
+    end.
+
+-doc "What an op answers that flushes with `Flush`.".
+-spec flushed(fun(() -> {ok, map()} | {error, term()})) -> beamtalk_repl_ops:op_result().
+flushed(Flush) ->
+    %% BT-5776: a flush that reloads a moved class whose protocol
+    %% recheck kept it on the old provisions queues a warning.
+    case beamtalk_refactor_support:collect_changelog_warnings(Flush) of
+        {{ok, Summary}, Warnings} when is_map(Summary) ->
+            {value, beamtalk_repl_ops:with_warnings(wire(Summary), Warnings)};
+        {{error, Reason}, _Warnings} ->
+            {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
     end.
 
 %% Unscoped: Tier 1 only, or Tier 1 and Tier 2 when confirmed. Scoped: the
@@ -305,7 +324,12 @@ run_flush({method, Class, Selector}, Confirm) ->
         beamtalk_workspace_flush:flush_method(Class, Selector, Confirm)
     end);
 run_flush({file, File}, Confirm) ->
-    beamtalk_workspace_flush:flush(#{file => File}, Confirm);
+    Source =
+        case waiting_file(File) of
+            {ok, Known} -> Known;
+            none -> File
+        end,
+    beamtalk_workspace_flush:flush(#{file => Source}, Confirm);
 run_flush({kind, Kind}, Confirm) ->
     beamtalk_workspace_flush:flush(Kind, Confirm).
 

@@ -67,6 +67,7 @@ defmodule BtAttach.Agent.Conversation do
     Kept,
     Lent,
     Memory,
+    Operation,
     Permission,
     Picture,
     Quoted,
@@ -542,6 +543,8 @@ defmodule BtAttach.Agent.Conversation do
     may = IdeConfig.agent_rights()
     may = if wary(state) == [], do: may, else: Map.reject(may, &(elem(&1, 1) == :allow))
 
+    request = Operation.judge(request, turns(state))
+
     case Permission.decide(request, mode, state.allowed, reading, names, may) do
       {:ask, kind} ->
         question =
@@ -551,6 +554,8 @@ defmodule BtAttach.Agent.Conversation do
             id: request["request_id"],
             kind: kind,
             file: request[:file],
+            operation: with({:ok, operation} <- request[:operation], do: operation),
+            cases: request[:cases] || [],
             input: request["tool_input"]
           })
 
@@ -975,6 +980,9 @@ defmodule BtAttach.Agent.Conversation do
   # What was left for this conversation while it was not open here.
   defp notes(state),
     do: dir(state) |> Kept.take_notes(state.kept) |> Enum.reduce(state, &add(&2, &1))
+
+  # The questions of this conversation, as the workspace knows them.
+  defp turns(state), do: for(%{kind: :question, turn: turn} <- state.entries, do: turn)
 
   defp asked(state, turn),
     do: Enum.find_value(state.entries, &(&1.kind == :question and &1[:turn] == turn and &1.text))
@@ -1459,8 +1467,7 @@ defmodule BtAttach.Agent.Conversation do
 
     for question <- settled do
       {pid, _, _} = state.worker
-      off? = Permission.off?(question.tool, question.file, may)
-      Worker.answer(pid, question.id, if(off?, do: Permission.turned_off(), else: answer))
+      Worker.answer(pid, question.id, Permission.turned_off(question, may) || answer)
     end
 
     %{state | questions: open}

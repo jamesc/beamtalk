@@ -30,6 +30,8 @@ defmodule BtAttach.Agent.ToolsTest do
       known = Map.put(request, "tool_input", Map.delete(input, "surprise"))
       # What the front finds out about the file (`ProjectFile.mark/2`).
       known = Map.put(known, :file, :harmless)
+      # And about a save (`Operation.mark/1`).
+      known = Map.put(known, :operation, {:ok, %{changes: [%{}], left: []}})
       refute match?({:deny, _}, Permission.decide(known, mode, MapSet.new(), []))
     end
   end
