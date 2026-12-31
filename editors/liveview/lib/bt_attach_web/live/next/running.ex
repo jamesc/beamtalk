@@ -30,6 +30,8 @@ defmodule BtAttachWeb.Live.Next.Running do
   @brothers_shown 200
   # The most crashes in the list, which has other things to show.
   @ended_shown 5
+  # How many with messages waiting the overview lists, those with the most first.
+  @look_shown 20
 
   @nothing %{rows: [], tree: true, actors: 0, memory: nil, look: [], most_memory: []}
 
@@ -119,19 +121,31 @@ defmodule BtAttachWeb.Live.Next.Running do
     tree = tree(running.rows, String.downcase(String.trim(q)), flipped, open)
     {alone, below} = tree.children |> Map.get(nil, []) |> Enum.split_with(&(&1.kind == :actor))
 
-    if below == [],
-      do: %{running: brothers(alone, "", 0, tree), alone: []},
-      else: %{running: brothers(below, "", 0, tree), alone: brothers(alone, "-", 0, tree)}
+    if tree.supervised?,
+      do: %{running: brothers(below, "", 0, tree), alone: brothers(alone, "-", 0, tree)},
+      else: %{running: brothers(alone, "", 0, tree), alone: []}
   end
 
   defp tree(rows, q, flipped, open) do
     ids = MapSet.new(rows, & &1.id)
     # One whose supervisor isn't listed stands on top.
     rows = for row <- rows, do: if(row.parent in ids, do: row, else: %{row | parent: nil})
+    # Of all rows: a search that finds no supervisor moves no actor to another group.
+    supervised? = supervised?(rows)
     found = if q != "", do: found(rows, q)
     rows = if found, do: Enum.filter(rows, &(&1.id in found)), else: rows
-    %{children: Enum.group_by(rows, & &1.parent), q: q, flipped: flipped, open: open}
+
+    %{
+      children: Enum.group_by(rows, & &1.parent),
+      supervised?: supervised?,
+      q: q,
+      flipped: flipped,
+      open: open
+    }
   end
+
+  # Whether anything but actors stands on top.
+  defp supervised?(rows), do: Enum.any?(rows, &(&1.parent == nil and &1.kind != :actor))
 
   # What is searched, with all that is above it.
   defp found(rows, q) do
@@ -183,7 +197,7 @@ defmodule BtAttachWeb.Live.Next.Running do
         # Its registered name, unless that is what it is called here.
         note: if(row.registered != title, do: row.registered),
         waiting: waiting([row], if(open == false, do: tree)),
-        on: tree.open != nil and row.pid == tree.open
+        on: on?(row, tree) or (open == false and hides_open?([row], tree))
     }
 
     [line | if(open, do: brothers(children, key, depth + 1, tree), else: [])]
@@ -201,24 +215,26 @@ defmodule BtAttachWeb.Live.Next.Running do
     line = %{line(key, label, depth) | open: open, count: count}
 
     if open do
-      shown =
-        rows
-        |> Enum.sort_by(& &1.pid)
-        |> Enum.with_index()
-        |> Enum.filter(fn {row, at} ->
-          at < @brothers_shown or row.waits or row.pid == tree.open
-        end)
+      rows = Enum.sort_by(rows, & &1.pid)
+      waiting = rows |> Enum.filter(& &1.waits) |> Enum.sort_by(&(-&1.waiting))
+
+      first =
+        MapSet.new(
+          Enum.take(rows, @brothers_shown) ++ Enum.take(waiting, @brothers_shown),
+          & &1.id
+        )
+
+      shown = Enum.filter(rows, &(&1.id in first or on?(&1, tree)))
 
       more = count - length(shown)
 
-      [line | Enum.flat_map(shown, fn {row, _at} -> member(row, key, depth + 1, tree) end)] ++
+      [line | Enum.flat_map(shown, fn row -> member(row, key, depth + 1, tree) end)] ++
         if(more > 0,
           do: [%{line(key <> "+", "and #{more} more", depth + 1) | more: true}],
           else: []
         )
     else
-      # It stands for what is on the page if that is one of them.
-      on = tree.open != nil and Enum.any?(rows, &(&1.pid == tree.open))
+      on = Enum.any?(rows, &on?(&1, tree)) or hides_open?(rows, tree)
       [%{line | waiting: waiting(rows, tree), on: on}]
     end
   end
@@ -255,6 +271,16 @@ defmodule BtAttachWeb.Live.Next.Running do
   defp waiting(rows, tree) do
     below = Enum.flat_map(rows, &Map.get(tree.children, &1.id, []))
     waiting(rows, nil) + if(below == [], do: 0, else: waiting(below, tree))
+  end
+
+  defp on?(row, tree), do: tree.open != nil and row.pid == tree.open
+
+  # A folded line stands for what is on the page, if it hides that.
+  defp hides_open?(_rows, %{open: nil}), do: false
+
+  defp hides_open?(rows, tree) do
+    below = Enum.flat_map(rows, &Map.get(tree.children, &1.id, []))
+    below != [] and (Enum.any?(below, &on?(&1, tree)) or hides_open?(below, tree))
   end
 
   @doc "Fold or unfold the line `key`."
@@ -448,7 +474,8 @@ defmodule BtAttachWeb.Live.Next.Running do
 
     assigns =
       assign(assigns,
-        look: of.(assigns.running.look),
+        look: of.(Enum.take(assigns.running.look, @look_shown)),
+        more: max(length(assigns.running.look) - @look_shown, 0),
         most: of.(assigns.running.most_memory)
       )
 
@@ -467,6 +494,9 @@ defmodule BtAttachWeb.Live.Next.Running do
             {messages(row.waiting)}<.doing row={row} before=", in " />
           </span>
         </div>
+        <p :if={@more > 0} class="mute small" id="look-more">
+          {more_waiting(@more)} waiting. The list marks them.
+        </p>
       </div>
     </div>
     <div :if={@most != []}>
@@ -513,6 +543,9 @@ defmodule BtAttachWeb.Live.Next.Running do
     actors = if count == 1, do: "1 actor", else: "#{Values.thousands(count)} actors"
     if memory, do: "#{actors}, #{size(memory)}", else: actors
   end
+
+  defp more_waiting(1), do: "1 more actor has messages"
+  defp more_waiting(count), do: "#{Values.thousands(count)} more actors have messages"
 
   @doc "How many messages wait, in words."
   def messages(1), do: "1 message waiting"

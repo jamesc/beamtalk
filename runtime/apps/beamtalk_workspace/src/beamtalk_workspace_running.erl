@@ -189,7 +189,7 @@ info(Pid, Item, Default) ->
 
 -spec scan() -> processes().
 scan() ->
-    #{Pid => Process || Pid <- erlang:processes(), (Process = process(Pid)) =/= gone}.
+    #{Pid => Process || Pid <- erlang:processes(), Process <- [process(Pid)], Process =/= gone}.
 
 -spec process(pid()) -> process() | gone.
 process(Pid) ->
@@ -217,7 +217,8 @@ started_by(_) -> undefined.
 %% The processes to list, each with the supervisor that it is listed below.
 -spec listed(default | system, [pid()], processes()) -> #{pid() => pid() | null}.
 listed(system, Actors, Processes) ->
-    Children = #{Pid => Sup || Pid := _ <- Processes, (Sup = supervisor(Pid, Processes)) =/= null},
+    Children =
+        #{Pid => Sup || Pid := _ <- Processes, Sup <- [supervisor(Pid, Processes)], Sup =/= null},
     Supervisors = #{Pid => null || Pid := #{initial := {supervisor, _, _}} <- Processes},
     maps:merge(maps:merge(maps:from_keys(Actors, null), Supervisors), Children);
 listed(default, Actors, Processes) ->
@@ -235,7 +236,7 @@ listed(default, Actors, Processes) ->
     Below = maps:groups_from_list(
         fun({_Pid, Sup}) -> Sup end,
         fun({Pid, _Sup}) -> Pid end,
-        [{Pid, Sup} || Pid := _ <- Processes, (Sup = supervisor(Pid, Processes)) =/= null]
+        [{Pid, Sup} || Pid := _ <- Processes, Sup <- [supervisor(Pid, Processes)], Sup =/= null]
     ),
     Found = above(Actors ++ below(Own, Below, Hidden, #{}), Processes, Hidden, #{}),
     #{

@@ -92,6 +92,40 @@ defmodule BtAttachWeb.Live.Next.RunningTest do
     assert Enum.any?(lines, &(&1.title == text(1480) and &1.on))
   end
 
+  test "of very many brothers that all wait, the list shows a limited number" do
+    many = for n <- 1000..1999, do: row(n, :Job, 1, waiting(n))
+    rows = [supervisor(1, :Shop) | many]
+    [_, jobs] = running(rows)
+    [_, _ | lines] = running(rows, MapSet.new([jobs.key]))
+    # The first of them, and those with the most messages.
+    assert length(lines) == 401
+    assert List.last(lines).title == "and 600 more"
+    assert Enum.any?(lines, &(&1.title == text(1999)))
+  end
+
+  test "a search leaves an actor without a supervisor in its group" do
+    rows = [supervisor(1, :Shop), row(2, :Clock, 1), row(3, :Gate), row(4, :Gate)]
+    %{alone: [gates]} = Running.lines(read(rows), MapSet.new(), "", nil)
+    assert %{running: [], alone: [found]} = Running.lines(read(rows), MapSet.new(), "gate", nil)
+    assert {found.title, found.key} == {"Gate", gates.key}
+  end
+
+  test "a folded line is marked if it hides what is on the page" do
+    rows = [
+      supervisor(1, :Shop),
+      supervisor(2, :Pool, 1),
+      supervisor(3, :Pool, 1),
+      row(4, :Job, 3)
+    ]
+
+    # The two pools are one line, folded at first.
+    assert [%{on: false}, %{title: "Pool", on: true}] = running(rows, MapSet.new(), "", pid(4))
+    [shop | _] = running(rows)
+    shut = MapSet.new([shop.key])
+    assert [%{title: "Shop", on: true}] = running(rows, shut, "", pid(4))
+    assert [%{on: false}] = running(rows, shut)
+  end
+
   test "to reveal an actor unfolds what is above it, and nothing else" do
     rows = [
       supervisor(1, :Shop),
@@ -143,6 +177,25 @@ defmodule BtAttachWeb.Live.Next.RunningTest do
     assert Enum.map(lines, & &1.title) == ["Clock", text(2), "wall"]
     assert List.last(lines).to == "/next/objects/wall"
     assert Enum.at(lines, 1).to == "/next/objects/0.2.0"
+  end
+
+  test "the overview lists a limited number of those with messages waiting" do
+    overview = fn count ->
+      rows = for n <- 1000..(999 + count), do: row(n, :Job, nil, waiting(5))
+      said = %{rows: rows, actors: count, memory: 0, look: Enum.map(rows, & &1.pid_text)}
+      running = Running.read(Map.put(said, :most_memory, []), %{})
+
+      %{running: running, crashes: [], known: true, __changed__: nil}
+      |> Running.overview()
+      |> Phoenix.HTML.Safe.to_iodata()
+      |> IO.iodata_to_binary()
+      |> LazyHTML.from_fragment()
+    end
+
+    page = overview.(2000)
+    assert page |> LazyHTML.query("#look .slot") |> Enum.count() == 20
+    assert page |> LazyHTML.query("#look-more") |> LazyHTML.text() =~ "1,980 more actors have"
+    assert 20 |> overview.() |> LazyHTML.query("#look-more") |> Enum.empty?()
   end
 
   test "sizes and counts in words" do

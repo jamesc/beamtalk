@@ -455,8 +455,8 @@ defmodule BtAttach.Facade do
   defp invoke(:actors, _params, _ctx), do: client().actors()
   defp invoke(:crashes, _params, _ctx), do: client().crashes()
 
-  # BT-5825 (ADR 0092): the Processes pane's supervision tree, each scope its
-  # own wire op (`process-tree`, `process-tree-system`).
+  # BT-5825 (ADR 0092): the supervision tree (`process-tree`), which tells the Tests
+  # page which supervisors run. The Inspector's tree is `running` (BT-7572).
   defp invoke(:processes, _params, _ctx), do: client().supervision_tree()
   defp invoke(:running, _params, _ctx), do: client().running()
   defp invoke(:running_system, _params, _ctx), do: client().running_system()
