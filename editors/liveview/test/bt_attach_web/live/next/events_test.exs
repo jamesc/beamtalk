@@ -45,6 +45,8 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"diagnostics", %{"code" => "x", "mode" => "method", "tab_id" => "next"}},
     {"find", %{}},
     {"find_search", %{"q" => "Cou"}},
+    {"find_all", %{}},
+    {"find_ask", %{}},
     {"find_close", %{}},
     {"edit", %{"what" => "method"}},
     {"draft", %{"source" => "increment => 2"}},

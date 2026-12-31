@@ -1920,6 +1920,27 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     {:value, %{"classes" => get(:symbols) || []}}
   end
 
+  # What `nav-query` answers for words in the text of the code.
+  def text_sites(text) do
+    put(:text_asked, (get(:text_asked) || []) ++ [text])
+
+    if pid = get(:text_hold) do
+      send(pid, {:text_wait, self()})
+      receive do: (:go_on -> :ok)
+    end
+
+    get(:text_answer) || {:value, %{"sites" => [], "total" => 0}}
+  end
+
+  @doc "Test helper: what `text_sites/1` answers."
+  def put_text_answer(answer), do: put(:text_answer, answer)
+
+  @doc "Test helper: the words `text_sites/1` was asked for."
+  def text_asked, do: get(:text_asked) || []
+
+  @doc "Tell `pid` when words are looked for, and answer once it says `:go_on`."
+  def hold_text(pid), do: put(:text_hold, pid)
+
   @doc "Tell `pid` when the names are asked for, and answer once it says `:go_on`."
   def hold_symbols(pid), do: put(:symbols_hold, pid)
 

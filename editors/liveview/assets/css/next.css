@@ -694,6 +694,14 @@ a.slot:hover { background: var(--side); }
 .dialog input { flex: 1; min-width: 0; min-height: 34px; border: 0; outline: none; background: none; font-size: 16px; }
 .hit { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 28px; padding: 2px 10px; border-radius: 7px; overflow-wrap: anywhere; }
 .hit:hover, .hit.on { background: var(--pick); }
+.hit > .small { flex: none; }
+#find .head { padding: 8px 10px 2px; }
+.in-text { flex-wrap: wrap; align-items: baseline; gap: 0 16px; }
+.in-text > :first-child { flex: 1; min-width: 0; }
+.in-text > .cut { flex: 0 0 100%; color: var(--mute); white-space: pre; }
+.in-text mark { color: var(--onamber); background: var(--amber); border-radius: 2px; }
+.dialog .under { gap: 16px; padding: 2px 10px; }
+.under .end { min-width: 0; white-space: nowrap; }
 
 /* A finger needs more room than a mouse, also in a wide window */
 @media (max-width: 900px), (pointer: coarse) {

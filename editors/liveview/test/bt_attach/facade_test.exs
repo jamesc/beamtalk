@@ -124,6 +124,9 @@ defmodule BtAttach.FacadeTest do
     def callers_of_native_module(module),
       do: record({:callers_of_native_module, module}) && {:value, %{"sites" => []}}
 
+    def text_sites(text),
+      do: record({:text_sites, text}) && {:value, %{"sites" => [], "total" => 0}}
+
     def symbol_index(scope),
       do: record({:symbol_index, scope}) && {:value, %{"classes" => []}}
 
@@ -249,7 +252,7 @@ defmodule BtAttach.FacadeTest do
                      browse_alias_source
                      project_tests
                      senders implementors conforming_classes type_users
-                     callers_of_native_module keyword_selector symbols
+                     callers_of_native_module keyword_selector symbols text_sites
                      git_status git_diff git_log git_branch
                      autoflush project project_text packages package_readme)a do
         assert Facade.capability(read) == :read, "#{read} should be :read"
@@ -561,6 +564,12 @@ defmodule BtAttach.FacadeTest do
       assert Facade.dispatch(:type_users, %{name: "StageMode"}) == {:value, %{"sites" => []}}
       assert {:type_users_of, "StageMode"} in RecordingClient.calls()
       assert Facade.dispatch(:type_users, %{name: :StageMode}) == {:error, :invalid_params}
+    end
+
+    test "text_sites asks the client for the words, and only for text" do
+      assert {:value, %{"total" => 0}} = Facade.dispatch(:text_sites, %{text: "ends with ?"})
+      assert {:text_sites, "ends with ?"} in RecordingClient.calls()
+      assert Facade.dispatch(:text_sites, %{text: 3}) == {:error, :invalid_params}
     end
 
     test "a non-binary protocol is invalid params, with no dist call" do

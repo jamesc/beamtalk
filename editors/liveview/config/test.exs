@@ -52,6 +52,10 @@ config :bt_attach, :session_reap_after_ms, 300
 # of the time without a connection must not run into that; the test of it sets its own.
 config :bt_attach, :look_again_ms, 600_000
 
+# How long the typing in "Go to anything" pauses before the text of the code is searched. A
+# test's `render_async/1` waits 100 ms.
+config :bt_attach, :find_pause_ms, 5
+
 # Initialize plugs at runtime for faster test compilation
 config :phoenix, :plug_init_mode, :runtime
 

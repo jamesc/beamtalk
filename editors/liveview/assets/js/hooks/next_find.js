@@ -11,16 +11,33 @@ export const NextFind = {
   mounted() {
     this.input = this.el.querySelector("input")
     this.input.focus()
+    const marked = (hits) => hits.findIndex((hit) => hit.classList.contains("on"))
+    const all = () => [...document.querySelectorAll("#find-hits .hit")]
+    const mark = (hits, next) => {
+      hits[marked(hits)]?.classList.remove("on")
+      hits[next].classList.add("on")
+    }
+    // What is found in the text comes later, and the server knows of no mark but the first.
+    this.next = 0
+    this.input.addEventListener("input", () => (this.next = 0))
+    this.observer = new MutationObserver(() => {
+      const hits = all()
+      if (this.next > 0 && hits[this.next] && marked(hits) !== this.next) mark(hits, this.next)
+    })
+    this.observer.observe(document.getElementById("find-hits"), {
+      subtree: true,
+      childList: true,
+      attributeFilter: ["class"],
+    })
     this.onKey = (event) => {
-      const hits = [...document.querySelectorAll("#find-hits .hit")]
-      const at = hits.findIndex((hit) => hit.classList.contains("on"))
+      const hits = all()
+      const at = marked(hits)
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault()
         if (hits.length === 0) return
-        const next = (at + (event.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length
-        hits[at]?.classList.remove("on")
-        hits[next].classList.add("on")
-        hits[next].scrollIntoView({ block: "nearest" })
+        this.next = (at + (event.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length
+        mark(hits, this.next)
+        hits[this.next].scrollIntoView({ block: "nearest" })
       } else if (event.key === "Enter" && at > 0) {
         event.preventDefault()
         hits[at].click()
@@ -30,6 +47,7 @@ export const NextFind = {
   },
 
   destroyed() {
+    this.observer.disconnect()
     focusPage()
   },
 }

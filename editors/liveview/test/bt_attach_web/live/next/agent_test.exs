@@ -1205,6 +1205,20 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       assert has_element?(view, "#agent-form[hidden]")
     end
 
+    test "words that no name has go from the search to the agent", %{conn: conn} do
+      view = open(conn)
+      view |> element("#find-open") |> render_click()
+      render_async(view)
+      view |> form("#find-form", q: " ends with ? ") |> render_change()
+      render_async(view)
+      assert has_element?(view, "#find", "Nothing matches.")
+
+      view |> element("#find button", "Ask the agent: “ends with ?”") |> render_click()
+      refute has_element?(view, "#find")
+      assert_push_event(view, "box_switched", %{mode: :ask, move: false})
+      assert_push_event(view, "agent_text", %{text: "ends with ?"})
+    end
+
     test "the page knows whether it waits for an answer", %{conn: conn} do
       view = open(conn)
       assert has_element?(view, "#agent-waits[data-waits=false]")

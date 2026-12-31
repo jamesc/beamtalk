@@ -108,7 +108,7 @@ module.exports = {
           async open(tab) {
             await tab.locator("#find-open").click()
             await tab.locator(".dialog input").fill("task")
-            await tab.locator(".hit").first().waitFor()
+            await tab.locator(".hit.in-text").first().waitFor()
           },
           scroll: ".dialog",
         }),

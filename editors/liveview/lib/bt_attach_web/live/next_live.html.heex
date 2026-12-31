@@ -1323,16 +1323,50 @@
         >
           <span class="mono">{hit.label}</span><span class="mute small">{hit.note}</span>
         </.link>
+        <.trouble :if={@find_error}><.words text={@find_error} /></.trouble>
+        <p
+          :if={@hits == [] and String.trim(@find_query) != "" and @find_error == nil}
+          class="mute pad"
+        >
+          {cond do
+            @find_index == nil -> "Reading the names…"
+            unsure = TestFiles.unsure(@test_files) -> unsure
+            Find.text?(assigns) -> "No name fits."
+            true -> "Nothing matches."
+          end}
+        </p>
+        <h2 :if={Find.text?(assigns)} class="head">
+          In the text of the code <span :if={@find_text != :reading}>({@find_text.total})</span>
+        </h2>
+        <p :if={@find_text == :reading} class="mute pad" role="status">Looking…</p>
+        <.trouble :if={@find_text not in [nil, :reading] and @find_text.error}>
+          <.words text={@find_text.error} />
+        </.trouble>
+        <.link
+          :for={{place, n} <- Enum.with_index(Find.places(assigns))}
+          patch={place.to}
+          class={["hit in-text", (@hits == [] and n == 0) && "on"]}
+        >
+          <span class="mono">{place.label}</span><span class="mute small">{place.note}</span>
+          <span class="cut mono" phx-no-format>{place.before}<mark>{place.words}</mark>{place.after}</span>
+        </.link>
       </div>
-      <.trouble :if={@find_error}><.words text={@find_error} /></.trouble>
-      <p
-        :if={@hits == [] and String.trim(@find_query) != "" and @find_error == nil}
-        class="mute pad"
-      >
-        {if @find_index,
-          do: TestFiles.unsure(@test_files) || "Nothing matches.",
-          else: "Reading the names…"}
-      </p>
+      <div :if={@find_text} class="line under">
+        <% listed = length(Find.places(assigns)) %>
+        <button
+          :if={@find_text != :reading and not @find_all and listed < @find_text.total}
+          type="button"
+          class="link"
+          phx-click="find_all"
+        >
+          Show {if length(@find_text.sites) < @find_text.total,
+            do: "the first #{length(@find_text.sites)}",
+            else: "all #{@find_text.total}"}
+        </button>
+        <button :if={@agent} type="button" class="link end" phx-click="find_ask">
+          Ask the agent: “<span class="cut">{@find_words}</span>”
+        </button>
+      </div>
     </.focus_wrap>
   </div>
 </div>

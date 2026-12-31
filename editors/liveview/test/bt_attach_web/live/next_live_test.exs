@@ -6539,6 +6539,7 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> element("#find-open") |> render_click()
       render_async(view)
       view |> form("#find-form", q: "nothing") |> render_submit()
+      render_async(view)
       assert has_element?(view, "#find", "Nothing matches")
       view |> form("#find-form", q: "ledger") |> render_submit()
       assert_patch(view, "/next/code/Ledger")
@@ -6572,6 +6573,105 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> form("#find-form", q: "ledger") |> render_submit()
       send(names, :go_on)
       assert_patch(view, "/next/code/Ledger")
+    end
+
+    # A place in the text, the words being "ends with".
+    defp in_text(fields) do
+      Map.merge(
+        %{
+          "class" => "Counter",
+          "class_side" => false,
+          "method" => "increment",
+          "line" => 3,
+          "comment" => false,
+          "text" => "// it ends with é",
+          "from" => 6,
+          "to" => 15
+        },
+        fields
+      )
+    end
+
+    defp found(sites, total),
+      do: Stub.put_text_answer({:value, %{"sites" => sites, "total" => total}})
+
+    test "below the names are the places in the text of the code", %{conn: conn} do
+      long = String.duplicate("é", 50) <> " "
+
+      found(
+        [
+          in_text(%{"class" => "Ledger", "method" => :null, "line" => :null, "comment" => true}),
+          in_text(%{
+            "class_side" => true,
+            "text" => long <> "ends with ?",
+            "from" => 101,
+            "to" => 110
+          })
+          | for(n <- 1..5, do: in_text(%{"method" => "m#{n}"}))
+        ],
+        300
+      )
+
+      view = open(conn, "/next")
+      view |> element("#find-open") |> render_click()
+      render_async(view)
+      view |> form("#find-form", q: " ends with ") |> render_change()
+      assert has_element?(view, "#find", "No name fits.")
+      assert has_element?(view, "#find [role=status]", "Looking")
+      render_async(view)
+
+      assert Stub.text_asked() == ["ends with"]
+      assert has_element?(view, "#find h2", "In the text of the code (300)")
+      assert has_element?(view, ".hit.on", "Ledger")
+      assert has_element?(view, ".hit.on[href='/next/code/Ledger'] .small", "comment")
+      assert has_element?(view, ".hit", "Counter class » increment")
+      assert has_element?(view, ".hit .cut", "…" <> String.duplicate("é", 14) <> " ends with ?")
+      assert has_element?(view, ".hit mark", "ends with")
+      assert has_element?(view, ".hit .small", "line 3")
+      refute has_element?(view, ".hit", "m4")
+      # Only the workspace without an agent.
+      refute has_element?(view, "#find button", "Ask the agent")
+
+      view |> element("#find button", "Show the first 7") |> render_click()
+      assert has_element?(view, ".hit", "m5")
+      refute has_element?(view, "#find button", "Show")
+
+      # A name stands first, and is what Enter opens.
+      view |> form("#find-form", q: "Counter") |> render_change()
+      render_async(view)
+      assert has_element?(view, ".hit.on", "Class")
+      refute has_element?(view, ".hit.on mark")
+      view |> form("#find-form", q: "Counter") |> render_submit()
+      assert_patch(view, "/next/code/Counter")
+    end
+
+    test "Enter without a name waits for the text, and only for these words", %{conn: conn} do
+      found([in_text(%{})], 1)
+      Stub.hold_text(self())
+      view = open(conn, "/next")
+      view |> element("#find-open") |> render_click()
+      render_async(view)
+
+      # Two characters are in every method.
+      view |> form("#find-form", q: "zz") |> render_change()
+      assert has_element?(view, "#find", "Nothing matches.")
+
+      view |> form("#find-form", q: "ends with") |> render_submit()
+      assert_receive {:text_wait, search}
+      send(search, :go_on)
+      assert_patch(view, @increment)
+      assert Stub.text_asked() == ["ends with"]
+    end
+
+    test "text that can't be searched is said so, and the names stay", %{conn: conn} do
+      Stub.put_text_answer({:error, {:unreachable, :timeout}})
+      view = open(conn, "/next")
+      view |> element("#find-open") |> render_click()
+      render_async(view)
+      view |> form("#find-form", q: "Ledger") |> render_change()
+      render_async(view)
+      assert has_element?(view, ".hit", "Ledger")
+      assert has_element?(view, "#find .trouble")
     end
   end
 

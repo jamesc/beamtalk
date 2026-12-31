@@ -988,6 +988,33 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> evaluate("document.activeElement.id", &assert(&1 == "page"))
   end
 
+  test "Go to anything finds words in the code, and the mark stays when they come", %{conn: conn} do
+    at =
+      "[...document.querySelectorAll('.hit')].findIndex((hit) => hit.classList.contains('on'))"
+
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected #find-open")
+    |> click("#find-open", "Go to anything")
+    |> type("#find-in", "receiver is even")
+    |> assert_has(".hit.on[href='/next/code/Integer/instance/isEven'] mark",
+      text: "receiver is even"
+    )
+    |> type("#find-in", "")
+    |> refute_has(".hit")
+    |> type("#find-in", "isEven")
+    |> assert_has(".hit.on", text: "isEven")
+    |> press("#find-in", "ArrowDown")
+    |> press("#find-in", "ArrowUp")
+    |> assert_has("#find h2", text: "In the text of the code (")
+    |> press("#find-in", "ArrowDown")
+    |> evaluate(at, &assert(&1 == 1))
+    # Any change of the page brings the server's own marks.
+    |> evaluate("document.querySelector('.under .link').click()")
+    |> assert_has(".hit:nth-of-type(8)")
+    |> evaluate(at, &assert(&1 == 1))
+  end
+
   test "Edit puts the cursor into the method", %{conn: conn} do
     conn
     |> visit(@method)

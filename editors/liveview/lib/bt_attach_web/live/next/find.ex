@@ -6,10 +6,15 @@ defmodule BtAttachWeb.Live.Next.Find do
   "Go to anything" in `/next` (ADR 0169 Decision 1): classes, selectors, type
   aliases and Erlang modules by name. A selector that many classes implement is one result ("In 52 classes"),
   which opens its page; one that a single class implements opens that method.
+
+  Below the names are the places with these words in the text of the code (BT-7505). The
+  workspace looks for them after a pause in the typing, and the names don't wait for it.
   """
 
   import Phoenix.Component, only: [assign: 2, assign: 3]
-  import Phoenix.LiveView, only: [start_async: 3]
+  import Phoenix.LiveView, only: [cancel_async: 2, start_async: 3]
+
+  import BtAttachWeb.Live.Next.Components, only: [site_label: 1]
 
   alias BtAttach.Facade
   alias BtAttachWeb.Live.Next.Code
@@ -19,7 +24,14 @@ defmodule BtAttachWeb.Live.Next.Find do
 
   @shown 12
 
+  # The places in the text that are listed at first.
+  @places 5
+  # Fewer characters are in almost every method.
+  @text_from 3
+
   # `find_index` is `nil` while it is read. `find_enter`: Enter was pressed meanwhile.
+  # `find_text` is `nil` while nothing is looked for in the text, `:reading`, or
+  # `%{sites:, total:, error:}`, for the words `find_words`.
   def init_assigns,
     do: %{
       finding: false,
@@ -27,6 +39,9 @@ defmodule BtAttachWeb.Live.Next.Find do
       find_query: "",
       find_enter: false,
       find_error: nil,
+      find_text: nil,
+      find_words: "",
+      find_all: false,
       hits: []
     }
 
@@ -88,20 +103,107 @@ defmodule BtAttachWeb.Live.Next.Find do
         {:exit, reason} -> {[], Code.error_text({:error, reason})}
       end
 
-    socket = socket |> assign(find_index: index, find_error: error) |> search(a.find_query)
+    socket = socket |> assign(find_index: index, find_error: error) |> by_name(a.find_query)
     if a.find_enter, do: enter(socket, a.find_query), else: {nil, socket}
   end
 
   # Closed meanwhile.
   def loaded(socket, _result), do: {nil, socket}
 
-  def close(socket), do: assign(socket, init_assigns())
+  def close(socket), do: socket |> cancel_async(:find_text) |> assign(init_assigns())
 
-  def search(socket, query) do
+  def search(socket, query), do: socket |> by_name(query) |> in_text(String.trim(query))
+
+  defp by_name(socket, query) do
     socket
     |> assign(find_query: query, find_enter: false)
     |> assign(:hits, hits(socket.assigns.find_index || [], query))
   end
+
+  defp in_text(%{assigns: %{find_words: words}} = socket, words), do: socket
+
+  defp in_text(socket, words) do
+    # What was asked for the words before is of no use any more.
+    socket =
+      socket
+      |> cancel_async(:find_text)
+      |> assign(find_words: words, find_text: nil, find_all: false)
+
+    if String.length(words) < @text_from do
+      socket
+    else
+      ctx = RequestContext.build(socket)
+      pause = Application.get_env(:bt_attach, :find_pause_ms, 200)
+
+      socket
+      |> assign(:find_text, :reading)
+      |> start_async(:find_text, fn ->
+        Process.sleep(pause)
+        {words, Facade.dispatch(:text_sites, %{text: words}, ctx)}
+      end)
+    end
+  end
+
+  @doc "What the workspace found in the text. Answers as `loaded/2` does."
+  def found(%{assigns: %{find_words: words, find_text: :reading} = a} = socket, result) do
+    case result do
+      {:ok, {^words, answer}} ->
+        socket = assign(socket, :find_text, text(answer))
+        if a.find_enter, do: enter(socket, a.find_query), else: {nil, socket}
+
+      {:exit, reason} when reason != {:shutdown, :cancel} ->
+        {nil, assign(socket, :find_text, text({:error, reason}))}
+
+      _older ->
+        {nil, socket}
+    end
+  end
+
+  # Closed meanwhile, or other words.
+  def found(socket, _result), do: {nil, socket}
+
+  defp text({:value, %{"sites" => sites, "total" => total}}),
+    do: %{sites: Enum.map(sites, &place/1), total: total, error: nil}
+
+  defp text(error), do: %{sites: [], total: 0, error: Code.error_text(error)}
+
+  defp place(%{"class" => class, "text" => text, "from" => from, "to" => to} = row) do
+    side = if row["class_side"], do: "class", else: "instance"
+
+    {label, link} =
+      case row["method"] do
+        method when is_binary(method) ->
+          {site_label(%{class: class, side: side, selector: method}),
+           Paths.method(class, side, method)}
+
+        # JSON's `null` comes as an atom: the comment of the class.
+        _null ->
+          {class, Paths.class(class)}
+      end
+
+    %{
+      label: label,
+      to: link,
+      note: if(row["comment"], do: "comment", else: "line #{row["line"]}"),
+      before: text |> binary_part(0, from) |> shortened(),
+      words: binary_part(text, from, to - from),
+      after: binary_part(text, to, byte_size(text) - to)
+    }
+  end
+
+  # The words are to be seen in a line that is cut at its end.
+  defp shortened(before) do
+    if String.length(before) > 16, do: "…" <> String.slice(before, -15, 15), else: before
+  end
+
+  @doc "The places in the text that are listed now."
+  def places(%{find_text: %{sites: sites}, find_all: true}), do: sites
+  def places(%{find_text: %{sites: sites}}), do: Enum.take(sites, @places)
+  def places(_assigns), do: []
+
+  @doc "Whether something in the text was found, or may be."
+  def text?(%{find_text: %{total: 0}}), do: false
+  def text?(%{find_text: text}), do: text != nil
 
   @doc "Enter in the box: where the best match leads, or `nil`."
   def enter(%{assigns: %{find_index: nil}} = socket, query),
@@ -109,7 +211,12 @@ defmodule BtAttachWeb.Live.Next.Find do
 
   def enter(socket, query) do
     socket = search(socket, query)
-    {List.first(socket.assigns.hits)[:to], socket}
+
+    case socket.assigns do
+      %{hits: [%{to: to} | _]} -> {to, socket}
+      %{find_text: :reading} -> {nil, assign(socket, :find_enter, true)}
+      assigns -> {List.first(places(assigns))[:to], socket}
+    end
   end
 
   @doc """

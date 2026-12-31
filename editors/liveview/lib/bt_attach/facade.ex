@@ -186,6 +186,8 @@ defmodule BtAttach.Facade do
     # text scan, no user code, so `:read` (Observer may navigate).
     keyword_selector: :read,
     symbols: :read,
+    # Words in the text of the code, for "Go to anything" (BT-7505).
+    text_sites: :read,
     subscribe_transcript: :read,
     subscribe_bindings: :read,
     # BT-2598: wired — registers the LiveView pid on the `classes` push stream so
@@ -330,6 +332,7 @@ defmodule BtAttach.Facade do
     callers_of_native_module: ["nav-query"],
     keyword_selector: ["nav-query"],
     symbols: ["nav-symbols"],
+    text_sites: ["nav-query"],
     subscribe_transcript: :local,
     subscribe_bindings: :local,
     subscribe_classes: :local,
@@ -584,6 +587,12 @@ defmodule BtAttach.Facade do
   defp invoke(:type_users, %{name: name}, _ctx) do
     if is_binary(name),
       do: client().type_users_of(name),
+      else: {:error, :invalid_params}
+  end
+
+  defp invoke(:text_sites, %{text: text}, _ctx) do
+    if is_binary(text),
+      do: client().text_sites(text),
       else: {:error, :invalid_params}
   end
 

@@ -35,6 +35,8 @@ tools_ops_test_() ->
             fun try_method_records_author/0},
         {"reload-class loads the class's file again", fun reload_class_reloads/0},
         {"load-path loads a file", fun load_path_loads/0},
+        {"nav-query text finds words in methods and comments", fun text_is_found/0},
+        {"nav-query text needs a word", fun text_needs_a_word/0},
         {"each op names the missing param", fun missing_params/0},
         {"an unknown class is a structured error", fun unknown_class/0},
         {"looking up an unknown name makes no atom", fun lookups_make_no_atoms/0}
@@ -75,7 +77,9 @@ request(Op, Params) ->
 
 eval(Code) ->
     {ok, Value, _, _, _} = beamtalk_repl_eval:do_eval(
-        unicode:characters_to_list(Code), beamtalk_repl_state:new()
+        %% Its bytes, as the `eval` op passes it on.
+        binary_to_list(Code),
+        beamtalk_repl_state:new()
     ),
     Value.
 
@@ -97,6 +101,62 @@ write_class(File, Name, V) ->
     unicode:characters_to_binary(Path).
 
 %%% Tests
+
+text_is_found() ->
+    _ = eval(<<
+        "/// Quokka words: how a hint ends.\n"
+        "Value subclass: ToolsOpsText\n"
+        "  /// Ends with a quokka.\n"
+        "  class rule =>\n"
+        "    // First.\n"
+        "    \"If your text ENDS  with '?', a quokka reads it\"\n"
+        "  plain => \"[a-z]* costs 3 €, ends with one\"\n"
+        "  apart => \"ends\n"
+        "with ?\""/utf8
+    >>),
+    Find = fun(Text) ->
+        {value, #{<<"sites">> := Sites, <<"total">> := Total}} =
+            request(<<"nav-query">>, #{<<"kind">> => <<"text">>, <<"text">> => Text}),
+        ?assertEqual(Total, length(Sites)),
+        [
+            {Method, Side, Line, Comment, binary:part(Shown, From, To - From)}
+         || #{
+                <<"class">> := <<"ToolsOpsText">>,
+                <<"method">> := Method,
+                <<"class_side">> := Side,
+                <<"line">> := Line,
+                <<"comment">> := Comment,
+                <<"text">> := Shown,
+                <<"from">> := From,
+                <<"to">> := To
+            } <- Sites
+        ]
+    end,
+    %% Signs and spaces may stand between the words, but no line may end there.
+    ?assertEqual(
+        [{<<"rule">>, true, 4, false, <<"ENDS  with '?">>}], Find(<<" ends with ? ">>)
+    ),
+    %% Each method once, with its first line, and the class for its own comment.
+    ?assertEqual(
+        [
+            {null, false, null, true, <<"Quokka">>},
+            {<<"rule">>, true, 1, true, <<"quokka">>}
+        ],
+        Find(<<"quokka">>)
+    ),
+    %% No character has a meaning of its own, and the place is in bytes.
+    ?assertEqual([{<<"plain">>, false, 1, false, <<"[a-z]*">>}], Find(<<"[a-z]*">>)),
+    ?assertEqual([{<<"plain">>, false, 1, false, <<"€, ends"/utf8>>}], Find(<<"€, ends"/utf8>>)),
+    ?assertEqual([], Find(<<"no.such\\E(words">>)).
+
+text_needs_a_word() ->
+    [
+        ?assertMatch(
+            {error, #beamtalk_error{kind = argument_error}},
+            request(<<"nav-query">>, Params#{<<"kind">> => <<"text">>})
+        )
+     || Params <- [#{}, #{<<"text">> => <<" \n">>}, #{<<"text">> => 3}]
+    ].
 
 help_answers_as_message() ->
     assert_same(<<"Beamtalk help: Integer">>, <<"help">>, #{<<"class">> => <<"Integer">>}),

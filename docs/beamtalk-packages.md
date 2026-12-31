@@ -887,7 +887,7 @@ Hint: The loaded class Integer is not from package 'json'
 
 `beamtalk run`, an escript and the filter of `list-classes` say so too. A type alias has no class, but `:help stdlib@SupervisionStrategy` and the MCP tool `docs` find it with its package as they do without.
 
-The search boxes (`workspace/symbol` in an editor, the IDE's "Go to anything") look for a part of a name; after `json@` they look in that package only.
+The search boxes (`workspace/symbol` in an editor, the IDE's "Go to anything") look for a part of a name; after `json@` they look in that package only. "Go to anything" also finds words in the text of the loaded methods and in the comments of the classes.
 
 ## Collision Detection
 

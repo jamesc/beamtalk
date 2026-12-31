@@ -27,7 +27,7 @@ Request shape:
 ```
 {"op": "nav-query", "id": "...",
   "kind": "<senders|implementors|references|required_methods|conforming_classes|
-            type_users|callers_of_native_module|keyword_selector>",
+            type_users|callers_of_native_module|keyword_selector|text>",
   "selector": "increment"            // for senders/implementors (Beamtalk selector)
   "class":    "Counter"              // for references            (Beamtalk class name)
                                      //  and required_methods/conforming_classes
@@ -35,6 +35,7 @@ Request shape:
                                      //  and type_users (a type alias or a class)
   "module":   "lists"                // for callers_of_native_module
                                      //  (the native Erlang module name)
+  "text":     "ends with ?"          // for text                  (words of the code)
 }
 ```
 
@@ -55,6 +56,12 @@ in it, such as a type alias (ADR 0108). A row of a field has `field` and no `met
 It reads the types that the compiler left in the class. Not found are a type inside a
 method's body, one in the shape of a map (compiled to `Dictionary`), one in the
 signature of a protocol, and the methods the compiler derives from a field.
+
+The `text` kind finds words in the source of the loaded methods and in the comments
+(`beamtalk_workspace_text_search`). Its rows have no `source_file`, but `text` (the line), `from`
+and `to` (the words in it, in bytes) and `comment` (whether the line is one). `line` counts from
+the first line of the method. A row for the comment of a class has neither `method` nor `line`.
+There are at most 200 rows, and `total` says how many places there are.
 
 Response shape (success):
 ```
@@ -83,6 +90,9 @@ populated when the class has its own definition of the selector, otherwise
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 -export([handle/4, handle_term/4, describe_ops/0]).
+
+%% More rows than anyone reads.
+-define(TEXT_LIMIT, 200).
 
 -doc """
 Handle the `nav-query` op for the WebSocket transport — encodes the term result
@@ -121,6 +131,10 @@ handle_term(<<"nav-query">>, Params, _Msg, _SessionPid) ->
             {value, conforming_classes_value(Classes, ProtocolName)};
         {ok, {type_users, Name}} ->
             {value, #{<<"sites">> => type_users(Name)}};
+        {ok, {text, Text}} ->
+            #{sites := Sites, total := Total} =
+                beamtalk_workspace_text_search:search(Text, ?TEXT_LIMIT),
+            {value, #{<<"sites">> => Sites, <<"total">> => Total}};
         {ok, {keyword_selector, {Before, Code, Suffix}}} ->
             %% Editor go-to-definition (BT-4455): the clicked keyword part's full
             %% send selector, from the SAME recognizer cockpit hover uses
@@ -171,8 +185,9 @@ describe_ops() ->
         | conforming_classes
         | type_users
         | callers_of_native_module
-        | keyword_selector,
-        atom() | {binary(), binary(), binary()}
+        | keyword_selector
+        | text,
+        atom() | binary() | {binary(), binary(), binary()}
     }}
     | {error, binary()}.
 validate_params(Params) ->
@@ -193,6 +208,8 @@ validate_params(Params) ->
             with_module(Params);
         <<"keyword_selector">> ->
             with_editor_context(Params);
+        <<"text">> ->
+            with_text(Params);
         Other when is_binary(Other) ->
             {error,
                 iolist_to_binary([
@@ -201,7 +218,7 @@ validate_params(Params) ->
                     <<
                         "` (expected senders/implementors/references/"
                         "required_methods/conforming_classes/type_users/"
-                        "callers_of_native_module/keyword_selector)"
+                        "callers_of_native_module/keyword_selector/text)"
                     >>
                 ])};
         _ ->
@@ -227,6 +244,16 @@ with_editor_context(Params) ->
                 "`code` (non-empty string) is required for keyword_selector; "
                 "`before`/`suffix` must be strings"
             >>}
+    end.
+
+-spec with_text(map()) -> {ok, {text, binary()}} | {error, binary()}.
+with_text(Params) ->
+    maybe
+        {ok, Text} ?= beamtalk_repl_params:nonempty_binary(Params, <<"text">>),
+        [_ | _] ?= beamtalk_workspace_text_search:words(Text),
+        {ok, {text, Text}}
+    else
+        _ -> {error, <<"`text` (a string with a word in it) is required for text">>}
     end.
 
 -spec with_selector(map(), senders | implementors) ->

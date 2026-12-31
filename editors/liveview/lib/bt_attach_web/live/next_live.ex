@@ -528,6 +528,17 @@ defmodule BtAttachWeb.NextLive do
     {:noreply, if(to, do: push_patch(socket, to: to), else: socket)}
   end
 
+  def handle_event("find_all", _params, socket), do: {:noreply, assign(socket, :find_all, true)}
+
+  # The words go into the box of the agent, where the person makes a question of them.
+  def handle_event("find_ask", _params, %{assigns: %{find_words: words, agent: agent}} = socket)
+      when words != "" and agent != nil do
+    {:noreply,
+     socket |> Find.close() |> Panel.box(:ask) |> push_event("agent_text", %{text: words})}
+  end
+
+  def handle_event("find_ask", _params, socket), do: {:noreply, socket}
+
   # Objects
 
   def handle_event("load_project", _params, socket),
@@ -896,6 +907,11 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_async(:find_index, result, socket) do
     {to, socket} = Find.loaded(socket, result)
+    {:noreply, if(to, do: push_patch(socket, to: to), else: socket)}
+  end
+
+  def handle_async(:find_text, result, socket) do
+    {to, socket} = Find.found(socket, result)
     {:noreply, if(to, do: push_patch(socket, to: to), else: socket)}
   end
 

@@ -894,6 +894,7 @@ fresh as the AST one.
 | `conforming_classes` | `class` (a protocol name) | The classes that conform to the protocol. |
 | `type_users` | `class` (a type alias or a class) | The methods and fields whose types name it. A row of a field has `field`, and `method` is `null`. A type inside a method's body is not found, nor one in the shape of a map (it is compiled to `Dictionary`) or in the signature of a protocol. |
 | `callers_of_native_module` | `module` | Call sites that call into the native (Erlang) module. |
+| `text` | `text`, words of the code | The methods whose source, comment included, has the words on one line, and the classes whose comment has: whatever their case, with only spaces and signs between them. Not a site row as below, but `class`, `class_side`, `method`, `line` (from the first line of the method), `comment` (whether the line is one), `source_origin`, `text` (the line) and `from` and `to` (the words in it, in bytes, `to` exclusive). `method` and `line` are `null` for a class. At most 200 rows, the project's first; `total` is the number of all. |
 | `keyword_selector` | `code`, optional `before`, `suffix` | The keyword selector under the cursor, from the editor context (as for `hover`). |
 
 `selector` is a Beamtalk selector (e.g. `"increment"`, `"+"`, `"at:put:"`).

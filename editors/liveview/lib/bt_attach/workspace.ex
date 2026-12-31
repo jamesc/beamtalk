@@ -794,6 +794,16 @@ defmodule BtAttach.Workspace do
       })
 
   @doc """
+  Find words in the text of the loaded code (`nav-query` `kind=text`, BT-7505). A `"sites"` row
+  has `class`, `class_side`, `method` (`:null` for the comment of a class), `line`, `comment`,
+  `text` (the line) and `from` and `to`, where the words are in it, in bytes. `"total"` is the
+  number of all places, of which there are 200 rows at most.
+  """
+  @spec text_sites(String.t()) :: {:value, term()} | {:error, term()}
+  def text_sites(text) when is_binary(text),
+    do: dispatch_browse("nav-query", %{"kind" => "text", "text" => text})
+
+  @doc """
   Return the workspace symbol outline (`nav-symbols`, BT-2495) — the
   index over every loaded class **and** its locally-defined selectors. The result
   carries `"classes"` (one row per class: `name`, `source_file`, `line`, and a

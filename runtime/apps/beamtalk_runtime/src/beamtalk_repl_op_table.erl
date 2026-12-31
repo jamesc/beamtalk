@@ -692,7 +692,8 @@ ops() ->
                 <<"module">>,
                 <<"code">>,
                 <<"before">>,
-                <<"suffix">>
+                <<"suffix">>,
+                <<"text">>
             ],
             always,
             read
