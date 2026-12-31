@@ -6,6 +6,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use beamtalk_repl_protocol::test_support::Responder;
 use rmcp::model::CallToolRequestParams;
 
 use super::*;
@@ -358,6 +359,93 @@ async fn the_last_cancelled_call_stops_the_run() {
         call_text(&workspace.interrupt(None).await),
         "Interrupt sent"
     );
+}
+
+/// A run that `interrupt` left while calls wait for it is counted right when somebody asks for it
+/// again: the calls that waited are still there.
+#[tokio::test]
+async fn a_run_that_is_left_knows_the_calls_that_wait() {
+    let workspace = Workspace::with("running", results(1, 0)).await;
+    workspace.set("silent", true);
+    workspace.set("wanted", true);
+    let call = || {
+        let mcp = workspace.mcp.clone();
+        tokio::spawn(async move { mcp.test(Parameters(TestParams::default())).await })
+    };
+    let waiting = |calls: usize| {
+        let asked = workspace.asked.lock().unwrap();
+        let waits = |req: &&serde_json::Value| req["op"] == "test-runs" && req["wait"] != 0;
+        asked.iter().filter(waits).count() == calls
+    };
+    let first = call();
+    until(|| waiting(1)).await;
+    workspace.interrupt(None).await;
+    assert_eq!(workspace.cancelled().len(), 1);
+    workspace.set("already", true);
+    let second = call();
+    until(|| waiting(2)).await;
+    // Two calls wait, and one name is left: that of the call that goes on.
+    first.abort();
+    assert!(first.await.is_err());
+    workspace.set("silent", false);
+    workspace.result(None, None).await;
+    assert_eq!(workspace.cancelled().len(), 1);
+    second.abort();
+    until(|| workspace.cancelled().len() == 2).await;
+    assert_eq!(sorted(workspace.cancelled()), workspace.names_asked());
+}
+
+/// A workspace that was started again numbers its runs from 1, and the runs of the connection
+/// before are gone.
+#[tokio::test]
+async fn runs_of_an_earlier_connection_are_forgotten() {
+    let before = fake_responder(Box::new(|req| match req["op"].as_str().unwrap() {
+        op @ ("start-tests" | "test-runs") => {
+            let run = kept_run(7, &"theirs".into(), "running", 812, &results(1, 0));
+            let run = serde_json::json!({"test_run": run, "already": false});
+            assert!(op == "start-tests" || req.get("number").is_some());
+            serde_json::json!({"value": run})
+        }
+        op => panic!("unexpected op {op}"),
+    }));
+    let before: Responder = Box::new(move |req| {
+        if req["op"] == "test-runs" && req.get("number").is_none() {
+            vec![tokio_tungstenite::tungstenite::Message::Close(None)]
+        } else {
+            before(req)
+        }
+    });
+    let after = fake_responder(Box::new(|req| match req["op"].as_str().unwrap() {
+        "test-runs" => serde_json::json!({"value": {"test_runs": []}}),
+        "interrupt" => serde_json::json!({}),
+        op => panic!("unexpected op {op}"),
+    }));
+    let mode = || HandshakeMode::OkWithRequestJobs;
+    let node = spawn_sequence("fake-session", vec![(mode(), before), (mode(), after)]).await;
+    let client = ReplClient::connect(node.port, "test-cookie", None).await;
+    let mcp = BeamtalkMcp::new(Arc::new(client.unwrap()), PathPolicy::Unconfined);
+
+    mcp.test(Parameters(TestParams::default())).await.unwrap();
+    let list = mcp.test_result(Parameters(TestResultParams::default()));
+    let none = "The workspace has run no tests yet.";
+    assert_eq!(call_text(&list.await.unwrap()), none);
+    let interrupt = mcp.interrupt(Parameters(InterruptParams { run: None }));
+    assert_eq!(call_text(&interrupt.await.unwrap()), "Interrupt sent");
+}
+
+#[tokio::test]
+async fn the_agent_can_say_where_the_tests_run_and_is_told() {
+    let workspace = Workspace::with("finished", results(1, 0)).await;
+    workspace.set("program", "own");
+    let result = workspace.test(false).await;
+    assert_eq!(result.structured_content.unwrap()["program"], "own");
+    let params: TestParams =
+        serde_json::from_value(serde_json::json!({"program": "running"})).unwrap();
+    workspace.mcp.test(Parameters(params)).await.unwrap();
+    let asked = workspace.asked.lock().unwrap();
+    let starts = asked.iter().filter(|req| req["op"] == "start-tests");
+    let programs: Vec<_> = starts.map(|req| req.get("program").cloned()).collect();
+    assert_eq!(programs, [None, Some("running".into())]);
 }
 
 /// A call leaves a run only for itself: not for an agent that asks again later, and not when it

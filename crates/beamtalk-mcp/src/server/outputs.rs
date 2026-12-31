@@ -42,6 +42,19 @@ pub struct TestRun {
     /// Number of tests that the run was started for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planned: Option<u64>,
+    /// Where the tests run (BT-7485). None from an older workspace, which runs them in itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<TestProgram>,
+}
+
+/// The program that a [`TestRun`] runs in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum TestProgram {
+    /// One of its own, without the project's application.
+    Own,
+    /// The running one, the workspace.
+    Running,
 }
 
 /// How far a [`TestRun`] is.

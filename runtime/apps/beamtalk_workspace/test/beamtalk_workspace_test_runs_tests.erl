@@ -59,6 +59,7 @@ own_program_test_() ->
             fun(Workspace) -> {Title, fun() -> Case(Workspace) end} end
          || {Title, Case} <- [
                 {"tests in a program of their own", fun own_program/1},
+                {"beside a running application they are in their own", fun beside_application/1},
                 {"a program of tests that ends early", fun ended_early/1},
                 {"a stopped run ends its program", fun own_stopped/1},
                 {"without a helper it says where they can run", fun no_helper/1}
@@ -499,6 +500,22 @@ own_program(#{temp := Temp} = Workspace) ->
     after
         unregister(bt7497_taken),
         code:del_path(Ebin)
+    end.
+
+beside_application(_) ->
+    One = #{<<"class">> => <<"Bt7497OneTest">>},
+    ?assertMatch(#{<<"program">> := <<"running">>}, run(One)),
+    %% Any application will do.
+    Ran = lists:keymember(sasl, 1, application:which_applications()),
+    try
+        {_, #{state := running}} = beamtalk_workspace_application:start(sasl),
+        ?assertMatch(#{<<"program">> := <<"own">>, <<"total">> := 2}, run(One)),
+        ?assertMatch(
+            #{<<"program">> := <<"running">>}, run(One#{<<"program">> => <<"running">>})
+        )
+    after
+        Ran orelse application:stop(sasl),
+        application:unset_env(beamtalk_workspace, project_application)
     end.
 
 untimed(Tests) -> [maps:remove(<<"duration">>, Test) || Test <- Tests].

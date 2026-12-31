@@ -782,9 +782,10 @@ workspace runs the tests in a process of its own and keeps what they find; `test
 
 `run` is required: a name of the client's own, as for `test`, with which
 `cancel-tests` stops the run, as it does for `test`. `class`, `file`, `profile` and the property
-options are those of `test`. `program` says where the tests run (BT-7485):
+options are those of `test`. `program` says where the tests run (BT-7485).
+Without it, that is `own` while the project's application runs in the workspace, and else `running`:
 
-- `running`, the default: in the workspace, as `test` does. The tests meet the registered names, ports
+- `running`: in the workspace, as `test` does. The tests meet the registered names, ports
   and files of an application that runs there.
 - `own`: in a second node that the workspace starts for the run. It has the same code and classes as
   the workspace, changes that are not saved included, and the project's native packages are started,
@@ -829,6 +830,10 @@ the run.
 ```json
 {"op": "test-runs", "number": 3, "wait": 120000, "id": "msg-056"}
 ```
+
+A connection without [per-request jobs](#per-request-jobs-bt-5933) is served one request at a time, so
+a `cancel-tests` that it sends while a `test-runs` waits is only answered after that. Such a client
+gives a short `wait`, or stops the run on another connection. `beamtalk-mcp` opts in.
 
 Without `number`, answers the last runs as `test_runs`, the newest first, without their `tests`. The
 workspace keeps the last 10 runs, and all that go on, until it is stopped. Another number is a

@@ -1453,7 +1453,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `list_packages` | List loaded packages as a JSON array of names (`detail=true`: one line each with version, class count and dependencies). `readme="http"` shows the README of that package instead, at most its first 40 KB. The package's authors wrote it, so the answer says so and every line of it begins with `> `. Runs no code, so `read` access is enough |
 | `package_classes` | List the classes belonging to a named package. Runs no code, so `read` access is enough |
 | `docs` | Query class/method documentation (`class`, or `erlang_module` for Erlang FFI, plus optional selector). Runs no code, so `read` access is enough |
-| `test` | Run tests (all, by `class`, or by `file`; `class` and `file` are mutually exclusive). Returns the run as `structuredContent` (`run`, `state`, `planned`, `duration`, `total`, `passed`, `failed`, `skipped`, `tests`), with an `outputSchema`. A run that takes longer than an answer goes on: see [Long test runs](#long-test-runs-bt-7497). A `file` with no loaded `TestCase` class is an error. `profile: true` adds a `profile` (`wall_ms` and the top methods by total time) for "why are my tests slow?" (BT-6061) |
+| `test` | Run tests (all, by `class`, or by `file`; `class` and `file` are mutually exclusive). Returns the run as `structuredContent` (`run`, `state`, `planned`, `program`, `duration`, `total`, `passed`, `failed`, `skipped`, `tests`), with an `outputSchema`. A run that takes longer than an answer goes on: see [Long test runs](#long-test-runs-bt-7497). A `file` with no loaded `TestCase` class is an error. `profile: true` adds a `profile` (`wall_ms` and the top methods by total time) for "why are my tests slow?" (BT-6061) |
 | `test_result` | Wait for the test run with the number `run`, or read what an ended one found. With `tests_of`, only the tests of that class, all of them. Without `run`, list the last runs, one line each. Runs no code, so `read` access is enough |
 | `lint` | Style and redundancy lint of a file or directory (`path`, `warnings_as_errors`). It reads files; with `unsaved` it checks them as `flush` would write them. The answers of `save_method`, `save_class`, `change_class_comment`, `try_method` and `evaluate` have the lint findings of the code they brought, with rule, line and hint; what was there before is only counted, and a finding never refuses an edit. A class defined with `evaluate` has no file, so only that answer has its findings; `lint` can't check it. Methods of protocols and files in `native/` are checked only by this tool and `beamtalk lint` (BT-7491) |
 | `search_examples` | Search the bundled example corpus (offline), with key words or a question: words such as "how do I" are ignored and rare words count for more. The toolchain's own tests count for a third, so examples written to be read come first. A long example is cut at about 2 KB and the answer at about 10 KB, and both say so; `query` with the id of an example gives all of it |
@@ -1487,6 +1487,12 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `recheck_image` | Whole-image re-check (ADR 0105 Phase 3): re-check all live classes for stale callers and broken signatures (`checked`, `stale`, `findings`). The check after a save covers only the dependents of the changed method, and at most a fixed number. Runs no code, so `read` access is enough |
 | `diagnostic_summary` | Aggregated diagnostic counts by category/severity plus type-coverage stats (offline) |
 
+### Where the tests run (BT-7485)
+
+While the project's application runs in the workspace, `test` runs the tests in a program of their own, as `beamtalk test` does: they don't meet the names and files that the application has registered or opened. That program has the code of the workspace, changes that are not flushed included. A port that the application listens on is still taken. Without a running application the tests run in the workspace, which is faster by the start of a program.
+
+`program` chooses one of them: `own` or `running`. With `running` a test can stop or change what the application needs. The answer says in `program` where the tests ran.
+
 ### Long test runs (BT-7497)
 
 The workspace runs the tests and keeps what they found; a tool call only waits for it. `test` answers when the run is over, or after 120 s (`BEAMTALK_MCP_TEST_TIMEOUT`, in seconds). In the second case the run goes on. The answer has its number, how many tests have ended, and those that failed:
@@ -1498,7 +1504,7 @@ Call 'test_result' with run 3 to wait for more, 'interrupt' with run 3 to stop i
 
 - `test_result` with this number waits for up to another 120 s and answers in the same way.
 - The workspace keeps the last 10 runs until it is stopped, so another agent, or a new session of this one, can read them. `test_result` without a number lists them.
-- While a run goes on, `test` for the same classes starts no second one. It says so and waits for the first. With another `profile` or property option it is refused, as the answer would be of the other run.
+- While a run goes on, `test` for the same classes starts no second one. It says so and waits for the first. With another `program`, `profile` or property option it is refused, as the answer would be of the other run.
 - A run ends when its `test` or `test_result` call is cancelled, and when `beamtalk-mcp` ends, so with the agent that started it. With `keep_running: true` it goes on in both cases. When several calls of `test` get the same run, also from agents that share one `beamtalk-mcp`, it goes on until the last of them is given up. `interrupt` with its number stops it for all.
 - An answer lists the tests that failed or were skipped, at most 100 of them, and counts the others. A run with at most 200 tests that is over lists all. `test_result` with `run` and `tests_of` lists all tests of a class.
 

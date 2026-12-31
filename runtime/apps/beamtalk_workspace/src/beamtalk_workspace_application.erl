@@ -26,7 +26,7 @@ that has begun is written down first, so a node that ends in the middle of it
 Names of environment variables are kept, never values.
 """.
 
--export([boot/1, start/0, start/1, status/0]).
+-export([boot/1, start/0, start/1, status/0, runs/0]).
 -ifdef(TEST).
 -export([is_for_the_node/1]).
 -endif.
@@ -170,6 +170,15 @@ status() ->
                 false -> describe(Config, Known)
             end
     end.
+
+-doc """
+Whether the application runs, or is starting: what else uses the names and ports of the project here
+meets it.
+""".
+-spec runs() -> boolean().
+runs() ->
+    #{state := State} = status(),
+    State =:= running orelse State =:= starting.
 
 %%% Internal
 

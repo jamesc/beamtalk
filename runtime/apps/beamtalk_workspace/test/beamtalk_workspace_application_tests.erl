@@ -216,6 +216,7 @@ run_test(start_outlives_its_caller, Log) ->
     exit(Caller, kill),
     ok = beamtalk_test_wait:dead(Caller),
     ?assertMatch(#{state := starting}, status()),
+    ?assert(beamtalk_workspace_application:runs()),
     bt_test_slow ! go,
     ok = beamtalk_test_wait:until(fun() -> maps:get(state, status()) =:= running end),
     ok = application:stop(?APP),
@@ -243,6 +244,7 @@ run_test(one_that_ended_is_stopped, Log) ->
     boot(optional, Log),
     ok = application:stop(?APP),
     ?assertMatch(#{state := stopped}, status()),
+    ?assertNot(beamtalk_workspace_application:runs()),
     ?assertMatch(#{state := running}, beamtalk_workspace_application:start());
 run_test(none, _Log) ->
     ?assertMatch(#{state := none, name := undefined}, status()),

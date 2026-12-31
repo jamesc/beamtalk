@@ -162,6 +162,8 @@ pub struct ReplClient {
     /// connection that did not opt in to `request_jobs`, and evals (one per
     /// connection, `eval_busy` otherwise) on one that did.
     gate: Arc<Mutex<()>>,
+    /// How often the socket was replaced ([`ReplClient::reconnects`]).
+    reconnects: AtomicU64,
     /// Held while the socket is replaced, so two callers whose requests failed
     /// together replace it once.
     reconnecting: Mutex<()>,
@@ -331,6 +333,7 @@ impl ReplClient {
         Ok(Self {
             conn: std::sync::Mutex::new(conn),
             gate: Arc::new(Mutex::new(())),
+            reconnects: AtomicU64::new(0),
             reconnecting: Mutex::new(()),
             next_id: AtomicU64::new(0),
             port: AtomicU16::new(port),
@@ -375,6 +378,13 @@ impl ReplClient {
             Ok(conn) => Arc::clone(&conn),
             Err(poisoned) => Arc::clone(&poisoned.into_inner()),
         }
+    }
+
+    /// How often this client has connected again. What the workspace ties to a connection is gone
+    /// each time, and it may be another workspace that began to count anew.
+    #[must_use]
+    pub fn reconnects(&self) -> u64 {
+        self.reconnects.load(Ordering::Relaxed)
     }
 
     /// Whether this client's connection runs requests as jobs (ADR 0157 W1):
@@ -495,6 +505,7 @@ impl ReplClient {
                 .conn
                 .lock()
                 .map_err(|_| "Internal connection state unavailable".to_string())?;
+            self.reconnects.fetch_add(1, Ordering::Relaxed);
             std::mem::replace(&mut *slot, Arc::clone(&conn))
         };
         old.close().await;

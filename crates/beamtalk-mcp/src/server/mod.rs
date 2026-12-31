@@ -309,9 +309,9 @@ impl BeamtalkMcp {
                 path_policy,
                 client: Some(Arc::clone(&client)),
             },
+            own_runs: tools::test_runs::OwnRuns::new(Arc::clone(&client)),
             client,
             told_version: Arc::default(),
-            own_runs: tools::test_runs::OwnRuns::default(),
         }
     }
 

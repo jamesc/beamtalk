@@ -12,6 +12,8 @@
 
 use rmcp::schemars;
 
+use super::outputs::TestProgram;
+
 /// Parameters for the `evaluate` MCP tool.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct EvaluateParams {
@@ -159,6 +161,10 @@ pub struct TestParams {
     #[schemars(description = "Go on when you are stopped")]
     #[serde(default)]
     pub keep_running: bool,
+    /// Where the tests run (BT-7485). The default is the workspace's: a program of their own if the
+    /// project's application runs in the workspace, else the workspace.
+    #[schemars(description = "Default: own if the application runs")]
+    pub program: Option<TestProgram>,
 }
 
 /// Parameters for the `unload` MCP tool.
