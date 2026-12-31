@@ -616,6 +616,11 @@ span.step .mono { min-width: 0; display: -webkit-box; -webkit-box-orient: vertic
 .cm-tooltip .cm-hover-doc .doc-h { font-size: 14px; font-weight: 600; }
 .cm-tooltip .cm-hover-doc pre { margin: 0; white-space: pre-wrap; font-family: var(--mono); font-size: 12px; }
 .cm-tooltip-autocomplete.cm-tooltip > ul { font-family: var(--mono); font-size: 12.5px; }
+.cm-tooltip-autocomplete.cm-tooltip { box-shadow: 0 6px 20px rgba(0, 0, 0, .18); }
+/* The line below the box is for the name of the object. A short list covers all of it, and no
+   letter or half a field looks out beside it. */
+#send-form .cm-tooltip-autocomplete { margin-left: -10px; }
+#send-form .cm-tooltip-autocomplete > ul { min-width: 312px; min-height: 52px; }
 /* What is offered in the box stays in its panel, and what is too long for it is cut. */
 .work .cm-tooltip-autocomplete.cm-tooltip > ul { max-width: calc(var(--work) - 24px); }
 .cm-tooltip-autocomplete .cm-completionDetail { font: 13px Inter, system-ui, sans-serif; color: var(--mute); }
@@ -721,6 +726,7 @@ a.slot:hover { background: var(--side); }
   /* The room around it ends where the link before it does. */
   .title > .to-ask { margin-left: -4px; }
   .field { min-height: 40px; }
+  #send-form .cm-tooltip-autocomplete > ul { min-height: 72px; }
   .tab, .fold, .file, .def summary, .seg button { min-height: 36px; }
   .list .fold, .to { min-height: 44px; }
   /* The lines of a change stand close, and what is tapped there reaches a little into the next one. */
@@ -779,6 +785,7 @@ a.slot:hover { background: var(--side); }
   .slot.look { grid-template-columns: minmax(0, 1fr); gap: 0; }
   #memory .slot { grid-template-columns: minmax(0, 1fr) auto; }
   .told { padding-bottom: 6px; }
+  #send-form .cm-tooltip-autocomplete > ul { min-width: calc(100vw - 102px); }
   .slot.three { grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; }
   .slot.three > :last-child { grid-column: 1 / -1; }
   .field, .edit .cm-scroller { font-size: 16px; }
