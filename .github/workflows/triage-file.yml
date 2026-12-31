@@ -1,0 +1,56 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+name: File triage findings
+
+# The last part of ci-triage.yml and fuzz-triage.yml when our issues are on GitHub
+# (BT-7559): checks what the agent found and files it. This job has the right to write
+# issues and no agent, the job before it an agent and no such right. The findings are the
+# work of an agent that read logs, so `bt-ci triage file` trusts nothing in them.
+
+on:
+  workflow_call:
+    inputs:
+      workflow:
+        description: File name of the calling workflow, for the line below each text
+        required: true
+        type: string
+      run-url:
+        description: Address of the triaged run
+        required: true
+        type: string
+      findings:
+        description: The findings as JSON, without those that were held back
+        required: true
+        type: string
+      held:
+        description: How many findings were held back since they are about security
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  file:
+    name: File
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/issue-tracker.json
+            scripts/ci/bt-ci
+            scripts/ci/ci_tool/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: File the findings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FINDINGS: ${{ inputs.findings }}
+          HELD: ${{ inputs.held }}
+          WORKFLOW: ${{ inputs.workflow }}
+          RUN_URL: ${{ inputs.run-url }}
+        run: python3 scripts/ci/bt-ci triage file --workflow "${WORKFLOW}" --run-url "${RUN_URL}" --held "${HELD}"

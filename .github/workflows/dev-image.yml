@@ -13,7 +13,7 @@
 #   - By hand; on another branch than main it doesn't publish.
 #
 # Not part of a release: publish-guard.sh and RELEASE_PUBLISH_MODE don't apply. A failed run
-# on main is triaged into a Linear issue by ci-triage.yml.
+# on main is triaged into an issue by ci-triage.yml.
 
 name: Dev Image
 

@@ -2160,6 +2160,8 @@ fully type-annotated (`python3 -m mypy --strict ci_tool --exclude ci_tool/tests`
 | `bt-ci workflow-paths [root]` | every `paths:` / `matches` literal in a workflow names a tracked file (`just test-workflow-paths`) | `check_workflow_paths.py` |
 | `bt-ci ci-budget [--runs N]` | the median wall-clock and runner-minutes of recent pull-request runs against the target (`just ci-budget`; `just test-ci-ok` runs its tests); `ci-budget.yml` runs it daily | new (BT-6087) |
 | `bt-ci ci-table shards\|count\|gates\|match\|check` | the reader of `scripts/ci/ci-table.toml` (BT-6086): shard matrices, path gates, and the check that the table agrees with the workflows | the `matches` shell in `changes`, `ci-changed`'s pattern arrays, `linux_rust_shards` |
+| `bt-ci issues tracker\|labels\|show` | where our issues are (`.github/issue-tracker.json`), the labels a repository needs, and whether work on an issue of GitHub may start ([issues.md](issues.md)) | (new, BT-7559) |
+| `bt-ci triage prompt\|schema\|known\|read\|reproduce\|split\|file` | what `ci-triage.yml` and `fuzz-triage.yml` need when our issues are on GitHub: what the agent reads, what may be public, and the filing | (new, BT-7559) |
 | `bt-ci cache-keys [root]` | every cache `restore-keys` entry is a prefix of its `key` (`just test-cache-keys`) | `check_cache_keys.py` |
 
 Code every subcommand needs is in `ci_tool/core.py` once: the repo root, the `gh api` HTTP-status parser, the exit codes
@@ -2187,6 +2189,7 @@ list cannot go stale. Counts of tracked top-level entries: 99 before BT-6054, 80
 | `bt-ci`, `ci_tool` | the tool |
 | `test_merge_queue.py`, `test_ci_platforms.py`, `test_dependabot_auto.py`, `test_release_installer.py`, `test_rust_cache_rule.py` | tests that pin the shape of the workflow files (jobs, `needs`, shards, permissions), not scripts; `just test-ci-ok` runs them |
 | `os_tests.py`, `test_os_tests.py` | the body of `just test-os-dependent` (BT-6879), a file of its own so that `[gate.os_dependent]` can name it; the test fails when an OS-dependent test file is in neither the gate nor its exceptions |
+| `test_lint_workaround_comments.py` | a tracking issue in `lint-workaround-comments.sh` is `BT-1234` or an issue of one of our repositories on GitHub (BT-7559); `just test-ci-ok` runs it |
 | `just_recipes.py`, `test_just_recipes.py` | the Justfile's recipe bodies (BT-6048), called by recipes; they run commands and decide nothing |
 | `nextest_slowest.py`, `test_nextest_slowest.py`, `threading-mode-histogram.py`, `test_threading_mode_histogram.py`, `vs_elixir_nightly.py`, `test_vs_elixir_nightly.py` | reports for a job summary (a budget is reported, not enforced); no verdict |
 | `package_release.py`, `test_package_release.py` | the logic of the reusable `package-release.yml` (version-change detection, tag check, registry entry writer; BT-6218); the tests pin it, the workflow's shape and a fixture shared with `publish.rs`; `just test-ci-ok` runs them |
@@ -2970,7 +2973,7 @@ Fuzzing runs nightly (not per-PR) via `.github/workflows/fuzz.yml`, one job per 
 - Duration: 5 minutes per target per run (split from a single 10-minute `parse_arbitrary`-only run when `compile_pipeline` was added, BT-3124)
 - Memory limit: 4GB RSS
 - Artifacts uploaded on failure
-- A failed run is triaged by `fuzz-triage.yml`, which files or updates a Linear issue (it replaced the GitHub-issue steps in `fuzz.yml`)
+- A failed run is triaged by `fuzz-triage.yml`, which files or updates an issue (it replaced the GitHub-issue steps in `fuzz.yml`)
 
 **Why nightly?** Fuzzing is too slow for per-PR CI (minutes to hours). Nightly runs catch regressions without blocking development.
 
@@ -3263,13 +3266,17 @@ both nightly so they cannot rot; the measurements and harnesses are in
 
 ## Post-Merge CI Triage (BT-4211)
 
-Some checks (macOS, desktop, the corpus tier, the full-environment tier, coverage) are not gating on PRs, so a red `main` can go unnoticed. When one of the workflows in `ci-triage.yml`'s `workflows:` list (`CI`, `Nightly`, `CI (all platforms)`, `Nightly Coverage`, `Corpus Tier`, `Full-environment tier`, `CI Budget`, `Lint on macOS`) fails on `main`, or is dispatched and fails, `.github/workflows/ci-triage.yml` runs Claude over the failed jobs' logs. It finds the culprit commit range (last tested green commit to the red one; `cancelled` runs, whose commit was never tested, are skipped), names the likely PR, and files or updates a Linear issue:
+Some checks (macOS, desktop, the corpus tier, the full-environment tier, coverage) are not gating on PRs, so a red `main` can go unnoticed. When one of the workflows in `ci-triage.yml`'s `workflows:` list (`CI`, `Nightly`, `CI (all platforms)`, `Nightly Coverage`, `Corpus Tier`, `Full-environment tier`, `CI Budget`, `Lint on macOS`) fails on `main`, or is dispatched and fails, `.github/workflows/ci-triage.yml` runs Claude over the failed jobs' logs. It finds the culprit commit range (last tested green commit to the red one; `cancelled` runs, whose commit was never tested, are skipped), names the likely PR, and files or updates an issue, in Linear or on GitHub as `.github/issue-tracker.json` says ([issues.md](issues.md)):
 
 - an existing open issue (or one closed or cancelled in the last 7 days) for the same failure gets a comment, and is reopened if the failure is back;
 - known-flaky failures (`Flaky:` issues) get a comment instead of a new regression issue;
 - otherwise one `main red: <job> — <cause> (since #PR)` Bug is filed (Urgent if `lint`, `test-rust`, `test-corpus` or the build is red, because that blocks merges; High otherwise, including a red `platform-check` or `platform-desktop`, which is opt-in and not a required check).
 
-It triages only: it never pushes, opens PRs, re-runs workflows or runs tests. It never runs for PR or fork runs, so the Claude and Linear secrets are not exposed to them. The prompt is `.github/claude-ci-triage-prompt.md`; the setup shared with `fuzz-triage.yml` is the composite action `.github/actions/claude-triage`. `workflow_run` workflows run from the default branch, so to test a change, dispatch it against a past failed main run (`gh workflow run ci-triage.yml -f run_id=<id>`), keeping in mind it writes to Linear. If any workflow on that list is renamed, update the `workflows:` list in `ci-triage.yml`.
+It triages only: it never pushes, opens PRs, re-runs workflows or runs tests. It never runs for PR or fork runs, so the Claude and Linear secrets are not exposed to them.
+
+With the tracker `github` the agent can write nothing. A step gives it the known issues (`bt-ci triage known`: only texts by people with write access and by our own workflows), it answers with findings, and `triage-file.yml`, a job without an agent, checks and files them. A finding about security is held back: it isn't filed and the run turns red. The agent's transcript is never uploaded, as artifacts are public. The fuzzing agent reproduces a failure with `bt-ci triage reproduce` only, which takes no free arguments of `cargo` and hands on no key. Neither agent has `git` or `gh`, whose options can print keys, send them away or write files: `bt-ci triage read` stands in. The new issues have `needs-spec`, since only a person sets `agent-ready`.
+
+The prompt is `.github/claude-ci-triage-prompt.md`; the setup shared with `fuzz-triage.yml` is the composite action `.github/actions/claude-triage`. `workflow_run` workflows run from the default branch, so to test a change, dispatch it against a past failed main run (`gh workflow run ci-triage.yml -f run_id=<id>`), keeping in mind that it writes to the issue tracker. If any workflow on that list is renamed, update the `workflows:` list in `ci-triage.yml`.
 
 `Lint on macOS` (`lint-macos.yml`, BT-7256) runs `just lint` on a Mac on Mondays and by hand
 (`gh workflow run lint-macos.yml`), with macOS's own `sed`, `grep`, `tar`, `awk` and bash 3.2: the job removes

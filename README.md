@@ -454,7 +454,7 @@ We welcome contributions! See [CONTRIBUTING.md](CONTRIBUTING.md) for how to get 
 
 For AI agent contributors, see [AGENTS.md](AGENTS.md) for detailed development guidelines.
 
-We use [Linear](https://linear.app) for issue tracking (project prefix: `BT`).
+[Issues](docs/development/issues.md) says where our issues are and how they work. Report security problems as [SECURITY.md](SECURITY.md) says, not in an issue.
 
 ---
 
