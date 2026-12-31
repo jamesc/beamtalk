@@ -92,6 +92,9 @@ push:
       deleteBranch: false
       # Merges without asking you. If something isn't certain, it asks and says why. With `false` it asks each time.
       withoutApproval: true
+      # This check is the review on GitHub: if it has passed for the commit, the commit counts as reviewed. Whoever changes
+      # a workflow can make it pass, so keep `.github/` in the list `askFor`. Without this line it asks before each merge.
+      reviewCheck: Claude BeamTalk Review
       # Merges `main` into the pull request if GitHub wants that before the merge, and waits for the checks again.
       updateBranch: true
     # A push that changes one of these asks all the same, and the question names the files: the factory's own

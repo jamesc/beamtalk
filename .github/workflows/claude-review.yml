@@ -37,6 +37,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false  # the agent can run file-reading shell commands; keep the token out of .git/config
 
+      # The later steps read these files as the answer of the review. A commit could bring its own, which would count
+      # if the review breaks off.
+      - name: Remove files that only the review may write
+        run: rm -rf .claude-verdict .claude-summary.md .claude-findings.json .claude-review-*
+
       # The script finds the last completed review by the marker "Post PR review" leaves
       # in the review body. Without a list (API failure) every review is of the full PR.
       - name: List earlier reviews
@@ -184,7 +189,7 @@ jobs:
 
       # Single retry of the exact same review step, only when the first attempt left
       # no verdict file. If this also produces no verdict, the gate step below fails
-      # soft (neutral) instead of blocking — see "Gate on verdict".
+      # the job — see "Gate on verdict".
       - name: Retry Claude review (no verdict from first attempt)
         id: review_retry
         if: always() && steps.load_prompt.outcome == 'success' && hashFiles('.claude-verdict') == ''
