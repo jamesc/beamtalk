@@ -290,7 +290,10 @@ autoflush_waits_for_a_part(Ctx) ->
     save(?AGENT, <<"guide.md">>, <<"mine\ntwo\n">>),
     save(?PERSON, <<"guide.md">>, <<"mine\n2\n">>),
     ?assertEqual(<<"one\ntwo\n">>, disk(Ctx, "guide.md")),
-    ?assertEqual([true], [Holds || #{<<"holdsAutoflush">> := Holds, <<"shadowed">> := false} <- rows()]),
+    ?assertEqual([true], [
+        Holds
+     || #{<<"holdsAutoflush">> := Holds, <<"shadowed">> := false} <- rows()
+    ]),
     ?assertMatch(#{conflicts := [], flushed := 1}, flush()),
     save(?PERSON, <<"guide.md">>, <<"yours\n">>),
     ?assertEqual(<<"yours\n">>, disk(Ctx, "guide.md")).
