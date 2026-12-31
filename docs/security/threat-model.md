@@ -181,6 +181,14 @@ to be read after the actor has ended.
 - **A storm of crashes** costs little: 20 a second are described, the rest are counted, every
   text has a limit, and a reason that is too big isn't made into one. Making the texts runs no code of the project and creates no atoms.
 
+#### What runs (BT-7572)
+
+The Inspector reads the project's actors and supervisors (`beamtalk_workspace_running`): their
+classes, pids and registered names, how many messages wait for each actor, its memory, and the
+class, method and line that it is in. An Observer can read it. It has no value of a field, no
+argument and no message. What the runtime itself runs is for Owners only, as with
+`process-tree-system`.
+
 ## The coding agent in the front (ADR 0169, BT-7277)
 
 The front can run Claude Code for the person who uses the IDE. This is for **one

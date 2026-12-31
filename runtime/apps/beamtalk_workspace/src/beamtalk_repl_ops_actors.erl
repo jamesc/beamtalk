@@ -35,7 +35,10 @@ Term-returning handler for actors/inspect/kill/interrupt. Returns
 -spec handle_term(binary(), map(), beamtalk_repl_protocol:protocol_msg(), pid()) ->
     beamtalk_repl_ops:op_result().
 handle_term(<<"actors">>, _Params, _Msg, _SessionPid) ->
-    {actors, [with_process(Actor) || Actor <- beamtalk_workspace_actors:list()]};
+    {actors, [
+        beamtalk_workspace_running:with_process(Actor)
+     || Actor <- beamtalk_workspace_actors:list()
+    ]};
 handle_term(<<"inspect">>, Params, _Msg, _SessionPid) ->
     case beamtalk_repl_params:actor_pid(Params) of
         {error, _} = Err ->
@@ -197,36 +200,6 @@ interrupt_target(SessionPid, TargetId) ->
         ok -> ok;
         not_found -> beamtalk_repl_shell:interrupt(SessionPid, TargetId)
     end.
-
-%% BT-5205: `pid_text` is the pid as this node prints it (`<0.123.0>`, the form
-%% every other surface shows). A client attached over distribution holds the
-%% live pid, which it cannot format this way itself. `queue_depth` is how many
-%% messages wait for the actor, and `doing` the function that it runs or waits in
-%% (`gen:do_call/4`), or `null` while it only waits for a message. The WebSocket
-%% encoder picks its own fields, so the wire is unchanged.
--spec with_process(map()) -> map().
-with_process(#{pid := Pid} = Actor) ->
-    {Depth, Doing} =
-        case erlang:process_info(Pid, [message_queue_len, current_function]) of
-            [{message_queue_len, Len}, {current_function, Function}] -> {Len, doing(Function)};
-            undefined -> {0, null}
-        end,
-    Actor#{pid_text => list_to_binary(pid_to_list(Pid)), queue_depth => Depth, doing => Doing}.
-
-%% A process's status does not tell: an actor that waits for the answer of another
-%% one is `waiting` as well, but takes no message. A `native:` actor may be a
-%% `gen_statem`, which waits in `loop_receive` before OTP 28.
--spec doing(term()) -> binary() | null.
-doing({Behaviour, Loop, _}) when
-    (Behaviour =:= gen_server orelse Behaviour =:= gen_statem) andalso
-        (Loop =:= loop orelse Loop =:= loop_receive orelse
-            Loop =:= loop_hibernate orelse Loop =:= loop_wakeup)
-->
-    null;
-doing({erlang, hibernate, _}) ->
-    null;
-doing(Function) ->
-    beamtalk_log_format:format_mfa_or(Function, null).
 
 %% BT-5199: reply only once the actor is gone, so a client that reads `actors`
 %% right after the reply (the VS Code and LiveView "Kill actor" actions do)

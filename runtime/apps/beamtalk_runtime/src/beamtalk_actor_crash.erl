@@ -36,7 +36,7 @@ the request. The place has no arguments, and a reason with either in it is left 
 
 -include("beamtalk.hrl").
 
--export([crashed/1, describe/2, hide_declared/1]).
+-export([crashed/1, describe/2, hide_declared/1, place/1]).
 -export_type([crash/0, place/0]).
 
 %% The most characters of a reason and of one value, and the most values.
@@ -207,7 +207,7 @@ frames(_NoStack) ->
 
 %%% The place
 
-%% The innermost method of the project's own code, or else of Beamtalk's.
+-doc "The innermost method of the project's own code in a raw stack, or else of Beamtalk's.".
 -spec place(list()) -> place() | nil.
 place(Stack) ->
     try
