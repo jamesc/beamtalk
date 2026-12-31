@@ -114,18 +114,16 @@ defmodule BtAttach.WorkspaceRpcTest do
     }
   end
 
-  describe "the process trees (BT-5825)" do
-    test "each scope is an operation of its own, and says when its list was cut" do
+  describe "the supervision tree (BT-5825)" do
+    test "it says when its list was cut" do
       rows = [%{"pid" => "<0.1.0>"}]
 
-      for {tree, op, reply, answer} <- [
-            {&Workspace.supervision_tree/0, "process-tree", %{"nodes" => rows},
-             {:ok, rows, false}},
-            {&Workspace.system_supervision_tree/0, "process-tree-system",
-             %{"nodes" => rows, "truncated" => true}, {:ok, rows, true}}
+      for {reply, answer} <- [
+            {%{"nodes" => rows}, {:ok, rows, false}},
+            {%{"nodes" => rows, "truncated" => true}, {:ok, rows, true}}
           ] do
-        mock_rpc(decode_asserting(&assert(%{"op" => ^op} = &1), {:value, reply}))
-        assert tree.() == answer
+        mock_rpc(decode_asserting(&assert(%{"op" => "process-tree"} = &1), {:value, reply}))
+        assert Workspace.supervision_tree() == answer
       end
     end
 
@@ -951,6 +949,27 @@ defmodule BtAttach.WorkspaceRpcTest do
       me = self()
       mock_rpc(%{{:beamtalk_repl_subscriptions, :subscribe_crashes} => fn [^me] -> :ok end})
       assert Workspace.subscribe_crashes(me) == :ok
+    end
+  end
+
+  describe "running/0 and running_system/0 (BT-7572)" do
+    test "each scope is asked for, and an older workspace is told from a failure" do
+      said = %{rows: [], actors: 0, memory: 0, look: [], most_memory: []}
+
+      for {read, scope} <- [
+            {&Workspace.running/0, :default},
+            {&Workspace.running_system/0, :system}
+          ] do
+        mock_rpc(%{{:beamtalk_repl_ops, :running} => fn [^scope] -> said end})
+        assert read.() == {:ok, said}
+      end
+
+      mock_rpc(%{{:beamtalk_repl_ops, :running} => {:badrpc, {:EXIT, {:undef, []}}}})
+      assert Workspace.running() == {:error, :workspace_too_old}
+      mock_rpc(%{{:beamtalk_repl_ops, :running} => {:badrpc, :timeout}})
+      assert Workspace.running() == {:error, {:unreachable, :timeout}}
+      mock_rpc(%{{:beamtalk_repl_ops, :running} => :nope})
+      assert Workspace.running() == {:error, {:unexpected_reply, :nope}}
     end
   end
 

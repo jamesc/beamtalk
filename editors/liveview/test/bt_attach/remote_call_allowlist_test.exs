@@ -96,6 +96,8 @@ defmodule BtAttach.RemoteCallAllowlistTest do
 
     # No wire op, so that `beamtalk-mcp` is not offered it (BT-7386).
     {:beamtalk_repl_ops, :crashes, :operation_layer, :permanent},
+    # Nor this one, which brings live pids along (BT-7572).
+    {:beamtalk_repl_ops, :running, :operation_layer, :permanent},
 
     # What a person ran is for no other client, so there is no operation (BT-7376).
     {:beamtalk_repl_ops, :keep_run, :operation_layer, :permanent},
