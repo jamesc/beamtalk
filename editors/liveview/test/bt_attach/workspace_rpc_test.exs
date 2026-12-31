@@ -1100,6 +1100,51 @@ defmodule BtAttach.WorkspaceRpcTest do
       refute Map.has_key?(params, "run")
     end
 
+    test "a run that the workspace keeps has its tests as `run_tests/2` has them" do
+      test_pid = self()
+
+      failed = %{"name" => "testA", "class" => "FooTest", "status" => "fail", "error" => "boom"}
+
+      skipped = %{
+        "name" => "testB",
+        "class" => "FooTest",
+        "status" => "skip",
+        "reason" => "later"
+      }
+
+      run = %{"number" => 1, "of" => :null, "tests" => [failed, skipped]}
+
+      mock_rpc(%{
+        {:beamtalk_repl_ops, :request} => fn [op, params, _session_pid] ->
+          send(test_pid, {:sent, op, params})
+
+          if params == %{},
+            do: {:value, %{"test_runs" => [Map.delete(run, "tests")]}},
+            else: {:value, %{"test_run" => run}}
+        end
+      })
+
+      assert {:ok, %{"of" => nil, "tests" => [%{"detail" => "boom"}, %{"detail" => "later"}]}} =
+               Workspace.start_tests("r1", nil, "own")
+
+      assert {:ok, _} = Workspace.start_tests("r2", ["FooTest"], "running")
+      assert {:ok, %{"number" => 1}} = Workspace.test_run(1, 500)
+      assert {:ok, [%{"number" => 1, "of" => nil}]} = Workspace.test_runs()
+      assert_received {:sent, "start-tests", %{"run" => "r1", "program" => "own"} = all}
+      refute is_map_key(all, "classes")
+
+      assert_received {:sent, "start-tests",
+                       %{"run" => "r2", "program" => "running", "classes" => ["FooTest"]}}
+
+      assert_received {:sent, "test-runs", %{"number" => 1, "wait" => 500}}
+
+      for answer <- [{:error, :denied}, {:value, %{}}] do
+        mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, answer))
+        assert {:error, _} = Workspace.test_run(1, 0)
+        assert {:error, _} = Workspace.test_runs()
+      end
+    end
+
     test "what is not there in the test files or their load is nil, not `:null`" do
       row = %{"name" => "FooTest", "superclass" => :null}
       load = %{"run" => "r1", "of" => :null, "state" => "starting"}

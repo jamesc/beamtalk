@@ -1020,6 +1020,74 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     end
   end
 
+  @doc """
+  A run that ends at once with what `set_run_tests/1` has for its classes, or the run that this
+  has (one with a `"state"`). It is recorded as `run_tests/2` is, with a list where it is of
+  several classes.
+  """
+  def start_tests(run, of, program) do
+    record({:run_tests, with([one] <- of, do: one)})
+    record({:test_program, program})
+    put(:test_run_id, run)
+    given = get(:run_tests_result) || {:ok, default_run_result()}
+    answer = fn class -> if is_function(given, 1), do: given.(class), else: given end
+
+    (of || [nil])
+    |> Enum.map(answer)
+    |> Enum.reduce_while({:ok, []}, fn
+      {:ok, %{"tests" => tests}}, {:ok, all} -> {:cont, {:ok, all ++ tests}}
+      error, _all -> {:halt, error}
+    end)
+    |> case do
+      _ when is_tuple(given) and is_map_key(elem(given, 1), "state") ->
+        {:ok,
+         test_run_row(
+           Map.merge(%{"run" => run, "of" => of, "program" => program}, elem(given, 1))
+         )}
+
+      {:ok, tests} ->
+        tests = if is_function(given, 1), do: tests, else: Enum.uniq(tests)
+        {:ok, test_run_row(%{"run" => run, "of" => of, "program" => program, "tests" => tests})}
+
+      error ->
+        error
+    end
+  end
+
+  @doc "A test run as the workspace gives it, with `over`."
+  def test_run_row(over) do
+    tests = over["tests"] || []
+
+    Map.merge(
+      %{
+        "number" => 1,
+        "run" => "r1",
+        "of" => nil,
+        "program" => "running",
+        "state" => "finished",
+        "planned" => length(tests),
+        "total" => length(tests),
+        "duration" => 0.05,
+        "classes_ended" => tests |> Enum.map(& &1["class"]) |> Enum.uniq(),
+        "tests" => []
+      },
+      over
+    )
+  end
+
+  @doc "Test helper: the runs of the workspace, the newest first."
+  def put_test_runs(runs), do: put(:test_runs, runs)
+
+  def test_runs, do: {:ok, get(:test_runs) || []}
+
+  # One that runs is told again and again, as fast as the page asks.
+  def test_run(number, wait) do
+    if wait > 0, do: Process.sleep(10)
+    {:ok, Enum.find(get(:test_runs), &(&1["number"] == number))}
+  end
+
+  def subscribe_test_runs(_pid), do: :ok
+
   def load_tests(run) do
     record({:load_tests})
     put(:test_run_id, run)

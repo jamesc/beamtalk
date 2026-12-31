@@ -168,6 +168,7 @@ defmodule BtAttachWeb.NextLive do
       |> Changes.load_findings()
       |> Crashes.load()
       |> ProjectApplication.load()
+      |> Tests.look()
     else
       failure -> socket |> assign(:attached, false) |> failed(failure) |> look_again(tries)
     end
@@ -203,6 +204,7 @@ defmodule BtAttachWeb.NextLive do
          :ok <- Facade.dispatch(:subscribe_bindings, %{pid: self()}, ctx) do
       Facade.dispatch(:subscribe_classes, %{pid: self()}, ctx)
       Facade.dispatch(:subscribe_reload_check, %{pid: self()}, ctx)
+      Facade.dispatch(:subscribe_test_runs, %{pid: self()}, ctx)
       :ok
     else
       other ->
@@ -764,6 +766,8 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("run_failed_tests", _params, socket), do: Tests.start(socket, :failed)
   def handle_event("load_tests", _params, socket), do: Tests.load_files(socket)
   def handle_event("run_tests_asked", _params, socket), do: Tests.start_asked(socket)
+  def handle_event("run_tests_apart", _params, socket), do: Tests.start_apart(socket)
+  def handle_event("switch_tests", _params, socket), do: {:noreply, Tests.switch(socket)}
   def handle_event("keep_tests", _params, socket), do: {:noreply, Tests.keep(socket)}
 
   def handle_event("run_test_class", %{"class" => class}, socket) when is_binary(class),
@@ -983,6 +987,8 @@ defmodule BtAttachWeb.NextLive do
     {:noreply, Tests.finish(socket)}
   end
 
+  def handle_async(:test_known, result, socket), do: {:noreply, Tests.looked(socket, result)}
+
   def handle_async(:test_files, result, socket) do
     case TestFiles.took_files(socket, result) do
       {true, %{assigns: %{view: :code}} = socket} -> {:noreply, socket |> Find.again() |> read()}
@@ -1127,6 +1133,11 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_info(:next_object, socket), do: {:noreply, Objects.refresh(socket)}
   def handle_info(:next_actors, socket), do: {:noreply, Objects.read_actors(socket)}
+
+  def handle_info({:test_run, tag, run}, socket), do: {:noreply, Tests.told(socket, tag, run)}
+
+  def handle_info({:beamtalk_test_run_started, _number}, socket),
+    do: {:noreply, Tests.look(socket)}
 
   def handle_info({:test_runs_unstopped, _runs} = message, socket),
     do: TestRuns.handle_info(message, socket)

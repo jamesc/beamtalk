@@ -3,9 +3,14 @@
 
 defmodule BtAttachWeb.Live.TestRuns do
   @moduledoc """
-  Runs the project's tests in the workspace, and stops them (BT-2557). A run can take
-  minutes, so it is a task of the page (`:test_op`); the page passes its answer to
-  `handle_async/3`, and `handle_info/2` what a stop that failed says. Only the last run counts: an earlier one is stopped before the next is sent.
+  Runs the project's tests, and stops them (BT-2557). The workspace has the runs (BT-7497,
+  `start-tests`), so one goes on when the page is closed, and the page can follow one that
+  another client started.
+
+  A run can take minutes, so the page follows it in a task (`:test_op`). That sends the page
+  `{:test_run, tag, run}` for how far it is, where `tag` has to be `test_tag`; the page passes
+  the task's answer to `handle_async/3`, and `handle_info/2` what a stop that failed says. One
+  run is followed at a time: an earlier one of this page is stopped before the next is sent.
   """
 
   import Phoenix.Component, only: [assign: 2]
@@ -21,6 +26,8 @@ defmodule BtAttachWeb.Live.TestRuns do
   # confirmed stopped.
   @unstopped_error "The previous test run could not be stopped: the workspace did not " <>
                      "answer, so it may still be running. Run again to retry."
+
+  @stopped "Test run stopped."
 
   @doc false
   # A cancel task gave up on `runs` (BT-5827); see `cancel_runs/4`.
@@ -50,14 +57,7 @@ defmodule BtAttachWeb.Live.TestRuns do
     {:noreply,
      socket
      |> apply_test_result(dispatch_result)
-     |> assign(tests_running: false, test_op_run: nil)}
-  end
-
-  # A row of classes: those that `ran` have their results, also when the next one ended it.
-  def handle_async(:test_op, {:ok, {:row, ran, tests, last}}, socket) do
-    {:noreply, socket} = handle_async(:test_op, {:ok, {:run, last}}, socket)
-    results = if ran != [], do: %{"ran" => ran, "tests" => tests}
-    {:noreply, assign(socket, test_results: results)}
+     |> assign(tests_running: false, test_op_run: nil, test_watched: nil)}
   end
 
   # A newer run/load `cancel_async`-ed this one. Safe as a no-op only because
@@ -77,47 +77,64 @@ defmodule BtAttachWeb.Live.TestRuns do
      assign(socket,
        tests_running: false,
        test_op_run: nil,
+       test_watched: nil,
        test_results: nil,
        tests_error: "The test run failed unexpectedly."
      )}
   end
 
-  # Run all tests (`class` = nil) or a single class (`run_tests`, `:change`).
-  #
-  # BT-2597: the run compiles + evaluates user code on the workspace node, which
-  # can take seconds for a large suite — so it runs off-socket in a `:test_op`
-  # `start_async` task rather than blocking the LiveView process. A rapid second action `cancel_async`-es
-  # the in-flight op so only the latest result wins. The result lands in
-  # `handle_async(:test_op, …)`; `tests_running` disables the controls meanwhile.
+  # How often the page hears of a run, in milliseconds.
+  @tell_ms 500
+  # A run of thousands of tests is told less often: each answer has all that ended.
+  @tests_a_ms 4
+
   @doc """
-  Run the tests of `class`, or of some classes, or all with nil. An earlier run is stopped first.
+  Run the tests of the classes `of`, or all with nil, in the `program` `"own"` or `"running"`. An
+  earlier run of this page is stopped first.
   """
-  def run(socket, class) do
+  def run(socket, of, program) do
     ctx = RequestContext.build(socket)
+    page = self()
 
     start(socket, fn run ->
       # Off the LiveView process — capture only `ctx`, never `socket`.
-      if is_list(class), do: row(class, run, ctx), else: {:run, dispatch(class, run, ctx)}
+      params = %{run: run, of: of, program: program}
+
+      {:run,
+       with({:ok, kept} <- Facade.dispatch(:start_tests, params, ctx)) do
+         to_its_end(kept, run, page, ctx)
+       end}
     end)
   end
 
-  # One class after the other under one run id. A Stop between two of them is recorded for
-  # that id, so the workspace refuses the next one, and the first error ends the row.
-  # Stop keeps the results from before the run, for all of its classes, as with any other run.
-  defp row(classes, run, ctx) do
-    Enum.reduce_while(classes, {:row, [], [], nil}, fn class, {:row, ran, before, _last} ->
-      case dispatch(class, run, ctx) do
-        {:ok, %{"tests" => tests}} = last ->
-          {:cont, {:row, [class | ran], before ++ tests, last}}
+  @doc "Follow a run of `test_runs`, which another client has started."
+  def follow(socket, %{"number" => number, "run" => run}) do
+    ctx = RequestContext.build(socket)
+    page = self()
+    tag = new_run_id()
 
-        other ->
-          {:halt, {:row, ran, before, other}}
-      end
+    socket
+    |> assign(tests_running: true, tests_error: nil, test_tag: tag, test_watched: run)
+    |> start_async(:test_op, fn ->
+      {:run,
+       with({:ok, kept} <- Facade.dispatch(:test_run, %{number: number, wait: 0}, ctx)) do
+         to_its_end(kept, tag, page, ctx)
+       end}
     end)
   end
 
-  defp dispatch(class, run, ctx),
-    do: Facade.dispatch(:run_tests, %{class: class, run: run}, ctx)
+  defp to_its_end(%{"state" => "running", "number" => number} = kept, tag, page, ctx) do
+    send(page, {:test_run, tag, kept})
+    wait = max(@tell_ms, div(kept["total"], @tests_a_ms))
+
+    with {:ok, kept} <- Facade.dispatch(:test_run, %{number: number, wait: wait}, ctx),
+         do: to_its_end(kept, tag, page, ctx)
+  end
+
+  defp to_its_end(kept, _tag, _page, _ctx), do: {:ok, kept}
+
+  @doc "How far the run is. It can be under the name of another client, which a stop then needs."
+  def told(socket, %{"run" => run}), do: assign(socket, test_watched: run)
 
   # Start a run/load in the `:test_op` task under a fresh run id, which the
   # op carries to the workspace so `stop/1` can stop it by name
@@ -140,7 +157,9 @@ defmodule BtAttachWeb.Live.TestRuns do
     |> assign(
       tests_running: true,
       tests_error: nil,
-      test_op_run: run
+      test_op_run: run,
+      test_tag: run,
+      test_watched: nil
     )
     |> cancel_async(:test_op, :cancelled)
     |> start_async(:test_op, fn -> run_op(op, run, cancel) end)
@@ -182,7 +201,7 @@ defmodule BtAttachWeb.Live.TestRuns do
     socket
     |> cancel_previous_run()
     |> cancel_async(:test_op, :cancelled)
-    |> assign(tests_running: false, test_op_run: nil)
+    |> assign(tests_running: false, test_op_run: nil, test_watched: nil)
   end
 
   @doc false
@@ -221,15 +240,18 @@ defmodule BtAttachWeb.Live.TestRuns do
   # Stop: stop the run on the workspace, drop the task, and say so. A no-op
   # when nothing is running.
   @doc "Stop the run, on the workspace too."
-  def stop(%{assigns: %{tests_running: true}} = socket) do
+  def stop(%{assigns: %{tests_running: true} = assigns} = socket) do
     socket
+    # The name that it runs under stops it for all who want it.
+    |> assign(test_op_run: assigns[:test_watched] || assigns.test_op_run)
     |> cancel_previous_run()
     |> cancel_async(:test_op, :cancelled)
     |> assign(
       tests_running: false,
       test_op_run: nil,
+      test_watched: nil,
       test_results: nil,
-      tests_error: "Test run stopped."
+      tests_error: @stopped
     )
   end
 
@@ -345,9 +367,15 @@ defmodule BtAttachWeb.Live.TestRuns do
   @doc "An id that a run or a load can be stopped by."
   def new_run_id, do: 18 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
 
-  # Apply a completed `run_tests` dispatch to the socket. Pure (no dispatch).
+  # Apply the end of a run to the socket. Pure (no dispatch).
   # An error (incl. a non-Owner RBAC denial) surfaces as `tests_error` and clears any
-  # stale results.
+  # stale results. A run that was stopped, or broke, has what it found until then.
+  defp apply_test_result(socket, {:ok, %{"state" => "stopped"} = result}),
+    do: assign(socket, test_results: result, tests_error: @stopped)
+
+  defp apply_test_result(socket, {:ok, %{"state" => "failed"} = result}),
+    do: assign(socket, test_results: result, tests_error: result["error"])
+
   defp apply_test_result(socket, {:ok, result}) when is_map(result),
     do: assign(socket, test_results: result, tests_error: nil)
 

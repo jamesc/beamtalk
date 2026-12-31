@@ -670,6 +670,7 @@ a.slot:hover { background: var(--side); }
 .title > .run { margin: 0 -4px; }
 .btn.run { gap: 5px; }
 .failed-class { padding-top: 8px; }
+.cause { overflow-wrap: anywhere; }
 .failed-class > .test > :is(.link, .small) { align-self: baseline; }
 .failed-class > .failed { padding: 2px 0 0 24px; }
 /* A finger needs more room than it shows. */

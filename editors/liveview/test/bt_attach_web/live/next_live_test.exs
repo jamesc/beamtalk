@@ -257,7 +257,7 @@ defmodule BtAttachWeb.NextLiveTest do
   defmodule EndlessTests do
     use BtAttachWeb.StubClientOverrides
 
-    def run_tests(_class, _run), do: Process.sleep(:infinity)
+    def start_tests(_run, _of, _program), do: Process.sleep(:infinity)
   end
 
   @increment "/next/code/Counter/instance/increment"
@@ -4857,14 +4857,14 @@ defmodule BtAttachWeb.NextLiveTest do
 
       results_by_class([{"LowerTest", "testA", "pass"}, {"ThirdTest", "testC", "fail"}])
       click_run(view, "#run-failed")
-      assert Enum.sort(runs()) == [nil, "LowerTest", "ThirdTest"]
+      assert Enum.sort(runs()) == [nil, ["LowerTest", "ThirdTest"]]
       # The class that was not run again keeps its result.
       assert has_element?(view, ".title .bad", "1 of 3 tests failed.")
       assert listed?(view, "LowerTest", "passed", "good")
       assert listed?(view, "StubDemoTest", "passed", "good")
     end
 
-    test "the first class that gives no answer ends Run the failed ones", %{conn: conn} do
+    test "a run of several classes that ends early keeps what had ended", %{conn: conn} do
       results_by_class([{"LowerTest", "testA", "fail"}, {"StubDemoTest", "testB", "fail"}])
       view = open(conn, "/next/tests")
       click_run(view, @all)
@@ -4875,18 +4875,17 @@ defmodule BtAttachWeb.NextLiveTest do
       # What was there is still true.
       assert has_element?(view, ".tab .count.failing", "2")
 
-      # The classes before it have run, and only those.
-      Stub.set_run_tests(fn
-        "LowerTest" ->
-          test = %{"class" => "LowerTest", "name" => "testA", "status" => "pass"}
-          {:ok, %{"tests" => [test]}}
+      # One class has run, and one test of the other.
+      tests =
+        for {class, name} <- [{"LowerTest", "testA"}, {"StubDemoTest", "testZ"}],
+            do: %{"class" => class, "name" => name, "status" => "pass"}
 
-        "StubDemoTest" ->
-          {:error, :cancelled}
-      end)
+      Stub.set_run_tests(
+        {:ok, %{"state" => "stopped", "classes_ended" => ["LowerTest"], "tests" => tests}}
+      )
 
       click_run(view, "#run-failed")
-      assert has_element?(view, ".trouble")
+      assert has_element?(view, ".trouble", "stopped")
       assert listed?(view, "LowerTest", "passed", "good")
       assert listed?(view, "StubDemoTest", "1 failed", "bad")
     end
@@ -4922,6 +4921,7 @@ defmodule BtAttachWeb.NextLiveTest do
       assert runs() == [nil]
       click_run(view, "#ask-tests button[phx-click=run_tests_asked]")
       assert Enum.sort(runs()) == [nil, "LowerTest"]
+      assert programs() == ["running", "running"]
     end
 
     test "a class that was removed since its run is neither counted nor run", %{conn: conn} do
@@ -5214,6 +5214,159 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "#ask-tests")
     end
 
+    defp programs, do: Enum.reverse(for {:test_program, program} <- Stub.calls(), do: program)
+
+    test "where the project's application runs, the tests run apart, unless told otherwise",
+         %{conn: conn} do
+      app_runs()
+      Stub.set_application(%{state: "running"})
+      results([{"StubDemoTest", "testOne", "pass"}])
+      view = open(conn, "/next/code/StubDemoTest")
+      assert has_element?(view, ".title", "Runs in a program of its own")
+      click_run(view, @one)
+      refute has_element?(view, "#ask-tests")
+      assert programs() == ["own"]
+      render_patch(view, "/next/tests/StubDemoTest")
+      assert page_text(view) =~ "Ran in a program of its own."
+
+      render_patch(view, "/next/tests")
+      assert page_text(view) =~ "Tests run in a program of their own, with your unsaved changes."
+      assert page_text(view) =~ "Last run: 0.1 s, in a program of its own."
+
+      view |> element("button", "Run them in the running program") |> render_click()
+      assert page_text(view) =~ "Tests run in the running program."
+      click_run(view, @all)
+      assert has_element?(view, "#ask-tests", "ShopSup is running here.")
+      assert programs() == ["own"]
+      click_run(view, "#ask-tests button[phx-click=run_tests_asked]")
+      assert programs() == ["own", "running"]
+      assert page_text(view) =~ "Last run: 0.1 s, in the running program."
+
+      # An application of Erlang alone has no supervisor of the project.
+      Stub.put_tree("default", [])
+      click_run(view, @all)
+      assert has_element?(view, "#ask-tests", "The application is running here.")
+      click_run(view, "#ask-tests button[phx-click=run_tests_apart]")
+      assert programs() == ["own", "running", "own"]
+      view |> element("button", "Run them in a program of their own") |> render_click()
+      click_run(view, @all)
+      assert List.last(programs()) == "own"
+    end
+
+    # A run that goes on until the stub has another one of this number.
+    defp going(over) do
+      Stub.test_run_row(Map.merge(%{"state" => "running", "planned" => 3}, over))
+    end
+
+    defp until(view, check, tries \\ 100) do
+      cond do
+        check.(view) ->
+          :ok
+
+        tries > 0 ->
+          Process.sleep(10)
+          until(view, check, tries - 1)
+
+        true ->
+          flunk("not on the page: " <> page_text(view))
+      end
+    end
+
+    @two_tests [
+      %{"class" => "LowerTest", "name" => "testA", "status" => "fail", "detail" => "boom"},
+      %{"class" => "StubDemoTest", "name" => "testB", "status" => "pass"}
+    ]
+
+    test "a class has its result while the others still run", %{conn: conn} do
+      run = going(%{"classes_ended" => ["LowerTest"], "tests" => @two_tests, "total" => 2})
+      Stub.put_test_runs([run])
+      Stub.set_run_tests({:ok, run})
+      view = open(conn, "/next/tests")
+      until(view, &listed?(&1, "LowerTest", "1 failed", "bad"))
+      assert has_element?(view, ".title", "Running… 2 of 3 tests")
+      assert has_element?(view, ".failed", "boom")
+      assert listed?(view, "StubDemoTest", "running")
+      render_patch(view, "/next/tests/LowerTest")
+      assert has_element?(view, ".title .bad", "1 of 1 test failed.")
+
+      Stub.put_test_runs([%{run | "state" => "finished", "total" => 2}])
+      render_patch(view, "/next/tests")
+      until(view, &listed?(&1, "StubDemoTest", "passed", "good"))
+      assert has_element?(view, ".title .bad", "1 of 2 tests failed.")
+    end
+
+    test "a run of the agent shows with its progress, also to an Observer, and can be stopped",
+         %{conn: conn, observer: observer} do
+      ended = Stub.test_run_row(%{"run" => "agent-0", "number" => 1, "tests" => @two_tests})
+      Stub.put_test_runs([ended])
+      view = open(conn, "/next/tests")
+      watching = open(observer, "/next/tests")
+      for page <- [view, watching], do: render_async(page)
+      # What ended before the page was open is not shown.
+      assert listed?(view, "LowerTest", "not run")
+
+      run = going(%{"run" => "agent-1", "number" => 2, "program" => "own"})
+      part = %{run | "number" => 3, "run" => "agent-2", "of" => ["LowerTest>>testA"]}
+      Stub.put_test_runs([part, run, ended])
+      for page <- [view, watching], do: send(page.pid, {:beamtalk_test_run_started, 2})
+      for page <- [view, watching], do: until(page, &(page_text(&1) =~ "Running… 0 of 3 tests"))
+      refute has_element?(watching, @all)
+
+      view |> element(@all <> "[aria-label='Stop the tests']") |> render_click()
+      assert has_element?(view, ".trouble", "stopped")
+      until(view, fn _ -> {:cancel_tests, "agent-1"} in Stub.calls() end)
+
+      over = %{run | "state" => "finished", "tests" => @two_tests, "total" => 2}
+      Stub.put_test_runs([part, over, ended])
+      until(watching, &listed?(&1, "LowerTest", "1 failed", "bad"))
+      assert page_text(watching) =~ "Last run: 0.1 s, in a program of its own."
+      refute Enum.any?(Stub.calls(), &match?({:run_tests, _}, &1))
+    end
+
+    test "runs of others that ended meanwhile show one after the other", %{conn: conn} do
+      view = open(conn, "/next/tests")
+      render_async(view)
+
+      runs =
+        for {n, class} <- [{2, "StubDemoTest"}, {1, "LowerTest"}] do
+          tests = Enum.filter(@two_tests, &(&1["class"] == class))
+          Stub.test_run_row(%{"run" => "a#{n}", "number" => n, "of" => [class], "tests" => tests})
+        end
+
+      Stub.put_test_runs(runs)
+      send(view.pid, {:beamtalk_test_run_started, 1})
+      until(view, &listed?(&1, "LowerTest", "1 failed", "bad"))
+      until(view, &listed?(&1, "StubDemoTest", "passed", "good"))
+      refute has_element?(view, @all <> "[aria-label='Stop the tests']")
+    end
+
+    test "what many failed tests have in common is said once", %{conn: conn} do
+      tests =
+        for {class, name, detail} <- [
+              {"LowerTest", "testA", "port 8630 is in use\nHint: stop it\n  at LowerTest>>setUp"},
+              {"LowerTest", "testB", "port 8630 is in use\nHint: stop it"},
+              {"StubDemoTest", "testC", "port 8630 is in use\nHint: stop it"},
+              {"StubDemoTest", "testD", "boom"},
+              {"StubDemoTest", "testE", "boom"}
+            ],
+            do: %{"class" => class, "name" => name, "status" => "fail", "detail" => detail}
+
+      Stub.set_run_tests({:ok, %{"tests" => tests}})
+      view = open(conn, "/next/tests")
+      click_run(view, @all)
+      assert has_element?(view, ".cause", ~r/\A\s*3 tests:\s+port 8630 is in use\s+More\s/)
+      assert has_element?(view, ".cause details", "Hint: stop it")
+      refute has_element?(view, ".failed-class", ~r/port 8630|Hint/)
+      assert has_element?(view, ".failed", "testB")
+      assert has_element?(view, ".failed p", "at LowerTest>>setUp")
+      assert has_element?(view, ".failed p", "boom")
+
+      # Two of one class are said with each.
+      render_patch(view, "/next/tests/LowerTest")
+      refute has_element?(view, ".cause")
+      assert has_element?(view, ".failed", "port 8630 is in use")
+    end
+
     test "a question does not follow to another page, and runs nothing there", %{conn: conn} do
       app_runs()
       view = open(conn, "/next/tests")
@@ -5271,7 +5424,7 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(
                open(conn, "/next/tests"),
                ".page",
-               "Tests run inside the running program."
+               "Tests run in the running program."
              )
 
       refute page_text(open(observer, "/next/code/StubDemoTest")) =~ "running system"

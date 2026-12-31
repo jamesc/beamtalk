@@ -80,6 +80,7 @@ defmodule BtAttach.RemoteCallAllowlistTest do
     {:beamtalk_repl_subscriptions, :subscribe_object, :subscription, :permanent},
     {:beamtalk_repl_subscriptions, :unsubscribe_object, :subscription, :permanent},
     {:beamtalk_repl_subscriptions, :subscribe_crashes, :subscription, :permanent},
+    {:beamtalk_repl_subscriptions, :subscribe_test_runs, :subscription, :permanent},
 
     # Starting a session, attaching its owner, reading its live bindings and
     # probing it are not wire ops (the session does not exist yet; BT-2369 removed

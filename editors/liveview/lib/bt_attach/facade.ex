@@ -221,6 +221,11 @@ defmodule BtAttach.Facade do
     # BT-2557: compiles + EVALUATES the tests (mutating the image, just like
     # `eval`), so it is `:change` — Owner-only, the same gate `eval` has.
     run_tests: :change,
+    # BT-7497: the runs that the workspace keeps, whoever started them.
+    start_tests: :change,
+    test_run: :read,
+    test_runs: :read,
+    subscribe_test_runs: :read,
     # BT-5728: the pane's Stop. Whoever may start a run may stop it, so
     # `:change` like `run_tests`.
     cancel_tests: :change,
@@ -342,6 +347,10 @@ defmodule BtAttach.Facade do
     supervision: ["process-info"],
     project_tests: ["project-tests"],
     run_tests: ["test", "test-all"],
+    start_tests: ["start-tests"],
+    test_run: ["test-runs"],
+    test_runs: ["test-runs"],
+    subscribe_test_runs: :local,
     cancel_tests: ["cancel-tests"],
     load_tests: ["load-tests"],
     load_project: ["load-project"],
@@ -726,6 +735,23 @@ defmodule BtAttach.Facade do
       do: client().run_tests(class, run),
       else: {:error, :invalid_params}
   end
+
+  defp invoke(:start_tests, %{run: run, of: of, program: program}, _ctx)
+       when is_binary(run) and run != "" and program in ["own", "running"] do
+    if is_nil(of) or (is_list(of) and Enum.all?(of, &is_binary/1)),
+      do: client().start_tests(run, of, program),
+      else: {:error, :invalid_params}
+  end
+
+  defp invoke(:start_tests, _params, _ctx), do: {:error, :invalid_params}
+
+  defp invoke(:test_run, %{number: number, wait: wait}, _ctx)
+       when is_integer(number) and is_integer(wait) and wait >= 0,
+       do: client().test_run(number, wait)
+
+  defp invoke(:test_run, _params, _ctx), do: {:error, :invalid_params}
+  defp invoke(:test_runs, _params, _ctx), do: client().test_runs()
+  defp invoke(:subscribe_test_runs, %{pid: pid}, _ctx), do: client().subscribe_test_runs(pid)
 
   # BT-2557: load the project's test/ files into the live image so that they
   # can be run.

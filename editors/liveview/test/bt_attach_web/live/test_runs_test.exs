@@ -211,11 +211,11 @@ defmodule BtAttachWeb.Live.TestRunsTest do
       Application.put_env(:bt_attach, :workspace_client, BlockingCancelClient)
       socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
 
-      socket = TestRuns.run(socket, nil)
+      socket = TestRuns.run(socket, nil, "running")
       assert_receive {:cancel_tests, "run-1", first}, 1_000
       run_2 = socket.assigns.test_op_run
 
-      socket = TestRuns.run(socket, nil)
+      socket = TestRuns.run(socket, nil, "running")
       assert_receive {:cancel_tests, ^run_2, second}, 1_000
       assert socket.assigns.test_cancel == second
 
@@ -241,7 +241,7 @@ defmodule BtAttachWeb.Live.TestRunsTest do
     test "a new run stops the one still going, even if its own task never runs" do
       socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
 
-      socket = TestRuns.run(socket, nil)
+      socket = TestRuns.run(socket, nil, "running")
 
       # The cancel is started by the LiveView process, not the new run's task
       # (which a later replace or Stop could kill first, and which never runs
@@ -289,7 +289,7 @@ defmodule BtAttachWeb.Live.TestRunsTest do
 
     test "a cancel that timed out is sent again, and the next run waits for its answer" do
       socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
-      socket = TestRuns.run(socket, nil)
+      socket = TestRuns.run(socket, nil, "running")
       assert_receive {:cancel_tests, "run-1", task}, 1_000
       assert socket.assigns.test_cancel == task
 
@@ -310,7 +310,7 @@ defmodule BtAttachWeb.Live.TestRunsTest do
     # run not yet registered may still start: that is no answer either.
     test "a stop the workspace could not record is sent again, and the next run waits" do
       socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
-      socket = TestRuns.run(socket, nil)
+      socket = TestRuns.run(socket, nil, "running")
       assert_receive {:cancel_tests, "run-1", task}, 1_000
       assert socket.assigns.test_cancel == task
 
@@ -381,7 +381,7 @@ defmodule BtAttachWeb.Live.TestRunsTest do
       on_exit(fn -> Application.delete_env(:bt_attach, :test_cancel_give_up_ms) end)
 
       socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
-      socket = TestRuns.run(socket, nil)
+      socket = TestRuns.run(socket, nil, "running")
       assert_receive {:cancel_tests, "run-1", task}, 1_000
 
       me = self()
@@ -406,7 +406,7 @@ defmodule BtAttachWeb.Live.TestRunsTest do
 
       # Run again: "run-1" is cancelled again first.
       Application.delete_env(:bt_attach, :test_cancel_give_up_ms)
-      socket = TestRuns.run(socket, nil)
+      socket = TestRuns.run(socket, nil, "running")
       assert_receive {:cancel_tests, "run-1", retry}, 1_000
       assert socket.assigns.test_cancel == retry
       assert socket.assigns.test_unstopped == []

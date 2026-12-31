@@ -167,6 +167,13 @@ defmodule BtAttach.FacadeTest do
              ]
            }}
 
+    def start_tests(run, of, program),
+      do: record({:start_tests, run, of, program}) && {:ok, %{"number" => 1}}
+
+    def test_run(number, wait), do: record({:test_run, number, wait}) && {:ok, %{"number" => 1}}
+    def test_runs, do: record({:test_runs}) && {:ok, []}
+    def subscribe_test_runs(pid), do: record({:subscribe_test_runs, pid}) && :ok
+
     # BT-2557: load the project's test/ files into the live image.
     def start_loading_tests(run, class),
       do: record({:start_loading_tests, run, class}) && {:ok, %{"run" => run}}
@@ -1016,6 +1023,32 @@ defmodule BtAttach.FacadeTest do
                {:load_tests, "r2"},
                {:cancel_tests, "r1"}
              ]
+    end
+
+    test "the runs of the workspace: an Observer sees them, the Owner starts them" do
+      observer = %{role: :observer}
+      start = %{run: "r1", of: ["FooTest"], program: "own"}
+      assert {:ok, _} = Facade.dispatch(:start_tests, start)
+      assert {:ok, _} = Facade.dispatch(:start_tests, %{start | of: nil, program: "running"})
+      assert Facade.dispatch(:start_tests, start, observer) == {:error, :unauthorized}
+      assert {:ok, _} = Facade.dispatch(:test_run, %{number: 1, wait: 500}, observer)
+      assert {:ok, []} = Facade.dispatch(:test_runs, %{}, observer)
+      assert :ok = Facade.dispatch(:subscribe_test_runs, %{pid: self()}, observer)
+
+      assert Enum.reverse(RecordingClient.calls()) == [
+               {:start_tests, "r1", ["FooTest"], "own"},
+               {:start_tests, "r1", nil, "running"},
+               {:test_run, 1, 500},
+               {:test_runs},
+               {:subscribe_test_runs, self()}
+             ]
+
+      for bad <- [%{run: ""}, %{of: "FooTest"}, %{of: [1]}, %{program: "other"}] do
+        assert Facade.dispatch(:start_tests, Map.merge(start, bad)) == {:error, :invalid_params}
+      end
+
+      assert Facade.dispatch(:start_tests, %{}) == {:error, :invalid_params}
+      assert Facade.dispatch(:test_run, %{number: 1, wait: -1}) == {:error, :invalid_params}
     end
 
     test "a bad run id is invalid params, with no dist call" do

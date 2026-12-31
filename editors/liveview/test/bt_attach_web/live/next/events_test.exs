@@ -139,6 +139,8 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"load_tests", %{}},
     {"run_tests", %{}},
     {"run_tests_asked", %{}},
+    {"run_tests_apart", %{}},
+    {"switch_tests", %{}},
     {"run_failed_tests", %{}},
     {"filter_tests", %{"q" => "Dem"}},
     {"toggle_tests", %{"key" => "project"}},
@@ -160,7 +162,7 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
 
   # Stop, the commands of the panel and the agent have tests of their own.
   @not_here ~w(cancel_tests forget_runs git_push git_unstage interrupt keep_run lend load_project
-               load_tests)a
+               load_tests run_tests)a
 
   setup %{conn: conn} do
     Application.put_env(:bt_attach, :workspace_client, Watched)

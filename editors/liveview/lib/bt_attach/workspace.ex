@@ -1090,6 +1090,65 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
+  Start a test run that the workspace keeps (`start-tests`, BT-7497), and answer it as it is now.
+  `of` has the names of the classes, `nil` is all. `run` is as for `run_tests/2`. `program` is
+  `"own"` or `"running"`: whether the tests run in a program of their own or in the workspace.
+
+  The answer is the op's `test_run`, with its `"tests"` as `run_tests/2` has them. When these tests
+  were running already, it is that run, with the `"run"` of the one who started it.
+  """
+  @spec start_tests(String.t(), [String.t()] | nil, String.t()) ::
+          {:ok, map()} | {:error, term()}
+  def start_tests(run, of, program)
+      when is_binary(run) and (is_list(of) or is_nil(of)) and is_binary(program) do
+    params = %{"run" => run, "program" => program}
+    params = if of, do: Map.put(params, "classes", of), else: params
+    kept_run(dispatch_browse("start-tests", params))
+  end
+
+  @doc """
+  The test run with this number: when it is over, or as it is after `wait` milliseconds. As
+  `start_tests/3` answers it.
+  """
+  @spec test_run(pos_integer(), non_neg_integer()) :: {:ok, map()} | {:error, term()}
+  def test_run(number, wait) when is_integer(number) and is_integer(wait),
+    do: kept_run(dispatch_browse("test-runs", %{"number" => number, "wait" => wait}))
+
+  @doc "The last test runs of the workspace, the newest first, without their tests."
+  @spec test_runs() :: {:ok, [map()]} | {:error, term()}
+  def test_runs do
+    case dispatch_browse("test-runs", %{}) do
+      {:value, %{"test_runs" => runs}} when is_list(runs) -> {:ok, nils_in(runs)}
+      {:value, other} -> {:error, {:unexpected_reply, other}}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp kept_run(answer) do
+    case answer do
+      {:value, %{"test_run" => %{"of" => of, "tests" => tests} = run}} ->
+        tests =
+          for test <- tests, do: Map.put(test, "detail", test["error"] || test["reason"] || "")
+
+        {:ok, %{run | "of" => null_to_nil(of), "tests" => tests}}
+
+      {:value, other} ->
+        {:error, {:unexpected_reply, other}}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  Tell `pid` when a test run of the workspace starts, whoever started it: it gets
+  `{:beamtalk_test_run_started, number}` (BT-7497). It ends with `pid`.
+  """
+  def subscribe_test_runs(pid) when is_pid(pid) do
+    rpc(:beamtalk_repl_subscriptions, :subscribe_test_runs, [pid])
+  end
+
+  @doc """
   Load the project's `test/` files into the live image via the `load-tests` op
   (BT-2557) — the test-runner pane's "Load tests" affordance.
 
