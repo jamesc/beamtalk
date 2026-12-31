@@ -79,8 +79,7 @@ It replaces nothing else and never while it could hurt:
 
 Only releases have a published app. With a nightly or a build from source, the
 command opens the app that is installed, else it says how to get one. On Linux
-and Windows it installs nothing: it opens a `beamtalk-desktop` on your `PATH`, on
-Windows also the one that the installer put in its usual place, or says where the
+it installs nothing: it opens a `beamtalk-desktop` on your `PATH`, or says where the
 installer is.
 
 ### What macOS asks
@@ -238,7 +237,7 @@ fits:
 A workspace of a version that doesn't say which it is gets the IDE of your
 installed Beamtalk. The project opens with the IDE that the app brings with it if
 you don't want the download, if none is published for that version (a build from
-source, a nightly other than the one you have installed, Windows), or if the version is older than 0.11.0. The list marks such a
+source, a nightly other than the one you have installed), or if the version is older than 0.11.0. The list marks such a
 project. If the two can't work together, the app refuses and the app says why.
 *Stop and start again* helps if you updated Beamtalk since the project started,
 else *Open in the browser*. The app itself also speaks one version of the
@@ -253,7 +252,7 @@ goes on running. Closing the list only puts it away.
 
 **Quitting** ends these processes for all open projects. On macOS, ⌘Q quits the app;
 without a window it stays in the Dock, and a click there opens the last project
-again. On Linux and Windows the app ends with its last window. Quitting also ends the
+again. On Linux the app ends with its last window. Quitting also ends the
 IDEs that *Open in the browser*
 started, also what is only just starting. If the [coding agent](../beamtalk-ide-agent.md) is in the
 middle of a turn, the app asks first, because closing stops it. It doesn't ask

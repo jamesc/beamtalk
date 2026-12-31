@@ -145,7 +145,7 @@ Code that you save is laid out as `beamtalk fmt` does it, at the project's `line
 
 - **A formatted file stays formatted.** `beamtalk fmt-check` finds nothing in it after a flush. That can move what stands around an edit: a new class method goes before the instance methods, and a removed method takes a blank line with it.
 - **A file that wasn't formatted before** changes only where you edited. Run `beamtalk fmt` to format the rest.
-- **A comment that `fmt` has no place for**, such as one inside an expression, isn't lost. The method, class or definition is saved as you typed it, and a warning names the comment. [Comment positions](beamtalk-tooling.md) lists the places that `fmt` supports.
+- **A comment that `fmt` has no place for**, such as one inside a string interpolation, isn't lost. The method, class or definition is saved as you typed it, and a warning names the comment. [Comment positions](beamtalk-tooling.md) lists the places that `fmt` supports.
 
 ### Ways to Patch
 

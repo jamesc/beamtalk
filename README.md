@@ -260,8 +260,9 @@ It opens with the page of your project. What's in it:
   has a message.
 - **Inspector**: the actors that run, what each holds and how many messages wait; follow a
   reference from object to object and send them messages.
-- **Changes**: what runs but is not on disk yet, to save or undo; and what is to be committed.
-- **Tests**: run one class or all of them, beside the code.
+- **Changes**: what runs but is not on disk yet, to save or undo; and what is to be
+  committed, on a new branch if you like, and pushed.
+- **Tests**: all test classes, the failed ones first; run one, all, or those that failed.
 - **The Workspace panel** beside every page runs code as a chat does and keeps your names.
 
 More in [the IDE guide](docs/deployment/remote-liveview-ide.md#the-screens).
