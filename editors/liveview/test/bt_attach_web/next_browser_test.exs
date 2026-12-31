@@ -141,6 +141,13 @@ defmodule BtAttachWeb.NextBrowserTest do
   defp many_classes(conn),
     do: conn |> type("#class-filter input", "a") |> assert_has(".list", text: "Matches")
 
+  # On a phone the Workspace starts folded.
+  defp open_work(conn) do
+    conn
+    |> evaluate("document.querySelector('.work.folded .fold')?.click()")
+    |> assert_has(".work:not(.folded)")
+  end
+
   # From script: a real click would first scroll the link into view.
   defp follow(conn, selector), do: evaluate(conn, "document.querySelector(`#{selector}`).click()")
 
@@ -629,7 +636,7 @@ defmodule BtAttachWeb.NextBrowserTest do
     conn
     |> refute_has("#conforms-to", timeout: 10_000)
     |> visit("/next/code/String")
-    |> assert_has("#conforms-to", text: "Comparable (in uses:)")
+    |> assert_has("#conforms-to", text: "Comparable (declared)")
     |> type("#class-filter input", "JsonRepr")
     |> assert_has(".item .note", text: "Protocol")
   end
@@ -1011,27 +1018,57 @@ defmodule BtAttachWeb.NextBrowserTest do
     )
   end
 
-  @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
-  test "on a phone the bar has two lines, with numbers on the tabs and a long name", %{conn: conn} do
+  for width <- [320, 390, 447] do
+    @tag browser_context_opts: [viewport: %{width: width, height: 800}]
+    @tag width: width
+    test "on a phone of #{width} pixels the bar has two lines, whatever is in it",
+         %{conn: conn, width: width} do
+      conn
+      |> visit("/next/tests")
+      |> assert_has(".phx-connected .tab.on", text: "Tests")
+      |> evaluate(
+        """
+        (() => {
+          document.querySelector(".project").textContent = "a_project_with_quite_a_long_name"
+          document.querySelectorAll(".tab .count").forEach((e) => e.remove())
+          for (const tab of [...document.querySelectorAll(".tab")].slice(-2))
+            tab.insertAdjacentHTML("beforeend", '<span class="count">23</span>')
+          // As for someone who may only look.
+          document.querySelector(".phone")
+            .insertAdjacentHTML(
+              "afterend",
+              '<span class="mute small">Look only</span><form><button class="link">Log out</button></form>'
+            )
+          const bar = document.querySelector(".bar")
+          const seen = [...bar.querySelectorAll(".project, .tab, .btn")].filter((e) => e.checkVisibility())
+          const lines = seen.map((e) => e.getBoundingClientRect()).map((r) => r.top + r.height / 2)
+          const apart = lines.sort((a, b) => a - b).filter((y, i) => i === 0 || y - lines[i - 1] > 9)
+          return [apart.length, bar.scrollWidth <= bar.clientWidth, window.innerWidth]
+        })()
+        """,
+        &assert(&1 == [2, true, width])
+      )
+    end
+  end
+
+  @tag browser_context_opts: [viewport: %{width: 320, height: 800}]
+  test "the open tab stays in view when the numbers on the tabs grow", %{conn: conn} do
+    seen = """
+    new Promise((done) => setTimeout(() => {
+      const [tabs, tab] = [".tabs", ".tab.on"].map((e) => document.querySelector(e).getBoundingClientRect())
+      done(tab.left >= tabs.left - 1 && tab.right <= tabs.right + 1)
+    }, 300))
+    """
+
     conn
     |> visit("/next/tests")
     |> assert_has(".phx-connected .tab.on", text: "Tests")
-    |> evaluate(
-      """
-      (() => {
-        document.querySelector(".project").textContent = "a_project_with_quite_a_long_name"
-        document.querySelectorAll(".tab .count").forEach((e) => e.remove())
-        for (const tab of [...document.querySelectorAll(".tab")].slice(-2))
-          tab.insertAdjacentHTML("beforeend", '<span class="count">23</span>')
-        const bar = document.querySelector(".bar")
-        const seen = [...bar.querySelectorAll(".project, .tab, .btn")].filter((e) => e.checkVisibility())
-        const lines = seen.map((e) => e.getBoundingClientRect()).map((r) => r.top + r.height / 2)
-        const apart = lines.sort((a, b) => a - b).filter((y, i) => i === 0 || y - lines[i - 1] > 9)
-        return [apart.length, bar.scrollWidth <= bar.clientWidth, window.innerWidth]
-      })()
-      """,
-      &assert(&1 == [2, true, 390])
-    )
+    |> evaluate(seen, &assert/1)
+    |> evaluate("""
+      document.querySelector(".tab")
+        .insertAdjacentHTML("beforeend", '<span class="count">123456789</span>')
+    """)
+    |> evaluate(seen, &assert/1)
   end
 
   # Texts for screen readers are placed, and once made the window longer from far down in a
@@ -1088,7 +1125,8 @@ defmodule BtAttachWeb.NextBrowserTest do
         conn ->
           conn
           |> visit(path)
-          |> assert_has(".phx-connected #work-cm .cm-content")
+          |> assert_has(".phx-connected .work")
+          |> open_work()
           |> evaluate(scrolled, fn found ->
             assert %{"seen" => seen, "window" => 0, "loose" => []} = found, path
             assert seen == Enum.map(panes, &[&1, true, 0]), path
@@ -1103,12 +1141,20 @@ defmodule BtAttachWeb.NextBrowserTest do
 
     conn
     |> visit("/next/code/Collection")
-    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> assert_has(".phx-connected .work.folded")
+    |> evaluate(high, &assert(&1 < 50))
+    |> open_work()
     |> evaluate(high, &assert(&1 < 250))
     |> type("#work-cm .cm-content", "3 + 4")
     |> press("#work-cm .cm-content", "Control+Enter")
     |> assert_has(".entry .value", text: "7")
     |> evaluate(high, &assert(&1 > 300))
+    # Open while one goes on, and folded again in a page that is loaded.
+    |> follow(".tab[href='/next/changes']")
+    |> assert_has(".tab.on", text: "Changes")
+    |> assert_has(".work:not(.folded)")
+    |> visit("/next/changes")
+    |> assert_has(".phx-connected .work.folded")
   end
 
   test "a test class runs by keyboard, and a double click does not stop it", %{conn: conn} do
@@ -1184,6 +1230,17 @@ defmodule BtAttachWeb.NextBrowserTest do
       })
       """
 
+      told = """
+      (() => {
+        const told = document.querySelector("#look .slot:nth-of-type(2) .told")
+        const text = document.createRange()
+        text.selectNodeContents(told)
+        const box = told.getBoundingClientRect()
+        const first = [...text.getClientRects()].find((line) => line.width > 20)
+        return first.top >= box.top - 1 && first.bottom <= box.bottom + 1
+      })()
+      """
+
       seen = fn [long_one, short_one] ->
         assert [false, false, true, ^long] = long_one
         assert [true, false, true, "NextFuse"] = short_one
@@ -1203,7 +1260,8 @@ defmodule BtAttachWeb.NextBrowserTest do
 
       conn
       |> visit("/next/objects")
-      |> assert_has(".phx-connected #work-cm .cm-content")
+      |> assert_has(".phx-connected .work")
+      |> open_work()
       |> type("#work-cm .cm-content", "Error subclass: #{error}")
       |> press("#work-cm .cm-content", "Shift+Enter")
       |> type("#work-cm .cm-content", "  volts => 230")
@@ -1214,6 +1272,10 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> then(&if width < 700, do: click(&1, ".bar .phone", "List"), else: &1)
       |> assert_has("#ended-list .item:nth-of-type(2)", text: "NextFuse")
       |> evaluate(rows, seen)
+      # The overview says why, in the lines that can be seen.
+      |> then(&if width < 700, do: click(&1, ".bar .phone", "Close list"), else: &1)
+      |> assert_has(".body:not(.list-open) #look .slot:nth-of-type(2) .told")
+      |> evaluate(told, &assert(&1))
     end
   end
 
@@ -1408,7 +1470,8 @@ defmodule BtAttachWeb.NextBrowserTest do
       conn =
         conn
         |> visit("/next")
-        |> assert_has(".phx-connected #box")
+        |> assert_has(".phx-connected .work.folded")
+        |> open_work()
         |> to_agent()
         |> type("#agent-in", ~s(mcp evaluate {"code": "6 * 7"}))
         |> press("#agent-in", "Enter")
@@ -1447,7 +1510,7 @@ defmodule BtAttachWeb.NextBrowserTest do
         :ok = BtAttach.Agent.Conversation.set_mode(:auto)
 
         # The page connects to the workspace.
-        conn = conn |> visit("/next") |> assert_has(".phx-connected #box")
+        conn = conn |> visit("/next") |> assert_has(".phx-connected .work") |> open_work()
         session = BtAttach.Workspace.start_session(class)
         {:ok, _, _, _} = BtAttach.Workspace.eval(session, "Object subclass: #{class}")
 
@@ -1476,6 +1539,36 @@ defmodule BtAttachWeb.NextBrowserTest do
         |> visit("/next/changes?turn=" <> undone_turn())
         |> assert_has("#of-question", text: "1 change in #{class}, undone")
       end
+    end
+
+    test "the undo of a single change is put back with one click", %{conn: conn} do
+      class = "SingleUndo#{System.unique_integer([:positive])}"
+      conn = conn |> visit("/next") |> assert_has(".phx-connected #box")
+      session = BtAttach.Workspace.start_session(class)
+      {:ok, _, _, _} = BtAttach.Workspace.eval(session, "Object subclass: #{class}")
+
+      on_exit(fn ->
+        BtAttach.Workspace.eval(session, "#{class} removeFromSystem")
+        BtAttach.Workspace.close_session(session)
+      end)
+
+      for body <- ["1", "2"] do
+        code = ~s(#{class} compile: #one source: "one => #{body}")
+        {:ok, _, _, _} = BtAttach.Workspace.eval(session, code)
+      end
+
+      change = ~s{.change[data-from="the change to #{class} » one"]}
+
+      conn
+      |> visit("/next/changes")
+      |> assert_has(change)
+      |> click(change <> " button[phx-click=undo]")
+      |> assert_has("[role=status]", text: "Undone: #{class} » one.")
+      |> refute_has(change <> " .diff", text: "one => 2")
+      |> click("#put-back")
+      |> assert_has("[role=status]", text: "Put back: #{class} » one.")
+      |> assert_has(change <> " .diff", text: "one => 2")
+      |> refute_has("#put-back")
     end
 
     test "a question that failed is asked again from under its failure", %{conn: conn} do
@@ -1518,7 +1611,8 @@ defmodule BtAttachWeb.NextBrowserTest do
 
       conn
       |> visit("/next/code/Collection")
-      |> assert_has(".phx-connected #box")
+      |> assert_has(".phx-connected .work.folded")
+      |> open_work()
       |> to_agent()
       |> evaluate(
         """
@@ -1554,7 +1648,8 @@ defmodule BtAttachWeb.NextBrowserTest do
     test "a picture and a long question leave the button in a phone on its side", %{conn: conn} do
       conn
       |> visit("/next/code/Collection")
-      |> assert_has(".phx-connected #box")
+      |> assert_has(".phx-connected .work.folded")
+      |> open_work()
       |> to_agent()
       |> evaluate(
         """
@@ -1590,7 +1685,8 @@ defmodule BtAttachWeb.NextBrowserTest do
 
       conn
       |> visit("/next")
-      |> assert_has(".phx-connected #box")
+      |> assert_has(".phx-connected .work.folded")
+      |> open_work()
       |> evaluate(height, &assert(&1 < 250))
       |> to_agent()
       |> type("#agent-in", ~s(mcp evaluate {"code": "#{code}"}))
@@ -1603,6 +1699,15 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> evaluate("document.querySelector('.may button.link').click()")
       |> assert_has(".may button", text: "Allow once")
       |> evaluate(seen, &assert(&1 == [8, true]))
+      # It opens by itself, at the question, and stays folded once it was folded.
+      |> visit("/next/code/Collection")
+      |> assert_has(".phx-connected .work:not(.folded) .may")
+      |> evaluate(seen, &assert(&1 == [8, true]))
+      |> click(".work .fold", "Workspace")
+      |> assert_has(".work.folded .count", text: "1")
+      |> follow(".tab[href='/next/changes']")
+      |> assert_has(".tab.on", text: "Changes")
+      |> assert_has(".work.folded")
       # Below the class list, too, that is open over a closed page.
       |> visit("/next/code/Collection?page=closed")
       |> assert_has(".phx-connected .body.shut .may")
@@ -1610,6 +1715,75 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> click(".bar .phone", "Classes")
       |> assert_has(".body.shut.list-open .may")
       |> evaluate(height, &assert(&1 == 560))
+    end
+
+    @tag browser_context_opts: [viewport: %{width: 320, height: 568}]
+    test "on a phone the page is not seen through a Workspace that takes all its room",
+         %{conn: conn} do
+      conn
+      |> visit("/next/code/Collection")
+      |> assert_has(".phx-connected .work.folded")
+      |> open_work()
+      |> evaluate(
+        """
+        (() => {
+          const work = document.querySelector(".work")
+          work.classList.remove("fresh")
+          work.style.height = "600px"
+          const page = document.getElementById("page")
+          page.scrollTop = 0
+          return [...page.querySelectorAll("h1, .shutter > *")].map((e) => {
+            const r = e.getBoundingClientRect()
+            return work.contains(document.elementFromPoint(r.left + r.width / 2, r.top + 10))
+          })
+        })()
+        """,
+        &assert(&1 == [true, true])
+      )
+    end
+
+    @tag browser_context_opts: [viewport: %{width: 390, height: 800}]
+    test "on a phone a question is in view also for someone who had scrolled up", %{conn: conn} do
+      ask = fn code -> ~s(mcp evaluate {"code": "#{code}"}) end
+
+      conn =
+        conn
+        |> visit("/next")
+        |> assert_has(".phx-connected .work.folded")
+        |> open_work()
+        |> to_agent()
+        |> type("#agent-in", ask.(Enum.map_join(1..60, "\\n", &"#{&1} printString")))
+        |> press("#agent-in", "Enter")
+        |> is_asked("1 printString")
+        |> evaluate("document.querySelector('.may form button').click()")
+        |> refute_has(".ask.may")
+        |> assert_has("#agent-send")
+        |> evaluate(
+          "(({ scrollHeight, clientHeight }) => scrollHeight - clientHeight)(document.getElementById('work-log'))",
+          &assert(&1 > 100)
+        )
+        |> evaluate("document.getElementById('work-log').scrollTop = 0")
+        |> evaluate(
+          "new Promise((done) => setTimeout(() => done(document.getElementById('work-log').scrollTop), 300))",
+          &assert(&1 == 0)
+        )
+        |> click(".work .fold", "Workspace")
+        |> assert_has(".work.folded")
+
+      :ok = BtAttach.Agent.Conversation.ask(ask.("6 * 7"))
+
+      conn
+      |> assert_has(".work:not(.folded) .may .bt-code", text: "6 * 7", timeout: 40_000)
+      |> evaluate(
+        """
+        new Promise((resolve) => setTimeout(() => {
+          const log = document.getElementById("work-log").getBoundingClientRect()
+          const ask = document.querySelector(".ask.may").getBoundingClientRect()
+          resolve(ask.top >= log.top && ask.bottom <= log.bottom + 1)
+        }, 600))
+        """,
+        &assert(&1 == true)
+      )
     end
 
     test "only the Beamtalk in an answer is coloured", %{conn: conn} do
@@ -1997,7 +2171,8 @@ defmodule BtAttachWeb.NextBrowserTest do
     defp inspecting(conn) do
       conn
       |> visit("/next")
-      |> assert_has(".phx-connected #work-cm .cm-content")
+      |> assert_has(".phx-connected .work")
+      |> open_work()
       |> type("#work-cm .cm-content", "held := #(41, #(2, 3), #ok)")
       # A finger has no Enter that runs.
       |> click("#work-run")
@@ -2047,8 +2222,8 @@ defmodule BtAttachWeb.NextBrowserTest do
       |> assert_has(".said.step .given", text: "2")
       # It is not among the person's names.
       |> visit("/next/objects")
-      |> assert_has(".phx-connected #named", text: "held")
-      |> refute_has("#named", text: "asked_")
+      |> assert_has(".phx-connected #values", text: "held")
+      |> refute_has("#values", text: "asked_")
     end
 
     @tag browser_context_opts: [viewport: %{width: 390, height: 800}, has_touch: true]

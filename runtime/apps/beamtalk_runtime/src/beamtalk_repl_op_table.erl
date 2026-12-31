@@ -82,10 +82,18 @@ ops() ->
         e(<<"run-entry">>, ?WS, [<<"class">>, <<"selector">>], [<<"args">>], always, change),
         e(<<"interrupt">>, beamtalk_repl_ops_actors, [], [<<"target">>], always, change),
         %% --- Editor support ---
-        e(<<"complete">>, beamtalk_repl_ops_dev, [<<"code">>], [<<"cursor">>], always, read),
+        %% `class` + `side` (`instance` | `class`), sent together, give `self` its type:
+        %% in a method that is edited, and in a message to an object without a name.
+        e(
+            <<"complete">>,
+            beamtalk_repl_ops_dev,
+            [<<"code">>],
+            [<<"cursor">>, <<"class">>, <<"side">>],
+            always,
+            read
+        ),
         %% Live-image hover docs; optional `before`/`suffix` resolve keyword
-        %% selectors; `class` + `side` (`instance` | `class`), sent together by
-        %% method editors, give `self` its type.
+        %% selectors; `class` + `side` as for `complete`.
         e(
             <<"hover">>,
             beamtalk_repl_ops_dev,

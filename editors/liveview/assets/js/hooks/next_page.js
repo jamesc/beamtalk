@@ -16,6 +16,15 @@ export const NextPage = {
     giveTyped(this)
   },
 
+  // On a phone the tabs can be wider than the window. The one that is open is in view, also
+  // when the number on a tab before it or on itself grows. Moved by hand they stay.
+  showTab() {
+    const tab = this.el.querySelector(".tab.on")
+    const place = tab && `${tab.id || tab.getAttribute("href")} ${tab.offsetLeft} ${tab.offsetWidth}`
+    if (place !== this.tabPlace) tab?.scrollIntoView({ block: "nearest", inline: "nearest" })
+    this.tabPlace = place
+  },
+
   mounted() {
     giveTyped(this)
     let queued = false
@@ -26,6 +35,7 @@ export const NextPage = {
         queued = false
         giveCommit(this)
         paint(this.el)
+        this.showTab()
         // After a step back or forward, once the page it asked the server for is there.
         // Until then something else may change, such as what the agent writes.
         if (this.back != null) {
@@ -53,6 +63,8 @@ export const NextPage = {
     this.handleEvent("work_open", ({ open }) => {
       const work = open ? "open" : "folded"
       document.documentElement.dataset.work = work
+      // A narrow window always starts folded.
+      if (window.btNarrow()) return
       try {
         window.localStorage.setItem("bt.next.work", work)
       } catch {}
@@ -64,6 +76,7 @@ export const NextPage = {
     // What opens has no colours yet. The event does not bubble.
     this.el.addEventListener("toggle", repaint, true)
     paint(this.el)
+    this.showTab()
 
     this.onCopy = (event) => {
       const text = copied(document.getSelection())
@@ -164,6 +177,8 @@ function list() {
 }
 
 function start() {
+  // The actor that is opened may be far down in what runs.
+  document.querySelector("#running .item.on, #alone .item.on")?.scrollIntoView({ block: "nearest" })
   const open = document.getElementById("open-method")
   const line = document.getElementById("marked-line")
   if (open) open.closest(".sec").scrollIntoView({ block: "nearest" })

@@ -43,7 +43,10 @@ Completion and hover engines behind the developer read-surface ops (ADR 0085): k
 
 -export([
     get_completions/1,
-    get_context_completions/1, get_context_completions/2, get_context_completions/3,
+    get_context_completions/1,
+    get_context_completions/2,
+    get_context_completions/3,
+    get_context_completions/4,
     hover_docs/5
 ]).
 
@@ -145,12 +148,20 @@ declarations (ADR 0108 Phase 8), threaded in by the
 behaves exactly like `get_context_completions/2`.
 """.
 -spec get_context_completions(binary(), map(), [binary()]) -> [binary()].
-get_context_completions(<<>>, _Bindings, _AliasNames) ->
+get_context_completions(Line, Bindings, AliasNames) ->
+    get_context_completions(Line, Bindings, AliasNames, undefined).
+
+-doc """
+`get_context_completions/3` where `self` is an instance of a class, or the class: in a
+method that is edited, and in a message to an object that has no name.
+""".
+-spec get_context_completions(binary(), map(), [binary()], self_context()) -> [binary()].
+get_context_completions(<<>>, _Bindings, _AliasNames, _SelfCtx) ->
     [];
-get_context_completions(Line, Bindings, AliasNames) when is_binary(Line) ->
+get_context_completions(Line, Bindings, AliasNames, SelfCtx) when is_binary(Line) ->
     case re:run(Line, ?PACKAGE_NAME, [{capture, all_but_first, binary}]) of
         {match, [Prefix]} -> package_names(Prefix);
-        nomatch -> context_completions(Line, Bindings, AliasNames)
+        nomatch -> context_completions(Line, Bindings, AliasNames, SelfCtx)
     end.
 
 %% The loaded packages, inside the String of `Package classes:` or `Package named:`.
@@ -162,8 +173,8 @@ package_names(Prefix) ->
         binary:longest_common_prefix([Name, Prefix]) =:= byte_size(Prefix)
     ].
 
--spec context_completions(binary(), map(), [binary()]) -> [binary()].
-context_completions(Line, Bindings, AliasNames) ->
+-spec context_completions(binary(), map(), [binary()], self_context()) -> [binary()].
+context_completions(Line, Bindings, AliasNames, SelfCtx) ->
     Parsed = beamtalk_repl_editor_context:parse_receiver_and_prefix(Line),
     case type_annotation_prefix(Parsed) of
         {true, TypePrefix} ->
@@ -175,18 +186,18 @@ context_completions(Line, Bindings, AliasNames) ->
                     get_completions(Prefix);
                 {expression, ReceiverExpr, Prefix} ->
                     %% Multi-token receiver expression — resolve via chain type inference
-                    case resolve_chain_type(ReceiverExpr, Bindings) of
+                    case resolve_chain_type(ReceiverExpr, Bindings, SelfCtx) of
                         {ok, ClassName, class} -> complete_class_methods(ClassName, Prefix);
                         {ok, ClassName, instance} -> complete_instance_methods(ClassName, Prefix);
                         undefined -> []
                     end;
                 {Receiver, <<>>} ->
                     %% Empty prefix with receiver (e.g., "Integer ") — return all methods
-                    MethodSelectors = get_methods_for_receiver(Receiver, Bindings),
+                    MethodSelectors = get_methods_for_receiver(Receiver, Bindings, SelfCtx),
                     lists:usort([atom_to_binary(S, utf8) || S <- MethodSelectors]);
                 {Receiver, Prefix} ->
                     %% Receiver with prefix — look up methods filtered by prefix
-                    MethodSelectors = get_methods_for_receiver(Receiver, Bindings),
+                    MethodSelectors = get_methods_for_receiver(Receiver, Bindings, SelfCtx),
                     lists:usort([
                         atom_to_binary(S, utf8)
                      || S <- MethodSelectors,
@@ -419,11 +430,12 @@ When the unary tokenizer fails, tries the binary/mixed tokenizer.
 When both tokenizers fail (e.g. parenthesised subexpressions, keyword sends
 mid-chain), falls back to compiler-based type resolution (ADR 0045 Option C).
 """.
--spec resolve_chain_type(binary(), map()) -> {ok, atom(), instance | class} | undefined.
-resolve_chain_type(Expr, Bindings) ->
+-spec resolve_chain_type(binary(), map(), self_context()) ->
+    {ok, atom(), instance | class} | undefined.
+resolve_chain_type(Expr, Bindings, SelfCtx) ->
     case beamtalk_repl_editor_context:tokenise_send_chain(Expr) of
         {ok, ReceiverToken, Selectors} ->
-            case classify_receiver(ReceiverToken, Bindings) of
+            case classify_receiver(ReceiverToken, Bindings, SelfCtx) of
                 {instance, ClassName} ->
                     beamtalk_repl_editor_context:walk_chain(ClassName, Selectors);
                 {class, ClassName} ->
@@ -435,7 +447,7 @@ resolve_chain_type(Expr, Bindings) ->
             %% Try binary/mixed chain tokenizer before the compiler port.
             case beamtalk_repl_editor_context:tokenise_binary_chain(Expr) of
                 {ok, ReceiverToken, Hops} ->
-                    case classify_receiver(ReceiverToken, Bindings) of
+                    case classify_receiver(ReceiverToken, Bindings, SelfCtx) of
                         {instance, ClassName} ->
                             beamtalk_repl_editor_context:walk_mixed_chain(ClassName, Hops);
                         {class, ClassName} ->
@@ -449,6 +461,13 @@ resolve_chain_type(Expr, Bindings) ->
                     resolve_type_via_compiler(Expr)
             end
     end.
+
+-ifdef(TEST).
+-doc false.
+-spec resolve_chain_type(binary(), map()) -> {ok, atom(), instance | class} | undefined.
+resolve_chain_type(Expr, Bindings) ->
+    resolve_chain_type(Expr, Bindings, undefined).
+-endif.
 
 -doc """
 Compiler-based type resolution fallback for complex expressions.
@@ -530,9 +549,9 @@ For class-name receivers (uppercase), returns only class-side methods (via hiera
 walk). Instance methods are excluded — they cannot be called on the class object.
 For instance receivers (literals, bindings), returns instance methods.
 """.
--spec get_methods_for_receiver(binary(), map()) -> [atom()].
-get_methods_for_receiver(Receiver, Bindings) when is_binary(Receiver) ->
-    case classify_receiver(Receiver, Bindings) of
+-spec get_methods_for_receiver(binary(), map(), self_context()) -> [atom()].
+get_methods_for_receiver(Receiver, Bindings, SelfCtx) when is_binary(Receiver) ->
+    case classify_receiver(Receiver, Bindings, SelfCtx) of
         undefined ->
             [];
         {class, ClassName} ->

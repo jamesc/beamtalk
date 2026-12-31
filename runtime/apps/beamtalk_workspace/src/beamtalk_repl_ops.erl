@@ -125,11 +125,13 @@ dist-attached clients consume the live terms directly without any JSON step.
     attach_session/2,
     session_bindings/1,
     session_bind/3,
+    session_send/3,
     lend/2,
     keep_run/1,
     kept_runs/0,
     forget_runs/0,
     crashes/0,
+    running/1,
     session_alive/1,
     session_count/0,
     with_warnings/2,
@@ -362,6 +364,23 @@ session_bind(SessionPid, Name, Value) when is_pid(SessionPid), is_binary(Name) -
     ).
 
 -doc """
+Send a message to a live term in a session, as `eval` does with a name of the term in
+front: for the Inspector, whose page shows an object that may have no name. None is made.
+`Message` is the text of the message, `at: 1 put: x`, in which the session's names mean
+what they always do. The result is that of `eval`.
+
+Term-only, like `session_bind/3`. Refused where `eval` is.
+""".
+-spec session_send(pid(), term(), binary()) -> op_result().
+session_send(SessionPid, Receiver, Message) when is_pid(SessionPid), is_binary(Message) ->
+    with_formatted_text(
+        case beamtalk_capability:check(<<"eval">>) of
+            ok -> beamtalk_repl_ops_eval:send(SessionPid, Receiver, Message);
+            {error, Err} -> {error, Err}
+        end
+    ).
+
+-doc """
 Lend live terms to the IDE's agent, each under a name that the IDE made, for as long as
 the process `Owner` lives (ADR 0169, BT-7371): `beamtalk_workspace_lent_names`.
 
@@ -401,6 +420,17 @@ Term-only, for the IDE's Inspector: not an operation of the REPL's protocol, so 
 -spec crashes() -> beamtalk_workspace_crashes:crashes() | {error, unavailable}.
 crashes() ->
     beamtalk_workspace_crashes:list().
+
+-doc """
+What runs, for the list and the overview of the IDE's Inspector (BT-7572):
+`beamtalk_workspace_running`.
+
+Term-only, as `crashes/0`: `actors` and `process-tree` are the operations for other clients.
+The scope `system` shows the whole node, which is for owners, as `process-tree-system` is.
+""".
+-spec running(default | system) -> beamtalk_workspace_running:running().
+running(Scope) ->
+    beamtalk_workspace_running:read(Scope).
 
 -spec is_variable_name(binary()) -> boolean().
 is_variable_name(Name) ->

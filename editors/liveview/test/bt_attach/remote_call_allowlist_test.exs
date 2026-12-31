@@ -89,12 +89,17 @@ defmodule BtAttach.RemoteCallAllowlistTest do
     {:beamtalk_repl_ops, :session_bindings, :operation_layer, :permanent},
     {:beamtalk_repl_ops, :session_bind, :operation_layer, :permanent},
     {:beamtalk_repl_ops, :session_alive, :operation_layer, :permanent},
+    # As `session_bind`: the object is a live term, which no parameter of a wire op can be
+    # (BT-7578).
+    {:beamtalk_repl_ops, :session_send, :operation_layer, :permanent},
 
     # Lending an object to the agent: it is a term of the Inspector (BT-7371).
     {:beamtalk_repl_ops, :lend, :operation_layer, :permanent},
 
     # No wire op, so that `beamtalk-mcp` is not offered it (BT-7386).
     {:beamtalk_repl_ops, :crashes, :operation_layer, :permanent},
+    # Nor this one, which brings live pids along (BT-7572).
+    {:beamtalk_repl_ops, :running, :operation_layer, :permanent},
 
     # What a person ran is for no other client, so there is no operation (BT-7376).
     {:beamtalk_repl_ops, :keep_run, :operation_layer, :permanent},

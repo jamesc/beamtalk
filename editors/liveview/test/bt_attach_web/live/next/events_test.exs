@@ -89,6 +89,7 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"work_near", %{"id" => "1", "name" => "size"}},
     {"work_clear", %{}},
     {"work_fold", %{}},
+    {"work_show", %{}},
     {"box_switch", %{}},
     {"box", %{"mode" => "run"}},
     {"run_said", %{"id" => "1"}},
@@ -103,7 +104,6 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"keep_object", %{}},
     {"ask_stop_object", %{}},
     {"stop_object", %{}},
-    {"refresh", %{}},
     {"clear_transcript", %{}}
   ]
 
@@ -151,8 +151,13 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"/next/code/Counter/instance/increment", @code},
     {"/next/code/Counter", @panel},
     {"/next/objects/c", @object},
-    {"/next/objects/0.901.0", [{"name_object", %{"name" => "d"}}]},
-    {"/next/processes", [{"system_processes", %{}}]},
+    {"/next/objects/0.901.0", [{"name_object", %{"name" => "d"}}, {"replace_name", %{}}]},
+    {"/next/objects",
+     [
+       {"system_processes", %{}},
+       {"find_running", %{"q" => "c"}},
+       {"toggle_running", %{"key" => "/Counter"}}
+     ]},
     {"/next/changes", @changes},
     {"/next/tests", @tests},
     {"/next/transcript", [{"settings", %{}}]}

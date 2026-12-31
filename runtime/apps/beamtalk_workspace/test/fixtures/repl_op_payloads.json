@@ -906,6 +906,11 @@
         ],
         "value": {
           "reverted": 3,
+          "put_back": [
+            4,
+            5,
+            7
+          ],
           "left": [
             {
               "class": "Counter",
@@ -927,7 +932,10 @@
         ],
         "value": {
           "class": "Counter",
-          "selector": "increment"
+          "selector": "increment",
+          "put_back": [
+            7
+          ]
         }
       }
     },
@@ -1569,9 +1577,9 @@
     "profile": "`{value, Map}`: `value`, `wall_ms` and `methods`, the rows flat scalar maps (the `beamtalk_tracing:profile_json/1` document, with the block's value added); the MCP `profile` tool is the one client that decodes it.",
     "recheck-image": "Same `{ok, Value, Output, Warnings}` encoder as `eval`: the value is the one the Beamtalk message answers.",
     "reload-class": "Same `{ok, Value, Output, Warnings}` encoder as `eval`: the value is the one the Beamtalk message answers.",
-    "remove-class": "Same `{value, Map}` of scalars as `revert-method`, which pins it; `flushable` is a boolean.",
-    "rename-class": "Same `{value, Map}` of scalars as `revert-method`, which pins it.",
-    "rename-method": "Same `{value, Map}` of scalars as `revert-method`, which pins it.",
+    "remove-class": "Same `{value, Map}` of scalars as `save-class`, which pins it; `flushable` is a boolean.",
+    "rename-class": "Same `{value, Map}` of scalars as `save-class`, which pins it.",
+    "rename-method": "Same `{value, Map}` of scalars as `save-class`, which pins it.",
     "run-entry": "WebSocket transport op: streams `out` chunks and ends with the same `done` reply as an async `eval` (`eval`, `eval/script_exit`); `beamtalk_ws_handler` writes it, not `beamtalk_repl_ops:encode/2`.",
     "save-native-source": "`{value, Map}` of scalars (the saved path).",
     "save-section": "`{value, Map}` of scalars (the saved path and class).",

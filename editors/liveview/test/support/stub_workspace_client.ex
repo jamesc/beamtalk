@@ -39,9 +39,11 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # BT-5204: the opts of the most recent `flush/1`, so a test can
               # assert the scope and confirmation the caller sent.
               last_flush_opts: nil,
-              # BT-5825: the process trees, seeded by `put_tree/3`.
-              trees: %{},
+              # BT-5825: the supervision tree, seeded by `put_tree/1`.
+              tree: [],
               tree_truncated: false,
+              # BT-7572: what runs, by scope, seeded by `put_running/2`.
+              what_runs: %{},
               # BT-5791: whether `change_history/0` reports the pending view cut.
               changes_truncated: false,
               # BT-5206: warnings the next `save_method/4` replies with (nil = none).
@@ -216,18 +218,63 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper: `actors` answers this error, or as ever after `nil`."
   def fail_actors(error), do: put(:actors_failure, error)
 
-  # BT-5825: the Processes pane's supervision tree (per scope).
-  def supervision_tree, do: tree("default")
-  def system_supervision_tree, do: tree("system")
+  # BT-7572: what runs. Without `put_running/2` it is the actors of `put_actors/1`, which no
+  # supervisor has started.
+  def running, do: running(:default)
+  def running_system, do: running(:system)
 
-  defp tree(scope) do
-    record({:supervision_tree, scope})
-    {:ok, Map.get(get(:trees) || %{}, scope, []), get(:tree_truncated) == true}
+  defp running(scope) do
+    record({:running, scope})
+
+    with nil <- failure(get(:running_failure)),
+         nil <- get(:actors_failure),
+         do: {:ok, get(:what_runs)[scope] || alone(get(:actors) || [])}
   end
 
-  @doc "Test helper (BT-5825): seed the rows `supervision_tree(scope)` answers."
-  def put_tree(scope, rows, truncated \\ false) when is_list(rows) do
-    update(:trees, fn trees -> Map.put(trees || %{}, scope, rows) end)
+  defp failure(late) when is_function(late, 0), do: late.()
+  defp failure(error), do: error
+
+  defp alone(actors) do
+    rows =
+      for actor <- actors do
+        %{kind: :actor, parent: :null, name: :null, memory: 3000, place: :null, doing: :null}
+        |> Map.merge(%{queue_depth: 0, waits: Map.get(actor, :queue_depth, 0) > 0})
+        |> Map.merge(actor)
+      end
+
+    counted(rows)
+  end
+
+  # As `beamtalk_workspace_running` puts it together.
+  defp counted(rows) do
+    own = for %{kind: :actor, system: false} = row <- rows, do: row
+    texts = fn rows -> Enum.map(rows, & &1.pid_text) end
+
+    %{
+      rows: rows,
+      actors: length(own),
+      memory: own |> Enum.map(& &1.memory) |> Enum.sum(),
+      look: own |> Enum.filter(& &1.waits) |> Enum.sort_by(&(-&1.queue_depth)) |> texts.(),
+      most_memory: own |> Enum.sort_by(&(-&1.memory)) |> Enum.take(5) |> texts.()
+    }
+  end
+
+  @doc "Test helper (BT-7572): seed the rows that `running/0` answers, or with `:system` `running_system/0`."
+  def put_running(rows, scope \\ :default) when is_list(rows),
+    do: update(:what_runs, &Map.put(&1, scope, counted(rows)))
+
+  @doc "Test helper: `running` answers this error or what this function returns, or as ever after `nil`."
+  def fail_running(error), do: put(:running_failure, error)
+
+  # BT-5825: the supervision tree, as the tests of a class read it.
+  def supervision_tree do
+    record({:supervision_tree, "default"})
+    {:ok, get(:tree), get(:tree_truncated)}
+  end
+
+  @doc "Test helper (BT-5825): seed the rows `supervision_tree/0` answers."
+  def put_tree(rows, truncated \\ false) when is_list(rows) do
+    put(:tree, rows)
     put(:tree_truncated, truncated)
   end
 
@@ -287,7 +334,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper: the four-element reply every later `eval/2` gives."
   def put_eval_result(reply) when tuple_size(reply) == 4, do: put(:eval_result, reply)
 
-  @doc "Test helper: the reply `eval/2` gives for each of these texts."
+  @doc "Test helper: the reply `eval/2` or `send_message/3` gives for each of these texts."
   def put_eval_results(replies) when is_map(replies), do: put(:eval_results, replies)
 
   @doc """
@@ -298,7 +345,11 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def clear_defined_classes, do: put(:defined_classes, MapSet.new())
 
   def list_bindings(pid) when is_pid(pid) do
-    if get(:fail_bindings), do: {:error, :unreachable}, else: get(:bindings) || []
+    case get(:fail_bindings) do
+      fail when is_function(fail) -> fail.()
+      true -> {:error, :unreachable}
+      _ -> get(:bindings) || []
+    end
   end
 
   def name_term(pid, name, term) when is_pid(pid) do
@@ -313,6 +364,16 @@ defmodule BtAttachWeb.StubWorkspaceClient do
         refused
     end
   end
+
+  def send_message(pid, term, message) when is_pid(pid) do
+    record({:send_message, term, message})
+
+    get(:too_old_to_send) || Map.get(get(:eval_results) || %{}, message) || get(:eval_result) ||
+      {:ok, "stub-result", "", []}
+  end
+
+  @doc "Test helper: a workspace that can't send a message to an object without a name."
+  def too_old_to_send, do: put(:too_old_to_send, {:error, :workspace_too_old, "", []})
 
   def lend(owner, lent) when is_pid(owner) do
     record({:lend, lent})
@@ -342,9 +403,10 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc """
   Test helper (BT-2619): force `list_bindings/1` to return `{:error, :unreachable}`
   so a test can drive the bindings push-refresh ERROR path (the "errored early push
-  must not lock out a successful mount fold" edge case).
+  must not lock out a successful mount fold" edge case). A function is called for the reply.
   """
-  def fail_bindings(flag) when is_boolean(flag), do: put(:fail_bindings, flag)
+  def fail_bindings(fail) when is_boolean(fail) or is_function(fail, 0),
+    do: put(:fail_bindings, fail)
 
   # BT-2634: a supervisor's inspection content is its children / supervision tree
   # (drillable child handles), not actor instance vars. The stub keys variants off
@@ -787,7 +849,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       before ++ Enum.drop(rest, 1)
     end)
 
-    {:ok, class}
+    # As in the workspace, only an edit of a method can be put back.
+    {:ok, class,
+     if(selector =~ ~r/^(new-class|class-def|re(name|move)-class)$/, do: [], else: [7])}
   end
 
   # Rows by an agent go, except the ones `put_left/1` says were left alone.
@@ -802,8 +866,11 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
     if get(:revert_unanswered),
       do: {:error, {:unreachable, :timeout}},
-      else: {:ok, length(seqs) - length(left), left}
+      else: {:ok, length(seqs) - length(left), left, get(:undone) || seqs}
   end
+
+  @doc "Test helper: which entries `revert_entries/1` says it undid, if not all."
+  def put_undone(seqs), do: put(:undone, seqs)
 
   def put_back_entries(seqs) do
     record({:put_back_entries, seqs})
@@ -1926,7 +1993,10 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc "Test helper: seed the classes `symbol_index/1` answers."
   def set_symbols(classes) when is_list(classes), do: put(:symbols, classes)
 
-  def complete(_pid, code), do: record({:complete, code}) && {:ok, []}
+  def complete(_pid, code, self) do
+    record(if self == %{}, do: {:complete, code}, else: {:complete, code, self})
+    {:ok, []}
+  end
 
   # BT-2555: live-image hover docs for the CodeMirror editors. The stub returns
   # docs for a known class name so the UI flow can be exercised, and "" otherwise

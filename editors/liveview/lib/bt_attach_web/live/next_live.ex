@@ -46,6 +46,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Packages
   alias BtAttachWeb.Live.Next.Panel
   alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.Running
   alias BtAttachWeb.Live.Next.ProjectApplication
   alias BtAttachWeb.Live.Next.Review
   alias BtAttachWeb.Live.Next.Settings
@@ -75,7 +76,6 @@ defmodule BtAttachWeb.NextLive do
     uses: :code,
     objects: :objects,
     object: :objects,
-    processes: :objects,
     transcript: :objects,
     changes: :changes,
     # Not `:settings` and `:tests`: the view is a class of the page's body, and those are
@@ -221,9 +221,13 @@ defmodule BtAttachWeb.NextLive do
 
   @closed "?page=closed"
 
+  @impl true
+  # What was a page of its own, and is in the list of the Inspector now (BT-7572).
+  def handle_params(_params, _uri, %{assigns: %{live_action: :processes}} = socket),
+    do: {:noreply, push_patch(socket, to: Paths.objects(), replace: true)}
+
   # `?page=closed` is the same place without its page, so Back brings the page back and a
   # reload keeps it closed. Nothing on the page is read again or given up.
-  @impl true
   def handle_params(params, uri, socket) do
     {closed, params} = Map.pop(params, "page")
     %{path: path, query: query} = URI.parse(uri)
@@ -278,8 +282,7 @@ defmodule BtAttachWeb.NextLive do
         package: nil,
         text: nil,
         uses: nil,
-        object: nil,
-        processes: nil
+        object: nil
       )
 
   defp settings(socket, :settings), do: socket |> Settings.show() |> title("Settings")
@@ -367,11 +370,10 @@ defmodule BtAttachWeb.NextLive do
   defp read(socket, :object, %{"path" => [_ | _] = path}),
     do: read_object(socket, path, Objects.by_name(socket.assigns, path))
 
-  defp read(socket, :processes, _params),
-    do: socket |> Objects.load_processes() |> title("Processes")
-
   defp read(socket, :settings, _params), do: socket
-  defp read(socket, :transcript, _params), do: title(socket, "Transcript")
+
+  defp read(socket, :transcript, _params),
+    do: socket |> Objects.follow() |> title("Transcript")
 
   defp read(socket, :changes, _params),
     do:
@@ -383,7 +385,7 @@ defmodule BtAttachWeb.NextLive do
       |> title("Changes")
 
   defp read(socket, _objects, _params),
-    do: socket |> Objects.show_all() |> Objects.follow() |> title("Inspector")
+    do: socket |> Objects.follow() |> title("Inspector")
 
   # An actor with a name has one page, whichever way it was opened.
   defp read_object(socket, path, path),
@@ -555,6 +557,8 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("work_fold", _params, socket),
     do: {:noreply, Work.open(socket, not socket.assigns.work_open)}
 
+  def handle_event("work_show", _params, socket), do: {:noreply, Work.open(socket, true)}
+
   def handle_event("page_close", _params, %{assigns: a} = socket) do
     if work?(a.attached, a.role) and not shut?(a) do
       socket = socket |> Work.open(true) |> push_event("page_closed", %{})
@@ -635,10 +639,12 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("send", %{"message" => message}, socket) when is_binary(message) do
     case socket.assigns.object do
-      %{receiver: receiver, path: path} when is_binary(receiver) ->
+      %{gone: false, path: path, term: term, receiver: receiver} ->
         if String.trim(message) == "",
           do: {:noreply, socket},
-          else: {:noreply, run(socket, {:send, path, message}, "#{receiver} #{message}")}
+          else:
+            {:noreply,
+             run(socket, {:send, path, message, term}, "#{receiver || "self"} #{message}")}
 
       _ ->
         {:noreply, socket}
@@ -649,13 +655,11 @@ defmodule BtAttachWeb.NextLive do
     do: {:noreply, Objects.keep_answer(socket)}
 
   def handle_event("name_object", %{"name" => name}, %{assigns: %{role: :owner}} = socket)
-      when is_binary(name) do
-    case Objects.name_actor(socket, name) do
-      {socket, nil} -> {:noreply, socket}
-      # Its page is now the one of its name.
-      {socket, name} -> {:noreply, push_patch(socket, to: Paths.object([name]))}
-    end
-  end
+      when is_binary(name),
+      do: {:noreply, Objects.name_object(socket, name)}
+
+  def handle_event("replace_name", _params, %{assigns: %{role: :owner}} = socket),
+    do: {:noreply, Objects.replace_name(socket)}
 
   def handle_event("stop", _params, %{assigns: %{running: running, session_pid: pid}} = socket)
       when running != nil and is_pid(pid) do
@@ -690,11 +694,14 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("keep_object", _params, socket), do: {:noreply, Objects.keep(socket)}
   def handle_event("stop_object", _params, socket), do: {:noreply, Objects.stop(socket)}
 
-  def handle_event("system_processes", _params, socket) do
-    {:noreply, socket |> update(:system_processes, &(not &1)) |> Objects.load_processes()}
-  end
+  def handle_event("system_processes", _params, %{assigns: %{role: :owner}} = socket),
+    do: {:noreply, Objects.toggle_system(socket)}
 
-  def handle_event("refresh", _params, socket), do: {:noreply, read(socket)}
+  def handle_event("find_running", %{"q" => q}, socket) when is_binary(q),
+    do: {:noreply, Objects.find(socket, q)}
+
+  def handle_event("toggle_running", %{"key" => key}, socket) when is_binary(key),
+    do: {:noreply, Objects.toggle(socket, key)}
 
   def handle_event("clear_transcript", _params, socket),
     do: {:noreply, assign(socket, :transcript, [])}
@@ -808,7 +815,7 @@ defmodule BtAttachWeb.NextLive do
 
   defp run(socket, _kind, _code), do: socket
 
-  defp where({:send, _path, _message}), do: :send
+  defp where({:send, _path, _message, _term}), do: :send
   defp where(kind), do: kind
 
   # The next of the statements that were typed together.
@@ -876,6 +883,17 @@ defmodule BtAttachWeb.NextLive do
   # classes new and others old, and the next one would begin again from the start.
   defp answer(pid, :load, code, ctx),
     do: Facade.dispatch(:eval, %{session_pid: pid, code: code}, ctx)
+
+  # `code` has the name of the object in front, or `self` if it has none.
+  defp answer(pid, {:send, _path, message, term}, code, ctx) do
+    case Evaluation.send_to(pid, term, message, ctx) do
+      {:error, :workspace_too_old, _, _} = error ->
+        if String.starts_with?(code, "self "), do: error, else: Evaluation.run(pid, code, ctx)
+
+      answer ->
+        answer
+    end
+  end
 
   defp answer(pid, _kind, code, ctx), do: Evaluation.run(pid, code, ctx)
 
@@ -1006,7 +1024,7 @@ defmodule BtAttachWeb.NextLive do
 
     socket =
       case socket.assigns.running do
-        {:send, path, message} ->
+        {:send, path, message, _term} ->
           if match?(%{path: ^path}, socket.assigns.object),
             do: Objects.sent(socket, outcome, message, answer),
             else: socket
@@ -1029,10 +1047,7 @@ defmodule BtAttachWeb.NextLive do
   end
 
   # What ran may have changed what is on the page. Changed classes and unsaved
-  # changes are announced by the workspace; objects, processes and files are not.
-  defp after_run(%{assigns: %{place: :processes}} = socket),
-    do: socket |> Objects.refresh() |> Objects.load_processes()
-
+  # changes are announced by the workspace; objects and files are not.
   defp after_run(%{assigns: %{view: :objects}} = socket), do: Objects.refresh(socket)
 
   defp after_run(%{assigns: %{view: :changes}} = socket),
@@ -1185,19 +1200,21 @@ defmodule BtAttachWeb.NextLive do
   end
 
   defp editor_event("complete", params, socket),
-    do: {:reply, EditorHelp.complete(socket, params), socket}
+    do: {:reply, EditorHelp.complete(socket, params, self_is(socket.assigns, params)), socket}
 
   defp editor_event("hover", params, socket),
-    do: {:reply, EditorHelp.hover(socket, params, edited(socket.assigns, params)), socket}
+    do: {:reply, EditorHelp.hover(socket, params, self_is(socket.assigns, params)), socket}
 
   defp editor_event("diagnostics", params, socket),
     do: {:reply, EditorHelp.diagnostics(socket, params), socket}
 
-  # The class of the open edit, when it is its editor that asks.
-  defp edited(%{editing: %{key: {class, side, _}}}, %{"tab_id" => "next"}),
+  # What `self` is where the question comes from: the class of the open edit, or the object
+  # on the page.
+  defp self_is(%{editing: %{key: {class, side, _}}}, %{"tab_id" => "next"}),
     do: %{class: class, side: side}
 
-  defp edited(_assigns, _params), do: %{}
+  defp self_is(%{object: %{self: %{} = self}}, %{"tab_id" => "object"}), do: self
+  defp self_is(_assigns, _params), do: %{}
 
   # ── For the template ────────────────────────────────────────────────────────
 
@@ -1618,14 +1635,6 @@ defmodule BtAttachWeb.NextLive do
     """
   end
 
-  attr :actor, :map, required: true
-
-  defp actor_state(assigns) do
-    ~H"""
-    <span class={["state", Objects.state(@actor) != "Idle" && "amber"]}>{Objects.state(@actor)}</span>
-    """
-  end
-
   attr :class, :string, required: true
   attr :selectors, :list, required: true
   attr :send, :boolean, required: true, doc: "whether there is a box to put a message in"
@@ -1676,6 +1685,35 @@ defmodule BtAttachWeb.NextLive do
       <span :if={@outcome[:error]} class="bad"><.words text={@outcome.error} /></span>
       <span :if={@outcome[:warnings]} class="amber"><.words text={@outcome.warnings} /></span>
     </div>
+    """
+  end
+
+  attr :sent, :map, required: true
+
+  # On the page of an object that has ended: what was sent to it, and what came back.
+  defp last_message(assigns) do
+    ~H"""
+    <div :if={@sent} class="send" id="last-message">
+      <h2 class="part">Your last message</h2>
+      <.outcome outcome={@sent} />
+    </div>
+    """
+  end
+
+  attr :running, :map, required: true
+  attr :object, :map, required: true
+
+  defp successor(assigns) do
+    assigns = assign(assigns, :row, Running.successor(assigns.running, assigns.object[:family]))
+
+    ~H"""
+    <p :if={@row} id="successor">
+      Its supervisor has started another {@row.class} since:
+      <.link
+        patch={Running.path(@row)}
+        class="link mono"
+      >{@row.name || @row.root}</.link>
+    </p>
     """
   end
 

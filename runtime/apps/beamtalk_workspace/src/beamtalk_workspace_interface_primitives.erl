@@ -91,11 +91,10 @@ into REPL session state. Workspace readiness is detected via
     changeLogClear/0,
     changeLogFlushKinds/1, changeLogFlushKinds/2
 ]).
-%% Clean-returning revert for non-FFI callers (the LiveView Attach client, ADR
-%% 0082 Phase 5). `revert_method/3` (ADR 0112) is the
-%% side-aware surface the LiveView `Workspace changes` row now calls with its
-%% own `side`; `revert_method/2` stays side-agnostic (highest-seq selection)
-%% for callers with no side information.
+%% Reverts that answer an error instead of raising it, for callers on this node (ADR 0082
+%% Phase 5). `revert_method/3` knows the side of the method (ADR 0112), `revert_method/2` takes
+%% the newest change on either. The IDE's `revert-method` op calls the same revert through
+%% `beamtalk_workspace_revert:undo_method/3`, which also answers what it undid.
 -export([revert_method/2, revert_method/3]).
 -export([autoflush/0, setAutoflush/1]).
 %% Shared with beamtalk_repl_loader_newclass:new_class/2 to surface created classes to the
