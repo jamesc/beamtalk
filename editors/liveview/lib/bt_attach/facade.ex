@@ -82,6 +82,8 @@ defmodule BtAttach.Facade do
     bindings: :read,
     # Gives a live term a name in the caller's session, as an assignment does.
     name_term: :change,
+    # Sends a message to a live term: what `eval` does with a name of it in front (BT-7578).
+    send_message: :change,
     # Lends live terms to the agent, by a name that every session knows (BT-7371).
     lend: :change,
     # What the person ran, encrypted by the front, kept in the workspace (BT-7376).
@@ -303,6 +305,7 @@ defmodule BtAttach.Facade do
     inspect: ["inspect", "process-info", "children"],
     bindings: :local,
     name_term: :local,
+    send_message: :local,
     lend: :local,
     keep_run: :local,
     kept_runs: :local,
@@ -444,6 +447,9 @@ defmodule BtAttach.Facade do
 
   defp invoke(:name_term, %{session_pid: pid, name: name, term: term}, _ctx),
     do: client().name_term(pid, name, term)
+
+  defp invoke(:send_message, %{session_pid: pid, term: term, message: message}, _ctx),
+    do: client().send_message(pid, term, message)
 
   defp invoke(:lend, %{owner: owner, lent: lent}, _ctx), do: client().lend(owner, lent)
 
@@ -622,9 +628,9 @@ defmodule BtAttach.Facade do
   # (receiver-aware, binding-aware) and returns `{:ok, [String.t()]}`. Capability
   # is `:read` (completion runs no user code), so the Observer role completes
   # too. A bad shape is `:invalid_params` with no dist call, matching the nav ops.
-  defp invoke(:complete, %{session_pid: pid, code: code}, _ctx) do
+  defp invoke(:complete, %{session_pid: pid, code: code} = params, _ctx) do
     if is_pid(pid) and is_binary(code),
-      do: client().complete(pid, code),
+      do: client().complete(pid, code, self_is(params)),
       else: {:error, :invalid_params}
   end
 
@@ -639,16 +645,7 @@ defmodule BtAttach.Facade do
   defp invoke(:hover, %{session_pid: pid, code: code} = params, _ctx) do
     context = %{before: Map.get(params, :before, ""), suffix: Map.get(params, :suffix, "")}
 
-    # BT-4463: the editor of a method also names its class (and side), so
-    # `self` / `super` receivers resolve. Both or neither.
-    context =
-      case params do
-        %{class: class, side: side} when is_binary(class) and is_binary(side) ->
-          Map.merge(context, %{class: class, side: side})
-
-        _ ->
-          context
-      end
+    context = Map.merge(context, self_is(params))
 
     if is_pid(pid) and is_binary(code) and is_binary(context.before) and
          is_binary(context.suffix),
@@ -1021,4 +1018,11 @@ defmodule BtAttach.Facade do
   defp client, do: Application.get_env(:bt_attach, :workspace_client, BtAttach.Workspace)
 
   defp audit_author(ctx), do: BtAttach.AuditAuthor.for_user(Map.get(ctx, :user))
+
+  # BT-4463, BT-7578: what `self` is in the text: the class and side of the method that is
+  # edited, or of the object that a message goes to. Both or neither.
+  defp self_is(%{class: class, side: side}) when is_binary(class) and is_binary(side),
+    do: %{class: class, side: side}
+
+  defp self_is(_params), do: %{}
 end

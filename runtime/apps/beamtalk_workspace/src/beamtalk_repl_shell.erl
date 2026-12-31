@@ -26,6 +26,7 @@ bindings while sharing access to actors and loaded modules.
 -export([
     start_link/2,
     eval/2,
+    send/3,
     eval_async/4,
     dispatch_async/5,
     dispatch_async/6,
@@ -129,6 +130,18 @@ node is unaffected.
     | {script_exit, non_neg_integer(), binary(), [binary()]}.
 eval(SessionPid, Expression) ->
     gen_server:call(SessionPid, for_this_grant({eval, Expression}), 30000).
+
+-doc """
+Send `Message`, the text of a message with its arguments, to `Receiver`: as `eval/2` of
+the message with a name of the receiver in front, for an object that has no name
+(`beamtalk_repl_eval:do_send/3`).
+""".
+-spec send(pid(), term(), string()) ->
+    {ok, term(), binary(), [binary()]}
+    | {error, term(), binary(), [binary()]}
+    | {script_exit, non_neg_integer(), binary(), [binary()]}.
+send(SessionPid, Receiver, Message) ->
+    gen_server:call(SessionPid, for_this_grant({send, Receiver, Message}), 30000).
 
 -doc """
 Evaluate an expression in trace mode.
@@ -635,6 +648,12 @@ handle_call({eval, Expression}, From, {SessionId, State, undefined}) ->
     start_eval(fun spawn_eval_worker/1, undefined, SessionId, State, From, fun() ->
         beamtalk_repl_eval:do_eval(Expression, State)
     end);
+handle_call({send, Receiver, Message}, From, {SessionId, State, undefined}) ->
+    start_eval(fun spawn_eval_worker/1, undefined, SessionId, State, From, fun() ->
+        beamtalk_repl_eval:do_send(Receiver, Message, State)
+    end);
+handle_call({send, _, _}, _From, {_SessionId, _State, {_Pid, _Ref, _}} = FullState) ->
+    refuse_busy(sync, FullState);
 handle_call({eval_trace, Expression}, From, {SessionId, State, undefined}) ->
     start_eval(fun spawn_eval_worker/1, undefined, SessionId, State, From, fun() ->
         beamtalk_repl_eval:do_eval_trace(Expression, State)

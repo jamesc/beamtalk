@@ -25,8 +25,13 @@
       matchMedia("(prefers-color-scheme: dark)").addEventListener("change", btLook)
       // Chosen in the window of another project.
       window.addEventListener("focus", btLook)
+      // Where the Workspace panel lies below the page, as in next.css.
+      window.btNarrow = () => matchMedia("(max-width: 900px)").matches
+      // There it always starts folded, unless it is all that the address asks for.
+      if (btNarrow() && !/[?&]page=closed\b/.test(location.search))
+        document.documentElement.dataset.work = "folded"
       try {
-        if (localStorage.getItem("bt.next.work") === "folded")
+        if (!btNarrow() && localStorage.getItem("bt.next.work") === "folded")
           document.documentElement.dataset.work = "folded"
         const width = localStorage.getItem("bt.split.next-work")
         if (width) document.documentElement.style.setProperty("--work-w", width)

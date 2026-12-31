@@ -33,6 +33,9 @@ defmodule BtAttachWeb.Live.Next.Objects do
   @value_shown 2000
   @transcript_kept 500
 
+  # What was sent and named on a page belongs to that page.
+  @untouched [sent: nil, name_typed: nil, name_error: nil, name_taken: nil]
+
   # How often what the actors do is read again while it is on the page. An actor
   # announces a change of what it holds, not that messages wait for it.
   @actors_read_ms 3000
@@ -67,7 +70,11 @@ defmodule BtAttachWeb.Live.Next.Objects do
       stopping: nil,
       object_stale: false,
       sent: nil,
+      # What was typed as a name, so that it stays there when it isn't taken.
+      name_typed: nil,
       name_error: nil,
+      # A name that means another object, until the person says whether to replace it.
+      name_taken: nil,
       system_processes: false,
       transcript: []
     }
@@ -76,6 +83,8 @@ defmodule BtAttachWeb.Live.Next.Objects do
   # ── What there is ───────────────────────────────────────────────────────────
 
   @doc "Read the session's names and what runs."
+  # Something clicked can be on its way when the session goes. The page is read again with a new one.
+  def load(%{assigns: %{session_pid: nil}} = socket), do: socket
   def load(socket), do: timed(socket, &load_all/1)
 
   # Also of a read that failed: a workspace that can't keep up is not asked more often.
@@ -189,12 +198,29 @@ defmodule BtAttachWeb.Live.Next.Objects do
   def from_before(%{busy: actor, name: name}),
     do: "#{actor} takes no message at the moment. This is what #{name} held before."
 
-  @doc "The name that the session has for the actor `term`, if one: also for a system actor."
-  def name_of(names, {:beamtalk_object, _, _, pid}) when is_pid(pid) do
+  @doc "The name that the session has for `term`, if one."
+  def name_of(names, {_, _, _, pid}) when is_pid(pid) do
     with %{name: name} <- Enum.find(names, &match?(%{term: {_, _, _, ^pid}}, &1)), do: name
   end
 
-  def name_of(_names, _term), do: nil
+  def name_of(names, term) do
+    with %{name: name} <- Enum.find(names, &(&1.term === term)), do: name
+  end
+
+  @doc "A name for an object that is a `what`, which means nothing yet: `gitClone`, `gitClone2`."
+  def new_name(names, what) do
+    base =
+      case Regex.run(~r/\A[A-Za-z]\w*/, what) do
+        [<<first::binary-size(1), rest::binary>>] -> String.downcase(first) <> rest
+        nil -> "it"
+      end
+
+    taken = ~w(self super true false nil) ++ Enum.map(names, & &1.name)
+
+    [base]
+    |> Stream.concat(Stream.map(Stream.iterate(2, &(&1 + 1)), &"#{base}#{&1}"))
+    |> Enum.find(&(&1 not in taken))
+  end
 
   @doc "Read what runs again, every few seconds as long as the list is there."
   def follow(%{assigns: %{actors_read: false}} = socket) do
@@ -291,7 +317,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
   def show(socket, path) do
     if match?(%{path: ^path}, socket.assigns.object),
       do: read_object(socket, path),
-      else: socket |> assign(sent: nil, name_error: nil) |> read_object(path) |> reveal()
+      else: socket |> assign(@untouched) |> read_object(path) |> reveal()
   end
 
   defp read_object(socket, path) do
@@ -339,8 +365,21 @@ defmodule BtAttachWeb.Live.Next.Objects do
         _ -> nil
       end
 
-    crash = Crashes.find(socket.assigns.crashes, pid)
-    object = %{path: path, gone: true, ended: crash, what: class(term) || was, pid: bare(pid)}
+    family =
+      case socket.assigns.object do
+        %{family: %{id: ^pid} = family} -> family
+        _ -> nil
+      end
+
+    object = %{
+      path: path,
+      gone: true,
+      ended: Crashes.find(socket.assigns.crashes, pid),
+      what: class(term) || was,
+      pid: bare(pid),
+      family: family
+    }
+
     socket |> assign(:object, object) |> watch(nil)
   end
 
@@ -387,7 +426,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
     end
   end
 
-  def leave(socket), do: socket |> assign(object: nil, sent: nil, name_error: nil) |> watch(nil)
+  def leave(socket), do: socket |> assign(@untouched) |> assign(:object, nil) |> watch(nil)
 
   # The object at the end of the path, with what is on the way: a pid, or nil, a step.
   defp walk(socket, [root | steps]) do
@@ -451,9 +490,11 @@ defmodule BtAttachWeb.Live.Next.Objects do
       name: List.last(path),
       what: what,
       actor: match?({:beamtalk_object, _, _, pid} when is_pid(pid), term),
+      family: Running.family(socket.assigns.what_runs, pid(term)),
+      self: self_is(term, what),
       numbers: numbers(term, RequestContext.build(socket)),
-      # Only a name can be written in front of a message, so a message can be
-      # sent to a named object and not to one reached some other way.
+      # The name of the session that is the address of this page. Without one a message goes
+      # to the object all the same.
       receiver:
         if(match?([_], path) and Enum.any?(socket.assigns.names, &(&1.name == root)), do: root),
       printed: if(parts == [] and pid(term) == nil, do: [{:term, term}] |> rendered() |> hd()),
@@ -475,6 +516,10 @@ defmodule BtAttachWeb.Live.Next.Objects do
       note: note
     }
   end
+
+  # What `self` is in a message to it, for the completion.
+  defp self_is({:"$beamtalk_class", class}, _what), do: %{class: to_string(class), side: "class"}
+  defp self_is(_term, what), do: %{class: what, side: "instance"}
 
   # What does not change with every message to the object: read once a visit.
   defp about(
@@ -562,29 +607,36 @@ defmodule BtAttachWeb.Live.Next.Objects do
   end
 
   @doc """
-  Give the actor on the page a name, and answer the name when it has it. A name that
-  means something else is refused: that may have no other name.
+  Give the object on the page a name in the session. A name that means another object is not
+  replaced before the person says so (`replace_name/1`): that may have no other name.
   """
-  def name_actor(%{assigns: %{object: %{actor: true, receiver: nil, term: term}}} = socket, name) do
+  def name_object(%{assigns: %{object: %{gone: false, term: term}}} = socket, name) do
     name = String.trim(name)
+    socket = assign(socket, :name_typed, name)
 
     case Enum.find(socket.assigns.names, &(&1.name == name)) do
-      nil ->
-        socket = name(socket, name, term)
-        {socket, if(socket.assigns.name_error == nil, do: name)}
+      %{term: other, what: what} when other !== term ->
+        assign(socket, name_error: nil, name_taken: %{name: name, what: what})
 
-      %{term: ^term} ->
-        {socket, name}
-
-      _other ->
-        {assign(socket, :name_error, "#{name} already means something else here."), nil}
+      _ ->
+        name(socket, name, term)
     end
   end
 
-  def name_actor(socket, _name), do: {socket, nil}
+  def name_object(socket, _name), do: socket
+
+  @doc "The object on the page takes the name that means another one."
+  def replace_name(%{assigns: %{object: %{gone: false} = object, name_taken: %{}}} = socket),
+    do: name(socket, socket.assigns.name_taken.name, object.term)
+
+  def replace_name(socket), do: socket
+
+  defp name(%{assigns: %{session_pid: nil}} = socket, _name, _term),
+    do: assign(socket, :name_error, "The connection was lost, so it has no name yet.")
 
   defp name(%{assigns: %{session_pid: pid}} = socket, name, term) do
     ctx = RequestContext.build(socket)
+    socket = assign(socket, :name_taken, nil)
 
     case Facade.dispatch(:name_term, %{session_pid: pid, name: name, term: term}, ctx) do
       :ok -> socket |> assign(:name_error, nil) |> refresh()
@@ -757,7 +809,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
         %{
           assigns: %{
             stopping: asked,
-            object: %{actor: true, path: path, what: what},
+            object: %{actor: true, path: path, what: what} = shown,
             watched: term
           }
         } = socket
@@ -768,7 +820,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
     case Facade.dispatch(:kill, %{term: term}, RequestContext.build(socket)) do
       :ok ->
         pid = term |> pid() |> Work.pid_text() |> bare()
-        object = %{path: path, gone: true, what: what, pid: pid}
+        object = %{path: path, gone: true, what: what, pid: pid, family: shown[:family]}
         socket |> watch(nil) |> load() |> assign(:object, object)
 
       other ->

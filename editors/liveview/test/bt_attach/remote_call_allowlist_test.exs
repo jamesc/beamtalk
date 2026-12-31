@@ -90,6 +90,9 @@ defmodule BtAttach.RemoteCallAllowlistTest do
     {:beamtalk_repl_ops, :session_bindings, :operation_layer, :permanent},
     {:beamtalk_repl_ops, :session_bind, :operation_layer, :permanent},
     {:beamtalk_repl_ops, :session_alive, :operation_layer, :permanent},
+    # As `session_bind`: the object is a live term, which no parameter of a wire op can be
+    # (BT-7578).
+    {:beamtalk_repl_ops, :session_send, :operation_layer, :permanent},
 
     # Lending an object to the agent: it is a term of the Inspector (BT-7371).
     {:beamtalk_repl_ops, :lend, :operation_layer, :permanent},

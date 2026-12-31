@@ -79,8 +79,9 @@ line above every page says so. Without a project it opens on the first class.
 - **Code:** browse classes and methods, with links on class names and sent messages;
   see who has and who sends a message; edit methods; create, rename and remove
   classes and methods; see which classes conform to a protocol, and which protocols a class
-  conforms to. "in uses:" stands behind a protocol that gives the class its methods. The class
-  list says "Protocol" beside each. The list has the project
+  conforms to. "declared" stands behind a protocol that the class names after `uses:`, which
+  gives it the protocol's methods. The class list and *Go to anything* say "Protocol" beside
+  each protocol. The list has the project
   on top, then the packages it asks for, those they need, and the standard library. In each
   are its classes, by the folders of their files if the project has folders, or else as a
   tree by superclass or from A to Z; then, folded, its type aliases, Erlang modules and

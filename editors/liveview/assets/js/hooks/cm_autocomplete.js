@@ -125,11 +125,14 @@ export function takeCompletion(view) {
 // settle to `[]` on abort and the Promise can't hang. `context.aborted` is a
 // boolean getter, NOT a Promise, so we register the event listener rather than
 // `.then()`-ing it.
-export function completionQuery(pushEvent) {
+//
+// `tabId` (BT-7578) says which text it is, so that the server knows what `self` is there:
+// the class of the method that is edited, or the object that a message goes to.
+export function completionQuery(pushEvent, tabId = null) {
   return (linePrefix, context) =>
     new Promise((resolve) => {
       if (context) context.addEventListener("abort", () => resolve([]))
-      pushEvent("complete", { code: linePrefix }, (reply) => {
+      pushEvent("complete", tabId ? { code: linePrefix, tab_id: tabId } : { code: linePrefix }, (reply) => {
         resolve((reply && reply.completions) || [])
       })
     })

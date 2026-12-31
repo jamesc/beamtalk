@@ -277,6 +277,7 @@ As of 2026-12-28 (BT-7339), for conditions 1 and 5. "Yes" means that the new scr
 
 | Operation | In the new screens |
 |---|---|
+| `send_message` | Yes, and only there: a message to the object on the page, which may have no name (BT-7578) |
 | `lend` | Yes, and only there: an object that goes along with a question to the agent (BT-7371) |
 | `eval`, `interrupt`, `statements`, `inspect`, `bindings`, `name_term`, `subscribe_bindings`, `subscribe_object`, `unsubscribe_object` | Yes: the Workspace panel and the pages of objects |
 | `supervision`, `kill`, `subscribe_transcript` | Yes: Inspector |

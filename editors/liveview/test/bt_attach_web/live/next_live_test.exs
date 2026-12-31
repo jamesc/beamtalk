@@ -596,6 +596,12 @@ defmodule BtAttachWeb.NextLiveTest do
       assert {:start_application} in Stub.calls()
     end
 
+    test "on a phone it is said on the first page only", %{conn: conn} do
+      Stub.set_application(@failed)
+      assert has_element?(open(conn, "/next"), ".banner.app:not(.on-wide)")
+      assert has_element?(open(conn, "/next/changes"), ".banner.app.on-wide")
+    end
+
     test "the command names a workspace that was opened by a name", %{conn: conn} do
       Stub.set_application(Map.put(@failed, :workspace, "staging"))
       view = open(conn, "/next")
@@ -795,7 +801,7 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(
                view,
                "#conforms-to",
-               "Conforms to: Comparable (in uses:), Printable"
+               "Conforms to: Comparable (declared), Printable"
              )
 
       assert has_element?(view, "#conforms-to a[href='/next/code/Printable']")
@@ -2095,7 +2101,7 @@ defmodule BtAttachWeb.NextLiveTest do
       assert render(open(conn, "/next/objects/t")) =~ "text"
     end
 
-    test "a message goes to the object by its name, and the answer is shown", %{conn: conn} do
+    test "a message goes to the object on the page, and the answer is shown", %{conn: conn} do
       {term, row} = actor("Counter")
       Stub.put_bindings([{"c", term}])
       Stub.put_actors([row])
@@ -2105,7 +2111,7 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ~s(#send-form .cm-wrap[data-receiver="c"]))
       view |> form("#send-form", message: "increment") |> render_submit()
       render_async(view)
-      assert {:eval, "c increment"} in Stub.calls()
+      assert {:send_message, term, "increment"} in Stub.calls()
       assert has_element?(view, ".send .outcome", "stub-result")
     end
 
@@ -2160,43 +2166,173 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".body.shut")
     end
 
-    test "an actor without a name gets one before it is written to", %{conn: conn} do
+    test "an actor without a name gets messages, and no name for it", %{conn: conn} do
       {term, row} = actor("Counter")
       Stub.put_actors([row])
       view = open(conn, "/next/objects/0.901.0")
       assert has_element?(view, "h1", "0.901.0")
+      assert has_element?(view, ".messages button", "increment")
+
+      view |> form("#send-form", message: "increment") |> render_submit()
+      render_async(view)
+      assert {:send_message, term, "increment"} in Stub.calls()
+      assert has_element?(view, ".send .outcome", "stub-result")
+      refute Enum.any?(Stub.calls(), &match?({:name_term, _, _}, &1))
+      refute has_element?(view, "#values .item")
+
+      # What the box asks is asked about an object of that class.
+      assert has_element?(
+               view,
+               ~s(#send-form .cm-wrap[data-receiver="self"][data-tab-id="object"])
+             )
+
+      render_hook(view, "complete", %{"code" => "self inc", "tab_id" => "object"})
+      assert {:complete, "self inc", %{class: "Counter", side: "instance"}} in Stub.calls()
+      render_hook(view, "complete", %{"code" => "self inc"})
+      assert {:complete, "self inc"} in Stub.calls()
+    end
+
+    test "only the owner writes to an object, or names it", %{observer: conn} do
+      {_term, row} = actor("Counter")
+      Stub.put_actors([row])
+      view = open(conn, "/next/objects/0.901.0")
       refute has_element?(view, "#send-form")
+      refute has_element?(view, "#name-form")
       # Without a box, a message leads to its code.
       assert has_element?(view, ".messages a", "increment")
+      render_hook(view, "send", %{"message" => "increment"})
+      refute Enum.any?(Stub.calls(), &match?({:send_message, _, _}, &1))
+    end
+
+    test "an object is named for the Workspace, with a name that is offered", %{conn: conn} do
+      {term, row} = actor("GitClone")
+      Stub.put_bindings([{"gitClone", 5}])
+      Stub.put_actors([row])
+      view = open(conn, "/next/objects/0.901.0")
+      assert has_element?(view, "#name-form", "Use it in the Workspace as")
+      assert has_element?(view, ~s|#name-form input[value="gitClone2"]|)
 
       Stub.put_name_term_result({:error, "Not a name: X"})
       view |> form("#name-form", name: "X") |> render_submit()
       assert has_element?(view, ".send", "Not a name: X")
+      assert has_element?(view, ~s|#name-form input[value="X"]|)
 
       Stub.put_name_term_result(:ok)
       view |> form("#name-form", name: " c ") |> render_submit()
       assert {:name_term, "c", term} in Stub.calls()
-      assert_patch(view, "/next/objects/c")
+      # The page and what is on it stay.
+      assert has_element?(view, "h1", "0.901.0")
+      assert has_element?(view, "#its-name", "In the Workspace:")
+      assert has_element?(view, ~s|#its-name a[href="/next/objects/c"]|, "c")
+      refute has_element?(view, "#name-form")
+      refute has_element?(view, ".send", "Not a name")
       assert has_element?(view, "#send-form")
     end
 
-    test "an actor inside another one is named as well, but takes no name from another object",
-         %{conn: conn} do
+    test "a name that means another object is replaced only after the question", %{conn: conn} do
       {outer, outer_row} = actor("Bank")
       {inner, inner_row} = actor("Counter", 2)
       Stub.put_actors([outer_row, inner_row])
       Stub.put_bindings([{"b", outer}, {"n", 41}])
       Stub.seed_inspect_value("Bank", %{"worker" => inner})
       view = open(conn, "/next/objects/b/worker")
+      render_click(view, "replace_name")
 
       view |> form("#name-form", name: "n") |> render_submit()
-      assert has_element?(view, ".send", "n already means something else here.")
+      assert has_element?(view, "#name-taken", ~r/n\s+already means another object/)
       refute Enum.any?(Stub.calls(), &match?({:name_term, _, _}, &1))
 
+      # Another name instead.
       view |> form("#name-form", name: "w") |> render_submit()
       assert {:name_term, "w", inner} in Stub.calls()
-      assert_patch(view, "/next/objects/w")
-      assert has_element?(view, "#send-form")
+      refute has_element?(view, "#name-taken")
+      assert has_element?(view, ~s|#its-name a[href="/next/objects/w"]|, "w")
+
+      Stub.put_bindings([{"b", outer}, {"n", 41}])
+      view = open(conn, "/next/objects/b/worker")
+      view |> form("#name-form", name: "n") |> render_submit()
+      view |> element("#name-taken button", "Replace it") |> render_click()
+      assert {:name_term, "n", inner} in Stub.calls()
+      assert has_element?(view, "#its-name", "n")
+    end
+
+    test "a value that an object holds gets messages and a name like an actor", %{conn: conn} do
+      {outer, row} = actor("Bank")
+      Stub.put_actors([row])
+      Stub.put_bindings([{"b", outer}])
+      Stub.seed_inspect_value("Bank", %{"items" => [1, 2]})
+      view = open(conn, "/next/objects/b/items")
+      view |> form("#send-form", message: "size") |> render_submit()
+      render_async(view)
+      assert {:send_message, [1, 2], "size"} in Stub.calls()
+      view |> form("#name-form", name: "items") |> render_submit()
+      assert {:name_term, "items", [1, 2]} in Stub.calls()
+      assert has_element?(view, "#its-name", "items")
+    end
+
+    test "a workspace that is too old for it still takes messages by a name", %{conn: conn} do
+      {term, row} = actor("Counter")
+      Stub.put_actors([row])
+      Stub.too_old_to_send()
+
+      send_message = fn view ->
+        view |> form("#send-form", message: "increment") |> render_submit()
+        render_async(view)
+      end
+
+      view = open(conn, "/next/objects/0.901.0")
+      send_message.(view)
+      assert has_element?(view, ".send .bad", "The workspace is older than this app")
+      refute Enum.any?(Stub.calls(), &match?({:eval, _}, &1))
+
+      Stub.put_bindings([{"c", term}])
+      view = open(conn, "/next/objects/c")
+      send_message.(view)
+      assert {:eval, "c increment"} in Stub.calls()
+      assert has_element?(view, ".send .outcome", "stub-result")
+    end
+
+    test "a message to an actor that has ended says so, and leads to the one in its place",
+         %{conn: conn} do
+      shop = shop()
+      put_shop(shop)
+      view = open(conn, "/next/objects/0.904.0")
+      assert has_element?(view, "h1", "0.904.0")
+
+      # It ends and its supervisor starts another one, while the page is open.
+      {_term, next} = actor("Counter", 7)
+      put_shop(%{shop | two: Map.merge(shop.two, Map.take(next, [:pid, :pid_text]))})
+
+      error =
+        {:beamtalk_error, :actor_dead, :Counter, :increment, "This Counter has ended (0.904.0).",
+         nil, %{}}
+
+      Stub.put_eval_results(%{"increment" => {:error, error, "", []}})
+      view |> form("#send-form", message: "increment") |> render_submit()
+      render_async(view)
+
+      refute has_element?(view, "#send-form")
+      assert has_element?(view, "p", "This Counter has ended (0.904.0).")
+      assert has_element?(view, "#last-message", "increment")
+      assert has_element?(view, "#last-message .bad", "This Counter has ended (0.904.0).")
+      assert has_element?(view, "#successor", "Its supervisor has started another Counter since:")
+      assert has_element?(view, ~s|#successor a[href="/next/objects/0.907.0"]|, "0.907.0")
+    end
+
+    test "the page of an actor that was stopped here leads to the one in its place",
+         %{conn: conn} do
+      shop = shop()
+      put_shop(shop)
+      view = open(conn, "/next/objects/0.904.0")
+      render_click(view, "ask_stop_object")
+
+      {_term, next} = actor("Counter", 7)
+      put_shop(%{shop | two: Map.merge(shop.two, Map.take(next, [:pid, :pid_text]))})
+      render_click(view, "stop_object")
+
+      assert has_element?(view, "p", "This Counter has ended (")
+      assert has_element?(view, "#successor", "Its supervisor has started another Counter since:")
+      assert has_element?(view, ~s|#successor a[href="/next/objects/0.907.0"]|, "0.907.0")
     end
 
     test "every name is listed: a second one, and one of a stopped actor", %{conn: conn} do
@@ -2225,8 +2361,7 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "#values .item", "Counter")
     end
 
-    test "an actor with a name, reached another way, leads to the page of its name",
-         %{conn: conn} do
+    test "an actor with a name, reached another way, says its name", %{conn: conn} do
       {outer, outer_row} = actor("Bank")
       {inner, inner_row} = actor("Counter", 2)
       Stub.put_actors([outer_row, inner_row])
@@ -2511,6 +2646,18 @@ defmodule BtAttachWeb.NextLiveTest do
       assert Process.alive?(view.pid)
     end
 
+    test "an actor can be stopped and not named without a session", %{conn: conn} do
+      put_shop(shop())
+      view = open(conn, "/next/objects/0.902.0")
+      render_click(view, "ask_stop_object")
+      lose_session(view)
+      render_submit(view, "name_object", %{"name" => "clock"})
+      assert :sys.get_state(view.pid).socket.assigns.name_error =~ "The connection was lost"
+      render_click(view, "stop_object")
+      assert Enum.any?(Stub.calls(), &match?({:kill_actor, _}, &1))
+      assert Process.alive?(view.pid)
+    end
+
     test "the page of the processes leads to the overview", %{conn: conn} do
       assert {:error, {:live_redirect, %{to: "/next/objects"}}} = live(conn, "/next/processes")
       view = open(conn, "/next")
@@ -2639,7 +2786,7 @@ defmodule BtAttachWeb.NextLiveTest do
 
     test "a new value can take the name of the object it came from", %{conn: conn} do
       Stub.put_bindings([{"n", 5}])
-      Stub.put_eval_results(%{"n + 1" => {:ok, 6, "", []}, "n printString" => {:ok, "5", "", []}})
+      Stub.put_eval_results(%{"+ 1" => {:ok, 6, "", []}, "printString" => {:ok, "5", "", []}})
       view = open(conn, "/next/objects/n")
 
       send_message = fn message ->
@@ -2655,14 +2802,14 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> element("#new-value button", "Keep as n") |> render_click()
       # The answer itself: the message is not sent again.
       assert {:name_term, "n", 6} in Stub.calls()
-      assert Enum.count(Stub.calls(), &(&1 == {:eval, "n + 1"})) == 1
+      assert Enum.count(Stub.calls(), &(&1 == {:send_message, 5, "+ 1"})) == 1
       refute has_element?(view, "#new-value")
       assert has_element?(view, ".printed", "6")
     end
 
     test "an answer is not kept over what the name means since", %{conn: conn} do
       Stub.put_bindings([{"n", 5}])
-      Stub.put_eval_results(%{"n + 1" => {:ok, 6, "", []}})
+      Stub.put_eval_results(%{"+ 1" => {:ok, 6, "", []}})
       view = open(conn, "/next/objects/n")
       view |> form("#send-form", message: "+ 1") |> render_submit()
       render_async(view)
@@ -3811,6 +3958,27 @@ defmodule BtAttachWeb.NextLiveTest do
       assert {:revert, "Account", "increment", "instance"} in Stub.calls()
     end
 
+    test "the undo of a single change can be put back", %{conn: conn} do
+      seed_review()
+      view = open(conn, "/next/changes")
+      view |> element(".place button", "Account » increment") |> render_click()
+      view |> element("#put-back") |> render_click()
+      assert {:put_back_entries, [7]} in Stub.calls()
+      assert has_element?(view, "[role=status]", "Put back: Account » increment.")
+      refute has_element?(view, "#put-back")
+    end
+
+    test "a single change that was edited after its undo is left alone", %{conn: conn} do
+      seed_review()
+      view = open(conn, "/next/changes")
+      view |> element(".place button", "Account » increment") |> render_click()
+      left = %{class: "Account", selector: "increment", reason: "it was edited after the undo"}
+      Stub.put_left([left])
+      view |> element("#put-back") |> render_click()
+      refute render(view) =~ "Put back:"
+      assert render(view) =~ "it was edited after the undo"
+    end
+
     test "all changes fold to a line each, and open again", %{conn: conn} do
       seed_review()
       view = open(conn, "/next/changes")
@@ -4015,6 +4183,8 @@ defmodule BtAttachWeb.NextLiveTest do
       undo = element(view, ~s(.change button[phx-value-key="Counter instance class-def"]), "Undo")
       render_click(undo)
       assert {:revert, "Counter", "class-def", nil} in Stub.calls()
+      # Only an edit of a method can be put back.
+      refute has_element?(view, "#put-back")
       assert has_element?(view, ".change", "New class")
     end
 
