@@ -51,13 +51,14 @@ fn native_package_ebins(layout: &BuildLayout) -> Result<Vec<Utf8PathBuf>> {
         .collect())
 }
 
-fn dirs_with_files(layout: &BuildLayout) -> [Utf8PathBuf; 10] {
+fn dirs_with_files(layout: &BuildLayout) -> [Utf8PathBuf; 11] {
     [
         layout.profile_dir(),
         layout.ebin_dir(),
         layout.native_dir(),
         layout.native_ebin_dir(),
         layout.native_include_dir(),
+        layout.rebar_profile_dir(),
         layout.rebar_lib_dir(),
         layout.native_test_ebin_dir(),
         layout.test_fixtures_ebin_dir(),
@@ -185,6 +186,7 @@ mod tests {
             ("_build/dev/native", true),
             ("_build/dev/native/default", true),
             ("_build/dev/native/default/lib", true),
+            ("_build/dev/native/default/plugins", true),
             ("_build/dev/native/default/lib/cowboy", true),
             ("_build/dev/native/default/lib/cowboy/ebin", true),
             ("_build/release", true),
