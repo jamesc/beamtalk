@@ -146,7 +146,7 @@ pub struct TestParams {
     #[serde(default)]
     pub profile: bool,
     /// The base seed of the run's properties (ADR 0163).
-    #[schemars(description = "Base seed of property tests")]
+    #[schemars(description = "Seed of property tests")]
     #[serde(rename = "propertySeed", alias = "property_seed")]
     pub property_seed: Option<u64>,
     /// A case count that overrides every property's own.
@@ -163,7 +163,10 @@ pub struct TestParams {
     pub keep_running: bool,
     /// Where the tests run (BT-7485). The default is the workspace's: a program of their own if the
     /// project's application runs in the workspace, else the workspace.
-    #[schemars(description = "Default: own if the application runs")]
+    #[schemars(
+        with = "Option<String>",
+        description = "own or running; default: own if the application runs"
+    )]
     pub program: Option<TestProgram>,
 }
 

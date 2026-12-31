@@ -25,6 +25,7 @@
       "file",
       "keep_running",
       "profile",
+      "program",
       "propertyCases",
       "propertyReplay",
       "propertySeed"
