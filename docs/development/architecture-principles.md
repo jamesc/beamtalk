@@ -669,6 +669,6 @@ Before BT-3091, `crates/beamtalk-workspace/tests/cross_crate_consistency.rs` re-
 
 ## Questions or Clarifications?
 
-If these principles are unclear or don't address a specific scenario, open a Linear issue with the `Documentation` label.
+If these principles are unclear or don't address a specific scenario, open an issue of the type Documentation ([issues.md](issues.md)).
 
 **Last updated:** 2026-08-09
