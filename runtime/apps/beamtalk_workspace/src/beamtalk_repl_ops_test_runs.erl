@@ -99,9 +99,12 @@ handle_term(<<"test-runs">>, _Params, _Msg, _SessionPid) ->
 %% Where the tests are to run: without a word from the client, not beside the application.
 -spec program(map()) ->
     {ok, beamtalk_workspace_test_runs:program()} | {error, #beamtalk_error{}}.
-program(#{<<"program">> := <<"own">>}) -> {ok, own};
-program(#{<<"program">> := <<"running">>}) -> {ok, running};
-program(#{<<"program">> := _}) -> invalid(<<"start-tests: 'program' must be 'own' or 'running'">>);
+program(#{<<"program">> := <<"own">>}) ->
+    {ok, own};
+program(#{<<"program">> := <<"running">>}) ->
+    {ok, running};
+program(#{<<"program">> := _}) ->
+    invalid(<<"start-tests: 'program' must be 'own' or 'running'">>);
 program(_Params) ->
     case beamtalk_workspace_application:runs() of
         true -> {ok, own};
