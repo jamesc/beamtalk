@@ -101,3 +101,50 @@ fn a_build_does_not_write_through_a_link_below_its_build_directory() {
         );
     }
 }
+
+/// Each of them removes the directories in `_build/deps` that no dependency has, and
+/// writes what it finds out about types.
+#[cfg(unix)]
+#[test]
+fn no_command_deletes_or_writes_through_a_link_below_the_build_directory() {
+    use std::os::unix::fs::symlink;
+    for link in ["_build/deps", "_build/type_cache"] {
+        for command in ["lint", "test", "check", "build"] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            write_files(
+                dir.path(),
+                &[
+                    ("app/beamtalk.toml", manifest("app", "").as_str()),
+                    ("app/src/Main.bt", "Object subclass: Main\n"),
+                    (
+                        "app/test/MainTest.bt",
+                        "TestCase subclass: MainTest\n\n  testNew => self assert: 1 equals: 1\n",
+                    ),
+                    ("elsewhere/photos/one.txt", "mine"),
+                ],
+            );
+            let app = dir.path().join("app");
+            std::fs::create_dir_all(app.join("_build")).expect("create");
+            symlink(dir.path().join("elsewhere"), app.join(link)).expect("symlink");
+            let output = beamtalk()
+                .current_dir(&app)
+                .arg(command)
+                .output()
+                .expect("run beamtalk");
+            let said = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{command}, {link}: {said}");
+            assert!(
+                said.contains(&format!("{link}' is a link")),
+                "{command}: {said}"
+            );
+            assert!(
+                dir.path().join("elsewhere/photos/one.txt").exists(),
+                "{command}, {link}"
+            );
+            let entries = std::fs::read_dir(dir.path().join("elsewhere"))
+                .expect("read_dir")
+                .count();
+            assert_eq!(entries, 1, "{command}, {link}");
+        }
+    }
+}

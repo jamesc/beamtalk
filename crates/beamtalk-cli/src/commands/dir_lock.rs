@@ -186,8 +186,20 @@ pub(crate) fn project_build_lock_path(project_root: &Utf8Path) -> camino::Utf8Pa
 ///
 /// # Errors
 ///
-/// Returns an error if `_build/` cannot be created or the lock cannot be taken.
+/// Returns an error if `_build/` cannot be created or the lock cannot be taken, or
+/// if there is a link in the place of a directory in it
+/// ([`build_links`](crate::commands::build_links)).
 pub(crate) fn lock_project_build(env: &Env, project_root: &Utf8Path) -> Result<ProjectBuildLock> {
+    let lock = lock_project_build_to_clean(env, project_root)?;
+    crate::commands::build_links::check_project_dirs(&BuildLayout::new(project_root))?;
+    Ok(lock)
+}
+
+/// [`lock_project_build`] for `clean`, which only deletes, and follows no link.
+pub(crate) fn lock_project_build_to_clean(
+    env: &Env,
+    project_root: &Utf8Path,
+) -> Result<ProjectBuildLock> {
     if locking_disabled(env) {
         debug!("not taking the project build lock ({NO_BUILD_LOCK_ENV} is on)");
         crate::commands::deps::pending_edit::finish_interrupted(project_root)?;

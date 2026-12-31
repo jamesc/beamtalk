@@ -9,16 +9,36 @@
 //! through one. `_build` itself may be a link: people put it on another disk.
 
 use beamtalk_core::build_layout::{BUILD_DIR_NAME, BuildLayout};
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use tracing::debug;
 
 use beamtalk_cli::path_util::is_symlink;
 
-/// Refuse a link in the place of a directory that a build of the project
-/// writes, and remove those in the place of a file in it.
+/// Refuse a link in the place of a directory that a command writes to in the
+/// project's `_build/`.
+pub(crate) fn refuse_project_links(layout: &BuildLayout) -> Result<()> {
+    for dir in dirs_with_files(layout) {
+        refuse_link_to(&dir)?;
+    }
+    refuse_link_to(&layout.release_root())?;
+    for package in entries(&layout.rebar_lib_dir())? {
+        refuse_link_to(&package.path().join("ebin"))?;
+    }
+    Ok(())
+}
+
+/// [`refuse_project_links`], and remove a link in the place of a file.
 pub(crate) fn check_project_dirs(layout: &BuildLayout) -> Result<()> {
-    for dir in [
+    refuse_project_links(layout)?;
+    for dir in dirs_with_files(layout) {
+        remove_foreign_files(&dir, None)?;
+    }
+    Ok(())
+}
+
+fn dirs_with_files(layout: &BuildLayout) -> [Utf8PathBuf; 10] {
+    [
         layout.profile_dir(),
         layout.ebin_dir(),
         layout.native_dir(),
@@ -29,11 +49,7 @@ pub(crate) fn check_project_dirs(layout: &BuildLayout) -> Result<()> {
         layout.test_fixtures_ebin_dir(),
         layout.type_cache_dir(),
         layout.deps_dir(),
-    ] {
-        refuse_link_to(&dir)?;
-        remove_foreign_files(&dir, None)?;
-    }
-    Ok(())
+    ]
 }
 
 /// The same for the `ebin/` and the stamp of the dependency `name`. The `ebin/`
@@ -60,7 +76,7 @@ pub(crate) fn refuse_link_to(dir: &Utf8Path) -> Result<()> {
             miette::bail!(
                 "'{part}' is a link. A build writes only into directories inside of \
                  '{BUILD_DIR_NAME}', so that it can't change files elsewhere.\n\n  \
-                 Remove the link and build again. '{BUILD_DIR_NAME}' itself may be a link, \
+                 Remove the link and try again. '{BUILD_DIR_NAME}' itself may be a link, \
                  for example to another disk."
             );
         }
@@ -71,17 +87,7 @@ pub(crate) fn refuse_link_to(dir: &Utf8Path) -> Result<()> {
 /// Remove the links in `dir`, but refuse one to a directory. With `own_app`, every
 /// other `.app` file goes too.
 fn remove_foreign_files(dir: &Utf8Path, own_app: Option<&str>) -> Result<()> {
-    let entries = match dir.read_dir_utf8() {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => {
-            return Err(e)
-                .into_diagnostic()
-                .wrap_err_with(|| format!("Failed to read build directory '{dir}'"));
-        }
-    };
-    for entry in entries {
-        let entry = entry.into_diagnostic()?;
+    for entry in entries(dir)? {
         let path = entry.path();
         let kind = entry.file_type().into_diagnostic()?;
         if kind.is_symlink() && path.is_dir() {
@@ -97,6 +103,17 @@ fn remove_foreign_files(dir: &Utf8Path, own_app: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// What is in `dir`; nothing if there is no such directory.
+fn entries(dir: &Utf8Path) -> Result<Vec<camino::Utf8DirEntry>> {
+    match dir.read_dir_utf8() {
+        Ok(entries) => entries.collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+    .into_diagnostic()
+    .wrap_err_with(|| format!("Failed to read build directory '{dir}'"))
+}
+
 fn remove(path: &Utf8Path) -> Result<()> {
     debug!(file = %path, "Removing a file that is not of this build");
     std::fs::remove_file(path)
@@ -107,7 +124,6 @@ fn remove(path: &Utf8Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use camino::Utf8PathBuf;
     use std::fs;
 
     fn project() -> (tempfile::TempDir, BuildLayout) {
@@ -152,6 +168,8 @@ mod tests {
             ("_build/dev/native/default", true),
             ("_build/dev/native/default/lib", true),
             ("_build/dev/native/default/lib/cowboy", true),
+            ("_build/dev/native/default/lib/cowboy/ebin", true),
+            ("_build/release", true),
             ("_build/type_cache", true),
             ("_build/deps", true),
         ] {

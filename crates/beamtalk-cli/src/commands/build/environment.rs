@@ -276,7 +276,6 @@ fn environment_for(
     // ADR 0026 §5: Package mode outputs to _build/dev/ebin/, single-file mode keeps build/
     let layout = BuildLayout::new(&project_root);
     let build_dir = if full_manifest.is_some() {
-        crate::commands::build_links::check_project_dirs(&layout)?;
         layout.ebin_dir()
     } else {
         project_root.join("build")

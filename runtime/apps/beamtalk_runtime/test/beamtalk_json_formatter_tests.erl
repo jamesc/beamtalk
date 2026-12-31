@@ -623,8 +623,6 @@ format_falls_back_on_formatter_failure_test() ->
         Decoded
     ).
 
-%% The message can't start a line of its own there, whatever form it has, nor can what
-%% the formatter raised: a stacktrace that is an improper list raises, and is shown.
 a_list_that_is_no_text_is_printed_test() ->
     Line = beamtalk_json_formatter:format(
         #{level => error, msg => {string, [foo, bar]}, meta => #{time => 0}}, #{}
@@ -635,6 +633,8 @@ a_list_that_is_no_text_is_printed_test() ->
         json:decode(iolist_to_binary(Line))
     ).
 
+%% The message can't start a line of its own there, whatever form it has, nor can what
+%% the formatter raised: a stacktrace that is an improper list raises, and is shown.
 format_fallback_is_one_line_without_control_characters_test_() ->
     Forged = <<"x\r\n{\"level\":\"error\"}\e[2K", 16#9B/utf8, "1A", 16#7F>>,
     Long = [{Forged, N} || N <- lists:seq(1, 40)],

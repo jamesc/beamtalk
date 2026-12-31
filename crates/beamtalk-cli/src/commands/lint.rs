@@ -165,6 +165,13 @@ fn lint_package(
             .map_err(|e| miette::miette!("{e}"))?;
     }
 
+    // A failure to resolve is only a warning below.
+    if let Some(root) = sources.package_root.as_deref() {
+        super::build_links::refuse_project_links(&beamtalk_core::build_layout::BuildLayout::new(
+            root,
+        ))?;
+    }
+
     // Merge dependency class/protocol/alias metadata so lint sees the same
     // cross-package picture as build. The resolved deps are also needed
     // below for their `stubs_dir`s (ADR 0075 layer 2).
