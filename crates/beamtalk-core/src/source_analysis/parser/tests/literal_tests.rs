@@ -1626,3 +1626,12 @@ fn parse_typed_map_value_reports_generic_args_like_tuple_elements() {
         "{diagnostics:?}"
     );
 }
+
+/// BT-7507: what is not closed is one mistake, so there is one message.
+#[test]
+fn an_unclosed_literal_is_one_error() {
+    for source in ["#(1, 2", "#(1 2)", "#[1, 2", "#{#a => 1", "(1 + 2"] {
+        let errors = parse_err(source);
+        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
+    }
+}

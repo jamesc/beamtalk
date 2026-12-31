@@ -74,6 +74,8 @@
     </button>
   </header>
 
+  <%!-- `connection.js` writes into it while the page can't reach the IDE. --%>
+  <div id="not-connected" class="lost" role="status" phx-update="ignore"></div>
   <div :if={@lost or @attach_error} class="banner" role="alert">
     <span :if={@gone} title={lost_detail(@lost, @attach_error)}>
       The project doesn't answer{if @lost, do: ", so what you see may be out of date"}.
@@ -294,6 +296,16 @@
         </section>
 
         <section :if={@view == :code and match?(%{sections: _}, @page)} data-from={@page.name}>
+          <div id="where" class="where" phx-hook="Where">
+            <button type="button" class="mono" title="To the top">
+              {About.name(
+                if(@method && Code.listed?(@page, @method),
+                  do: @method,
+                  else: %{class: @page.name, selector: nil}
+                )
+              )}
+            </button>
+          </div>
           <nav :if={@page.line != []} class="crumbs" aria-label="Superclasses">
             <%= for class <- @page.line do %>
               <.link patch={Paths.class(class)} class="link mono">{class}</.link><span
@@ -1047,10 +1059,8 @@
           </div>
           <p :if={Changes.of_turn(@params)} id="of-question" class="mute about">
             <span>
-              For {Changes.question(@asked, Changes.of_turn(@params))}: {Changes.said_of(
-                @turns,
-                Changes.of_turn(@params)
-              )}
+              For {Changes.question(@asked, Changes.of_turn(@params))}:
+              <.words text={Changes.said_of(@turns, Changes.of_turn(@params))} />
             </span>
             <button
               :if={
@@ -1085,7 +1095,14 @@
           <p :if={@changes == [] and @changes_error == nil} class="mute">
             Everything that runs is on disk.
           </p>
-          <p :if={@saved || @undone} role="status" class="good lines">{@saved || @undone}</p>
+          <p :if={@saved || @undone} role="status" class="good lines" phx-no-format>{@saved || @undone} <button
+              :if={@put_back}
+              id="put-back"
+              type="button"
+              class="link"
+              phx-click="put_back"
+              phx-disable-with="Putting back…"
+            >Put back</button></p>
           <div :if={@left != []} role="status">
             <p class="amber">Left as it is:</p>
             <p :for={line <- @left} class="small">{line}</p>
@@ -1261,6 +1278,7 @@
       upload={assigns[:uploads][:agent_pictures]}
       turns={@turns}
       cut={@changes_cut}
+      put_back={@put_back}
       changed={Enum.count(@changes, &(&1.by == "Agent"))}
     />
   </div>

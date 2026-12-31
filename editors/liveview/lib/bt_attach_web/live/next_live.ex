@@ -446,6 +446,11 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("draft", %{"source" => source}, socket),
     do: {:noreply, Code.keep_draft(socket, source)}
 
+  # What was typed while the page had no connection.
+  # The answer lets the browser tab forget its copy.
+  def handle_event("draft_kept", draft, %{assigns: %{role: :owner}} = socket),
+    do: {:reply, %{}, Code.take_draft(socket, draft)}
+
   def handle_event("discard_draft", %{"key" => key}, socket) when is_binary(key),
     do: {:noreply, Code.discard_draft(socket, key)}
 
@@ -717,6 +722,9 @@ defmodule BtAttachWeb.NextLive do
       do: {:noreply, Changes.undo_shown(socket, turn)}
 
   def handle_event("undo_agent", _params, socket), do: {:noreply, Changes.undo_agent(socket)}
+
+  def handle_event("put_back", _params, %{assigns: %{role: :owner}} = socket),
+    do: {:noreply, Changes.put_back_shown(socket)}
 
   def handle_event("show_file", %{"path" => path}, socket) when is_binary(path),
     do: {:noreply, Files.toggle(socket, path)}
@@ -1395,6 +1403,7 @@ defmodule BtAttachWeb.NextLive do
       phx-change="draft"
       phx-hook="KeyboardShortcuts"
       data-shortcuts={Jason.encode!(%{"mod+s" => "submit"})}
+      data-draft={Jason.encode!(@editing.start)}
       data-from={About.edited(@editing)}
     >
       <div
@@ -1417,9 +1426,7 @@ defmodule BtAttachWeb.NextLive do
         >{Phoenix.HTML.Form.normalize_value("textarea", @editing.text)}</textarea>
         <div id={"edit-host-#{@editing.rev}"} class="cm-host" phx-update="ignore"></div>
       </div>
-      <.trouble :if={@error}>
-        Not accepted, the old code is still running. <.words text={@error} />
-      </.trouble>
+      <.trouble :if={@error} phx-no-format>Not accepted, the old code is still running. <.words text={@error} /></.trouble>
       <div :if={@running} class="running" role="status">
         <p class="amber">{moved_on_text(@running)}</p>
         <.code :if={@running.lines != []} lines={@running.lines} label="The code that runs now" />
@@ -1465,6 +1472,7 @@ defmodule BtAttachWeb.NextLive do
       phx-change="draft"
       phx-hook="KeyboardShortcuts"
       data-shortcuts={Jason.encode!(%{"mod+s" => "submit"})}
+      data-draft={Jason.encode!(@editing.start)}
     >
       <textarea
         id={"edit-src-#{@editing.rev}"}

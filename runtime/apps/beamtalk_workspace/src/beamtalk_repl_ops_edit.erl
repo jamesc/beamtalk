@@ -8,7 +8,7 @@
 -moduledoc """
 Op handlers for the code-editing writes: `save-method`, `save-class`,
 `save-class-comment` (BT-7490),
-`revert-method` and `reload-file` (BT-5203), `revert-entries` (BT-6876), and the
+`revert-method` and `reload-file` (BT-5203), `revert-entries` (BT-6876), `put-back-entries` (BT-7507), and the
 structural refactors `remove-method`, `remove-class`, `rename-class` and
 `rename-method` (BT-5728).
 
@@ -28,6 +28,7 @@ ChangeLog recording and diagnostics are exactly theirs:
 | `save-class-comment` | `beamtalk_repl_loader_redefine:comment/3` |
 | `revert-method` | `beamtalk_workspace_interface_primitives:revert_method/3` |
 | `revert-entries` | `beamtalk_workspace_revert_set:revert_entries/1` |
+| `put-back-entries` | `beamtalk_workspace_revert_set:put_back_entries/1` |
 | `reload-file` | `beamtalk_repl_eval:reload_file/1` |
 | `remove-method` | `beamtalk_class_refactor:classRemoveSelector/2` (`removeSelector:`) |
 | `remove-class` | `beamtalk_behaviour_intrinsics:classRemoveFromSystem/1` (`removeFromSystem`) |
@@ -105,6 +106,10 @@ Term-returning handler for the editing ops.
   is an entry that was left alone: `class`, `selector` (`null` for a whole class)
   and `reason`, with `edited_by` (`human` | `agent`) when the reason is a later edit.
   See `ChangeLog>>revertAll:`.
+* `put-back-entries` (`seqs`, as of entries that `revert-entries` undid) →
+  `{value, #{<<"put_back">> => Count, <<"left">> => [Left]}}`, where `Count` is that of the
+  methods which have their undone text again, and each `Left` is as above. Only edits of
+  methods are put back.
 * `reload-file` (`path`) → `{value, #{<<"classes">> => [Name]}}`.
 * `remove-method` (`class`, `selector`; optional `side` = `instance` (the
   default) | `class`, `author`, `author_kind`) → `{value, #{<<"class">> => _,
@@ -202,15 +207,9 @@ handle_term(<<"revert-method">>, Params, _Msg, _SessionPid) ->
             blank_param(<<"revert-method">>, Key)
     end;
 handle_term(<<"revert-entries">>, Params, _Msg, _SessionPid) ->
-    case maps:get(<<"seqs">>, Params, []) of
-        [_ | _] = Seqs ->
-            case lists:all(fun is_integer/1, Seqs) of
-                true -> revert_entries(Seqs);
-                false -> {error, bad_seqs_error()}
-            end;
-        _ ->
-            {error, bad_seqs_error()}
-    end;
+    with_seqs(<<"revert-entries">>, Params, fun revert_entries/1);
+handle_term(<<"put-back-entries">>, Params, _Msg, _SessionPid) ->
+    with_seqs(<<"put-back-entries">>, Params, fun put_back_entries/1);
 handle_term(<<"reload-file">>, Params, _Msg, _SessionPid) ->
     case fields([{<<"path">>, beamtalk_repl_params:nonempty_binary(Params, <<"path">>)}]) of
         {ok, [Path]} ->
@@ -573,6 +572,28 @@ project_bt_path(Path) ->
                 )}
     end.
 
+-spec with_seqs(binary(), map(), fun(([integer()]) -> beamtalk_repl_ops:op_result())) ->
+    beamtalk_repl_ops:op_result().
+with_seqs(Op, Params, Fun) ->
+    case maps:get(<<"seqs">>, Params, []) of
+        [_ | _] = Seqs ->
+            case lists:all(fun is_integer/1, Seqs) of
+                true -> Fun(Seqs);
+                false -> {error, bad_seqs_error(Op)}
+            end;
+        _ ->
+            {error, bad_seqs_error(Op)}
+    end.
+
+-spec put_back_entries([integer()]) -> beamtalk_repl_ops:op_result().
+put_back_entries(Seqs) ->
+    case beamtalk_workspace_revert_set:put_back_entries(Seqs) of
+        {ok, #{put_back := Count, left := Left}} ->
+            {value, #{<<"put_back">> => Count, <<"left">> => [left(L) || L <- Left]}};
+        {error, Error} ->
+            {error, beamtalk_repl_errors:ensure_structured_error(Error)}
+    end.
+
 -spec revert_entries([integer()]) -> beamtalk_repl_ops:op_result().
 revert_entries(Seqs) ->
     case beamtalk_workspace_revert_set:revert_entries(Seqs) of
@@ -601,13 +622,13 @@ left(#{className := Class, selector := Selector, reason := Reason} = Left) ->
 selector_or_null(nil) -> null;
 selector_or_null(Selector) -> atom_to_binary(Selector, utf8).
 
--spec bad_seqs_error() -> #beamtalk_error{}.
-bad_seqs_error() ->
+-spec bad_seqs_error(binary()) -> #beamtalk_error{}.
+bad_seqs_error(Op) ->
     beamtalk_repl_errors:make(
         invalid_argument,
         'Workspace',
-        <<"revert-entries: seqs must be a list of ChangeLog sequence numbers">>,
-        <<"Pass the seq of each entry to undo, as the changes operation answers them.">>
+        <<Op/binary, ": seqs must be a list of ChangeLog sequence numbers">>,
+        <<"Pass the seq of each entry, as the changes operation answers them.">>
     ).
 
 -spec save_method(binary(), binary(), binary(), instance | class, map()) ->

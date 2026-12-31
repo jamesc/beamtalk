@@ -1222,6 +1222,39 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "form.edit")
     end
 
+    # BT-7504: `typed_text.js` sends it, with what the edit started from.
+    test "what was typed without a connection is there under Go on editing", %{
+      conn: conn,
+      observer: observer
+    } do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+
+      [start] =
+        view
+        |> render()
+        |> LazyHTML.from_document()
+        |> LazyHTML.query("form.edit")
+        |> LazyHTML.attribute("data-draft")
+
+      draft = start |> Jason.decode!() |> Map.put("text", "increment => 42")
+      view |> element("form.edit button", "Cancel") |> render_click()
+
+      # Nobody else's page takes one, and one that says something else is none.
+      guest = open(observer, @increment)
+      render_click(guest, "draft_kept", draft)
+      refute has_element?(guest, "button", "Go on editing")
+
+      for wrong <- [%{"text" => 1}, %{"side" => "both"}, %{"version" => []}, %{"class" => nil}],
+          do: render_click(view, "draft_kept", Map.merge(draft, wrong))
+
+      refute has_element?(view, "button", "Go on editing")
+
+      render_click(view, "draft_kept", draft)
+      view |> element("#open-method button", "Go on editing") |> render_click()
+      assert has_element?(view, "form.edit textarea", "increment => 42")
+    end
+
     test "text typed for a class that is gone is shown, and can be discarded", %{conn: conn} do
       view = open(conn, @increment)
       view |> element("#open-method button", "Edit") |> render_click()
@@ -2639,6 +2672,19 @@ defmodule BtAttachWeb.NextLiveTest do
       render_click(more)
       refute has_element?(view, ".entry:nth-child(2) .short")
       assert has_element?(view, ~s|.more[aria-expanded="true"]|, "Show less")
+    end
+
+    test "a long value on one line is folded, too", %{conn: conn} do
+      Stub.put_eval_result({:ok, Integer.pow(10, 900), "", []})
+      view = open(conn, "/next")
+      run_code(view, "10 raisedTo: 900")
+      assert has_element?(view, ".entry .short .value", String.duplicate("0", 900))
+      view |> element(".entry .more", "Show all") |> render_click()
+      refute has_element?(view, ".entry .short")
+
+      Stub.put_eval_result({:ok, [1, 2, 3], "", []})
+      run_code(view, "few")
+      refute has_element?(view, ".entry:last-child .more")
     end
 
     test "a result that has a name leads to its page", %{conn: conn} do
@@ -5515,7 +5561,13 @@ defmodule BtAttachWeb.NextLiveTest do
       results([{"StubDemoTest", "testA", "pass"}, {"UnloadedTest", "testUp", "pass"}])
       Stub.hold_test_load()
       view = open(conn, "/next/tests")
-      assert has_element?(view, ".title", "3 test classes, 1 not loaded yet.")
+
+      assert has_element?(
+               view,
+               ".title",
+               "3 test classes, 1 not loaded yet. A run loads them first."
+             )
+
       view |> element(@all) |> render_click()
       assert {:start_loading_tests, nil} in Stub.calls()
       assert has_element?(view, @all <> "[aria-label='Stop the tests']")

@@ -805,9 +805,39 @@ defmodule BtAttachWeb.Live.Next.Code do
 
     socket
     |> assign(edit_error: nil, edit_note: nil)
-    |> assign(:editing, %{key: key, text: draft.text, rev: System.unique_integer([:positive])})
+    |> assign(:editing, %{
+      key: key,
+      text: draft.text,
+      rev: System.unique_integer([:positive]),
+      start: start(key, draft)
+    })
     |> change_drafts(&Map.put(&1, key, draft))
   end
+
+  # What the page needs to know to send a draft by itself, for `take_draft/2`.
+  defp start({class, side, selector}, %{base: base, version: version}),
+    do: %{class: class, side: side, selector: selector, base: base, version: version}
+
+  @doc """
+  Keep a text that was typed while the page had no connection, with what its edit started
+  from. One that says something else is no draft.
+  """
+  def take_draft(socket, %{
+        "class" => class,
+        "side" => side,
+        "selector" => selector,
+        "base" => base,
+        "version" => version,
+        "text" => text
+      })
+      when is_binary(class) and side in ["instance", "class", @comment] and
+             (is_binary(selector) or is_nil(selector)) and is_binary(base) and
+             (is_binary(version) or is_nil(version)) and is_binary(text) do
+    draft = %{base: base, version: version, text: text}
+    change_drafts(socket, &Map.put(&1, {class, side, selector}, draft))
+  end
+
+  def take_draft(socket, _draft), do: socket
 
   @doc """
   Keep what is typed: as a draft, so that it survives leaving the page, and in the

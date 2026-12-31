@@ -525,6 +525,13 @@
       ],
       "optional": []
     },
+    "put-back-entries": {
+      "access": "change",
+      "required": [
+        "seqs"
+      ],
+      "optional": []
+    },
     "recheck-image": {
       "access": "read",
       "required": [],
@@ -1578,6 +1585,20 @@
       "value.name": "string",
       "value.text": "string",
       "value.truncated": "boolean"
+    },
+    "put-back-entries": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.left": "array",
+      "value.left[]": "object",
+      "value.left[].class": "string",
+      "value.left[].edited_by": "string",
+      "value.left[].reason": "string",
+      "value.left[].selector": "string",
+      "value.put_back": "number"
     },
     "reload-file": {
       "id": "string",

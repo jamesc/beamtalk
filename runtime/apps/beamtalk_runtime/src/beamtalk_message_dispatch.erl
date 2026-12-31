@@ -55,6 +55,11 @@ The same as send_number_coercion/4, for a number on the left of `<`, `<=`,
 `>` or `>=` (`3 < aThing`). The two share one body; only the hint wording
 differs ("order a number against" rather than "combine a number with").
 
+### raise_division/3
+
+Raises the `badarith` of a failed `Left / Right` again, with both operands in the
+`error_info` of the stacktrace. The VM names them for every other arithmetic BIF.
+
 ## Usage (from generated Core Erlang)
 
 ```erlang
@@ -69,6 +74,7 @@ call 'beamtalk_message_dispatch':'send_number_comparison'(
 See: ADR 0006 (Unified Method Dispatch), ADR 0043 (Sync-by-Default Actor Messaging)
 """.
 -export([send/3, send/4, cast/3, send_number_coercion/4, send_number_comparison/4]).
+-export([raise_division/3]).
 %% Exported for `beamtalk_pending_call` (ADR 0168) and the receiver-classification
 %% tests (BT-5939).
 -export([classify_receiver/1]).
@@ -341,6 +347,19 @@ send_reflected/5's contract, shared with send_number_coercion/4.
 -spec send_number_comparison(term(), atom(), list(), atom()) -> term().
 send_number_comparison(Right, Selector, Args, OrigOp) ->
     send_reflected(Right, Selector, Args, OrigOp, comparison).
+
+-doc """
+Raise the `badarith` of a failed `Left / Right` again, with both operands as the cause in
+the `error_info` of its first frame, from which `beamtalk_exception_handler` says what was
+wrong. The frames stay as they were: a frame of the BIF on top, which the VM adds for the
+other operators, would hide the method's line.
+""".
+-spec raise_division(term(), term(), erlang:raise_stacktrace()) -> no_return().
+raise_division(Left, Right, [{Module, Function, Arity, Location} | Rest]) ->
+    Info = {error_info, #{cause => {division, Left, Right}}},
+    erlang:raise(error, badarith, [{Module, Function, Arity, [Info | Location]} | Rest]);
+raise_division(_Left, _Right, []) ->
+    erlang:error(badarith).
 
 -doc """
 The one body behind send_number_coercion/4 and send_number_comparison/4.

@@ -175,7 +175,7 @@ t := 0
 // => 0
 
 (#(1, 2) collect: [:x | t := t + x. x / 0]) size
-// => ERROR: bad arithmetic operation
+// => ERROR: division by zero
 
 t
 // => 0

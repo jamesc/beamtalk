@@ -17,7 +17,7 @@ defmodule BtAttachWeb.Live.Next.Stream do
 
   @type run :: %{:id => integer(), optional(atom()) => term()}
   @type said :: %{:id => integer(), :at => integer(), :kind => atom(), optional(atom()) => term()}
-  @type block :: {:run, run()} | {:said, said()} | {:steps, [said()]}
+  @type block :: {:run, run()} | {:said, said()} | {:steps, [said()]} | {:began, integer()}
 
   @doc """
   The blocks of the stream, oldest first. What the agent did without a word in between is
@@ -25,10 +25,15 @@ defmodule BtAttachWeb.Live.Next.Stream do
 
   Both lists are in their order already. A run has its place by its `id` and what was said
   by its `at`: both are `System.unique_integer([:positive, :monotonic])` of this node.
+  `began` is the same for the conversation, or nil. It has a block of its own below what was
+  run before.
   """
-  @spec blocks([run()], [said()]) :: [block()]
-  def blocks(runs, said) do
-    (Enum.map(runs, &{&1.id, {:run, &1}}) ++ Enum.map(said, &{&1.at, {:said, &1}}))
+  @spec blocks([run()], [said()], integer() | nil) :: [block()]
+  def blocks(runs, said, began \\ nil) do
+    began =
+      if began && Enum.any?(runs, &(&1.id < began)), do: [{began, {:began, began}}], else: []
+
+    (Enum.map(runs, &{&1.id, {:run, &1}}) ++ Enum.map(said, &{&1.at, {:said, &1}}) ++ began)
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.map(&elem(&1, 1))
     |> Enum.chunk_by(fn

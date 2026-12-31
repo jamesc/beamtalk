@@ -72,6 +72,17 @@ edit_ops_test_() ->
             fun collect_changelog_warnings_returns_queued_and_cleans_up/0},
         {"revert-entries undoes a set and says what it left alone", fun revert_entries_op/0},
         {"revert-entries refuses anything but a list of numbers", fun revert_entries_bad_seqs/0},
+        {"put-back-entries makes undone edits of methods again (BT-7507)", fun() ->
+            with_workspace_callback(fun put_back_entries_op/0)
+        end},
+        {"put-back-entries keeps the question of an edit (BT-7507)", fun put_back_keeps_turn/0},
+        {"put-back-entries brings an edit back with the try on top of it (BT-7507)", fun() ->
+            with_workspace_callback(fun put_back_under_a_try/0)
+        end},
+        {"put-back-entries after two undos in a row (BT-7507)", fun put_back_after_two_undos/0},
+        {"put-back-entries leaves alone what can't be read, and goes on (BT-7507)", fun() ->
+            with_workspace_callback(fun put_back_unreadable/0)
+        end},
         {"revert-method rejects an unrecognised side", fun revert_bad_side/0},
         {"reload-file refuses absolute, escaping and non-.bt paths", fun reload_file_bad_paths/0},
         {"reload-file of a missing file is a structured error", fun reload_file_missing/0},
@@ -729,27 +740,14 @@ revert_undoes_save() ->
 revert_entries_op() ->
     Name = <<"EditOpsUndoSet">>,
     define_class(Name),
-    Save = fun(Selector, Body, Kind) ->
-        {value, _} = request(<<"save-method">>, #{
-            <<"class">> => Name,
-            <<"selector">> => Selector,
-            <<"source">> => Body,
-            <<"author">> => <<"someone">>,
-            <<"author_kind">> => Kind
-        })
-    end,
+    Save = fun(Selector, Body, Kind) -> save_as(Name, Selector, Body, Kind) end,
     %% `v` goes back to an unsaved edit.
     Save(<<"v">>, <<"5">>, <<"human">>),
     Before = version(Name, <<"instance">>, <<"v">>),
     Save(<<"v">>, <<"6">>, <<"agent">>),
     Save(<<"editOpsSetKept">>, <<"1">>, <<"agent">>),
     Save(<<"editOpsSetKept">>, <<"2">>, <<"human">>),
-    {value, #{<<"entries">> := Entries}} = request(<<"changes">>, #{}),
-    Seqs = [
-        Seq
-     || #{<<"seq">> := Seq, <<"className">> := C, <<"authorKind">> := <<"agent">>} <- Entries,
-        C =:= Name
-    ],
+    Seqs = agent_seqs(Name),
     ?assertEqual(
         {value, #{
             <<"reverted">> => 1,
@@ -771,9 +769,197 @@ revert_entries_bad_seqs() ->
     [
         ?assertMatch(
             {error, #beamtalk_error{kind = invalid_argument}},
-            request(<<"revert-entries">>, #{<<"seqs">> => Bad})
+            request(Op, #{<<"seqs">> => Bad})
         )
-     || Bad <- [[], <<"1">>, [<<"1">>], null]
+     || Op <- [<<"revert-entries">>, <<"put-back-entries">>],
+        Bad <- [[], <<"1">>, [<<"1">>], null]
+    ].
+
+%% One method that was changed twice, one that was added, one of the file that was removed, and
+%% one that somebody edits after the undo.
+put_back_entries_op() ->
+    Name = <<"EditOpsPutBack">>,
+    define_class(Name),
+    save_as(Name, <<"putBackTwice">>, <<"5">>, <<"agent">>),
+    save_as(Name, <<"putBackTwice">>, <<"6">>, <<"agent">>),
+    save_as(Name, <<"putBackNew">>, <<"1">>, <<"agent">>),
+    save_as(Name, <<"putBackLater">>, <<"1">>, <<"agent">>),
+    {value, _} = request(<<"remove-method">>, #{
+        <<"class">> => Name,
+        <<"selector">> => <<"v">>,
+        <<"author">> => <<"someone">>,
+        <<"author_kind">> => <<"agent">>
+    }),
+    Version = fun(Selector) -> version(Name, <<"instance">>, Selector) end,
+    {Twice, New} = {Version(<<"putBackTwice">>), Version(<<"putBackNew">>)},
+    Seqs = agent_seqs(Name),
+    {value, #{<<"left">> := []}} = request(<<"revert-entries">>, #{<<"seqs">> => Seqs}),
+    ?assertEqual(<<"none">>, Version(<<"putBackNew">>)),
+    ?assertNotEqual(<<"none">>, Version(<<"v">>)),
+    save_as(Name, <<"putBackLater">>, <<"2">>, <<"human">>),
+    Later = Version(<<"putBackLater">>),
+    ?assertEqual(
+        {value, #{
+            <<"put_back">> => 3,
+            <<"left">> => [
+                #{
+                    <<"class">> => Name,
+                    <<"selector">> => <<"putBackLater">>,
+                    <<"reason">> => <<"it was edited after the undo">>,
+                    <<"edited_by">> => <<"human">>
+                }
+            ]
+        }},
+        request(<<"put-back-entries">>, #{<<"seqs">> => Seqs})
+    ),
+    ?assertEqual(
+        {Twice, New, <<"none">>, Later},
+        {
+            Version(<<"putBackTwice">>),
+            Version(<<"putBackNew">>),
+            Version(<<"v">>),
+            Version(<<"putBackLater">>)
+        }
+    ),
+    %% They are the agent's again, and can be undone once more.
+    Again = agent_seqs(Name),
+    ?assertEqual(3, length(Again)),
+    ?assertMatch(
+        {value, #{<<"reverted">> := 3, <<"left">> := []}},
+        request(<<"revert-entries">>, #{<<"seqs">> => Again})
+    ),
+    {error, #beamtalk_error{}} = request(<<"put-back-entries">>, #{<<"seqs">> => [1000000]}).
+
+put_back_keeps_turn() ->
+    Name = <<"EditOpsPutBackTurn">>,
+    define_class(Name),
+    beamtalk_refactor_support:with_save_mark({no_save, <<"a question">>}, fun() ->
+        save_as(Name, <<"v">>, <<"5">>, <<"agent">>)
+    end),
+    Turns = fun() ->
+        {value, #{<<"entries">> := Entries}} = request(<<"changes">>, #{}),
+        [
+            maps:get(<<"turn">>, E, none)
+         || #{<<"seq">> := Seq} = E <- Entries, lists:member(Seq, agent_seqs(Name))
+        ]
+    end,
+    ?assertEqual([<<"a question">>], Turns()),
+    Seqs = agent_seqs(Name),
+    {value, _} = request(<<"revert-entries">>, #{<<"seqs">> => Seqs}),
+    ?assertEqual([], Turns()),
+    {value, #{<<"put_back">> := 1}} = request(<<"put-back-entries">>, #{<<"seqs">> => Seqs}),
+    ?assertEqual([<<"a question">>], Turns()).
+
+%% A save writes the edit, not the try.
+put_back_under_a_try() ->
+    Name = <<"EditOpsPutBackTry">>,
+    define_class(Name),
+    save_as(Name, <<"v">>, <<"5">>, <<"agent">>),
+    save_as(Name, <<"v">>, <<"6">>, <<"agent">>),
+    Try = #{
+        <<"class">> => Name,
+        <<"selector">> => <<"v">>,
+        <<"author">> => <<"someone">>,
+        <<"author_kind">> => <<"agent">>
+    },
+    [{ok, _, _, _} = request(<<"try-method">>, Try#{<<"source">> => B}) || B <- [<<"7">>, <<"8">>]],
+    Tried = version(Name, <<"instance">>, <<"v">>),
+    Pending = fun() ->
+        {value, #{<<"entries">> := Entries}} = request(<<"changes">>, #{}),
+        [
+            Intent
+         || #{<<"seq">> := Seq, <<"intent">> := Intent} <- Entries,
+            lists:member(Seq, agent_seqs(Name))
+        ]
+    end,
+    Seqs = agent_seqs(Name),
+    {value, #{<<"left">> := []}} = request(<<"revert-entries">>, #{<<"seqs">> => Seqs}),
+    ?assertEqual([], Pending()),
+    ?assertEqual(
+        {value, #{<<"put_back">> => 1, <<"left">> => []}},
+        request(<<"put-back-entries">>, #{<<"seqs">> => Seqs})
+    ),
+    ?assertEqual([<<"durable">>, <<"ephemeral">>], Pending()),
+    ?assertEqual(Tried, version(Name, <<"instance">>, <<"v">>)),
+    %% Without the try, the last edit under it is there.
+    [_, Again] = agent_seqs(Name),
+    {value, _} = request(<<"revert-entries">>, #{<<"seqs">> => [Again]}),
+    ?assertEqual([<<"durable">>], Pending()),
+    ?assertNotEqual(Tried, version(Name, <<"instance">>, <<"v">>)).
+
+%% The undo of a later edit doesn't stand in the way.
+put_back_after_two_undos() ->
+    Name = <<"EditOpsPutBackTwo">>,
+    define_class(Name),
+    save_as(Name, <<"v">>, <<"5">>, <<"agent">>),
+    First = agent_seqs(Name),
+    Version = version(Name, <<"instance">>, <<"v">>),
+    save_as(Name, <<"v">>, <<"6">>, <<"agent">>),
+    save_as(Name, <<"w">>, <<"6">>, <<"agent">>),
+    Second = agent_seqs(Name) -- First,
+    [
+        {value, #{<<"left">> := []}} = request(<<"revert-entries">>, #{<<"seqs">> => Seqs})
+     || Seqs <- [Second, First]
+    ],
+    ?assertEqual(
+        {value, #{<<"put_back">> => 1, <<"left">> => []}},
+        request(<<"put-back-entries">>, #{<<"seqs">> => First})
+    ),
+    ?assertEqual(Version, version(Name, <<"instance">>, <<"v">>)).
+
+%% The text of the try can't be compiled: the edit under it isn't made again either, and the
+%% other method is.
+put_back_unreadable() ->
+    Name = <<"EditOpsPutBackUnread">>,
+    define_class(Name),
+    save_as(Name, <<"v">>, <<"5">>, <<"agent">>),
+    {ok, _, _, _} = request(<<"try-method">>, #{
+        <<"class">> => Name,
+        <<"selector">> => <<"v">>,
+        <<"source">> => <<"7">>,
+        <<"author">> => <<"someone">>,
+        <<"author_kind">> => <<"agent">>
+    }),
+    [_, Try] = agent_seqs(Name),
+    save_as(Name, <<"w">>, <<"6">>, <<"agent">>),
+    Seqs = agent_seqs(Name),
+    {value, #{<<"left">> := []}} = request(<<"revert-entries">>, #{<<"seqs">> => Seqs}),
+    Before = version(Name, <<"instance">>, <<"v">>),
+    {ok, #{workspace_id := WorkspaceId}} = beamtalk_workspace_meta:get_metadata(),
+    [Ref] = [
+        beamtalk_workspace_changelog:entry_source_ref(E)
+     || E <- beamtalk_workspace_changelog:entries(),
+        beamtalk_workspace_changelog:entry_seq(E) =:= Try
+    ],
+    ok = file:delete(
+        filename:join([beamtalk_workspace_changelog_log:changes_dir(WorkspaceId), "sources", Ref])
+    ),
+    ?assertMatch(
+        {value, #{<<"put_back">> := 1, <<"left">> := [#{<<"selector">> := <<"v">>}]}},
+        request(<<"put-back-entries">>, #{<<"seqs">> => Seqs})
+    ),
+    ?assertEqual(Before, version(Name, <<"instance">>, <<"v">>)).
+
+save_as(Name, Selector, Body, Kind) ->
+    {value, _} = request(<<"save-method">>, #{
+        <<"class">> => Name,
+        <<"selector">> => Selector,
+        <<"source">> => Body,
+        <<"author">> => <<"someone">>,
+        <<"author_kind">> => Kind
+    }).
+
+agent_seqs(Name) ->
+    {value, #{<<"entries">> := Entries}} = request(<<"changes">>, #{}),
+    [
+        Seq
+     || #{
+            <<"seq">> := Seq,
+            <<"className">> := C,
+            <<"authorKind">> := <<"agent">>,
+            <<"active">> := true
+        } <- Entries,
+        C =:= Name
     ].
 
 revert_nothing_to_revert() ->

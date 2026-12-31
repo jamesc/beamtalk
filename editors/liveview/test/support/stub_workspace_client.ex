@@ -805,6 +805,18 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       else: {:ok, length(seqs) - length(left), left}
   end
 
+  def put_back_entries(seqs) do
+    record({:put_back_entries, seqs})
+    left = get(:left) || []
+
+    if get(:fail_put_back),
+      do: {:error, :unreachable},
+      else: {:ok, length(seqs) - length(left), left}
+  end
+
+  @doc "Test helper: whether `put_back_entries/1` fails."
+  def fail_put_back(flag), do: put(:fail_put_back, flag)
+
   @doc "Test helper: `revert_entries/1` undoes, but its answer doesn't come."
   def lose_revert_answer, do: put(:revert_unanswered, true)
 

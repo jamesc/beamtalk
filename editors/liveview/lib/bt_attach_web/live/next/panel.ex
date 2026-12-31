@@ -59,13 +59,15 @@ defmodule BtAttachWeb.Live.Next.Panel do
   attr :upload, :any, required: true
   attr :turns, :map, required: true, doc: "what was changed for each question"
   attr :cut, :boolean, required: true, doc: "whether there are changes that are not in the list"
+  attr :put_back, :map, required: true, doc: "what the last undo took back"
   attr :changed, :integer, required: true, doc: "how many unsaved changes are the agent's"
 
   def panel(assigns) do
     blocks =
       Stream.blocks(
         assigns.entries,
-        if(assigns.agent, do: Agent.shown(assigns.agent.entries, assigns.turns), else: [])
+        if(assigns.agent, do: Agent.shown(assigns.agent.entries, assigns.turns), else: []),
+        assigns.agent && assigns.agent.began
       )
 
     assigns =
@@ -74,6 +76,7 @@ defmodule BtAttachWeb.Live.Next.Panel do
         last: List.last(blocks),
         ask?: assigns.agent != nil and assigns.box == :ask,
         run_instead: run_instead(assigns, List.last(blocks)),
+        again: again(assigns),
         ask_instead: ask_instead(assigns, List.last(blocks))
       )
 
@@ -162,9 +165,11 @@ defmodule BtAttachWeb.Live.Next.Panel do
               agent={@agent}
               turns={@turns}
               cut={@cut}
+              put_back={@put_back}
               working={block == @last and @agent != nil and @agent.status != :idle}
               ask_instead={@ask_instead}
               run_instead={@run_instead}
+              again={@again}
               idle={@running == nil}
             />
           <% end %>
@@ -269,9 +274,11 @@ defmodule BtAttachWeb.Live.Next.Panel do
   attr :agent, :map, required: true
   attr :turns, :map, required: true
   attr :cut, :boolean, required: true
+  attr :put_back, :map, required: true
   attr :working, :boolean, required: true, doc: "whether the agent is at this block now"
   attr :ask_instead, :any, required: true
   attr :run_instead, :any, required: true
+  attr :again, :any, required: true, doc: "the failure whose question can be asked again"
   attr :idle, :boolean, required: true, doc: "whether something can be run now"
 
   defp block(%{block: {:run, entry}} = assigns) do
@@ -291,6 +298,9 @@ defmodule BtAttachWeb.Live.Next.Panel do
     </Work.entry>
     """
   end
+
+  defp block(%{block: {:began, _at}} = assigns),
+    do: ~H|<p id="agent-began" class="began mute small"><span>New conversation</span></p>|
 
   defp block(%{block: {:steps, [_, _ | _] = steps}, working: false} = assigns) do
     assigns = assign(assigns, steps: steps, first: hd(steps).id, state: Stream.state(steps))
@@ -315,7 +325,7 @@ defmodule BtAttachWeb.Live.Next.Panel do
     assigns = assign(assigns, :entry, entry)
 
     ~H"""
-    <Agent.line entry={@entry} turns={@turns} cut={@cut} />
+    <Agent.line entry={@entry} turns={@turns} cut={@cut} put_back={@put_back} />
     """
   end
 
@@ -334,8 +344,26 @@ defmodule BtAttachWeb.Live.Next.Panel do
     >
       Run it instead
     </button>
+    <button
+      :if={@entry.id == @again}
+      id="agent-again"
+      type="button"
+      class="link small instead"
+      phx-click="agent_again"
+      title="Sends your last question once more"
+    >
+      Try again
+    </button>
     """
   end
+
+  # Under the failure itself: what was run since is not what is tried again.
+  defp again(%{agent: %{again: true, entries: said}}) do
+    failure = said |> Enum.reverse() |> Enum.find(&(&1.kind == :error))
+    failure && failure.id
+  end
+
+  defp again(_assigns), do: nil
 
   # The line of the question says it already.
   defp said?({:said, %{kind: :changed}}), do: false

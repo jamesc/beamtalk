@@ -1371,6 +1371,20 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.revert_entries([4]) == {:error, {:beamtalk_error, :revert_not_possible}}
     end
 
+    test "put_back_entries/1 sends the sequence numbers and reads what was left" do
+      left = %{"class" => "Counter", "selector" => "a", "reason" => "x", "edited_by" => "human"}
+
+      mock_rpc(
+        decode_asserting(
+          fn request -> assert request == %{"op" => "put-back-entries", "seqs" => [4, 7]} end,
+          {:value, %{"put_back" => 1, "left" => [left]}}
+        )
+      )
+
+      assert Workspace.put_back_entries([4, 7]) ==
+               {:ok, 1, [%{class: "Counter", selector: "a", reason: "x", edited_by: "human"}]}
+    end
+
     test "revert/3 dispatches revert-method, omitting an unknown side" do
       mock_rpc(
         decode_asserting(

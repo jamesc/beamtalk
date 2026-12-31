@@ -9,6 +9,7 @@
 import "phoenix_html"
 import { Socket } from "phoenix"
 import { LiveSocket } from "phoenix_live_view"
+import { watchConnection } from "./connection"
 import { BOX, readTab } from "./hooks/tab_store"
 import { Hooks } from "./hooks"
 
@@ -52,6 +53,9 @@ const workspaceToken = tabToken()
 
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
+  // A connection that is cut without a word, as when a laptop slept, shows only by an answer
+  // that doesn't come: after one or two of these, and not after a minute as with the default.
+  heartbeatIntervalMs: 10000,
   hooks: Hooks,
   // Asked for again on every reconnect, when `/next`'s Workspace panel may have been
   // folded or opened since (next_page.js).
@@ -62,6 +66,8 @@ const liveSocket = new LiveSocket("/live", Socket, {
     work_box: readTab(BOX),
   }),
 })
+
+watchConnection(liveSocket)
 
 // Connect if there are any LiveViews on the page.
 liveSocket.connect()

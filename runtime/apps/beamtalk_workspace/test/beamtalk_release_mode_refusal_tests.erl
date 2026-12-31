@@ -173,6 +173,7 @@ workspace_ops_refused_in_both_release_variants_test_() ->
             <<"save-section">>,
             <<"revert-method">>,
             <<"revert-entries">>,
+            <<"put-back-entries">>,
             <<"flush">>,
             <<"git-stage">>,
             <<"git-unstage">>,

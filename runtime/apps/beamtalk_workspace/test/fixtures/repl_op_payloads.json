@@ -494,6 +494,27 @@
         ]
       }
     },
+    "put-back-entries": {
+      "op": "put-back-entries",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "put_back": 2,
+          "left": [
+            {
+              "class": "Counter",
+              "selector": "increment",
+              "reason": "it was edited after the undo",
+              "edited_by": "human"
+            }
+          ]
+        }
+      }
+    },
     "start-tests": {
       "op": "start-tests",
       "response": {
