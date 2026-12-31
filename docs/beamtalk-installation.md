@@ -148,7 +148,7 @@ Copy the texts you want to keep into your source files. `beamtalk workspace prun
 keeps a workspace with such edits; `--discard-edits` deletes it and the texts.
 
 What you typed for a method in the IDE and did not accept is not such an edit. The
-new screens show it again when you open the IDE the next time. It is in
+IDE shows it again when you open the IDE the next time. It is in
 `ide-drafts.json` in the directory of the workspace, and is deleted with the workspace.
 
 ## Manual install from release archive
