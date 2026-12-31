@@ -98,13 +98,18 @@ free_name(Name, IsTaken) ->
 is_control(Char) ->
     Char < 16#20 orelse (Char >= 16#7F andalso Char =< 16#9F).
 
--doc "Encode a log's text as UTF-8. What comes after bytes that are no text is left out.".
--spec to_binary(unicode:chardata()) -> binary().
+-doc """
+Encode a log's text as UTF-8. What comes after bytes that are no text is left out.
+Anything else is printed as a term: OTP takes `logger:error([foo, bar])` for a string.
+""".
+-spec to_binary(unicode:chardata() | term()) -> binary().
 to_binary(Chardata) ->
-    case unicode:characters_to_binary(Chardata) of
+    try unicode:characters_to_binary(Chardata) of
         Bin when is_binary(Bin) -> Bin;
         {error, Encoded, _} -> Encoded;
         {incomplete, Encoded, _} -> Encoded
+    catch
+        error:badarg -> beamtalk_error:format_text("~0tp", [Chardata])
     end.
 
 -doc """

@@ -34,6 +34,19 @@ further_lines_are_indented_test() ->
         <<"[info] a\n    [error] b\n    c\n">>, format(<<"a\n[error] b\r\nc">>, #{}, ?MANY_LINES)
     ).
 
+%% The cases that `beamtalk-process` reads for what the CLI shows (BT-7501).
+the_cli_escapes_the_same_test_() ->
+    #{<<"cases">> := Cases} = beamtalk_test_corpus:load_json_fixture([
+        "tests", "conformance", "control_characters_conformance.json"
+    ]),
+    [
+        {
+            binary_to_list(What),
+            ?_assertEqual(Shown, beamtalk_text_formatter:escape(Text))
+        }
+     || #{<<"what">> := What, <<"text">> := Text, <<"shown">> := Shown} <- Cases
+    ].
+
 the_configuration_is_that_of_otp_test() ->
     ?assertEqual(ok, beamtalk_text_formatter:check_config(?MANY_LINES)),
     ?assertMatch({error, _}, beamtalk_text_formatter:check_config(#{no_such_option => true})).

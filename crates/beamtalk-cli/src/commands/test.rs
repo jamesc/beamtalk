@@ -18,7 +18,7 @@ use crate::beam_compiler::{BeamCompiler, ClassHierarchyContext};
 use beamtalk_cli::env::Env;
 use beamtalk_core::file_walker::FileWalker;
 use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
-use beamtalk_process::{errln, outln};
+use beamtalk_process::{errln, outln, styled::Styled};
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use std::collections::{HashMap, HashSet};
@@ -969,7 +969,7 @@ pub fn run_tests(
     // which seed `random` drew, so a failure in the run can be reproduced.
     let property = property.resolve(env)?;
     if property.seed_drawn {
-        super::human_line(format, &property.seed_line());
+        super::human_line(format, property.seed_line());
     }
 
     let test_path = Utf8PathBuf::from(path);
@@ -1035,7 +1035,7 @@ pub fn run_tests(
     if pipeline.snapshot_only {
         super::human_line(
             format,
-            &format!(
+            format!(
                 "Snapshotted {} test file(s) to .core only (BEAMTALK_CORE_SNAPSHOT_ONLY=1); \
                  skipped package build and test execution",
                 pipeline.test_files.len()
@@ -1867,7 +1867,7 @@ fn build_packages(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
         let pkg_layout = BuildLayout::new(pkg_root);
         super::human_line(
             pipeline.format,
-            &format!("Building package '{}'...", pkg.name),
+            format!("Building package '{}'...", pkg.name),
         );
         let build_options = package_build_options(
             super::WarningFlags {
@@ -2057,18 +2057,20 @@ fn summary_line(
     total_failed: usize,
     elapsed_secs: f64,
     painter: Painter,
-) -> String {
-    let mut failed = format!("{total_failed} failed");
+) -> Styled {
+    let mut failed = Styled::from(format!("{total_failed} failed"));
     if total_failed > 0 {
-        failed = painter.paint(color::RED, &failed);
+        failed = painter.paint(color::RED, failed);
     }
-    let line = format!(
-        "{file_count} file(s), {total_tests} tests, {total_passed} passed, {failed} ({elapsed_secs:.1}s)"
-    );
+    let line = Styled::from(format!(
+        "{file_count} file(s), {total_tests} tests, {total_passed} passed, "
+    ))
+    .then(failed)
+    .then(format!(" ({elapsed_secs:.1}s)"));
     if total_failed > 0 {
         line
     } else {
-        painter.paint(color::GREEN, &line)
+        painter.paint(color::GREEN, line)
     }
 }
 
@@ -2193,7 +2195,7 @@ fn report_class(pipeline: &TestPipeline, name: &str, passed: usize, failed: usiz
     if failed + skipped > 0 || !pipeline.shown.quiet {
         super::human_line(
             pipeline.format,
-            &monitor::class_line(name, passed, failed, skipped),
+            monitor::class_line(name, passed, failed, skipped),
         );
     }
 }
@@ -2267,7 +2269,7 @@ fn report_results(
         }
 
         if native.failed > 0 && !native.output.is_empty() {
-            failed_details.push(native.output.clone());
+            failed_details.push(Styled::from(native.output.clone()));
         }
         failed_details.extend(unfinished_log(&mut native.log, pipeline.colors.stderr));
         logs_of_passed += native.log.of_passed();
@@ -2310,9 +2312,9 @@ fn report_results(
     if logs_of_passed > 0 && !pipeline.shown.quiet {
         super::human_line(
             pipeline.format,
-            &pipeline.colors.report.paint(
+            pipeline.colors.report.paint(
                 color::DIM,
-                &format!(
+                format!(
                     "{logs_of_passed} log message(s) of passing tests were kept back; --show-logs shows them"
                 ),
             ),
@@ -2399,10 +2401,13 @@ mod tests {
         assert_eq!(line(1, Painter::PLAIN), some);
         assert_eq!(line(0, Painter::PLAIN), none);
         assert_eq!(
-            line(1, Painter::COLOR),
+            line(1, Painter::COLOR).to_string(),
             some.replace("1 failed", "\x1b[31m1 failed\x1b[0m")
         );
-        assert_eq!(line(0, Painter::COLOR), format!("\x1b[32m{none}\x1b[0m"));
+        assert_eq!(
+            line(0, Painter::COLOR).to_string(),
+            format!("\x1b[32m{none}\x1b[0m")
+        );
     }
 
     fn write_bt_file(name: &str, content: &str) -> (tempfile::TempDir, Utf8PathBuf) {

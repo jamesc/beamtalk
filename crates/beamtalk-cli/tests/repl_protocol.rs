@@ -1436,6 +1436,7 @@ impl ReplClient {
                     beamtalk_repl_protocol::format::OutputMode::Plain,
                 )
             })
+            .map(|summary| summary.to_string())
             .collect();
         Ok(entries.join("\n"))
     }

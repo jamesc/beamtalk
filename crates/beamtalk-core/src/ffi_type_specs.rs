@@ -412,8 +412,7 @@ impl TypeCache {
         {
             // Mirror into the local tier so on-disk consumers (LSP, lint)
             // find OTP specs in `_build/type_cache/` exactly as before.
-            Self::write_entry(
-                &self.local_dir,
+            self.write_local(
                 module_name,
                 beam_path,
                 beam_mtime_secs,
@@ -434,8 +433,7 @@ impl TypeCache {
         beam_mtime_nanos: u32,
         specs_line: &str,
     ) {
-        Self::write_entry(
-            &self.local_dir,
+        self.write_local(
             module_name,
             beam_path,
             beam_mtime_secs,
@@ -452,6 +450,29 @@ impl TypeCache {
                 specs_line,
             );
         }
+    }
+
+    /// Writes to the project's own tier, but not through a link: a project can come with
+    /// one, and an editor's server reads it without a build that would refuse it.
+    fn write_local(
+        &self,
+        module_name: &str,
+        beam_path: &Utf8Path,
+        beam_mtime_secs: u64,
+        beam_mtime_nanos: u32,
+        specs_line: &str,
+    ) {
+        if self.local_dir.is_symlink() {
+            return;
+        }
+        Self::write_entry(
+            &self.local_dir,
+            module_name,
+            beam_path,
+            beam_mtime_secs,
+            beam_mtime_nanos,
+            specs_line,
+        );
     }
 
     /// Reads a fresh cache entry from `base`, or `None` if missing/stale.

@@ -273,7 +273,7 @@ enum To {
 }
 
 /// Writes a line of the report.
-type Say<'a> = Box<dyn FnMut(To, &str) + 'a>;
+type Say<'a> = Box<dyn FnMut(To, &dyn std::fmt::Display) + 'a>;
 
 /// What the run has told so far.
 struct Monitor<'a> {
@@ -293,7 +293,12 @@ struct Monitor<'a> {
 }
 
 impl<'a> Monitor<'a> {
-    fn new(mark: &str, quiet: bool, native: bool, say: impl FnMut(To, &str) + 'a) -> Self {
+    fn new(
+        mark: &str,
+        quiet: bool,
+        native: bool,
+        say: impl FnMut(To, &dyn std::fmt::Display) + 'a,
+    ) -> Self {
         Self {
             mark: mark.as_bytes().to_vec(),
             quiet,
@@ -318,8 +323,8 @@ impl<'a> Monitor<'a> {
         }
     }
 
-    fn say(&mut self, to: To, line: &str) {
-        (self.say)(to, line);
+    fn say(&mut self, to: To, line: impl std::fmt::Display) {
+        (self.say)(to, &line);
         self.last_said = Instant::now();
     }
 
@@ -342,7 +347,7 @@ impl<'a> Monitor<'a> {
                 let text = String::from_utf8_lossy(record).into_owned();
                 self.say(
                     To::Stderr,
-                    &format!("warning: unreadable report from the test node ({error}): {text}"),
+                    format!("warning: unreadable report from the test node ({error}): {text}"),
                 );
             }
         }
@@ -452,7 +457,7 @@ impl<'a> Monitor<'a> {
         } else {
             format!("{} tests done, ", self.tests_ended)
         };
-        self.say(To::Stderr, &format!("  ... {done}{doing}"));
+        self.say(To::Stderr, format!("  ... {done}{doing}"));
     }
 
     /// What runs now: the tests, and the classes that are between two tests or in
@@ -491,7 +496,7 @@ impl<'a> Monitor<'a> {
             if i > 0 {
                 self.say(To::Stderr, "");
             }
-            self.say(To::Stderr, &failure.render(self.painter));
+            self.say(To::Stderr, failure.render(self.painter));
         }
         let running: Vec<String> = self
             .running_scopes()
@@ -512,7 +517,7 @@ impl<'a> Monitor<'a> {
             self.say(To::Stderr, native_output.trim_end());
         }
         if let Some(rest) = unfinished_log(&mut self.run.log, self.painter) {
-            self.say(To::Stderr, &rest);
+            self.say(To::Stderr, rest);
         }
         if with_output {
             let printed = std::mem::take(&mut self.printed);
@@ -520,7 +525,7 @@ impl<'a> Monitor<'a> {
                 let printed = printed.render("    ", "lines");
                 self.say(
                     To::Stderr,
-                    &format!("  the tests printed:\n{}", printed.trim_end()),
+                    format!("  the tests printed:\n{}", printed.trim_end()),
                 );
             }
         }
@@ -893,7 +898,7 @@ mod tests {
         let said = RefCell::new(String::new());
         let mut monitor = Monitor::new(MARK, false, false, |to, line| {
             assert_eq!(to, To::Stderr);
-            said.borrow_mut().push_str(line);
+            said.borrow_mut().push_str(&line.to_string());
             said.borrow_mut().push('\n');
         });
         let start = |json: &str| format!("{MARK}{{\"event\":\"start\",{json}}}\n");

@@ -221,9 +221,14 @@ impl BuildLayout {
         self.native_dir().join("include")
     }
 
+    /// `_build/dev/native/default/` — what rebar3 fetches and builds, plugins too.
+    pub fn rebar_profile_dir(&self) -> Utf8PathBuf {
+        self.native_dir().join("default")
+    }
+
     /// `_build/dev/native/default/lib/` — rebar3 hex dep libs (`ERL_LIBS`).
     pub fn rebar_lib_dir(&self) -> Utf8PathBuf {
-        self.native_dir().join("default").join("lib")
+        self.rebar_profile_dir().join("lib")
     }
 
     // ── Type cache (ADR 0075) ─────────────────────────────────────────

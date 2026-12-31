@@ -15,15 +15,25 @@
 //! to be reported and is dropped. A command that writes until it is
 //! interrupted must notice either, and uses [`try_out`].
 //!
+//! What is written to a terminal, and all that is written to stderr, has its control
+//! characters as escapes unless the program marked them as its own
+//! ([`styled`](crate::styled)): names, paths and messages come from other people. A
+//! stdout that is a pipe or a file gets the text as it is, because a program reads it.
+//!
 //! `clippy::print_stdout` and `clippy::print_stderr` are on in the crates that
 //! use this module, so a new `println!` fails `just clippy`.
 
 use std::fmt;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::styled::visible;
 
 /// Set once text somebody wanted could not be written to stdout.
 static OUTPUT_LOST: AtomicBool = AtomicBool::new(false);
+
+static STDOUT_IS_TERMINAL: LazyLock<bool> = LazyLock::new(|| io::stdout().is_terminal());
 
 /// Writes `args` to stdout. A failure other than a closed pipe is reported,
 /// and remembered for [`exit`].
@@ -56,7 +66,7 @@ fn exit_status(code: i32, output_lost: bool) -> i32 {
 
 /// Writes `args` to stderr; a failed write (a closed pipe) is dropped.
 pub fn err(args: fmt::Arguments<'_>) {
-    let _ = io::stderr().lock().write_fmt(args);
+    let _ = io::stderr().lock().write_all(visible(args).as_bytes());
 }
 
 /// Writes `args` to stdout and flushes, returning the failure. For output with
@@ -67,13 +77,20 @@ pub fn err(args: fmt::Arguments<'_>) {
 /// The error of the write or the flush.
 pub fn try_out(args: fmt::Arguments<'_>) -> io::Result<()> {
     let mut stdout = io::stdout().lock();
-    stdout.write_fmt(args)?;
+    if *STDOUT_IS_TERMINAL {
+        stdout.write_all(visible(args).as_bytes())?;
+    } else {
+        stdout.write_fmt(args)?;
+    }
     stdout.flush()
 }
 
 /// Stdout for code that takes a [`Write`]: once the reader has gone, writes
 /// report success, so finishing a report is not an error. Any other failure is
 /// returned, and recorded for [`exit`] in case the caller only warns.
+///
+/// The bytes are written as they are, to a terminal too: it is for JSON and for what a
+/// user's program printed.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Stdout;
 

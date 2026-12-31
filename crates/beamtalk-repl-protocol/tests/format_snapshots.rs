@@ -53,7 +53,7 @@ fn snapshot_value_object_plain() {
 #[test]
 fn snapshot_value_string_ansi() {
     let v = serde_json::json!("hello");
-    let out = format::format_value(&v, OutputMode::Ansi);
+    let out = format::format_value(&v, OutputMode::Ansi).to_string();
     assert!(out.contains("\x1b[32m"), "expected GREEN ANSI code");
     insta::assert_snapshot!(strip_ansi(&out), @"hello");
 }
@@ -61,7 +61,7 @@ fn snapshot_value_string_ansi() {
 #[test]
 fn snapshot_value_pid_ansi() {
     let v = serde_json::json!("#Counter<0.1.0>");
-    let out = format::format_value(&v, OutputMode::Ansi);
+    let out = format::format_value(&v, OutputMode::Ansi).to_string();
     assert!(out.contains("\x1b[36m"), "expected CYAN ANSI code");
     insta::assert_snapshot!(strip_ansi(&out), @"#Counter<0.1.0>");
 }
@@ -72,10 +72,10 @@ fn snapshot_value_pid_ansi() {
 #[test]
 fn snapshot_value_user_print_string_looks_like_float_is_object() {
     let v = serde_json::json!("3.14");
-    let heuristic = format::format_value(&v, OutputMode::Ansi);
+    let heuristic = format::format_value(&v, OutputMode::Ansi).to_string();
     assert!(heuristic.contains("\x1b[33m"), "heuristic paints it YELLOW");
 
-    let out = format::format_value_typed(&v, Some("object"), OutputMode::Ansi);
+    let out = format::format_value_typed(&v, Some("object"), OutputMode::Ansi).to_string();
     assert!(out.contains("\x1b[36m"), "expected CYAN ANSI code: {out:?}");
     assert!(!out.contains("\x1b[33m"));
     insta::assert_snapshot!(strip_ansi(&out), @"3.14");
@@ -84,14 +84,14 @@ fn snapshot_value_user_print_string_looks_like_float_is_object() {
 #[test]
 fn snapshot_value_typed_float_is_number() {
     let v = serde_json::json!("3.14");
-    let out = format::format_value_typed(&v, Some("float"), OutputMode::Ansi);
+    let out = format::format_value_typed(&v, Some("float"), OutputMode::Ansi).to_string();
     assert!(out.contains("\x1b[33m"), "expected YELLOW ANSI code");
 }
 
 #[test]
 fn snapshot_value_typed_symbol_that_looks_like_object_is_green() {
     let v = serde_json::json!("#X<1>");
-    let out = format::format_value_typed(&v, Some("symbol"), OutputMode::Ansi);
+    let out = format::format_value_typed(&v, Some("symbol"), OutputMode::Ansi).to_string();
     assert!(out.contains("\x1b[32m"), "expected GREEN ANSI code");
 }
 
@@ -150,7 +150,7 @@ fn snapshot_diagnostic_full_plain() {
 #[test]
 fn snapshot_diagnostic_full_ansi() {
     let d = Diagnostic::new("oops").with_line(1).with_hint("nope");
-    let out = format::format_diagnostic(&d, OutputMode::Ansi);
+    let out = format::format_diagnostic(&d, OutputMode::Ansi).to_string();
     assert!(
         out.contains("\x1b[1m\x1b[31m"),
         "expected BOLD+RED ANSI prefix"
@@ -312,14 +312,14 @@ fn snapshot_actor_list_system_and_user_plain() {
 fn snapshot_actor_summary_system_ansi() {
     let mut a = make_actor("TranscriptStream", "<0.9.0>");
     a.system = true;
-    let out = format::format_actor_summary(&a, OutputMode::Ansi);
+    let out = format::format_actor_summary(&a, OutputMode::Ansi).to_string();
     insta::assert_snapshot!(strip_ansi(&out), @"TranscriptStream (<0.9.0>) [system]");
 }
 
 #[test]
 fn snapshot_actor_summary_ansi() {
     let a = make_actor("Counter", "<0.1.0>");
-    let out = format::format_actor_summary(&a, OutputMode::Ansi);
+    let out = format::format_actor_summary(&a, OutputMode::Ansi).to_string();
     assert!(
         out.contains("\x1b[36m"),
         "expected CYAN ANSI code on class name"

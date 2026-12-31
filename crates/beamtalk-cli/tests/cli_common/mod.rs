@@ -9,6 +9,9 @@
 //! it returns, so tests are safe to run in parallel.
 
 pub mod registry;
+#[cfg(unix)]
+#[allow(dead_code)] // some test binaries don't call every helper
+pub mod terminal;
 
 use assert_cmd::Command;
 use beamtalk_workspace::pid_liveness::is_process_alive;

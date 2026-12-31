@@ -31,7 +31,7 @@ impl std::str::FromStr for OutputFormat {
 
 /// Print one line of human-facing output: stdout normally, stderr under
 /// `--format json` so stdout carries only the JSON document.
-pub(crate) fn human_line(format: OutputFormat, line: &str) {
+pub(crate) fn human_line(format: OutputFormat, line: impl std::fmt::Display) {
     match format {
         OutputFormat::Text => outln!("{line}"),
         OutputFormat::Json => errln!("{line}"),
@@ -126,6 +126,7 @@ pub mod attach;
 pub mod beam_environment;
 pub mod build;
 pub(crate) mod build_cache;
+pub(crate) mod build_links;
 pub(crate) mod build_stamp;
 pub mod build_stdlib;
 pub mod check;

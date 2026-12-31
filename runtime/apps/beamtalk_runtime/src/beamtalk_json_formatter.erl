@@ -30,19 +30,26 @@ format(#{level := Level, msg := Msg, meta := Meta}, _Config) ->
         format_json(Level, Msg, Meta)
     catch
         Class:Reason:Stack ->
-            %% A logger formatter must never crash — fall back to plain text.
-            io_lib:format(
-                "~ts ~ts: ~tp [formatter error: ~p:~p in ~tp]~n",
-                [
-                    format_time(Meta),
-                    Level,
-                    format_msg_fallback(Msg),
-                    Class,
-                    Reason,
-                    hd(Stack)
-                ]
-            )
+            %% A logger formatter must never crash.
+            format_fallback(Level, Msg, Meta, {Class, Reason, Stack})
     end.
+
+%% Only the fields that every line has, and what the formatter raised. The encoder keeps
+%% all of it on one line, as in any other.
+-spec format_fallback(atom(), term(), map(), {atom(), term(), list()}) -> unicode:chardata().
+format_fallback(Level, Msg, Meta, {Class, Reason, Stack}) ->
+    Error = io_lib:format("~0tp:~0tp in ~0tp", [Class, Reason, lists:sublist(Stack, 1)]),
+    encode_line([
+        {<<"time">>, format_time(Meta)},
+        {<<"level">>, atom_to_binary(Level, utf8)},
+        {<<"msg">>, beamtalk_log_format:to_binary(format_msg_fallback(Msg))},
+        {<<"formatter_error">>, beamtalk_log_format:to_binary(Error)}
+    ]).
+
+-spec encode_line([{binary(), term()}]) -> unicode:chardata().
+encode_line(Fields) ->
+    Json = iolist_to_binary(json:encode(maps:from_list(Fields))),
+    [escape_controls(Json), $\n].
 
 -doc """
 Build the JSON log line. Separated from format/2 so the try-catch
@@ -66,8 +73,7 @@ format_json(Level, Msg, Meta) ->
     Fields6 = lists:foldl(fun({K, V}, Acc) -> maybe_add(K, V, Acc) end, Fields5, ReportFields),
     %% Append extra metadata fields (reason, stacktrace, etc.) not already handled
     Fields7 = append_extra_meta(Meta, Fields6),
-    Json = iolist_to_binary(json:encode(maps:from_list(lists:reverse(Fields7)))),
-    [escape_controls(Json), $\n].
+    encode_line(lists:reverse(Fields7)).
 
 %% `json` escapes only what the format demands. A terminal may act on DEL and C1 too.
 %% Going through every character takes as long as the rest of the formatter, so only a
@@ -343,7 +349,7 @@ Append user-supplied metadata fields that aren't handled by the core formatter.
 
 OTP standard keys (time, pid, gl, file, line, mfa, domain, report_cb, etc.)
 are excluded. Everything else is formatted as `~tp` and included.
-A key with the name of a field that is there already gets the prefix `meta_`.
+A key with the name of one of the log's own fields gets the prefix `meta_` (`is_taken/3`).
 """.
 -spec append_extra_meta(map(), [{binary(), term()}]) -> [{binary(), term()}].
 append_extra_meta(Meta, Fields) ->
@@ -360,13 +366,30 @@ append_extra_meta(Meta, Fields) ->
         fun(Key, Value, Acc) ->
             %% BT-7500: it must not replace a field, such as the level or the message.
             Name = beamtalk_log_format:free_name(
-                key_to_binary(Key), fun(Taken) -> lists:keymember(Taken, 1, Acc) end
+                key_to_binary(Key), fun(Taken) -> is_taken(Taken, Key, Acc) end
             ),
             maybe_add(Name, format_extra_value(Key, Value), Acc)
         end,
         Fields,
         Extra
     ).
+
+-doc """
+Whether the metadata key `Key` can't have the name `Name` in the line: it has a field of
+that name, or it could have one.
+
+The runtime's own events name what they are about with the plain atoms `class` and
+`selector`, so these two are the log's field unless the event has `beamtalk_class` or
+`beamtalk_selector`. A program's `Logger` send never gets here with those atoms
+(`beamtalk_logging_config:log/3`), only with a String key, which is a binary.
+""".
+-spec is_taken(binary(), term(), [{binary(), term()}]) -> boolean().
+is_taken(Name, Key, Fields) ->
+    lists:keymember(Name, 1, Fields) orelse
+        (not is_atom(Key) andalso
+            lists:member(Name, [
+                <<"mfa">>, <<"pid">>, <<"domain">>, <<"class">>, <<"selector">>
+            ])).
 
 -doc """
 Format an extra metadata value for JSON output.

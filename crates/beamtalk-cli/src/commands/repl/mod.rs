@@ -46,7 +46,7 @@
 
 use beamtalk_cli::env::BeamtalkPaths;
 use beamtalk_cli::env::Env;
-use beamtalk_process::{errln, out, outln};
+use beamtalk_process::{errln, out, outln, styled::AsIs};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -201,7 +201,7 @@ pub(crate) fn auto_compile_package(
             });
             human_line(
                 format,
-                &format!(
+                format!(
                     "Compiled {} v{} ({} {})",
                     pkg_manifest.name,
                     pkg_manifest.version,
@@ -805,7 +805,7 @@ fn display_eval_response(response: &ReplResponse, raw_mfa: bool) {
     if let Some(ref output) = response.output
         && !output.is_empty()
     {
-        out!("{output}");
+        out!("{}", AsIs(output));
         if !output.ends_with('\n') {
             outln!();
         }
@@ -1178,7 +1178,7 @@ mod tests {
     #[serial(color)]
     fn format_error_with_color_enabled() {
         let _guard = ColorGuard::enabled();
-        let result = format_error("test error");
+        let result = format_error("test error").to_string();
         assert!(result.contains("Error:"));
         assert!(result.contains("test error"));
         assert!(result.contains(color::RED));
