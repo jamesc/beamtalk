@@ -348,7 +348,7 @@ defmodule BtAttach.FacadeParityTest do
       end
     end
 
-    test "the only ops that skip the check are subscriptions, session bindings, lending, crashes, what runs and kept runs" do
+    test "the only ops that skip the check are subscriptions, session bindings, lending, crashes, what runs, kept runs and a message to an object" do
       unchecked =
         for op <- Facade.ops(), not is_list(Facade.wire_ops(op)), do: op
 
@@ -365,7 +365,8 @@ defmodule BtAttach.FacadeParityTest do
                  :lend,
                  :name_term,
                  :running,
-                 :running_system
+                 :running_system,
+                 :send_message
                ],
              "a new op skips the table check; give it a wire operation if it has one"
     end

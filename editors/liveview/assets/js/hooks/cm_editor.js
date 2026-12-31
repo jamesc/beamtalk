@@ -98,7 +98,7 @@ export const CmEditor = {
       extensions.push(EditorView.contentAttributes.of({ "aria-label": this.el.dataset.label }))
     }
     // Where the text is a message to an object, what is asked about it is asked with
-    // the object's name in front of its first line (data-receiver). What is asked
+    // the object's name, or `self`, in front of its first line (data-receiver). What is asked
     // is about one line: `before` has the lines above it, and a completion, which
     // has none, is for the line of the cursor.
     const receiver = this.el.dataset.receiver
@@ -221,7 +221,7 @@ export const CmEditor = {
     })
     // Backend-driven autocomplete (BT-2544): candidates come from the live image
     // via the `complete` LiveView event.
-    if (autocomplete) extensions.push(backendCompletion(completionQuery(ask)))
+    if (autocomplete) extensions.push(backendCompletion(completionQuery(ask, this.tabId)))
     // Live-image hover (BT-2555): signature + doc-comment tooltips sourced from
     // the live session via the `hover` event, which runs no user code (`:read`).
     extensions.push(backendHover(hoverQuery(ask, this.tabId)))

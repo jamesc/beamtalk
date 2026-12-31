@@ -150,7 +150,7 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
     {"/next/code/Counter/instance/increment", @code},
     {"/next/code/Counter", @panel},
     {"/next/objects/c", @object},
-    {"/next/objects/0.901.0", [{"name_object", %{"name" => "d"}}]},
+    {"/next/objects/0.901.0", [{"name_object", %{"name" => "d"}}, {"replace_name", %{}}]},
     {"/next/objects",
      [
        {"system_processes", %{}},

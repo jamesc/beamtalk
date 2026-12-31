@@ -18,6 +18,7 @@ module loading to beamtalk_repl_loader.
 
 -export([
     do_eval/2, do_eval/3,
+    do_send/3,
     do_eval_trace/2, do_eval_trace/3,
     do_dispatch/5,
     dispatch_sync/3,
@@ -793,6 +794,21 @@ that step answers.
 -spec do_eval_trace(string(), beamtalk_repl_state:state()) -> eval_result().
 do_eval_trace(Expression, State) ->
     do_eval_trace(Expression, State, undefined).
+
+-doc """
+Send `Message` to `Receiver`: evaluate it in the session with `self`, which is the receiver
+for as long as this takes, in front. The other names of the session are there as always, and
+what the message assigns stays. `self` doesn't: the session gets no name for the receiver.
+""".
+-spec do_send(term(), string(), beamtalk_repl_state:state()) -> eval_result().
+do_send(Receiver, Message, State) ->
+    Bindings = beamtalk_repl_state:get_bindings(State),
+    Result = do_eval(
+        "self " ++ Message, beamtalk_repl_state:set_bindings(Bindings#{self => Receiver}, State)
+    ),
+    After = element(tuple_size(Result), Result),
+    Left = maps:remove(self, beamtalk_repl_state:get_bindings(After)),
+    setelement(tuple_size(Result), Result, beamtalk_repl_state:set_bindings(Left, After)).
 
 -doc """
 `do_eval_trace/2` with an optional streaming subscriber, which receives the

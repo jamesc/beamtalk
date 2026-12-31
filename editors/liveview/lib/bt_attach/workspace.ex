@@ -481,7 +481,28 @@ defmodule BtAttach.Workspace do
   > add a `{:script_exit, …}` arm here when that lands.
   """
   def eval(session_pid, expression) when is_pid(session_pid) and is_binary(expression) do
-    case dispatch_eval(session_pid, expression) do
+    evaluated(dispatch_eval(session_pid, expression))
+  end
+
+  @doc """
+  Send `message`, the text of a message with its arguments, to `term` in the session, as
+  `eval/2` does with a name of the term in front. The session gets no name for it (BT-7578).
+  The result is that of `eval/2`, or `:workspace_too_old` as its error.
+  """
+  def send_message(session_pid, term, message) when is_pid(session_pid) and is_binary(message) do
+    args = [session_pid, term, message]
+
+    case rpc(:beamtalk_repl_ops, :session_send, args, @rpc_eval_timeout) do
+      {:badrpc, {:EXIT, {:undef, [{:beamtalk_repl_ops, :session_send, _, _} | _]}}} ->
+        {:error, :workspace_too_old, "", []}
+
+      reply ->
+        evaluated(reply)
+    end
+  end
+
+  defp evaluated(reply) do
+    case reply do
       {:ok, value, output, warnings} ->
         {:ok, value, to_string(output), Enum.map(warnings, &normalize_warning/1)}
 
@@ -829,13 +850,16 @@ defmodule BtAttach.Workspace do
   it. The cursor offset is the end of that text, passed so the op takes its
   context-aware path (BT-783).
 
+  `context` may have the `:class` and `:side` that `self` is (BT-7578), as for `hover/3`.
+
   Returns the live `{completions, _}` term as `{:ok, [String.t()]}` (ranked,
   possibly empty), or `{:error, reason}` on a dispatch failure — JSON never
   crosses the Attach path here either.
   """
-  @spec complete(pid(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
-  def complete(session_pid, code) when is_pid(session_pid) and is_binary(code) do
-    case dispatch_complete(session_pid, code) do
+  @spec complete(pid(), String.t(), map()) :: {:ok, [String.t()]} | {:error, term()}
+  def complete(session_pid, code, context \\ %{})
+      when is_pid(session_pid) and is_binary(code) do
+    case dispatch_complete(session_pid, code, context) do
       {:completions, list} when is_list(list) ->
         {:ok, Enum.map(list, &to_string/1)}
 
@@ -1303,8 +1327,8 @@ defmodule BtAttach.Workspace do
   # the op resolves the session's bindings for instance-method completion
   # (BT-1045); `cursor` (the byte length of the line prefix) makes the op take
   # its context-aware path (BT-783) rather than bare-prefix completion.
-  defp dispatch_complete(session_pid, code) do
-    params = %{"code" => code, "cursor" => byte_size(code)}
+  defp dispatch_complete(session_pid, code, context) do
+    params = put_self(%{"code" => code, "cursor" => byte_size(code)}, context)
     request_op("complete", params, session_pid, @rpc_interactive_timeout)
   end
 
@@ -1321,22 +1345,16 @@ defmodule BtAttach.Workspace do
   defp dispatch_hover(session_pid, code, context) do
     before = Map.get(context, :before, "")
     suffix = Map.get(context, :suffix, "")
-    {class, side} = hover_scope(context)
-
-    params =
-      %{"code" => code, "before" => before, "suffix" => suffix}
-      |> maybe_put_param("class", class)
-      |> maybe_put_param("side", side)
+    params = put_self(%{"code" => code, "before" => before, "suffix" => suffix}, context)
 
     request_op("hover", params, session_pid, @rpc_interactive_timeout)
   end
 
-  # BT-4463: the edited method's class and side, only when its editor sent
-  # both.
-  defp hover_scope(%{class: class, side: side}) when is_binary(class) and is_binary(side),
-    do: {class, side}
+  # BT-4463: the class and side that `self` is, only when both are known.
+  defp put_self(params, %{class: class, side: side}) when is_binary(class) and is_binary(side),
+    do: Map.merge(params, %{"class" => class, "side" => side})
 
-  defp hover_scope(_context), do: {nil, nil}
+  defp put_self(params, _context), do: params
 
   # Build the `diagnostics` request as a flat map (`code` + `mode` top-level),
   # and send it with one `request/3` call, which dispatches through the term-returning op

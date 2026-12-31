@@ -27,7 +27,7 @@ arrives at a subscriber as streaming messages instead of a return value (see
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([handle/4, handle_term/4, handle_async/5]).
+-export([handle/4, handle_term/4, handle_async/5, send/3]).
 
 -doc """
 `handle_term/4` with its term result encoded to protocol JSON
@@ -65,21 +65,31 @@ handle_term(<<"eval">>, Params, _Msg, SessionPid) ->
                     {error, WrappedReason, Output, Warnings}
             end;
         {ok, Code, false} ->
-            case beamtalk_repl_shell:eval(SessionPid, Code) of
-                {ok, Result, Output, Warnings} ->
-                    %% BT-4167 Character tagging happens inside
-                    %% `beamtalk_repl_eval:do_eval/3` (shared by this sync
-                    %% path and the streaming `handle_async/5` path), so
-                    %% `Result` here is already tagged when appropriate.
-                    {ok, Result, Output, Warnings};
-                {script_exit, Code2, Output, Warnings} ->
-                    %% `Program exit: Code2` ended this connected session.
-                    {script_exit, Code2, Output, Warnings};
-                {error, ErrorReason, Output, Warnings} ->
-                    WrappedReason = beamtalk_repl_errors:ensure_structured_error(ErrorReason),
-                    {error, WrappedReason, Output, Warnings}
-            end
+            evaluated(beamtalk_repl_shell:eval(SessionPid, Code))
     end.
+
+-doc """
+Send the message `Message` to `Receiver` in the session. The result is that of `eval`
+(`beamtalk_repl_ops:session_send/3`).
+""".
+-spec send(pid(), term(), binary()) -> beamtalk_repl_ops:op_result().
+send(SessionPid, Receiver, Message) ->
+    evaluated(
+        beamtalk_repl_shell:send(SessionPid, Receiver, unicode:characters_to_list(Message))
+    ).
+
+%% BT-4167 Character tagging happens inside `beamtalk_repl_eval:do_eval/3` (shared by this
+%% sync path and the streaming `handle_async/5` path), so a result is already tagged here
+%% when appropriate. `script_exit`: `Program exit: Code` ended this connected session.
+-spec evaluated(Result) -> beamtalk_repl_ops:op_result() when
+    Result ::
+        {ok, term(), binary(), [binary()]}
+        | {error, term(), binary(), [binary()]}
+        | {script_exit, non_neg_integer(), binary(), [binary()]}.
+evaluated({error, Reason, Output, Warnings}) ->
+    {error, beamtalk_repl_errors:ensure_structured_error(Reason), Output, Warnings};
+evaluated(Result) ->
+    Result.
 
 -doc """
 Streaming eval handler: validate `Params` exactly as `handle_term/4` does, then

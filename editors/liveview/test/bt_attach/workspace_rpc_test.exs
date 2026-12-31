@@ -2670,6 +2670,33 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.name_term(session, "N", 5) == {:error, :refused}
     end
 
+    test "send_message/3 sends to a term, and says when the workspace is too old" do
+      session = self()
+
+      :meck.expect(:erpc, :call, fn _node,
+                                    :beamtalk_repl_ops,
+                                    :session_send,
+                                    [^session, term, "size"],
+                                    _timeout ->
+        case term do
+          [1] -> {:ok, 1, "out", [%{message: "careful"}]}
+          2 -> {:error, :refused}
+          3 -> :erlang.raise(:error, {:exception, :undef, [undef(:session_send)]}, [])
+          # What was called is there, and something that it needs is not.
+          4 -> :erlang.raise(:error, {:exception, :undef, [undef(:other)]}, [])
+        end
+      end)
+
+      assert {:ok, 1, "out", [%{message: "careful"}]} =
+               Workspace.send_message(session, [1], "size")
+
+      assert Workspace.send_message(session, 2, "size") == {:error, :refused, "", []}
+      assert Workspace.send_message(session, 3, "size") == {:error, :workspace_too_old, "", []}
+      assert {:error, {:unreachable, _}, "", []} = Workspace.send_message(session, 4, "size")
+    end
+
+    defp undef(function), do: {:beamtalk_repl_ops, function, [], []}
+
     test "render_terms/1 degrades per term when the batch fails" do
       :meck.expect(:erpc, :call, fn
         _node, :beamtalk_repl_ops, :render, [:values, _terms], _timeout ->

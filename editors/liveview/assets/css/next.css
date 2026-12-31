@@ -232,6 +232,9 @@ html[data-mac] .key-ctrl, html:not([data-mac]) .key-cmd { display: none; }
 
 /* The box code is written in, with its one button on the last line. */
 .work-form { flex: none; padding: 0 10px 10px; }
+/* To name an object is beside the point of its page: a small line below the box. */
+#name-form { margin-top: 10px; flex-wrap: nowrap; }
+#name-form .field { flex: 0 1 18ch; min-width: 0; }
 .run-box .cm-wrap { display: flex; align-items: end; border: 1px solid var(--edge); border-radius: 10px; }
 .run-box .cm-wrap:has(.cm-focused) { border-color: var(--amberink); }
 .run-box .cm-host { flex: 1; min-width: 0; }

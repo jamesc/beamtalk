@@ -104,6 +104,34 @@ defmodule BtAttachWeb.Live.Next.Running do
   def label(%{module: module}) when module != nil, do: to_string(module)
   def label(%{root: root}), do: root
 
+  @doc """
+  Where an actor that a supervisor started stands, to tell later which one took its place
+  (`successor/2`). Nil for any other.
+  """
+  def family(running, pid) do
+    case row_of(running, pid) do
+      %{id: id, parent: parent, class: class} when parent != nil ->
+        ids = for %{parent: ^parent, class: ^class, id: id} <- running.rows, do: id
+        %{id: id, parent: parent, class: class, ids: ids}
+
+      _ ->
+        nil
+    end
+  end
+
+  defp row_of(_running, nil), do: nil
+  defp row_of(%{rows: rows}, pid), do: Enum.find(rows, &(&1.pid == pid))
+
+  @doc "The one actor of that class that its supervisor has started since. Nil if there are more."
+  def successor(running, %{parent: parent, class: class, ids: ids}) do
+    since =
+      for %{parent: ^parent, class: ^class} = row <- running.rows, row.id not in ids, do: row
+
+    with [row] <- since, do: row, else: (_ -> nil)
+  end
+
+  def successor(_running, nil), do: nil
+
   @doc "The address of its page: by the name that the session has for it, if any. Nil without one."
   def path(%{term: nil}), do: nil
   def path(row), do: Paths.object([row.name || row.root])
