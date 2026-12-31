@@ -2291,7 +2291,11 @@ defmodule BtAttach.Workspace do
   `:main?` is also true if no remote says which branch is the main one.
   """
   @spec plan_commit(map()) :: {:ok, map()} | {:error, term()}
-  def plan_commit(params) do
+  def plan_commit(given) do
+    params = %{"message" => given["message"], "files" => given["files"]}
+    new = given["new_branch"]
+    params = if new, do: Map.put(params, "new_branch", new), else: params
+
     case dispatch_browse("plan-commit", params) do
       {:value, %{"operation" => operation, "files" => files} = plan} ->
         {:ok,

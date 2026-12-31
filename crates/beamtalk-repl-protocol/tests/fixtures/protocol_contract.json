@@ -481,6 +481,16 @@
       ],
       "optional": []
     },
+    "plan-commit": {
+      "access": "save",
+      "required": [
+        "files",
+        "message"
+      ],
+      "optional": [
+        "new_branch"
+      ]
+    },
     "plan-save": {
       "access": "read",
       "required": [],
@@ -1592,6 +1602,32 @@
       "value.packages[].repository_directory": "null",
       "value.packages[].version": "string"
     },
+    "plan-commit": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.branch": "string",
+      "value.files": "array",
+      "value.files[]": "object",
+      "value.files[].change": "string",
+      "value.files[].path": "string",
+      "value.files[].turns": "array|null",
+      "value.files[].turns[]": "string",
+      "value.hooks": "array",
+      "value.hooks[]": "string",
+      "value.new_branch": "boolean",
+      "value.on_main": "boolean",
+      "value.operation": "object",
+      "value.operation.branch": "string",
+      "value.operation.files": "array",
+      "value.operation.files[]": "string",
+      "value.operation.head": "string",
+      "value.operation.message": "string",
+      "value.operation.new_branch": "string",
+      "value.operation.tree": "string"
+    },
     "plan-save": {
       "id": "string",
       "session": "string",
@@ -1617,7 +1653,19 @@
       "value.skipped": "array",
       "value.skipped[]": "object",
       "value.skipped[].class": "string",
-      "value.skipped[].reason": "string"
+      "value.skipped[].epoch": "number",
+      "value.skipped[].files": "array",
+      "value.skipped[].files[]": "string",
+      "value.skipped[].kind": "string",
+      "value.skipped[].old_class": "null",
+      "value.skipped[].old_selector": "null",
+      "value.skipped[].on_top_of": "array",
+      "value.skipped[].reason": "string",
+      "value.skipped[].removes": "boolean",
+      "value.skipped[].selector": "null",
+      "value.skipped[].seq": "number",
+      "value.skipped[].side": "null",
+      "value.skipped[].turn": "null"
     },
     "process-info": {
       "id": "string",
@@ -1963,6 +2011,22 @@
       "value.newClasses": "number",
       "value.removedClasses": "number",
       "value.skipped": "array"
+    },
+    "use-permit-commit": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.branch": "string",
+      "value.commit": "string",
+      "value.differs": "object",
+      "value.differs.files": "array",
+      "value.differs.files[]": "string",
+      "value.differs.message": "boolean",
+      "value.files": "array",
+      "value.files[]": "string",
+      "value.hook": "null"
     }
   }
 }
