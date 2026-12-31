@@ -2318,6 +2318,43 @@ defmodule BtAttach.Workspace do
     end
   end
 
+  # The remote has a minute for each of two questions, and git some time around them.
+  @rpc_plan_push_timeout :timer.minutes(4)
+
+  @doc """
+  Where a push of the branch would go now, and what it would send (ADR 0169 Amendment 6), for a pull
+  request with the `"title"` and the `"text"` given. Each change is a commit, with its `:files`, whose
+  names begin at `:top`, and as `:turns` the question that the agent made it for, or nil. This asks the
+  remote.
+  """
+  @spec plan_push(map()) :: {:ok, map()} | {:error, term()}
+  def plan_push(given) do
+    case dispatch_browse("plan-push", with_ssh_agent(given), @rpc_plan_push_timeout) do
+      {:value, %{"operation" => operation, "commits" => commits} = plan} ->
+        {:ok,
+         %{
+           changes:
+             for %{"id" => id, "subject" => subject, "turn" => turn} = commit <- commits do
+               id = String.slice(id, 0, 10)
+               turn = null_to_nil(turn)
+               %{id: id, what: "#{id} #{subject}", turns: turn && [turn], files: commit["files"]}
+             end,
+           title: null_to_nil(operation["title"]),
+           text: null_to_nil(operation["text"]),
+           branch: plan["branch"],
+           remote: plan["remote"],
+           address: plan["address"],
+           hooks: plan["hooks"],
+           top: plan["top"],
+           prefix: plan["prefix"],
+           permit: operation
+         }}
+
+      other ->
+        edit_error(other)
+    end
+  end
+
   defp commit_text(path, "added"), do: "#{path}, new"
   defp commit_text(path, "deleted"), do: "#{path}, deleted"
   defp commit_text(path, _changed), do: path
@@ -2326,7 +2363,7 @@ defmodule BtAttach.Workspace do
   Allow the agent with `key` to have this carried out once, while it works on `turn`. It has
   a minute for it.
   """
-  @spec permit(String.t(), String.t(), {:save | :commit, map()}) :: :ok | {:error, term()}
+  @spec permit(String.t(), String.t(), {:save | :commit | :push, map()}) :: :ok | {:error, term()}
   def permit(key, turn, {kind, operation}) do
     kind = to_string(kind)
     params = %{"key" => key, "turn" => turn, "kind" => kind, "operation" => operation}
@@ -3208,13 +3245,7 @@ defmodule BtAttach.Workspace do
   def git_push(branch, main_too) when is_binary(branch) and is_boolean(main_too) do
     params = %{"branch" => branch, "main_too" => main_too}
 
-    params =
-      case System.get_env("SSH_AUTH_SOCK") do
-        socket when socket in [nil, ""] -> params
-        socket -> Map.put(params, "ssh_auth_sock", socket)
-      end
-
-    case dispatch_browse("git-push", params, @rpc_push_timeout) do
+    case dispatch_browse("git-push", with_ssh_agent(params), @rpc_push_timeout) do
       {:value, %{"pushed" => pushed, "remote" => remote} = value} ->
         {:ok,
          %{
@@ -3226,6 +3257,13 @@ defmodule BtAttach.Workspace do
 
       other ->
         git_result_error(other)
+    end
+  end
+
+  defp with_ssh_agent(params) do
+    case System.get_env("SSH_AUTH_SOCK") do
+      socket when socket in [nil, ""] -> params
+      socket -> Map.put(params, "ssh_auth_sock", socket)
     end
   end
 

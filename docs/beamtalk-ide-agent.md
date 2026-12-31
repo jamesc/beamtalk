@@ -301,6 +301,36 @@ files that differ. The commit stays.
 These are refused, whatever is set: changing a commit, going to another branch that exists, and a
 commit with [files that hold keys](#files-that-hold-keys). You can do that yourself.
 
+## Pushing
+
+The agent can push the branch and prepare a pull request. The question shows the address it goes to,
+the branch, every commit that is sent, and the title and text for the pull request. If the branch, its
+last commit or the address changes before you answer, nothing is pushed and the agent has to ask again.
+It is your own `git push`, with your sign-in for Git and the repository's `pre-push` hook.
+
+You open the pull request yourself: the agent answers with the link to the page for it, on GitHub and
+GitLab with the title and the text filled in. A long text stays out of the link.
+
+It asks as for [saving](#saving), with these lines under `[agent.may]`:
+
+| | What it is about |
+|---|---|
+| `push` | each push |
+| `others_changes` | a push with a commit that the agent didn't make in this conversation, or that a hook changed |
+
+With `"allow"` for both, commits leave your machine without anybody looking at them.
+
+These are refused, whatever is set:
+
+- a push to the remote's main branch, or when the remote doesn't say which one that is
+- a push that would replace commits on the remote, or delete a branch there
+- a push to a remote with more than one address
+- a push of more than 100 commits
+- a push with a commit that adds or changes a [file that holds keys](#files-that-hold-keys), also when a
+  later commit takes that file out again
+
+You can do the last two yourself, in a terminal or under *Changes*.
+
 ## Model and effort
 
 Beside this switch the box says which model answers, and how hard it thinks. Click it to

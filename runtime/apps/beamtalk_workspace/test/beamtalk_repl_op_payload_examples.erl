@@ -584,6 +584,33 @@ examples() ->
                     <<"tree">> => <<"4b825dc642cb6eb9a060e54bf8d69288fbee4904">>
                 }
             }}},
+        {<<"plan-push">>, <<"plan-push">>,
+            {value, #{
+                <<"branch">> => <<"fix/it">>,
+                <<"remote">> => <<"origin">>,
+                <<"address">> => <<"https://github.com/ada/bank.git">>,
+                <<"main">> => <<"main">>,
+                <<"commits">> => [
+                    #{
+                        <<"id">> => <<"9fceb02d0ae598e95dc970b74767f19372d61af8">>,
+                        <<"subject">> => <<"Fix it">>,
+                        <<"turn">> => null,
+                        <<"files">> => [<<"src/counter.bt">>]
+                    }
+                ],
+                <<"top">> => <<"/home/ada/bank">>,
+                <<"prefix">> => <<"">>,
+                <<"hooks">> => [<<"pre-push">>],
+                <<"operation">> => #{
+                    <<"title">> => <<"Fix it">>,
+                    <<"text">> => null,
+                    <<"branch">> => <<"fix/it">>,
+                    <<"remote">> => <<"origin">>,
+                    <<"address">> => <<"https://github.com/ada/bank.git">>,
+                    <<"head">> => <<"9fceb02d0ae598e95dc970b74767f19372d61af8">>,
+                    <<"commits">> => [<<"9fceb02d0ae598e95dc970b74767f19372d61af8">>]
+                }
+            }}},
         {<<"agent-permit">>, <<"agent-permit">>, {value, #{<<"kind">> => <<"save">>}}},
         {<<"use-permit-commit">>, <<"use-permit">>,
             {value, #{
@@ -594,6 +621,16 @@ examples() ->
                 <<"differs">> => #{
                     <<"files">> => [<<"README.md">>], <<"message">> => false
                 }
+            }}},
+        {<<"use-permit-push">>, <<"use-permit">>,
+            {value, #{
+                <<"branch">> => <<"fix/it">>,
+                <<"remote">> => <<"origin">>,
+                <<"address">> => <<"https://github.com/ada/bank.git">>,
+                <<"commits">> => 1,
+                <<"page">> =>
+                    <<"https://github.com/ada/bank/compare/main...fix/it?expand=1&title=Fix%20it">>,
+                <<"text_left_out">> => false
             }}},
         {<<"use-permit">>, <<"use-permit">>,
             {value, #{

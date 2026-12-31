@@ -49,6 +49,7 @@ defmodule BtAttach.WorkspaceRpcTest do
   """
   use ExUnit.Case, async: false
 
+  alias BtAttach.Agent.Operation
   alias BtAttach.Workspace
 
   # See the moduledoc's "residual hazard" note: a stray SessionRegistry reap
@@ -1511,6 +1512,88 @@ defmodule BtAttach.WorkspaceRpcTest do
 
       mock_rpc(%{{:beamtalk_repl_ops, :request} => {:error, :closed}})
       assert {:error, _} = Workspace.plan_commit(%{})
+    end
+
+    test "plan_push/1 names the commits and hands on what permit/3 needs" do
+      me = self()
+      operation = %{"title" => "Fix it", "text" => :null, "head" => "0123456789ab"}
+      commit = %{"id" => "0123456789ab", "subject" => "Fix", "files" => ["a.md"], "turn" => "q1"}
+
+      mock_rpc(
+        decode_asserting(
+          fn request -> send(me, request) end,
+          {:value,
+           %{
+             "branch" => "fix/it",
+             "remote" => "origin",
+             "address" => "https://github.com/ada/bank.git",
+             "main" => "main",
+             "commits" => [commit, %{commit | "id" => "ff", "turn" => :null}],
+             "top" => "/p",
+             "prefix" => "sub/",
+             "hooks" => ["pre-push"],
+             "operation" => operation
+           }}
+        )
+      )
+
+      assert {:ok, plan} = Workspace.plan_push(%{"title" => "Fix it"})
+      assert_received %{"op" => "plan-push", "title" => "Fix it"}
+
+      assert plan == %{
+               changes: [
+                 %{id: "0123456789", what: "0123456789 Fix", turns: ["q1"], files: ["a.md"]},
+                 %{id: "ff", what: "ff Fix", turns: nil, files: ["a.md"]}
+               ],
+               title: "Fix it",
+               text: nil,
+               branch: "fix/it",
+               remote: "origin",
+               address: "https://github.com/ada/bank.git",
+               hooks: ["pre-push"],
+               top: "/p",
+               prefix: "sub/",
+               permit: operation
+             }
+
+      mock_rpc(%{{:beamtalk_repl_ops, :request} => {:error, :closed}})
+      assert {:error, _} = Workspace.plan_push(%{})
+    end
+
+    test "a push with a commit that has a file with keys is refused, also outside the project" do
+      push = fn files, prefix ->
+        commits = [
+          %{"id" => "c2", "subject" => "take it out", "turn" => "q1", "files" => []},
+          %{"id" => "c1", "subject" => "Fix", "turn" => "q1", "files" => files}
+        ]
+
+        plan =
+          Map.new(~w(branch remote address main), &{&1, "x"})
+          |> Map.merge(%{"commits" => commits, "top" => "/repo", "prefix" => prefix})
+          |> Map.merge(%{"hooks" => [], "operation" => %{"title" => :null, "text" => :null}})
+
+        mock_rpc(%{{:beamtalk_repl_ops, :request} => {:value, plan}})
+        request = %{"tool_name" => "mcp__beamtalk__push", "tool_input" => %{"title" => nil}}
+        Operation.mark(request, "/repo/" <> String.trim_trailing(prefix, "/")).operation
+      end
+
+      assert {:ok, %{kind: :push, changes: [_, change]} = plan} =
+               push.(["app/a.md", "b.md"], "app/")
+
+      refute is_map_key(change, :files) or is_map_key(plan, :top)
+
+      for {files, prefix} <- [
+            {["app/a.md", "app/.env"], "app/"},
+            {["other/.env"], "app/"},
+            {["x.pem"], ""},
+            {["a\u202Eb.md"], ""}
+          ] do
+        assert {:error, why} = push.(files, prefix)
+        assert why =~ "the commit c1 has #{inspect(List.last(files))}"
+      end
+
+      request = %{"tool_name" => "mcp__beamtalk__push", "tool_input" => %{"text" => 7}}
+      assert %{operation: {:error, _}} = Operation.mark(request, "/repo")
     end
 
     test "revert_entries/1 sends the sequence numbers and reads what was left" do

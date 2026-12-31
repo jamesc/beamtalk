@@ -40,7 +40,8 @@ defmodule BtAttach.Agent.Permission do
   `flush` saves, by a permit for just what was shown (`BtAttach.Agent.Operation`). It has the
   key `save`, and its cases `removals` and `others_changes` have theirs. It asks in both modes,
   each time, unless `save` and those of its cases are all `"allow"`. One `"off"` refuses it.
-  `commit` is the same with the key `commit` and the cases `others_changes` and `main_branch`.
+  `commit` is the same with the key `commit` and the cases `others_changes` and `main_branch`, and
+  `push` with the key `push` and the case `others_changes`.
 
   `read_file` is allowed without a question, like Claude Code's own `Read`, which has the
   same files closed. It is no reading tool of `beamtalk-mcp`, as it needs the access that
@@ -66,7 +67,8 @@ defmodule BtAttach.Agent.Permission do
     "change_class_comment" => "files",
     "change_file" => "files",
     "flush" => "save",
-    "commit" => "commit"
+    "commit" => "commit",
+    "push" => "push"
   }
   @special ~w(beamtalk_toml running_files)a
   @closed "Files that can hold keys are closed to you. Go on without this one."
@@ -129,7 +131,7 @@ defmodule BtAttach.Agent.Permission do
 
   # Asked anew each time, in Auto too.
   def decide(%{"tool_name" => @prefix <> tool} = request, _mode, _allowed, _, _, may)
-      when tool in ~w(flush commit) do
+      when tool in ~w(flush commit push) do
     input = request["tool_input"] || %{}
     right = @rights[tool]
     keys = [right | request[:cases] || []]
@@ -228,6 +230,9 @@ defmodule BtAttach.Agent.Permission do
       @off <>
         " It is off for a commit with files that aren't your work of this conversation alone."
 
+  defp off("others_changes", "push"),
+    do: @off <> " It is off for a push with commits that you didn't make in this conversation."
+
   defp off("others_changes", _tool),
     do: @off <> " It is off for a save with changes that aren't from this conversation."
 
@@ -246,7 +251,7 @@ defmodule BtAttach.Agent.Permission do
 
   @doc "Whether this kind is only ever allowed once: a yes to one file says nothing of others."
   @spec once?(kind()) :: boolean()
-  def once?(kind), do: kind in ~w(save commit) or kind in Enum.map(@special, &to_string/1)
+  def once?(kind), do: kind in ~w(save commit push) or kind in Enum.map(@special, &to_string/1)
 
   # Whether the server of a tool says that it only reads. Without a word it doesn't.
   defp reads?(request), do: request["read_only"] == true

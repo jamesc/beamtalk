@@ -542,6 +542,16 @@ ops() ->
             save,
             <<"What a commit of these files would do now, and which are an agent's work alone.">>
         ),
+        %% `save`, as for `git-push`: it talks to the remote, and fetches from it.
+        e(
+            <<"plan-push">>,
+            beamtalk_repl_ops_permit,
+            [],
+            [<<"title">>, <<"text">>, <<"ssh_auth_sock">>],
+            workspace,
+            save,
+            <<"Where a push of the branch would go now, and which commits it would send.">>
+        ),
         %% `admin`: what is written there is what somebody allowed.
         e(
             <<"agent-permit">>,
@@ -562,7 +572,7 @@ ops() ->
             [],
             workspace,
             change,
-            <<"Carry out what somebody allowed this agent with `agent-permit`; `kind` is `save` or `commit`.">>
+            <<"Carry out what somebody allowed this agent with `agent-permit`; `kind` is `save`, `commit` or `push`.">>
         ),
         e(
             <<"info">>,

@@ -1483,6 +1483,7 @@ fn tool_router_registers_every_tool_exactly_once() {
         "rename_method",
         "flush",
         "commit",
+        "push",
         "list_changes",
         "dirty_methods",
         "precheck_method",

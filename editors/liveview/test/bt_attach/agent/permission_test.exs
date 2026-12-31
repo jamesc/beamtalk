@@ -167,6 +167,35 @@ defmodule BtAttach.Agent.PermissionTest do
       assert {:deny, _} = flush(%{"save" => :allow}, [], %{"tool_input" => "x"})
     end
 
+    test "so has a push" do
+      waiting = {:ok, %{kind: :push, changes: [%{what: "ab Fix"}]}}
+
+      push = fn may, cases, operation ->
+        request = %{
+          "tool_name" => "mcp__beamtalk__push",
+          "tool_input" => %{"title" => "t"},
+          :operation => operation,
+          :cases => cases
+        }
+
+        Permission.decide(request, :auto, MapSet.new(["push", :code]), [], [], may)
+      end
+
+      assert push.(%{"commit" => :allow, "save" => :allow}, [], waiting) == {:ask, "push"}
+      assert push.(%{"push" => :allow}, [], waiting) == :allow
+      assert push.(%{"push" => :allow}, ["others_changes"], waiting) == {:ask, "push"}
+      assert push.(%{"push" => :unknown}, [], waiting) == {:ask, "push"}
+      assert push.(%{"push" => :allow}, [], {:error, "No."}) == {:deny, "No."}
+      assert {:deny, _} = push.(%{"push" => :allow}, [], nil)
+      assert {:deny, _} = push.(%{"push" => :off}, [], waiting)
+
+      assert {:deny, why} =
+               push.(%{"push" => :allow, "others_changes" => :off}, ["others_changes"], waiting)
+
+      assert why =~ "didn't make in this conversation"
+      assert Permission.once?("push")
+    end
+
     test "a commit has its own key and cases" do
       waiting = {:ok, %{kind: :commit, changes: [%{what: "a.md"}]}}
 

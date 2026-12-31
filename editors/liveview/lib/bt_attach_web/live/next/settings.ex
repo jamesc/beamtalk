@@ -27,8 +27,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
   @guide "https://www.beamtalk.dev/docs/beamtalk-ide-agent.html"
 
   # Each case in which the agent asks, besides those of code and of the person's servers: its key
-  # in `[agent.may]`, its name, and what can happen with *Allow* (ADR 0169 Amendment 6). Only the
-  # rows of `@shown` are on the page.
+  # in `[agent.may]`, its name, and what can happen with *Allow* (ADR 0169 Amendment 6).
   @cases [
     {"files", "Change files and class comments",
      "They wait in Changes until they are saved. In Auto they change without a question, as code does."},
@@ -47,16 +46,6 @@ defmodule BtAttachWeb.Live.Next.Settings do
   ]
 
   @choices [{"ask", "Ask"}, {"allow", "Allow"}, {"off", "Off"}]
-
-  # The keys of what the agent can do today. Whoever builds one of the cases adds its key here:
-  # a switch without effect only confuses.
-  @shown ~w(files save commit beamtalk_toml running_files removals others_changes main_branch)
-
-  # The tests show all of them.
-  defp shown do
-    keys = Application.get_env(:bt_attach, :settings_shown, @shown)
-    Enum.filter(@cases, &(elem(&1, 0) in keys))
-  end
 
   def init_assigns, do: %{settings: nil}
 
@@ -172,7 +161,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
   end
 
   defp change("may", %{"key" => key, "to" => value}) do
-    if List.keymember?(shown(), key, 0) and List.keymember?(@choices, value, 0),
+    if List.keymember?(@cases, key, 0) and List.keymember?(@choices, value, 0),
       do: {["agent", "may"], fn _ -> %{key => value} end}
   end
 
@@ -375,7 +364,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
   attr :edit, :boolean, required: true
 
   defp asks(assigns) do
-    assigns = assign(assigns, cases: shown(), choices: @choices)
+    assigns = assign(assigns, cases: @cases, choices: @choices)
 
     ~H"""
     <h2 class="part" id="asks">When the agent asks</h2>

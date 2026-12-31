@@ -6,13 +6,14 @@
 %%% **DDD Context:** Workspace Context
 
 -moduledoc """
-Op handlers by which a hosted agent saves and commits, once for each time the person allows it
-(ADR 0169, Amendment 6): `plan-save`, `plan-commit`, `agent-permit` and `use-permit`.
+Op handlers by which a hosted agent saves, commits and pushes, once for each time the person
+allows it (ADR 0169, Amendment 6): `plan-save`, `plan-commit`, `plan-push`, `agent-permit` and
+`use-permit`.
 
 The agent's connection holds `read` and `change`. So its `flush` is refused, and code that it
 evaluates can't save by one either. When its tool asks, the IDE
 
-1. asks with `plan-save` or `plan-commit` what would happen now, and shows that to the person;
+1. asks with `plan-save`, `plan-commit` or `plan-push` what would happen now, and shows that to the person;
 2. puts down with `agent-permit` that they allowed just this, which only `admin` may do;
 3. lets the tool go on, which sends `use-permit`.
 
@@ -41,11 +42,21 @@ may be, and what the commit does to each file, with the questions that an agent 
 if it isn't an agent's alone. `operation` is what `agent-permit` takes. See
 `beamtalk_git_planned_commit`.
 
+## `plan-push`
+
+Optional params: `title` and `text` of a pull request, and `ssh_auth_sock` as for `git-push`. The
+answer is `{value, #{<<"branch">> => _, <<"remote">> => _, <<"address">> => _, <<"main">> => _,
+<<"commits">> => [#{<<"id">> => _, <<"subject">> => _, <<"turn">> => _, <<"files">> => _}],
+<<"top">> => _, <<"prefix">> => _, <<"hooks">> => [Name], <<"operation">> => _}}`: where the branch that is
+checked out would go, without a sign-in, and each commit that the remote doesn't have, the newest first,
+with the question that an agent made it for, or `null`, and the files that it adds or changes. This talks
+to the remote. See `beamtalk_git_planned_push`.
+
 ## `agent-permit`
 
-`key` and `turn` as for `agent-turn`, `kind` (`save` or `commit`), and `operation`. For `save` that is
-`entries`, each `[Epoch, Seq]`, and `file` and `confirm_destructive` as they were planned; for
-`commit` it is the one that `plan-commit` answered. It answers
+`key` and `turn` as for `agent-turn`, `kind` (`save`, `commit` or `push`), and `operation`. For `save`
+that is `entries`, each `[Epoch, Seq]`, and `file` and `confirm_destructive` as they were planned; for
+the others it is the one that `plan-commit` or `plan-push` answered. It answers
 `{value, #{<<"kind">> => Kind}}`, and an error when the agent doesn't work on that question now, or has a permit of
 this kind that it hasn't used.
 
@@ -53,7 +64,9 @@ this kind that it hasn't used.
 
 `kind`. For `save` it answers what `flush` answers. For `commit` it answers `{value, #{<<"branch">> =>
 _, <<"commit">> => Id, <<"files">> => _, <<"hook">> => _, <<"differs">> => null | #{<<"files">> => _,
-<<"message">> => boolean()}}}`, where `differs` is what isn't as it was allowed, by a hook for one. `permission_denied` without a permit, or when
+<<"message">> => boolean()}}}`, where `differs` is what isn't as it was allowed, by a hook for one. For `push` it answers `{value, #{<<"branch">> => _, <<"remote">> => _, <<"address">>
+=> _, <<"commits">> => Count, <<"page">> => Link | null, <<"text_left_out">> => boolean()}}`, where
+`page` is where the person can open the pull request. `permission_denied` without a permit, or when
 something else would be done than what was allowed.
 """.
 
@@ -61,7 +74,9 @@ something else would be done than what was allowed.
 
 -export([handle/4, handle_term/4, describe_ops/0]).
 
--type kind() :: save | commit.
+-type kind() :: save | commit | push.
+-type operation() ::
+    save() | beamtalk_git_planned_commit:allowed() | {beamtalk_git_planned_push:allowed(), map()}.
 -type save() :: #{
     file := binary() | any,
     destructive := boolean(),
@@ -109,11 +124,37 @@ handle_term(<<"plan-commit">>, Params, _Msg, _SessionPid) ->
              || #{path := Path, change := Change, questions := Questions} <- Changes
             ],
             <<"hooks">> => Hooks,
-            <<"operation">> =>
+            <<"operation">> => named(Allowed)
+        }}
+    end;
+handle_term(<<"plan-push">>, Params, _Msg, _SessionPid) ->
+    maybe
+        {ok, Title} ?= text_or_nil(<<"title">>, maps:get(<<"title">>, Params, undefined)),
+        {ok, Text} ?= text_or_nil(<<"text">>, maps:get(<<"text">>, Params, undefined)),
+        {ok, Options} ?= sign_in(Params),
+        {ok, #{allowed := Allowed, commits := Commits} = Plan} ?=
+            beamtalk_git_planned_push:plan(#{title => Title, text => Text}, Options),
+        #{branch := Branch, remote := Remote, address := Address} = Allowed,
+        #{main := Main, top := Top, prefix := Prefix, hooks := Hooks} = Plan,
+        Operation = named(Allowed),
+        {value, #{
+            <<"branch">> => Branch,
+            <<"remote">> => Remote,
+            <<"address">> => Address,
+            <<"main">> => Main,
+            <<"commits">> => [
                 #{
-                    atom_to_binary(Key) => or_null(Value)
-                 || Key := Value <- Allowed
+                    <<"id">> => Id,
+                    <<"subject">> => Subject,
+                    <<"turn">> => turns(Question),
+                    <<"files">> => Files
                 }
+             || #{id := Id, subject := Subject, question := Question, files := Files} <- Commits
+            ],
+            <<"top">> => Top,
+            <<"prefix">> => Prefix,
+            <<"hooks">> => Hooks,
+            <<"operation">> => maps:merge(Operation, maps:with([<<"ssh_auth_sock">>], Params))
         }}
     end;
 handle_term(<<"agent-permit">>, Params, _Msg, _SessionPid) ->
@@ -157,8 +198,12 @@ handle_term(<<"use-permit">>, Params, _Msg, _SessionPid) ->
             Error
     end.
 
--spec carry_out(kind(), save() | beamtalk_git_planned_commit:allowed()) ->
-    beamtalk_repl_ops:op_result().
+%% What `agent-permit` takes back.
+-spec named(#{atom() => term()}) -> #{binary() => term()}.
+named(Allowed) ->
+    #{atom_to_binary(Key) => or_null(Value) || Key := Value <- Allowed}.
+
+-spec carry_out(kind(), operation()) -> beamtalk_repl_ops:op_result().
 carry_out(save, #{file := File, destructive := Destructive, entries := Entries}) ->
     beamtalk_repl_ops_state:flushed(fun() ->
         case beamtalk_workspace_flush:flush_planned(filter(File), Destructive, Entries) of
@@ -194,9 +239,21 @@ carry_out(commit, Allowed) ->
                 >>)};
         {error, _} = Error ->
             Error
+    end;
+carry_out(push, {Allowed, Options}) ->
+    case beamtalk_git_planned_push:push(Allowed, Options) of
+        {ok, Pushed} ->
+            {value, named(Pushed)};
+        {error, changed} ->
+            {error,
+                refused(<<
+                    "Nothing was pushed: the branch or where it goes isn't what was allowed any more."
+                >>)};
+        {error, _} = Error ->
+            Error
     end.
 
--spec turns([binary()] | unknown) -> [binary()] | null.
+-spec turns([binary()] | binary() | unknown) -> [binary()] | binary() | null.
 turns(unknown) -> null;
 turns(Questions) -> Questions.
 
@@ -266,8 +323,7 @@ unsaved_file(Path) when is_binary(Path) ->
 unsaved_file(_Other) ->
     {error, not_a(<<"file">>, <<"a String">>)}.
 
--spec operation(kind(), term()) ->
-    {ok, save() | beamtalk_git_planned_commit:allowed()} | {error, #beamtalk_error{}}.
+-spec operation(kind(), term()) -> {ok, operation()} | {error, #beamtalk_error{}}.
 operation(save, #{<<"entries">> := Entries} = Operation) when is_list(Entries) ->
     maybe
         {ok, Destructive} ?= destructive(Operation),
@@ -302,7 +358,40 @@ operation(commit, #{<<"head">> := _, <<"tree">> := _} = Operation) ->
         }}
     end;
 operation(commit, _Other) ->
-    {error, not_a(<<"operation">>, <<"what plan-commit answered">>)}.
+    {error, not_a(<<"operation">>, <<"what plan-commit answered">>)};
+operation(push, #{<<"head">> := Head, <<"commits">> := [Head | _] = Commits} = Operation) ->
+    Given = fun(Key) -> maps:get(Key, Operation, undefined) end,
+    maybe
+        {ok, Title} ?= text_or_nil(<<"title">>, Given(<<"title">>)),
+        {ok, Text} ?= text_or_nil(<<"text">>, Given(<<"text">>)),
+        {ok, Branch} ?= text(<<"branch">>, Given(<<"branch">>)),
+        {ok, Remote} ?= text(<<"remote">>, Given(<<"remote">>)),
+        {ok, Address} ?= text(<<"address">>, Given(<<"address">>)),
+        {ok, Ids} ?= texts(<<"commits">>, Commits),
+        {ok, Options} ?= sign_in(Operation),
+        {ok, {
+            #{
+                title => Title,
+                text => Text,
+                branch => Branch,
+                remote => Remote,
+                address => Address,
+                head => Head,
+                commits => Ids
+            },
+            Options
+        }}
+    end;
+operation(push, _Other) ->
+    {error, not_a(<<"operation">>, <<"what plan-push answered">>)}.
+
+-spec sign_in(map()) -> {ok, #{ssh_auth_sock => binary()}} | {error, #beamtalk_error{}}.
+sign_in(Params) ->
+    maybe
+        {ok, Socket} ?=
+            text_or_nil(<<"ssh_auth_sock">>, maps:get(<<"ssh_auth_sock">>, Params, undefined)),
+        {ok, #{ssh_auth_sock => S || S <- [Socket], S =/= nil}}
+    end.
 
 -spec is_id(term()) -> boolean().
 is_id([Epoch, Seq]) -> is_integer(Epoch) andalso is_integer(Seq);
@@ -311,7 +400,8 @@ is_id(_) -> false.
 -spec kind(map()) -> {ok, kind()} | {error, #beamtalk_error{}}.
 kind(#{<<"kind">> := <<"save">>}) -> {ok, save};
 kind(#{<<"kind">> := <<"commit">>}) -> {ok, commit};
-kind(_Params) -> {error, not_a(<<"kind">>, <<"save or commit">>)}.
+kind(#{<<"kind">> := <<"push">>}) -> {ok, push};
+kind(_Params) -> {error, not_a(<<"kind">>, <<"save, commit or push">>)}.
 
 -spec new_branch(map()) -> {ok, binary() | nil} | {error, #beamtalk_error{}}.
 new_branch(Params) ->

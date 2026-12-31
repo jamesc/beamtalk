@@ -17,13 +17,16 @@ A server can print anything, so of its links only one on the remote's own host i
 taken, and only with `https` (or the scheme the remote itself uses).
 """.
 
--export([new_pull_request/3, printed_link/2, without_sign_in/2]).
+-export([new_pull_request/3, new_pull_request/5]).
+-export([printed_link/2, is_open_request/1, without_sign_in/2]).
 
 -type place() :: #{
     scheme := binary(), host := binary(), port := inet:port_number() | undefined, path := binary()
 }.
 
 -define(MAX_LINK_BYTES, 2000).
+%% Servers refuse an address that is much longer, GitHub from about 8000 bytes on.
+-define(MAX_FILLED_BYTES, 6000).
 
 -doc """
 The page that opens a pull request for `Branch`, or shows the open one: GitHub's
@@ -38,6 +41,35 @@ new_pull_request(Address, Branch, Main) ->
         #{host := Host} = Place -> page(kind(Host), Place, Branch, Main);
         nil -> nil
     end.
+
+-doc """
+The same page with the title and the text of the pull request filled in. A text for which the
+link would get too long is left out, and `text_left_out` is true then.
+""".
+-spec new_pull_request(binary(), binary(), binary() | nil, binary() | nil, binary() | nil) ->
+    #{page := binary(), text_left_out := boolean()} | nil.
+new_pull_request(Address, Branch, Main, Title, Text) ->
+    case {place(Address), new_pull_request(Address, Branch, Main)} of
+        {#{host := Host}, Page} when is_binary(Page) ->
+            {TitleKey, TextKey} = keys(kind(Host)),
+            Titled = <<Page/binary, (filled(TitleKey, Title))/binary>>,
+            Whole = <<Titled/binary, (filled(TextKey, Text))/binary>>,
+            case byte_size(Whole) =< ?MAX_FILLED_BYTES of
+                true -> #{page => Whole, text_left_out => false};
+                false -> #{page => Titled, text_left_out => true}
+            end;
+        _ ->
+            nil
+    end.
+
+%% Only these have a page to fill in.
+-spec keys(github | gitlab) -> {binary(), binary()}.
+keys(github) -> {<<"title">>, <<"body">>};
+keys(gitlab) -> {<<"merge_request%5Btitle%5D">>, <<"merge_request%5Bdescription%5D">>}.
+
+-spec filled(binary(), binary() | nil) -> binary().
+filled(_Key, nil) -> <<>>;
+filled(Key, Value) -> <<"&", Key/binary, "=", (quoted(Value))/binary>>.
 
 -spec page(github | gitlab | other, place(), binary(), binary() | nil) -> binary() | nil.
 page(github, #{path := Path} = Place, Branch, Main) when is_binary(Main) ->
@@ -89,6 +121,13 @@ printed_link(Address, Output) ->
                 [] -> nil
             end
     end.
+
+-doc "Whether a link of `printed_link/2` is a pull request that exists, by its number.".
+-spec is_open_request(binary()) -> boolean().
+is_open_request(Link) ->
+    %% Only the first of these words counts: a branch can have the name `pull/7`.
+    First = <<"^(?>[^?#]*?/(?:merge_requests|pull|pulls|pull-requests)/)[0-9]+(?:[/?#]|$)">>,
+    re:run(Link, First, [{capture, none}]) =:= match.
 
 -spec is_page_of(place(), binary()) -> boolean().
 is_page_of(#{scheme := Scheme, host := Host, port := Port, path := Path}, Link) ->

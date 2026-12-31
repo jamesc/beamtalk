@@ -55,6 +55,45 @@ gitlab_test() ->
         page(<<"http://oauth2:s3cret@gitlab.example.com:8080/group/bank.git">>)
     ).
 
+filled_in_test() ->
+    Filled = fun(Address, Title, Text) ->
+        beamtalk_git_web:new_pull_request(Address, <<"fix/withdraw">>, <<"main">>, Title, Text)
+    end,
+    Hub = <<"git@github.com:ada/bank.git">>,
+    ?assertEqual(
+        #{
+            page => <<(?GITHUB)/binary, "&title=A%20%26%20b%3D%23&body=1%0A%C3%BC">>,
+            text_left_out => false
+        },
+        Filled(Hub, <<"A & b=#">>, <<"1\n\303\274">>)
+    ),
+    ?assertEqual(#{page => ?GITHUB, text_left_out => false}, Filled(Hub, nil, nil)),
+    ?assertEqual(
+        #{page => <<(?GITHUB)/binary, "&title=T">>, text_left_out => true},
+        Filled(Hub, <<"T">>, binary:copy(<<" ">>, 2000))
+    ),
+    #{page := Lab} = Filled(<<"https://a:s3cret@gitlab.com/g/bank.git">>, <<"T">>, <<"B">>),
+    ?assertEqual(
+        <<
+            "https://gitlab.com/g/bank/-/merge_requests/new?merge_request%5Bsource_branch%5D="
+            "fix/withdraw&merge_request%5Btitle%5D=T&merge_request%5Bdescription%5D=B"
+        >>,
+        Lab
+    ),
+    ?assertEqual(nil, Filled(<<"/srv/git/bank.git">>, <<"T">>, <<"B">>)).
+
+open_request_test_() ->
+    [
+        ?_assertEqual(Open, beamtalk_git_web:is_open_request(Link))
+     || {Open, Link} <- [
+            {true, <<"https://gitlab.com/g/bank/-/merge_requests/12">>},
+            {true, <<"https://git.example.com/ada/bank/pulls/3">>},
+            {false, <<"https://github.com/ada/bank/pull/new/fix">>},
+            {false, <<"https://github.com/ada/bank/pull/new/pull/7">>},
+            {false, <<"https://gitlab.com/g/bank/-/merge_requests/new?x=/pull/1">>}
+        ]
+    ].
+
 no_page_test_() ->
     [
         {Address, ?_assertEqual(nil, page(Address))}

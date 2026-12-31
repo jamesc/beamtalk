@@ -151,7 +151,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
   defp committed(socket, _before), do: socket
 
   defp commits(%{entries: entries}),
-    do: for(%{tool: "commit", state: :ok, id: id} <- entries, do: id)
+    do: for(%{tool: tool, state: :ok, id: id} when tool in ~w(commit push) <- entries, do: id)
 
   @doc "Take over a new snapshot."
   def take(socket, snapshot) do
@@ -565,11 +565,29 @@ defmodule BtAttachWeb.Live.Next.Agent do
     for {title, lines} <- [
           {if(commit.new_branch?, do: "To the new branch", else: "To the branch"),
            [visible(commit.branch)]},
-          {"Message", commit.message |> lines() |> Enum.map(&visible/1)},
+          {"Message", shown_lines(commit.message)},
           {"Not the agent's work alone", Enum.map(others, &visible(&1.what))},
           {if(others == [], do: "Files", else: "From this conversation"),
            Enum.map(mine, &visible(&1.what))},
           {"Hooks that run and can change it", Enum.map(commit.hooks, &visible/1)}
+        ],
+        lines != [],
+        do: {:text, title, lines}
+  end
+
+  defp parts(%{operation: %{kind: :push, changes: changes} = push}, _socket) do
+    {mine, others} = Enum.split_with(changes, & &1.mine?)
+
+    for {title, lines} <- [
+          {"To", [visible(push.address)]},
+          {"Branch", [visible(push.branch)]},
+          {"Commits that the agent didn't make in this conversation",
+           Enum.map(others, &visible(&1.what))},
+          {if(others == [], do: "Commits", else: "From this conversation"),
+           Enum.map(mine, &visible(&1.what))},
+          {"Hooks that run", Enum.map(push.hooks, &visible/1)},
+          {"Title of the pull request, which you open yourself", shown_lines(push.title)},
+          {"Its text", shown_lines(push.text)}
         ],
         lines != [],
         do: {:text, title, lines}
@@ -591,6 +609,9 @@ defmodule BtAttachWeb.Live.Next.Agent do
   end
 
   defp parts(_question, _socket), do: []
+
+  defp shown_lines(nil), do: []
+  defp shown_lines(text), do: text |> lines() |> Enum.map(&visible/1)
 
   # What its lines don't show.
   defp new_file(text) do
@@ -1868,6 +1889,10 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
   defp case_of("others_changes", %{kind: :commit}),
     do: "It commits changes that aren't from this conversation."
+
+  defp case_of("others_changes", %{kind: :push}),
+    do:
+      "It publishes commits that the agent didn't make in this conversation, or that a hook changed."
 
   defp case_of("others_changes", _save),
     do: "It saves changes that aren't from this conversation."

@@ -14,6 +14,7 @@
     "load_file": ["path"],
     "load_project": ["force", "include_tests", "path"],
     "profile": ["code", "top"],
+    "push": ["text", "title"],
     "read_file": ["from_line", "path"],
     "reload_class": ["class"],
     "remove_class": ["class"],

@@ -24,6 +24,8 @@ the commit is compared with the plan afterwards, and what differs is in the answ
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 -export([plan/1, commit/2, target/1]).
+%% For `beamtalk_git_planned_push`.
+-export([hooks/2, git/3, each/2]).
 -export_type([request/0, allowed/0]).
 
 -type request() :: #{
@@ -82,7 +84,7 @@ plan(Request) ->
             {ok, #{changes := Changes} = Allowed} ?= look(Request, Project),
             {ok, Files} ?= each(fun(Change) -> whose(Change, Project) end, Changes),
             {ok, #{main := Main}} ?= beamtalk_git_remote:git_branch(),
-            {ok, Hooks} ?= hooks(Request, Project),
+            {ok, Hooks} ?= hooks(hooks_of(Request), Project),
             {ok, #{
                 allowed => maps:remove(changes, Allowed),
                 files => Files,
@@ -348,11 +350,14 @@ committed(Path, _Change, #{prefix := Prefix} = Project) ->
         {ok, beamtalk_workspace_agent_work:content_of(Bytes)}
     end.
 
-%% The names of the hooks that git runs at this commit.
--spec hooks(request(), beamtalk_git:project()) ->
+-spec hooks_of(request()) -> [binary()].
+hooks_of(#{new_branch := nil}) -> ?HOOKS;
+hooks_of(_Request) -> ?HOOKS ++ [<<"post-checkout">>].
+
+%% Those of the hooks `Names` that the repository has.
+-spec hooks([binary()], beamtalk_git:project()) ->
     {ok, [binary()]} | {error, #beamtalk_error{}}.
-hooks(#{new_branch := New}, #{dir := Dir} = Project) ->
-    Names = ?HOOKS ++ [<<"post-checkout">> || New =/= nil],
+hooks(Names, #{dir := Dir} = Project) ->
     maybe
         {ok, Common} ?= git([<<"rev-parse">>, <<"--git-common-dir">>], Project),
         {ok, Top} ?= git([<<"rev-parse">>, <<"--show-toplevel">>], Project),
@@ -578,16 +583,18 @@ own(_Id, _Differs, _Question) -> ok.
 
 %% What a command of git prints that has to succeed.
 -spec git([binary()], beamtalk_git:project()) -> {ok, binary()} | {error, #beamtalk_error{}}.
-git(Args, Project) ->
-    case beamtalk_git:run_git_at(?OP, Args, Project) of
+git(Args, Project) -> git(?OP, Args, Project).
+
+-spec git(atom(), [binary()], beamtalk_git:project()) ->
+    {ok, binary()} | {error, #beamtalk_error{}}.
+git(Op, Args, Project) ->
+    case beamtalk_git:run_git_at(Op, Args, Project) of
         {ok, Output, 0} ->
             {ok, Output};
         {ok, Output, Code} ->
             Told = beamtalk_git_remote:without_sign_ins(Output, Project),
             {error,
-                beamtalk_git:exit_error(
-                    ?OP, Code, beamtalk_git:with_stderr(<<"git failed">>, Told)
-                )};
+                beamtalk_git:exit_error(Op, Code, beamtalk_git:with_stderr(<<"git failed">>, Told))};
         {error, _} = Err ->
             Err
     end.

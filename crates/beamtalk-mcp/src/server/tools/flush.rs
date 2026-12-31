@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 use beamtalk_repl_protocol::FlushScope;
 use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult, tool, tool_router};
 
-use crate::server::params::{CommitParams, FlushParams};
+use crate::server::params::{CommitParams, FlushParams, PushParams};
 use crate::server::{
     BeamtalkMcp, InternalErr, ToolTimer, check_response, error_result, validate_class_reference,
 };
@@ -194,6 +194,33 @@ impl BeamtalkMcp {
         timer.ok_text(text)
     }
 
+    /// Push the branch and prepare a pull request, for the agent of an IDE (ADR 0169 Amendment 6),
+    /// as `commit` commits.
+    #[tool(
+        description = "In the IDE only: push the branch, and answer the link where the person opens a pull request.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    pub(crate) async fn push(
+        &self,
+        Parameters(_params): Parameters<PushParams>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let mut timer = ToolTimer::start("push");
+        if !self.client.needs_a_permit() {
+            return Ok(error_result(
+                "Nothing was pushed: this tool is for the agent in the IDE. Use git.",
+            ));
+        }
+        let response = self.client.push().await.internal_err()?;
+
+        check_response!(response, "Not pushed");
+
+        let text = response
+            .value
+            .as_ref()
+            .map_or_else(|| "Pushed".to_string(), pushed);
+        timer.ok_text(text)
+    }
+
     /// List pending `ChangeLog` entries (ADR 0082 Phase 3).
     ///
     /// Sends the `changes` operation, a read, and shows its pending view: what
@@ -323,6 +350,28 @@ fn committed(value: &serde_json::Value) -> String {
     }
     if let Some(hook) = value["hook"].as_str() {
         let _ = write!(text, "\nThe post-checkout hook failed: {hook}");
+    }
+    text
+}
+
+/// What the answer of a push says.
+fn pushed(value: &serde_json::Value) -> String {
+    let word = |name: &str| value[name].as_str().unwrap_or_default();
+    let mut text = format!(
+        "Pushed {} to {} at {}. New commits there: {}.",
+        word("branch"),
+        word("remote"),
+        word("address"),
+        value["commits"]
+    );
+    match value["page"].as_str() {
+        Some(page) => {
+            let _ = write!(text, "\nThe person opens the pull request at {page}");
+            if value["text_left_out"] == true {
+                text.push_str("\nThe text was too long for the link and isn't in it.");
+            }
+        }
+        None => text.push_str("\nNo page for a pull request is known for this server."),
     }
     text
 }

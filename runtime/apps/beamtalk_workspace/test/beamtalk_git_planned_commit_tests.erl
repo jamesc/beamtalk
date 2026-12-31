@@ -12,6 +12,23 @@ were shown, once (ADR 0169 Amendment 6, BT-7490). With a real repository.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 -import(beamtalk_edited_project, [in_project/2, request/4]).
+-import(beamtalk_agent_repository, [
+    in_repository/2,
+    git/2,
+    path/2,
+    write/3,
+    append/2,
+    hook/3,
+    agent/3,
+    agent/4,
+    person/3,
+    permit/3,
+    use/2,
+    head/1,
+    log/2,
+    invalid/2,
+    nothing_done/3
+]).
 
 -define(IDE, [read, change, save, admin]).
 -define(KEY, <<"key-1">>).
@@ -54,83 +71,7 @@ commit_test_() ->
         ]
     end}.
 
-in_repository(#{tmp := Tmp} = Ctx, Test) ->
-    ok = beamtalk_workspace_meta:set_setting(autoflush, false),
-    Servers = [beamtalk_workspace_turns, beamtalk_workspace_agent_work],
-    [beamtalk_test_boot:ensure_server(S) || S <- Servers],
-    git(Ctx, ["init", "-q", "-b", "work"]),
-    [
-        git(Ctx, ["config", Name, Value])
-     || {Name, Value} <- [
-            {"user.email", "test@example.com"},
-            {"user.name", "Test"},
-            {"commit.gpgsign", "false"},
-            {"core.autocrlf", "false"}
-        ]
-    ],
-    %% What else the folder has is none of these tests' business.
-    ok = file:write_file(filename:join([Tmp, ".git", "info", "exclude"]), "/*\n!/src\n!/docs\n"),
-    git(Ctx, ["add", "src"]),
-    git(Ctx, ["commit", "-q", "-m", "first"]),
-    try
-        ok = beamtalk_workspace_turns:open(?KEY, <<"q1">>, self()),
-        Test(Ctx)
-    after
-        [beamtalk_test_proc:stop_registered(S) || S <- Servers],
-        beamtalk_test_fs:rm_rf(filename:join(Tmp, ".git")),
-        beamtalk_test_fs:rm_rf(filename:join(Tmp, "docs")),
-        beamtalk_test_fs:rm_rf(filename:join(Tmp, "src"))
-    end.
-
 %%% Helpers
-
-git(#{tmp := Tmp}, Args) ->
-    Git = os:find_executable("git"),
-    Port = open_port({spawn_executable, Git}, [
-        {args, ["-C", Tmp | Args]}, exit_status, binary, stderr_to_stdout, hide
-    ]),
-    case output(Port, <<>>) of
-        {0, Text} -> string:trim(Text, trailing);
-        Failed -> error({git, Args, Failed})
-    end.
-
-output(Port, Text) ->
-    receive
-        {Port, {data, More}} -> output(Port, <<Text/binary, More/binary>>);
-        {Port, {exit_status, Status}} -> {Status, Text}
-    end.
-
-path(#{tmp := Tmp}, Path) ->
-    filename:join(Tmp, Path).
-
-write(Ctx, Path, Text) ->
-    Full = path(Ctx, Path),
-    ok = filelib:ensure_dir(Full),
-    ok = file:write_file(Full, Text).
-
-append(Ctx, Path) ->
-    {ok, Text} = file:read_file(path(Ctx, Path)),
-    write(Ctx, Path, [Text, "\n"]).
-
-hook(Ctx, Name, Lines) ->
-    File = path(Ctx, ".git/hooks/" ++ Name),
-    ok = filelib:ensure_dir(File),
-    ok = file:write_file(File, ["#!/bin/sh\n" | [[L, "\n"] || L <- Lines]]),
-    ok = file:change_mode(File, 8#755).
-
-agent(#{shell := Shell}, Grant, Op, Params) ->
-    beamtalk_refactor_support:without_save(fun() ->
-        beamtalk_refactor_support:in_turn(<<"q1">>, fun() ->
-            case beamtalk_repl_ops:check_access(Op, [read, change]) of
-                ok -> request(Grant, Shell, Op, Params);
-                {error, _} = Refusal -> Refusal
-            end
-        end)
-    end).
-
-agent(Ctx, Op, Params) -> agent(Ctx, [read, change, save], Op, Params).
-
-person(#{shell := Shell}, Op, Params) -> request([read, change, save], Shell, Op, Params).
 
 plan(#{shell := Shell}, Params) ->
     request(?IDE, Shell, <<"plan-commit">>, maps:merge(#{message => <<"Do it">>}, Params)).
@@ -139,12 +80,9 @@ planned(Ctx, Params) ->
     {value, Plan} = plan(Ctx, Params),
     Plan.
 
-permit(#{shell := Shell}, Operation) ->
-    request(?IDE, Shell, <<"agent-permit">>, #{
-        key => ?KEY, turn => <<"q1">>, kind => <<"commit">>, operation => Operation
-    }).
+permit(Ctx, Operation) -> permit(Ctx, <<"commit">>, Operation).
 
-use(Ctx) -> agent(Ctx, <<"use-permit">>, #{kind => <<"commit">>}).
+use(Ctx) -> use(Ctx, <<"commit">>).
 
 allow(Ctx, Params) ->
     #{<<"operation">> := Operation} = Plan = planned(Ctx, Params),
@@ -156,10 +94,6 @@ commit(Ctx, Params) ->
     _ = allow(Ctx, Params),
     use(Ctx).
 
-head(Ctx) -> git(Ctx, ["rev-parse", "HEAD"]).
-
-log(Ctx, Format) -> git(Ctx, ["log", "-1", "--format=" ++ Format]).
-
 files_of_head(Ctx) ->
     binary:split(
         git(Ctx, [
@@ -169,16 +103,7 @@ files_of_head(Ctx) ->
         [global, trim_all]
     ).
 
-invalid(Part, Answer) ->
-    ?assertMatch({error, #beamtalk_error{kind = invalid_argument}}, Answer),
-    {error, #beamtalk_error{message = {beamtalk_string, Message}}} = Answer,
-    ?assertNotEqual({Part, nomatch}, {Part, binary:match(Message, Part)}, Message).
-
-nothing_done(Ctx, Before, Answer) ->
-    ?assertMatch({error, #beamtalk_error{kind = permission_denied}}, Answer),
-    ?assertEqual(Before, head(Ctx)).
-
-edit(Ctx, Selector) -> edit(Ctx, fun agent/3, Selector).
+edit(Ctx, Selector) -> edit(Ctx, fun beamtalk_agent_repository:agent/3, Selector).
 
 edit(Ctx, As, Selector) ->
     {value, _} = As(Ctx, <<"save-method">>, #{
@@ -447,7 +372,7 @@ whose(Ctx) ->
     edit(Ctx, <<"m3">>),
     flush(Ctx),
     ?assertEqual([<<"q1">>], turns(Ctx)),
-    edit(Ctx, fun person/3, <<"m4">>),
+    edit(Ctx, fun beamtalk_agent_repository:person/3, <<"m4">>),
     flush(Ctx),
     ?assertEqual(null, turns(Ctx)),
     edit(Ctx, <<"m5">>),
@@ -455,7 +380,7 @@ whose(Ctx) ->
     ?assertEqual(null, turns(Ctx)).
 
 on_top_of(Ctx) ->
-    edit(Ctx, fun person/3, <<"m1">>),
+    edit(Ctx, fun beamtalk_agent_repository:person/3, <<"m1">>),
     {value, _} = agent(Ctx, <<"save-method">>, #{
         class => <<"HoldMine">>, selector => <<"m1">>, source => <<"m1 => 78">>
     }),

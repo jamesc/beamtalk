@@ -956,6 +956,38 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     refute html =~ "for this turn"
   end
 
+  test "a push shows where it goes, each commit and the pull request", %{conn: conn} do
+    view = open(conn)
+
+    operation = %{
+      kind: :push,
+      changes: [%{what: "01 Fix it", mine?: true}, %{what: "02 Draft", mine?: false}],
+      title: "Fix <it>",
+      text: "One\n\nTwo",
+      branch: "fix/it",
+      remote: "origin",
+      address: "https://github.com/ada/bank.git",
+      hooks: ["pre-push"],
+      permit: %{}
+    }
+
+    question =
+      Map.merge(asks("push", %{"title" => "Fix <it>"}), %{
+        label: "push the branch",
+        cases: ["others_changes"],
+        operation: operation
+      })
+
+    html = publish(view, status: :running, questions: [question])
+    assert html =~ "Push the branch"
+    assert html =~ ~r/To.*github\.com\/ada\/bank\.git.*Branch.*fix\/it/s
+    assert html =~ ~r/didn.*make in this conversation.*02 Draft.*From this.*01 Fix it.*pre-push/s
+    assert html =~ ~r/Title of the pull request.*Fix &lt;it&gt;.*Its text.*One\s+Two/s
+    assert html =~ "publishes commits that the agent didn"
+    assert html =~ "Allow once"
+    refute html =~ "for this turn"
+  end
+
   test "a commit that a hook changed says so on its line", %{conn: conn} do
     view = open(conn)
 

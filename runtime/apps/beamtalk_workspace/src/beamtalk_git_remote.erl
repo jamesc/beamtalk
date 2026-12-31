@@ -11,8 +11,8 @@ the remote doesn't have, and the push.
 
 * `git_branch/0` never asks the remote, so it needs no network and no sign-in.
 * `git_push/2` sends the branch that is checked out to the branch of the same name on
-  its remote, and makes that one its upstream. It is the only operation of the
-  workspace that talks to a remote.
+  its remote, and makes that one its upstream. Only this and `beamtalk_git_planned_push`,
+  which is made of the same parts, talk to a remote.
 
 == The push ==
 
@@ -51,6 +51,9 @@ address of the ssh agent, which the caller passes as `ssh_auth_sock`.
 -export([git_branch/0, git_push/2]).
 %% For `beamtalk_git_planned_commit`.
 -export([without_sign_ins/2]).
+%% For `beamtalk_git_planned_push`.
+-export([with_project/2, target/3, ask_remote/2, nothing_lost/3, fetch_only/3, send/3]).
+-export_type([push_options/0, target/0]).
 
 %% How long the remote may take to answer the question before a push.
 -define(ASK_MS, 60000).
@@ -69,7 +72,7 @@ address of the ssh agent, which the caller passes as `ssh_auth_sock`.
     push_ms => pos_integer()
 }.
 
-%% Everything but the two calls to the remote stays on this machine. In a partial clone git
+%% Everything but the calls to the remote stays on this machine. In a partial clone git
 %% would otherwise fetch a commit that is missing, and ask for a sign-in on the way.
 -spec with_project(
     atom(), fun((beamtalk_git:project()) -> {ok, T} | {error, #beamtalk_error{}})
@@ -170,15 +173,20 @@ page(true, Branch, Remote, Main, Project) ->
     end.
 
 %% A push that is under way: `address` is where it goes, `asked` is what git is asked about
-%% before that, and `hidden` are the addresses whose sign-in no message may show.
+%% before that, `hidden` are the addresses whose sign-in no message may show, and `ask_ms` and
+%% `push_ms` are how long the remote may take.
 -type target() :: #{
     branch := binary(),
     remote := binary(),
     address := binary(),
     asked := binary(),
     hidden := [binary()],
-    env := #{binary() => binary()}
+    env := #{binary() => binary()},
+    ask_ms := pos_integer(),
+    push_ms := pos_integer()
 }.
+%% What the remote says now; each is left out when it doesn't.
+-type theirs() :: #{main => binary(), main_commit => binary(), commit => binary()}.
 
 %%% ============================================================================
 %%% The push
@@ -206,23 +214,10 @@ git_push(Branch, Options) when is_binary(Branch), is_map(Options) ->
 
 -spec push(binary(), push_options(), beamtalk_git:project()) ->
     {ok, map()} | {error, #beamtalk_error{}}.
-push(<<>>, _Options, _Project) ->
-    {error, refused(<<"no branch is checked out, so there is none to push">>)};
 push(Branch, Options, Project) ->
     maybe
-        ok ?= beamtalk_git:check_branch_name(git_push, Branch, Project),
-        {ok, Settings} ?= remote_settings(git_push, Project),
-        {ok, Remote} ?= remote_to_push(Branch, Settings),
-        {ok, Address, Asked} ?= address_to_push(Remote, Project),
-        Target = #{
-            branch => Branch,
-            remote => Remote,
-            address => Address,
-            asked => Asked,
-            hidden => [Address | [V || {<<"remote.", _/binary>>, V} <- Settings]],
-            env => environment(maps:get(ssh_auth_sock, Options, undefined))
-        },
-        {ok, Theirs} ?= ask_remote(Target, maps:get(ask_ms, Options, ?ASK_MS), Project),
+        {ok, #{remote := Remote, address := Address} = Target} ?= target(Branch, Options, Project),
+        {ok, Theirs} ?= ask_remote(Target, Project),
         %% The remote's own word: what is noted here can be old, or a guess.
         Main = maps:get(main, Theirs, nil),
         Answer = #{branch => Branch, remote => Remote, main => Main},
@@ -234,12 +229,35 @@ push(Branch, Options, Project) ->
                     %% The answer may have taken longer than the calls here have in all.
                     Now = beamtalk_git:renewed(Project),
                     ok ?= nothing_lost(maps:get(commit, Theirs, nil), Target, Now),
-                    {ok, Output} ?= send(Target, maps:get(push_ms, Options, ?PUSH_MS), Project),
+                    {ok, Output} ?= send(<<"refs/heads/", Branch/binary>>, Target, Project),
                     {ok, Answer#{
                         pushed => true, page => page_after(Address, Branch, Main, Output)
                     }}
                 end
         end
+    end.
+
+%% Where a push of `Branch` goes (`<<>>`: none is checked out).
+-spec target(binary(), push_options(), beamtalk_git:project()) ->
+    {ok, target()} | {error, #beamtalk_error{}}.
+target(<<>>, _Options, _Project) ->
+    {error, refused(<<"no branch is checked out, so there is none to push">>)};
+target(Branch, Options, Project) ->
+    maybe
+        ok ?= beamtalk_git:check_branch_name(git_push, Branch, Project),
+        {ok, Settings} ?= remote_settings(git_push, Project),
+        {ok, Remote} ?= remote_to_push(Branch, Settings),
+        {ok, Address, Asked} ?= address_to_push(Remote, Project),
+        {ok, #{
+            branch => Branch,
+            remote => Remote,
+            address => Address,
+            asked => Asked,
+            hidden => [Address | [V || {<<"remote.", _/binary>>, V} <- Settings]],
+            env => environment(maps:get(ssh_auth_sock, Options, undefined)),
+            ask_ms => maps:get(ask_ms, Options, ?ASK_MS),
+            push_ms => maps:get(push_ms, Options, ?PUSH_MS)
+        }}
     end.
 
 -spec limits(target(), pos_integer()) -> beamtalk_git:limits().
@@ -397,14 +415,14 @@ is_socket(<<"/", _/binary>> = Path) ->
 is_socket(_) ->
     false.
 
-%% The remote's default branch (`main`) and the commit of its branch `Branch`
-%% (`commit`), each left out when the remote doesn't say.
--spec ask_remote(target(), pos_integer(), beamtalk_git:project()) ->
-    {ok, #{main => binary(), commit => binary()}} | {error, #beamtalk_error{}}.
-ask_remote(#{branch := Branch, remote := Remote, asked := Asked} = Target, Ms, #{dir := Dir}) ->
+%% The remote's default branch (`main`) with its commit (`main_commit`), and the commit of
+%% its branch `Branch` (`commit`).
+-spec ask_remote(target(), beamtalk_git:project()) ->
+    {ok, theirs()} | {error, #beamtalk_error{}}.
+ask_remote(#{branch := Branch, remote := Remote, asked := Asked} = Target, #{dir := Dir}) ->
     Ref = <<"refs/heads/", Branch/binary>>,
     Args = [<<"ls-remote">>, <<"--symref">>, <<"--">>, Asked, <<"HEAD">>, Ref],
-    case beamtalk_git:run_git_in(git_push, Args, Dir, limits(Target, Ms)) of
+    case beamtalk_git:run_git_in(git_push, Args, Dir, limits(Target, maps:get(ask_ms, Target))) of
         {ok, Output, 0} ->
             Lines = binary:split(Output, [<<"\r">>, <<"\n">>], [global, trim_all]),
             {ok, lists:foldl(fun(Line, Acc) -> told(Line, Ref, Acc) end, #{}, Lines)};
@@ -414,14 +432,19 @@ ask_remote(#{branch := Branch, remote := Remote, asked := Asked} = Target, Ms, #
             {error, stopped(Error, <<(shown(Remote))/binary, " didn't answer">>, Target)}
     end.
 
--spec told(binary(), binary(), map()) -> map().
+-spec told(binary(), binary(), theirs()) -> theirs().
 told(Line, Ref, Acc) ->
     case binary:split(Line, <<"\t">>) of
         [<<"ref: refs/heads/", Main/binary>>, <<"HEAD">>] ->
             Acc#{main => Main};
-        [Commit, Ref] ->
+        [Commit, Of] when Of =:= Ref; Of =:= <<"HEAD">> ->
+            Key =
+                case Of of
+                    Ref -> commit;
+                    _ -> main_commit
+                end,
             case re:run(Commit, <<"^[0-9a-f]{40,64}$">>, [{capture, none}]) of
-                match -> Acc#{commit => Commit};
+                match -> Acc#{Key => Commit};
                 nomatch -> Acc
             end;
         _ ->
@@ -442,10 +465,40 @@ nothing_lost(Commit, #{branch := Branch, remote := Remote}, Project) ->
         {error, _} = Err -> Err
     end.
 
--spec send(target(), pos_integer(), beamtalk_git:project()) ->
+%% Get the commits of the remote's branch `Main`. No branch, tag or note of the remote changes
+%% here, whatever the configuration says.
+-spec fetch_only(binary(), target(), beamtalk_git:project()) -> ok | {error, #beamtalk_error{}}.
+fetch_only(Main, #{remote := Remote, asked := Asked} = Target, #{dir := Dir} = Project) ->
+    Args = [
+        <<"fetch">>,
+        <<"--quiet">>,
+        <<"--no-tags">>,
+        <<"--no-write-fetch-head">>,
+        <<"--no-prune">>,
+        <<"--no-recurse-submodules">>,
+        <<"--refmap=">>,
+        <<"--">>,
+        Asked,
+        <<"refs/heads/", Main/binary>>
+    ],
+    maybe
+        %% The name is the remote's word, and a `:` in it would write a branch here.
+        ok ?= beamtalk_git:check_branch_name(git_push, Main, Project),
+        Limits = limits(Target, maps:get(ask_ms, Target)),
+        {ok, _, 0} ?= beamtalk_git:run_git_in(git_push, Args, Dir, Limits),
+        ok
+    else
+        {ok, Output, _} ->
+            {error, failed(<<"git can't fetch from ", (shown(Remote))/binary>>, Output, Target)};
+        {error, Error} ->
+            {error, stopped(Error, <<(shown(Remote))/binary, " didn't answer">>, Target)}
+    end.
+
+%% Push `From`, the branch or a commit, to the branch of the target. A commit alone gives the
+%% branch here no upstream.
+-spec send(binary(), target(), beamtalk_git:project()) ->
     {ok, binary()} | {error, #beamtalk_error{}}.
-send(#{branch := Branch, remote := Remote} = Target, Ms, #{dir := Dir}) ->
-    Ref = <<"refs/heads/", Branch/binary>>,
+send(From, #{branch := Branch, remote := Remote} = Target, #{dir := Dir}) ->
     Args = [
         <<"push">>,
         <<"--porcelain">>,
@@ -455,9 +508,9 @@ send(#{branch := Branch, remote := Remote} = Target, Ms, #{dir := Dir}) ->
         <<"--recurse-submodules=check">>,
         <<"--">>,
         Remote,
-        <<Ref/binary, ":", Ref/binary>>
+        <<From/binary, ":refs/heads/", Branch/binary>>
     ],
-    case beamtalk_git:run_git_in(git_push, Args, Dir, limits(Target, Ms)) of
+    case beamtalk_git:run_git_in(git_push, Args, Dir, limits(Target, maps:get(push_ms, Target))) of
         {ok, Output, 0} ->
             {ok, Output};
         {ok, Output, _} ->

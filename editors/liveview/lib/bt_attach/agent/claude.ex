@@ -54,11 +54,13 @@ defmodule BtAttach.Agent.Claude do
   writes all that waits, also what others changed, or with `file` one file that isn't code. \
   Removed classes and all renames stay out unless you say \
   `confirm_destructive`. The person may be asked first, or have allowed it. When they want a commit, use `commit` with \
-  the saved files that belong to it, on a `new_branch` if they are on the main one. Files that \
+  the saved files that belong to it, on a `new_branch` if they are on the main one. When they want it pushed, or a pull request, use \
+  `push`, with a `title` and a `text` for the pull request, and give them the link that it answers: \
+  they open it themselves. Files that \
   aren't code, such as `README.md`, you change with `change_file`. Programs and tests read a \
   file as it was until it is saved, and so does your own `Read`: use `read_file` \
   for one that you have changed. Don't try to \
-  write files, save or commit in another way. The person may be asked before a \
+  write files, save, commit or push in another way. The person may be asked before a \
   change or before code runs, and may say no. Lines at the start of a message that begin with `>` go along \
   with the question. `About` names a class, a method or an unsaved change: look it up with \
   your tools (`list_changes` has the changes; for a file the new text is in `read_file`, and your own \
@@ -470,6 +472,7 @@ defmodule BtAttach.Agent.Claude do
   defp label("save_class"), do: "define class"
   defp label("flush"), do: "save changes"
   defp label("commit"), do: "commit files"
+  defp label("push"), do: "push the branch"
   defp label(@tool_search), do: "look up tools"
   defp label(tool), do: tool |> String.replace("_", " ") |> String.downcase()
 

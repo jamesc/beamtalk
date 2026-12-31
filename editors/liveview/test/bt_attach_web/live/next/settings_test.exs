@@ -66,15 +66,11 @@ defmodule BtAttachWeb.Live.Next.SettingsTest do
       Application.put_all_env(bt_attach: Map.to_list(kept))
       Application.put_env(:bt_attach, BtAttachWeb.Endpoint, endpoint)
 
-      for key <- [:workspace_client, :oidc, :settings_shown],
+      for key <- [:workspace_client, :oidc],
           do: Application.delete_env(:bt_attach, key)
 
       Stub.stop_state(2_000)
     end)
-
-    # All of the cases, as if the agent could do each of them.
-    unless context[:as_shipped],
-      do: Application.put_env(:bt_attach, :settings_shown, Map.keys(IdeConfig.agent_may()))
 
     {:ok, conn: conn, toml: file}
   end
@@ -134,27 +130,22 @@ defmodule BtAttachWeb.Live.Next.SettingsTest do
     end
   end
 
-  @tag :as_shipped
-  test "only what the agent can do has a row, and the other values stay", context do
-    %{conn: conn, toml: file} = context
+  test "each key has a row, and the other values stay", %{conn: conn, toml: file} do
     File.write!(file, @written <> "save = \"allow\"\ncommit = \"Allow\"\n")
     view = open(conn)
     assert has_element?(view, ".settings", "After a server of yours was used")
     # No agent runs here, so a server in use waits for no message.
     refute has_element?(view, ".server", "from your next message on")
-    # Whoever builds one of the cases adds its key here and in `@shown`.
-    shown =
-      ~w(files save commit beamtalk_toml running_files removals others_changes main_branch)
 
     for key <- Map.keys(IdeConfig.agent_may()),
-        do: assert(has_element?(view, ~s([phx-value-key="#{key}"])) == key in shown, key)
+        do: assert(has_element?(view, ~s([phx-value-key="#{key}"])), key)
 
     assert has_element?(view, ".settings h3", "Change files and class comments")
     assert has_element?(view, ".settings", ~s(commit = "Allow"))
     view |> element(~s([phx-value-key="files"][phx-value-to="off"])) |> render_click()
     assert IdeConfig.agent_rights()["files"] == :off
 
-    render_hook(view, "settings_may", %{"key" => "push", "to" => "allow"})
+    render_hook(view, "settings_may", %{"key" => "force_push", "to" => "allow"})
     pick(view, "Default model", "Opus")
     assert %{"push" => :off, "save" => :allow, "commit" => :ask} = IdeConfig.agent_may()
     assert File.read!(file) =~ ~s(commit = "Allow")

@@ -101,6 +101,10 @@ fn eval_io_timeout() -> Duration {
 /// workspace stops each after less than a minute.
 const COMMIT_TIMEOUT: Duration = Duration::from_mins(3);
 
+/// Timeout for a push. The workspace gives the remote two minutes to answer and the push, with the
+/// repository's hook, 15.
+const PUSH_TIMEOUT: Duration = Duration::from_mins(20);
+
 /// Timeout for test operations, which can run large suites.
 ///
 /// Defaults to 120 seconds, configurable via `BEAMTALK_MCP_TEST_TIMEOUT`
@@ -1025,6 +1029,12 @@ impl ReplClient {
     /// Have the commit carried out that the person allowed the agent of an IDE.
     pub async fn commit(&self) -> Result<ReplResponse, String> {
         self.send_with_timeout(&RequestBuilder::use_permit("commit"), COMMIT_TIMEOUT)
+            .await
+    }
+
+    /// Have the push carried out that the person allowed the agent of an IDE.
+    pub async fn push(&self) -> Result<ReplResponse, String> {
+        self.send_with_timeout(&RequestBuilder::use_permit("push"), PUSH_TIMEOUT)
             .await
     }
 

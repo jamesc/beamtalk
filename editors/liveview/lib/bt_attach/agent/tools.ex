@@ -46,7 +46,8 @@ defmodule BtAttach.Agent.Tools do
     "export_traces" => {@method, [], ~w(path actor outcome min_duration_ns limit)},
     # So do these, but for a permit (`BtAttach.Agent.Operation`).
     "flush" => {@method, [], ~w(file kind confirm_destructive)},
-    "commit" => {[], ~w(message), ~w(files new_branch)}
+    "commit" => {[], ~w(message), ~w(files new_branch)},
+    "push" => {[], ~w(text), ~w(title)}
   }
 
   @doc "All of them, by tool."

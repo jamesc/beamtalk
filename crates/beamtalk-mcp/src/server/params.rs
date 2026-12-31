@@ -553,6 +553,17 @@ pub struct CommitParams {
     pub new_branch: Option<String>,
 }
 
+/// Parameters for the `push` MCP tool (ADR 0169 Amendment 6). Only the IDE reads them.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct PushParams {
+    #[schemars(description = "Of the pull request")]
+    #[allow(dead_code)]
+    pub title: Option<String>,
+    #[schemars(description = "")]
+    #[allow(dead_code)]
+    pub text: Option<String>,
+}
+
 /// Parameters for the `flush` MCP tool (ADR 0082 Phase 3).
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct FlushParams {
