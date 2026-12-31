@@ -322,23 +322,19 @@ tracked isn't ignored, whatever the rules say, and neither is any without a repo
 """.
 -spec git_ignored(binary()) -> {ok, boolean()} | {error, #beamtalk_error{}}.
 git_ignored(Path) ->
+    %% `check-ignore' would take the name for a pattern when it looks if the file is tracked, and
+    %% `[a].json' then is when `a.json' is. So `ls-files' says that, which takes it as it is.
     Ask = fun(Project) ->
-        case
-            run_git_at(
-                git_ignored,
-                [<<"check-ignore">>, <<"-q">>, <<"--">>, <<"./", Path/binary>>],
-                Project
-            )
-        of
-            {ok, _, 0} ->
-                {ok, true};
-            {ok, _, 1} ->
-                {ok, false};
-            {ok, Out, Code} ->
-                {error,
-                    exit_error(git_ignored, Code, with_stderr(<<"git check-ignore failed">>, Out))};
-            {error, _} = Err ->
-                Err
+        maybe
+            {ok, true} ?=
+                git_says(
+                    <<"check-ignore">>,
+                    [<<"--no-index">>, <<"-q">>, <<"--">>, <<"./", Path/binary>>],
+                    Project
+                ),
+            {ok, IsTracked} ?=
+                git_says(<<"ls-files">>, [<<"--error-unmatch">>, <<"--">>, Path], Project),
+            {ok, not IsTracked}
         end
     end,
     case with_project(git_ignored, Ask) of
@@ -356,6 +352,21 @@ git_ignored(Path) ->
             end;
         Result ->
             Result
+    end.
+
+%% A command that answers with its exit code: 0 for yes, 1 for no.
+-spec git_says(binary(), [binary()], project()) -> {ok, boolean()} | {error, #beamtalk_error{}}.
+git_says(Command, Args, Project) ->
+    case run_git_at(git_ignored, [Command | Args], Project) of
+        {ok, _, 0} ->
+            {ok, true};
+        {ok, _, 1} ->
+            {ok, false};
+        {ok, Out, Code} ->
+            Failed = <<"git ", Command/binary, " failed">>,
+            {error, exit_error(git_ignored, Code, with_stderr(Failed, Out))};
+        {error, _} = Err ->
+            Err
     end.
 
 %% Git goes up from where a link leads, so both ways are looked at.

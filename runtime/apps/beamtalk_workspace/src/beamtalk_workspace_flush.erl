@@ -373,9 +373,9 @@ the failure are flushed; the failing file and any later ones report
 `reason: "rename_failed"` and stay pending for retry. A move whose old file may be the new
 one under another name gives `reason: "old_file_kept"`: nothing is deleted then (BT-7024).
 
-One conflict does not stop the others: a file that cannot be read
-(`reason: "source_file_unreadable"`). It may never come back, and its edits need none of
-the other files (BT-6996). Work that belongs together stays together: a rename whose
+Two conflicts do not stop the others: a file that cannot be read
+(`reason: "source_file_unreadable"`), and any with a file that isn't code (kind `file`). The
+first may never come back, and the edits of either need none of the other files (BT-6996). Work that belongs together stays together: a rename whose
 files include such a file stops the flush, and so does such a file in a flush that
 removes a class, since its edits may be what makes the removal safe.
 
@@ -1108,7 +1108,11 @@ phase_a_loop([{File, Entries} | Rest], Prepared, Conflicts, Unreadable) ->
             %% A rename goes through `phase_a_renames/2`: its files belong together.
             phase_a_loop(Rest, Prepared, Conflicts, [ConflictMap | Unreadable]);
         {conflict, ConflictMap} ->
-            phase_a_loop(Rest, Prepared, [ConflictMap | Conflicts], Unreadable);
+            case is_text_file(Entries) of
+                %% Nor does code need a file that isn't code (BT-7490).
+                true -> phase_a_loop(Rest, Prepared, Conflicts, [ConflictMap | Unreadable]);
+                false -> phase_a_loop(Rest, Prepared, [ConflictMap | Conflicts], Unreadable)
+            end;
         {error, _} = Err ->
             beamtalk_workspace_flush_support:cleanup_tmps(Prepared),
             {Err, lists:reverse(Unreadable)}
@@ -1122,12 +1126,16 @@ phase_a_loop([{File, Entries} | Rest], Prepared, Conflicts, Unreadable) ->
 %% current_source/1`), so they splice into that text as they would into a file.
 -spec prepare_file(binary(), [term()]) ->
     {ok, #prepared{}} | {conflict, map()} | {error, #beamtalk_error{}}.
-prepare_file(File, [First | _] = Entries) ->
-    case beamtalk_workspace_changelog:entry_kind(First) of
-        %% No class has its source in such a file, so all of them are of this kind.
-        file -> beamtalk_workspace_text_files:prepare(File, Entries);
-        _ -> prepare_source_file(File, Entries)
+prepare_file(File, Entries) ->
+    case is_text_file(Entries) of
+        true -> beamtalk_workspace_text_files:prepare(File, Entries);
+        false -> prepare_source_file(File, Entries)
     end.
+
+%% No class has its source in such a file, so all the entries of one are of this kind.
+-spec is_text_file([term()]) -> boolean().
+is_text_file([First | _]) ->
+    beamtalk_workspace_changelog:entry_kind(First) =:= file.
 
 -spec prepare_source_file(binary(), [term()]) ->
     {ok, #prepared{}} | {conflict, map()} | {error, #beamtalk_error{}}.

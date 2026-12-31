@@ -401,15 +401,31 @@ flushable_pending() ->
 The edits that autoflush waits for (ADR 0169 Decision 4): made on a connection without `save`
 access, and what a flush would write now. An edit that a newer one of the same target replaced
 is not among them, since a flush writes the newer one; nor is one that says what the file says.
+
+An edit of a whole text stands for the older ones too: whoever changed a file, or the head of a
+class, after such a connection did has that one's part in it.
 """.
 -spec waiting_for_save() -> [entry()].
 waiting_for_save() ->
+    Pending = with_shadow_keys(flushable_pending()),
     [
         E
-     || E <- written_by_a_flush(),
-        E#entry.without_save =:= true,
+     || {Key, E} <- with_shadow_keys(written_by_a_flush()),
+        E#entry.without_save =:= true orelse
+            (is_whole_text(E) andalso
+                lists:any(
+                    fun({K, #entry{without_save = Without}}) ->
+                        K =:= Key andalso Without =:= true
+                    end,
+                    Pending
+                )),
         not beamtalk_workspace_changelog_views:is_clean(E)
     ].
+
+%% Whether an edit was made from all of the text that was there, and keeps what it didn't change.
+-spec is_whole_text(entry()) -> boolean().
+is_whole_text(#entry{kind = Kind}) ->
+    lists:member(Kind, [file, 'class-def', 'new-class']).
 
 -doc """
 The edits that a flush would write although something else runs: a later try of the same method,

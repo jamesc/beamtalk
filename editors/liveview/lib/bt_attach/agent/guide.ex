@@ -185,6 +185,59 @@ defmodule BtAttach.Agent.Guide do
     end
   end
 
+  # As many names as are looked at in folders whose name begins with a dot, and how deep.
+  @most_names 2_000
+  @deep 3
+
+  @doc """
+  Whether a link in a folder whose name begins with a dot leads to the file `path` of the
+  project, or to a folder it is in: `.claude/commands` can be one to `tools/commands`. Those
+  folders are looked for as the texts of `brought_in/2`. `:unsure` when there is too much in
+  them to say.
+  """
+  @spec link_leads_to?(Path.t(), String.t()) :: boolean() | :unsure
+  def link_leads_to?(project, path) do
+    with {:ok, root} <- real(project) do
+      starts =
+        for folder <- folders(path),
+            {:ok, names} <- [File.ls(Path.join(root, folder))],
+            "." <> _ = name <- names,
+            name != ".git",
+            do: Path.join([root, folder, name])
+
+      case links(starts, @deep, @most_names, []) do
+        :unsure ->
+          :unsure
+
+        targets ->
+          file = Path.split(Path.join(root, path))
+          # Capitals say nothing on a Mac.
+          fold = &Enum.map(&1, fn part -> :string.casefold(part) end)
+          Enum.any?(targets, &List.starts_with?(fold.(file), fold.(Path.split(&1))))
+      end
+    else
+      _ -> :unsure
+    end
+  end
+
+  # Where the links among `paths`, and in the folders among them, lead to.
+  defp links(paths, _deep, left, _found) when length(paths) > left, do: :unsure
+  defp links([], _deep, _left, found), do: found
+
+  defp links(paths, deep, left, found) do
+    kinds = for path <- paths, {:ok, %{type: type}} <- [File.lstat(path)], do: {type, path}
+    targets = for {:symlink, path} <- kinds, {:ok, target} <- [real(path)], do: target
+
+    inside =
+      for {:directory, path} <- kinds,
+          deep > 1,
+          {:ok, names} <- [File.ls(path)],
+          name <- names,
+          do: Path.join(path, name)
+
+    links(inside, deep - 1, left - length(paths), targets ++ found)
+  end
+
   defp folders(path) do
     parts = path |> Path.split() |> Enum.drop(-1)
     ["" | Enum.scan(parts, &Path.join(&2, &1))]

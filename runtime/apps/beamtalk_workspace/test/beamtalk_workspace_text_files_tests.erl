@@ -41,6 +41,8 @@ files_test_() ->
                 {"the files of a save are answered without it", fun not_an_unsaved_code_file/1},
                 {"one file alone", fun one_file_alone/1},
                 {"autoflush waits for the agent's", fun autoflush_waits/1},
+                {"also when the person changed the same file", fun autoflush_waits_for_a_part/1},
+                {"a file in conflict holds up no other", fun others_are_saved/1},
                 {"dirty methods have no files", fun not_a_dirty_method/1},
                 {"what is not text", fun not_text/1},
                 {"names that are closed", fun closed_names/1},
@@ -281,6 +283,29 @@ autoflush_waits(Ctx) ->
     ?assertEqual(<<"b\n">>, disk(Ctx, "b.md")),
     ?assertEqual(<<"c\n">>, disk(Ctx, "c.md")).
 
+%% The person's text has the agent's part in it, which nobody has saved.
+autoflush_waits_for_a_part(Ctx) ->
+    ok = beamtalk_workspace_meta:set_setting(autoflush, true),
+    write(Ctx, "guide.md", <<"one\ntwo\n">>),
+    save(?AGENT, <<"guide.md">>, <<"mine\ntwo\n">>),
+    save(?PERSON, <<"guide.md">>, <<"mine\n2\n">>),
+    ?assertEqual(<<"one\ntwo\n">>, disk(Ctx, "guide.md")),
+    ?assertEqual([true], [Holds || #{<<"holdsAutoflush">> := Holds, <<"shadowed">> := false} <- rows()]),
+    ?assertMatch(#{conflicts := [], flushed := 1}, flush()),
+    save(?PERSON, <<"guide.md">>, <<"yours\n">>),
+    ?assertEqual(<<"yours\n">>, disk(Ctx, "guide.md")).
+
+%% One that can't be written is told, and holds up nothing else.
+others_are_saved(Ctx) ->
+    write(Ctx, "guide.md", <<"one\n">>),
+    save(?AGENT, <<"guide.md">>, <<"mine\n">>),
+    save(?AGENT, <<"b.md">>, <<"b\n">>),
+    write(Ctx, "guide.md", <<"changed\n">>),
+    ?assertMatch(#{conflicts := [#{reason := <<"external_edit">>}], flushed := 1}, flush()),
+    ?assertEqual(<<"changed\n">>, disk(Ctx, "guide.md")),
+    ?assertEqual(<<"b\n">>, disk(Ctx, "b.md")),
+    ?assertEqual([<<"guide.md">>], beamtalk_workspace_text_files:waiting()).
+
 not_a_dirty_method(_Ctx) ->
     save(?AGENT, <<"guide.md">>, <<"mine\n">>),
     ?assertEqual(#{}, beamtalk_workspace_changelog_views:dirtyMethods()).
@@ -390,8 +415,13 @@ ignored_by_git(#{folder := Folder} = Ctx) ->
         "" = os:cmd("git -C \"" ++ Folder ++ "\" " ++ Args)
      || Args <- ["init -q", "add tracked.log"]
     ],
+    write(Ctx, "ap.log", <<"kept\n">>),
+    "" = os:cmd("git -C \"" ++ Folder ++ "\" add ap.log"),
     write(Ctx, ".gitignore", <<"*.log\nprivate/\n">>),
     [closed(Path) || Path <- [<<"a.log">>, <<"docs/a.log">>, <<"private/a.md">>]],
+    %% A name that would be a pattern for one that is tracked.
+    write(Ctx, "a[p].log", <<"key\n">>),
+    [closed(Path) || Path <- [<<"a[p].log">>, <<"trac*.log">>, <<"a?.log">>]],
     ?assertMatch(#{<<"text">> := <<"kept\n">>}, read(<<"tracked.log">>)),
     save(?AGENT, <<"*.md">>, <<"x\n">>).
 

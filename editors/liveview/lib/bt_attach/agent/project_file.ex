@@ -112,5 +112,13 @@ defmodule BtAttach.Agent.ProjectFile do
     end
   end
 
-  defp look(project, name), do: Guide.in_time(fn -> Guide.brought_in(project, name) end)
+  defp look(project, name) do
+    Guide.in_time(fn ->
+      case Guide.link_leads_to?(project, name) do
+        true -> {:ok, [name]}
+        false -> Guide.brought_in(project, name)
+        :unsure -> :unsure
+      end
+    end)
+  end
 end

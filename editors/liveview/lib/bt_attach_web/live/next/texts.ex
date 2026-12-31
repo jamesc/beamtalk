@@ -48,17 +48,19 @@ defmodule BtAttachWeb.Live.Next.Texts do
   starts from; `version` is nil when the file can't be edited here.
   """
   def show_file(socket, path) do
-    file = %{name: path, path: path, text: "", source: "", crlf: false, version: nil}
+    file = %{name: path, path: path, text: "", source: "", ends: nil, version: nil}
     file = Map.merge(file, %{truncated: false, unsaved: false, error: nil})
 
     text =
       case Facade.dispatch(:read_file, %{path: path}, RequestContext.build(socket)) do
         {:ok, %{text: text} = read} ->
-          crlf = String.contains?(text, "\r\n")
           source = String.replace(text, "\r\n", "\n")
 
           known =
-            Map.merge(%{source: source, crlf: crlf}, Map.take(read, [:path, :version, :unsaved]))
+            Map.merge(
+              %{source: source, ends: ends(text)},
+              Map.take(read, [:path, :version, :unsaved])
+            )
 
           shown(%{Map.merge(file, known) | text: text})
 
@@ -72,11 +74,62 @@ defmodule BtAttachWeb.Live.Next.Texts do
     assign(socket, text: text, page: nil, method: nil, uses: nil)
   end
 
-  @doc "What was typed in the browser, with the ends of line that the file has."
-  def written(%{crlf: true}, typed),
-    do: typed |> String.replace("\r\n", "\n") |> String.replace("\n", "\r\n")
+  # How the lines of a text end: `:lf` or `:crlf` all of them, or the text itself.
+  defp ends(text) do
+    cond do
+      not String.contains?(text, "\r\n") -> :lf
+      text =~ ~r/(?<!\r)\n/ -> {:mixed, text}
+      true -> :crlf
+    end
+  end
 
-  def written(_text, typed), do: String.replace(typed, "\r\n", "\n")
+  @doc """
+  What was typed in the browser, with the ends of line that the file has. Where they are
+  mixed, a line that stays keeps its own, and a new one gets that of most.
+  """
+  def written(text, typed) do
+    typed = String.replace(typed, "\r\n", "\n")
+
+    case text[:ends] do
+      :crlf -> String.replace(typed, "\n", "\r\n")
+      {:mixed, before} -> as_before(before, String.split(typed, "\n"))
+      _ -> typed
+    end
+  end
+
+  defp as_before(before, typed) do
+    {rest, [last]} = before |> String.split("\n") |> Enum.split(-1)
+    windows = Enum.count(rest, &String.ends_with?(&1, "\r"))
+    most = if windows * 2 > length(rest), do: "\r\n", else: "\n"
+
+    lines =
+      Enum.map(rest, fn line ->
+        if String.ends_with?(line, "\r"),
+          do: {binary_part(line, 0, byte_size(line) - 1), "\r\n"},
+          else: {line, "\n"}
+      end)
+
+    lines
+    |> Enum.map(&elem(&1, 0))
+    |> Kernel.++([last])
+    |> List.myers_difference(typed)
+    |> Enum.flat_map_reduce(Enum.map(lines, &elem(&1, 1)) ++ [most], fn
+      {:eq, same}, ends ->
+        {own, ends} = Enum.split(ends, length(same))
+        {Enum.zip(same, own), ends}
+
+      {:del, gone}, ends ->
+        {[], Enum.drop(ends, length(gone))}
+
+      {:ins, new}, ends ->
+        {Enum.map(new, &{&1, most}), ends}
+    end)
+    |> elem(0)
+    |> then(fn all ->
+      {all, [{last, _}]} = Enum.split(all, -1)
+      Enum.map_join(all, fn {line, ending} -> line <> ending end) <> last
+    end)
+  end
 
   # As much as a browser gets of a file: what the workspace reads of a text at most.
   @most 262_144

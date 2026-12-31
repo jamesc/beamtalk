@@ -37,6 +37,8 @@ autoflush_hold_test_() ->
                 {"once it is undone, the next edit is written", fun undone_edit_does_not_hold/1},
                 {"once a person edits the same method, it is written",
                     fun a_newer_edit_does_not_hold/1},
+                {"but a comment has the class's head in it, so it still waits",
+                    fun a_comment_over_it_waits/1},
                 {"an edit that no flush can write holds nothing", fun unwritable_does_not_hold/1},
                 {"a try holds nothing", fun a_try_does_not_hold/1},
                 {"connections that share a session keep their own grant", fun shared_session/1},
@@ -242,6 +244,20 @@ a_newer_edit_does_not_hold(Ctx) ->
     save_method(?AGENT, Ctx, <<"HoldMine">>, <<"m1">>, <<"m1 => 10">>),
     save_method(?PERSON, Ctx, <<"HoldMine">>, <<"m1">>, <<"m1 => 12">>),
     ?assert(is_written(Ctx, <<"HoldMine">>, <<"m1 => 12">>)).
+
+a_comment_over_it_waits(#{shell := Shell} = Ctx) ->
+    Comment = fun(Grant, Text) ->
+        {value, _} = request(Grant, Shell, <<"save-class-comment">>, #{
+            class => <<"HoldYours">>, comment => Text
+        })
+    end,
+    Before = on_disk(Ctx, <<"HoldYours">>),
+    Comment(?AGENT, <<"The agent's.">>),
+    Comment(?PERSON, <<"Mine.">>),
+    ?assertEqual(Before, on_disk(Ctx, <<"HoldYours">>)),
+    flush(Ctx),
+    Comment(?PERSON, <<"Mine again.">>),
+    ?assert(is_written(Ctx, <<"HoldYours">>, <<"Mine again.">>)).
 
 unwritable_does_not_hold(Ctx) ->
     {ok, _, _, _} = eval(?PERSON, Ctx, <<"Value subclass: HoldFileless\n  v => 1">>),

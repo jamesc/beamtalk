@@ -844,7 +844,7 @@ defmodule BtAttachWeb.Live.Next.Code do
         "version" => version,
         "text" => text
       })
-      when is_binary(class) and side in ["instance", "class", @comment] and
+      when is_binary(class) and side in ["instance", "class", @comment, @file_of] and
              (is_binary(selector) or is_nil(selector)) and is_binary(base) and
              (is_binary(version) or is_nil(version)) and is_binary(text) do
     draft = %{base: base, version: version, text: text}

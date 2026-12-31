@@ -528,8 +528,7 @@ defmodule BtAttachWeb.Live.Next.Agent do
 
       {:new, title} ->
         passage = if old, do: [{:code, "In place of", lines(old)}], else: []
-        windows? = title == "New file" and line_ends(new) == [["\r\n"]]
-        title = if windows?, do: "New file, with the line ends of Windows", else: title
+        title = if title == "New file", do: new_file(new), else: title
         passage ++ [{:code, title, file_lines([new]).(new)} | others]
     end
   end
@@ -550,6 +549,21 @@ defmodule BtAttachWeb.Live.Next.Agent do
   end
 
   defp parts(_question, _socket), do: []
+
+  # What its lines don't show.
+  defp new_file(text) do
+    windows = if line_ends(text) == [["\r\n"]], do: "with the line ends of Windows"
+
+    ending =
+      cond do
+        text == "" -> nil
+        not String.ends_with?(text, "\n") -> "without a line break at the end"
+        text =~ ~r/\n\r?\n\z/ -> "with empty lines at the end"
+        true -> nil
+      end
+
+    Enum.join(["New file" | Enum.filter([windows, ending], & &1)], ", ")
+  end
 
   defp title("if_absent"), do: "Runs if there is no such method"
   defp title(_name), do: nil

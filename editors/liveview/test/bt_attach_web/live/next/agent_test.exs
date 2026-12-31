@@ -865,7 +865,13 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
     assert shown.(%{"old_text" => "no line", "new_text" => "x"}, nil) =~ "exactly once"
     assert shown.(%{"new_text" => "x", "base_version" => "v0"}, nil) =~ "is not as it was"
 
-    assert shown.(%{"path" => "new.md", "new_text" => "Hello."}, nil) =~ "New file"
+    assert shown.(%{"path" => "new.md", "new_text" => "Hello."}, nil) =~
+             "New file, without a line break at the end"
+
+    assert shown.(%{"path" => "new.md", "new_text" => "Hello.\n\n"}, nil) =~
+             "New file, with empty lines at the end"
+
+    refute shown.(%{"path" => "new.md", "new_text" => "Hello.\n"}, nil) =~ "New file,"
     assert shown.(%{"path" => "new.md", "new_text" => "a\r\nb"}, nil) =~ "line ends of Windows"
 
     # One yes is for one of these.

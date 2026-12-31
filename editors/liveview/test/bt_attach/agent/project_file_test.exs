@@ -98,6 +98,27 @@ defmodule BtAttach.Agent.ProjectFileTest do
     assert ProjectFile.kind("docs/rules.md", dir) == :running_files
   end
 
+  test "what a link in a dot-folder leads to is read there, too", %{tmp_dir: dir} do
+    for path <- ~w(tools/commands/deploy.md tools/skill.md docs/a.md sub/x/b.md),
+        do: write(dir, path, "Text.")
+
+    for path <- ~w(.claude/skills/one sub/.agents), do: File.mkdir_p!(Path.join(dir, path))
+    File.ln_s!("../tools/commands", Path.join(dir, ".claude/commands"))
+    File.ln_s!("../../../tools/skill.md", Path.join(dir, ".claude/skills/one/SKILL.md"))
+    File.ln_s!("../x", Path.join(dir, "sub/.agents/rules"))
+
+    for path <- ~w(tools/commands/deploy.md tools/commands/new.md tools/Commands/new.md
+                   tools/skill.md sub/x/b.md),
+        do: assert(ProjectFile.kind(path, dir) == :running_files, path)
+
+    for path <- ~w(docs/a.md tools/other.md),
+        do: assert(ProjectFile.kind(path, dir) == :harmless, path)
+
+    # More than is looked at.
+    for n <- 1..2_001, do: write(dir, ".cache/#{n}", "")
+    assert ProjectFile.kind("docs/a.md", dir) == :running_files
+  end
+
   test "when that can't be said, no text is harmless", %{tmp_dir: dir} do
     assert ProjectFile.kind("README.md", dir, fn -> :unsure end) == :running_files
 

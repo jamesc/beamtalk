@@ -1022,6 +1022,32 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".project-text", "Buys.")
     end
 
+    test "where the ends of its lines are mixed, a line that stays keeps its own", %{conn: conn} do
+      Stub.put_file("docs/a.md", "a\r\nb\nc\nd")
+      view = open(conn, "/next/file/docs/a.md")
+      view |> element("button", "Edit") |> render_click()
+      view |> form("form.edit") |> render_submit(%{source: "a\nnew\nb\nC\nd\ne"})
+      assert {:save_file, "docs/a.md", "a\r\nnew\nb\nC\nd\ne"} in Stub.calls()
+    end
+
+    test "what was typed for a file without a connection is kept", %{conn: conn} do
+      Stub.put_file("docs/a.md", "Sells.\n")
+      view = open(conn, "/next/file/docs/a.md")
+      view |> element("button", "Edit") |> render_click()
+
+      [start] =
+        view
+        |> render()
+        |> LazyHTML.from_document()
+        |> LazyHTML.query("form.edit")
+        |> LazyHTML.attribute("data-draft")
+
+      view |> element("form.edit button", "Cancel") |> render_click()
+      render_click(view, "draft_kept", start |> Jason.decode!() |> Map.put("text", "Buys."))
+      view |> element("button", "Go on editing") |> render_click()
+      assert has_element?(view, "form.edit textarea", "Buys.")
+    end
+
     test "a file is found by its path, and made if there is none", %{conn: conn} do
       view = open(conn, "/next/code/Counter")
 
