@@ -66,6 +66,10 @@ class FakeGitHub:
             number = max(self.issues, default=0) + 1
             self.issues[number] = issue(number, title=body["title"], body=body["body"], user=BOT)
             return self.issues[number]
+        if path.endswith("/comments"):
+            self.lists.setdefault(path, []).append(said(BOT, body["body"]))
+        elif body.get("state"):
+            self.issues[int(path.split("/")[2])] |= body
         return {}
 
     def read(self, path: str) -> Any:

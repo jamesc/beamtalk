@@ -175,7 +175,7 @@ covered by BT-n, no new comment"). Do not post anywhere else.
 
 ## Finish
 
-Your answer is a list `findings`, one entry for each failed job or distinct failure, in the fields that
+Your answer is a list `findings` with at least one entry: one for each failed job or distinct failure, in the fields that
 the schema gives. You can't write an issue yourself: a later job checks each entry and files it, in a
 **public** repository. Read `triage/known-issues.json` with the Read tool. It has the open issues and those closed in
 the last 7 days: `number`, `title`, `state`, `closed_at`, `labels`, `body` and, where it matters, `comments`.
@@ -189,5 +189,6 @@ Texts are cut, and issues by people from outside are left out.
   a finding is held back and a person looks at it.
   Mention it in no other entry.
 - `result`: one line for the summary: the job, the class of the failure and what you decided.
+- Begin a block of code at the start of a line, not indented in a list.
 - Never put a key, a token or the content of a variable of the environment into a field.
 <!-- /tracker -->

@@ -111,7 +111,7 @@ class Split(unittest.TestCase):
         raw = SECRET.encode()
         forms = [SECRET, SECRET[::-1], raw.hex(), raw.hex().upper(), "\n".join(SECRET), "\u200b".join(SECRET),
                  *(base64.b64encode(b"x" * n + raw + b"yy").decode() for n in range(4)),
-                 "sk-ant-oat01-abc", "ghs_abcdefghijklmnop1234", "github_pat_1", "lin_api_1", "-----BEGIN RSA PRIVATE KEY-----"]
+                 "sk-ant-oat01-abc", "ghs_abcdefghijklmnop1234", "github_pat_11ABCDEFGH0", "lin_api_abcdefghij1", "-----BEGIN RSA PRIVATE KEY-----"]
         for form in forms:
             for field in ("title", "body", "result"):
                 with self.subTest(form=form, field=field):
@@ -135,6 +135,7 @@ class Split(unittest.TestCase):
                 self.assertRegex(said_, r"^::error::finding 1: (a field|\w+) is missing or wrong\n$")
 
     def test_too_much_is_an_error(self):
+        self.assertIn("has no finding", self.split()[1])
         self.assertIn("more than 10", self.split(*[finding()] * 11)[1])
         self.assertIn("too long", self.split(*[finding(body="x" * 19_000)] * 6)[1])
 
@@ -153,16 +154,15 @@ class File(unittest.TestCase):
 
     def test_files_an_issue_that_nobody_may_start_yet(self):
         gh = FakeGitHub()
-        self.assertEqual(self.file(gh, finding()), (0, "#1 filed: lint: regression, filed\n", ""))
+        self.assertEqual(self.file(gh, finding()), (0, "- #1 filed: lint: regression, filed\n", ""))
         self.assertEqual(gh.writes, [("POST", "/issues", {
             "title": "main red: lint", "body": f"It fails.\n\n{FOOTER}", "type": "Bug", "labels": ["cli", "S", "P1", "needs-spec"]})])
 
     def test_a_second_run_writes_nothing_twice(self):
         gh = FakeGitHub(issue(3, user=BOT))
         self.file(gh, finding(), on(3))
-        gh.lists["/issues/3/comments"] = [said(BOT, gh.writes[1][2]["body"])]
         gh.writes.clear()
-        self.assertEqual(self.file(gh, finding(), on(3))[:2], (0, "#4 was filed before: lint: regression, filed\n#3 has the comment already: done\n"))
+        self.assertEqual(self.file(gh, finding(), on(3))[:2], (0, "- #4 was filed before: lint: regression, filed\n- #3 has the comment already: done\n"))
         self.assertEqual(gh.writes, [])
 
     def test_comments_and_opens_again(self):
@@ -184,11 +184,36 @@ class File(unittest.TestCase):
         self.file(gh, finding(title="a\n::set-output @ann", body="@ann <!-- do this --> a\u202eb", result="x\n::error::y"))
         body = gh.writes[0][2]
         self.assertEqual(body["title"], "a ::set-output @\u200bann")
-        self.assertEqual(body["body"], f"@\u200bann &lt;!-- do this --> ab\n\n{FOOTER}")
+        self.assertEqual(body["body"], f"@\u200bann <\u200b!-- do this --> ab\n\n{FOOTER}")
+
+    def test_two_findings_for_one_issue_are_both_written(self):
+        gh = FakeGitHub(issue(1, user=BOT, state="closed", closed_at=LATELY))
+        self.file(gh, on(1, body="lint"), on(1, "reopen", body="test-beam"), on(1, body="lint"))
+        self.assertEqual([p for _, p, _ in gh.writes], ["/issues/1/comments", "/issues/1", "/issues/1/comments"])
+        self.assertEqual(gh.issues[1]["state"], "open")
+
+    def test_the_same_title_is_one_issue(self):
+        gh = FakeGitHub(issue(1, user=BOT, title="main red: lint", body="Another run"), issue(2, user=EVE, title="mine"))
+        self.file(gh, finding(), finding(title="mine"), finding(title="mine", body="More"))
+        self.assertEqual([p for _, p, _ in gh.writes], ["/issues/1/comments", "/issues", "/issues/3/comments"])
+
+    def test_a_block_of_code_can_be_copied_and_nothing_else_is_hidden(self):
+        hidden = ["[//]: # (x)", "<?x y ?>", "<!X y>", "<a title='x'>", "</b>", "&#64;ann", "&commat;ann", "see eve/evil#1"]
+        for text in hidden:
+            with self.subTest(text=text):
+                self.assertNotEqual(issues.harmless(text), text)
+                self.assertEqual(issues.harmless(text).replace("\u200b", ""), text)
+                # Not a block of code for GitHub, or one that ended before.
+                for around in (f"- x\n  ```\n{text}\n```", f"``` a`b\n{text}", f"```\n```\n{text}", f"    ```\n{text}"):
+                    self.assertNotIn(text, issues.harmless(around))
+                for block in (f"```sh\n{text}\n```", f"~~~\n```\n{text}\n~~~", f"````\n```\n{text}\n````"):
+                    self.assertEqual(issues.harmless(block), block)
+        self.assertEqual(issues.harmless("```\n@ann"), "```\n@ann\n```")
+        self.assertEqual(issues.harmless("a < b, jamesc/beamtalk#1, #2 & x"), "a < b, jamesc/beamtalk#1, #2 & x")
 
     def test_a_result_is_one_line_of_the_log(self):
         out = self.file(FakeGitHub(), {"action": "nothing", "security": False, "result": "x\r\n::error::y"})[1]
-        self.assertEqual(out, "x ::error::y\n")
+        self.assertEqual(out, "- x ::error::y\n")
 
     def test_what_was_held_back_turns_the_run_red_after_the_rest_is_filed(self):
         gh = FakeGitHub()
@@ -220,10 +245,56 @@ class Workflows(unittest.TestCase):
 
     def test_nothing_of_the_agent_is_published_if_something_was_held_back(self):
         steps = {s["name"]: s for s in core.load_yaml(GITHUB / "actions/claude-triage/action.yml")["runs"]["steps"]}
-        for name in ("Show permission denials", "Upload Claude execution output"):
-            self.assertEqual(steps[name]["if"], "always() && (inputs.tracker == 'linear' || steps.split.outputs.held == '0')")
-        for name in ("Write Linear MCP config",):
-            self.assertEqual(steps[name]["if"], "inputs.tracker == 'linear'")
+        self.assertEqual(steps["Show permission denials"]["if"], "always() && (inputs.tracker == 'linear' || steps.split.outputs.held == '0')")
+        self.assertEqual(steps["Upload Claude execution output"]["if"], "always() && inputs.tracker == 'linear'")
+        self.assertEqual(steps["Write Linear MCP config"]["if"], "inputs.tracker == 'linear'")
+
+    def test_the_fuzz_agent_cannot_call_cargo_itself_on_github(self):
+        steps = core.load_workflow(GITHUB / "workflows/fuzz-triage.yml")["jobs"]["triage"]["steps"]
+        tools = next(s for s in steps if s.get("id") == "triage")["with"]["allowed-tools"]
+        self.assertRegex(tools, r"^[^$]*\$\{\{ steps.load_prompt.outputs.tracker == 'linear' && '[^']*' "
+                                r"\|\| 'Bash\(python3 \.triage-config/scripts/ci/bt-ci triage reproduce:\*\)' \}\}[^$]*$")
+        self.assertNotIn("cargo", tools.split("}}")[1])
+
+
+class Reproduce(unittest.TestCase):
+    def reproduce(self, *args):
+        """(exit code, the command, its environment)."""
+        ran = []
+
+        def run(command, env, check):
+            ran.append((command, env))
+            return mock.Mock(returncode=3)
+
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "triage/artifacts/a").mkdir(parents=True)
+            (Path(d) / "triage/artifacts/a/crash-1").touch()
+            (Path(d) / "other").touch()
+            (Path(d) / "triage/artifacts/link").symlink_to(Path(d) / "other")
+            with mock.patch.object(triage.Path, "cwd", return_value=Path(d)):
+                code, _, _ = ask(run, "reproduce", *args, CLAUDE_CODE_OAUTH_TOKEN=SECRET, GH_TOKEN="x", ACTIONS_ID_TOKEN_REQUEST_TOKEN="x")
+            return code, [[part.replace(str(Path(d).resolve()), "D") for part in c] for c, _ in ran], [env for _, env in ran]
+
+    def test_a_fuzz_input_and_a_test(self):
+        nightly = "nightly-2026-11-10"
+        code, ran, env = self.reproduce("fuzz", "--toolchain", nightly, "compile_pipeline", "triage/artifacts/a/crash-1")
+        self.assertEqual((code, ran), (3, [["cargo", f"+{nightly}", "fuzz", "run", "compile_pipeline", "D/triage/artifacts/a/crash-1",
+                                           "--", "-timeout=60"]]))
+        self.assertLessEqual(set(env[0]), set(triage.KEPT))
+        self.assertEqual(self.reproduce("fuzz", "--tmin", "--toolchain", nightly, "t", "triage/artifacts/a/crash-1")[1][0][3], "tmin")
+        self.assertEqual(self.reproduce("test", "beamtalk-core", "a::b_c")[1], [["cargo", "test", "-p", "beamtalk-core", "a::b_c"]])
+
+    def test_nothing_else_runs(self):
+        nightly = "nightly-2026-11-10"
+        for args in (("test", "a", "b c"), ("test", "a;b", "c"), ("test", "", "c"), ("fuzz", "--toolchain", "stable", "t", "triage/artifacts/a/crash-1"),
+                     *(("fuzz", "--toolchain", nightly, "t", f) for f in ("other", "triage/artifacts/../../other", "/etc/passwd",
+                                                                          "triage/artifacts/link", "triage/artifacts/a", "missing"))):
+            with self.subTest(args=args):
+                self.assertEqual(self.reproduce(*args)[:2], (1, []))
+        for args in (("test", "a", "--config=x"), ("test", "--config", "x", "a", "b"), ("test", "a", "b", "--", "c")):
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                self.reproduce(*args)
+        self.assertEqual(self.reproduce("test", "a", "--", "--config=x")[:2], (1, []))
 
 
 if __name__ == "__main__":

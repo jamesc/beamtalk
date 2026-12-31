@@ -11,10 +11,15 @@ and `file`, in a job without an agent, checks each finding again and files it.
   known --out FILE                the issues that a failure can already be in, for the agent to read:
                                   open ones and those closed in the last days. Only issues and comments
                                   by people who may write to the repository and by our own workflows
+  reproduce fuzz TARGET FILE      run one fuzz input (--tmin: make it smaller) or one test, without the keys
+  reproduce test CRATE NAME       of this job and with no other argument: with free arguments cargo runs any command
   split --execution FILE          the agent's findings into $GITHUB_OUTPUT: `findings`, without those
                                   about security, and `held`, their number
   file --run-url U --workflow W   file, comment or reopen, from the findings in $FINDINGS; exits 1 if
        --held N                   $HELD_BACK findings were held back, so that somebody looks
+
+The keys that `split` looks for are those that got into a text by accident. It is no protection from an
+agent that wants to hide one, so the agent must not get at a key in the first place.
 
 A repeated run writes nothing twice: what it writes ends with a line that names the triaged run.
 """
@@ -37,6 +42,7 @@ Json = Any
 CLOSED_DAYS = 7
 MAX_FINDINGS = 10
 MAX_TITLE = 200
+MAX_RESULT = 1_000
 MAX_BODY = 20_000
 MAX_KNOWN_BODY = 2_000
 MAX_COMMENTS = 20
@@ -45,12 +51,13 @@ MAX_ANSWER = 100_000  # a single variable of the environment takes 128 KiB
 ACTIONS = ("file", "comment", "reopen", "nothing")
 TYPES = ("Bug", "Task")
 FIELDS: dict[str, Json] = {
-    "action": {"enum": list(ACTIONS)},
+    "action": {"enum": list(ACTIONS), "description": "file: a failure without a known issue, also when its cause is unclear. "
+               "comment, reopen: a known issue. nothing: this run is covered already"},
     "security": {"type": "boolean"},
-    "result": {"type": "string", "description": "One line for the summary: the job, its class, what was done"},
+    "result": {"type": "string", "maxLength": MAX_RESULT, "description": "One line for the summary: the job, its class, what was done"},
     "issue": {"type": "integer", "description": "For comment and reopen: the number of the known issue"},
-    "title": {"type": "string", "description": "For file"},
-    "body": {"type": "string", "description": "For file, comment and reopen: Markdown"},
+    "title": {"type": "string", "maxLength": MAX_TITLE, "description": "For file"},
+    "body": {"type": "string", "maxLength": MAX_BODY, "description": "For file, comment and reopen: Markdown"},
     "type": {"enum": list(TYPES), "description": "For file"},
     "area": {"enum": list(issues.AREAS), "description": "For file"},
     "size": {"enum": list(issues.SIZES), "description": "For file"},
@@ -58,12 +65,12 @@ FIELDS: dict[str, Json] = {
 }
 SCHEMA: Json = {
     "type": "object", "required": ["findings"], "additionalProperties": False,
-    "properties": {"findings": {"type": "array", "items": {
+    "properties": {"findings": {"type": "array", "minItems": 1, "maxItems": MAX_FINDINGS, "items": {
         "type": "object", "required": ["action", "security", "result"], "additionalProperties": False, "properties": FIELDS}}},
 }
 
 BLOCK_RE = re.compile(r"<!-- (?:tracker: (\w+)|(/tracker)) -->")
-KEY_RE = re.compile(r"sk-ant-|\bgh[a-z]_[A-Za-z0-9]{16}|\bgithub_pat_|\blin_(?:api|oauth)_|-----BEGIN [A-Z ]*PRIVATE KEY"
+KEY_RE = re.compile(r"sk-ant-[A-Za-z0-9]{3}|\bgh[a-z]_[A-Za-z0-9]{16}|\bgithub_pat_[A-Za-z0-9]{10}|\blin_(?:api|oauth)_[A-Za-z0-9]{10}|-----BEGIN [A-Z ]*PRIVATE KEY"
                     r"|\bAKIA[0-9A-Z]{16}|\beyJ[A-Za-z0-9_-]{10,}\.eyJ")
 
 
@@ -139,6 +146,8 @@ def checked(answer: Json) -> list[Json]:
     findings = answer.get("findings") if isinstance(answer, dict) else None
     if not isinstance(findings, list):
         raise IssueError("the answer has no list of findings")
+    if not findings:  # it is only asked about a run that failed
+        raise IssueError("the answer has no finding")
     if len(findings) > MAX_FINDINGS:
         raise IssueError(f"the answer has {len(findings)} findings, more than {MAX_FINDINGS}")
     for number, finding in enumerate(findings, 1):
@@ -157,7 +166,7 @@ def wrong_field(finding: Json) -> str | None:
         return isinstance(value, str) and 0 < len(value.strip()) and len(value) <= longest
 
     action = finding.get("action")
-    rules = {"action": action in ACTIONS, "security": isinstance(finding.get("security"), bool), "result": text("result", 1000)}
+    rules = {"action": action in ACTIONS, "security": isinstance(finding.get("security"), bool), "result": text("result", MAX_RESULT)}
     if action in ("file", "comment", "reopen"):
         rules["body"] = text("body", MAX_BODY)
     if action in ("comment", "reopen"):
@@ -219,23 +228,57 @@ def file_one(repo: Repo, finding: Json, footer: str, own: list[Json], now: datet
     body = f"{harmless(finding['body'])}\n\n{footer}"
     if action == "file":
         title = " ".join(harmless(finding["title"]).split())
-        there = next((i for i in own if i["title"] == title and (i.get("body") or "").endswith(footer)), None)
-        if there:
+        there = next((i for i in own if i["title"] == title), None)
+        if there and same(there.get("body"), body):
             return f"#{there['number']} was filed before: {result}"
+        if there:
+            return comment_on(repo, there["number"], body, "has this title already, commented", result)
         labels = [finding["area"], finding["size"], f"P{finding['priority']}", "needs-spec"]
         made = repo.call("/issues", "POST", {"title": title, "body": body, "type": finding["type"], "labels": labels})
+        own.append({"number": made["number"], "title": title, "body": body})
         return f"#{made['number']} filed: {result}"
     number = finding["issue"]
     issue = repo.call(f"/issues/{number}")
     if issue is None or "pull_request" in issue or not issues.stays(repo, issue["user"]) \
             or not (issue["state"] == "open" or closed_lately(issue, now)):
         raise IssueError(f"#{number} is not an issue that triage may write to")
-    if any(by_bot(c["user"]) and (c["body"] or "").endswith(footer) for c in repo.pages(f"/issues/{number}/comments")):
-        return f"#{number} has the comment already: {result}"
     if action == "reopen" and issue["state"] != "open":
         repo.call(f"/issues/{number}", "PATCH", {"state": "open", "state_reason": "reopened"})
+    return comment_on(repo, number, body, "reopened" if action == "reopen" else "commented", result)
+
+
+def same(there: str | None, body: str) -> bool:
+    return (there or "").replace("\r\n", "\n").strip() == body.strip()
+
+
+def comment_on(repo: Repo, number: int, body: str, done: str, result: str) -> str:
+    if any(by_bot(c["user"]) and same(c["body"], body) for c in repo.pages(f"/issues/{number}/comments")):
+        return f"#{number} has the comment already: {result}"
     repo.call(f"/issues/{number}/comments", "POST", {"body": body})
-    return f"#{number} {'reopened' if action == 'reopen' else 'commented'}: {result}"
+    return f"#{number} {done}: {result}"
+
+
+# ─── Reproducing ────────────────────────────────────────────────────────────
+
+
+NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_:-]*")
+TOOLCHAIN_RE = re.compile(r"nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}")
+KEPT = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "CARGO_HOME", "RUSTUP_HOME", "CARGO_INCREMENTAL", "CARGO_TERM_COLOR")
+
+
+def reproduction(args: argparse.Namespace, root: Path) -> list[str]:
+    """The one command that the arguments stand for. Nothing in them can be an option of cargo or a path elsewhere."""
+    if args.what == "test":
+        if not (NAME_RE.fullmatch(args.crate) and NAME_RE.fullmatch(args.name)):
+            raise IssueError("a crate and a test have only letters, digits, _, : and -")
+        return ["cargo", "test", "-p", args.crate, args.name]
+    if not (NAME_RE.fullmatch(args.target) and TOOLCHAIN_RE.fullmatch(args.toolchain)):
+        raise IssueError("the target or the toolchain is no name of one")
+    file, artifacts = (root / args.file).resolve(), (root / "triage/artifacts").resolve()
+    if not file.is_file() or not file.is_relative_to(artifacts):
+        raise IssueError("the input is no file in triage/artifacts")
+    command = ["cargo", f"+{args.toolchain}", "fuzz", "tmin" if args.tmin else "run", args.target, str(file)]
+    return [*command, "--", "-timeout=60"]
 
 
 # ─── CLI ────────────────────────────────────────────────────────────────────
@@ -247,6 +290,15 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     sub.add_parser("schema")
     known = sub.add_parser("known")
     known.add_argument("--out", required=True)
+    what = sub.add_parser("reproduce").add_subparsers(dest="what", required=True)
+    fuzz = what.add_parser("fuzz")
+    fuzz.add_argument("target")
+    fuzz.add_argument("file")
+    fuzz.add_argument("--toolchain", required=True)
+    fuzz.add_argument("--tmin", action="store_true")
+    test = what.add_parser("test")
+    test.add_argument("crate")
+    test.add_argument("name")
     part = sub.add_parser("split")
     part.add_argument("--execution", required=True)
     part.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
@@ -269,6 +321,9 @@ def run(args: argparse.Namespace, gh: core.GhRunner = subprocess.run, now: datet
             known, strangers = known_issues(Repo(args.repo, gh), now)
             Path(args.out).write_text(json.dumps(known, indent=1, ensure_ascii=False), encoding="utf-8")
             core.out(f"{len(known)} known issues, {strangers} by others left out")
+        elif args.cmd == "reproduce":
+            env = {name: value for name, value in os.environ.items() if name in KEPT}
+            return int(gh(reproduction(args, Path.cwd()), env=env, check=False).returncode)
         elif args.cmd == "split":
             answer = answer_in(json.loads(Path(args.execution).read_text(encoding="utf-8")))
             public, held = split(answer, [os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", ""), os.environ.get("GH_TOKEN", "")])
@@ -280,7 +335,7 @@ def run(args: argparse.Namespace, gh: core.GhRunner = subprocess.run, now: datet
             if any(f["security"] for f in findings) or has_key(findings, []):
                 raise IssueError("a finding must not be public")
             done, failed = file_findings(Repo(args.repo, gh), findings, args.workflow, args.run_url, now)
-            core.out(*done)
+            core.out(*(f"- {line}" for line in done))  # a line that begins with :: is a command to Actions
             core.err(*(f"::error::{line}" for line in failed))
             if args.held:
                 core.err(f"::error::{args.held} of the findings must not be filed here. The owner looks at {args.run_url} "

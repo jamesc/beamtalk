@@ -147,6 +147,8 @@ jobs:
       # /proc), run `cargo fuzz`, `cargo test` and `cargo build` and read-only git,
       # and use the Linear issue tools. When our issues are on GitHub it can write nothing:
       # it answers with findings, and the job `file` files them.
+      # It then reproduces with `bt-ci triage reproduce` alone, which takes no other argument
+      # of cargo (`--config` would run any command) and hands on no key.
       # Not allowed: Write/Edit, cat/find/head/
       # tail or other shell, env-prefixed commands, git writes, the web. Those
       # cargo subcommands run this repo's code (the checked-out commit, which
@@ -167,7 +169,7 @@ jobs:
           github-token: ${{ github.token }}
           prompt: ${{ steps.load_prompt.outputs.prompt }}
           artifact-name: fuzz-triage-execution-${{ github.run_id }}
-          allowed-tools: "Read,Grep,Glob,Bash(cargo +nightly-2026-11-10 fuzz:*),Bash(cargo fuzz:*),Bash(cargo test:*),Bash(cargo build:*),Bash(git log:*),Bash(git show:*),Bash(git status:*),Bash(ls:*)"
+          allowed-tools: "Read,Grep,Glob,${{ steps.load_prompt.outputs.tracker == 'linear' && 'Bash(cargo +nightly-2026-11-10 fuzz:*),Bash(cargo fuzz:*),Bash(cargo test:*),Bash(cargo build:*)' || 'Bash(python3 .triage-config/scripts/ci/bt-ci triage reproduce:*)' }},Bash(git log:*),Bash(git show:*),Bash(git status:*),Bash(ls:*)"
 
       - name: Add to job summary
         if: always()

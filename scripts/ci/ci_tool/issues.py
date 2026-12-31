@@ -245,8 +245,32 @@ def plain(text: str) -> str:
 
 
 def harmless(text: str) -> str:
-    """A text for a public issue: nobody is mentioned, and nothing is hidden from a person who reads it."""
-    return re.sub(r"@(?=[A-Za-z0-9])", "@\u200b", plain(text).replace("<!--", "&lt;!--"))
+    """A text for a public issue: nobody is mentioned, and nothing is hidden from a person who reads it.
+
+    What would hide or mention gets a space of no width. A block of code stays as it is, so that a command in it can
+    be copied; only one that begins at the start of a line counts, as one in a list ends with the list."""
+    lines, fence = [], ""
+    for line in plain(text).split("\n"):
+        mark = re.match(r"(`{3,}|~{3,})(.*)", line)
+        if fence:
+            if mark and mark.group(1).startswith(fence) and not mark.group(2).strip():
+                fence = ""
+        elif mark and not ("`" in mark.group(2) and mark.group(1)[0] == "`"):
+            fence = mark.group(1)
+            line = fence + re.sub(r"[^\w -]", "", mark.group(2))
+        else:
+            line = harmless_line(line)
+        lines.append(line)
+    return "\n".join([*lines, fence] if fence else lines)
+
+
+def harmless_line(line: str) -> str:
+    line = re.sub(r"@(?=[A-Za-z0-9])", "@\u200b", line)
+    line = re.sub(r"<(?=[A-Za-z/!?])", "<\u200b", line)  # HTML, comments
+    line = re.sub(r"&(?=#?\w+;)", "&\u200b", line)  # &#64;ann
+    line = line.replace("]:", "]\u200b:")  # the definition of a link, which shows nothing
+    # A name of somebody else's issue would leave a note there.
+    return re.sub(r"([\w.-]+)/([\w.-]+)#(?=[0-9])", lambda m: m.group() if m.group(1) in OWNERS else f"{m.group()[:-1]}\u200b#", line)
 
 
 def open_by_workflows(repo: Repo) -> list[Json]:

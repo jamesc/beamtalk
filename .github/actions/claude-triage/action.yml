@@ -107,8 +107,9 @@ runs:
     # Print the denied tool calls into the job log so they are readable without
     # downloading the artifact below: tool name plus the first 400 characters of
     # the input (a denied command or path). Best-effort; never fails the job.
-    # With the tracker `github` this and the next step only run if nothing was held back:
-    # the log and the artifacts of a public repository are public.
+    # The log and the artifacts of a public repository are public. So with the tracker
+    # `github` this step only runs if nothing was held back, and the next one never:
+    # GitHub masks a key in a log, but not in an artifact.
     - name: Show permission denials
       if: always() && (inputs.tracker == 'linear' || steps.split.outputs.held == '0')
       continue-on-error: true
@@ -125,7 +126,7 @@ runs:
     # they are only in this file. Upload it so a "green but did nothing" run can
     # be diagnosed. Best-effort.
     - name: Upload Claude execution output
-      if: always() && (inputs.tracker == 'linear' || steps.split.outputs.held == '0')
+      if: always() && inputs.tracker == 'linear'
       continue-on-error: true
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
