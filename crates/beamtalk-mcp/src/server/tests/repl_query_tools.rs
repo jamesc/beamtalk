@@ -966,6 +966,19 @@ async fn test_by_class_success() {
     assert!(call_text(&result).contains("passed"));
 }
 
+/// The tests read the files as they are on disk (BT-7490).
+#[tokio::test]
+async fn test_names_the_files_whose_change_is_not_saved() {
+    let mut found = test_results(1, 0);
+    found["unsaved_files"] = serde_json::json!(["test/fixtures/list.txt"]);
+    let (_fake, mcp) = fake_mcp(respond_run(found)).await;
+    let result = mcp.test(Parameters(TestParams::default())).await.unwrap();
+    let note = "Changed, but not saved: test/fixtures/list.txt. The tests read the text on disk.";
+    assert!(call_text(&result).contains(note), "{}", call_text(&result));
+    let structured = result.structured_content.expect("a TestRun");
+    assert_eq!(structured["unsaved_files"][0], "test/fixtures/list.txt");
+}
+
 #[tokio::test]
 async fn test_by_file_and_all_default() {
     let (_fake, mcp) = fake_mcp(respond_run(test_results(1, 0))).await;

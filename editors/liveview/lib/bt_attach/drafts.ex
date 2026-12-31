@@ -19,7 +19,7 @@ defmodule BtAttach.Drafts do
 
   @typedoc """
   Class, side and selector; `nil` for a new method. The comment of a class has the side
-  `"comment"`.
+  `"comment"`. For a file of the project it is `"file"`, with the path in place of the class.
   """
   @type key :: {String.t(), String.t(), String.t() | nil}
   @type draft :: %{base: String.t(), version: String.t() | nil, text: String.t()}

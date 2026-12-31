@@ -7,7 +7,7 @@
 
 -moduledoc """
 Op handlers for the code-editing writes: `save-method`, `save-class`,
-`save-class-comment` (BT-7490),
+`save-class-comment`, `read-file` and `save-file` (BT-7490),
 `revert-method` and `reload-file` (BT-5203), `revert-entries` (BT-6876), `put-back-entries` (BT-7507), and the
 structural refactors `remove-method`, `remove-class`, `rename-class` and
 `rename-method` (BT-5728).
@@ -26,6 +26,7 @@ ChangeLog recording and diagnostics are exactly theirs:
 | `save-method` | `beamtalk_repl_eval:compile_method/6` |
 | `save-class` | `beamtalk_repl_loader_newclass:new_class/2` |
 | `save-class-comment` | `beamtalk_repl_loader_redefine:comment/3` |
+| `read-file`, `save-file` | `beamtalk_workspace_text_files:read/1`, `change/4` |
 | `revert-method` | `beamtalk_workspace_revert:undo_method/3` |
 | `revert-entries` | `beamtalk_workspace_revert_set:revert_entries/1` |
 | `put-back-entries` | `beamtalk_workspace_revert_set:put_back_entries/1` |
@@ -99,6 +100,14 @@ Term-returning handler for the editing ops.
   stay. `base_version` is the `comment_version` of `browse-class-definition`,
   `"none"` for a class without a comment. A class without a file and a protocol are
   refused, and so is a comment that is blank or longer than 64 KiB.
+* `read-file` (`path`, relative to the project) → `{value, #{<<"path">> => _, <<"text">> => _,
+  <<"version">> => _, <<"unsaved">> => Boolean}}`: the text with its unsaved change. What the
+  workspace keeps closed, for reading and for changing, is in
+  `beamtalk_workspace_text_files`.
+* `save-file` (`path`, and `text`, the whole new text, or `old_text`, a passage that is there
+  once, with `new_text`; optional `author`, `author_kind`, and `base_version`, the `version` of
+  `read-file`, which a file that exists needs) → `{value, #{<<"path">> => _, <<"version">> =>
+  _, <<"unsaved">> => _}}`. The change is a ChangeLog entry of kind `file`; `flush` writes it.
 * `revert-method` (`class`, `selector`; optional `side` = `instance` | `class`)
   → `{value, #{<<"class">> => _, <<"selector">> => _, <<"put_back">> => [Seq]}}`. The numbers
   are what `put-back-entries` takes to make the undone edit again. There are none when it was
@@ -106,7 +115,8 @@ Term-returning handler for the editing ops.
 * `revert-entries` (`seqs`, the `seq` of each ChangeLog entry to undo) →
   `{value, #{<<"reverted">> => Count, <<"put_back">> => [Seq], <<"left">> => [Left]}}`. The
   numbers are those of the undone entries, for `put-back-entries`. Each `Left`
-  is an entry that was left alone: `class`, `selector` (`null` for a whole class)
+  is an entry that was left alone: `class`, `selector` (`null` for a whole class),
+  or `file` for a file of the project,
   and `reason`, with `edited_by` (`human` | `agent`) when the reason is a later edit.
   See `ChangeLog>>revertAll:`.
 * `put-back-entries` (`seqs`, the `put_back` that `revert-entries` or `revert-method` answered) →
@@ -182,6 +192,33 @@ handle_term(<<"save-class-comment">>, Params, _Msg, _SessionPid) ->
                 {ok, Author} ?= author(Op, Params),
                 {ok, BaseVersion} ?= base_version(Op, Params),
                 save_class_comment(Class, Comment, BaseVersion, Author)
+            end
+        end
+    );
+handle_term(<<"read-file">>, Params, _Msg, _SessionPid) ->
+    with_fields(
+        <<"read-file">>,
+        [{<<"path">>, beamtalk_repl_params:nonempty_binary(Params, <<"path">>)}],
+        fun([Path]) ->
+            maybe
+                {ok, Text} ?= beamtalk_workspace_text_files:read(Path),
+                {value, file_text(Text)}
+            end
+        end
+    );
+handle_term(<<"save-file">>, Params, _Msg, _SessionPid) ->
+    Op = <<"save-file">>,
+    with_fields(
+        Op,
+        [{<<"path">>, beamtalk_repl_params:nonempty_binary(Params, <<"path">>)}],
+        fun([Path]) ->
+            maybe
+                {ok, Change} ?= file_change(Params),
+                {ok, Author} ?= author(Op, Params),
+                {ok, BaseVersion} ?= base_version(Op, Params),
+                {ok, Text} ?=
+                    beamtalk_workspace_text_files:change(Path, Change, BaseVersion, Author),
+                {value, maps:remove(<<"text">>, file_text(Text))}
             end
         end
     );
@@ -614,11 +651,16 @@ revert_entries(Seqs) ->
 
 -spec left(beamtalk_workspace_revert_set:left()) -> #{binary() => binary() | null}.
 left(#{className := Class, selector := Selector, reason := Reason} = Left) ->
-    Wire = #{
-        <<"class">> => atom_to_binary(Class, utf8),
+    Target = #{
+        <<"class">> => selector_or_null(Class),
         <<"selector">> => selector_or_null(Selector),
         <<"reason">> => Reason
     },
+    Wire =
+        case Left of
+            #{file := File} -> Target#{<<"file">> => File};
+            _ -> Target
+        end,
     case Left of
         #{editedBy := Kind} -> Wire#{<<"edited_by">> => atom_to_binary(Kind, utf8)};
         _ -> Wire
@@ -784,6 +826,40 @@ comment_size(_Comment) ->
             <<"The comment of a class can have at most 64 KiB">>,
             <<"Nothing was saved. Put a long text in a file of the project.">>
         )}.
+
+-spec file_text(beamtalk_workspace_text_files:text()) -> map().
+file_text(#{path := Path, text := Text, version := Version, waiting := Waiting}) ->
+    #{
+        <<"path">> => Path,
+        <<"text">> => Text,
+        <<"version">> => Version,
+        <<"unsaved">> => Waiting
+    }.
+
+%% The whole new text, or one passage and what takes its place.
+-spec file_change(map()) ->
+    {ok, beamtalk_workspace_text_files:change()} | {error, #beamtalk_error{}}.
+file_change(Params) ->
+    case
+        {
+            maps:get(<<"text">>, Params, null),
+            maps:get(<<"old_text">>, Params, null),
+            maps:get(<<"new_text">>, Params, null)
+        }
+    of
+        {Text, null, null} when is_binary(Text) ->
+            {ok, {text, Text}};
+        {null, Old, New} when is_binary(Old), Old =/= <<>>, is_binary(New) ->
+            {ok, {replace, Old, New}};
+        _ ->
+            {error,
+                beamtalk_repl_errors:make(
+                    invalid_argument,
+                    'Workspace',
+                    <<"save-file needs the file's new text">>,
+                    <<"Pass text, or old_text with a passage of the file and new_text for it.">>
+                )}
+    end.
 
 -spec save_class_comment(
     binary(), binary(), binary() | any, beamtalk_refactor_support:author()

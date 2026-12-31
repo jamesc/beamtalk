@@ -73,6 +73,7 @@ defmodule BtAttachWeb.NextLive do
     alias: :code,
     package: :code,
     text: :code,
+    file: :code,
     uses: :code,
     objects: :objects,
     object: :objects,
@@ -296,7 +297,7 @@ defmodule BtAttachWeb.NextLive do
     socket = if place in [:erlang, :module], do: socket, else: assign(socket, :erlang, nil)
     socket = if place == :alias, do: socket, else: assign(socket, :alias, nil)
     socket = if place in [:home, :package], do: socket, else: assign(socket, :package, nil)
-    socket = if place == :text, do: socket, else: assign(socket, :text, nil)
+    socket = if place in [:text, :file], do: socket, else: assign(socket, :text, nil)
 
     socket =
       if @view_of[place] == :objects,
@@ -353,6 +354,11 @@ defmodule BtAttachWeb.NextLive do
 
   defp read(socket, :text, %{"name" => name}),
     do: socket |> Texts.show(name) |> title(name)
+
+  defp read(socket, :file, %{"path" => parts}) do
+    path = Enum.join(parts, "/")
+    socket |> Texts.show_file(path) |> title(path)
+  end
 
   defp read(socket, :uses, %{"selector" => selector}),
     do: socket |> Code.show_uses(selector) |> title(selector)
@@ -465,9 +471,7 @@ defmodule BtAttachWeb.NextLive do
          socket
          |> Code.load_rows()
          |> Changes.load()
-         |> push_patch(
-           to: if(selector, do: Paths.method(class, side, selector), else: Paths.class(class))
-         )}
+         |> push_patch(to: Code.place(class, side, selector))}
 
       {:refused, socket} ->
         {:noreply, socket}
@@ -1478,9 +1482,10 @@ defmodule BtAttachWeb.NextLive do
   attr :error, :string, required: true
   # As for `editor/1`, for the comment.
   attr :running, :any, required: true
+  attr :of, :string, required: true, doc: "`comment` or `file`"
 
-  # The comment of a class: text, so without the editor for code.
-  defp comment_editor(assigns) do
+  # The comment of a class, or a file: text, so without the editor for code.
+  defp text_editor(assigns) do
     ~H"""
     <form
       id={"edit-#{@editing.rev}"}
@@ -1495,8 +1500,10 @@ defmodule BtAttachWeb.NextLive do
         id={"edit-src-#{@editing.rev}"}
         name="source"
         class="field"
-        aria-label={"Comment of #{elem(@editing.key, 0)}"}
-        rows="5"
+        aria-label={
+          if @of == "file", do: elem(@editing.key, 0), else: "Comment of #{elem(@editing.key, 0)}"
+        }
+        rows={if @of == "file", do: 20, else: 5}
         phx-debounce="300"
         phx-update="ignore"
         phx-mounted={JS.focus()}
@@ -1505,10 +1512,10 @@ defmodule BtAttachWeb.NextLive do
       <div :if={@running} class="running" role="status">
         <p class="amber">
           {if @running.lines == [],
-            do: "The comment was removed while you were typing. Yours is not accepted.",
-            else: "The comment changed while you were typing. Yours is not accepted. Now it says:"}
+            do: "The #{@of} was removed or emptied while you were typing. Yours is not accepted.",
+            else: "The #{@of} changed while you were typing. Yours is not accepted. Now it says:"}
         </p>
-        <.code :if={@running.lines != []} lines={@running.lines} label="The comment as it is now" />
+        <.code :if={@running.lines != []} lines={@running.lines} label={"The #{@of} as it is now"} />
       </div>
       <div class="line">
         <button
@@ -1525,7 +1532,10 @@ defmodule BtAttachWeb.NextLive do
           <% end %>
         </button>
         <button type="button" class="btn" phx-click="cancel_edit">Cancel</button>
-        <span class="mute small">Markdown, without the <code>///</code>. On disk when you save.</span>
+        <span class="mute small">
+          <span :if={@of == "comment"}>Markdown, without the <code>///</code>.</span>
+          On disk when you save.
+        </span>
       </div>
     </form>
     """
@@ -1545,7 +1555,7 @@ defmodule BtAttachWeb.NextLive do
     >
       <div class="line">
         <label class="named">
-          <span>{if @form.kind == :new_class, do: "Name", else: "New name"}</span>
+          <span>{structure_label(@form.kind)}</span>
           <input
             id="structure-name"
             class="field mono"
@@ -1573,7 +1583,7 @@ defmodule BtAttachWeb.NextLive do
       <.trouble :if={@error}><.words text={@error} /></.trouble>
       <div class="line">
         <button type="submit" class="btn go" phx-disable-with="Working…">
-          {if @form.kind == :new_class, do: "Create", else: "Rename"}
+          {structure_button(@form.kind)}
         </button>
         <button type="button" class="btn" phx-click="structure_close">Cancel</button>
         <span class="mute small">{structure_hint(@form.kind)}</span>
@@ -1582,7 +1592,16 @@ defmodule BtAttachWeb.NextLive do
     """
   end
 
+  defp structure_label(:new_class), do: "Name"
+  defp structure_label(:file), do: "Path in the project"
+  defp structure_label(_kind), do: "New name"
+
+  defp structure_button(:new_class), do: "Create"
+  defp structure_button(:file), do: "Open"
+  defp structure_button(_kind), do: "Rename"
+
   defp structure_hint(:new_class), do: "Running at once. On disk when you save."
+  defp structure_hint(:file), do: "Such as docs/guide.md, also a new one. Not for code."
 
   defp structure_hint(:rename_class),
     do: "Other classes that use the name are changed too. On disk when you save it."

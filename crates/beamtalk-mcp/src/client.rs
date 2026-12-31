@@ -16,7 +16,7 @@ pub use beamtalk_repl_protocol::ReplResponse;
 use beamtalk_repl_protocol::frame_limit;
 use beamtalk_repl_protocol::handshake;
 use beamtalk_repl_protocol::ws_client;
-use beamtalk_repl_protocol::{Author, AuthorKind, PropertyOptions, RequestBuilder};
+use beamtalk_repl_protocol::{Author, AuthorKind, FileChange, PropertyOptions, RequestBuilder};
 use futures_util::SinkExt;
 use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::Message;
@@ -47,6 +47,12 @@ const MCP_SAVE_CLASS_AUTHOR: Author<'static> = Author {
 /// The `ChangeLog` author of an MCP `change_class_comment`.
 const MCP_CHANGE_CLASS_COMMENT_AUTHOR: Author<'static> = Author {
     name: "mcp:change_class_comment",
+    kind: AuthorKind::Agent,
+};
+
+/// The `ChangeLog` author of an MCP `change_file`.
+const MCP_CHANGE_FILE_AUTHOR: Author<'static> = Author {
+    name: "mcp:change_file",
     kind: AuthorKind::Agent,
 };
 
@@ -795,6 +801,26 @@ impl ReplClient {
             base_version,
         );
         self.send_with_timeout(&request, eval_io_timeout()).await
+    }
+
+    /// Send a `read-file` operation: the text of a project file that isn't code (BT-7490).
+    pub async fn read_file(&self, path: &str) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::read_file(path)).await
+    }
+
+    /// Send a `save-file` operation: change a project file that isn't code (BT-7490).
+    /// `base_version` is `None` for a new file.
+    pub async fn save_file(
+        &self,
+        path: &str,
+        change: FileChange<'_>,
+        base_version: Option<&str>,
+    ) -> Result<ReplResponse, String> {
+        let mut request = RequestBuilder::save_file_by(path, change, MCP_CHANGE_FILE_AUTHOR);
+        if let Some(version) = base_version {
+            request = RequestBuilder::from_version(request, version);
+        }
+        self.send(&request).await
     }
 
     /// Send a `try-method` operation: install a method that `flush` never

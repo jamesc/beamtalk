@@ -93,6 +93,8 @@ never crashed.
 
 %% Read ops (Observer-visible)
 -export([git_status/0, git_diff/1, git_log/1]).
+%% For the files that the workspace itself opens.
+-export([git_ignored/1]).
 %% Mutating ops (Owner-gated)
 -export([
     git_stage/1,
@@ -135,7 +137,8 @@ never crashed.
     whole_records/1,
     repo_prefix/2,
     project_relative/2,
-    reported_alone/4
+    reported_alone/4,
+    has_git_above/1
 ]).
 -endif.
 
@@ -312,6 +315,81 @@ project_relative(Prefix, Path) ->
 -spec project_pathspec(binary()) -> [binary()].
 project_pathspec(<<>>) -> [];
 project_pathspec(_Prefix) -> [<<"--">>, <<".">>].
+
+-doc """
+Whether Git ignores the file `Path` of the project, which need not exist. One that is
+tracked isn't ignored, whatever the rules say, and neither is any without a repository.
+""".
+-spec git_ignored(binary()) -> {ok, boolean()} | {error, #beamtalk_error{}}.
+git_ignored(Path) ->
+    %% `check-ignore' would take the name for a pattern when it looks if the file is tracked, and
+    %% `[a].json' then is when `a.json' is. So `ls-files' says that, which takes it as it is.
+    Ask = fun(Project) ->
+        maybe
+            {ok, true} ?=
+                git_says(
+                    <<"check-ignore">>,
+                    [<<"--no-index">>, <<"-q">>, <<"--">>, <<"./", Path/binary>>],
+                    Project
+                ),
+            {ok, IsTracked} ?=
+                git_says(<<"ls-files">>, [<<"--error-unmatch">>, <<"--">>, Path], Project),
+            {ok, not IsTracked}
+        end
+    end,
+    case with_project(git_ignored, Ask) of
+        {error, #beamtalk_error{kind = file_not_found}} = Err ->
+            %% Git says the same of a repository that is broken, as of a worktree whose main
+            %% folder isn't there. Then nobody knows what it ignores.
+            case project_dir() of
+                {ok, Dir} ->
+                    case has_git_above(filename:absname(beamtalk_native_text:to_native(Dir))) of
+                        false -> {ok, false};
+                        true -> Err
+                    end;
+                {error, _} ->
+                    Err
+            end;
+        Result ->
+            Result
+    end.
+
+%% A command that answers with its exit code: 0 for yes, 1 for no.
+-spec git_says(binary(), [binary()], project()) -> {ok, boolean()} | {error, #beamtalk_error{}}.
+git_says(Command, Args, Project) ->
+    case run_git_at(git_ignored, [Command | Args], Project) of
+        {ok, _, 0} ->
+            {ok, true};
+        {ok, _, 1} ->
+            {ok, false};
+        {ok, Out, Code} ->
+            Failed = <<"git ", Command/binary, " failed">>,
+            {error, exit_error(git_ignored, Code, with_stderr(Failed, Out))};
+        {error, _} = Err ->
+            Err
+    end.
+
+%% Git goes up from where a link leads, so both ways are looked at.
+-spec has_git_above(file:filename_all()) -> boolean().
+has_git_above(Dir) ->
+    Linked =
+        case file:read_link_all(Dir) of
+            {ok, Target} -> has_git_above(filename:absname(Target, filename:dirname(Dir)));
+            {error, _} -> false
+        end,
+    Linked orelse has_git_at_or_above(Dir).
+
+-spec has_git_at_or_above(file:filename_all()) -> boolean().
+has_git_at_or_above(Dir) ->
+    case file:read_link_info(filename:join(Dir, ".git")) of
+        {error, enoent} ->
+            case filename:dirname(Dir) of
+                Dir -> false;
+                Above -> has_git_above(Above)
+            end;
+        _ ->
+            true
+    end.
 
 -doc """
 Unified diff for a single path: working-tree-vs-HEAD and staged-vs-HEAD.
@@ -1120,6 +1198,9 @@ git_args([Command | _] = Args) when
     Command =:= <<"commit">>; Command =:= <<"switch">>; Command =:= <<"push">>
 ->
     [?LITERAL_PATHSPECS | Args];
+%% It takes no pathspecs and refuses the option. `./` in front keeps a `:` from having a meaning.
+git_args([<<"check-ignore">> | _] = Args) ->
+    ?NO_HOOKS ++ Args;
 git_args(Args) ->
     [?LITERAL_PATHSPECS | ?NO_HOOKS ++ Args].
 

@@ -12,8 +12,8 @@
 import { CLASSES, tokenize } from "./bt_tokenize"
 
 // The Beamtalk of `root`: our blocks, and the examples in a text. Erlang (`.erl`) comes
-// with its colours, and an example in another language (`.other`, `doc_format.ex`) has none.
-const BLOCKS = ".bt-code:not(.erl), pre.doc-code:not(.other)"
+// with its colours, and an example or a file in another language (`.other`) has none.
+const BLOCKS = ".bt-code:not(.erl, .other), pre.doc-code:not(.other)"
 
 function textNodes(el) {
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {

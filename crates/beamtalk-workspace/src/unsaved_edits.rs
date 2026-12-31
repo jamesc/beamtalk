@@ -232,6 +232,9 @@ fn is_durable_pending(entry: &Value) -> bool {
 fn target_of(entry: &Value) -> String {
     let class = text_of(entry, "class").unwrap_or("?");
     let kind = text_of(entry, "kind").unwrap_or_default();
+    if kind == "file" {
+        return text_of(entry, "sourceFile").unwrap_or("?").to_string();
+    }
     let class_side = [kind, text_of(entry, "side").unwrap_or_default()].contains(&"class");
     let named = |class: &str, selector: Option<&str>| match selector {
         Some(selector) if class_side => format!("{class} class >> {selector}"),
@@ -366,6 +369,10 @@ mod tests {
         assert_eq!(
             of(json!({"kind": "remove-method", "side": "class", "selector": "count"})),
             "Cart class >> count removed"
+        );
+        assert_eq!(
+            of(json!({"kind": "file", "class": null, "sourceFile": "/shop/README.md"})),
+            "/shop/README.md"
         );
         assert_eq!(
             of(json!({"kind": "remove-class", "selector": null})),

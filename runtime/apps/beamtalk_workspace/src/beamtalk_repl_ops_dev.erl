@@ -13,7 +13,7 @@ Extracted from beamtalk_repl_server.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([handle/4, handle_term/4, run_tests/1]).
+-export([handle/4, handle_term/4, run_tests/1, tested_with_unsaved_files/1]).
 
 -include_lib("kernel/include/logger.hrl").
 
@@ -99,16 +99,20 @@ handle_term(<<"list-classes">>, Params, _Msg, _SessionPid) ->
     handle_list_classes(Params);
 handle_term(<<"test">>, Params, _Msg, _SessionPid) ->
     %% BT-5728: with a `run` id the run is stoppable through `cancel-tests`.
-    beamtalk_repl_test_runs:run(run_param(Params), fun() -> run_tests(Params) end);
+    beamtalk_repl_test_runs:run(run_param(Params), fun() ->
+        tested_with_unsaved_files(run_tests(Params))
+    end);
 handle_term(<<"test-all">>, Params, _Msg, _SessionPid) ->
     beamtalk_repl_test_runs:run(run_param(Params), fun() ->
         property_options(Params, fun() ->
-            profiled(Params, fun() ->
-                case maps:get(replay, beamtalk_test_case:property_options()) of
-                    undefined -> run_test_op(undefined);
-                    Token -> run_replay_op(Token)
-                end
-            end)
+            tested_with_unsaved_files(
+                profiled(Params, fun() ->
+                    case maps:get(replay, beamtalk_test_case:property_options()) of
+                        undefined -> run_test_op(undefined);
+                        Token -> run_replay_op(Token)
+                    end
+                end)
+            )
         end)
     end);
 handle_term(<<"cancel-tests">>, Params, _Msg, SessionPid) ->
@@ -680,6 +684,19 @@ property_overrides([{Option, Key, {ok, Value}, Valid, Expected} | Rest], Acc) ->
                     ])
                 )}
     end.
+
+-doc """
+`Result` with the files whose change isn't saved yet (BT-7490): the tests read a file from the disk.
+Only the workspace knows them, not a second node that runs tests.
+""".
+-spec tested_with_unsaved_files(beamtalk_repl_ops:op_result()) -> beamtalk_repl_ops:op_result().
+tested_with_unsaved_files({test_results, Result}) ->
+    case beamtalk_workspace_text_files:waiting() of
+        [] -> {test_results, Result};
+        Files -> {test_results, Result#{unsaved_files => Files}}
+    end;
+tested_with_unsaved_files(Other) ->
+    Other.
 
 %% BT-6061: with `profile: true` the run is profiled and a `test_results` reply
 %% carries the report (`beamtalk_test_runner:attach_profile/2`), the same table

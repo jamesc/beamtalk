@@ -202,10 +202,10 @@ sealed typed Value subclass: ChangeLog
   ///
   /// Undo restores code, not state: objects keep the values they have.
   ///
-  /// Returns a Dictionary: `#reverted` is how many entries were undone, and
-  /// `#left` lists what was left alone, each with `#className`, `#selector`
-  /// (nil for a whole class) and `#reason`, and `#editedBy` (`#human` or `#agent`)
-  /// when a later edit is the reason.
+  /// Returns a Dictionary: `#reverted` is how many entries were undone, and `#left` lists what was
+  /// left alone, each with `#className`, `#selector` (nil for a whole class) and `#reason`, a file
+  /// that isn't code with `#file`, and `#editedBy` (`#human` or `#agent`) when a later edit is the
+  /// reason.
   ///
   /// Raises a structured error, and undoes nothing, when any of `entries` is
   /// saved already (undo that with git), when none is left to undo, and in a

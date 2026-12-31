@@ -214,13 +214,28 @@ defmodule BtAttachWeb.Live.Next.Review do
   end
 
   defp size(changes) do
-    classes = changes |> Enum.uniq_by(& &1.class) |> length()
-    in_classes = if classes > 1, do: " in #{classes} classes"
-    "#{Changes.count(length(changes), "change")}#{in_classes}"
+    {files, code} = Enum.split_with(changes, &(&1.kind == "file"))
+    classes = code |> Enum.uniq_by(& &1.class) |> length()
+    files = length(files)
+
+    places =
+      [
+        (classes > 1 or (classes == 1 and files > 0)) && Changes.count(classes, "class", "es"),
+        (files > 1 or (classes > 0 and files > 0)) && Changes.count(files, "file")
+      ]
+      |> Enum.filter(& &1)
+
+    in_places = if places != [], do: " in " <> Enum.join(places, " and ")
+    "#{Changes.count(length(changes), "change")}#{in_places}"
   end
 
   @doc "How much waits, for the line under the title."
-  def total(changes), do: size(changes)
+  def total(changes) do
+    # A file doesn't run.
+    if Enum.any?(changes, &(&1.kind == "file")),
+      do: "#{size(changes)}, not on disk yet.",
+      else: "#{size(changes)} running, not on disk yet."
+  end
 
   attr :key, :string, required: true
   attr :closed, :any, required: true
@@ -381,6 +396,7 @@ defmodule BtAttachWeb.Live.Next.Review do
         :if={@change.key not in @closed and @change.lines != []}
         lines={@change.lines}
         label={"What changed in #{@change.name}"}
+        plain={@change.kind == "file"}
       />
       <p :if={@change.hidden_with} class="mute small">
         A later try of this method runs in its place. Saving writes this change.

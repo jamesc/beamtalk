@@ -30,7 +30,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
   # in `[agent.may]`, its name, and what can happen with *Allow* (ADR 0169 Amendment 6). Only the
   # rows of `@shown` are on the page.
   @cases [
-    {"files", "Change class comments",
+    {"files", "Change files and class comments",
      "They wait in Changes until they are saved. In Auto they change without a question, as code does."},
     {"save", "Save", "All that waits in Changes is written to the files."},
     {"commit", "Make a branch, commit", "Nobody looks at the commit before it is made."},
@@ -50,7 +50,7 @@ defmodule BtAttachWeb.Live.Next.Settings do
 
   # The keys of what the agent can do today. Whoever builds one of the cases adds its key here:
   # a switch without effect only confuses.
-  @shown ["files"]
+  @shown ["files", "beamtalk_toml", "running_files"]
 
   # The tests show all of them.
   defp shown do

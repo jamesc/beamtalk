@@ -21,7 +21,7 @@
 /// ```
 sealed typed Value subclass: ChangeEntry
   field: seq :: Integer = 0
-  field: className :: Symbol = #unknown
+  field: className :: Symbol | Nil = #unknown
   field: selector :: Symbol | Nil = nil
   field: kind :: Symbol = #unknown
   field: oldClass :: Symbol | Nil = nil
@@ -49,7 +49,8 @@ sealed typed Value subclass: ChangeEntry
   /// ```
   seq -> Integer => self.seq
 
-  /// The name (Symbol) of the class that was patched.
+  /// The name (Symbol) of the class that was patched, or nil for a changed file
+  /// that isn't code (see `isFile`).
   ///
   /// Named `className` rather than `class` because every object already
   /// responds to `class` (returning the metaclass).
@@ -59,7 +60,7 @@ sealed typed Value subclass: ChangeEntry
   /// ```beamtalk
   /// (Workspace changes select: [:e | true]) first className   // => _
   /// ```
-  className -> Symbol => self.className
+  className -> Symbol | Nil => self.className
 
   /// The patched selector (Symbol), or nil for new-class entries.
   ///
@@ -72,7 +73,7 @@ sealed typed Value subclass: ChangeEntry
 
   /// The kind of patch: #instance, #class, #'new-class', #'class-def',
   /// #'remove-method', #'remove-class', #'rename-class', #'rename-method',
-  /// or #unknown.
+  /// #file, or #unknown.
   kind -> Symbol => self.kind
 
   /// The pre-rename class name (Symbol) for a #'rename-class' entry
@@ -216,12 +217,22 @@ sealed typed Value subclass: ChangeEntry
   /// Whether this entry renamed a method (`renameSelector:to:`, ADR 0114).
   isRenameMethod -> Boolean => self.kind =:= #'rename-method'
 
+  /// Whether this entry changed a file of the project that isn't code, such as
+  /// `README.md`. It has a `sourceFile` and no class.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Workspace changes select: [:e | e isFile]   // => _
+  /// ```
+  isFile -> Boolean => self.kind =:= #file
+
   // === Printing ===
 
   /// Developer-readable representation, e.g. "Counter>>increment",
   /// "Counter (new-class)", "Counter (class-def)", "Counter (remove-class)",
-  /// "Counter -> Accumulator (rename-class)", or
-  /// "Counter>>increment -> incrementBy (rename-method)".
+  /// "Counter -> Accumulator (rename-class)",
+  /// "Counter>>increment -> incrementBy (rename-method)", or the path of a file
+  /// with " (file)".
   ///
   /// ## Examples
   /// <!-- btskip: needs entries recorded in the workspace change log -->
@@ -229,6 +240,7 @@ sealed typed Value subclass: ChangeEntry
   /// (Workspace changes select: [:e | true]) first printString   // => _
   /// ```
   printString -> String =>
+    self isFile ifTrue: [^self.sourceFile asString ++ " (file)"]
     self.selector isNil
       ifTrue: [
         self isRemoveClass

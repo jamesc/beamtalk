@@ -48,7 +48,12 @@ they had. The ChangeLog gets an entry for each, and the undone ones stay undone.
 -type entry() :: beamtalk_workspace_changelog:entry().
 %% `editedBy` says whose later edit is the reason, when one is.
 -type left() :: #{
-    className := atom(), selector := atom(), reason := binary(), editedBy => human | agent
+    className := atom(),
+    selector := atom(),
+    %% The path of a file in the project, which has no class.
+    file => binary(),
+    reason := binary(),
+    editedBy => human | agent
 }.
 %% Why an entry was left alone, and for a later edit whose it was, if that is known.
 -type reason() :: binary() | {edited, binary(), human | agent | undefined}.
@@ -100,7 +105,7 @@ revert_entries(Seqs) ->
     ),
     %% The caller's: resolved outside the job the edit runs in.
     Author = beamtalk_refactor_support:current_author_context(),
-    Classes = lists:usort([?LOG:entry_class(E) || E <- entries_with(Seqs)]),
+    Classes = classes_of(Seqs),
     beamtalk_repl_loader_support:edit_module_classes(
         Classes, fun() -> revert_in_edit(Seqs, Author) end, fun(Busy) -> {error, Busy} end
     ).
@@ -118,10 +123,15 @@ put_back_entries(Seqs) ->
     ok = beamtalk_capability:require(
         'changes revert:', 'Workspace', <<"put back what was undone">>
     ),
-    Classes = lists:usort([?LOG:entry_class(E) || E <- entries_with(Seqs)]),
+    Classes = classes_of(Seqs),
     beamtalk_repl_loader_support:edit_module_classes(
         Classes, fun() -> put_back_in_edit(Seqs) end, fun(Busy) -> {error, Busy} end
     ).
+
+%% The changed file of the project has none.
+-spec classes_of([non_neg_integer()]) -> [binary()].
+classes_of(Seqs) ->
+    lists:usort([?LOG:entry_class(E) || E <- entries_with(Seqs), ?LOG:entry_kind(E) =/= file]).
 
 -spec put_back_in_edit([non_neg_integer()]) ->
     {ok, #{put_back := non_neg_integer(), left := [left()]}} | {error, #beamtalk_error{}}.
@@ -399,10 +409,12 @@ entries_with(Seqs) ->
 %% superclass is removed.
 -spec units([entry()]) -> [[entry()]].
 units(Set) ->
-    {Renames, Edits} = lists:partition(fun is_rename/1, Set),
+    {Files, OfClasses} = lists:partition(fun(E) -> ?LOG:entry_kind(E) =:= file end, Set),
+    {Renames, Edits} = lists:partition(fun is_rename/1, OfClasses),
     PerClass = maps:groups_from_list(fun ?LOG:entry_class/1, Edits),
     Units =
-        [[R] || R <- Renames] ++
+        [by_seq(Es) || _ := Es <- maps:groups_from_list(fun ?LOG:entry_source_file/1, Files)] ++
+            [[R] || R <- Renames] ++
             [
                 Unit
              || ClassNameBin := Es <- PerClass,
@@ -475,13 +487,38 @@ in_rounds(Step, Items, State) ->
 undo_unit([First | _] = Unit) ->
     Now = entries_with([?LOG:entry_seq(E) || E <- Unit]),
     try
-        case {lists:any(fun ?LOG:entry_flushed/1, Now), is_rename(First)} of
-            {true, _} -> leave(Unit, <<"it was saved meanwhile">>);
-            {false, true} -> undo_rename(First);
-            {false, false} -> undo_class(?LOG:entry_class(First), Unit)
+        case {lists:any(fun ?LOG:entry_flushed/1, Now), ?LOG:entry_kind(First)} of
+            {true, _} ->
+                leave(Unit, <<"it was saved meanwhile">>);
+            {false, file} ->
+                undo_file(Unit);
+            {false, Kind} when Kind =:= 'rename-class'; Kind =:= 'rename-method' ->
+                undo_rename(First);
+            {false, _} ->
+                undo_class(?LOG:entry_class(First), Unit)
         end
     catch
         error:#{error := #beamtalk_error{} = Error} -> leave(Unit, message(Error))
+    end.
+
+%% The changes that the set made to one file. Nothing of them is live, so without their entries
+%% they are gone. A later change has the whole text, with those of the set in it.
+-spec undo_file([entry(), ...]) -> outcome().
+undo_file([First | _] = Unit) ->
+    Later = [
+        E
+     || E <- beamtalk_workspace_text_files:pending(?LOG:entry_source_file(First)),
+        ?LOG:entry_seq(E) > ?LOG:entry_seq(First),
+        not lists:member(E, Unit)
+    ],
+    case Later of
+        [] ->
+            case ?LOG:retire_entries([?LOG:entry_seq(E) || E <- Unit]) of
+                ok -> {Unit, []};
+                {error, _} -> leave(Unit, <<"the list of changes could not be written">>)
+            end;
+        [_ | _] ->
+            leave(Unit, edited(<<"the file was changed after it">>, First, Later))
     end.
 
 -spec undo_rename(entry()) -> outcome().
@@ -1155,13 +1192,21 @@ edited_by(_Reason) -> #{}.
 left(Left) ->
     Sorted = lists:sort(fun({A, _}, {B, _}) -> ?LOG:entry_seq(A) =< ?LOG:entry_seq(B) end, Left),
     lists:uniq([
-        (edited_by(Reason))#{
-            className => binary_to_atom(?LOG:entry_class(E), utf8),
-            selector => selector_symbol(?LOG:entry_selector(E)),
-            reason => reason_text(Reason)
-        }
+        maps:merge((edited_by(Reason))#{reason => reason_text(Reason)}, target(E))
      || {E, Reason} <- Sorted
     ]).
+
+-spec target(entry()) -> #{className := atom(), selector := atom(), file => binary()}.
+target(E) ->
+    case ?LOG:entry_kind(E) of
+        file ->
+            #{className => nil, selector => nil, file => ?LOG:entry_name(E)};
+        _ ->
+            #{
+                className => binary_to_atom(?LOG:entry_class(E), utf8),
+                selector => selector_symbol(?LOG:entry_selector(E))
+            }
+    end.
 
 -spec selector_symbol(binary() | undefined) -> atom().
 selector_symbol(undefined) -> nil;

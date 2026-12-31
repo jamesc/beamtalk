@@ -50,11 +50,15 @@ defmodule BtAttach.Agent.Claude do
   You are working inside the Beamtalk IDE, on a running system. Your tools for it are \
   those of the `beamtalk` MCP server. Change code with them; the change takes effect \
   in the running system at once and stays in memory. You can't save to disk: the \
-  person reviews your changes in the IDE and saves or undoes them there. Don't try to \
+  person reviews your changes in the IDE and saves or undoes them there. Files that \
+  aren't code, such as `README.md`, you change with `change_file`. Programs and tests read a \
+  file as it was until the person has saved it, and so does your own `Read`: use `read_file` \
+  for one that you have changed. Don't try to \
   write files, save or commit in another way. The person may be asked before a \
   change or before code runs, and may say no. Lines at the start of a message that begin with `>` go along \
   with the question. `About` names a class, a method or an unsaved change: look it up with \
-  your tools (`list_changes` has the changes). `Selected from` says where the text below it \
+  your tools (`list_changes` has the changes; for a file the new text is in `read_file`, and your own \
+  `Read` has the old one). `Selected from` says where the text below it \
   stands, which the person selected in the IDE. `About the object` gives a name that \
   `evaluate` knows, for an object that the person pointed at in the Inspector. Speak of it as the person does, \
   by what stands after `called`, and use the name only in code. You can read all \
@@ -494,8 +498,10 @@ defmodule BtAttach.Agent.Claude do
   def subject("show_codegen"), do: ["class", "selector", "code"]
   def subject(tool) when tool in ~w(evaluate profile complete), do: ["code"]
 
-  def subject(tool) when tool in ~w(load_file load_project save_class lint diagnostic_summary),
-    do: ["path"]
+  def subject(tool)
+      when tool in ~w(load_file load_project save_class lint diagnostic_summary read_file
+                      change_file),
+      do: ["path"]
 
   def subject(tool) when tool in ~w(search_classes search_examples), do: ["query"]
   def subject(@tool_search), do: ["query"]

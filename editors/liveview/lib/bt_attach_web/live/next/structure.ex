@@ -30,9 +30,11 @@ defmodule BtAttachWeb.Live.Next.Structure do
 
   def close(socket), do: assign(socket, init_assigns())
 
-  @doc "Open a form: a new class, or a new name for the class or the method shown."
+  @doc "Open a form: a new class, a file of the project by its path, or a new name for the class or the method shown."
   def open(socket, "new-class"),
     do: open_form(socket, %{kind: :new_class, name: "", superclass: "Object"})
+
+  def open(socket, "file"), do: open_form(socket, %{kind: :file, name: ""})
 
   def open(%{assigns: %{page: %{name: class, sections: _}}} = socket, "rename-class"),
     do: open_form(socket, %{kind: :rename_class, class: class, name: class})
@@ -104,6 +106,10 @@ defmodule BtAttachWeb.Live.Next.Structure do
   end
 
   def submit(socket, _params), do: {:refused, socket}
+
+  # The page says what the file is, or that there is none yet.
+  defp apply_form(socket, %{kind: :file, name: path}),
+    do: {:ok, Paths.file(path), close(socket)}
 
   # The only one whose names become source, so they must be names and nothing else.
   defp apply_form(socket, %{kind: :new_class, name: name, superclass: superclass}) do

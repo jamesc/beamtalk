@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Class-editing tool family: `reload_class`, `read_method`, `save_method`, `try_method`,
-//! `save_class`, `read_class`, `change_class_comment`, `remove_method`, `remove_class`, `rename_class`,
+//! `save_class`, `read_class`, `change_class_comment`, `read_file`, `change_file`, `remove_method`, `remove_class`, `rename_class`,
 //! `rename_method`, and `precheck_method`.
 //!
 //! `save_method` and `save_class` send the `save-method` / `save-class`
@@ -18,6 +18,9 @@
 //! and log a `ChangeLog` entry; writing to disk is a separate, explicit
 //! `server::tools::flush` call.
 
+use std::fmt::Write as _;
+
+use beamtalk_repl_protocol::FileChange;
 use rmcp::{
     handler::server::wrapper::Parameters,
     model::{CallToolResult, ContentBlock},
@@ -27,9 +30,9 @@ use rmcp::{
 use super::evaluate::warning_blocks;
 
 use crate::server::params::{
-    ChangeClassCommentParams, MethodSide, PrecheckMethodParams, ReadClassParams, ReadMethodParams,
-    ReloadClassParams, RemoveClassParams, RemoveMethodParams, RenameClassParams,
-    RenameMethodParams, SaveClassParams, SaveMethodParams, TryMethodParams,
+    ChangeClassCommentParams, ChangeFileParams, MethodSide, PrecheckMethodParams, ReadClassParams,
+    ReadFileParams, ReadMethodParams, ReloadClassParams, RemoveClassParams, RemoveMethodParams,
+    RenameClassParams, RenameMethodParams, SaveClassParams, SaveMethodParams, TryMethodParams,
 };
 use crate::server::{
     BeamtalkMcp, InternalErr, ToolTimer, check_response, error_result, validate_class_name,
@@ -155,7 +158,7 @@ impl BeamtalkMcp {
     /// in memory and appends a durable `ChangeLog` entry that can be written to
     /// disk by a subsequent `flush`.
     #[tool(
-        description = "Install a method in the running class. The file changes only with a later flush. Read the method first and pass its version as base_version, or you may overwrite somebody's edit. Body: the whole method, header included: \"withdraw: amount => ...\".",
+        description = "Install a method in the running class. The file changes only with a later flush. Pass the version from read_method as base_version, or you may overwrite somebody's edit. Body: the whole method, header included: \"withdraw: amount => ...\".",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn save_method(
@@ -292,7 +295,7 @@ impl BeamtalkMcp {
     /// memory and logs a durable `kind: #'new-class'` `ChangeLog` entry. The
     /// file is written to disk by a later `flush`.
     #[tool(
-        description = "Create a new class in the running system. A later flush writes its file. For a class that exists, use save_method.",
+        description = "Create a class. A later flush writes its file. For a class that exists, use save_method.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn save_class(
@@ -386,7 +389,7 @@ impl BeamtalkMcp {
     /// Sends the `save-class-comment` operation, which keeps the header, the fields and the
     /// methods, and appends a `ChangeLog` entry that a later `flush` writes.
     #[tool(
-        description = "Replace a class's comment. The file changes only with a later flush. Refused if the comment is no longer the one of base_version.",
+        description = "Replace a class's comment. Refused if the comment is no longer the one of base_version.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn change_class_comment(
@@ -430,6 +433,100 @@ impl BeamtalkMcp {
         timer.ok_text(text)
     }
 
+    /// Read a project file that isn't code, with its unsaved change (BT-7490).
+    ///
+    /// Sends the `read-file` operation. A long text comes in parts of at most
+    /// [`FILE_PART_MAX`] bytes, by whole lines.
+    #[tool(
+        description = "Read a text file of the project, not code, unsaved edits included, with its version for change_file.",
+        annotations(read_only_hint = true)
+    )]
+    pub(crate) async fn read_file(
+        &self,
+        Parameters(params): Parameters<ReadFileParams>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let mut timer = ToolTimer::start_quiet("read_file");
+        tracing::debug!(tool = "read_file", path = %params.path, "tool invoked");
+
+        let response = self.client.read_file(&params.path).await.internal_err()?;
+
+        check_response!(response, "Failed to read file");
+
+        let value = response.value.unwrap_or_default();
+        let whole = value["text"].as_str().unwrap_or_default();
+        let (part, next_line) = file_part(whole, params.from_line.unwrap_or(1));
+        // The notes come first: at the end they could pass for text of the file.
+        let mut text = format!("Version: {}", value["version"].as_str().unwrap_or_default());
+        if value["unsaved"] == true {
+            text.push_str("\nIts change isn't saved yet.");
+        }
+        if let Some(line) = next_line {
+            let _ = write!(text, "\nThis is a part. The rest is from_line {line}.");
+        }
+        text.push_str("\n\n");
+        text.push_str(part);
+        timer.ok_text(text)
+    }
+
+    /// Change or add a project file that isn't code (BT-7490).
+    ///
+    /// Sends the `save-file` operation, which appends a `ChangeLog` entry of kind `file`
+    /// that a later `flush` writes.
+    #[tool(
+        description = "Change or add a text file of the project, not code. Only a later flush writes it; until then programs and tests read the old text. Refused if the file is no longer the one of base_version.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    pub(crate) async fn change_file(
+        &self,
+        Parameters(params): Parameters<ChangeFileParams>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let mut timer = ToolTimer::start_quiet("change_file");
+        tracing::debug!(
+            tool = "change_file",
+            path = %params.path,
+            text_len = params.new_text.len(),
+            "tool invoked"
+        );
+
+        let change = match &params.old_text {
+            Some(old) => FileChange::Replace {
+                old,
+                new: &params.new_text,
+            },
+            None => FileChange::Text(&params.new_text),
+        };
+        let response = self
+            .client
+            .save_file(&params.path, change, params.base_version.as_deref())
+            .await
+            .internal_err()?;
+
+        if response.error_kind() == Some("stale_edit") {
+            let message = response.error_message().unwrap_or("The file has changed");
+            return Ok(error_result(format!(
+                "ERROR: {message}\nCall 'read_file' for the text as it is now, make your edit on it, and pass the version it answers."
+            )));
+        }
+        check_response!(response, "Failed to change the file");
+
+        let value = response.value.unwrap_or_default();
+        let mut text = if value["unsaved"] == true {
+            format!(
+                "{} changed, not saved yet: programs and tests read the old text until then.",
+                params.path
+            )
+        } else {
+            format!("{} already has this text.", params.path)
+        };
+        if let Some(version) = value["version"].as_str() {
+            text.push_str("\nVersion: ");
+            text.push_str(version);
+        }
+        append_changelog_warnings(&mut text, Some(&value));
+
+        timer.ok_text(text)
+    }
+
     /// Remove a method from a Beamtalk class (ADR 0112 Phase 4).
     ///
     /// Sends the `remove-method` operation (BT-5728). With `if_absent`, which
@@ -438,7 +535,7 @@ impl BeamtalkMcp {
     /// Removal re-exposes any inherited implementation
     /// immediately, no restart needed. Refused on stdlib classes.
     #[tool(
-        description = "Remove a method from the running class; an inherited one takes its place. The file changes only with a later flush. Instance side only.",
+        description = "Remove a method; an inherited one takes its place. Instance side only.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn remove_method(
@@ -503,7 +600,7 @@ impl BeamtalkMcp {
     /// already establishes, applied here to memory-removal vs. disk-deletion
     /// instead of ephemeral-vs-durable intent.
     #[tool(
-        description = "Remove a class from the running system and stop its actors. Its file is deleted only by a later flush with confirm_destructive.",
+        description = "Remove a class and stop its actors. Its file is deleted only by a later flush with confirm_destructive.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn remove_class(
@@ -697,4 +794,23 @@ impl BeamtalkMcp {
 
         timer.ok_text(text)
     }
+}
+
+/// The most text of a file that `read_file` answers at once.
+const FILE_PART_MAX: usize = 60_000;
+
+/// The lines of `text` from `from_line` on, as many as fit in [`FILE_PART_MAX`] bytes, and
+/// the line to go on from if some are left. A line that is longer comes whole.
+fn file_part(text: &str, from_line: usize) -> (&str, Option<usize>) {
+    let skipped = from_line.max(1) - 1;
+    let start: usize = text.split_inclusive('\n').take(skipped).map(str::len).sum();
+    let rest = &text[start..];
+    let mut end = 0;
+    for (taken, line) in rest.split_inclusive('\n').enumerate() {
+        if taken > 0 && end + line.len() > FILE_PART_MAX {
+            return (&rest[..end], Some(skipped + taken + 1));
+        }
+        end += line.len();
+    }
+    (rest, None)
 }

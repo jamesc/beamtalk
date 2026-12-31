@@ -28,7 +28,7 @@ impl BeamtalkMcp {
     /// `file`, and `kind` filters are mutually exclusive; at most one may be
     /// supplied. A `selector` scopes to one method, alone or with a `class`.
     #[tool(
-        description = "Write the pending edits to the .bt files: all, or those of one class, file, kind or method. An edit whose file was changed on disk meanwhile is reported, not written. DESTRUCTIVE with confirm_destructive: deletes and moves files.",
+        description = "Write the pending edits to the files: all, or those of one class, file, kind or method. An edit of a file that changed on disk is reported, not written. DESTRUCTIVE with confirm_destructive: deletes and moves files.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn flush(
@@ -170,7 +170,7 @@ impl BeamtalkMcp {
     /// `Workspace changes` holds. Pair with `dirty_methods` for the per-class
     /// breakdown.
     #[tool(
-        description = "List the edits that run but are not in the files yet, each with its diff and author.",
+        description = "List the edits that are not on disk yet, each with its author and, for code, its diff.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn list_changes(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -294,11 +294,14 @@ fn keep_newest_diffs(pending: &mut [serde_json::Value]) -> usize {
     left_out
 }
 
-/// What a reader needs of a pending entry; absent values are left out.
+/// What a reader needs of a pending entry; absent values are left out. A file that isn't
+/// code comes without its text: a client can have closed it to its agent, and only with
+/// `read_file` does that client see which file is asked for.
 fn pending_change(entry: &serde_json::Value) -> serde_json::Value {
-    const KEYS: [&str; 13] = [
+    const KEYS: [&str; 14] = [
         "seq",
         "className",
+        "file",
         "selector",
         "side",
         "kind",
@@ -311,7 +314,9 @@ fn pending_change(entry: &serde_json::Value) -> serde_json::Value {
         "oldSelector",
         "diff",
     ];
+    let is_file = entry["kind"] == "file";
     KEYS.iter()
+        .filter(|key| !(is_file && **key == "diff"))
         .filter(|key| !entry[**key].is_null())
         .map(|key| ((*key).to_string(), entry[*key].clone()))
         .collect::<serde_json::Map<_, _>>()

@@ -44,14 +44,16 @@ handle_term(<<"start-tests">>, Params, _Msg, _SessionPid) ->
             {<<"propertyReplay">>, maps:find(<<"propertyReplay">>, Params)}
         ]),
         Work = fun(Listener) ->
-            case Program of
-                own ->
-                    beamtalk_workspace_test_node:run(Test, Listener);
-                running ->
-                    beamtalk_test_case:with_listener(Listener, fun() ->
-                        beamtalk_repl_ops_dev:run_tests(Test)
-                    end)
-            end
+            Result =
+                case Program of
+                    own ->
+                        beamtalk_workspace_test_node:run(Test, Listener);
+                    running ->
+                        beamtalk_test_case:with_listener(Listener, fun() ->
+                            beamtalk_repl_ops_dev:run_tests(Test)
+                        end)
+                end,
+            beamtalk_repl_ops_dev:tested_with_unsaved_files(Result)
         end,
         Asked = #{
             run => Run,

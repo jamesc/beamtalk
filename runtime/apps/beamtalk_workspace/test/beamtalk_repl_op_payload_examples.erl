@@ -431,6 +431,19 @@ examples() ->
                 <<"version">> => <<"0f1e2d3c4b5a6978">>,
                 <<"replaced">> => <<"none">>
             }}},
+        {<<"read-file">>, <<"read-file">>,
+            {value, #{
+                <<"path">> => <<"docs/guide.md">>,
+                <<"text">> => <<"# Guide\n">>,
+                <<"version">> => <<"0f1e2d3c4b5a6978">>,
+                <<"unsaved">> => false
+            }}},
+        {<<"save-file">>, <<"save-file">>,
+            {value, #{
+                <<"path">> => <<"docs/guide.md">>,
+                <<"version">> => <<"0f1e2d3c4b5a6978">>,
+                <<"unsaved">> => true
+            }}},
         {<<"revert-method">>, <<"revert-method">>,
             {value, #{
                 <<"class">> => <<"Counter">>,

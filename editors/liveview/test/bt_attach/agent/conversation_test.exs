@@ -327,6 +327,36 @@ defmodule BtAttach.Agent.ConversationTest do
     end
   end
 
+  # The workspace refuses both: there is no such file, so no version of it.
+  @script ~s(change_file {"path": "no/such.sh", "new_text": "A.", "base_version": "v"})
+  @text ~s(change_file {"path": "no/such.md", "new_text": "A.", "base_version": "v"})
+
+  test "a file that can run something asks each time, in Auto too", %{server: server} do
+    :ok = Conversation.set_mode(server, :auto)
+
+    for _ <- 1..2 do
+      :ok = Conversation.ask(server, "mcp " <> @script)
+      snapshot = until(&(&1.questions != []))
+      assert [%{id: id, file: :running_files}] = snapshot.questions
+      :ok = Conversation.answer(server, id, :kind)
+      until(&(&1.status == :idle))
+    end
+
+    :ok = Conversation.ask(server, "mcp " <> @text)
+    assert %{questions: []} = until(&(&1.status == :idle))
+  end
+
+  test "allowing a text for this turn leaves out what can run", %{server: server} do
+    :ok = Conversation.ask(server, "mcp " <> Enum.join([@text, @text, @script], " then "))
+    assert [%{id: id, file: :harmless}] = until(&(&1.questions != [])).questions
+    :ok = Conversation.answer(server, id, :kind)
+
+    asks_again = &match?([%{file: :running_files}], &1.questions)
+    assert [%{id: id}] = until(asks_again).questions
+    :ok = Conversation.answer(server, id, :once)
+    until(&(&1.status == :idle))
+  end
+
   describe "a live object" do
     @fixtures Path.expand("../../../../../stdlib/test/fixtures", __DIR__)
 

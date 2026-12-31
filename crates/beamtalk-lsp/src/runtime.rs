@@ -120,7 +120,7 @@ pub struct FlushedFile {
 /// client-side from the runtime's own `entry_kind/1` enum value rather than
 /// a value this crate invents: `'new-class'`, `'remove-class'`,
 /// `'rename-class'`, and `'rename-method'` map straight across, and every
-/// other `entry_kind/1` value (`instance`, `class`, `'remove-method'`, or an
+/// other `entry_kind/1` value (`instance`, `class`, `'remove-method'`, `file`, or an
 /// unrecognised future value) buckets to `Patch` — the ordinary
 /// `TextEdit`/`Change` shape, unchanged since ADR 0082 Phase 3.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

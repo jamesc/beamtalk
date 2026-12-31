@@ -136,7 +136,7 @@ impl BeamtalkMcp {
 impl BeamtalkMcp {
     /// Evaluate a beamtalk expression in the live REPL.
     #[tool(
-        description = "Run Beamtalk code in the live workspace and answer its value and output. It can do whatever code can: spawn actors, change state, write files. Variables stay for the next call.",
+        description = "Run Beamtalk code in the live workspace and answer its value and output. It can spawn actors, change state and write files. Variables stay for the next call.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn evaluate(
@@ -430,7 +430,7 @@ impl BeamtalkMcp {
 
     /// Unload a class from the workspace.
     #[tool(
-        description = "Remove a class from the workspace and stop its running actors. A later flush with confirm_destructive deletes its file.",
+        description = "Remove a class and stop its running actors. A later flush with confirm_destructive deletes its file.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     pub(crate) async fn unload(

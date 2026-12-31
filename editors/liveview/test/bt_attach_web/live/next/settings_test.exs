@@ -143,12 +143,12 @@ defmodule BtAttachWeb.Live.Next.SettingsTest do
     # No agent runs here, so a server in use waits for no message.
     refute has_element?(view, ".server", "from your next message on")
     # Whoever builds one of the cases adds its key here and in `@shown`.
-    shown = ["files"]
+    shown = ["files", "beamtalk_toml", "running_files"]
 
     for key <- Map.keys(IdeConfig.agent_may()),
         do: assert(has_element?(view, ~s([phx-value-key="#{key}"])) == key in shown, key)
 
-    assert has_element?(view, ".settings h3", "Change class comments")
+    assert has_element?(view, ".settings h3", "Change files and class comments")
     assert has_element?(view, ".settings", ~s(commit = "Allow"))
     view |> element(~s([phx-value-key="files"][phx-value-to="off"])) |> render_click()
     assert IdeConfig.agent_rights()["files"] == :off

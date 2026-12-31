@@ -18,6 +18,8 @@ defmodule BtAttachWeb.Live.Next.Paths do
   def alias(name), do: join(["alias", name])
   def package(name), do: join(["package", name])
   def text(name), do: join(["text", name])
+  @doc "A file of the project that isn't code, by its path there."
+  def file(path), do: join(["file" | String.split(path, "/", trim: true)])
   def uses(selector), do: join(["uses", selector])
   def objects, do: join(["objects"])
   def object(path) when is_list(path), do: join(["objects" | path])

@@ -25,6 +25,7 @@ them without calling back up into the orchestrator.
     seq/1,
     source_body_error/2,
     stage/4,
+    stage_text/2,
     wrap_io_error/2
 ]).
 
@@ -51,13 +52,7 @@ another workspace of the project stages, could be renamed into place half-writte
 stage(File, Old, New, Entries) ->
     case new_syntax_errors(Old, New) of
         {ok, []} ->
-            AbsPath = beamtalk_native_text:to_native(File),
-            _ = filelib:ensure_dir(AbsPath),
-            %% BT-5409: tracked, so a workspace stopped before the commit deletes it.
-            case beamtalk_workspace_staging:stage(AbsPath, New) of
-                {ok, Tmp} -> {ok, Tmp};
-                {error, _} = Err -> wrap_io_error(Err, File)
-            end;
+            stage_text(File, New);
         {ok, [First | _]} ->
             {conflict,
                 conflict_map(File, <<"result_does_not_parse">>, Entries, <<
@@ -68,6 +63,17 @@ stage(File, Old, New, Entries) ->
                 >>)};
         {error, Reason, Message} ->
             {error, compiler_error(File, Reason, Message)}
+    end.
+
+-doc "`stage/4` for a text that isn't Beamtalk source.".
+-spec stage_text(binary(), binary()) -> {ok, string()} | {error, #beamtalk_error{}}.
+stage_text(File, New) ->
+    AbsPath = beamtalk_native_text:to_native(File),
+    _ = filelib:ensure_dir(AbsPath),
+    %% BT-5409: tracked, so a workspace stopped before the commit deletes it.
+    case beamtalk_workspace_staging:stage(AbsPath, New) of
+        {ok, Tmp} -> {ok, Tmp};
+        {error, _} = Err -> wrap_io_error(Err, File)
     end.
 
 %% The syntax errors of `New`, or none if `Old` had some already.

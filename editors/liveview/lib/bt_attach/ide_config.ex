@@ -196,6 +196,7 @@ defmodule BtAttach.IdeConfig do
   @spec agent_mcp_trusted(String.t()) :: [String.t()]
   def agent_mcp_trusted(path \\ default_path()), do: names(agent_table(path)["mcp_trusted"])
 
+  # The second line: cases that ask in Auto and with "allow" too (ADR 0169, Amendment 6).
   @may ~w(files save commit push) ++
          ~w(beamtalk_toml running_files removals others_changes main_branch)
 
@@ -213,9 +214,9 @@ defmodule BtAttach.IdeConfig do
 
   @doc """
   What counts for the agent now, `agent_may/1` with its doubts: also `:unknown`, which asks in
-  Auto too, where `:ask` doesn't. What can't be read could be an `:off`, so it is `:unknown`: a
-  value that is none of the three; and all but an `:off` when the file can't be read, or a name
-  in `[agent.may]` is none of these. Read before each question, as `agent_mcp/1`.
+  Auto too, where `:ask` for `files` doesn't. What can't be read could be an `:off`, so it is
+  `:unknown`: a value that is none of the three; and all but an `:off` when the file can't be
+  read, or a name in `[agent.may]` is none of these. Read before each question, as `agent_mcp/1`.
   """
   @spec agent_rights(String.t()) :: %{String.t() => :ask | :allow | :off | :unknown}
   def agent_rights(path \\ default_path()) do

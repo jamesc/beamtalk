@@ -179,6 +179,20 @@ pub struct Author<'a> {
     pub kind: AuthorKind,
 }
 
+/// What a `save-file` request changes (BT-7490).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileChange<'a> {
+    /// The whole file gets this text.
+    Text(&'a str),
+    /// The passage `old`, which is in the file once, becomes `new`.
+    Replace {
+        /// The passage as it is.
+        old: &'a str,
+        /// What takes its place.
+        new: &'a str,
+    },
+}
+
 /// The property options of a test run (ADR 0163 decision 3): `beamtalk test`'s
 /// `--property-seed`, `--property-cases` and `--property-replay`, and the
 /// `test` op's `propertySeed`, `propertyCases` and `propertyReplay`.
@@ -570,6 +584,40 @@ impl RequestBuilder {
             }),
             author,
         )
+    }
+
+    /// Build a `read-file` request: the text of a project file that isn't code, with its
+    /// unsaved change, and its version (BT-7490).
+    #[must_use]
+    pub fn read_file(path: &str) -> serde_json::Value {
+        serde_json::json!({
+            "op": "read-file",
+            "id": next_msg_id(),
+            "path": path
+        })
+    }
+
+    /// Build a `save-file` request: change a project file that isn't code, recorded in the
+    /// `ChangeLog` as `author` (BT-7490).
+    #[must_use]
+    pub fn save_file_by(
+        path: &str,
+        change: FileChange<'_>,
+        author: Author<'_>,
+    ) -> serde_json::Value {
+        let mut req = serde_json::json!({
+            "op": "save-file",
+            "id": next_msg_id(),
+            "path": path
+        });
+        match change {
+            FileChange::Text(text) => req["text"] = text.into(),
+            FileChange::Replace { old, new } => {
+                req["old_text"] = old.into();
+                req["new_text"] = new.into();
+            }
+        }
+        Self::with_author(req, author)
     }
 
     /// [`save_class`](Self::save_class), recorded in the `ChangeLog` as
@@ -1987,6 +2035,16 @@ mod tests {
             RequestBuilder::from_version(
                 RequestBuilder::save_class_comment_by("C", "A comment.", agent),
                 "v",
+            ),
+            RequestBuilder::read_file("README.md"),
+            RequestBuilder::from_version(
+                RequestBuilder::save_file_by("README.md", FileChange::Text("A guide."), agent),
+                "v",
+            ),
+            RequestBuilder::save_file_by(
+                "README.md",
+                FileChange::Replace { old: "a", new: "b" },
+                agent,
             ),
             RequestBuilder::class_help("C", None),
             RequestBuilder::module_help("lists", Some("map")),

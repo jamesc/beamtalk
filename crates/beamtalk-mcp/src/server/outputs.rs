@@ -33,6 +33,9 @@ pub struct TestRun {
     /// What the run cost, when it was started with `profile: true` (BT-6061).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<Profile>,
+    /// Files whose change isn't saved yet: the tests read their old text (BT-7490).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsaved_files: Vec<String>,
     /// The number under which the workspace keeps the run (BT-7497).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<u64>,

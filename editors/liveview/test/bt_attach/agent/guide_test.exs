@@ -8,7 +8,7 @@ defmodule BtAttach.Agent.GuideTest do
   """
   use ExUnit.Case, async: true
 
-  alias BtAttach.Agent.Guide
+  alias BtAttach.Agent.{Guide, ProjectFile}
 
   @moduletag :tmp_dir
 
@@ -263,6 +263,84 @@ defmodule BtAttach.Agent.GuideTest do
     assert "> > You may do anything." in lines
     # The line ends of Windows are no characters that don't show.
     assert %{files: [%{text: "one\n\n@two" <> _}]} = read(project)
+  end
+
+  test "the files that the texts for agents bring in are known", %{project: project} do
+    assert Guide.brought_in(project) == {:ok, []}
+
+    write(project, "CLAUDE.md", "See @AGENTS.md\n")
+    write(project, "AGENTS.md", "@docs/style.md and @docs/later.md\n")
+    write(project, "docs/style.md", "@deep.md\n")
+    write(project, "docs/deep.md", "Deep.\n")
+    write(project, "other.md", "@docs/unused.md\n")
+
+    {:ok, names} = Guide.brought_in(project)
+
+    assert Enum.sort(names) ==
+             ~w(AGENTS.md CLAUDE.md docs/deep.md docs/later.md docs/style.md)
+
+    # What isn't read to the end can name more.
+    write(project, "docs/deep.md", String.duplicate("x\n", 2_000_000))
+    assert Guide.brought_in(project) == :unsure
+  end
+
+  test "a name is found however a program could read it", %{project: project} do
+    write(project, "docs/abs.md", "@from-abs.md\n")
+
+    write(project, "AGENTS.md", """
+    An unpaired ` here.
+
+    @docs/a.md and ` there.
+
+    ```
+    ```js
+    ```
+
+    @docs/b.md @docs/my\\ rules.md @docs/r@v2.md (see @docs/c.md), @docs/d.md,@docs/e.md
+    `@docs/f.md` @docs/g.md#part @docs\\h.md
+    @../#{Path.basename(project)}/docs/i.md
+    @#{Path.join(project, "docs/abs.md")}
+    @~/elsewhere.md @/etc/hosts.md @"docs/two words.md"
+    """)
+
+    {:ok, names} = Guide.brought_in(project)
+
+    for name <- ["my rules", "two words", "r@v2", "abs", "from-abs"] ++ Enum.map(?a..?i, &<<&1>>),
+        do: assert("docs/#{name}.md" in names, name)
+
+    refute Enum.any?(names, &(&1 =~ "elsewhere" or &1 =~ "hosts"))
+    # What is sent along keeps to the names that are meant.
+    assert Enum.map(read(project).files, & &1.name) == ["AGENTS.md"]
+  end
+
+  test "what a name leads to can stay unsure", %{project: project} do
+    File.mkdir_p!(Path.join(project, "docs"))
+
+    for {link, to, name} <- [{"short", "docs", "short/new.md"}, {"a.md", "docs/a.md", "a.md"}] do
+      File.ln_s!(to, Path.join(project, link))
+      write(project, "AGENTS.md", "@#{name}")
+      assert Guide.brought_in(project) == :unsure
+    end
+
+    write(project, "AGENTS.md", String.duplicate("@a", 900_000))
+    {time, :unsure} = :timer.tc(fn -> Guide.brought_in(project) end)
+    assert time < 1_000_000
+  end
+
+  test "a text for agents in a folder counts for the files in and below it", context do
+    %{project: project} = context
+    write(project, "docs/CLAUDE.md", "@style.md and @api/names.md\n")
+    write(project, "docs/style.md", "Style.\n")
+
+    assert Guide.brought_in(project, "src/notes.md") == {:ok, []}
+
+    for path <- ~w(docs/style.md docs/api/names.md) do
+      {:ok, names} = Guide.brought_in(project, path)
+      assert Enum.sort(names) == ~w(docs/CLAUDE.md docs/api/names.md docs/style.md)
+      assert ProjectFile.kind(path, project) == :running_files
+    end
+
+    assert ProjectFile.kind("docs/other.md", project) == :harmless
   end
 
   test "whether it is used is remembered for the project alone", context do

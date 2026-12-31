@@ -1014,6 +1014,86 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".doc", "Counts up.")
     end
 
+    test "a file that isn't code is changed in place", %{conn: conn} do
+      Stub.put_file("docs/a.md", "# Shop\r\nSells.\r\n")
+      view = open(conn, "/next/file/docs/a.md")
+      assert has_element?(view, ".project-text .doc-h", "Shop")
+
+      view |> element("button", "Edit") |> render_click()
+      view |> form("form.edit") |> render_submit(%{source: "# Shop\nBuys.\n"})
+      # The ends of its lines stay as they are.
+      assert {:save_file, "docs/a.md", "# Shop\r\nBuys.\r\n"} in Stub.calls()
+      refute has_element?(view, "form.edit")
+      assert has_element?(view, ".project-text", "Not saved yet")
+      assert has_element?(view, ".project-text", "Buys.")
+    end
+
+    test "where the ends of its lines are mixed, a line that stays keeps its own", %{conn: conn} do
+      Stub.put_file("docs/a.md", "a\r\nb\nc\nd")
+      view = open(conn, "/next/file/docs/a.md")
+      view |> element("button", "Edit") |> render_click()
+      view |> form("form.edit") |> render_submit(%{source: "a\nnew\nb\nC\nd\ne"})
+      assert {:save_file, "docs/a.md", "a\r\nnew\nb\nC\nd\ne"} in Stub.calls()
+    end
+
+    test "what was typed for a file without a connection is kept", %{conn: conn} do
+      Stub.put_file("docs/a.md", "Sells.\n")
+      view = open(conn, "/next/file/docs/a.md")
+      view |> element("button", "Edit") |> render_click()
+
+      [start] =
+        view
+        |> render()
+        |> LazyHTML.from_document()
+        |> LazyHTML.query("form.edit")
+        |> LazyHTML.attribute("data-draft")
+
+      view |> element("form.edit button", "Cancel") |> render_click()
+      render_click(view, "draft_kept", start |> Jason.decode!() |> Map.put("text", "Buys."))
+      view |> element("button", "Go on editing") |> render_click()
+      assert has_element?(view, "form.edit textarea", "Buys.")
+    end
+
+    test "a file is found by its path, and made if there is none", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+
+      view
+      |> element(~s(button[phx-click="structure"][phx-value-what="new-class"]))
+      |> render_click()
+
+      view |> element("button", "Open a file") |> render_click()
+      view |> form("#structure-form") |> render_submit(%{name: "notes/b.txt"})
+      assert_patch(view, "/next/file/notes/b.txt")
+      assert has_element?(view, ".project-text", "There is no such file yet.")
+
+      view |> element("button", "Write it") |> render_click()
+      # Kept while looking elsewhere, and listed with the rest that is typed.
+      view |> form("form.edit") |> render_change(%{source: "Hello"})
+      view |> element("nav a", "Changes") |> render_click()
+      view |> element(".block a", "notes/b.txt") |> render_click()
+      assert has_element?(view, ".project-text", "did not accept it")
+      view |> element("button", "Go on editing") |> render_click()
+      view |> form("form.edit") |> render_submit(%{source: "Hello."})
+      assert {:save_file, "notes/b.txt", "Hello."} in Stub.calls()
+    end
+
+    test "a file that changed meanwhile is replaced only when told", %{conn: conn} do
+      Stub.put_file("a.txt", "Start.")
+      view = open(conn, "/next/file/a.txt")
+      view |> element("button", "Edit") |> render_click()
+      Stub.put_file("a.txt", "Theirs.")
+      view |> form("form.edit") |> render_submit(%{source: "Mine."})
+      assert has_element?(view, "form.edit .running", "Theirs.")
+      refute Enum.any?(Stub.calls(), &match?({:save_file, _, _}, &1))
+
+      view
+      |> form("form.edit", %{source: "Mine."})
+      |> put_submitter("button[name=over]")
+      |> render_submit()
+
+      assert {:save_file, "a.txt", "Mine."} in Stub.calls()
+    end
+
     test "a class without a comment gets its first one", %{conn: conn} do
       Stub.put_class_comment("Counter", nil)
       view = open(conn, "/next/code/Counter")
@@ -4168,6 +4248,22 @@ defmodule BtAttachWeb.NextLiveTest do
       assert moved =~ "Its file goes back to where it was. Objects keep what is in them."
       refute moved =~ "ename it"
       refute moved =~ "old name back"
+    end
+
+    test "a changed file has its path for a name, and one undo for all of it", %{conn: conn} do
+      file =
+        row(class: "docs/a.md", selector: "(class)", side: nil, kind: "file", diff: "  a\n+ b\n")
+
+      Stub.seed_change_row(Map.put(file, :file_seqs, [3, 5]))
+      Stub.seed_change_row(row([]))
+      view = open(conn, "/next/changes")
+
+      assert has_element?(view, ~s(.change a[href="/next/file/docs/a.md"]), "Open")
+      assert render(view) =~ "2 changes in 1 class and 1 file, not on disk yet."
+      assert has_element?(view, ".diff.other", "b")
+
+      view |> element(".change button", ~r/Undo.*docs/s) |> render_click()
+      assert {:revert_entries, [3, 5]} in Stub.calls()
     end
 
     test "a class both new and redefined has an undo for each", %{conn: conn} do

@@ -94,6 +94,7 @@ defmodule BtAttachWeb.Router do
       live "/next/alias/:name", NextLive, :alias
       live "/next/package/:name", NextLive, :package
       live "/next/text/:name", NextLive, :text
+      live "/next/file/*path", NextLive, :file
       live "/next/uses/:selector", NextLive, :uses
       live "/next/objects", NextLive, :objects
       live "/next/objects/*path", NextLive, :object

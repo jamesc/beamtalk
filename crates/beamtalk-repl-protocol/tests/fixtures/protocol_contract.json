@@ -812,6 +812,27 @@
       "access": "read",
       "required": [],
       "optional": []
+    },
+    "read-file": {
+      "access": "change",
+      "required": [
+        "path"
+      ],
+      "optional": []
+    },
+    "save-file": {
+      "access": "change",
+      "required": [
+        "path"
+      ],
+      "optional": [
+        "author",
+        "author_kind",
+        "base_version",
+        "new_text",
+        "old_text",
+        "text"
+      ]
     }
   },
   "frames": {
@@ -1857,6 +1878,27 @@
       "value.files[].error": "string",
       "value.files[].path": "string",
       "value.files[].source": "null|string"
+    },
+    "read-file": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.path": "string",
+      "value.text": "string",
+      "value.unsaved": "boolean",
+      "value.version": "string"
+    },
+    "save-file": {
+      "id": "string",
+      "session": "string",
+      "status": "array",
+      "status[]": "string",
+      "value": "object",
+      "value.path": "string",
+      "value.unsaved": "boolean",
+      "value.version": "string"
     }
   }
 }

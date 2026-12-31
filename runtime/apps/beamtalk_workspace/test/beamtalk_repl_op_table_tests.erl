@@ -72,6 +72,8 @@ mutating_ops_are_not_read_test() ->
             <<"save-method">>,
             <<"save-class">>,
             <<"save-class-comment">>,
+            <<"read-file">>,
+            <<"save-file">>,
             <<"flush">>,
             <<"revert-method">>,
             <<"revert-entries">>,

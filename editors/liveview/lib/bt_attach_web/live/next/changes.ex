@@ -11,6 +11,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
   import Phoenix.Component, only: [assign: 2, assign: 3, update: 3]
 
   alias BtAttach.Agent.Conversation
+  alias BtAttach.Agent.Quoted
   alias BtAttach.Agent.Turns
   alias BtAttach.Facade
   alias BtAttach.Workspace
@@ -211,6 +212,9 @@ defmodule BtAttachWeb.Live.Next.Changes do
       on ->
         "Autoflush is on: an accepted edit goes to its file at once."
 
+      on == false and Enum.any?(changes, &(&1.kind == "file")) ->
+        "What you accept waits here until you save it. Code runs already."
+
       on == false and changes != [] ->
         "What you accept runs at once, and waits here until you save it."
 
@@ -229,6 +233,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
       cond do
         Map.get(row, :moved) -> "move-class"
         comment?(row.kind, lines) -> "class-comment"
+        new_file?(row.kind, lines) -> "new-file"
         true -> row.kind
       end
 
@@ -245,13 +250,15 @@ defmodule BtAttachWeb.Live.Next.Changes do
       to: open_path(row, method?, side),
       lines: lines,
       confirm: Map.get(@confirmed, shown),
-      undo: Workspace.revert_selector(row),
+      undo: if(row.kind == "file", do: "file", else: Workspace.revert_selector(row)),
       kind: row.kind,
       files: Map.get(row, :files, []),
       undoes: undoes(shown, lines),
       side: Map.get(row, :side),
       savable: row.flushable,
       agent_seqs: Map.get(row, :agent_seqs, []),
+      # Of a file: every unsaved edit of it.
+      file_seqs: Map.get(row, :file_seqs, []),
       # The questions to an agent that it was made for.
       turns: Map.get(row, :turns, []),
       # Set when a later try of the method runs in place of this change.
@@ -306,6 +313,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
   defp what("new-class"), do: "New class"
   defp what("class-comment"), do: "Comment"
+  defp what("file"), do: "File"
+  defp what("new-file"), do: "New file"
   defp what("class-def"), do: "Class redefined"
   defp what("remove-class"), do: "Class removed"
   defp what("remove-method"), do: "Method removed"
@@ -323,11 +332,20 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
   defp comment?(_kind, _lines), do: false
 
+  # Of an empty file that got a text, it can't be told from here.
+  defp new_file?("file", [_ | _] = lines),
+    do: hd(lines).kind == :add and Enum.all?(lines, &(&1.kind in [:add, :note]))
+
+  defp new_file?(_kind, _lines), do: false
+
   # What an undo does, and what becomes of the objects that are running.
   defp undoes("new-class", _lines),
     do: "The class is removed from the running system, and its running objects are stopped."
 
   defp undoes("remove-class", _lines), do: "The class comes back. The objects it had do not."
+
+  defp undoes("file", _lines), do: "The text on disk counts again."
+  defp undoes("new-file", _lines), do: "What isn't on disk of it is gone."
 
   defp undoes("class-comment", _lines), do: "Its earlier comment comes back. " <> @objects_keep
 
@@ -347,6 +365,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
   defp undoes(_kind, _lines), do: "Its earlier code comes back. " <> @objects_keep
 
+  defp open_path(%{kind: "file", class: path}, _method?, _side), do: Paths.file(path)
   defp open_path(%{kind: "remove-class"}, _method?, _side), do: nil
   defp open_path(%{kind: "remove-method", class: class}, _method?, _side), do: Paths.class(class)
   defp open_path(row, true, side), do: Paths.method(row.class, side, row.selector)
@@ -361,7 +380,21 @@ defmodule BtAttachWeb.Live.Next.Changes do
       for %{kind: kind, marker: marker, content: text} <- UnifiedDiff.parse(diff),
           kind != :meta do
         text = String.replace_prefix(text, gap, "")
-        %{kind: kind, marker: marker, text: text, indent: SourceLines.indent(text)}
+        # What the workspace says about the difference, and not where in the file it is.
+        note = kind == :hunk && Regex.run(~r/\A@@ (?!-|line \d)(.+) @@\z/, text)
+
+        if note,
+          do: %{kind: :note, marker: "", text: List.last(note), indent: 0},
+          else: %{kind: kind, marker: marker, text: text, indent: SourceLines.indent(text)}
+      end
+
+    # What doesn't show is spelled out, but not the line ends of a file from Windows.
+    windows? = Enum.all?(lines, &(&1.kind in [:hunk, :note] or String.ends_with?(&1.text, "\r")))
+
+    lines =
+      for line <- lines do
+        text = if windows?, do: String.trim_trailing(line.text, "\r"), else: line.text
+        %{line | text: Quoted.visible(text)}
       end
 
     # A hunk's header stands for the lines left out before it; nothing is before the first.
@@ -455,6 +488,9 @@ defmodule BtAttachWeb.Live.Next.Changes do
       change -> undo_change(socket, change)
     end
   end
+
+  defp undo_change(socket, %{undo: "file", kind: "file", file_seqs: seqs, name: name}),
+    do: undo_entries(socket, seqs, "Undone: #{name}.", [])
 
   # The tries that hide the change go with it.
   defp undo_change(socket, %{hidden_with: [_ | _] = seqs, name: name} = change),
@@ -700,8 +736,9 @@ defmodule BtAttachWeb.Live.Next.Changes do
     Warnings.below(written, warnings)
   end
 
-  def count(1, word), do: "1 #{word}"
-  def count(n, word), do: "#{n} #{word}s"
+  def count(n, word, more \\ "s")
+  def count(1, word, _more), do: "1 #{word}"
+  def count(n, word, more), do: "#{n} #{word}#{more}"
 
   # ── Committing ──────────────────────────────────────────────────────────────
 

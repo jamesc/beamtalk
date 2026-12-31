@@ -38,7 +38,7 @@ the line you click, and your comments stay.
   whether a new conversation starts in Asks first or in Auto. An older conversation always opens in
   Asks first.
 - **When the agent asks:** what it asks you before it does it, and *Ask*, *Allow* or *Off* for
-  [comments of classes](#asks-first-and-auto).
+  [files and comments](#files-and-comments), `beamtalk.toml`, and files that can run something.
 - **Connections:** [your own servers](#your-own-servers-linear-and-github).
 - **Closed files:** [files that the agent may not read](#files-that-hold-keys).
 - **Look:** light or dark, and the size of the text. That is kept in your browser, not in the file.
@@ -214,7 +214,16 @@ If the code is long, you have to open all of it before you can allow it. A quest
 waits as long as you like. The switch never answers it: the other mode counts from the
 next thing the agent wants to do.
 
-**Comments of classes** can be set on their own, in the [settings](#settings) or in `~/.beamtalk/ide.toml`:
+## Files and comments
+
+The agent also changes comments of classes, and files that aren't code, such as `README.md`,
+a script or `beamtalk.toml`. Like a changed method they wait in *Changes*, where you see the
+difference, and save or undo them. Until you save, programs and tests read a file as it was.
+
+You can do the same: *Edit comment* on the page of a class, and *Open a file* beside *New
+class* for any text file of the project by its path, also a new one.
+
+What the agent may do here you set on its own, in the [settings](#settings) or in `~/.beamtalk/ide.toml`:
 
 ```toml
 [agent.may]
@@ -227,13 +236,26 @@ files = "ask"
 | `"allow"` | changed without a question | changed without a question |
 | `"off"` | refused | refused |
 
+**Two kinds of files always ask, in *Auto* and with `files = "allow"` too,** and there is no
+*allow for this turn* for them. Each has a line of its own under `[agent.may]`:
+
+| | Which files | Why |
+|---|---|---|
+| `beamtalk_toml` | `beamtalk.toml` | another dependency brings code that runs with the next build |
+| `running_files` | everything that isn't a plain text: scripts, `Makefile`, workflows, whatever is in a folder that begins with a dot; and `AGENTS.md`, `CLAUDE.md` and the like, with the files that they bring in with an `@` | it can run commands, or tell the next agent what to do |
+
+`"allow"` makes such a file like any other, so `files` decides. `"off"` refuses only these.
+Plain texts are `.md`, `.rst` and `.adoc`, files called `LICENSE`, `NOTICE`, `CHANGELOG` or
+`README`, and `.txt` files under `test/fixtures`.
+
 After [a server of yours](#your-own-servers-linear-and-github) was used, `"allow"` asks as well,
-unless you trust that server.
-You can change a comment yourself with *Edit comment* on the page of the class. Either way it
-is an edit like that of a method, and is listed in *Changes*.
-A value that the IDE doesn't know, or a file that it can't read, asks in both modes. A change
-of the setting counts from the next step on, and `"off"` also for a question that is open. `"off"` closes the agent's tool for
-comments. Code that it runs could still change one.
+unless you trust that server. A value or a name that the IDE doesn't know, or a file that it can't read, asks in both modes. A
+change of the setting counts from the next step on, and `"off"` also for a question that is open.
+`"off"` closes the agent's tools for this. Code that it runs could still change a file.
+
+Nobody can open these here, neither you nor the agent: [files with keys](#files-that-hold-keys),
+what Git ignores, `.git`, `_build`, anything outside the project or behind a link, and code
+(`.bt`, `.erl`, `.hrl`). `deny_read` closes files to the agent only.
 
 A turn ends after 30 minutes of work; waiting for you doesn't count, and the time starts
 over when the agent reads a message of yours. Set another limit
@@ -400,12 +422,16 @@ What stays open:
   once on macOS in December 2026, searches over a whole project left `.env` out. The agent
   is told that such files are closed, so it should say so instead of "not found". The IDE
   sees what a search found, but not before Claude Code does.
+- **Your own changes.** You can open and change such a file in the IDE. The agent then sees
+  in its list of changes that the file has one, but not its text.
+- **Beamtalk code in a closed folder.** `deny_read` is about files. The classes in them are
+  part of the running program, where the agent can read them.
 - **Copies.** A key in another file, or in the program's state, is not recognized.
 - **Capitals.** Don't count on `SERVER.PEM` being recognized.
 
 ## What undo can't take back
 
-Undo takes back changes to methods and classes. It doesn't take back what code did
+Undo takes back changes to methods, classes and files. It doesn't take back what code did
 when it ran: a deleted file stays deleted, and objects keep what they did in the meantime.
 A new class that the agent only defined by running its definition isn't in *Changes* either,
 as when you do it. The line under the answer names it: *Also defined Foo, which Undo leaves*.

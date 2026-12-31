@@ -381,6 +381,33 @@ ops() ->
             change,
             <<"Replace a class's comment; `comment` is plain text without the `///`.">>
         ),
+        %% A text file of the project that isn't code (BT-7490). Reading one isn't `read`: an
+        %% Observer gets no files of the project but the two of `project-text`.
+        e(
+            <<"read-file">>,
+            beamtalk_repl_ops_edit,
+            [<<"path">>],
+            [],
+            workspace,
+            change,
+            <<"The text of a project file, with its unsaved change, and its `version`.">>
+        ),
+        e(
+            <<"save-file">>,
+            beamtalk_repl_ops_edit,
+            [<<"path">>],
+            [
+                <<"text">>,
+                <<"old_text">>,
+                <<"new_text">>,
+                <<"base_version">>,
+                <<"author">>,
+                <<"author_kind">>
+            ],
+            workspace,
+            change,
+            <<"Change a project file that isn't code; `flush` writes it. `text`, or `old_text` with `new_text`.">>
+        ),
         e(
             <<"revert-method">>,
             beamtalk_repl_ops_edit,

@@ -29,7 +29,8 @@ here against `project_root/0`.
     resolve_entry/2,
     project_root/0,
     project_file/1,
-    project_files/1
+    project_files/1,
+    in_project/1
 ]).
 
 -define(IS_LETTER(L), ((L >= $a andalso L =< $z) orelse (L >= $A andalso L =< $Z))).
@@ -90,6 +91,20 @@ project_files(Paths) ->
             beamtalk_workspace_file:listed_paths(Root, [from_root(Root, P) || P <- AbsPaths]);
         {error, _} ->
             AbsPaths
+    end.
+
+-doc "The absolute name `File` as a path of the project with `/`, or as it is when it isn't in it.".
+-spec in_project(binary()) -> binary().
+in_project(File) ->
+    maybe
+        {ok, Root} ?= project_root(),
+        {ok, [_ | _] = Parts} ?=
+            beamtalk_workspace_file:relative_parts(
+                beamtalk_native_text:to_native(Root), beamtalk_native_text:to_native(File)
+            ),
+        unicode:characters_to_binary(lists:join("/", Parts))
+    else
+        _ -> File
     end.
 
 -spec from_root(file:filename(), file:filename()) -> file:filename().

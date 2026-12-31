@@ -159,6 +159,7 @@ defmodule BtAttachWeb.Live.Next.EventsTest do
        {"toggle_running", %{"key" => "/Counter"}}
      ]},
     {"/next/changes", @changes},
+    {"/next/file/new.md", [{"edit", %{"what" => "file"}}, {"accept", %{"source" => "New."}}]},
     {"/next/tests", @tests},
     {"/next/transcript", [{"settings", %{}}]}
   ]

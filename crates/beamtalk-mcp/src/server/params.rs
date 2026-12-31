@@ -23,7 +23,7 @@ pub struct EvaluateParams {
     #[schemars(description = "Answer each statement's value")]
     pub trace: Option<bool>,
     /// Per-call limit on how long to wait for the evaluation, in seconds.
-    #[schemars(description = "Default 30, then it is interrupted")]
+    #[schemars(description = "Default 30")]
     pub timeout_secs: Option<u64>,
 }
 
@@ -86,7 +86,7 @@ pub struct DocsParams {
     #[schemars(description = "Give this or erlang_module")]
     pub class: Option<String>,
     /// Erlang module name to get documentation for.
-    #[schemars(description = "E.g. \"lists\"")]
+    #[schemars(description = "")]
     pub erlang_module: Option<String>,
     /// Optional selector to get docs for a specific method or function.
     #[schemars(description = "One method or function only")]
@@ -314,7 +314,7 @@ pub struct ListPackagesParams {
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct PackageClassesParams {
     /// Name of the package to list classes for (e.g. "stdlib").
-    #[schemars(description = "E.g. \"stdlib\"")]
+    #[schemars(description = "")]
     pub package: String,
 }
 
@@ -339,9 +339,7 @@ pub struct PrecheckMethodParams {
     #[schemars(description = "")]
     pub selector: String,
     /// Pending method source as a String value.
-    #[schemars(
-        description = "The whole method, header included (\"withdraw: amount => ...\"). For a unary selector the part after \"=>\" is enough."
-    )]
+    #[schemars(description = "Whole, header included: \"withdraw: amount => ...\".")]
     pub body: String,
 }
 
@@ -369,7 +367,7 @@ pub struct SaveMethodParams {
     pub selector: String,
     /// Method source as a String value.
     #[schemars(
-        description = "The whole method, header included (\"withdraw: amount => ...\"). For a unary selector the part after \"=>\" is enough. A `///` comment or `@expect` that you leave out stays, except in a whole method with base_version."
+        description = "Whole, header included: \"withdraw: amount => ...\". A `///` comment or `@expect` that you leave out stays, except in a whole method with base_version."
     )]
     pub body: String,
     /// Which side of the class the method belongs to.
@@ -379,7 +377,7 @@ pub struct SaveMethodParams {
     /// The version of the method that the edit started from.
     #[serde(default)]
     #[schemars(
-        description = "Version from read_method or the last save (\"none\" for a new method). If the method has changed since, nothing is saved."
+        description = "From read_method or the last save (\"none\" for a new method). Refused if the method has changed since"
     )]
     pub base_version: Option<String>,
 }
@@ -422,6 +420,39 @@ pub struct ChangeClassCommentParams {
     pub base_version: String,
 }
 
+/// Parameters for the `read_file` MCP tool.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct ReadFileParams {
+    /// Path of the file, relative to the project root.
+    #[schemars(description = "")]
+    pub path: String,
+    /// The line to start at, counted from 1.
+    #[serde(default)]
+    #[schemars(description = "")]
+    pub from_line: Option<usize>,
+}
+
+/// Parameters for the `change_file` MCP tool.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct ChangeFileParams {
+    /// Path of the file, relative to the project root.
+    #[schemars(description = "")]
+    pub path: String,
+    /// The passage that `new_text` replaces.
+    #[serde(default)]
+    #[schemars(
+        description = "A passage that is there once. Without it new_text is the whole file"
+    )]
+    pub old_text: Option<String>,
+    /// The text of the passage, or of the whole file.
+    #[schemars(description = "")]
+    pub new_text: String,
+    /// The version that `read_file` answered.
+    #[serde(default)]
+    #[schemars(description = "From read_file; not for a new file")]
+    pub base_version: Option<String>,
+}
+
 /// Parameters for the `try_method` MCP tool (ADR 0082 Phase 3).
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct TryMethodParams {
@@ -432,9 +463,7 @@ pub struct TryMethodParams {
     #[schemars(description = "")]
     pub selector: String,
     /// Method source as a String value.
-    #[schemars(
-        description = "The whole method, header included (\"withdraw: amount => ...\"). For a unary selector the part after \"=>\" is enough. A `///` comment or `@expect` that you leave out stays."
-    )]
+    #[schemars(description = "Whole, header included: \"withdraw: amount => ...\".")]
     pub body: String,
     /// Which side of the class the method belongs to.
     #[serde(default)]
@@ -450,9 +479,7 @@ pub struct SaveClassParams {
     pub source: String,
     /// Target path for the new class file, relative to the project root
     /// (e.g. `"src/greeter.bt"`).
-    #[schemars(
-        description = "New file in the project, named after the class, e.g. \"src/greeter.bt\""
-    )]
+    #[schemars(description = "New file named after the class, e.g. \"src/greeter.bt\"")]
     pub path: String,
 }
 
@@ -470,7 +497,7 @@ pub struct RemoveMethodParams {
     pub selector: String,
     /// Optional fallback expression evaluated instead of raising when the
     /// selector is not defined locally (a `selector_not_found` reply, BT-5802).
-    #[schemars(description = "Beamtalk code to run when the class itself has no such method")]
+    #[schemars(description = "Beamtalk code to run if the class itself has none")]
     pub if_absent: Option<String>,
 }
 
@@ -531,8 +558,6 @@ pub struct FlushParams {
     /// Must be `true` to also apply pending `remove-class`
     /// (destructive, file-deleting) entries; omitted or `false` flushes only
     /// Tier 1 (patches, new-class, remove-method) exactly as before.
-    #[schemars(
-        description = "true also applies class removals (deletes the .bt file) and renames (moves and rewrites files); otherwise they are skipped"
-    )]
+    #[schemars(description = "Also apply class removals (deletes the .bt file) and renames")]
     pub confirm_destructive: Option<bool>,
 }

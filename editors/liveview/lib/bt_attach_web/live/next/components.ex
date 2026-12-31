@@ -319,13 +319,19 @@ defmodule BtAttachWeb.Live.Next.Components do
 
   attr :lines, :list, required: true, doc: "`Changes.diff_lines/1` lines"
   attr :label, :string, required: true
+  attr :plain, :boolean, default: false, doc: "whether it isn't Beamtalk, so has no colours"
 
   def diff(assigns) do
     ~H"""
-    <div class="bt-code diff" role="group" aria-label={@label}>
+    <div class={["bt-code diff", @plain && "other"]} role="group" aria-label={@label}>
       <%= for line <- @lines do %>
         <div :if={line.kind == :hunk} class="gap">Further down</div><div
-          :if={line.kind != :hunk}
+          :if={line.kind == :note}
+          class="gap"
+        >
+          ({line.text})
+        </div><div
+          :if={line.kind not in [:hunk, :note]}
           class={["ln", line.kind]}
           data-side={line.kind}
           style={"--i:#{line.indent}"}

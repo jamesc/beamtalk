@@ -38,6 +38,25 @@ defmodule BtAttachWeb.Live.Next.ReviewTest do
   defp code(changes), do: Review.sort(changes, @rows).code
   defp kinds(changes), do: changes |> code() |> Enum.map(& &1.kind)
 
+  test "what the workspace says about a difference stays in it" do
+    kinds = &Enum.map(Changes.diff_lines(&1), fn line -> {line.kind, line.text} end)
+
+    assert kinds.("@@ line 9 @@\n+ a\n@@ line 20 @@\n+ b\n@@ 7 more lines are not shown @@\n") ==
+             [add: "a", hunk: "@@ line 20 @@", add: "b", note: "7 more lines are not shown"]
+
+    assert kinds.("@@ the line break at the end is gone @@\n") ==
+             [note: "the line break at the end is gone"]
+
+    assert kinds.("+ @@ 1 more line is not shown @@\n") == [add: "@@ 1 more line is not shown @@"]
+  end
+
+  test "what doesn't show is spelled out" do
+    texts = &Enum.map(Changes.diff_lines(&1), fn line -> line.text end)
+    assert texts.("+ a\u202Eb\u200B\n  c\r\n") == ["a⟨U+202E⟩b⟨U+200B⟩", "c⟨U+000D⟩"]
+    # A file from Windows has one at each line.
+    assert texts.("- a\r\n+ b\r\n") == ["a", "b"]
+  end
+
   test "one change is just that change" do
     assert [%{kind: :one, below: 0}] = code([change("Order", "total")])
     assert Review.sort([change("OrderTest", "testA")], @rows).code == []

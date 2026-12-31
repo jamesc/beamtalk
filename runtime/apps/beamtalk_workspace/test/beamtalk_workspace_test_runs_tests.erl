@@ -483,12 +483,16 @@ own_program(#{temp := Temp} = Workspace) ->
             "  testGone => self deny: ((Erlang erlang) function_exported: #'bt@bt7497@gone' ",
             "name: #there arity: 0)\n"
         ]),
+        %% Only the workspace knows that this file isn't saved.
+        Notes = #{<<"path">> => <<"notes.md">>, <<"text">> => <<"new\n">>},
+        {value, _} = beamtalk_repl_ops_edit:handle_term(<<"save-file">>, Notes, msg(), self()),
         ?assertMatch(
             #{
                 <<"program">> := <<"own">>,
                 <<"state">> := <<"finished">>,
                 <<"passed">> := 2,
-                <<"failed">> := 0
+                <<"failed">> := 0,
+                <<"unsaved_files">> := [<<"notes.md">>]
             },
             run(#{<<"class">> => <<"Bt7497OwnTest">>, <<"program">> => <<"own">>})
         ),

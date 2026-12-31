@@ -21,6 +21,90 @@ defmodule BtAttach.Agent.PermissionTest do
     assert decide("mcp__beamtalk__save_method", :auto) == :allow
   end
 
+  describe "files" do
+    defp file(tool, kind, mode, may, allowed \\ []),
+      do: file(tool, kind, mode, may, allowed, %{"path" => "a"})
+
+    defp file(tool, kind, mode, may, allowed, input) do
+      request = %{"tool_name" => "mcp__beamtalk__" <> tool, "tool_input" => input}
+      request = if kind, do: Map.put(request, :file, kind), else: request
+      Permission.decide(request, mode, MapSet.new(allowed), @reading, [], may)
+    end
+
+    test "a harmless one is like any other change" do
+      ask = {:ask, "change_file"}
+
+      for {may, in_ask, in_auto} <- [
+            {%{}, ask, :allow},
+            {%{"files" => :allow}, :allow, :allow},
+            {%{"files" => :unknown}, ask, ask}
+          ] do
+        assert file("change_file", :harmless, :ask, may) == in_ask
+        assert file("change_file", :harmless, :auto, may) == in_auto
+        assert file("change_file", :harmless, :ask, may, ["change_file"]) == :allow
+      end
+
+      assert {:deny, _} = file("change_file", :harmless, :auto, %{"files" => :off})
+    end
+
+    test "a special one always asks, until its own key says otherwise" do
+      for kind <- [:running_files, :beamtalk_toml] do
+        key = to_string(kind)
+        allowed = ["change_file", key]
+
+        for mode <- [:ask, :auto, :wary],
+            may <- [%{}, %{"files" => :allow}, %{key => :unknown}],
+            do: assert(file("change_file", kind, mode, may, allowed) == {:ask, key})
+
+        assert Permission.once?(key)
+
+        # Then it is like any other file.
+        may = %{key => :allow}
+        assert file("change_file", kind, :ask, may) == {:ask, "change_file"}
+        assert file("change_file", kind, :auto, may) == :allow
+        assert file("change_file", kind, :ask, Map.put(may, "files", :allow)) == :allow
+
+        for may <- [%{key => :off, "files" => :allow}, %{key => :allow, "files" => :off}] do
+          assert {:deny, reason} = file("change_file", kind, :auto, may, allowed)
+          assert Permission.refused?(reason)
+          assert Permission.off?("change_file", kind, may)
+        end
+
+        refute Permission.off?("change_file", :harmless, %{key => :off})
+      end
+
+      refute Permission.once?("change_file")
+      refute Permission.once?(:code)
+    end
+
+    test "without a word on what the file is, it is the strictest" do
+      may = %{"files" => :allow}
+      assert file("change_file", nil, :auto, may) == {:ask, "running_files"}
+      assert {:deny, _} = file("read_file", nil, :auto, may)
+    end
+
+    test "closed files are refused, and reading any other is allowed" do
+      for tool <- ~w(read_file change_file), mode <- [:ask, :auto] do
+        all = Map.new(~w(files running_files), &{&1, :allow})
+        assert {:deny, reason} = file(tool, :closed, mode, all, [tool])
+        assert Permission.refused?(reason)
+      end
+
+      for kind <- [:harmless, :running_files, :beamtalk_toml],
+          mode <- [:ask, :auto, :wary],
+          do: assert(file("read_file", kind, mode, %{"files" => :off}) == :allow)
+    end
+
+    test "an input that the tool doesn't have is refused" do
+      for tool <- ~w(read_file change_file) do
+        input = %{"path" => "a", "force" => true}
+        assert {:deny, reason} = file(tool, :harmless, :auto, %{}, [], input)
+        assert reason =~ "force"
+        assert {:deny, _} = file(tool, :harmless, :auto, %{}, [], "a")
+      end
+    end
+  end
+
   test "for class comments the settings decide, too" do
     request = %{
       "tool_name" => "mcp__beamtalk__change_class_comment",

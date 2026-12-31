@@ -43,6 +43,13 @@ defmodule BtAttach.Agent.Guide do
   @most_links 40
   @most_way 200
   @most_time 1_500
+  @limits %{names: @most_names, files: @most_files, steps: @most_steps}
+
+  # Where an agent looks for such a text by itself, whichever program it is. And the limits
+  # for finding every file that one of them brings in: more, as nothing of it is sent.
+  @starts ~w(AGENTS.md CLAUDE.md CLAUDE.local.md GEMINI.md .claude/CLAUDE.md)
+  @far %{names: 2_000, files: 300, steps: 50}
+  @far_bytes 2_000_000
 
   @typedoc """
   `files` are those that go along, the guide itself first. `left_out` has a sentence for each
@@ -113,10 +120,10 @@ defmodule BtAttach.Agent.Guide do
       case file(root, name, closed) do
         {:ok, path} ->
           guide
-          |> Map.merge(%{problem: nil, room: @most, seen: MapSet.new([path])})
-          |> Map.put(:names, MapSet.new([name]))
+          |> Map.merge(walk(@most, @limits))
+          |> Map.merge(%{seen: MapSet.new([path]), names: MapSet.new([name])})
           |> take(root, name, path, 0, closed)
-          |> Map.drop([:room, :seen, :names])
+          |> Map.drop([:room, :seen, :names, :limits, :far?])
           |> Map.update!(:files, &Enum.reverse/1)
           |> Map.update!(:left_out, &(&1 |> Enum.reverse() |> Enum.uniq()))
           |> checked()
@@ -128,6 +135,117 @@ defmodule BtAttach.Agent.Guide do
       _ -> nil
     end
   end
+
+  # What a walk from one file to the next keeps. `far?` is whether it met a limit.
+  defp walk(room, limits) do
+    empty = MapSet.new()
+    %{problem: nil, room: room, seen: empty, names: empty, limits: limits, far?: false}
+  end
+
+  @doc """
+  The files that the project's texts for agents bring in with an `@`, and those texts
+  themselves, as paths of the project. A name that has no file yet is among them: who makes
+  one writes into the text. `:unsure` when that can't be said in full, as when a text is
+  very long.
+
+  The texts are looked for in the top folder and in the folders on the way to `path`: a
+  program reads those of a folder when it works on a file there. What one in another folder
+  brings in isn't found.
+  """
+  @spec brought_in(Path.t(), String.t()) :: {:ok, [String.t()]} | :unsure
+  def brought_in(project, path \\ "") do
+    with {:ok, root} <- real(project) do
+      none = ClosedFiles.patterns([])
+      start = Map.merge(%{files: [], left_out: [], cut: false}, walk(@far_bytes, @far))
+      start = Map.put(start, :tops, Enum.uniq([root, Path.expand(project)]))
+
+      walked =
+        for folder <- folders(path),
+            text <- @starts,
+            name = Path.join(folder, text),
+            there?(Path.join(root, name)),
+            reduce: start do
+          walked ->
+            case file(root, name, none) do
+              {:ok, path} ->
+                walked = %{walked | names: MapSet.put(walked.names, name)}
+                walked = %{walked | seen: MapSet.put(walked.seen, path)}
+                take(walked, root, name, path, 0, none)
+
+              {:error, _} ->
+                %{walked | far?: true}
+            end
+        end
+
+      places = for path <- walked.seen, {:ok, name} <- [below(root, path)], do: name
+      names = Enum.map(walked.names, &in_project(root, &1))
+      if walked.cut or walked.far?, do: :unsure, else: {:ok, Enum.uniq(places ++ names)}
+    else
+      _ -> :unsure
+    end
+  end
+
+  # As many names as are looked at in folders whose name begins with a dot, and how deep.
+  @most_names 2_000
+  @deep 3
+
+  @doc """
+  Whether a link in a folder whose name begins with a dot leads to the file `path` of the
+  project, or to a folder it is in: `.claude/commands` can be one to `tools/commands`. Those
+  folders are looked for as the texts of `brought_in/2`. `:unsure` when there is too much in
+  them to say.
+  """
+  @spec link_leads_to?(Path.t(), String.t()) :: boolean() | :unsure
+  def link_leads_to?(project, path) do
+    with {:ok, root} <- real(project) do
+      starts =
+        for folder <- folders(path),
+            {:ok, names} <- [File.ls(Path.join(root, folder))],
+            "." <> _ = name <- names,
+            name != ".git",
+            do: Path.join([root, folder, name])
+
+      case links(starts, @deep, @most_names, []) do
+        :unsure ->
+          :unsure
+
+        targets ->
+          file = Path.split(Path.join(root, path))
+          # Capitals say nothing on a Mac.
+          fold = &Enum.map(&1, fn part -> :string.casefold(part) end)
+          Enum.any?(targets, &List.starts_with?(fold.(file), fold.(Path.split(&1))))
+      end
+    else
+      _ -> :unsure
+    end
+  end
+
+  # Where the links among `paths`, and in the folders among them, lead to.
+  defp links(paths, _deep, left, _found) when length(paths) > left, do: :unsure
+  defp links([], _deep, _left, found), do: found
+
+  defp links(paths, deep, left, found) do
+    kinds = for path <- paths, {:ok, %{type: type}} <- [File.lstat(path)], do: {type, path}
+    targets = for {:symlink, path} <- kinds, {:ok, target} <- [real(path)], do: target
+
+    inside =
+      for {:directory, path} <- kinds,
+          deep > 1,
+          {:ok, names} <- [File.ls(path)],
+          name <- names,
+          do: Path.join(path, name)
+
+    links(inside, deep - 1, left - length(paths), targets ++ found)
+  end
+
+  defp folders(path) do
+    parts = path |> Path.split() |> Enum.drop(-1)
+    ["" | Enum.scan(parts, &Path.join(&2, &1))]
+  end
+
+  # Also when the text has the whole path of the file.
+  defp in_project(root, name),
+    do: with({:error, :outside} <- below(root, name), do: name, else: ({:ok, name} -> name))
 
   # The guide itself couldn't be taken, and its reason is the only one there is.
   defp checked(%{files: [], left_out: [why | _]} = guide),
@@ -157,26 +275,59 @@ defmodule BtAttach.Agent.Guide do
             cut: guide.cut or cut?
         }
 
-        text
-        |> pointed()
-        |> Enum.reduce(guide, &follow(&2, root, name, &1, steps + 1, closed))
+        if endless?(guide, text),
+          do: %{guide | far?: true},
+          else:
+            text
+            |> named(guide, name)
+            |> Enum.reduce(guide, &follow(&2, root, &1, steps + 1, closed))
 
       {:error, why} ->
         leave_out(guide, name, why)
     end
   end
 
-  # `to` is what stands behind an `@`. Most of the time that is a file, but it can be anything.
-  defp follow(guide, root, from, to, steps, closed) do
-    name = beside(from, to)
+  # A name that long is none, and to look for all that it could be would take the memory.
+  defp endless?(guide, text),
+    do: Map.has_key?(guide, :tops) and text =~ ~r/@(?:\\\s|[^\s]){1000}/u
 
+  # What stands behind an `@`, as paths. Most of the time that is a file, but it can be
+  # anything.
+  defp named(text, %{tops: tops} = guide, from) do
+    text
+    |> maybe_pointed()
+    |> Stream.flat_map(&(&1 |> in_tops(from, tops) |> List.wrap()))
+    |> Stream.uniq()
+    |> Enum.take(guide.limits.names + 1)
+  end
+
+  defp named(text, guide, from),
+    do: text |> pointed(guide.limits.names + 1) |> Enum.map(&beside(from, &1))
+
+  # The path in the project of what a text in the file `from` points to, or nil if it leads
+  # out of it.
+  defp in_tops(to, from, [root | _] = tops) do
+    to = if to =~ ~r/\A~\//, do: Path.expand(to), else: to
+    whole = to |> Path.expand(Path.join(root, Path.dirname(from)))
+
+    Enum.find_value(tops, fn top ->
+      size = byte_size(top) + 1
+
+      with <<start::binary-size(^size), rest::binary>> when rest != "" <- whole,
+           true <- String.downcase(start) == String.downcase(top <> "/"),
+           do: rest,
+           else: (_ -> nil)
+    end)
+  end
+
+  defp follow(guide, root, name, steps, closed) do
     cond do
       name in guide.names ->
         guide
 
-      MapSet.size(guide.names) > @most_names ->
+      MapSet.size(guide.names) > guide.limits.names ->
         more = "Other files that it names are left out: there are too many"
-        %{guide | left_out: [more | guide.left_out]}
+        %{guide | left_out: [more | guide.left_out], far?: true}
 
       true ->
         follow_new(%{guide | names: MapSet.put(guide.names, name)}, root, name, steps, closed)
@@ -190,8 +341,8 @@ defmodule BtAttach.Agent.Guide do
           path in guide.seen ->
             guide
 
-          steps > @most_steps or MapSet.size(guide.seen) >= @most_files ->
-            leave_out(guide, name, "too many files point to others")
+          steps > guide.limits.steps or MapSet.size(guide.seen) >= guide.limits.files ->
+            leave_out(%{guide | far?: true}, name, "too many files point to others")
 
           true ->
             guide = %{guide | seen: MapSet.put(guide.seen, path)}
@@ -199,6 +350,10 @@ defmodule BtAttach.Agent.Guide do
         end
 
       # A name of a person, a package or a decorator has an `@`, too.
+      {:error, :none} when is_map_key(guide, :tops) ->
+        # Nothing is there yet, and behind a link it would get another name than this one.
+        if linked?(root, name), do: %{guide | far?: true}, else: guide
+
       {:error, :none} ->
         if String.ends_with?(name, ".md"),
           do: leave_out(guide, name, "there is no such file"),
@@ -207,6 +362,13 @@ defmodule BtAttach.Agent.Guide do
       {:error, why} ->
         leave_out(guide, name, why)
     end
+  end
+
+  defp linked?(root, name) do
+    name
+    |> Path.split()
+    |> Enum.scan(root, &Path.join(&2, &1))
+    |> Enum.any?(&match?({:ok, %File.Stat{type: :symlink}}, File.lstat(&1)))
   end
 
   defp leave_out(guide, name, why),
@@ -410,7 +572,7 @@ defmodule BtAttach.Agent.Guide do
   defp sent(text), do: text |> Quoted.lines() |> Enum.map(&(byte_size(&1) + 5)) |> Enum.sum()
 
   # What stands behind an `@` at the start of a word, outside of code.
-  defp pointed(text) do
+  defp pointed(text, most) do
     text = Regex.replace(~r/^ {0,3}(`{3,}|~{3,}).*?(^ {0,3}\1|\z)/msu, text, "")
     text = Regex.replace(~r/`[^`]*`/u, text, "")
 
@@ -422,7 +584,32 @@ defmodule BtAttach.Agent.Guide do
       Regex.run(~r/\A.*[^.,;:!?)\]]/su, to) || []
     end)
     |> Enum.uniq()
-    |> Enum.take(@most_names + 1)
+    |> Enum.take(most)
+  end
+
+  # Everything that a program could take for such a name, also in code: it isn't known how
+  # each of them reads a text. One too many only means a question more.
+  defp maybe_pointed(text) do
+    quoted = for [_, name] <- Regex.scan(~r/@"([^"\n]{1,1000})"/u, text), do: name
+
+    ~r/@((?:\\\s|[^\s])+)/u
+    |> Regex.scan(text, capture: :all_but_first)
+    |> Stream.flat_map(fn [run] ->
+      # `r@v2.md` is one name, and `@a.md,@b.md` are two.
+      parts = String.split(run, "@")
+      for from <- 0..(length(parts) - 1), do: parts |> Enum.drop(from) |> Enum.join("@")
+    end)
+    |> Stream.flat_map(fn to ->
+      to = Regex.replace(~r/\\(\s)/u, to, "\\1")
+
+      for cut <- [~r/\z/, ~r/#.*/s, ~r/["'`<>@#].*/su, ~r/[,;()\[\]{}|*].*/su],
+          to = Regex.replace(cut, to, "", global: false),
+          to <- [to, Regex.replace(~r/[\p{P}\p{S}]+\z/u, to, "")],
+          to <- [to, String.replace(to, "\\", "/")],
+          to != "",
+          do: to
+    end)
+    |> Stream.concat(quoted)
   end
 
   # ── For the agent ───────────────────────────────────────────────────────────

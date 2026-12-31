@@ -40,6 +40,11 @@
     "why": "method excision (ADR 0112, BT-3187) - the owning file still exists, so an ordinary patch"
   },
   {
+    "wire": "file",
+    "rust_variant": "Patch",
+    "why": "a file of the project that is no code, such as README.md (BT-7490) - whole-document TextEdit"
+  },
+  {
     "wire": "unknown",
     "rust_variant": "Patch",
     "why": "kind() is an open enum (ADR 0082) - an unrecognised value degrades to an ordinary patch, never a hard error"

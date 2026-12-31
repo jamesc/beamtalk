@@ -29,6 +29,7 @@ defmodule BtAttachWeb.Live.Next.Code do
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.Next.TestFiles
   alias BtAttachWeb.Live.Next.Tests
+  alias BtAttachWeb.Live.Next.Texts
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.Warnings
 
@@ -64,7 +65,7 @@ defmodule BtAttachWeb.Live.Next.Code do
       alias: nil,
       # The page of a package (`Packages.show/2`).
       package: nil,
-      # The page of the project's README or AGENTS.md (`Texts.show/2`).
+      # The page of a file that isn't code (`Texts.show/2`, `Texts.show_file/2`).
       text: nil,
       method_filter: "",
       inherited: false,
@@ -762,6 +763,8 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   # Where a key has the side of a method, for the comment of the class.
   @comment "comment"
+  # And for a file of the project, which has its path in place of a class.
+  @file_of "file"
 
   # The version the workspace gives a method that the class does not have.
   @no_method "none"
@@ -797,6 +800,10 @@ defmodule BtAttachWeb.Live.Next.Code do
       )
       when is_binary(version),
       do: open_editor(socket, {class, @comment, nil}, page.doc || "", version)
+
+  def edit(%{assigns: %{text: %{path: path, source: text, version: version}}} = socket, "file")
+      when is_binary(version),
+      do: open_editor(socket, {path, @file_of, nil}, text, version)
 
   def edit(socket, _what), do: socket
 
@@ -837,7 +844,7 @@ defmodule BtAttachWeb.Live.Next.Code do
         "version" => version,
         "text" => text
       })
-      when is_binary(class) and side in ["instance", "class", @comment] and
+      when is_binary(class) and side in ["instance", "class", @comment, @file_of] and
              (is_binary(selector) or is_nil(selector)) and is_binary(base) and
              (is_binary(version) or is_nil(version)) and is_binary(text) do
     draft = %{base: base, version: version, text: text}
@@ -887,6 +894,23 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   def comment_instead(_assigns), do: nil
 
+  @doc "The open edit when it is of the file on the page, else `nil`."
+  def file_edit(%{key: {path, @file_of, _}} = editing, %{path: path}), do: editing
+  def file_edit(_editing, _text), do: nil
+
+  @doc "Whether something was typed for the file `path` and not accepted."
+  def file_draft?(drafts, path), do: typed?(drafts[{path, @file_of, nil}])
+
+  @doc "As `comment_instead/1`, for the text of a file."
+  def file_instead(%{editing: %{key: {path, @file_of, _} = key}, drafts: drafts, text: text}) do
+    with %{path: ^path, version: now} when is_binary(now) <- text,
+         %{version: version} when version != now <- drafts[key],
+         do: %{lines: SourceLines.split(text.text), version: now},
+         else: (_ -> nil)
+  end
+
+  def file_instead(_assigns), do: nil
+
   def cancel_edit(%{assigns: %{editing: %{key: key}}} = socket) do
     socket |> assign(editing: nil, edit_error: nil) |> change_drafts(&Map.delete(&1, key))
   end
@@ -899,6 +923,9 @@ defmodule BtAttachWeb.Live.Next.Code do
   def leave_editor(%{assigns: %{editing: %{key: key}, page: page, method: method}} = socket) do
     here? =
       case key do
+        {path, @file_of, nil} ->
+          match?(%{path: ^path}, socket.assigns.text)
+
         {class, _side, nil} ->
           match?(%{name: ^class}, page)
 
@@ -920,16 +947,22 @@ defmodule BtAttachWeb.Live.Next.Code do
 
       label =
         case side do
+          @file_of -> class
           @comment -> "Comment of #{class}"
           "class" -> "#{class} class » #{name}"
           _instance -> "#{class} » #{name}"
         end
 
-      to = if selector, do: Paths.method(class, side, selector), else: Paths.class(class)
+      to = place(class, side, selector)
       key = draft_key({class, side, selector})
       %{key: key, class: class, label: label, to: to, text: text}
     end
   end
+
+  @doc "The page of what was edited."
+  def place(path, @file_of, _selector), do: Paths.file(path)
+  def place(class, _side, nil), do: Paths.class(class)
+  def place(class, side, selector), do: Paths.method(class, side, selector)
 
   @doc """
   What was typed for the methods of `class`, and not accepted, goes on under `name`.
@@ -940,7 +973,7 @@ defmodule BtAttachWeb.Live.Next.Code do
     |> assign(editing: nil, edit_error: nil)
     |> change_drafts(fn drafts ->
       Enum.reduce(drafts, drafts, fn
-        {{^class, side, selector} = old, draft}, acc ->
+        {{^class, side, selector} = old, draft}, acc when side != @file_of ->
           new = {name, side, selector}
 
           if typed?(draft) and not typed?(acc[new]),
@@ -1050,6 +1083,32 @@ defmodule BtAttachWeb.Live.Next.Code do
           other ->
             {:refused, assign(socket, :edit_error, error_text(other))}
         end
+    end
+  end
+
+  def accept(%{assigns: %{editing: %{key: {path, @file_of, nil} = key}}} = socket, text, over)
+      when is_binary(text) do
+    socket = keep_draft(socket, text)
+    version = over || socket.assigns.drafts[key].version
+
+    params = %{
+      path: path,
+      text: Texts.written(socket.assigns.text, text),
+      base_version: if(version != Texts.none(), do: version)
+    }
+
+    case Facade.dispatch(:save_file, params, RequestContext.build(socket)) do
+      {:ok, _path} ->
+        {:saved, path, @file_of, nil, accepted(socket, key)}
+
+      {:error, reason} when elem(reason, 1) == :stale_edit ->
+        # As for the comment of a class.
+        socket = socket |> assign(:edit_error, nil) |> Texts.show_file(path)
+        why = if file_instead(socket.assigns), do: nil, else: error_text({:error, reason})
+        {:refused, assign(socket, :edit_error, why)}
+
+      other ->
+        {:refused, assign(socket, :edit_error, error_text(other))}
     end
   end
 

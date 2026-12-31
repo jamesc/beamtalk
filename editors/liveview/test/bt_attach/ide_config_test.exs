@@ -370,6 +370,11 @@ defmodule BtAttach.IdeConfigTest do
 
       assert IdeConfig.agent_rights(tmp <> ".missing") == ask
 
+      each = Enum.map_join(Map.keys(ask), &"#{&1} = \"off\"\n")
+
+      assert IdeConfig.agent_rights(write!(tmp, "[agent.may]\n" <> each)) ==
+               Map.new(ask, fn {key, _} -> {key, :off} end)
+
       # What it says can't be known, and could be an "off".
       for text <- [
             "[agent.may]\nfiles = off\n",

@@ -2130,6 +2130,48 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
+  The text of the project's file `path` with its unsaved change (BT-7490, `read-file`), the
+  `version` that `save_file/4` takes, and whether a change of it is unsaved. The workspace
+  refuses code and the files that it keeps closed.
+  """
+  @spec read_file(String.t()) ::
+          {:ok, %{path: String.t(), text: String.t(), version: String.t(), unsaved: boolean()}}
+          | {:error, term()}
+  def read_file(path) when is_binary(path) do
+    case dispatch_browse("read-file", %{"path" => path}) do
+      {:value, %{"path" => path, "text" => text, "version" => version} = reply} ->
+        {:ok, %{path: path, text: text, version: version, unsaved: reply["unsaved"] == true}}
+
+      other ->
+        edit_error(other)
+    end
+  end
+
+  @doc """
+  Give the project's file `path` the text `text`, or make the file (BT-7490, `save-file`). It
+  waits in memory until `flush/0` writes it. `base_version` is the version of the text the
+  edit started from, and `nil` for a file that isn't there; with another text there by now
+  it is refused as `stale_edit`.
+  """
+  @spec save_file(String.t(), String.t(), String.t() | nil, String.t()) ::
+          {:ok, String.t()} | {:error, term()}
+  def save_file(path, text, base_version, author)
+      when is_binary(path) and is_binary(text) and is_binary(author) and
+             (is_nil(base_version) or is_binary(base_version)) do
+    reply =
+      dispatch_browse(
+        "save-file",
+        %{"path" => path, "text" => text, "author" => author, "author_kind" => "human"}
+        |> maybe_put_param("base_version", base_version)
+      )
+
+    case reply do
+      {:value, %{"path" => path}} -> {:ok, path}
+      other -> edit_error(other)
+    end
+  end
+
+  @doc """
   Revert one pending in-memory change by its `(class, selector)` (ADR 0082
   Phase 5 `Workspace changes revert:`, BT-2293). This is the ChangeLog viewer's
   per-entry "revert" action: it undoes the most recent active entry for that
@@ -2181,7 +2223,8 @@ defmodule BtAttach.Workspace do
 
   Returns `{:ok, reverted, left, seqs}`: how many entries were undone, the targets
   that were left alone, and what `put_back_entries/1` takes. A target is a
-  `%{class, selector, reason}` map (`selector` is `nil` for a whole class). When a later edit is the reason, `edited_by` says whose it is:
+  `%{class, selector, reason}` map (`selector` is `nil` for a whole class, and
+  the `class` of a file is its path). When a later edit is the reason, `edited_by` says whose it is:
   "human" or "agent".
   """
   def revert_entries(seqs) when is_list(seqs) do
@@ -2211,7 +2254,9 @@ defmodule BtAttach.Workspace do
 
   defp targets_left(left) do
     for %{"class" => class, "selector" => selector, "reason" => reason} = left <- left do
-      target = %{class: class, selector: null_to_nil(selector), reason: reason}
+      # What was left can be a file, which has no class: its path is its name.
+      name = left["file"] || class
+      target = %{class: name, selector: null_to_nil(selector), reason: reason}
       if by = left["edited_by"], do: Map.put(target, :edited_by, by), else: target
     end
   end
@@ -2759,14 +2804,20 @@ defmodule BtAttach.Workspace do
   @entry_keys Map.new(
                 ~w(seq className selector kind side intent flushable authorKind sourceFile
                    orphan priorEpoch flushed active shadowed clean diff oldClass oldSelector files
-                   holdsAutoflush hiddenByTries turn loggedAt),
+                   holdsAutoflush hiddenByTries turn loggedAt file),
                 &{&1, String.to_atom(&1)}
               )
 
+  # A changed file has no class. Its path stands in for one, as what it is called.
   defp entry_from_wire(entry) when is_map(entry) do
-    for {key, value} <- entry, atom = Map.get(@entry_keys, key), into: %{} do
-      {atom, null_to_nil(value)}
-    end
+    entry =
+      for {key, value} <- entry, atom = Map.get(@entry_keys, key), into: %{} do
+        {atom, null_to_nil(value)}
+      end
+
+    if entry[:kind] in ["file", :file],
+      do: Map.put(entry, :className, entry[:file] || entry[:sourceFile] || ""),
+      else: entry
   end
 
   defp null_to_nil(:null), do: nil
@@ -3146,6 +3197,7 @@ defmodule BtAttach.Workspace do
   # surface (BT-2574). Unit-tested directly (no RPC).
   def pending_rows(entries) when is_list(entries) do
     agent_seqs = agent_seqs(entries)
+    file_seqs = file_seqs(entries)
     turns = Turns.of_methods(entries)
 
     # Autoflush is on and waits (ADR 0169 Decision 4).
@@ -3156,7 +3208,8 @@ defmodule BtAttach.Workspace do
     |> Enum.map(fn entry ->
       entry
       |> entry_to_row()
-      |> Map.put(:agent_seqs, Map.get(agent_seqs, entry[:className], []))
+      |> Map.put(:agent_seqs, Map.get(agent_seqs, owner(entry), []))
+      |> Map.put(:file_seqs, if(file?(entry), do: file_seqs[entry.className], else: []))
       |> Map.put(:holds_autoflush, holds_autoflush)
       |> Map.put(:hidden_with, hidden_with(entry))
       |> Map.put(:turns, Map.get(turns, Turns.key(entry), []))
@@ -3199,8 +3252,21 @@ defmodule BtAttach.Workspace do
 
     entries
     |> Enum.filter(&match?(%{active: true, authorKind: "agent"}, &1))
-    |> Enum.group_by(& &1.className, &with_it[&1.seq])
+    |> Enum.group_by(&owner/1, &with_it[&1.seq])
     |> Map.new(fn {class, seqs} -> {class, seqs |> List.flatten() |> Enum.uniq()} end)
+  end
+
+  # A class can have the name of a file, such as `LICENSE`.
+  defp owner(entry), do: {file?(entry), entry[:className]}
+
+  defp file?(entry), do: to_string(entry[:kind]) == "file"
+
+  # Every unsaved edit of a file, whoever made it. Undoing its row takes all of them back, so
+  # that the file is as it is on disk.
+  defp file_seqs(entries) do
+    entries
+    |> Enum.filter(&(file?(&1) and &1[:active] == true))
+    |> Enum.group_by(& &1.className, & &1.seq)
   end
 
   # The numbers that undo each unsaved entry, its own first.
