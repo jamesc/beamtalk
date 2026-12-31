@@ -186,14 +186,14 @@ The split is principled: **`Result` for expected/recoverable outcomes the API mo
 
 ### Error context: `Class` + selector vs Erlang MFA
 
-A wrapped `native:` error carries the Beamtalk `Class` and selector, so it reads `Stream` / `take:` rather than the backing `beamtalk_stream:take`:
+A wrapped `native:` error carries the Beamtalk `Class` and selector in its `class` and `selector` fields, not the backing `beamtalk_stream:take`. When the message says what value came, it names only the method:
 
 <!-- btskip: raises, as the comment says -->
 ```beamtalk
 (Stream from: 1) take: -1          // raises: `take:` got -1. Expected a non-negative Integer.
 ```
 
-Inline `(Erlang …)` FFI has a documented limitation: the proxy knows the Erlang MFA, not the Beamtalk class, so an inline-FFI error carries the `ErlangModule` context (e.g. `Type error in 'atom_to_list' on ErlangModule`). It is still structured — just less specific than a `native:` method's breadcrumb. Prefer `native:` for whole-class delegation precisely so errors name your class.
+Inline `(Erlang …)` FFI has a documented limitation: the proxy knows the Erlang MFA, not the Beamtalk class, so an inline-FFI error carries the `ErlangModule` context (e.g. `Type error in 'atom_to_list' on ErlangModule`). It is still structured — just less specific than a `native:` method's breadcrumb. Prefer `native:` for whole-class delegation precisely so that the error's `class` field holds your class.
 
 ## Native Stateless Objects — `native:` for `Object`
 

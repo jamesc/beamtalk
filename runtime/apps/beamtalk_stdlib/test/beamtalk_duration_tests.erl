@@ -268,6 +268,33 @@ shims_test() ->
     ?assertEqual(true, ms(1) =/= ms(2)).
 
 %%% ============================================================================
+%%% Time-parameter normaliser
+%%% ============================================================================
+
+%% A Duration is shown in the milliseconds that it stands for.
+call_timeout_says_what_came_test() ->
+    Hint = <<"Timeout must be an Integer or a Duration from 0 to 4294967295 ms, or #infinity">>,
+    [
+        begin
+            Message = <<"`withTimeout:` got ", Got/binary, ". ", Hint/binary, ".">>,
+            ?assertBtErrorMatch(
+                #beamtalk_error{
+                    kind = type_error,
+                    class = 'Actor',
+                    selector = 'withTimeout:',
+                    message = {beamtalk_string, Message},
+                    hint = {beamtalk_string, Hint}
+                },
+                beamtalk_duration:callTimeout(Timeout, 'Actor', 'withTimeout:')
+            )
+        end
+     || {Timeout, Got} <- [
+            {-1, <<"-1">>},
+            {beamtalk_duration:seconds(-1), <<"-1000">>}
+        ]
+    ].
+
+%%% ============================================================================
 %%% Integration — Timer accepts Duration
 %%% ============================================================================
 

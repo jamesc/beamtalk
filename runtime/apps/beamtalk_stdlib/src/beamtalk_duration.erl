@@ -137,11 +137,12 @@ callTimeout(Timeout, Class, Selector) ->
             infinity;
         Ms when is_integer(Ms), Ms >= 0, Ms =< ?MAX_TIMEOUT_MS ->
             Ms;
-        _ ->
+        Other ->
             beamtalk_error:raise_type_error(
                 Class,
                 Selector,
-                <<"Timeout must be an Integer or a Duration from 0 to 4294967295 ms, or #infinity">>
+                <<"Timeout must be an Integer or a Duration from 0 to 4294967295 ms, or #infinity">>,
+                #{got => Other}
             )
     end.
 

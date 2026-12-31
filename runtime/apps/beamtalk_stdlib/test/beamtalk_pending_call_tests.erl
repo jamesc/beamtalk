@@ -80,7 +80,10 @@ pending_call_test_() ->
         {"to_itself_by_any_name", fun to_itself_by_any_name/0},
         {"handle_holds_no_arguments", fun handle_holds_no_arguments/0},
         {"ask_refuses_what_is_no_message", fun ask_refuses_what_is_no_message/0},
-        {"ask_checks_before_it_sends", fun ask_checks_before_it_sends/0}
+        {"ask_checks_before_it_sends", fun ask_checks_before_it_sends/0},
+        {"ask_says_what_arguments_came", fun ask_says_what_arguments_came/0},
+        {"ask_says_what_message_name_came", fun ask_says_what_message_name_came/0},
+        {"ask_refuses_a_perform_without_a_name", fun ask_refuses_a_perform_without_a_name/0}
     ],
     [{spawn, Test} || Test <- Simple ++ reply_shapes() ++ death_notices() ++ unregistered_names()].
 
@@ -170,6 +173,65 @@ ask_checks_before_it_sends() ->
     %% White-box: nothing was noted that will never come.
     ?assertEqual({undefined, undefined}, {get(?BT_WAITS_KEY), get(?BT_QUESTIONS_KEY)}),
     ?assertEqual([], messages()),
+    gen_server:stop(pid(Actor)).
+
+ask_says_what_arguments_came() ->
+    Actor = actor(),
+    ?assertBtErrorMatch(
+        #beamtalk_error{
+            kind = type_error,
+            class = 'Actor',
+            selector = 'ask:then:withArguments:',
+            message =
+                {beamtalk_string,
+                    <<"`ask:then:withArguments:` got 3. The arguments must be a List.">>},
+            hint = {beamtalk_string, <<"The arguments must be a List">>}
+        },
+        ask(Actor, 'answered:', 3, park, [])
+    ),
+    gen_server:stop(pid(Actor)).
+
+ask_says_what_message_name_came() ->
+    Actor = actor(),
+    [
+        ?assertBtErrorMatch(
+            #beamtalk_error{
+                kind = type_error,
+                class = 'Actor',
+                selector = 'ask:then:',
+                message =
+                    {beamtalk_string,
+                        <<"`ask:then:` got a String. The message to ask with must be named by a Symbol.">>},
+                hint = {beamtalk_string, <<"The message to ask with must be named by a Symbol">>}
+            },
+            ask(Actor, 'answered:', [], Selector, Args)
+        )
+     || {Selector, Args} <- [
+            {'perform:', [{beamtalk_string, <<"park">>}]},
+            {'perform:withArguments:', [{beamtalk_string, <<"park">>}, []]}
+        ]
+    ],
+    gen_server:stop(pid(Actor)).
+
+%% Unwrapping `perform: #perform:` leaves a `perform:` that names nothing.
+ask_refuses_a_perform_without_a_name() ->
+    Actor = actor(),
+    [
+        ?assertBtErrorMatch(
+            #beamtalk_error{
+                kind = type_error,
+                class = 'Actor',
+                selector = 'ask:then:',
+                message = {beamtalk_string, <<"Type error in 'ask:then:' on Actor">>},
+                hint = {beamtalk_string, <<"The message to ask with must be named by a Symbol">>}
+            },
+            ask(Actor, 'answered:', [], Selector, Args)
+        )
+     || {Selector, Args} <- [
+            {'perform:', ['perform:']},
+            {'perform:withArguments:', ['perform:', 3]}
+        ]
+    ],
     gen_server:stop(pid(Actor)).
 
 %%% ----------------------------------------------------------------------

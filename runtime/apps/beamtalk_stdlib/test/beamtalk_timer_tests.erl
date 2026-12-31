@@ -1063,6 +1063,24 @@ later_checks_delay_name_and_arguments_test() ->
         ?assertNot(beamtalk_timer:cancel(Timer))
     end).
 
+later_says_what_delay_came_test() ->
+    in_actor(fun(Self) ->
+        ?assertBtErrorMatch(
+            #beamtalk_error{
+                kind = type_error,
+                class = 'Actor',
+                selector = 'after:',
+                message =
+                    {beamtalk_string,
+                        <<"`after:` got -1. Delay must be an Integer or a Duration from 0 to 4294967295 ms.">>},
+                hint =
+                    {beamtalk_string,
+                        <<"Delay must be an Integer or a Duration from 0 to 4294967295 ms">>}
+            },
+            beamtalk_timer:later(Self, -1, look, [])
+        )
+    end).
+
 later_is_only_for_the_actor_itself_test() ->
     in_actor(fun(Self) ->
         Timer = beamtalk_timer:later(Self, 60000, look, []),
