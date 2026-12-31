@@ -25,7 +25,7 @@
 #
 # - An agent ends its work with a `result` from `to`, or with a question.
 # - After the answer to a question the work isn't done again. An agent reads the answer and picks a way in `to`: the
-#   foreman, or in a part of build or ship the worker of that stage. The stage asks no second question, unless
+#   foreman, or in a part of build, verify or ship the worker of that stage. The stage asks no second question, unless
 #   the task comes back to it. An approval still comes. A way with `onlyAfter` is only open after the answer to that question, or
 #   to one of those.
 # - A way with `asSoonAs` is taken when Willow sees that it is so.
@@ -48,7 +48,8 @@
 # - An agent that can't go on, or has a question that isn't foreseen here, says `stuck`, at any stage. Then
 #   the task waits until a person has helped and lets it continue. The agent goes on where it was.
 # - Willow also asks the owner by itself: before a push, if the operator's settings want that, if the tokens are
-#   used up, if the same check has failed three times in a row, and if the foreman can't settle a result.
+#   used up, if the same check has failed three times in a row, if the foreman can't settle a result, and before a
+#   merge if something about it isn't certain.
 # - Willow tells each agent in which form to answer, so the prompts don't.
 # - `x-willow` holds what only Willow knows. Other tools ignore it.
 schemaVersion: "0.2.0"

@@ -108,6 +108,8 @@ push:
       - docs/development/architecture-principles.md
       - docs/development/common-tasks.md
       - docs/development/erlang-guidelines.md
+      - docs/development/factory.md
+      - docs/development/factory-permissions.example.yaml
       - docs/development/issues.md
       - docs/development/rust-guidelines.md
       - docs/development/state-threading.md

@@ -84,7 +84,8 @@ request is a draft, and the review on GitHub leaves it alone.
 `check-release-build`, `test-cluster` and `test-install`. They run on `main` after the merge, and `ship` looks only at
 `check-release-build` there, as the others aren't part of `ci-ok`. For these you have the coder's word: it runs those
 that `just slow-suites` names, and the reviewer looks that it names their results. To have the
-first one run on GitHub before you merge, give the pull request the label `ci:corpus`, and `ci:uat` for the second.
+first one run on GitHub before the merge, give the pull request the label `ci:corpus`, and `ci:uat` for the second. If the service
+merges without asking, there may be no time for that: set `withoutApproval: false` below `merge` and restart the service before you start such a task.
 
 **If a check of the service fails**, the coder gets the end of the output, and the check runs again after it. After three
 failures in a row the task is held, and so it is at once if the check could not run, for example because it took more

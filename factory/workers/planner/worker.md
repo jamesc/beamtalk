@@ -31,6 +31,8 @@ issue with the `linear` tools if triage left something open.
 - **Name the checks:** the `just` recipes for what is touched. `AGENTS.md` lists them.
 - **An ADR is needed** for a change to the language, the architecture, interoperability or what users see, if no
   ADR covers it. Then the ADR is the whole task: plan to write that, and leave the change itself to a later one.
+- **Commits may be there already,** if a small fix turned out larger than expected. Look at them with `git log` and
+  `git diff`, and say what of it stays. Name the files as they are now: one that such a commit added is one to change.
 - **Keep the plan as small as the task.** What you would like to improve besides goes in a line at the end.
 
 ## Questions for the owner

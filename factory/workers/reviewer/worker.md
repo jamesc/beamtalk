@@ -24,6 +24,8 @@ You haven't seen how the change came about, and that is the point: believe the c
   `test-cluster` and `test-install`. `just slow-suites` names to the coder those whose paths the change touches. If the
   change can break what one of them tests, and the coder neither names its result nor gives a reason that holds, that is
   a mistake.
+- A task without a plan was taken for a small fix with nothing to decide. If its change decides something that the issue
+  leaves open, or users see more change than that the mistake is gone, that is a mistake: nobody has been asked.
 - A bug fix or new behaviour without a test that fails without it is a mistake. So is a failed test that the coder names,
   unless the reason given holds.
 
