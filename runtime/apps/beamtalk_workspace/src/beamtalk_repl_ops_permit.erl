@@ -24,18 +24,19 @@ do what the person can: it keeps the tool to what was shown.
 
 Optional params: `file`, a changed file that isn't code, to save it alone, and
 `confirm_destructive`, as for `flush`. The answer is `{value, #{<<"entries">> => [Entry],
-<<"skipped">> => [#{<<"class">> => _, <<"reason">> => _}]}}`, with `skipped` as in the summary of a
+<<"skipped">> => [Entry]}}`, where one that is skipped also has a `reason`, as in the summary of a
 `flush`. An `Entry` has `epoch` and `seq`, which name it, `class`, `selector`, `side`, `kind`,
 `old_class` and `old_selector` as the entries of `changes` do, `files` (what it changes, as paths in
 the project), `turn` (the question of an agent that it was made for, or `null`), `removes` (whether
-it removes or renames a class or a method) and `on_top_of`: the `turn`s of the older unsaved changes
-of the same target, whose text went into this one.
+it removes or renames a class or a method) and `on_top_of`: the `turn`s of the older changes
+of the same target that are in no file and whose text may be in this one, tries and undone ones too.
 
 ## `agent-permit`
 
 `key` and `turn` as for `agent-turn`, `kind` (`save`), and `operation`: `entries`, each
 `[Epoch, Seq]`, and `file` and `confirm_destructive` as they were planned. It answers
-`{value, #{<<"kind">> => Kind}}`, and an error when the agent doesn't work on that question now.
+`{value, #{<<"kind">> => Kind}}`, and an error when the agent doesn't work on that question now, or has a permit of
+this kind that it hasn't used.
 
 ## `use-permit`
 
@@ -69,7 +70,7 @@ handle_term(<<"plan-save">>, Params, _Msg, _SessionPid) ->
             beamtalk_workspace_flush:plan(filter(File), Destructive),
         {value, #{
             <<"entries">> => [planned(E, Under) || {E, Under} <- Entries],
-            <<"skipped">> => beamtalk_repl_wire:project(Skipped)
+            <<"skipped">> => [left_out(S) || S <- Skipped]
         }}
     end;
 handle_term(<<"agent-permit">>, Params, _Msg, _SessionPid) ->
@@ -86,6 +87,14 @@ handle_term(<<"agent-permit">>, Params, _Msg, _SessionPid) ->
                 invalid(
                     <<"agent-permit: the agent doesn't work on this question now">>,
                     <<"Permit something only while the question is open.">>
+                )};
+        {error, unused} ->
+            {error,
+                beamtalk_repl_errors:make(
+                    permission_denied,
+                    'Workspace',
+                    <<"Another one of this kind was allowed just now and isn't done yet.">>,
+                    <<"Do them one after the other. A permit that isn't used ends after a minute.">>
                 )};
         {error, _} = Error ->
             Error
@@ -150,6 +159,11 @@ planned(E, Under) ->
         <<"removes">> => beamtalk_workspace_kinds:removes(Kind),
         <<"on_top_of">> => [turn(Older) || Older <- Under]
     }).
+
+%% What a save leaves out, as one of its entries, with the reason.
+-spec left_out({beamtalk_workspace_changelog:entry(), binary()}) -> #{binary() => term()}.
+left_out({E, Reason}) ->
+    (planned(E, []))#{<<"reason">> => Reason}.
 
 -spec turn(beamtalk_workspace_changelog:entry()) -> binary() | undefined.
 turn(E) ->

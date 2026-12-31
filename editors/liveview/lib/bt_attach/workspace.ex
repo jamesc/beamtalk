@@ -2241,13 +2241,18 @@ defmodule BtAttach.Workspace do
   def plan_save(scope) do
     case dispatch_browse("plan-save", scope) do
       {:value, %{"entries" => entries, "skipped" => skipped}} ->
-        left = for %{"class" => name, "reason" => why} <- skipped, do: %{name: name, reason: why}
+        left = for %{"reason" => why} = entry <- skipped, do: left_out(planned_text(entry), why)
         {:ok, %{changes: Enum.map(entries, &planned/1), left: left}}
 
       other ->
         edit_error(other)
     end
   end
+
+  defp left_out(name, "destructive"),
+    do: %{name: name, reason: "a removal or a new name stays out of this save"}
+
+  defp left_out(name, why), do: %{name: name, reason: why}
 
   defp planned(entry) do
     %{
@@ -2266,16 +2271,19 @@ defmodule BtAttach.Workspace do
     method = "#{class}#{side} » #{entry["selector"]}"
 
     case kind do
-      "file" -> Enum.join(entry["files"], ", ")
+      "file" -> files(entry)
       "new-class" -> "#{class}, a new class"
       "class-def" -> "#{class}, its definition or comment"
-      "remove-class" -> "#{class}, removed with its file"
-      "rename-class" -> "#{class}, until now #{entry["old_class"]}"
+      "remove-class" -> "#{class}, removed with its file #{files(entry)}"
+      "rename-class" -> "#{class}, until now #{entry["old_class"]}, in #{files(entry)}"
       "remove-method" -> "#{method}, removed"
-      "rename-method" -> "#{method}, until now #{entry["old_selector"]}"
+      "rename-method" -> "#{method}, until now #{entry["old_selector"]}, in #{files(entry)}"
       _ -> method
     end
   end
+
+  # A new name is written into every file that uses the old one.
+  defp files(entry), do: Enum.join(entry["files"], ", ")
 
   @doc """
   Allow the agent with `key` to have this carried out once, while it works on `turn`. It has

@@ -510,7 +510,8 @@ defmodule BtAttach.Agent.Worker do
 
   defp planned(state, _id, _request), do: state
 
-  @no_permit "Nothing was done: the workspace didn't take the permission. Try again."
+  @no_permit "Nothing was done: the workspace didn't take the permission. Try again, and only one " <>
+               "at a time."
 
   # The workspace hears of it first: the tool goes on as soon as it has the answer.
   defp tell(state, id, answer) do

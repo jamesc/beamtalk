@@ -540,7 +540,21 @@ examples() ->
                     }
                 ],
                 <<"skipped">> => [
-                    #{<<"class">> => <<"Gone">>, <<"reason">> => <<"destructive">>}
+                    #{
+                        <<"epoch">> => 1,
+                        <<"seq">> => 2,
+                        <<"class">> => <<"Gone">>,
+                        <<"selector">> => null,
+                        <<"side">> => null,
+                        <<"kind">> => <<"remove-class">>,
+                        <<"old_class">> => null,
+                        <<"old_selector">> => null,
+                        <<"files">> => [<<"src/gone.bt">>],
+                        <<"turn">> => null,
+                        <<"removes">> => true,
+                        <<"on_top_of">> => [],
+                        <<"reason">> => <<"destructive">>
+                    }
                 ]
             }}},
         {<<"agent-permit">>, <<"agent-permit">>, {value, #{<<"kind">> => <<"save">>}}},

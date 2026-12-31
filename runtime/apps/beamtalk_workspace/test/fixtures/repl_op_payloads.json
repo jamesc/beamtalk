@@ -1175,7 +1175,20 @@
           "skipped": [
             {
               "class": "Gone",
-              "reason": "destructive"
+              "epoch": 1,
+              "files": [
+                "src/gone.bt"
+              ],
+              "kind": "remove-class",
+              "old_class": null,
+              "old_selector": null,
+              "on_top_of": [],
+              "reason": "destructive",
+              "removes": true,
+              "selector": null,
+              "seq": 2,
+              "side": null,
+              "turn": null
             }
           ]
         }

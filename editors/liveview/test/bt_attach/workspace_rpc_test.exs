@@ -1407,10 +1407,20 @@ defmodule BtAttach.WorkspaceRpcTest do
         entry.(%{"kind" => "class", "side" => "class"}),
         entry.(%{"kind" => "file", "files" => ["README.md"], "turn" => :null}),
         entry.(%{"kind" => "remove-method", "removes" => true, "on_top_of" => ["q0", :null]}),
-        entry.(%{"kind" => "rename-class", "old_class" => "Old", "removes" => true})
+        entry.(%{
+          "kind" => "rename-class",
+          "old_class" => "Old",
+          "removes" => true,
+          "files" => ["src/Old.bt", "src/Counter.bt", "src/uses.bt"]
+        })
       ]
 
-      skipped = [%{"class" => "Gone", "reason" => "destructive"}]
+      skipped = [
+        entry.(%{"kind" => "remove-class", "class" => "Gone", "files" => ["src/gone.bt"]})
+        |> Map.put("reason", "destructive"),
+        Map.put(entry.(%{}), "reason", "new class not flushed")
+      ]
+
       plan = %{"entries" => entries, "skipped" => skipped}
       mock_rpc(decode_asserting(fn request -> send(me, request) end, {:value, plan}))
 
@@ -1418,14 +1428,21 @@ defmodule BtAttach.WorkspaceRpcTest do
                Workspace.plan_save(%{"file" => "README.md"})
 
       assert_received %{"op" => "plan-save", "file" => "README.md"}
-      assert left == [%{name: "Gone", reason: "destructive"}]
+
+      assert left == [
+               %{
+                 name: "Gone, removed with its file src/gone.bt",
+                 reason: "a removal or a new name stays out of this save"
+               },
+               %{name: "Counter » up", reason: "new class not flushed"}
+             ]
 
       assert Enum.map(changes, & &1.what) ==
                [
                  "Counter class » up",
                  "README.md",
                  "Counter » up, removed",
-                 "Counter, until now Old"
+                 "Counter, until now Old, in src/Old.bt, src/Counter.bt, src/uses.bt"
                ]
 
       assert Enum.map(changes, & &1.turn) == ["q1", nil, "q1", "q1"]
