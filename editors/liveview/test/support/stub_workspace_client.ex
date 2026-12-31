@@ -226,10 +226,13 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   defp running(scope) do
     record({:running, scope})
 
-    with nil <- get(:running_failure),
+    with nil <- failure(get(:running_failure)),
          nil <- get(:actors_failure),
          do: {:ok, get(:what_runs)[scope] || alone(get(:actors) || [])}
   end
+
+  defp failure(late) when is_function(late, 0), do: late.()
+  defp failure(error), do: error
 
   defp alone(actors) do
     rows =
@@ -260,7 +263,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def put_running(rows, scope \\ :default) when is_list(rows),
     do: update(:what_runs, &Map.put(&1, scope, counted(rows)))
 
-  @doc "Test helper: `running` answers this error, or as ever after `nil`."
+  @doc "Test helper: `running` answers this error or what this function returns, or as ever after `nil`."
   def fail_running(error), do: put(:running_failure, error)
 
   # BT-5825: the supervision tree, as the tests of a class read it.

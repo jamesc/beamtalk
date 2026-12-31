@@ -2441,6 +2441,26 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "#fine")
     end
 
+    test "a workspace that fails late is asked less often", %{conn: conn} do
+      view = open(conn, "/next/objects")
+      late = 200
+
+      Stub.fail_running(fn ->
+        Process.sleep(late)
+        {:error, {:unreachable, :timeout}}
+      end)
+
+      send(view.pid, :next_actors)
+      %{socket: %{assigns: %{actors_took: took}}} = :sys.get_state(view.pid)
+      assert took >= late
+
+      assert Objects.pause(:actors, took) >= 20 * late
+      assert Objects.pause(:actors, 5) == 3000
+      assert Objects.pause(:object, 5) == 100
+      # It is asked again a minute after a read that ran out of time.
+      assert Objects.pause(:actors, 10_000) == 60_000
+    end
+
     test "the page of the processes leads to the overview", %{conn: conn} do
       assert {:error, {:live_redirect, %{to: "/next/objects"}}} = live(conn, "/next/processes")
       view = open(conn, "/next")

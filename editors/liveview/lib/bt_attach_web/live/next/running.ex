@@ -197,6 +197,7 @@ defmodule BtAttachWeb.Live.Next.Running do
         # Its registered name, unless that is what it is called here.
         note: if(row.registered != title, do: row.registered),
         waiting: waiting([row], if(open == false, do: tree)),
+        page: on?(row, tree),
         on: on?(row, tree) or (open == false and hides_open?([row], tree))
     }
 
@@ -254,6 +255,8 @@ defmodule BtAttachWeb.Live.Next.Running do
       pid: nil,
       note: nil,
       waiting: 0,
+      # Whether it is what is on the page, and whether it is marked: also if it hides that.
+      page: false,
       on: false,
       more: false
     }
@@ -445,7 +448,7 @@ defmodule BtAttachWeb.Live.Next.Running do
         :if={@line.count == nil and @line.to}
         patch={@line.to}
         title={"#{@line.title} #{@line.pid}"}
-        aria-current={@line.on && "page"}
+        aria-current={@line.page && "page"}
         class={["cut", @line.open == nil && "leaf", @line.title == @line.pid && "mono"]}
       >{@line.title}</.link>
       <span

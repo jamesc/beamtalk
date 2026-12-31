@@ -122,7 +122,9 @@ defmodule BtAttachWeb.Live.Next.RunningTest do
     assert [%{on: false}, %{title: "Pool", on: true}] = running(rows, MapSet.new(), "", pid(4))
     [shop | _] = running(rows)
     shut = MapSet.new([shop.key])
-    assert [%{title: "Shop", on: true}] = running(rows, shut, "", pid(4))
+    # Its own page is another one.
+    assert [%{title: "Shop", on: true, page: false}] = running(rows, shut, "", pid(4))
+    assert [%{title: "Shop", on: true, page: true} | _] = running(rows, shut, "", pid(1))
     assert [%{on: false}] = running(rows, shut)
   end
 

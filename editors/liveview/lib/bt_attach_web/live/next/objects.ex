@@ -43,6 +43,9 @@ defmodule BtAttachWeb.Live.Next.Objects do
   # by the clock at most a twentieth of the time, and a tenth while an actor keeps changing.
   @actors_pause 20
   @object_pause 10
+  # But no longer than this, so that the page follows again soon after a workspace that
+  # didn't answer in time.
+  @longest_pause_ms 60_000
 
   def init_assigns do
     %{
@@ -83,7 +86,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
         case load_running(socket, names) do
           {:ok, socket} -> assign(socket, objects_error: nil, names: names)
-          {:error, error} -> assign(socket, objects_error: error)
+          {:error, error, socket} -> assign(socket, objects_error: error)
         end
 
       error ->
@@ -94,17 +97,25 @@ defmodule BtAttachWeb.Live.Next.Objects do
   defp load_running(socket, names) do
     from = System.monotonic_time(:millisecond)
 
-    case what_runs(socket, names) do
-      {:ok, running} ->
-        took = System.monotonic_time(:millisecond) - from
+    reply = what_runs(socket, names)
+    # Also of a read that failed: a workspace that can't keep up is not asked more often.
+    socket = assign(socket, :actors_took, System.monotonic_time(:millisecond) - from)
 
-        {:ok,
-         assign(socket, what_runs: running, actors: Running.actors(running), actors_took: took)}
+    case reply do
+      {:ok, running} ->
+        {:ok, assign(socket, what_runs: running, actors: Running.actors(running))}
 
       other ->
-        {:error, Code.error_text(other)}
+        {:error, Code.error_text(other), socket}
     end
   end
+
+  @doc "How long to wait before `what` is read again, in milliseconds, if the last read took `took`."
+  def pause(:actors, took), do: pause(@actors_read_ms, @actors_pause, took)
+  def pause(:object, took), do: pause(@object_read_ms, @object_pause, took)
+
+  defp pause(shortest, times, took),
+    do: (times * took) |> max(shortest) |> min(@longest_pause_ms)
 
   defp what_runs(%{assigns: %{role: role, system_processes: system?}} = socket, names) do
     ctx = RequestContext.build(socket)
@@ -181,7 +192,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
   @doc "Read what runs again, every few seconds as long as the list is there."
   def follow(%{assigns: %{actors_read: false}} = socket) do
     if Phoenix.LiveView.connected?(socket) do
-      pause = max(@actors_read_ms, @actors_pause * socket.assigns.actors_took)
+      pause = pause(:actors, socket.assigns.actors_took)
       Process.send_after(self(), :next_actors, pause)
       assign(socket, :actors_read, true)
     else
@@ -204,7 +215,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
   defp load_actors(%{assigns: %{names: names}} = socket) do
     case load_running(socket, names) do
       {:ok, socket} -> socket
-      {:error, _} -> socket
+      {:error, _, socket} -> socket
     end
   end
 
@@ -777,7 +788,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
   one asks this process for a `:next_object` message, the rest are dropped.
   """
   def changed(%{assigns: %{watched: {_, _, _, pid}, object_stale: false}} = socket, pid) do
-    pause = max(@object_read_ms, @object_pause * socket.assigns.actors_took)
+    pause = pause(:object, socket.assigns.actors_took)
     Process.send_after(self(), :next_object, pause)
     assign(socket, :object_stale, true)
   end
