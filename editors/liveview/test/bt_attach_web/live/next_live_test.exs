@@ -2441,6 +2441,16 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "#fine")
     end
 
+    test "nor once it can't be read any more, while the overview is open", %{conn: conn} do
+      view = open(conn, "/next/objects")
+      assert has_element?(view, "#fine")
+
+      Stub.fail_running({:error, {:unreachable, :timeout}})
+      send(view.pid, :next_actors)
+      assert has_element?(view, "#page .trouble")
+      refute has_element?(view, "#fine")
+    end
+
     test "the overview comes back once the workspace answers again", %{conn: conn} do
       Stub.fail_running({:error, {:unreachable, :timeout}})
       view = open(conn, "/next/objects")
@@ -2463,9 +2473,25 @@ defmodule BtAttachWeb.NextLiveTest do
         {:error, {:unreachable, :timeout}}
       end)
 
-      send(view.pid, :next_actors)
-      %{socket: %{assigns: %{actors_took: took}}} = :sys.get_state(view.pid)
+      took = fn ->
+        send(view.pid, :next_actors)
+        :sys.get_state(view.pid).socket.assigns.actors_took
+      end
+
+      took_running = took.()
+      assert took_running >= late
+
+      # After an error the names are read first, and they can fail late as well.
+      Stub.fail_running(nil)
+
+      Stub.fail_bindings(fn ->
+        Process.sleep(late)
+        {:error, :unreachable}
+      end)
+
+      took = took.()
       assert took >= late
+      assert has_element?(view, "#page .trouble")
 
       assert Objects.pause(:actors, took) >= 20 * late
       assert Objects.pause(:actors, 5) == 3000

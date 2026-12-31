@@ -345,7 +345,11 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def clear_defined_classes, do: put(:defined_classes, MapSet.new())
 
   def list_bindings(pid) when is_pid(pid) do
-    if get(:fail_bindings), do: {:error, :unreachable}, else: get(:bindings) || []
+    case get(:fail_bindings) do
+      fail when is_function(fail) -> fail.()
+      true -> {:error, :unreachable}
+      _ -> get(:bindings) || []
+    end
   end
 
   def name_term(pid, name, term) when is_pid(pid) do
@@ -389,9 +393,10 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   @doc """
   Test helper (BT-2619): force `list_bindings/1` to return `{:error, :unreachable}`
   so a test can drive the bindings push-refresh ERROR path (the "errored early push
-  must not lock out a successful mount fold" edge case).
+  must not lock out a successful mount fold" edge case). A function is called for the reply.
   """
-  def fail_bindings(flag) when is_boolean(flag), do: put(:fail_bindings, flag)
+  def fail_bindings(fail) when is_boolean(fail) or is_function(fail, 0),
+    do: put(:fail_bindings, fail)
 
   # BT-2634: a supervisor's inspection content is its children / supervision tree
   # (drillable child handles), not actor instance vars. The stub keys variants off

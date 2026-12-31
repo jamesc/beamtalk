@@ -76,7 +76,16 @@ defmodule BtAttachWeb.Live.Next.Objects do
   # ── What there is ───────────────────────────────────────────────────────────
 
   @doc "Read the session's names and what runs."
-  def load(%{assigns: %{session_pid: pid}} = socket) do
+  def load(socket), do: timed(socket, &load_all/1)
+
+  # Also of a read that failed: a workspace that can't keep up is not asked more often.
+  defp timed(socket, read) do
+    from = System.monotonic_time(:millisecond)
+    socket = read.(socket)
+    assign(socket, :actors_took, System.monotonic_time(:millisecond) - from)
+  end
+
+  defp load_all(%{assigns: %{session_pid: pid}} = socket) do
     case names(Facade.dispatch(:bindings, %{session_pid: pid}, RequestContext.build(socket))) do
       {:ok, names} ->
         whats = names |> Enum.map(&elem(&1, 1)) |> whats()
@@ -88,7 +97,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
         case load_running(socket, names) do
           {:ok, socket} -> assign(socket, objects_error: nil, names: names)
-          {:error, error, socket} -> assign(socket, objects_error: error)
+          {:error, error} -> assign(socket, objects_error: error)
         end
 
       error ->
@@ -97,18 +106,12 @@ defmodule BtAttachWeb.Live.Next.Objects do
   end
 
   defp load_running(socket, names) do
-    from = System.monotonic_time(:millisecond)
-
-    reply = what_runs(socket, names)
-    # Also of a read that failed: a workspace that can't keep up is not asked more often.
-    socket = assign(socket, :actors_took, System.monotonic_time(:millisecond) - from)
-
-    case reply do
+    case what_runs(socket, names) do
       {:ok, running} ->
         {:ok, assign(socket, what_runs: running, actors: Running.actors(running))}
 
       other ->
-        {:error, Code.error_text(other), socket}
+        {:error, Code.error_text(other)}
     end
   end
 
@@ -219,10 +222,13 @@ defmodule BtAttachWeb.Live.Next.Objects do
     do: load(socket)
 
   defp load_actors(%{assigns: %{names: names}} = socket) do
-    case load_running(socket, names) do
-      {:ok, socket} -> socket
-      {:error, _, socket} -> socket
-    end
+    timed(socket, fn socket ->
+      case load_running(socket, names) do
+        {:ok, socket} -> socket
+        # The overview says it, and not that all is well with what is known from before.
+        {:error, error} -> assign(socket, :objects_error, error)
+      end
+    end)
   end
 
   # What a busy actor holds, once it is free.
