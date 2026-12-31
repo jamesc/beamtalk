@@ -37,8 +37,8 @@ says why (*You are asked because …*). Willow's
 [merging.md](https://github.com/jamesc/beamtalk-willow/blob/main/docs/merging.md#without-a-yes) has all the rules.
 
 **The review on GitHub** is the required check `Claude BeamTalk Review`, which your permissions name with `reviewCheck`. It fails if
-the review finds a blocker or breaks off. The workflow reads the review's answer from the file `.claude-verdict`, so keep that on the list
-`askFor`: a commit that brings one could pass without a review. The approval that the same workflow writes as `github-actions[bot]` doesn't count, since code
+the review finds a blocker or breaks off. It is skipped for a draft, and for a pull request by an account that the workflow doesn't list.
+A skipped check is no review here, though GitHub would merge with it: then the service asks. The approval that the same workflow writes as `github-actions[bot]` doesn't count, since code
 in a pull request could write one if a workflow ran it. Without `reviewCheck` the service asks before each merge and says that nobody has
 reviewed the commit.
 
