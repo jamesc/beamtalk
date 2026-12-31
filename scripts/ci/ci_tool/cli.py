@@ -10,7 +10,7 @@ from typing import Sequence
 
 from . import (cache_keys, ci_budget, ci_ok, ci_recipes, ci_table, code_filter, core, dependabot, hold_workflow_files,
                issues, nextest_partition, otp_window_green, promote_verify, prune_dev_images, prune_nightly_images,
-               rolling_not_older, tag_can_move, version_ahead, workflow_paths)
+               rolling_not_older, tag_can_move, triage, version_ahead, workflow_paths)
 
 SUBCOMMANDS: dict[str, tuple[ModuleType, str]] = {
     "cache-keys": (cache_keys, "every cache restore-keys entry is a prefix of its key"),
@@ -29,6 +29,7 @@ SUBCOMMANDS: dict[str, tuple[ModuleType, str]] = {
     "prune-nightly-images": (prune_nightly_images, "delete the oldest nightly IDE images from ghcr"),
     "rolling-not-older": (rolling_not_older, "a rolling release is not replaced by an older build"),
     "tag-can-move": (tag_can_move, "GitHub will let a rolling release's tag move to the commit"),
+    "triage": (triage, "what the triage of CI and fuzzing needs when our issues are on GitHub"),
     "version-ahead": (version_ahead, "main's VERSION is ahead of every published release"),
     "workflow-paths": (workflow_paths, "every workflow path gate names something in the repo"),
 }
