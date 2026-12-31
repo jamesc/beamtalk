@@ -247,8 +247,8 @@ def file_one(repo: Repo, finding: Json, footer: str, own: list[Json], now: datet
         raise IssueError(f"#{number} is not an issue that triage may write to")
     if action == "comment" or issue["state"] == "open":
         return comment_on(repo, number, body, "commented", result)
-    # What a person wrote, or closed as not planned, a person opens again.
-    if issue.get("state_reason") == "not_planned" or not (by_bot(issue["user"]) or issue["title"].startswith("Flaky:")):
+    # What a person wrote, or closed as not planned or a duplicate, a person opens again.
+    if issue.get("state_reason") not in (None, "completed") or not (by_bot(issue["user"]) or issue["title"].startswith("Flaky:")):
         return comment_on(repo, number, body, "commented, a person has to reopen it", result)
     repo.call(f"/issues/{number}", "PATCH", {"state": "open", "state_reason": "reopened"})
     return comment_on(repo, number, body, "reopened", result)

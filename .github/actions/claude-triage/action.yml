@@ -86,7 +86,7 @@ runs:
           --max-turns ${{ inputs.max-turns }}
           ${{ inputs.tracker == 'linear' && format('--mcp-config {0}/linear-mcp.json', runner.temp) || format('--json-schema ''{0}''', inputs.json-schema) }}
           --allowedTools "${{ inputs.allowed-tools }}${{ inputs.tracker == 'linear' && ',mcp__linear__list_issues,mcp__linear__get_issue,mcp__linear__list_comments,mcp__linear__save_issue,mcp__linear__save_comment,mcp__linear__list_issue_labels,mcp__linear__list_issue_statuses,mcp__linear__list_teams' || '' }}"
-          --disallowedTools "${{ inputs.disallowed-tools }}"
+          --disallowedTools "${{ inputs.disallowed-tools }}${{ inputs.tracker == 'github' && ',Bash(git:*),Bash(gh:*)' || '' }}"
         prompt: ${{ inputs.prompt }}
 
     - name: Remove Linear MCP config

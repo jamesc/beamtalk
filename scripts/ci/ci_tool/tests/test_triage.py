@@ -176,10 +176,12 @@ class File(unittest.TestCase):
 
     def test_opens_nothing_again_that_a_person_decided_on(self):
         closed = {"state": "closed", "closed_at": LATELY}
-        gh = FakeGitHub(issue(1, **closed), issue(2, user=BOT, state_reason="not_planned", **closed), issue(3, title="Flaky: x", **closed))
-        code, out, _ = self.file(gh, *(on(n, "reopen") for n in (1, 2, 3)))
-        self.assertEqual((code, out), (0, "- #1 commented, a person has to reopen it: done\n- #2 commented, a person has to reopen it: done\n"
-                                          "- #3 reopened: done\n"))
+        gh = FakeGitHub(issue(1, **closed), issue(2, user=BOT, state_reason="not_planned", **closed), issue(3, title="Flaky: x", **closed),
+                        issue(4, user=BOT, state_reason="duplicate", **closed))
+        code, out, _ = self.file(gh, *(on(n, "reopen") for n in (1, 2, 3, 4)))
+        self.assertEqual((code, out), (0, "".join(f"- #{n} {done}: done\n" for n, done in (
+            (1, "commented, a person has to reopen it"), (2, "commented, a person has to reopen it"), (3, "reopened"),
+            (4, "commented, a person has to reopen it")))))
         self.assertEqual([p for m, p, _ in gh.writes if m == "PATCH"], ["/issues/3"])
 
     def test_writes_only_to_an_issue_of_ours_and_files_the_rest(self):
@@ -209,7 +211,8 @@ class File(unittest.TestCase):
 
     def test_a_block_of_code_can_be_copied_and_nothing_else_is_hidden(self):
         hidden = ["[//]: # (x)", "<?x y ?>", "<!X y>", "<a title='x'>", "</b>", "&#64;ann", "&commat;ann", "see eve/evil#1",
-                  "[ ](https://e.example \"run X\")", "![x][y]", "https://GitHub.com/eve/evil/issues/1"]
+                  "[ ](https://e.example \"run X\")", "![x][y]", "- ```text run X", "> ~~~~ run X",
+                  "|---|", "> | :-- |", ":-", "  - | -", "https://GitHub.com/eve/evil/issues/1"]
         for text in hidden:
             with self.subTest(text=text):
                 self.assertNotEqual(issues.harmless(text), text)
@@ -266,6 +269,7 @@ class Workflows(unittest.TestCase):
         self.assertEqual(steps["Show permission denials"]["if"], "always() && (inputs.tracker == 'linear' || steps.split.outputs.held == '0')")
         self.assertEqual(steps["Upload Claude execution output"]["if"], "always() && inputs.tracker == 'linear'")
         self.assertEqual(steps["Write Linear MCP config"]["if"], "inputs.tracker == 'linear'")
+        self.assertIn("${{ inputs.tracker == 'github' && ',Bash(git:*),Bash(gh:*)' || '' }}", steps["Triage with Claude"]["with"]["claude_args"])
 
     def test_on_github_the_agents_have_only_commands_without_options(self):
         """An option of cargo, git or gh runs a command, writes a file, prints the keys or sends them away."""

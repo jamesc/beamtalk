@@ -275,6 +275,9 @@ def harmless_line(line: str) -> str:
     line = re.sub(r"&(?=#?\w+;)", "&\u200b", line)  # &#64;ann
     # The definition of a link shows nothing, and a link or a picture hides its address and title.
     line = re.sub(r"\](?=[:(\[])", "]\u200b", line)
+    line = re.sub(r"(?=(`{3,}|~{3,}))(?<![`~])", "\u200b", line)  # a block in a list or quote hides the words after its fence
+    if re.fullmatch(r"[\s>|:-]*-[\s|:-]*", line) and re.search("[|:]", line):
+        line = line.replace("-", "\u200b-", 1)  # the row that makes a table, which drops cells without a column
     line = line.replace("$", "\uff04")  # maths can print in white or not at all; no space of no width stops it
     line = re.sub(r"(?i)\bgithub(?=\.com/(?!(?:%s)/))" % "|".join(OWNERS), lambda m: m.group() + "\u200b", line)
     # A name of somebody else's issue would leave a note there.
