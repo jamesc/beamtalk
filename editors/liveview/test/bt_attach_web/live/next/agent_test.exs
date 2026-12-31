@@ -384,6 +384,8 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
 
       # It says this already.
       refute has_element?(view, "#agent-changed")
+      # The other was left alone.
+      Stub.put_undone([1])
       undo = element(view, line <> " button", "Undo")
       assert render(undo) =~ "not what objects did in the meantime"
       render_click(undo)
@@ -401,8 +403,9 @@ defmodule BtAttachWeb.Live.Next.AgentTest do
       refute has_element?(view, line <> " button", "Undo")
 
       # The undo itself can be undone (BT-7507).
+      Stub.put_left([])
       view |> element(line <> " button", "Put back") |> render_click()
-      assert {:put_back_entries, [1, 2]} in Stub.calls()
+      assert {:put_back_entries, [1]} in Stub.calls()
       assert_receive {:asked, {:undone, "q1", "Put back: Counter » a.", told}}
       assert told =~ "the undo of what you changed for “Question q1”: Counter » a."
       refute has_element?(view, line <> " button", "Put back")

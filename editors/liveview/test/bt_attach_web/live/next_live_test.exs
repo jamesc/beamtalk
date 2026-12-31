@@ -795,7 +795,7 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(
                view,
                "#conforms-to",
-               "Conforms to: Comparable (in uses:), Printable"
+               "Conforms to: Comparable (declared), Printable"
              )
 
       assert has_element?(view, "#conforms-to a[href='/next/code/Printable']")
@@ -3811,6 +3811,27 @@ defmodule BtAttachWeb.NextLiveTest do
       assert {:revert, "Account", "increment", "instance"} in Stub.calls()
     end
 
+    test "the undo of a single change can be put back", %{conn: conn} do
+      seed_review()
+      view = open(conn, "/next/changes")
+      view |> element(".place button", "Account » increment") |> render_click()
+      view |> element("#put-back") |> render_click()
+      assert {:put_back_entries, [7]} in Stub.calls()
+      assert has_element?(view, "[role=status]", "Put back: Account » increment.")
+      refute has_element?(view, "#put-back")
+    end
+
+    test "a single change that was edited after its undo is left alone", %{conn: conn} do
+      seed_review()
+      view = open(conn, "/next/changes")
+      view |> element(".place button", "Account » increment") |> render_click()
+      left = %{class: "Account", selector: "increment", reason: "it was edited after the undo"}
+      Stub.put_left([left])
+      view |> element("#put-back") |> render_click()
+      refute render(view) =~ "Put back:"
+      assert render(view) =~ "it was edited after the undo"
+    end
+
     test "all changes fold to a line each, and open again", %{conn: conn} do
       seed_review()
       view = open(conn, "/next/changes")
@@ -4015,6 +4036,8 @@ defmodule BtAttachWeb.NextLiveTest do
       undo = element(view, ~s(.change button[phx-value-key="Counter instance class-def"]), "Undo")
       render_click(undo)
       assert {:revert, "Counter", "class-def", nil} in Stub.calls()
+      # Only an edit of a method can be put back.
+      refute has_element?(view, "#put-back")
       assert has_element?(view, ".change", "New class")
     end
 

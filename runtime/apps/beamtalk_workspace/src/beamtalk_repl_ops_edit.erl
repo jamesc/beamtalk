@@ -26,7 +26,7 @@ ChangeLog recording and diagnostics are exactly theirs:
 | `save-method` | `beamtalk_repl_eval:compile_method/6` |
 | `save-class` | `beamtalk_repl_loader_newclass:new_class/2` |
 | `save-class-comment` | `beamtalk_repl_loader_redefine:comment/3` |
-| `revert-method` | `beamtalk_workspace_interface_primitives:revert_method/3` |
+| `revert-method` | `beamtalk_workspace_revert:undo_method/3` |
 | `revert-entries` | `beamtalk_workspace_revert_set:revert_entries/1` |
 | `put-back-entries` | `beamtalk_workspace_revert_set:put_back_entries/1` |
 | `reload-file` | `beamtalk_repl_eval:reload_file/1` |
@@ -100,13 +100,16 @@ Term-returning handler for the editing ops.
   `"none"` for a class without a comment. A class without a file and a protocol are
   refused, and so is a comment that is blank or longer than 64 KiB.
 * `revert-method` (`class`, `selector`; optional `side` = `instance` | `class`)
-  → `{value, #{<<"class">> => _, <<"selector">> => _}}`.
+  → `{value, #{<<"class">> => _, <<"selector">> => _, <<"put_back">> => [Seq]}}`. The numbers
+  are what `put-back-entries` takes to make the undone edit again. There are none when it was
+  not an edit of a method.
 * `revert-entries` (`seqs`, the `seq` of each ChangeLog entry to undo) →
-  `{value, #{<<"reverted">> => Count, <<"left">> => [Left]}}`, where each `Left`
+  `{value, #{<<"reverted">> => Count, <<"put_back">> => [Seq], <<"left">> => [Left]}}`. The
+  numbers are those of the undone entries, for `put-back-entries`. Each `Left`
   is an entry that was left alone: `class`, `selector` (`null` for a whole class)
   and `reason`, with `edited_by` (`human` | `agent`) when the reason is a later edit.
   See `ChangeLog>>revertAll:`.
-* `put-back-entries` (`seqs`, as of entries that `revert-entries` undid) →
+* `put-back-entries` (`seqs`, the `put_back` that `revert-entries` or `revert-method` answered) →
   `{value, #{<<"put_back">> => Count, <<"left">> => [Left]}}`, where `Count` is that of the
   methods which have their undone text again, and each `Left` is as above. Only edits of
   methods are put back.
@@ -192,11 +195,13 @@ handle_term(<<"revert-method">>, Params, _Msg, _SessionPid) ->
         {ok, [Class, Selector]} ->
             case revert_side(beamtalk_repl_params:side(Params)) of
                 {ok, Side} ->
-                    case
-                        beamtalk_workspace_interface_primitives:revert_method(Class, Selector, Side)
-                    of
-                        {ok, _ClassObject} ->
-                            {value, #{<<"class">> => Class, <<"selector">> => Selector}};
+                    case beamtalk_workspace_revert:undo_method(Class, Selector, Side) of
+                        {ok, Undone} ->
+                            {value, #{
+                                <<"class">> => Class,
+                                <<"selector">> => Selector,
+                                <<"put_back">> => Undone
+                            }};
                         {error, Reason} ->
                             {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
                     end;
@@ -597,9 +602,10 @@ put_back_entries(Seqs) ->
 -spec revert_entries([integer()]) -> beamtalk_repl_ops:op_result().
 revert_entries(Seqs) ->
     case beamtalk_workspace_revert_set:revert_entries(Seqs) of
-        {ok, #{reverted := Reverted, left := Left}} ->
+        {ok, #{reverted := Reverted, undone := Undone, left := Left}} ->
             {value, #{
                 <<"reverted">> => Reverted,
+                <<"put_back">> => Undone,
                 <<"left">> => [left(L) || L <- Left]
             }};
         {error, Error} ->

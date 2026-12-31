@@ -353,7 +353,7 @@
               </button>
             </span>
           </div>
-          <p :if={@page.protocols != []} id="conforms-to" class="mute" phx-no-format>Conforms to: <%= for {protocol, n} <- Enum.with_index(@page.protocols) do %>{if n > 0, do: ", "}<.link patch={Paths.class(protocol.name)} class="link mono">{protocol.name}</.link><span :if={protocol.used?} title="The class gets the methods of this protocol with it."> (in <span class="mono">uses:</span>)</span><% end %></p>
+          <p :if={@page.protocols != []} id="conforms-to" class="mute" phx-no-format>Conforms to: <%= for {protocol, n} <- Enum.with_index(@page.protocols) do %>{if n > 0, do: ", "}<.link patch={Paths.class(protocol.name)} class="link mono">{protocol.name}</.link><span :if={protocol.used?} title="The class names it after uses: and gets its methods. It fits the others by the methods it has."> (declared)</span><% end %></p>
           <div :if={match?(%{kind: :rename_class}, @form)} class="open">
             <.structure_form form={@form} error={Structure.error(@structure_error, :form)} />
           </div>
