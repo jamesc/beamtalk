@@ -30,7 +30,7 @@ redefine_test_() ->
             with_case("a comment that can't be read", fun comment_unreadable/1),
             with_case("no text of a comment becomes code", fun comment_stays_a_comment/1),
             with_case("what save-class-comment refuses", fun comment_refused/1),
-            with_case("a comment of a class the flush can't write", fun comment_not_flushable/1),
+            with_case("a comment of a class with an unusual layout", fun comment_and_layout/1),
             with_case("left out parts are named", fun left_out_parts_are_named/1),
             with_case("two redefinitions before one flush", fun two_before_a_flush/1),
             with_case("a compile error changes nothing", fun compile_error_changes_nothing/1),
@@ -354,12 +354,30 @@ comment_refused(#{name := N} = Ctx) ->
     ?assertEqual(bin(["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]), read(Path)).
 
 %% As for any other new definition, the answer says that the file doesn't get it.
-comment_not_flushable(#{name := N} = Ctx) ->
-    _ = load(Ctx, ["Value subclass: ", N, "\n  one => 1\n\n  field: b = 2\n\n  b => self.b\n"]),
-    {value, #{<<"warnings">> := [Warning]}} = comment(N, <<"New.">>, null),
-    ?assertMatch({_, _}, binary:match(Warning, <<"a flush does not write it">>)),
-    ?assertMatch({2, _}, eval([N, " new b"])),
-    ?assertMatch(#{<<"comment">> := <<"New.">>}, browse(N)).
+%% A field below a method, and fields that aren't indented: only the comment changes, in the image
+%% and in the file, and an undo puts back what was there.
+comment_and_layout(#{name := N} = Ctx) ->
+    [
+        begin
+            Path = load(Ctx, Source),
+            {value, Reply} = comment(N, <<"New.">>, null),
+            ?assertNot(is_map_key(<<"warnings">>, Reply)),
+            ?assertMatch({2, _}, eval([N, " new b"])),
+            Commented = bin(["/// New.\n", Source]),
+            ?assertEqual(Commented, bin(beamtalk_workspace_meta:get_class_source(N))),
+            {ok, _} = revert(N),
+            ?assertEqual(bin(Source), bin(beamtalk_workspace_meta:get_class_source(N))),
+            {value, _} = comment(N, <<"First.">>, null),
+            {value, _} = comment(N, <<"New.">>, null),
+            ?assertEqual(1, flushed()),
+            ?assertEqual(Commented, read(Path)),
+            ?assertEqual([], pending(N))
+        end
+     || Source <- [
+            ["Value subclass: ", N, "\n  one => 1\n\n  field: b = 2\n\n  b => self.b\n"],
+            ["Value subclass: ", N, "\nfield: a = 1\nfield: b = 2\n\n  b => self.b\n"]
+        ]
+    ].
 
 left_out_parts_are_named(#{name := N} = Ctx) ->
     Path = load(Ctx, ["internal Value subclass: ", N, "\n  field: x = 1\n" ?METHODS]),

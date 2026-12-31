@@ -230,6 +230,18 @@ fn class_doc_start(source: &str, class_def: &ClassDefinition) -> u32 {
     doc_block_start(source, line_start(source, class_def.span.start()))
 }
 
+/// The header and the fields as they are written, those below a method at the end.
+fn written_definition(source: &str, class_def: &ClassDefinition) -> String {
+    let mut definition = slice(source, class_header_and_state_span(source, class_def))
+        .trim_end()
+        .to_string();
+    for span in state_spans_below_a_method(source, class_def) {
+        definition.push('\n');
+        definition.push_str(slice(source, span).trim_end());
+    }
+    definition
+}
+
 /// The definition of `class` as `source` writes it. See
 /// [`ClassDefinitionSource`].
 ///
@@ -242,13 +254,7 @@ pub fn class_definition_source(
 ) -> Result<ClassDefinitionSource, ClassSpanResolveError> {
     let (module, _diagnostics) = parse(lex_with_eof(source));
     let class_def = find_class_definition(&module, class)?;
-    let mut definition = slice(source, class_header_and_state_span(source, class_def))
-        .trim_end()
-        .to_string();
-    for span in state_spans_below_a_method(source, class_def) {
-        definition.push('\n');
-        definition.push_str(slice(source, span).trim_end());
-    }
+    let definition = written_definition(source, class_def);
     let fields = class_def
         .state
         .iter()
@@ -340,6 +346,10 @@ pub struct ClassDefinitionReplacement {
 /// (BT-6973). A `///` comment above the class is replaced only when `definition`
 /// has one.
 ///
+/// With another comment and nothing else that is new, header and fields stay as they are
+/// written, and a field below a method stays there. `previous` and `current` are then
+/// without it.
+///
 /// # Errors
 ///
 /// When `source` or `definition` does not define `class`, or defines it more than
@@ -351,6 +361,29 @@ pub fn replace_class_definition(
 ) -> Result<ClassDefinitionReplacement, ClassSpanResolveError> {
     let (module, _diagnostics) = parse(lex_with_eof(source));
     let old = find_class_definition(&module, class)?;
+    let standalone = module
+        .method_definitions
+        .iter()
+        .filter(|m| m.class_name.name.as_str() == class)
+        .count();
+    let methods = old.methods.len() + old.class_methods.len() + standalone;
+    if let Some(comment) = only_the_comment(source, old, definition, class)? {
+        let header = class_header_and_state_span(source, old);
+        let span = Span::new(class_doc_start(source, old), header.end());
+        let replacement = format!("{comment}{}", slice(source, header));
+        let mut merged = source.to_string();
+        merged.replace_range(span.start() as usize..span.end() as usize, &replacement);
+        return Ok(ClassDefinitionReplacement {
+            merged,
+            span,
+            previous: slice(source, span).trim_end().to_string(),
+            current: replacement.trim_end().to_string(),
+            replacement,
+            state_below_a_method: false,
+            methods,
+            missing: Vec::new(),
+        });
+    }
     let definition = &indent_definition_body(definition, class)?;
     let (new_module, _diagnostics) = parse(lex_with_eof(definition));
     let new = find_class_definition(&new_module, class)?;
@@ -382,11 +415,6 @@ pub fn replace_class_definition(
     }
     merged.replace_range(span.start() as usize..span.end() as usize, &replacement);
 
-    let standalone = module
-        .method_definitions
-        .iter()
-        .filter(|m| m.class_name.name.as_str() == class)
-        .count();
     let new_parts = definition_parts(new);
     let missing = definition_parts(old)
         .into_iter()
@@ -407,9 +435,27 @@ pub fn replace_class_definition(
         previous,
         current,
         state_below_a_method: !below.is_empty(),
-        methods: old.methods.len() + old.class_methods.len() + standalone,
+        methods,
         missing,
     })
+}
+
+/// The `///` lines of `definition`, if it has some and is, apart from them, the text that
+/// `source` has for the class: with the fields below a method ([`class_definition_source`]),
+/// or without them, as `current` is after a change of the comment.
+fn only_the_comment(
+    source: &str,
+    old: &ClassDefinition,
+    definition: &str,
+    class: &str,
+) -> Result<Option<String>, ClassSpanResolveError> {
+    let (module, _diagnostics) = parse(lex_with_eof(definition));
+    let new = find_class_definition(&module, class)?;
+    let start = line_start(definition, new.span.start()) as usize;
+    let comment = &definition[class_doc_start(definition, new) as usize..start];
+    let rest = definition[start..].trim_end();
+    let same = !comment.is_empty() && rest == written_definition(source, old);
+    Ok(same.then(|| comment.to_string()))
 }
 
 /// `definition` with its body indented when no line of it is: the REPL passes on
@@ -991,6 +1037,47 @@ mod tests {
             replaced(source, "/// New.\nValue subclass: A").merged,
             "// top\n/// New.\nValue subclass: A\n\n  m => 1\n"
         );
+    }
+
+    #[test]
+    fn another_comment_leaves_the_rest_as_it_is_written() {
+        for (head, rest) in [
+            // The fields aren't indented.
+            (
+                "// top\n",
+                "Value subclass:  A\nfield: x=1 // why\n\nfield: y\n\n  m => 1\n",
+            ),
+            // A field is below a method.
+            (
+                "",
+                "Actor subclass: A\n  state: a\n\n  m => 1\n\n  /// b doc\n  state: b = 2\n\n  n => 2\n",
+            ),
+            ("", "Actor subclass: A\n  m => 1\n\n  state: b = 2"),
+        ] {
+            let definition = |source: &str| definition_of(source).definition;
+            let plain = format!("{head}{rest}");
+            let old = format!("{head}/// Old.\n/// Doc.\n{rest}");
+            let new = format!("{head}/// New.\n{rest}");
+            for source in [&plain, &old] {
+                let found = replaced(source, &format!("/// New.\n{}", definition(source)));
+                assert_eq!(found.merged, new);
+                assert!(!found.state_below_a_method);
+                assert!(found.missing.is_empty());
+                // An undo finds the place by the new text and puts the old one there.
+                let place = replaced(&new, &format!("/// New.\n{}", definition(&new))).span;
+                let mut undone = new.clone();
+                let end = if slice(&new, place).ends_with('\n') {
+                    "\n"
+                } else {
+                    ""
+                };
+                undone.replace_range(
+                    place.start() as usize..place.end() as usize,
+                    &format!("{}{end}", found.previous),
+                );
+                assert_eq!(&undone, source);
+            }
+        }
     }
 
     #[test]
