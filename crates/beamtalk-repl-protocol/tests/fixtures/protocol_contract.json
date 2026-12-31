@@ -1528,6 +1528,7 @@
       "value.packages[].licenses[]": "string",
       "value.packages[].name": "string",
       "value.packages[].repository": "string",
+      "value.packages[].repository_directory": "null",
       "value.packages[].version": "string"
     },
     "process-info": {

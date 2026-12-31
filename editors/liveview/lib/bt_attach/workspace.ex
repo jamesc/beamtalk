@@ -2516,8 +2516,9 @@ defmodule BtAttach.Workspace do
   The loaded packages, through the `packages` operation (BT-7367): binary-keyed maps with
   `name`, `version`, `class_count`, `dependencies`, and what each says about itself in
   `description`, `licenses`, `repository` and `documentation`. `fetched_from` is the page
-  of the repository that a dependency came from, and `fetched_commit` the commit. An older
-  workspace has only the first four.
+  of the repository that a dependency came from, and `fetched_commit` the commit.
+  `repository_directory` is where in its `repository` the package is, unless at the top. An
+  older workspace has only the first four.
   """
   @spec packages() :: {:ok, [map()]} | {:error, term()}
   def packages do

@@ -457,7 +457,8 @@ examples() ->
                         <<"repository">> => <<"https://github.com/jamesc/beamtalk">>,
                         <<"documentation">> => <<"https://www.beamtalk.dev/apidocs/">>,
                         <<"fetched_from">> => null,
-                        <<"fetched_commit">> => null
+                        <<"fetched_commit">> => null,
+                        <<"repository_directory">> => null
                     }
                 ]
             }}},

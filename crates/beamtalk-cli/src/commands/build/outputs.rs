@@ -11,6 +11,7 @@ use tracing::info;
 
 use crate::beam_compiler::ClassHierarchyContext;
 use crate::commands::app_file;
+use crate::commands::package_origin::PackageOrigin;
 use beamtalk_package::manifest;
 
 /// Collected build outputs needed for OTP application packaging.
@@ -119,7 +120,11 @@ pub(crate) fn generate_package_outputs(
         outputs.hex_dep_names,
         &alias_metadata,
         application_supervisor.as_deref(),
-        None,
+        Some(&PackageOrigin::of(
+            project_root,
+            pkg.repository.as_deref(),
+            None,
+        )),
     )?;
     info!(name = %pkg.name, "Generated .app file");
     crate::commands::package_readme::update_package_readme(project_root, build_dir)?;

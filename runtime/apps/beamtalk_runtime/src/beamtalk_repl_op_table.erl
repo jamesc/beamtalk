@@ -169,7 +169,7 @@ ops() ->
             [],
             always,
             read,
-            <<"Loaded packages as `{packages: [{name, version, class_count, dependencies, description, licenses, repository, documentation, fetched_from, fetched_commit}]}`.">>
+            <<"Loaded packages as `{packages: [{name, version, class_count, dependencies, description, licenses, repository, documentation, fetched_from, fetched_commit, repository_directory}]}`.">>
         ),
         e(
             <<"package-classes">>,

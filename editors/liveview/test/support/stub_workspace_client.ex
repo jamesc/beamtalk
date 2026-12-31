@@ -721,7 +721,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
         "repository" => :null,
         "documentation" => :null,
         "fetched_from" => :null,
-        "fetched_commit" => :null
+        "fetched_commit" => :null,
+        "repository_directory" => :null
       },
       facts
     )

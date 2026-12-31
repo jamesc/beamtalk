@@ -45,8 +45,8 @@ use super::release_manifests::{Registry, ReleaseManifests};
 use super::toolchain;
 
 use super::path::{ResolvedDependency, canonicalize_dep_path};
-use crate::commands::app_file::FetchedFrom;
 use crate::commands::git_exec;
+use crate::commands::package_origin::FetchedFrom;
 
 /// A node in the dependency graph, representing a discovered package.
 #[derive(Debug)]

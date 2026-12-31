@@ -477,18 +477,26 @@ fetched_from_test() ->
     load_fake_app(App, [
         {env, [
             {type_aliases, [#{name => 'J', internal => false}]},
-            {package_metadata, #{fetched_from => Page, fetched_commit => <<"4f2a">>}}
+            {package_metadata, #{
+                fetched_from => Page,
+                fetched_commit => <<"4f2a">>,
+                repository_directory => <<"libs/p">>
+            }}
         ]}
     ]),
     try
         ?assertEqual(Page, beamtalk_package:fetched_from(<<"bt_fake_fetched_pkg">>)),
         ?assertEqual(<<"4f2a">>, beamtalk_package:fetched_commit(<<"bt_fake_fetched_pkg">>)),
+        ?assertEqual(
+            <<"libs/p">>, beamtalk_package:repository_directory(<<"bt_fake_fetched_pkg">>)
+        ),
         ?assertMatch(#{repository := nil}, beamtalk_package:named(<<"bt_fake_fetched_pkg">>))
     after
         _ = application:unload(App)
     end,
     ?assertEqual(undefined, beamtalk_package:fetched_from(<<"stdlib">>)),
     ?assertEqual(undefined, beamtalk_package:fetched_commit(<<"stdlib">>)),
+    ?assertEqual(undefined, beamtalk_package:repository_directory(<<"stdlib">>)),
     ?assertEqual(undefined, beamtalk_package:fetched_from(<<"bt_fake_fetched_pkg">>)).
 
 %% BT-7474: the README beside the package's `.app` file on the code path.
