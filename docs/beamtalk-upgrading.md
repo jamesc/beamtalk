@@ -125,7 +125,7 @@ An `@expect unresolved_class` before a name with a package has no effect any mor
 
 ## Texts of errors
 
-Many errors have new words: ``Account has no `depositt:`.`` instead of `Account does not understand 'depositt:'`, and ``No class is called `Acount`.`` instead of `Class 'Acount' not found`. Classes, kinds and codes are the same. A test or a program that compares the old texts should compare the error's class or `kind` instead.
+Many errors have new words: ``Account has no `depositt:`.`` instead of `Account does not understand 'depositt:'`, and ``No class is called `Acount`.`` instead of `Class 'Acount' not found`. `1 / 0` says "division by zero" and no longer "bad arithmetic operation". Classes, kinds and codes are the same. A test or a program that compares the old texts should compare the error's class or `kind` instead.
 
 ## The IDE has new screens
 
@@ -169,6 +169,10 @@ Look at the root supervisor of each project. If it has an `initialize`:
 `Program exit: N` while a service starts now always ends the program with `N`. A release ended with 1 if it came from `childSpecs`, and `beamtalk run .` if it came from an actor's `initialize`. A script that starts the service and looks for 1 needs the new status. See [Ending the Program](guide-workspace-and-reflection.md#ending-the-program).
 
 All this takes effect once you build the project with 0.12.
+
+## Links in `_build`
+
+A command that builds or changes the project fails if a directory in `_build` that Beamtalk writes to is a link, such as `_build/dev/ebin`. Before, it wrote where the link leads. Remove the link that the error names and try again. `_build` itself may still be a link, for example to another disk. See [Build Artifact Layout](beamtalk-tooling.md#build-artifact-layout-buildlayout).
 
 ## Releases
 

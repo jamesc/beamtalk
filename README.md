@@ -258,8 +258,8 @@ It opens with the page of your project. What's in it:
 - **Code**: classes and methods of the running system, with the standard library and the
   packages you use. Edit a method and it runs as soon as you accept it; see who sends and who
   has a message.
-- **Inspector**: the actors that run, what each holds and how many messages wait; follow a
-  reference from object to object and send them messages.
+- **Inspector**: the tree of supervisors and actors that run, with an overview of what needs a
+  look; see what each holds, follow a reference from object to object and send them messages.
 - **Changes**: what runs but is not on disk yet, to save or undo; and what is to be
   committed, on a new branch if you like, and pushed.
 - **Tests**: all test classes, the failed ones first; run one, all, or those that failed.

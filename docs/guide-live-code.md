@@ -229,7 +229,7 @@ With `true`, every edit that can be flushed is written at once. The setting outl
 
 - **It is best effort.** When the write fails, for example because the file has changed, the patch itself still succeeds, the edit stays pending, and the log says `Autoflush reported conflicts — pending entries remain in the log`.
 - Trials with `tryCompile:source:`, class removals and renames are never autoflushed.
-- **It waits for edits made without `save` access,** such as an agent's on `beamtalk-mcp --access read,change`, because a flush writes everything that is pending. Your own edits wait too. It goes on, with all that waited, once that edit is saved (`Workspace flush`), undone (`revert:`) or replaced by your own edit of the same method.
+- **It waits for edits made without `save` access,** such as an agent's on `beamtalk-mcp --access read,change`, because a flush writes everything that is pending. Your own edits wait too. It goes on, with all that waited, once that edit is saved (`Workspace flush`), undone (`revert:`) or replaced by your own edit of the same method. Your edit of a class's definition or comment, or of a file that isn't code, on top of such an edit contains that one, so it waits as well.
 - On such a connection, `Workspace flush` and `Workspace autoflush: true` raise `permission_denied`. That prevents accidents. It is no protection from code that means to write files.
 
 ### The ChangeLog
@@ -250,7 +250,7 @@ With `true`, every edit that can be flushed is written at once. The setting outl
 
 The kinds are `#instance`, `#class`, `#'new-class'`, `#'class-def'`, `#'remove-method'`, `#'remove-class'`, `#'rename-class'` and `#'rename-method'`; the authors are `#human` and `#agent`.
 
-- **An entry** answers `className`, `selector`, `kind`, `side`, `intent` (`#durable` or `#ephemeral`), `isFlushable`, `authorKind`, `sourceFile`, `loggedAt`, `diff` (from the file to memory, lines with `- ` and `+ `) and `turn` (the question to the IDE's agent that it was made for, or `nil`).
+- **An entry** answers `className`, `selector`, `kind`, `side`, `intent` (`#durable` or `#ephemeral`), `isFlushable`, `authorKind`, `sourceFile`, `loggedAt`, `diff` (from the file to memory, lines with `- ` and `+ `) and `turn` (the question to the IDE's agent that it was made for, or `nil`). If `isFile` is `true`, the entry is the change of a file that isn't code, such as `README.md`: `sourceFile` names it, and `className` is `nil`.
 - **Not active are:** an older entry for the same method (`isShadowed`), one that equals the file again (`isClean`), and one from before the last restart (`isOrphan`), whose code is gone from memory. Find them with `select:`.
 - **Loading a file** retires the edits of its classes that have nothing left to write: undone ones, and those that the file has already. Edits that a flush can still write are kept, and so are renames. If you added a method live and the file has got one of that name since, a flush reports an external edit when the two texts differ.
 - **On disk:** the texts are plain `.bt` files in `<workspace>/changes/sources/`, the rest is in `<workspace>/changes/changes.jsonl`. `diff` and `beamtalk fmt` work on them.
