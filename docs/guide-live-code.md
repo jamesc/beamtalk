@@ -229,7 +229,7 @@ With `true`, every edit that can be flushed is written at once. The setting outl
 
 - **It is best effort.** When the write fails, for example because the file has changed, the patch itself still succeeds, the edit stays pending, and the log says `Autoflush reported conflicts — pending entries remain in the log`.
 - Trials with `tryCompile:source:`, class removals and renames are never autoflushed.
-- **It waits for edits made without `save` access,** such as an agent's on `beamtalk-mcp --access read,change`, because a flush writes everything that is pending. Your own edits wait too. It goes on, with all that waited, once that edit is saved (`Workspace flush`), undone (`revert:`) or replaced by your own edit of the same method. Your edit of a class comment, or of a file that isn't code, on top of such an edit contains that one, so it waits as well.
+- **It waits for edits made without `save` access,** such as an agent's on `beamtalk-mcp --access read,change`, because a flush writes everything that is pending. Your own edits wait too. It goes on, with all that waited, once that edit is saved (`Workspace flush`), undone (`revert:`) or replaced by your own edit of the same method. Your edit of a class's definition or comment, or of a file that isn't code, on top of such an edit contains that one, so it waits as well.
 - On such a connection, `Workspace flush` and `Workspace autoflush: true` raise `permission_denied`. That prevents accidents. It is no protection from code that means to write files.
 
 ### The ChangeLog
