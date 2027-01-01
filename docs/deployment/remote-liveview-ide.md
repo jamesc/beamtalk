@@ -72,13 +72,14 @@ while 0.12 was made, leads to `/next` too.
 It opens on the page of the project: where you were last (*Go on with*), that its
 application runs, how many tests there are and how the last run ended, its README, main class and `AGENTS.md` (*Begin reading*), how much is not
 saved or committed, and in a new project what to do first. If the application doesn't run, a
-line above every page says so. Without a project it opens on the first class.
+line above every page says so, in a narrow window only above this one. Without a project it opens on the first class.
 
 **What you can do at `/next`:**
 
 - **Code:** browse classes and methods, with links on class names and sent messages;
   see who has and who sends a message; edit methods; create, rename and remove
-  classes and methods; see which classes conform to a protocol, and which protocols a class
+  classes and methods; change a file of the project that isn't code with *Open a file*, see
+  [Files and comments](../beamtalk-ide-agent.md#files-and-comments); see which classes conform to a protocol, and which protocols a class
   conforms to. "declared" stands behind a protocol that the class names after `uses:`, which
   gives it the protocol's methods. The class list and *Go to anything* say "Protocol" beside
   each protocol. The list has the project
@@ -91,11 +92,15 @@ line above every page says so. Without a project it opens on the first class.
   the class whose file declares it and the methods, fields and aliases that use it. *Go to
   anything* (Ctrl-K or ⌘K) finds a class, a method, a type alias or an Erlang module, also by the beginnings
   of the words in its name: "fact store" finds `FactoryStore`.
-- **Inspector:** see which actors are running, whether each is busy and how many messages
-  wait, and how much memory one uses; look inside actors and named objects, see which messages they understand and send
-  them; stop an actor; see the processes and the transcript. *Ended with an error* lists
-  the last 20 actors that crashed, as long as the project runs: open one for the reason, the
-  method and line, and what it held. A red dot at Inspector says that there is a new one, and
+- **Inspector:** the list shows what runs as a tree of supervisors and actors, with those that
+  no supervisor started in a group below, and your named values. Search it by class, name or
+  pid. It opens with an overview: how many actors there are and how much memory is in use, what
+  needs a look (actors that crashed, and those with messages waiting, with the method they are
+  in), and the five that use the most memory. Look inside actors and values, see which messages
+  they understand, and stop an actor. *Send it a message* works for each at once; *Use it in the
+  Workspace as* gives it a name there, if you want one. The transcript is here too. *Ended with
+  an error* has the last 20 actors that crashed, as long as the project runs: open one for the
+  reason, the method and line, and what it held. A red dot at Inspector says that there is a new one, and
   a line below a result that an actor crashed while the code ran or just after. If something
   in the project is declared secret, the text of the error is hidden.
 - **Changes:** see what runs but is not on disk yet, save or undo it, see what changed
@@ -163,6 +168,9 @@ Every page has its own address, so back, reload and a copied link work.
 
 When the project stops answering, the page says so and tries again by itself: after two
 seconds, then less and less often, down to twice a minute. An edit you have open stays.
+
+When the page has no connection to the IDE itself, a line at the top says so. Nothing on the
+page can be pressed then, but what you type is kept, and it goes on by itself when the IDE is back.
 
 **What the screens of 0.11 had and these don't:**
 
