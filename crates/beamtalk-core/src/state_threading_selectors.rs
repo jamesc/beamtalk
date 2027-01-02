@@ -796,6 +796,7 @@ pub fn binary_is_always_sent(receiver: &Expression, op: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_helpers::test_support::parse_first_expr;
 
     /// BT-3951: the runtime's list of species-dependent collection selectors
     /// (`beamtalk_collection_selectors.erl`, read by
@@ -831,18 +832,6 @@ mod tests {
                 "{sel}"
             );
         }
-    }
-
-    fn parse_expr(src: &str) -> Expression {
-        let tokens = crate::source_analysis::lex_with_eof(src);
-        let (module, diagnostics) = crate::source_analysis::parse(tokens);
-        assert!(diagnostics.is_empty(), "{src}: {diagnostics:?}");
-        module
-            .expressions
-            .into_iter()
-            .next()
-            .expect("one expression")
-            .expression
     }
 
     #[test]
@@ -904,7 +893,7 @@ mod tests {
                 selector,
                 arguments,
                 ..
-            } = parse_expr(src)
+            } = parse_first_expr(src)
             else {
                 panic!("{src}: not a message send");
             };
@@ -919,7 +908,7 @@ mod tests {
             selector,
             arguments,
             ..
-        } = parse_expr("items reject: blk")
+        } = parse_first_expr("items reject: blk")
         else {
             panic!("not a message send");
         };

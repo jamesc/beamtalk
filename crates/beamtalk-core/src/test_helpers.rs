@@ -122,6 +122,21 @@ pub mod test_support {
         parse_rejecting("parse_clean", source, |_| true)
     }
 
+    /// Parses `source` with [`parse_clean`] strictness (any diagnostic panics)
+    /// and returns its first top-level expression.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `source` produces any diagnostic, or has no expression.
+    pub fn parse_first_expr(source: &str) -> Expression {
+        parse_clean(source)
+            .expressions
+            .into_iter()
+            .next()
+            .expect("one expression")
+            .expression
+    }
+
     /// Parses `source` and returns the [`Module`] AST together with every
     /// parse diagnostic, asserting nothing. For tests that inspect the
     /// diagnostics themselves; [`parse_source`] is the variant that discards

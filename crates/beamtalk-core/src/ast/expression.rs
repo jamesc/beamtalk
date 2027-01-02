@@ -1702,19 +1702,7 @@ impl TypeAnnotation {
 
 #[cfg(test)]
 mod tests {
-    use super::Expression;
-
-    fn parse_expr(src: &str) -> Expression {
-        let tokens = crate::source_analysis::lex_with_eof(src);
-        let (module, diagnostics) = crate::source_analysis::parse(tokens);
-        assert!(diagnostics.is_empty(), "{src}: {diagnostics:?}");
-        module
-            .expressions
-            .into_iter()
-            .next()
-            .expect("one expression")
-            .expression
-    }
+    use crate::test_helpers::test_support::parse_first_expr;
 
     #[test]
     fn class_builder_construction_recognises_builder_shapes() {
@@ -1725,7 +1713,10 @@ mod tests {
             "Object classBuilder",
             "(Object classBuilder)",
         ] {
-            assert!(parse_expr(src).is_class_builder_construction(), "{src}");
+            assert!(
+                parse_first_expr(src).is_class_builder_construction(),
+                "{src}"
+            );
         }
     }
 
@@ -1738,14 +1729,17 @@ mod tests {
             "ClassBuilder foo",
             "x new",
         ] {
-            assert!(!parse_expr(src).is_class_builder_construction(), "{src}");
+            assert!(
+                !parse_first_expr(src).is_class_builder_construction(),
+                "{src}"
+            );
         }
     }
 
     #[test]
     fn class_builder_name_matches_only_class_builder() {
-        assert!(parse_expr("ClassBuilder").is_class_builder_name());
-        assert!(!parse_expr("Foo").is_class_builder_name());
-        assert!(!parse_expr("ClassBuilder new").is_class_builder_name());
+        assert!(parse_first_expr("ClassBuilder").is_class_builder_name());
+        assert!(!parse_first_expr("Foo").is_class_builder_name());
+        assert!(!parse_first_expr("ClassBuilder new").is_class_builder_name());
     }
 }
